@@ -34,7 +34,8 @@ const BETWEEN_LOOKS: Duration = Duration::from_secs(6 * 60 * 60);
 /// What this start has to tell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum News {
-    Updated,
+    /// `kept`: where the copy is that the user had changed.
+    Updated { kept: Option<PathBuf> },
     WentBack {
         version: String,
         why: Option<Problem>,
@@ -42,10 +43,7 @@ enum News {
     /// Neither version is there as a whole.
     Incomplete,
     /// It could not be put in place when BAE was closed the last time.
-    NotYet {
-        version: Version,
-        why: Problem,
-    },
+    NotYet { version: Version, why: Problem },
 }
 
 pub struct Updates {
@@ -92,7 +90,11 @@ impl Updates {
         match start {
             Start::End => return Err(GoesBack),
             Start::Nothing => {}
-            Start::First => news = Some(News::Updated),
+            Start::First => {
+                let state = place.as_ref().ok().and_then(|place| place.state().ok()?);
+                let kept = state.and_then(|state| state.kept);
+                news = Some(News::Updated { kept });
+            }
             // (It is put in place when BAE is closed, or now.)
             Start::Waiting { version, why } => {
                 updater.set(Status::Ready(version));
@@ -114,7 +116,7 @@ impl Updates {
             updater,
             prefs,
             place,
-            first: news == Some(News::Updated),
+            first: matches!(news, Some(News::Updated { .. })),
             news,
             shown_at: None,
             next_look: None,
@@ -259,6 +261,11 @@ impl Updates {
                     Err(problem) => problem.sentence(),
                 },
             ),
+            Status::OwnCopy(version) => (
+                named("BAE {version} is available", version),
+                tr("This copy was changed. If you switch to the official one, yours is kept.")
+                    .to_owned(),
+            ),
             Status::Downloading { version, done, size } => (
                 named("Downloading BAE {version}", version),
                 match size {
@@ -295,6 +302,8 @@ impl Updates {
         match status {
             Status::Idle => false,
             Status::Looking | Status::Newest => self.asked,
+            // (However it is set: nothing of the user's is replaced without them.)
+            Status::OwnCopy(_) => true,
             // Without asking: it is there when BAE is closed.
             Status::Ready(_) => self.asked || !self.prefs.current().bool(WITHOUT_ASKING),
             // (What goes wrong in the background is tried again with the next look.)
@@ -357,7 +366,7 @@ impl Updates {
     fn tell_news(&mut self, ui: &mut egui::Ui, news: &News) -> Option<Invocation> {
         let mine = self.updater.product.version;
         let (title, text, by_hand_version) = match news {
-            News::Updated => (
+            News::Updated { .. } => (
                 tr("BAE was updated to {version}").replace("{version}", &mine.to_string()),
                 String::new(),
                 None,
@@ -389,9 +398,15 @@ impl Updates {
             if dialog::pill(ui, tr("OK"), true, true).clicked() {
                 self.news = None;
             }
-            if matches!(news, News::Updated) {
+            if let News::Updated { kept } = news {
                 ui.add_space(8.0);
                 self.whats_new(ui, mine);
+                if let Some(kept) = kept {
+                    ui.add_space(4.0);
+                    if widgets::link(ui, tr("Your Changed Copy")).clicked() {
+                        bae_platform::open(kept);
+                    }
+                }
             }
         });
         if matches!(news, News::WentBack { .. } | News::Incomplete) {
@@ -448,6 +463,18 @@ impl Updates {
                         self.updater.skip(*version);
                     }
                 });
+            }
+            Status::OwnCopy(version) => {
+                // (Asked again when there is another one.)
+                if dialog::pill(ui, tr("Keep Mine"), true, true).clicked() {
+                    self.updater.skip(*version);
+                }
+                if dialog::pill(ui, tr("Use the Official One"), false, true).clicked() {
+                    self.asked = true;
+                    self.updater.replace(*version);
+                }
+                ui.add_space(4.0);
+                self.whats_new(ui, *version);
             }
             Status::Downloading { .. } => {
                 if dialog::pill(ui, tr("Cancel"), false, true).clicked() {
@@ -548,6 +575,13 @@ pub const ZH: &[(&str, &str)] = &[
     ),
     ("BAE {version} is available", "发现新版 BAE {version}"),
     ("You have {version}.", "你现在用的是 {version}。"),
+    (
+        "This copy was changed. If you switch to the official one, yours is kept.",
+        "你这份是改过的。换成官方版时，原来的会留一份。",
+    ),
+    ("Keep Mine", "保留我的"),
+    ("Use the Official One", "换成官方版"),
+    ("Your Changed Copy", "原来的那份"),
     ("Downloading BAE {version}", "正在下载 BAE {version}"),
     ("Checking the package…", "正在核对安装包…"),
     ("BAE {version} is ready", "BAE {version} 已经准备好"),
@@ -779,6 +813,44 @@ mod tests {
         }
     }
 
+    /// A copy the user changed: they are asked however it is set, and hear nothing more of this
+    /// version where they keep theirs.
+    #[test]
+    fn a_changed_copy_is_not_replaced_without_asking() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut h = harness(place(&folder), &folder);
+        for (background, without) in [(true, false), (true, true), (false, false)] {
+            choose(&h, IN_BACKGROUND, background);
+            choose(&h, WITHOUT_ASKING, without);
+            h.state().updates.updater.set(Status::OwnCopy(NEW));
+            h.run_steps(3);
+            assert!(says(&h, "0.2.7"), "{:?}", texts(&h));
+            assert!(h.query_by_label(tr("Restart and Update")).is_none());
+            click(&mut h, "Keep Mine");
+            assert!(texts(&h).is_empty(), "{:?}", texts(&h));
+            let updater = &h.state().updates.updater;
+            assert_eq!(updater.status(), Status::Idle);
+            assert_eq!(updater.remembered().skipped.as_deref(), Some("0.2.7"));
+        }
+        // (There is no page here: it says so, as the user asked for it.)
+        h.state().updates.updater.set(Status::OwnCopy(NEW));
+        h.run_steps(3);
+        click(&mut h, "Use the Official One");
+        let began = Instant::now();
+        while matches!(
+            h.state().updates.updater.status(),
+            Status::Downloading { .. }
+        ) {
+            assert!(began.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        h.run_steps(3);
+        assert!(says(
+            &h,
+            &tr("BAE {version} was not installed").replace("{version}", "0.2.7")
+        ));
+    }
+
     /// What nobody asked for is not told when it goes wrong before there was anything to see.
     #[test]
     fn only_who_asks_hears_that_there_is_nothing() {
@@ -862,10 +934,15 @@ mod tests {
     fn the_first_start_and_the_way_back_are_told() {
         let folder = tempfile::tempdir().unwrap();
         let mut h = harness(place(&folder), &folder);
-        h.state_mut().updates.news = Some(News::Updated);
+        h.state_mut().updates.news = Some(News::Updated { kept: None });
         h.run_steps(3);
         assert!(says(&h, "0.2.6"));
         h.get_by_label(tr("What’s New"));
+        assert!(h.query_by_label(tr("Your Changed Copy")).is_none());
+        let kept = Some(folder.path().to_owned());
+        h.state_mut().updates.news = Some(News::Updated { kept });
+        h.run_steps(3);
+        h.get_by_label(tr("Your Changed Copy"));
         click(&mut h, "OK");
         assert!(texts(&h).is_empty(), "{:?}", texts(&h));
         let why = Problem::Ended("exit code 3".into());

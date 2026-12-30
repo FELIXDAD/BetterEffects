@@ -926,6 +926,10 @@ impl Effect for Told {
         self.effect.goes_by_all()
     }
 
+    fn moved(&self, params: &EffectParams<'_>) -> Option<bae_render::effect::Moved> {
+        self.effect.moved(params)
+    }
+
     fn varies_with_time(&self, params: &EffectParams<'_>) -> bool {
         !self.is_still(params) && self.effect.varies_with_time(params)
     }

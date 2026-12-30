@@ -8,17 +8,22 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
-use bae_aex_host::stay::{Now, Resident, Serves, Stays};
+use bae_aex_host::stay::{MenuCommand, Now, Resident, Serves};
 use install::{RUNNER, install};
 
 /// BAE for the plug-in.
 struct Bae {
     ended: Sender<String>,
+    commands: Sender<Vec<MenuCommand>>,
 }
 
 impl Serves for Bae {
     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome {
         (Ok(format!("ran {}", asked.source)), 7)
+    }
+
+    fn commands(&mut self, all: Vec<MenuCommand>) {
+        let _ = self.commands.send(all);
     }
 
     fn in_front(&mut self, _process: u32, _window: usize) {
@@ -40,6 +45,9 @@ impl Serves for Bae {
 struct Trial {
     resident: Resident,
     ended: Receiver<String>,
+    commands: Receiver<Vec<MenuCommand>>,
+    /// The one it has.
+    command: MenuCommand,
     log: PathBuf,
     _folder: tempfile::TempDir,
 }
@@ -54,16 +62,25 @@ impl Trial {
         unsafe { std::env::set_var("BAE_TEST_STAYS", &log) };
         let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
         let stays = runner.stay(&plugin, owner).unwrap();
-        let idle = Stays {
-            idle: true,
-            commands: Vec::new(),
+        assert!(stays.idle);
+        let [command] = &stays.commands[..] else {
+            panic!("{stays:?}");
         };
-        assert_eq!(stays, idle);
+        let (window, by_name) = (7, -2);
+        assert_eq!((command.menu, command.after), (window, by_name));
+        assert_eq!(command.name, "BAE Stays");
         let (tell, ended) = channel();
-        let resident = Resident::new(runner, Bae { ended: tell }).unwrap();
+        let (tell_commands, commands) = channel();
+        let bae = Bae {
+            ended: tell,
+            commands: tell_commands,
+        };
+        let resident = Resident::new(runner, bae).unwrap();
         Trial {
             resident,
             ended,
+            commands,
+            command: command.clone(),
             log,
             _folder: folder,
         }
@@ -74,6 +91,7 @@ impl Trial {
             front,
             active_comp: None,
             stamp: 1,
+            selected: 0,
             chinese: false,
         });
     }
@@ -154,6 +172,31 @@ fn it_is_called_while_bae_is_in_front() {
     until("its end", || {
         std::fs::read_to_string(&log).is_ok_and(|log| log.ends_with("over\n"))
     });
+}
+
+/// A command of its in the menus runs when the user chooses it, and shows its panel; BAE
+/// hears that it is checked then. The same again hides it.
+#[test]
+fn its_command_shows_its_panel() {
+    let _alone = alone();
+    let trial = Trial::start(0);
+    trial.front(true);
+    // (Without windows, on Linux, it is an error and nothing shows.)
+    let windows = cfg!(any(target_os = "macos", windows));
+    let id = trial.command.id;
+    trial.resident.choose(id);
+    if !windows {
+        return trial.waits_for("command 1 false");
+    }
+    trial.waits_for("panel 7 true");
+    trial.waits_for("command 0 true");
+    trial.resident.choose(id);
+    trial.waits_for("command 0 false");
+    let told: Vec<MenuCommand> = trial.commands.try_iter().flatten().collect();
+    assert!(
+        told.iter().any(|c| c.id == id && c.enabled && c.checked),
+        "{told:?}"
+    );
 }
 
 /// One that crashes is gone, and BAE is told once.

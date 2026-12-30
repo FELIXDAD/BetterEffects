@@ -501,3 +501,66 @@ fn the_time_indicator_is_under_the_hand_that_drags_it() {
     h.frame(&mut tl, vec![press(end, false)], Modifiers::NONE);
     assert!(tl.drag.is_none());
 }
+
+/// Two of 101 layers dragged down past the last row in sight and up again: the rows go by at the
+/// edges and not with the wheel (AE 26.2.1), rows of properties are no places of their own, and
+/// the layers land where the line is.
+#[test]
+fn reorder_scrolls_at_the_edges_and_drops_at_the_visible_slot() {
+    let mut h = H::new();
+    for _ in 0..100 {
+        h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}));
+    }
+    let original = query::comp_layers(&h.stage, &h.comp);
+    let mut tl = h.bars();
+    for layer in &original[4..8] {
+        h.session().lock().reveal.insert(
+            layer.clone(),
+            crate::session::Reveal::Attrs(vec![POS.into(), ROT.into()]),
+        );
+    }
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let from = pos2(182.0, bar_rect(&tl, &original[1]).center().y);
+    let bottom = pos2(from.x, 800.0 - crate::timeline::FOOT_H - 2.0);
+    let top = pos2(from.x, bar_rect(&tl, &original[0]).top() + 2.0);
+    let middle = pos2(from.x, 400.0);
+    let mods = Modifiers::NONE;
+    h.session().lock().selected_layers = original[1..3].to_vec();
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], mods);
+    h.frame(&mut tl, vec![button(from, true, mods)], mods);
+    h.frame(&mut tl, vec![Event::PointerMoved(middle)], mods);
+    assert!(matches!(
+        tl.drag,
+        Some(crate::timeline::Drag::Reorder { .. })
+    ));
+    h.frame(&mut tl, vec![wheel(-2.0, mods)], mods);
+    h.frame(&mut tl, vec![], mods);
+    assert_eq!(tl.rows_offset, 0.0, "the wheel");
+    h.frame(&mut tl, vec![Event::PointerMoved(bottom)], mods);
+    for _ in 0..26 {
+        assert!(h.frame(&mut tl, vec![], mods).invocations.is_empty());
+    }
+    let down = tl.rows_offset;
+    assert!(down > 150.0, "{down}");
+    h.frame(&mut tl, vec![Event::PointerMoved(top)], mods);
+    for _ in 0..6 {
+        h.frame(&mut tl, vec![], mods);
+    }
+    assert!(tl.rows_offset < down);
+    // (Two frames in the middle: the rows stand still.)
+    for _ in 0..2 {
+        h.frame(&mut tl, vec![Event::PointerMoved(middle)], mods);
+    }
+    let target = tl.last_bars[10].clone();
+    let slot = original.iter().position(|l| l == &target.0).unwrap();
+    let at = pos2(from.x, target.1.center().y - 3.0);
+    h.frame(&mut tl, vec![Event::PointerMoved(at)], mods);
+    let r = h.frame(&mut tl, vec![button(at, false, mods)], mods);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    let reordered = query::comp_layers(&h.stage, &h.comp);
+    assert_eq!(reordered[slot - 2..slot], original[1..3]);
+    assert_eq!(reordered[slot], target.0);
+    h.undo();
+    assert_eq!(query::comp_layers(&h.stage, &h.comp), original);
+}

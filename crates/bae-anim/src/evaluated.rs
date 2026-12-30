@@ -74,6 +74,10 @@ pub struct EvaluatedComp {
     /// its settings and no layers.
     #[serde(skip)]
     pub unseen: bool,
+    /// Some of its expressions read each other in a circle: what they give goes by which of
+    /// them is worked out first.
+    #[serde(skip)]
+    pub circular: bool,
 }
 
 /// A pre-comp layer some comps further out, with values for properties its comp

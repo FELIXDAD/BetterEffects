@@ -53,13 +53,18 @@ pub fn layer_of_effect(effect: &PrimPath) -> Option<PrimPath> {
     (folder.name() == EFFECTS_FOLDER).then(|| folder.parent())?
 }
 
-/// The definition of `match_name` in `defs`.
-pub(crate) fn find_def(defs: &Registry<EffectDef>, match_name: &str) -> Option<Arc<EffectDef>> {
-    let name = bae_model::effect::registered_name(match_name);
-    defs.snapshot()
-        .iter()
-        .find(|e| e.item().match_name == name)
-        .map(|e| e.item().clone())
+/// The definition of `match_name` in `defs`, also by what an AE project has left
+/// of it ([`bae_model::effect::whole_name`]).
+pub fn find_def(defs: &Registry<EffectDef>, match_name: &str) -> Option<Arc<EffectDef>> {
+    let all = defs.snapshot();
+    let find = |name: &str| {
+        let found = all.iter().find(|e| e.item().match_name == name);
+        found.map(|e| e.item().clone())
+    };
+    find(bae_model::effect::registered_name(match_name)).or_else(|| {
+        let names = all.iter().map(|e| e.item().match_name.as_str());
+        find(bae_model::effect::whole_name(match_name, names)?)
+    })
 }
 
 fn require_effect(stage: &Stage, effect: &PrimPath) -> Result<PrimPath, CommandError> {
@@ -73,20 +78,64 @@ fn require_effect(stage: &Stage, effect: &PrimPath) -> Result<PrimPath, CommandE
     layer_of_effect(effect).ok_or_else(|| fail(format!("{effect} is not in a layer's effects")))
 }
 
-/// The display name for a new instance of `base` on `layer`: AE numbers
-/// repeated effects ("Gaussian Blur", "Gaussian Blur 2" …).
-fn instance_name(stage: &Stage, layer: &PrimPath, base: &str) -> String {
-    let taken: Vec<String> = effects_of(stage, layer)
-        .iter()
-        .map(|e| query::display_name_of(stage, e))
-        .collect();
-    if !taken.iter().any(|n| n == base) {
-        return base.to_owned();
+/// The display name for an effect `match_name` on `layer` that wants to be
+/// called `name`, which counts up until it is free ([`next_name`]). An effect
+/// nobody renamed has its names in all languages: after "滑块控制" from a
+/// Chinese AE comes "Slider Control 2", which a Chinese BAE shows as
+/// "滑块控制 2". `but`: an effect whose own name does not count.
+fn instance_name(
+    stage: &Stage,
+    layer: &PrimPath,
+    match_name: &str,
+    name: &str,
+    but: Option<&PrimPath>,
+) -> String {
+    let names = |match_name: &str, name: String| {
+        let defaults = bae_anim::default_effect_names(match_name);
+        let mut all = bae_model::effect::names_elsewhere(&defaults, &name);
+        all.push(name);
+        all
+    };
+    let mut taken = Vec::new();
+    for e in effects_of(stage, layer) {
+        if Some(&e) != but {
+            let kind = match_name_of(stage, &e).unwrap_or_default();
+            taken.extend(names(&kind, query::display_name_of(stage, &e)));
+        }
     }
-    (2..)
-        .map(|i| format!("{base} {i}"))
-        .find(|n| !taken.contains(n))
-        .expect("unbounded")
+    let free = |name: &str| {
+        let all = names(match_name, name.to_owned());
+        !all.iter().any(|n| taken.contains(n))
+    };
+    let mut name = name.to_owned();
+    while !free(&name) {
+        name = next_name(&name);
+    }
+    name
+}
+
+/// What AE calls a repeat of `name`: "Fade 2" after "Fade" and "Fade 0",
+/// "Fade 6" after "Fade 5", "Fade3" after "Fade2", "Fade 03" after "Fade 02",
+/// and whatever the number is: "Look 2025" after "Look 2024", "CC Light Burst
+/// 2.6" after "CC Light Burst 2.5", which is how the effect is called (AE
+/// 26.2.1).
+fn next_name(name: &str) -> String {
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let digits = &name[base.len()..];
+    match digits.parse::<i32>().ok().and_then(|n| n.checked_add(1)) {
+        Some(n) => {
+            let width = digits.len();
+            format!("{base}{:0width$}", n.max(2))
+        }
+        None if name.ends_with(' ') => format!("{name}2"),
+        None => format!("{name} 2"),
+    }
+}
+
+/// The matchName of the effect at `path`.
+fn match_name_of(stage: &Stage, path: &PrimPath) -> Option<String> {
+    let name = query::static_value(&stage.prim(path)?, "match_name")?;
+    name.as_str().map(str::to_owned)
 }
 
 /// Paths of new effect instances.
@@ -541,7 +590,8 @@ impl ApplyPreset {
         // Named like any new instance (AE numbers repeats).
         let effect = add_instance(tx, layer, def, None)?;
         if let Some(name) = e.name.as_deref().filter(|n| *n != def.name) {
-            let display = instance_name(tx.stage(), layer, name);
+            let own = Some(&effect);
+            let display = instance_name(tx.stage(), layer, &def.match_name, name, own);
             set(tx, &effect, "name", Value::String(display))?;
         }
         if find_def(&self.defs, &e.match_name).is_none()
@@ -978,7 +1028,7 @@ pub(crate) fn add_instance(
     if !tx.stage().has_prim(&folder) {
         create(tx, &folder, PrimType::FOLDER, None)?;
     }
-    let display = instance_name(tx.stage(), layer, &def.name);
+    let display = instance_name(tx.stage(), layer, &def.match_name, &def.name, None);
     let name = query::unique_child_name(tx.stage(), &folder, &def.name);
     let path = child(&folder, &name)?;
     let count = effects_of(tx.stage(), layer).len();
@@ -1285,10 +1335,10 @@ impl bae_model::Command for DuplicateEffects {
             let layer = require_effect(tx.stage(), e)?;
             ensure_unlocked(tx.stage(), [&layer])?;
             let folder = child(&layer, EFFECTS_FOLDER)?;
-            let base = query::display_name_of(tx.stage(), e);
-            let base = base_name(&base);
-            let display = instance_name(tx.stage(), &layer, base);
-            let name = query::unique_child_name(tx.stage(), &folder, base);
+            let copied = query::display_name_of(tx.stage(), e);
+            let kind = match_name_of(tx.stage(), e).unwrap_or_default();
+            let display = instance_name(tx.stage(), &layer, &kind, &copied, None);
+            let name = query::unique_child_name(tx.stage(), &folder, base_name(&copied));
             let path = child(&folder, &name)?;
             // Right below the original among the folder's children.
             let index = tx
@@ -1404,15 +1454,10 @@ fn paste_one(
         }) => n.clone(),
         _ => tree.name.clone(),
     };
-    let taken = effects_of(tx.stage(), layer)
-        .iter()
-        .filter(|e| Some(*e) != replaced)
-        .any(|e| query::display_name_of(tx.stage(), e) == copied);
-    let display = if taken {
-        instance_name(tx.stage(), layer, base_name(&copied))
-    } else {
-        copied
-    };
+    let kind = tree.spec.attrs.get("match_name");
+    let kind = kind.and_then(|a| a.value.as_ref()?.as_str());
+    let kind = kind.unwrap_or_default();
+    let display = instance_name(tx.stage(), layer, kind, &copied, replaced);
     let name = query::unique_child_name(tx.stage(), &folder, base_name(&display));
     let path = child(&folder, &name)?;
     let index = match replaced {
@@ -1429,7 +1474,7 @@ fn paste_one(
     Ok(path)
 }
 
-/// "Gaussian Blur 2" → "Gaussian Blur" (AE numbers copies from the base name).
+/// "Gaussian Blur 2" → "Gaussian Blur", for a copy's path.
 fn base_name(name: &str) -> &str {
     match name.rsplit_once(' ') {
         Some((base, n)) if !base.is_empty() && n.parse::<u32>().is_ok() => base,

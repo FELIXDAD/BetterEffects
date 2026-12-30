@@ -29,6 +29,8 @@ update-key  makes the key that signs BAE's packages, and prints the public half 
 sign        writes <package>.sig beside each package, to be uploaded with it. The product and
             the version are read from the file name: BAE-0.2.7-x86_64-windows.zip. Nothing is
             signed with a key that BAE does not have in keys.rs: nobody could install it.
+            A package that does not say that it is BAE's own (cargo xtask dist
+            --official) is not signed: BAE would ask everybody before it replaces it.
             --from: earlier packages, or folders with some; for each version of the same kind a
             small package is made (BAE-0.2.8-from-0.2.7-x86_64-windows.zip), tried and signed,
             too. Upload all of them. The last three versions are enough: older ones take the
@@ -155,6 +157,7 @@ fn sign_known(args: Vec<String>, known: &str) -> Result<()> {
     );
     let mut packages = Vec::new();
     for package in arguments.packages {
+        says_it_is_official(&package)?;
         let small = match arguments.from.is_empty() {
             true => Vec::new(),
             false => crate::delta::make(&package, &arguments.from)?,
@@ -191,6 +194,50 @@ fn sign_known(args: Vec<String>, known: &str) -> Result<()> {
             to.display()
         );
     }
+    Ok(())
+}
+
+/// From this version on BAE asks before it replaces a copy that does not say so. (The other
+/// programs with an updater have asked from the beginning.)
+const SAYS_SO: [u32; 3] = [0, 2, 12];
+
+/// Whoever installed a package without that word would be asked at each update whether to keep what
+/// they had changed, and never get one by itself.
+fn says_it_is_official(package: &Path) -> Result<()> {
+    let file = package.file_name().and_then(|n| n.to_str());
+    let (product, version) = file.and_then(named).unwrap_or_default();
+    let version: Vec<u32> = version.split('.').flat_map(str::parse).collect();
+    let before = product.starts_with("BAE") && version[..] < SAYS_SO[..];
+    // (A disk image can be looked into on a Mac only, and is made there.)
+    let image = package.extension().is_some_and(|e| e == "dmg");
+    if before || image && !cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    is_official(package)
+}
+
+/// Whether BAE takes what is in `package`, or in a folder or a bundle, for its own: it says so, and
+/// every file is there as it was packed.
+pub(crate) fn is_official(package: &Path) -> Result<()> {
+    let work = tempfile::tempdir()?;
+    let root = match package.is_dir() {
+        true => package.to_owned(),
+        false => crate::delta::unpack(package, &work.path().join("package"))?,
+    };
+    let at = package.display();
+    let packed = bae_delta::Packed::read(&root);
+    let packed = packed.with_context(|| format!("{at} has no {}", bae_delta::PACKED))?;
+    ensure!(
+        packed.official,
+        "{at} does not say that it is BAE's own: pack it with cargo xtask dist --official"
+    );
+    if let Some(file) = packed.changed(&root) {
+        bail!("{at}: {file} is not as it was packed");
+    }
+    if let Some(file) = packed.files.keys().find(|file| !root.join(file).exists()) {
+        bail!("{at}: {file} is not there");
+    }
+    println!("{at}: official, {} files as packed", packed.files.len());
     Ok(())
 }
 
@@ -319,6 +366,46 @@ mod tests {
                 .to_string()
                 .contains("others can read")
         );
+    }
+
+    /// Nothing for everybody is signed that BAE would take for somebody's own copy.
+    #[cfg(unix)]
+    #[test]
+    fn only_what_says_that_it_is_official_is_signed() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("new/ed25519");
+        let key_file = file.to_str().unwrap().to_owned();
+        key(vec!["--key".into(), key_file.clone()]).unwrap();
+        let known = format!("\"{}\"", to_hex(&public_key(read(&file).unwrap())));
+        let root = folder.path().join("BAE");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("bae.exe"), "program").unwrap();
+        let signed = |version: &str| {
+            let package = folder.path().join(format!("BAE-{version}-x.zip"));
+            let mut zip = zip::ZipWriter::new(fs::File::create(&package).unwrap());
+            for file in fs::read_dir(&root).unwrap() {
+                let file = file.unwrap();
+                let options = zip::write::SimpleFileOptions::default();
+                zip.start_file(file.file_name().to_str().unwrap(), options)
+                    .unwrap();
+                zip.write_all(&fs::read(file.path()).unwrap()).unwrap();
+            }
+            zip.finish().unwrap();
+            let package = package.to_str().unwrap().to_owned();
+            sign_known(vec![package, "--key".into(), key_file.clone()], &known)
+        };
+        signed("0.2.11").unwrap();
+        assert!(signed("0.2.12").is_err());
+        bae_delta::Packed::write(&root, false).unwrap();
+        let refused = signed("0.3.0").unwrap_err().to_string();
+        assert!(refused.contains("--official"), "{refused}");
+        bae_delta::Packed::write(&root, true).unwrap();
+        signed("0.2.12").unwrap();
+        is_official(&root).unwrap();
+        fs::write(root.join("bae.exe"), "another one").unwrap();
+        assert!(signed("0.2.12").is_err());
+        fs::remove_file(root.join("bae.exe")).unwrap();
+        assert!(is_official(&root).is_err());
     }
 
     /// Each way a package can be wrong is said, with its name; the good one is not.

@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use after_effects_sys as ae;
 use bae_aex_host::ipc::CompInfo;
@@ -73,8 +74,27 @@ pub fn idle(active_comp: Option<CompInfo>, stamp: u64, script: &mut Script<'_>) 
     with_idle(active_comp, stamp, script, hooks);
 }
 
+/// The idle hooks run, or those that say what can be chosen: nobody waits for the plug-in.
+static IS_IDLE: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn is_idle() -> bool {
+    IS_IDLE.load(Ordering::Relaxed)
+}
+
+/// Runs `f`, which the plug-in does by itself.
+pub(crate) fn by_itself(f: impl FnOnce()) {
+    TURN.fetch_add(1, Ordering::Relaxed);
+    let before = IS_IDLE.swap(true, Ordering::Relaxed);
+    f();
+    IS_IDLE.store(before, Ordering::Relaxed);
+}
+
 /// Runs the idle hooks once, in [`with_idle`].
 pub(crate) fn hooks() {
+    by_itself(run_hooks);
+}
+
+fn run_hooks() {
     let hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let _doing = crate::crash::doing("an idle hook");
     for (plugin, hook, hook_refcon) in hooks {
@@ -112,6 +132,7 @@ pub(crate) fn with_idle<R>(
 ) -> R {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    TURN.fetch_add(1, Ordering::Relaxed);
     *IDLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Idle {
         active_comp,
         given: stamp,
@@ -127,11 +148,25 @@ pub(crate) fn with_idle<R>(
     r
 }
 
+/// How often plug-ins were called for something that is not a frame.
+static TURN: AtomicU64 = AtomicU64::new(0);
+
+/// A number that is another one each time a plug-in is called.
+pub(super) fn turn() -> u64 {
+    TURN.load(Ordering::Relaxed)
+}
+
+/// The plug-in is called for something the user does.
+pub(crate) fn called() {
+    TURN.fetch_add(1, Ordering::Relaxed);
+}
+
 /// Runs `f`, a command that is not of a frame: AE runs scripts plug-ins ask for in it.
 pub fn with_scripts<R>(script: &mut Script<'_>, f: impl FnOnce() -> R) -> R {
     // SAFETY: only the lifetime is erased; the pointer is taken away below, before
     // `script` goes.
     let erased: *mut Script<'static> = unsafe { std::mem::transmute(script as *mut Script<'_>) };
+    TURN.fetch_add(1, Ordering::Relaxed);
     let outer = (SCRIPT.replace(Some(erased)), AFTER.replace(None));
     let r = f();
     SCRIPT.set(outer.0);
@@ -528,11 +563,7 @@ pub(super) unsafe extern "C" fn current_timestamp(stamp: *mut ae::AEGP_TimeStamp
     let Some(out) = (unsafe { fresh(stamp) }) else {
         return bad();
     };
-    let s = IDLE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|i| i.stamp);
+    let s = idle_stamp().map(|s| s.now);
     // SAFETY: called while the plug-in runs a command or an idle hook.
     let frame = || unsafe { running() }.and_then(|call| call.frame.as_ref());
     let s = s.or_else(|| Some(frame()?.document())).unwrap_or_default();

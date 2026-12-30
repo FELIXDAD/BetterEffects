@@ -38,6 +38,9 @@ use menu::{EFFECT_CATEGORIES, MAC_APP_MENU, MENUS};
 #[cfg(test)]
 use zh::MENU_ZH;
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 pub mod script;
 mod types;
 pub use types::*;
@@ -71,6 +74,13 @@ pub fn menu_zh() -> &'static [(&'static str, &'static str)] {
 /// ones no effect module implements).
 pub fn ae_effects() -> &'static [AeEffect] {
     blob::tables().effects
+}
+
+/// The one of [`ae_effects`] with this matchName.
+pub fn ae_effect(match_name: &str) -> Option<&'static AeEffect> {
+    static BY_NAME: LazyLock<HashMap<&'static str, &'static AeEffect>> =
+        LazyLock::new(|| ae_effects().iter().map(|e| (e.match_name, e)).collect());
+    BY_NAME.get(match_name).copied()
 }
 
 /// Every AE default-shortcut command (`docs/reference/ae/shortcuts.json`) plus

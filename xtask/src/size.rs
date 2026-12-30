@@ -1,17 +1,19 @@
 //! `cargo xtask size`: release build of the app, size report and budget check.
 //!
 //! The budget lives in `tools/size-budget/budget.toml` (ARCHITECTURE §11). The verdict only
-//! depends on the stripped release binary; the optional cargo-bloat breakdown is advisory.
+//! depends on the stripped release binary, signed as in the package on macOS ([`shipped_bytes`]);
+//! the optional cargo-bloat breakdown is advisory.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::dist;
 use crate::util::{
     self, APP_BIN, APP_PACKAGE, BuildArgs, SizeRow, Target, Verdict, Workspace, human_size,
 };
@@ -163,8 +165,11 @@ struct Report<'a> {
     target: &'a str,
     profile: &'a str,
     binary: String,
+    /// As users get it ([`shipped_bytes`]): what is compared with the budget.
     bytes: u64,
     mib: f64,
+    /// As the linker left it.
+    built_bytes: u64,
     budget_mib: f64,
     budget_bytes: u64,
     headroom_bytes: i128,
@@ -195,9 +200,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
         ws.build_release_app(&target)?;
     }
     let binary = ws.existing_release_binary(&target)?;
-    let bytes = fs::metadata(&binary)
-        .with_context(|| format!("failed to stat {}", binary.display()))?
-        .len();
+    let built_bytes = file_bytes(&binary)?;
+    let bytes = shipped_bytes(&binary, &target, &ws.target_directory)?;
 
     let row = budget.row(
         format!("`{}` (app)", target.exe_name(APP_BIN)),
@@ -219,6 +223,13 @@ pub fn run(args: Vec<String>) -> Result<()> {
             "not enforced"
         }
     );
+    if bytes != built_bytes {
+        let _ = writeln!(
+            markdown,
+            "\nSigned as in the package; as built it is {}.",
+            human_size(built_bytes)
+        );
+    }
     println!("\n{markdown}");
     util::append_step_summary(&markdown)?;
 
@@ -233,6 +244,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             binary: binary.display().to_string(),
             bytes,
             mib: util::bytes_to_mib(bytes),
+            built_bytes,
             budget_mib: row.budget_mib.unwrap_or_default(),
             budget_bytes: row.budget_bytes().unwrap_or_default(),
             headroom_bytes: row.headroom_bytes().unwrap_or_default(),
@@ -264,6 +276,29 @@ pub fn run(args: Vec<String>) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn file_bytes(path: &Path) -> Result<u64> {
+    let meta = fs::metadata(path).with_context(|| format!("failed to stat {}", path.display()))?;
+    Ok(meta.len())
+}
+
+/// How large `binary` is as users get it.
+///
+/// The linker signs a Mac program by pages of 4 KiB. `cargo xtask dist` signs it again, by pages
+/// of 16 KiB, and the signature is a quarter as long: 0.24 MiB less for `bae`. So a copy in
+/// `scratch` is signed the same way and measured. Where there is no `codesign` (built on another
+/// system), the program counts as the linker left it.
+fn shipped_bytes(binary: &Path, target: &Target, scratch: &Path) -> Result<u64> {
+    if !(target.is_macos() && cfg!(target_os = "macos")) {
+        return file_bytes(binary);
+    }
+    let dir = tempfile::tempdir_in(scratch)
+        .with_context(|| format!("failed to make a folder in {}", scratch.display()))?;
+    let copy = dir.path().join(APP_BIN);
+    fs::copy(binary, &copy).with_context(|| format!("failed to copy {}", binary.display()))?;
+    dist::sign_ad_hoc(&copy)?;
+    file_bytes(&copy)
 }
 
 fn cargo_bloat_installed() -> bool {
@@ -379,6 +414,30 @@ mod tests {
                 "[app]\ndescription = \"x\"\nmax_mib = 1.0\n[app.targets.\"t\"]\nmax_mib = -1.0\n"
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_mac_program_is_measured_as_it_is_signed_in_the_package() {
+        let program = std::env::current_exe().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let built = file_bytes(&program).unwrap();
+        let host = Target::resolve(None).unwrap();
+        let shipped = shipped_bytes(&program, &host, scratch.path()).unwrap();
+        if host.is_macos() {
+            // (On Intel the linker does not sign, so it may grow.)
+            assert_ne!(shipped, built);
+        } else {
+            assert_eq!(shipped, built);
+        }
+        // The program itself is left alone, and the copy is gone.
+        assert_eq!(file_bytes(&program).unwrap(), built);
+        assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+        // Windows programs are not signed.
+        let windows = Target::resolve(Some("x86_64-pc-windows-msvc".into())).unwrap();
+        assert_eq!(
+            shipped_bytes(&program, &windows, scratch.path()).unwrap(),
+            built
         );
     }
 

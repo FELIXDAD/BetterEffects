@@ -24,6 +24,7 @@ mod mask_value;
 pub mod memory;
 pub(crate) mod missing_footage;
 pub(crate) mod package_project;
+pub(crate) mod paint_options;
 pub(crate) mod photoshop;
 pub(crate) mod photoshop_layers;
 mod placeholder;
@@ -105,6 +106,8 @@ pub enum Dialog {
     SliderValue(Box<SliderValue>),
     /// A gradient fill's or stroke's Colors (Edit Gradient...).
     GradientEditor(Box<gradient_editor::GradientEditor>),
+    /// Fill Options / Stroke Options of the Tools panel.
+    PaintOptions(Box<paint_options::PaintOptions>),
     /// A Render Queue item's Render Settings.
     RenderSettings(Box<render_output::RenderSettings>),
     /// A Render Queue item's Output Module Settings.
@@ -820,6 +823,7 @@ pub(crate) fn strings() -> Vec<&'static str> {
         mask_value::STRINGS,
         slider_value::STRINGS,
         gradient_editor::STRINGS,
+        paint_options::STRINGS,
         render_output::STRINGS,
         comp_from_selection::STRINGS,
     ]
@@ -918,6 +922,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::MaskValue(d) => d.ui(ctx, cx),
             Dialog::SliderValue(d) => d.ui(ctx, cx),
             Dialog::GradientEditor(d) => d.ui(ctx, cx),
+            Dialog::PaintOptions(d) => d.ui(ctx, cx),
             Dialog::RenderSettings(d) => d.ui(ctx, cx),
             Dialog::OutputModule(d) => d.ui(ctx, cx, &session),
             Dialog::RenderTemplates(d) => d.ui(ctx, cx, &session),

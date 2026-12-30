@@ -80,6 +80,8 @@ pub unsafe fn ask(a: &Ask) {
         }
         comments(a, &s, made);
         frames(a, &s, made);
+        solids(a, &s, made);
+        names(a, &s, made);
         keys(a, &s, made);
         expressions(a, &s, made);
         markers(a, &s);
@@ -543,6 +545,92 @@ unsafe fn frames(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
                 call!(o, AEGP_Dispose(handle));
             }
         }
+    }
+}
+
+/// The colour and size of a solid, and what comes after it, as the Item suite had it.
+unsafe fn solids(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
+    // SAFETY: as in `layer_of`.
+    unsafe {
+        let old: Option<&ae::AEGP_ItemSuite3> =
+            a.suite(ae::kAEGPItemSuite, ae::kAEGPItemSuiteVersion3 as u32);
+        let Some(old) = old else { return };
+        let (mut item, mut next) = (std::ptr::null_mut(), std::ptr::null_mut());
+        call!(s.layer, AEGP_GetLayerSourceItem(nth(s, comp, 0), &mut item));
+        let told = |about: &str| {
+            let mut c: ae::AEGP_ColorVal = zeroed();
+            let e = call!(old, AEGP_GetItemSolidColor(item, &mut c));
+            let mut size = [-7; 2];
+            let [w, h] = &mut size;
+            call!(s.item, AEGP_GetItemDimensions(item, w, h));
+            a.note(
+                ITEM,
+                &format!("5 AEGP_GetItemSolidColor {about}"),
+                e,
+                format!(
+                    "{:.3} {:.3} {:.3} {:.3} of {}x{}",
+                    c.alphaF, c.redF, c.greenF, c.blueF, size[0], size[1]
+                ),
+            );
+        };
+        told("at first");
+        let color = ae::AEGP_ColorVal {
+            alphaF: 1.0,
+            redF: 0.25,
+            greenF: 0.5,
+            blueF: 0.75,
+        };
+        let e = call!(old, AEGP_SetSolidColor(item, color));
+        a.note(ITEM, "5 AEGP_SetSolidColor", e, "");
+        let e = call!(old, AEGP_SetSolidDimensions(item, 80, 40));
+        a.note(ITEM, "5 AEGP_SetSolidDimensions", e, "");
+        told("changed");
+        let e = call!(old, AEGP_GetNextItem(item, &mut next));
+        let mut name = std::ptr::null_mut();
+        if !next.is_null() {
+            call!(s.item, AEGP_GetItemName(a.id(), next, &mut name));
+        }
+        a.note(ITEM, "5 AEGP_GetNextItem", e, a.text(name));
+        // (Later its layer is asked about at the first size.)
+        call!(old, AEGP_SetSolidDimensions(item, 64, 32));
+    }
+}
+
+/// A mask's name, longer than there is room for.
+unsafe fn names(a: &Ask, s: &Suites, comp: ae::AEGP_CompH) {
+    const M: &str = "AEGP Layer Mask Suite";
+    // SAFETY: as in `layer_of`; a buffer with room.
+    unsafe {
+        let old: Option<&ae::AEGP_MaskSuite4> =
+            a.suite(ae::kAEGPMaskSuite, ae::kAEGPMaskSuiteVersion4 as u32);
+        let Some(old) = old else { return };
+        let (mut mask, mut at) = (std::ptr::null_mut(), -7);
+        call!(old, AEGP_CreateNewMask(nth(s, comp, 0), &mut mask, &mut at));
+        if mask.is_null() {
+            return;
+        }
+        for name in [
+            c"a mask",
+            c"a mask with a name of more than thirty letters",
+            c"",
+        ] {
+            let mut to = [0 as c_char; 64];
+            for (to, from) in to.iter_mut().zip(name.to_bytes()) {
+                *to = *from as _;
+            }
+            let e = call!(old, AEGP_SetMaskName(mask, to.as_mut_ptr()));
+            let mut said = [b'*' as c_char; 80];
+            said[79] = 0;
+            let got = call!(old, AEGP_GetMaskName(mask, said.as_mut_ptr()));
+            let used = said.iter().position(|c| *c == 0).unwrap_or(0);
+            a.note(
+                M,
+                &format!("5 AEGP_SetMaskName {name:?}"),
+                e,
+                format!("{got} {used} {}", narrow(said[..].as_ptr())),
+            );
+        }
+        call!(old, AEGP_DisposeMask(mask));
     }
 }
 

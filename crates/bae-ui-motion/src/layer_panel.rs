@@ -300,6 +300,17 @@ fn with_masks(one: &EvaluatedComp, layer: &bae_anim::EvaluatedLayer) -> Evaluate
     one
 }
 
+/// `layer` as its effects see it, with its masks and its first `effects` effects, alone in a
+/// comp of its size; and where that begins.
+pub(crate) fn whole(
+    comp: &EvaluatedComp,
+    layer: &PrimPath,
+    effects: usize,
+) -> Option<(EvaluatedComp, DVec2)> {
+    let (one, min) = isolated(comp, layer, effects, true)?;
+    Some((with_masks(&one, comp.layer(layer)?), min))
+}
+
 /// Source analysis and mask editing use local bounds. Effect tools see
 /// exactly the canvas their effect reads, even before its first stroke.
 pub(crate) fn isolated(

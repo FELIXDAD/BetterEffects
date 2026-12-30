@@ -235,7 +235,7 @@ pub(super) fn encode(
     }
     let gpu = ctx.gpu.clone();
     let device = gpu.device();
-    let limit = device.limits().max_texture_dimension_2d;
+    let limit = pool.side(device);
 
     // Rasters, packed.
     let rasters: Vec<(usize, &MaskRaster)> = nodes

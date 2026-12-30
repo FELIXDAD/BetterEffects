@@ -363,3 +363,114 @@ fn a_stroke_down_the_diamonds_or_the_stopwatches_sets_each_it_crosses() {
     h.apply(&r);
     assert_eq!(all(&h), [[1; 2]; 2], "all four on");
 }
+
+/// Selected properties of different kinds answer together, and the clicked one says how; the
+/// diamond leaves those without keyframes alone (AE 26.2.1).
+#[test]
+fn selected_properties_of_different_kinds_are_keyed_together() {
+    let (mut h, mut tl, [a, b]) = two_animated();
+    let opacity = "transform:opacity";
+    let still = (b.clone(), "transform:scale".to_owned());
+    h.session().lock().selected_layers = vec![a.clone(), b.clone()];
+    h.session().lock().selected_props = vec![
+        (a.clone(), ROT.to_owned()),
+        (b.clone(), opacity.to_owned()),
+        still.clone(),
+    ];
+    let counts = |h: &H| {
+        [
+            count(h, &a, ROT),
+            count(h, &b, opacity),
+            count(h, &still.0, &still.1),
+            count(h, &a, opacity),
+        ]
+    };
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let place = |tl: &TimelinePanel| {
+        let mut rows = tl.last_swept.iter();
+        let row = rows.find(|r| r.0 == a && r.1 == ROT).unwrap();
+        (row.2.center(), row.3.center())
+    };
+    let r = {
+        let at = place(&tl).0;
+        h.click(&mut tl, at, Modifiers::NONE)
+    };
+    h.apply(&r);
+    assert_eq!(counts(&h), [2, 2, 0, 1], "the diamond");
+    h.undo();
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let r = {
+        let at = place(&tl).1;
+        h.click(&mut tl, at, Modifiers::NONE)
+    };
+    h.apply(&r);
+    assert_eq!(counts(&h), [0, 0, 0, 1], "the stopwatch off");
+    h.undo();
+    assert_eq!(counts(&h), [1, 1, 0, 1], "one step");
+}
+
+/// The stopwatch and the diamond of one of several selected properties, on layers that begin at
+/// other times too, each at the time it has there; a locked layer is left alone.
+#[test]
+fn selected_properties_of_shifted_and_locked_layers_are_keyed_each_in_its_time() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    let locked = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
+    h.run(
+        "attr.set",
+        json!({"path": locked, "attr": "locked", "value": {"type": "bool", "value": true}}),
+    );
+    let shifted = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
+    h.run(
+        "layer.shift_time",
+        json!({"layers": [shifted], "delta": -SEC}),
+    );
+    let mut tl = h.bars();
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.reveal.insert(
+            layer.clone(),
+            crate::session::Reveal::Attrs(vec![POS.into(), ROT.into()]),
+        );
+        s.selected_props = vec![
+            (layer.clone(), POS.into()),
+            (layer.clone(), ROT.into()),
+            (locked.clone(), ROT.into()),
+            (shifted.clone(), ROT.into()),
+        ];
+    }
+    // The diamond of Position (0), or its stopwatch (1).
+    let click = |h: &mut H, tl: &mut TimelinePanel, which: usize| {
+        h.frame(tl, vec![], Modifiers::NONE);
+        let (diamond, watch) = swept(tl, POS)[0];
+        let r = h.click(tl, [diamond, watch][which], Modifiers::NONE);
+        h.apply(&r);
+    };
+    let shifted_keys = |h: &H| {
+        let spec = query::attr_spec(&h.stage, &shifted, ROT).unwrap();
+        spec.keyframes.keys().copied().collect::<Vec<_>>()
+    };
+    click(&mut h, &mut tl, 1);
+    assert_eq!(shifted_keys(&h), [Time(SEC)]);
+    assert_eq!(h.times(POS), [0]);
+    assert_eq!(h.times(ROT), [0]);
+    assert!(!query::attr_spec(&h.stage, &locked, ROT).is_some_and(|a| a.is_animated()));
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session().lock().set_time(&info, Time(SEC));
+    h.run(
+        "attr.set_at",
+        json!({"path": layer, "attr": ROT, "time": SEC, "value": float(45.0)}),
+    );
+    click(&mut h, &mut tl, 0);
+    assert_eq!(h.times(POS), [0, SEC]);
+    assert_eq!(h.spec(ROT).keyframes[&Time(SEC)].value, Value::Float(45.0));
+    click(&mut h, &mut tl, 0);
+    assert_eq!(shifted_keys(&h), [Time(SEC)]);
+    assert_eq!(h.times(POS), [0]);
+    assert_eq!(h.times(ROT), [0]);
+    h.undo();
+    assert_eq!(shifted_keys(&h), [Time(SEC), Time(2 * SEC)]);
+    assert_eq!(h.times(POS), [0, SEC]);
+    assert_eq!(h.times(ROT), [0, SEC]);
+}

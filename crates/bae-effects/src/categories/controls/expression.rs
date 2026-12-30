@@ -77,7 +77,7 @@ fn control(
     let effect = Control(EffectDef {
         match_name: match_name.into(),
         name: name.into(),
-        category: "Expression Controls".into(),
+        category: bae_model::effect::EXPRESSION_CONTROLS.into(),
         plugin: None,
         params: vec![param],
         thread_safe: true,

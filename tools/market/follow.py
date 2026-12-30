@@ -50,7 +50,8 @@ def entries(folder):
 
 def curl(url, *more):
     done = subprocess.run(["curl", "-q", "--silent", "--show-error", "--fail", "--location", "--proto", "=https",
-                           "--proto-redir", "=https", "--max-time", "60", *more, url], capture_output=True, text=True)
+                           "--proto-redir", "=https", "--max-time", "60", *more, url],
+                          capture_output=True, text=True, encoding="utf-8")
     if done.returncode == 22:
         return None
     if done.returncode:
@@ -232,6 +233,7 @@ def issue(ours, state):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     options.add_argument("what", choices=["look", "check", "write"])
     options.add_argument("--market", type=Path, required=True)

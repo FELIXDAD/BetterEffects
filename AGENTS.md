@@ -1,5 +1,7 @@
 # 给开发 Agent 的规则
 
+替用户改他自己那份 BAE、不参与本仓库开发的，先看 [`docs/user/change-bae.md`](docs/user/change-bae.md)：多数想法做成插件或脚本就行。
+
 开始工作前必须读：
 
 1. `docs/VISION.md`：要做什么、为什么

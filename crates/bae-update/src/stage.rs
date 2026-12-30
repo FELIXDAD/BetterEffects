@@ -21,12 +21,13 @@ use crate::{Go, Problem, Product, Version};
 const STARTS_WITHIN: Duration = Duration::from_secs(90);
 
 /// Unpacks a package, which was checked, so that `version` waits in `place`; or, where it is
-/// what differs (`delta`), makes the version of the installed one.
+/// what differs (`delta`), makes the version of the installed one. `keep`: [`State::keep`].
 pub(crate) fn unpack(
     product: &Product,
     place: &Place,
     (package, delta): (&Path, bool),
     version: Version,
+    keep: Option<&str>,
     go: &Go,
 ) -> Result<(), Problem> {
     place.prepare()?;
@@ -97,6 +98,8 @@ pub(crate) fn unpack(
         to: version.to_string(),
         phase: Phase::Ready,
         added: Vec::new(),
+        keep: keep.map(str::to_owned),
+        kept: None,
         files,
         starts: 0,
         returns: 0,
@@ -262,7 +265,7 @@ pub(crate) fn same(one: &Path, other: &Path) -> io::Result<bool> {
 }
 
 /// Every file under `root`, with `/`.
-fn files_in(root: &Path) -> io::Result<Vec<String>> {
+pub(crate) fn files_in(root: &Path) -> io::Result<Vec<String>> {
     let mut found = Vec::new();
     let mut folders = vec![root.to_owned()];
     while let Some(folder) = folders.pop() {

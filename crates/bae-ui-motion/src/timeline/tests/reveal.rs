@@ -311,3 +311,61 @@ fn there_is_no_empty_place_between_the_marks_before_a_name() {
     h.click(&mut tl, arrow + vec2(8.0 + 32.0, 0.0), Modifiers::NONE);
     assert_eq!(h.session().lock().selected_props, [rotation]);
 }
+
+/// Enable Time Remapping lists Time Remap: a closed layer opens on it alone, it comes beside what
+/// P has listed, and a layer twirled open lists all it has as before, Time Remap first (AE
+/// 26.2.1).
+#[test]
+fn enabled_time_remapping_is_listed() {
+    let mut h = H::new();
+    let inner = h.run("comp.create", json!({"width": 64, "height": 36, "fps": 30}))["path"].clone();
+    let layer = path(
+        &h.run(
+            "layer.create",
+            json!({"comp": h.comp, "kind": "pre_comp", "source": inner}),
+        )["path"],
+    );
+    let mut tl = TimelinePanel::default();
+    {
+        let s = h.session();
+        let mut s = s.lock();
+        s.selected_layers = vec![layer.clone()];
+        s.graph_editor = false;
+    }
+    let shown = |h: &H, tl: &mut TimelinePanel| -> Vec<String> {
+        let s = h.session();
+        let rows = tl.prop_rows(&h.stage, &h.comp, &s.lock());
+        rows.into_iter().map(|(_, attr)| attr).collect()
+    };
+    let toggle = |h: &mut H, tl: &mut TimelinePanel| {
+        h.frame(tl, Vec::new(), Modifiers::NONE);
+        let r = h.action(tl, Invocation::new(ids::TIME_REMAP));
+        h.apply(&r);
+        h.frame(tl, Vec::new(), Modifiers::NONE);
+    };
+    let remap = "time_remap";
+    // Closed.
+    toggle(&mut h, &mut tl);
+    assert_eq!(shown(&h, &mut tl), [remap]);
+    toggle(&mut h, &mut tl);
+    assert!(shown(&h, &mut tl).is_empty(), "off again");
+    // With P.
+    let p = json!({"what": POS, "add": false});
+    h.action(&mut tl, Invocation::with_params(ids::REVEAL, p));
+    assert_eq!(shown(&h, &mut tl), [POS]);
+    toggle(&mut h, &mut tl);
+    assert_eq!(shown(&h, &mut tl), [remap, POS]);
+    toggle(&mut h, &mut tl);
+    assert_eq!(shown(&h, &mut tl), [POS]);
+    // Twirled open, its Transform too.
+    h.session().lock().reveal.clear();
+    tl.expanded.insert(layer.to_string());
+    tl.expanded.insert(format!("{layer}#transform"));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let before = shown(&h, &mut tl);
+    assert!(before.contains(&SCALE.to_owned()), "{before:?}");
+    toggle(&mut h, &mut tl);
+    let after = shown(&h, &mut tl);
+    assert_eq!(after[0], remap);
+    assert_eq!(after[1..], before);
+}

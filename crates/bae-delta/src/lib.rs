@@ -11,6 +11,9 @@ mod make;
 #[cfg(feature = "make")]
 pub use make::make;
 
+mod packed;
+pub use packed::{FILE as PACKED, Packed};
+
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};

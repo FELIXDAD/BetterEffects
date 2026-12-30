@@ -877,8 +877,27 @@ fn animator_node(stage: &Stage, animator: &PrimPath, n: usize) -> Node {
             .filter(|a| query::attr_spec(stage, animator, a).is_some())
             .map(|a| prop(stage, animator, a, per_char_3d)),
     );
-    // Variable Font Axes come last (AE's Font Axis properties).
+    // Variable Font Axes come last (AE's Font Axis properties), in the order they were added in.
     if let Some(view) = stage.prim(animator) {
+        children.extend(
+            bae_model::font_axis::all(&view)
+                .into_iter()
+                .map(|(tag, axis)| {
+                    let mut node = prop(
+                        stage,
+                        animator,
+                        &format!("{}{tag}", bae_model::font_axis::PREFIX),
+                        false,
+                    );
+                    // An axis without a name of OpenType's has the font's.
+                    let named =
+                        axis.filter(|a| common::font_axis_name(&tag) == tag && !a.name.is_empty());
+                    if let (Node::Prop { label, .. }, Some(axis)) = (&mut node, named) {
+                        *label = tr("Font Axis @0").replace("@0", &axis.name);
+                    }
+                    node
+                }),
+        );
         children.extend(
             view.attr_names()
                 .into_iter()

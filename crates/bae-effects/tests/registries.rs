@@ -50,6 +50,26 @@ fn effects_are_found_by_name_without_an_interface() {
     assert_eq!(blur.params[0].name, "Blurriness");
     assert!(lookup("Nobody's Effect").is_none());
 
+    // What an AE project has left of a plug-in's long name, for its parameters' names too.
+    let name = "com.example.lights-and-glows/lamp";
+    let def = bae_model::EffectDef {
+        match_name: name.into(),
+        name: "Lamp".into(),
+        params: blur.params.clone(),
+        plugin: None,
+        ..blur.clone()
+    };
+    let all = registries::global().unwrap();
+    let owner = bae_app::Owner::plugin("test");
+    all.defs.register(owner, name, def).unwrap();
+    let short = bae_model::effect::ae_name(name);
+    assert_eq!(lookup(short).expect("Lamp").match_name, name);
+    let names = registries::ParamNames(all);
+    assert_eq!(
+        bae_anim::EffectParams::id(&names, short, "Blurriness"),
+        Some(1)
+    );
+
     let mut stage = Stage::new();
     let author = AuthorId::new("user:test").unwrap();
     stage.transact::<_, bae_model::ModelError>(&author, "scene", |tx| {

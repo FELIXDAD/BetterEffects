@@ -315,7 +315,7 @@ impl Own {
             let next = next.or_else(|| self.hover(ui, asked.hover, event));
             if let Some(event) = next {
                 self.waiting = Some(ui.input(|i| i.time));
-                if event.kind != UiEventKind::Hover {
+                if !event.kind.is_quiet() {
                     self.look = Some(look);
                 }
                 let request = Request {
@@ -506,6 +506,15 @@ impl Own {
         event: impl Fn(UiEventKind, Pos2, u32) -> UiEvent,
     ) -> Option<UiEvent> {
         const OFTEN: f64 = 0.03;
+        // It left: what the plug-in marked under it is drawn without.
+        if at.is_none()
+            && !self.held
+            && let Some((point, _)) = self.hovered.take()
+        {
+            (self.on, self.cursor) = (false, 0);
+            let left = event(UiEventKind::Left, Pos2::ZERO, 0);
+            return Some(UiEvent { point, ..left });
+        }
         let event = event(UiEventKind::Hover, at.filter(|_| !self.held)?, 0);
         let now = ui.input(|i| i.time);
         if let Some((before, when)) = self.hovered {

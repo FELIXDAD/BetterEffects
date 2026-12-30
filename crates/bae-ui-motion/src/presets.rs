@@ -106,6 +106,7 @@ impl From<PresetContent> for Parts {
         let notes = [
             note(SKIPPED, &content.skipped),
             note(UNUSED, &content.unused),
+            (content.without_names).then(|| tr(WITHOUT_NAMES).to_owned()),
         ];
         Self {
             notes: notes.into_iter().flatten().collect(),
@@ -684,6 +685,9 @@ const SKIPPED: &str = "BAE cannot apply these parts of the preset yet, so they w
 /// The alert listing what an AE preset sets that BAE keeps but does not use.
 const UNUSED: &str = "BAE keeps these settings of the preset but does not use them yet:";
 
+/// The alert for a preset of BAE before 0.2.7 with expression controls.
+const WITHOUT_NAMES: &str = "An earlier version of BAE saved this preset, without the names and the expressions of its effects.";
+
 pub(crate) fn apply_to_layers(
     cx: &mut PanelContext<'_>,
     layers: &[PrimPath],
@@ -795,6 +799,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("* Animation Presets", "* 动画预设"),
     (SKIPPED, "此预设中有以下部分 BAE 还不能应用，已略过："),
     (UNUSED, "此预设中的以下设置 BAE 已保留，但暂时还不会用到："),
+    (
+        WITHOUT_NAMES,
+        "这份预设是旧版 BAE 存的，效果的名字和表达式没有存进去。",
+    ),
     (
         "Save Selection as Animation Preset",
         "将所选效果另存为动画预设",

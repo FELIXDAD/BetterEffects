@@ -13,6 +13,7 @@ use serde_json::json;
 
 pub(crate) mod audio;
 mod properties;
+pub(crate) use properties::paint_gradient;
 
 pub use properties::PropertiesPanel;
 
@@ -315,6 +316,7 @@ fn prop_row(
                     mixed,
                     unlinked: !query::constrained(stage, path, attr),
                     range: common::value_range(stage, path, attr),
+                    places: common::axis_places(attr, common::value_range(stage, path, attr)),
                     ..Default::default()
                 };
                 let right = left + size.x - PROP_MARGIN;

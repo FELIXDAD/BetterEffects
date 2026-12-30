@@ -161,16 +161,31 @@ fn animate_text_adds_an_animator_that_the_timeline_shows() {
     for want in ["X Rotation", "Y Rotation", "Z Rotation"] {
         assert!(got.iter().any(|g| g == want), "{want} in {got:?}");
     }
-    // Variable Font Axes: AE's "Font Axis @0", named after the axis.
+    // Variable Font Axes: AE's "Font Axis @0", named after the axis: by OpenType, or by the font.
+    let data = include_bytes!("../../../../bae-text/tests/fonts/axes.ttf").to_vec();
+    let fonts = bae_text::system_fonts();
+    let mut fonts = fonts.lock();
+    let system = fonts.get_or_insert_with(bae_text::FontSystem::new);
+    system.register_font_data(data);
+    drop(fonts);
+    let doc = bae_model::TextDocument::new("Hello", "BAEFixtureAxes-Regular", 60.0);
+    let doc = serde_json::to_value(Value::TextDocument(Box::new(doc))).unwrap();
+    h.run(
+        "attr.set",
+        json!({"path": text, "attr": "text:source", "value": doc}),
+    );
     h.run(
         "text.animate",
         json!({"layers": [text], "property": "font_axes", "axes": ["wght", "XOPQ"]}),
     );
     let mut got = Vec::new();
     labels(&crate::props::layer_tree(&h.stage, &text), &mut got);
-    for want in ["Font Axis Weight", "Font Axis XOPQ"] {
+    for want in ["Font Axis Weight", "Font Axis Thick Stroke"] {
         assert!(got.iter().any(|g| g == want), "{want} in {got:?}");
     }
+    // One of BAE up to 0.2.11 says that it is something else.
+    let older = crate::common::attr_label(None, "animator:axis:wght", false);
+    assert_eq!(older, "Font Axis Weight (offset)");
 }
 
 #[test]
@@ -1794,4 +1809,163 @@ fn a_guide_layer_has_its_mark_before_the_name() {
     );
     assert_eq!(name_at(&mut h, &mut tl) - plain, 16.0);
     assert!(heard(&mut h, &mut tl));
+}
+
+/// The middle of the row of the layer at `row` from the top, `x` points right of where `column`
+/// begins.
+fn at_row(tl: &TimelinePanel, row: f32, column: crate::timeline::Column, x: f32) -> Pos2 {
+    let (cols, top) = tl.last_cols.clone().unwrap();
+    pos2(
+        top.x + cols.x(column) + x,
+        top.y + (row + 0.5) * crate::timeline::ROW_H,
+    )
+}
+
+/// The arrow of one of several selected layers opens or closes them all, as the clicked one goes;
+/// with Cmd/Ctrl every group in them; one that is not selected is alone (AE 26.2.1).
+#[test]
+fn the_arrow_of_one_of_several_selected_layers_answers_for_all() {
+    let mut h = H::new();
+    let mut add = || path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
+    let (b, c, d) = (add(), add(), add());
+    let a = h.layer.clone();
+    let mut tl = TimelinePanel::default();
+    h.session().lock().graph_editor = false;
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    // From the top: d, c, b, a.
+    let click = |h: &mut H, tl: &mut TimelinePanel, layer: &PrimPath, mods| {
+        h.frame(tl, Vec::new(), Modifiers::NONE);
+        let bar = tl.last_bars.iter().find(|(l, _)| l == layer).unwrap().1;
+        let (cols, top) = tl.last_cols.clone().unwrap();
+        let at = pos2(
+            top.x + cols.right(crate::timeline::Column::Av) + 7.0,
+            bar.center().y,
+        );
+        h.click(tl, at, mods);
+    };
+    let open = |tl: &TimelinePanel| [&a, &b, &c, &d].map(|l| tl.expanded.contains(l.as_str()));
+    click(&mut h, &mut tl, &a, Modifiers::NONE);
+    assert_eq!(open(&tl), [true, false, false, false]);
+    h.session().lock().selected_layers = vec![a.clone(), b.clone(), c.clone()];
+    click(&mut h, &mut tl, &a, Modifiers::NONE);
+    assert_eq!(open(&tl), [false; 4], "a was open: all close");
+    click(&mut h, &mut tl, &b, Modifiers::NONE);
+    assert_eq!(open(&tl), [true, true, true, false]);
+    let groups = |tl: &TimelinePanel, l: &PrimPath| tl.expanded.contains(&format!("{l}#transform"));
+    click(&mut h, &mut tl, &b, Modifiers::NONE);
+    click(&mut h, &mut tl, &b, cmd());
+    assert_eq!(open(&tl), [true, true, true, false]);
+    assert!([&a, &b, &c].iter().all(|l| groups(&tl, l)), "every group");
+    click(&mut h, &mut tl, &c, cmd());
+    assert!(tl.expanded.is_empty(), "{:?}", tl.expanded);
+    click(&mut h, &mut tl, &d, Modifiers::NONE);
+    assert_eq!(open(&tl), [false, false, false, true], "alone");
+    assert_eq!(h.session().lock().selected_layers.len(), 3);
+}
+
+/// A dragged layer lands between the rows it is dropped between, also where more layers follow
+/// below the last row in sight; held at the edge, the rows go by (AE 26.2.1).
+#[test]
+fn a_dragged_layer_scrolls_the_list_and_lands_where_it_is_dropped() {
+    let mut h = H::new();
+    for _ in 1..80 {
+        h.run("layer.create", json!({"comp": h.comp, "kind": "null"}));
+    }
+    let order = |h: &H| query::comp_layers(&h.stage, &h.comp);
+    let before = order(&h);
+    let mut tl = TimelinePanel::default();
+    h.session().lock().graph_editor = false;
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let name = |tl: &TimelinePanel, row: f32| at_row(tl, row, crate::timeline::Column::Name, 40.0);
+    // A little up and dropped above itself: nothing moves.
+    let (from, to) = (name(&tl, 5.0), name(&tl, 4.55));
+    let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+    assert!(r.invocations.is_empty(), "{:?}", r.invocations);
+    // Below the row in the middle.
+    let (from, to) = (name(&tl, 5.0), name(&tl, 10.4));
+    let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(order(&h).iter().position(|l| *l == before[5]), Some(10));
+    h.undo();
+    // Held in the last row in sight: more rows come.
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let shown = tl.last_bars.len();
+    assert!(shown < 80, "they do not all fit");
+    let from = name(&tl, 0.0);
+    // (Five points above the foot: the last row may be cut there.)
+    let last = pos2(from.x, 800.0 - crate::timeline::FOOT_H - 5.0);
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+    h.frame(
+        &mut tl,
+        vec![button(from, true, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    let middle = from + (last - from) / 2.0;
+    h.frame(&mut tl, vec![Event::PointerMoved(middle)], Modifiers::NONE);
+    for _ in 0..10 {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    assert_eq!(tl.rows_offset, 0.0, "not in the middle");
+    h.frame(&mut tl, vec![Event::PointerMoved(last)], Modifiers::NONE);
+    for _ in 0..60 {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    let rows = tl.rows_offset / crate::timeline::ROW_H;
+    assert!((3.0..42.0).contains(&rows), "{rows} rows in a second");
+    let r = h.frame(
+        &mut tl,
+        vec![button(last, false, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    h.apply(&r);
+    let place = order(&h).iter().position(|l| *l == before[0]).unwrap() as f32;
+    // The line is between two rows; the layer was above them.
+    let expected = (last.y - from.y) / crate::timeline::ROW_H + rows - 0.5;
+    assert!((place - expected).abs() <= 2.0, "{place}, not {expected}");
+}
+
+/// Return with an effect selected renames it in its row; where the layer is folded, though
+/// Effect Controls has the effect selected, it renames the layer (AE 26.2.1).
+#[test]
+fn return_renames_the_effect_whose_row_shows() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    h.reg = {
+        let mut reg = CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut reg);
+        let defs = std::sync::Arc::new(bae_app::Registry::new());
+        let slider = bae_model::EffectDef {
+            match_name: "ADBE Slider Control".into(),
+            name: "Slider Control".into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: false,
+        };
+        let owner = bae_app::Owner::plugin("test");
+        defs.register(owner, "slider", slider).unwrap();
+        bae_motion::effect::register_effect_commands(&mut reg, defs);
+        reg
+    };
+    let params = json!({"layers": [layer], "match_name": "ADBE Slider Control"});
+    let effect = path(&h.run("effect.apply", params)["effects"][0]);
+    h.session().lock().select_effects(vec![effect.clone()]);
+
+    let mut tl = TimelinePanel::default();
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.frame(&mut tl, vec![press(egui::Key::Enter)], Modifiers::NONE);
+    assert_eq!(tl.renaming(), Some(&layer));
+    assert!(tl.rename_group.is_none());
+
+    let mut tl = TimelinePanel::default();
+    tl.expanded.insert(layer.to_string());
+    tl.expanded.insert(format!("{layer}#effects"));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.frame(&mut tl, vec![press(egui::Key::Enter)], Modifiers::NONE);
+    let row = format!("{layer}#{effect}");
+    let shown = crate::effects::instance_name(&h.stage, &effect);
+    assert_eq!(tl.rename_group, Some((row, shown)));
+    assert_eq!(tl.renaming(), None);
 }
