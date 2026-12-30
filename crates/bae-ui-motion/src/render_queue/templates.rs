@@ -207,6 +207,8 @@ impl Render {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Output {
     format: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    writer_options: Vec<u8>,
     alpha: bool,
     mbps: f64,
     /// Templates saved before it was stored wrote PCM, like new modules.
@@ -244,6 +246,7 @@ impl Output {
     pub fn capture(module: &QueueOutput) -> Self {
         Self {
             format: module.format.name().into(),
+            writer_options: module.writer_options.clone(),
             alpha: module.channels != Channels::Rgb,
             mbps: module.bit_rate_mbps,
             pcm_audio: module.pcm_audio,
@@ -268,6 +271,7 @@ impl Output {
     ) -> Self {
         Self {
             format: format.name().into(),
+            writer_options: Vec::new(),
             alpha: channels != 0,
             mbps,
             pcm_audio: true,
@@ -298,6 +302,9 @@ impl Output {
             return;
         };
         module.set_format(format);
+        if matches!(format, ExportFormat::Installed(_)) {
+            module.writer_options.clone_from(&self.writer_options);
+        }
         module.channels = channels;
         module.bit_rate_mbps = rate;
         module.constant_bit_rate = self.constant_bit_rate;
@@ -318,9 +325,13 @@ impl Output {
 
     /// `module` has exactly these settings.
     pub fn matches(&self, module: &QueueOutput) -> bool {
+        if self.settings().is_none() {
+            return false;
+        }
         let mut copy = module.clone();
         self.apply(&mut copy);
         copy.format == module.format
+            && copy.writer_options == module.writer_options
             && copy.channels == module.channels
             && (!has_bit_rate(module.format)
                 || (copy.bit_rate_mbps - module.bit_rate_mbps).abs() < 1e-6)
@@ -701,7 +712,10 @@ pub(crate) fn apply_output(
     name: &str,
 ) -> bool {
     let user = library.and_then(|l| l.outputs.get(name));
-    if let Some(user) = user.filter(|p| p.settings().is_some()) {
+    if let Some(user) = user {
+        if user.settings().is_none() {
+            return false;
+        }
         user.apply(module);
         module.template = Some(name.to_owned());
         return true;

@@ -269,7 +269,7 @@ pub(crate) fn output_summary(module: &QueueOutput) -> Vec<(&'static str, String)
     {
         lines.push(("Size:", format!("{w} x {h}")));
     }
-    if !module.format.is_image() && module.format != ExportFormat::Gif {
+    if module.format.carries_audio() {
         let audio = module.audio;
         lines.push(("Audio:", format!("{} kHz", f64::from(audio.rate) / 1000.0)));
     }
@@ -401,7 +401,8 @@ pub fn format_available(format: ExportFormat) -> bool {
     }
     // Animation movies are written by BAE itself on every platform, ProRes where the system
     // has no encoder.
-    format == ExportFormat::Wav
+    matches!(format, ExportFormat::Installed(_))
+        || format == ExportFormat::Wav
         || format == ExportFormat::Gif
         || format == ExportFormat::QuickTimeAnimation
         || format.is_prores()
@@ -838,6 +839,8 @@ pub struct QueueOutput {
     template: Option<String>,
     /// Output format.
     pub format: ExportFormat,
+    /// Flattened settings for the selected movie module.
+    pub(crate) writer_options: Vec<u8>,
     /// Output file; for sequences a pattern (`name_[####].png`).
     pub output: String,
     /// Channels written.
@@ -986,6 +989,7 @@ impl QueueOutput {
             naming,
             template: None,
             format,
+            writer_options: Vec::new(),
             output,
             channels: default_channels(format),
             bit_rate_mbps: DEFAULT_BIT_RATE_MBPS,
@@ -1038,6 +1042,9 @@ impl QueueOutput {
     /// channels to the format's default.
     pub fn set_format(&mut self, format: ExportFormat) {
         let from = self.format;
+        if from != format {
+            self.writer_options.clear();
+        }
         self.format = format;
         self.channels = default_channels(format);
         self.bits = default_bits(format);
@@ -1052,9 +1059,10 @@ impl QueueOutput {
             self.audio.rate = 48_000;
         }
         let path = Path::new(&self.output);
-        if !path.extension().is_some_and(|e| {
-            ExportFormat::parse(&e.to_string_lossy().to_ascii_lowercase()).is_some()
-        }) {
+        if !path
+            .extension()
+            .is_some_and(|e| known_extension(e).is_some())
+        {
             return;
         }
         let stem = path
@@ -1854,6 +1862,7 @@ fn export_settings(
     audio_block: Option<Time>,
 ) -> ExportSettings {
     let mut settings = ExportSettings::new(job.format, output);
+    settings.writer_options.clone_from(&job.writer_options);
     // Colour bars nobody asked for do not belong in the movie.
     settings.stop_at_unreadable = true;
     if let Some(duration) = audio_block {
@@ -1864,7 +1873,7 @@ fn export_settings(
         settings.frames_in_flight = threads.min(bae_render::export::READBACK_DEPTH);
     }
     settings.pcm_audio = job.pcm_audio && job.format.is_quicktime();
-    if !job.format.is_image() && job.format != ExportFormat::Gif {
+    if job.format.carries_audio() {
         settings.audio = job.audio.export();
         if job.format == ExportFormat::Wav {
             settings.audio.output = bae_render::export::AudioOutput::On;
@@ -2453,6 +2462,13 @@ const LAYER_TOO_LARGE: &str = "The render stopped at frame {frame}: layer “{la
 const NO_MEMORY: &str = "There is not enough graphics memory for frame {frame}, so the render stopped there. Close other programs that use the graphics card, render at a lower resolution, or turn off Enable Multi-Frame Rendering in Preferences > Memory & CPU, then render again.";
 const GPU_STOPPED: &str = "The GPU stopped drawing, so the frames would come out black. Save the project and restart BAE, then render again.";
 
+// Only for replacing a suffix. A matching extension never chooses a module.
+fn known_extension(ext: &std::ffi::OsStr) -> Option<ExportFormat> {
+    let ext = ext.to_str()?;
+    ExportFormat::parse(&ext.to_ascii_lowercase())
+        .or_else(|| ExportFormat::writers().find(|f| ext.eq_ignore_ascii_case(f.extension())))
+}
+
 /// The output file to write (AE rules):
 /// - an empty one is refused (it would land in the process's working
 ///   directory, `/` for an app started from Finder);
@@ -2490,11 +2506,15 @@ fn output_path_if(
     if is_folder || output.file_name().is_none() || is_folder_there(output) {
         return Ok(output.join(default_file_name(comp, format)));
     }
-    let known = output
-        .extension()
-        .and_then(|e| ExportFormat::parse(&e.to_string_lossy().to_ascii_lowercase()));
+    let known = output.extension().and_then(known_extension);
     Ok(match known {
-        Some(f) if f == format => output.to_owned(),
+        Some(f)
+            if f == format
+                || (matches!(format, ExportFormat::Installed(_))
+                    && f.extension() == format.extension()) =>
+        {
+            output.to_owned()
+        }
         Some(_) => output.with_extension(format.extension()),
         None => {
             let mut name = output.file_name().unwrap_or_default().to_os_string();
@@ -2601,7 +2621,7 @@ impl Place {
 /// format (`None` when it matches or there is none yet).
 fn extension_follows_format(output: &str, format: ExportFormat) -> Option<&'static str> {
     let ext = Path::new(output.trim()).extension()?;
-    let typed = ExportFormat::parse(&ext.to_string_lossy().to_ascii_lowercase())?;
+    let typed = known_extension(ext)?;
     (typed.extension() != format.extension()).then(|| format.extension())
 }
 
@@ -4239,6 +4259,7 @@ fn item_ui(
 /// The format's name in AE's output module (translated with `tr`).
 pub(crate) fn format_label(format: ExportFormat) -> &'static str {
     match format {
+        ExportFormat::Installed(key) => key.writer().name(),
         ExportFormat::Png => "PNG Sequence",
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
@@ -4755,6 +4776,85 @@ mod tests {
 
     /// Bitrate Encoding is part of an output module template; templates
     /// saved before it are VBR, 1 pass.
+    #[test]
+    #[ignore = "owns the one-time startup list of movie modules"]
+    fn installed_movie_module_round_trips_its_id_suffix_and_private_options() {
+        use bae_media::export::MovieWriter;
+        use bae_media::{EncodeSettings, Encoder, EncoderFormat, MediaEncoders, MediaError};
+
+        struct TestWriter(&'static str, &'static str);
+        impl EncoderFormat for TestWriter {
+            fn id(&self) -> &str {
+                self.0
+            }
+            fn supports(&self, _: &EncodeSettings) -> bool {
+                true
+            }
+            fn create(&self, _: &EncodeSettings) -> Result<Box<dyn Encoder>, MediaError> {
+                panic!("choosing a format must not create a file")
+            }
+        }
+
+        impl MovieWriter for TestWriter {
+            fn name(&self) -> &str {
+                "Shared name"
+            }
+            fn extension(&self) -> &str {
+                self.1
+            }
+            fn carries_alpha(&self) -> bool {
+                self.1 == "b3o"
+            }
+        }
+
+        let before = ExportFormat::parse("mov");
+        let mut out = QueueOutput::new(
+            ExportFormat::Png,
+            "clip_[####].png".into(),
+            Default::default(),
+        );
+        MediaEncoders::install_writers(vec![
+            Arc::new(TestWriter("test/2", "b3o")),
+            Arc::new(TestWriter("test/1", "mov")),
+        ]);
+        let a = ExportFormat::parse("test/1").unwrap();
+        let b = ExportFormat::parse("test/2").unwrap();
+        assert_eq!(ExportFormat::parse("mov"), before);
+        assert_eq!(ExportFormat::parse("b3o"), None);
+        assert_eq!(format_label(a), format_label(b));
+        assert!(format_available(a) && format_available(b));
+        assert!(!a.is_quicktime() && !a.carries_audio() && !a.carries_alpha());
+        assert!(b.carries_alpha() && !b.carries_audio());
+        out.set_format(b);
+        assert_eq!(out.output, "clip.b3o");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(&out.output);
+        assert_eq!(output_path(&path, b, "comp").unwrap(), path);
+        out.writer_options = vec![255, 0, 7];
+        let saved = serde_json::to_string(&templates::Output::capture(&out)).unwrap();
+        let template: templates::Output = serde_json::from_str(&saved).unwrap();
+        assert!(template.matches(&out));
+        out.set_format(a);
+        assert_eq!(out.output, "clip.mov");
+        assert!(out.writer_options.is_empty());
+        assert!(!template.matches(&out));
+        template.apply(&mut out);
+        assert_eq!(out.format, b);
+        assert_eq!(out.output, "clip.b3o");
+        let job = export_settings(&out, path, None, None);
+        assert_eq!(job.writer_options, [255, 0, 7]);
+        out.writer_options[2] = 8;
+        assert!(!template.matches(&out));
+        let missing: templates::Output =
+            serde_json::from_str(&saved.replace("test/2", "gone")).unwrap();
+        missing.apply(&mut out);
+        assert_eq!(out.writer_options[2], 8);
+        assert!(!missing.matches(&out));
+        out.set_format(ExportFormat::Png);
+        assert_eq!(out.output, "clip_[####].png");
+        assert!(out.writer_options.is_empty());
+    }
+
     #[test]
     fn output_templates_keep_the_bitrate_encoding() {
         let module = |constant| QueueOutput {
