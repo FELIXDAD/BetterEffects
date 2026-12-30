@@ -32,6 +32,42 @@ pub(crate) fn layer_rect(params: &EffectParams<'_>) -> IRect {
     )
 }
 
+/// What an effect goes by that takes a size in percent of its picture, or maps or repeats all
+/// of it. An effect before it may have drawn around the layer, or moved it: measured in AE
+/// 26.2.1 after Motion Tile, Drop Shadow and Transform, effect by effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Extent {
+    /// The layer, whatever was drawn.
+    Layer,
+    /// The layer and what was drawn around it.
+    Grown,
+    /// What was drawn.
+    Drawn,
+}
+
+/// That in render pixels, where the layer is known.
+pub(crate) fn extent(params: &EffectParams<'_>, of: Extent) -> IRect {
+    let layer = layer_rect(params);
+    // (Below full resolution the two may be rounded to a pixel more or less.)
+    let same = |all: &IRect| all.inflate(1).contains(&layer) && layer.inflate(1).contains(all);
+    match params.input_all.filter(|all| !all.is_empty() && !same(all)) {
+        Some(all) if of == Extent::Grown => layer.union(&all),
+        Some(all) if of == Extent::Drawn => all,
+        _ => layer,
+    }
+}
+
+/// Where an effect that goes by `of` draws at most, of a picture that covers `input`: one that
+/// goes by the layer and what was drawn around it draws all over that, also where a picture
+/// that was moved left the layer empty (AE 26.2.1).
+pub(crate) fn drawn_over(params: &EffectParams<'_>, of: Extent, input: IRect) -> IRect {
+    let all = extent(params, of);
+    match of == Extent::Grown && !all.is_empty() && all != layer_rect(params) {
+        true => input.union(&all),
+        false => input,
+    }
+}
+
 pub(crate) fn pixel_rect(rect: IRect, scale: f64) -> IRect {
     let [x0, y0, x1, y1] = rect4(rect).map(|p| (f64::from(p) * scale).round() as i32);
     IRect::new(x0, y0, x1, y1)
