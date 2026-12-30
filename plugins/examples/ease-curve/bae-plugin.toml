@@ -1,0 +1,17 @@
+schema_version = 1
+
+[plugin]
+id = "com.example.ease-curve"
+name = "Ease Curve"
+version = "1.0.0"
+license = "Apache-2.0"
+api = "1.1"
+host = ">=0.2.14"
+
+[permissions]
+project = "write"
+
+[[panel]]
+id = "curve"
+name = "Ease Curve"
+page = "index.html"
