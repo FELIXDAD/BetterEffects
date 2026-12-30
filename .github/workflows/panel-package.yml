@@ -1,0 +1,60 @@
+name: Panel packages on Linux
+on:
+  push:
+    branches: [tmp/feedback-ext-core]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+      - name: Confirm old behaviour
+        run: |
+          set -o pipefail
+          git restore --source=4a7365bf0df -- crates/bae-plugin-sdk crates/bae-plugin crates/bae-market sdk/c/bae_plugin.h plugins/examples/duotone-rs
+          out="$RUNNER_TEMP/results/red.log"
+          cargo test --locked --no-fail-fast -p bae-plugin -p bae-market --test host --test manifest --test installing -- project_shader_is_checked panel_pages_are_local a_panel_alone panel_package_preserves >"$out" 2>&1 && exit 1
+          tail -70 "$out"
+          for test in project_shader_is_checked panel_pages_are_local a_panel_alone panel_package_preserves; do
+            grep -E "test $test.*FAILED" "$out"
+          done
+      - name: Validate panels and older packages
+        if: always()
+        run: |
+          set -eo pipefail
+          git restore --source=HEAD -- crates/bae-plugin-sdk crates/bae-plugin crates/bae-market sdk/c/bae_plugin.h plugins/examples/duotone-rs
+          out="$RUNNER_TEMP/results"
+          cargo test --locked --no-fail-fast -p bae-plugin -p bae-market --test host --test manifest --test installing -- project_shader_is_checked panel_pages_are_local a_panel_alone panel_package_preserves validation_errors a_project_does_not_install a_package_is_the_same an_effect_that_may_never_end discovery_and_version_selection 2>&1 | tee "$out/green.log" | tail -65
+          cargo test --locked -p bae-plugin-sdk --lib -- version::tests abi::tests 2>&1 | tee "$out/sdk.log" | tail -45
+          cargo test --locked -p bae-market --lib -- only_code_is_asked_for a_package_has_nothing 2>&1 | tee "$out/ask.log" | tail -35
+      - name: Lint panel packages
+        if: always()
+        run: |
+          set -eo pipefail
+          cargo clippy --locked -p bae-plugin-sdk -p bae-plugin -p bae-market --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/lint.log" | tail -60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-packages
+          path: ${{ runner.temp }}/results
+          retention-days: 3
