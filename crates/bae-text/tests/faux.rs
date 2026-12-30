@@ -149,7 +149,8 @@ fn a_missing_font_is_drawn_as_after_effects_does_for_its_script() {
     let chinese = [1.9, -64.6, 137.9, 61.2];
     let korean = [2.1, -62.7, 135.4, 63.8];
     let han = [3.6, -66.8, 146.2, 74.2];
-    // (That font has no U+56FD, and which one lends it to a program without a bundle is the Mac's.)
+    // (That font has no U+56FD, nor has the one for Latin: which one lends it to a program without a
+    // bundle is the Mac's.)
     let hangul = [3.3, -65.0, 152.9, 71.7];
     for (font, text, ae) in [
         ("BAEGoneSC-Regular", "Ab1", chinese),
@@ -160,7 +161,6 @@ fn a_missing_font_is_drawn_as_after_effects_does_for_its_script() {
         ("BAEGoneSC-Regular", "\u{6c38}\u{56fd}", han),
         ("BAEGoneTC-Regular", "\u{6c38}\u{56fd}", han),
         ("BAEGoneKR-Regular", "\u{ac00}\u{b098}", hangul),
-        ("BAEGoneOther-Regular", "\u{6c38}\u{56fd}", han),
     ] {
         for faux in [false, true] {
             let mut doc = TextDocument::new(text, font, 80.);
@@ -169,10 +169,6 @@ fn a_missing_font_is_drawn_as_after_effects_does_for_its_script() {
             let layout = layout_text(&mut fonts, &doc);
             assert_eq!(doc, before);
             assert_eq!(layout.font, FontMatch::Missing, "{font}");
-            // (Characters another font lends are drawn bold and slanted.)
-            if faux && font == "BAEGoneOther-Regular" && !text.is_ascii() {
-                continue;
-            }
             let r = layout.source_rect().unwrap();
             let ours = [r.x0, r.y0, r.width(), r.height()];
             let near = ours.iter().zip(ae).all(|(a, b)| (a - b).abs() < 0.6);
