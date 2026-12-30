@@ -1,144 +1,65 @@
-name: Windows desktop, pin order, menu and theme
+name: Save worker and merged desktop command results
 on:
   push:
-    branches: [tmp/feedback-c-screen14]
+    branches: [tmp/feedback-c-priority-check]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
-  PYTHONUTF8: '1'
   BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+  XDG_RUNTIME_DIR: /tmp
 jobs:
-  menu3323:
-    runs-on: windows-latest
-    timeout-minutes: 90
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: bdf750e1c9952cc4111c3ce815774f4121f4a80f
-          persist-credentials: false
-      - run: rustup show
-      - uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: x86_64-pc-windows-msvc-build
-          save-if: false
-      - name: Current menu in scripts and sessions
-        shell: bash
-        run: |
-          set -eo pipefail
-          cargo test --locked -p bae-shell --lib acceptance::script_services::menu_commands_include_current_plugin_actions_in_scripts_and_sessions -- --exact --nocapture 2>&1 | tee script-menu.log | tail -40
-          grep -q '1 passed' script-menu.log
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: menu3323
-          path: script-menu.log
-          retention-days: 2
-  checks:
-    needs: menu3323
-    if: always() && !cancelled()
-    runs-on: windows-latest
-    timeout-minutes: 300
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 200
+          fetch-depth: 20
           persist-credentials: false
       - run: |
           rustup show
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force
-          python -m pip install --quiet pillow comtypes
-          New-Item -ItemType Directory -Force results, work
-          Copy-Item tools/windows -Destination work/windows -Recurse
-          Copy-Item aep_window.py work/
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: x86_64-pc-windows-msvc-build
-          save-if: false
-      - name: Release sizes with the same compiler
-        shell: bash
+          shared-key: feedback-c
+          cache-on-failure: true
+          cache-all-crates: true
+      - name: Check that the save writer reserves CPU time
         run: |
           set -eo pipefail
-          failed=0
-          for pair in base:e2bd24e226f menu:a10b9e61a23 pins:c39a1c7daf8 selection:1c01a2a5c45 theme:aa54d9c51a7; do
-            name=${pair%:*}
-            git switch --detach "${pair#*:}"
-            cargo xtask size --no-breakdown --json "results/$name.json" 2>&1 | tee "results/$name.txt" | tail -22 || failed=1
-            test -s "results/$name.json"
-            case "$name" in
-              menu) python -u work/windows/pins_window.py target/release/bae.exe results/old 2>&1 | tee results/old.txt || failed=1 ;;
-              selection)
-                python -u work/windows/pins_window.py target/release/bae.exe results/new 2>&1 | tee results/new.txt || failed=1
-                python -u work/windows/theme_window.py target/release/bae.exe results/before 2>&1 | tee results/before.txt || failed=1 ;;
-              theme) python -u work/windows/theme_window.py target/release/bae.exe results/after 2>&1 | tee results/after.txt || failed=1 ;;
-            esac
+          cargo test --locked -p bae-host --lib save_workers_leave_room_for_the_display 2>&1 | tee after-save.txt | tail -22
+          grep -q '1 passed' after-save.txt
+      - name: Format and lint
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          cargo fmt --all -- --check > format.txt
+          cargo clippy --locked -q -p bae-host -p bae-aex -p bae-aex-host --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee lint.txt
+      - name: Check both desktop integrations
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do
+            for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done
           done
-          git switch --detach 70aada228fb
-          cargo xtask size --no-breakdown --json results/import.json 2>&1 | tee results/import.txt | tail -22 || failed=1
-          python -u work/aep_window.py target/release/bae.exe 2>&1 | tee results/import-window.txt || failed=1
-          git switch --detach "$GITHUB_SHA"
-          exit "$failed"
+          mkdir -p /tmp/no-sdk
+          export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
+          for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
+            cargo clippy --locked --keep-going --target "$target" -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "after-$target.txt" | tail -34
+          done
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: success() || failure()
         with:
-          name: colors-and-dialogs
+          name: focused
           path: |
-            results/**/*.png
-            results/*.txt
-            results/*.json
-            shots/*.png
-            shots/*.txt
-          retention-days: 2
-      - name: Script menu and puppet selection run before and after the fixes
-        if: always()
-        shell: bash
-        run: |
-          set -eo pipefail
-          git switch --detach "$GITHUB_SHA"
-          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
-          git restore --source=e2bd24e226f -- apps/bae/src/shell/menu.rs crates/bae-script/src/project_services.js crates/bae-motion/src/puppet.rs crates/bae-script/src/puppet.js crates/bae-script/src/prelude.js
-          cargo test --locked -p bae-shell --lib -- --nocapture feedback_timing_menu_sync scripts_can_walk_pins_selected --test-threads=1 2>&1 | tee results/old-script.txt | tail -35 || true
-          git restore -- apps/bae/src/shell/menu.rs crates
-          cargo test --locked -p bae-shell --lib -- --nocapture feedback_timing_menu_sync scripts_can_walk_pins_selected --test-threads=1 2>&1 | tee results/new-script.txt | tail -40
-          cargo test --locked -p bae-shell --lib acceptance::ae_import:: 2>&1 | tee results/import-dialog.txt | tail -32
-          cargo test --locked -p bae-ui-motion --lib viewer::tests::puppet:: -- --test-threads=1 2>&1 | tee results/controls.txt | tail -24
-          cargo test --locked -p bae-host --lib new_tool_pin_indices 2>&1 | tee results/roundtrip.txt | tail -22
-          cargo test --locked -p bae-motion --test two_people concurrent_puppet_pins 2>&1 | tee results/peers.txt | tail -22
-      - name: Real idle updates with no pointer or keyboard events
-        if: always()
-        shell: bash
-        run: |
-          set -eo pipefail
-          git restore -- Cargo.toml apps/bae/src/shell/menu.rs crates
-          git switch --detach d86701ab94c
-          cargo xtask size --no-breakdown --json results/idle.json 2>&1 | tee results/idle.txt | tail -22
-          python work/windows/probe_plugin.py
-          cargo build --locked --release -p bae-aex-runner --bin bae-aex-runner --example stays
-          python -u work/windows/idle_window.py target/release/bae.exe target/release/examples/stays.dll results/idle 2>&1 | tee results/idle-window.txt
-          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
-          cargo test --locked -p bae-aex --lib idle_menu_changes_ask_for_one_refresh 2>&1 | tee results/idle-test.txt | tail -23
-      - name: Roto shader check on Windows
-        if: always()
-        shell: bash
-        env:
-          BAE_REQUIRE_GPU: '1'
-        run: |
-          set -eo pipefail
-          git restore -- Cargo.toml apps/bae/src/shell/menu.rs crates
-          git switch --detach e953f70787a
-          cargo xtask size --no-breakdown --json results/roto-base.json 2>&1 | tee results/roto-base.txt | tail -22
-          git switch --detach 68fd11f22eb
-          cargo xtask size --no-breakdown --json results/roto.json 2>&1 | tee results/roto.txt | tail -22
-          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
-          cargo test --locked -p bae-effects --test matte -- roto_ae_inversion_is_already imported_ae_dabs --test-threads=1 2>&1 | tee results/roto-shader.txt | tail -30
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: winscreen
-          path: |
-            results/*.txt
-            results/*.json
-            results/**/*.png
-          retention-days: 2
+            before-*.txt
+            after-*.txt
+            format.txt
+            lint.txt
+          retention-days: 1
