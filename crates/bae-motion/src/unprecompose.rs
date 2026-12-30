@@ -1,7 +1,7 @@
 //! Expand selected pre-comp instances in a single transaction. The source comp stays intact.
 //! A parent null carries the original transform in layer time, including animated properties.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use bae_anim::LayerTiming;
 use bae_model::{
@@ -15,7 +15,7 @@ use crate::layer::{
     PasteLayersParams, copy_layers, same_comp,
 };
 use crate::query;
-use crate::util::{ensure_unlocked, fail, set, write_attr};
+use crate::util::{fail, set, write_attr};
 
 pub struct Unprecompose;
 
@@ -23,13 +23,69 @@ pub struct Unprecompose;
 pub struct UnprecomposeParams {
     /// Pre-comp layer instances in one composition.
     pub layers: Vec<PrimPath>,
+    /// Accept listed visual and audio changes. Unsafe references still block the operation.
+    #[serde(default)]
+    pub allow_changes: bool,
 }
 
-/// A reason to keep the instance intact, with the layer or referencing property that needs it.
+/// A named warning or a reference/structural problem that consent cannot fix.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
     pub layer: PrimPath,
+    pub property: Option<(PrimPath, String)>,
     pub reason: &'static str,
+    pub blocking: bool,
+}
+
+impl Problem {
+    pub fn subject(&self, stage: &Stage, label: impl FnOnce(&PrimPath, &str) -> String) -> String {
+        let name = query::display_name_of(stage, &self.layer);
+        match &self.property {
+            Some((path, attr)) => {
+                let property = label(path, attr);
+                if path == &self.layer {
+                    format!("{name} / {property}")
+                } else {
+                    format!(
+                        "{name} / {} / {property}",
+                        query::display_name_of(stage, path)
+                    )
+                }
+            }
+            None => name,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Report(Vec<Problem>);
+
+impl Report {
+    fn push(
+        &mut self,
+        layer: &PrimPath,
+        property: Option<(PrimPath, String)>,
+        reason: &'static str,
+        blocking: bool,
+    ) {
+        let problem = Problem {
+            layer: layer.clone(),
+            property,
+            reason,
+            blocking,
+        };
+        if !self.0.contains(&problem) {
+            self.0.push(problem);
+        }
+    }
+
+    fn warn(&mut self, layer: &PrimPath, reason: &'static str) {
+        self.push(layer, None, reason, false);
+    }
+
+    fn block(&mut self, layer: &PrimPath, reason: &'static str) {
+        self.push(layer, None, reason, true);
+    }
 }
 
 fn on(v: &PrimView<'_>, attr: &str) -> bool {
@@ -68,12 +124,7 @@ fn needs_transform(v: &PrimView<'_>) -> bool {
             != 0.
 }
 
-fn check_layer(
-    stage: &Stage,
-    path: &PrimPath,
-    source: &PrimPath,
-    add: &mut impl FnMut(&PrimPath, &'static str),
-) {
+fn check_layer(stage: &Stage, path: &PrimPath, source: &PrimPath, report: &mut Report) {
     let Some(v) = stage.prim(path) else {
         return;
     };
@@ -82,7 +133,7 @@ fn check_layer(
     // Reversing [in, out) would need (out, in]. Sorting the endpoints changes
     // both boundary frames. A normal layer cannot express those open ends.
     if outer.stretch_percent() < 0. {
-        add(
+        report.warn(
             path,
             "Reversed pre-comp timing changes which boundary frames are visible.",
         );
@@ -92,11 +143,10 @@ fn check_layer(
         .and_then(Value::as_f64)
         .unwrap_or(100.);
     let matte = different(&v, "track_matte", "none") || v.value("track_matte_layer").is_some();
-    for (blocked, why) in [
-        (
-            query::is_locked(stage, path),
-            "The pre-comp layer is locked.",
-        ),
+    if query::is_locked(stage, path) {
+        report.block(path, "The pre-comp layer is locked.");
+    }
+    for (changed, why) in [
         (
             !crate::effect::effects_of(stage, path).is_empty(),
             "Effects apply to the combined image.",
@@ -151,19 +201,19 @@ fn check_layer(
             "Solo would change which layers are visible.",
         ),
     ] {
-        if blocked {
-            add(path, why);
+        if changed {
+            report.warn(path, why);
         }
     }
     if stage
         .prim(source)
         .is_some_and(|v| on(&v, "preserve_frame_rate"))
     {
-        add(path, "The source composition preserves its own frame rate.");
+        report.warn(path, "The source composition preserves its own frame rate.");
     }
     let inner = query::comp_layers(stage, source);
     if inner.is_empty() {
-        add(path, "The source composition is empty.");
+        report.block(path, "The source composition is empty.");
     }
     for l in &inner {
         let Some(child) = stage.prim(l) else {
@@ -176,55 +226,227 @@ fn check_layer(
             || on(&child, "preserve_transparency")
             || different(&child, "blend_mode", "normal");
         if !collapsed && on(&child, "three_d") {
-            add(l, "A 3D layer requires Collapse Transformations.");
+            report.warn(l, "A 3D layer requires Collapse Transformations.");
         }
         if group || on(&child, "guide") {
-            add(
+            report.warn(
                 l,
                 "This layer depends on the source composition's rendering context.",
             );
         }
         if on(&child, "solo") {
-            add(l, "Solo would change which layers are visible.");
+            report.warn(l, "Solo would change which layers are visible.");
         }
         let stretch =
             outer.stretch_percent() * query::layer_timing(stage, l).stretch_percent() / 100.;
         if !(1.0..=9900.0).contains(&stretch.abs()) {
-            add(l, "Combined time stretch is outside the supported range.");
+            report.block(l, "Combined time stretch is outside the supported range.");
         }
+    }
+}
+
+/// Check in the source comp's coordinates, including parents. The pre-comp's
+/// own transform moves the clipped result and cannot undo the original crop.
+fn check_crop(stage: &Stage, source: &query::CompInfo, report: &mut Report) {
+    use bae_anim::glam::DVec3;
+    let mut times = BTreeSet::from([Time::ZERO]);
+    let mut drawable = false;
+    for path in query::comp_layers(stage, &source.path) {
+        let Some(v) = stage.prim(&path) else { continue };
+        let timing = query::layer_timing(stage, &path);
+        let start = timing.in_point.min(timing.out_point);
+        let end = timing.in_point.max(timing.out_point);
+        times.insert(start.max(Time::ZERO));
+        if end > Time::ZERO && end < source.duration {
+            times.insert(Time(end.0 - 1));
+        }
+        // A null's keys can take its children past an edge, too.
+        for name in v
+            .attr_names()
+            .into_iter()
+            .filter(|n| n.starts_with("transform:"))
+        {
+            if let Some(attr) = v.attr(name) {
+                let last = Time(end.min(source.duration).0.saturating_sub(1));
+                if start < last {
+                    times.extend(
+                        attr.keyframes
+                            .keys()
+                            .map(|t| timing.comp_time(*t).clamp(start, last)),
+                    );
+                }
+            }
+        }
+        drawable |= match v.value("kind").and_then(Value::as_str) {
+            Some("shape") => path
+                .child(query::CONTENTS)
+                .is_ok_and(|p| stage.has_prim(&p)),
+            Some("null" | "audio" | "light" | "camera") => false,
+            _ => true,
+        };
+    }
+    if !drawable {
+        return;
+    }
+    let times: Vec<_> = times
+        .into_iter()
+        .filter(|t| *t >= Time::ZERO && *t < source.duration)
+        .collect();
+    // Bound the work on a long animation, retaining the first and last samples.
+    let samples = times.len().min(32);
+    let mut evaluator = bae_anim::Evaluator::new();
+    let mut warned = HashSet::new();
+    for i in 0..samples {
+        let t = times[i * (times.len() - 1) / (samples - 1).max(1)];
+        let Ok(comp) = evaluator.evaluate_comp(stage, &source.path, t) else {
+            continue;
+        };
+        for layer in &comp.layers {
+            if !layer.visible
+                || matches!(layer.kind, LayerKind::Null | LayerKind::Audio)
+                || warned.contains(&layer.path)
+            {
+                continue;
+            }
+            let [x, y, w, h] = bae_anim::layer_source_rect(&comp, layer, true);
+            if w <= 0. || h <= 0. {
+                continue;
+            }
+            let outside = |[u, v]| {
+                let p = layer.world_matrix.transform_point3(DVec3::new(u, v, 0.));
+                const EPS: f64 = 1e-6;
+                p.x < -EPS
+                    || p.y < -EPS
+                    || p.x > f64::from(comp.width) + EPS
+                    || p.y > f64::from(comp.height) + EPS
+            };
+            if [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]
+                .into_iter()
+                .any(outside)
+            {
+                warned.insert(layer.path.clone());
+                report.warn(
+                    &layer.path,
+                    "Content outside the source composition may become visible.",
+                );
+            }
+        }
+    }
+}
+
+fn check_format(stage: &Stage, path: &PrimPath, source: &query::CompInfo, report: &mut Report) {
+    let Some(parent) = query::owning_comp(stage, path).and_then(|c| query::comp_info(stage, &c))
+    else {
+        return;
+    };
+    if (parent.width, parent.height) != (source.width, source.height) {
+        report.warn(path, "The compositions have different dimensions.");
+    }
+    if parent.pixel_aspect != source.pixel_aspect {
+        report.warn(path, "The compositions have different pixel aspect ratios.");
+    }
+    if parent.frame_rate != source.frame_rate {
+        report.warn(path, "The compositions have different frame rates.");
+    }
+}
+
+/// Expressions copied from the source keep their own properties. Expressions
+/// left behind must never silently lose a link to the deleted instance.
+#[derive(Default)]
+struct Expressions {
+    sources: HashSet<PrimPath>,
+    retimed: HashSet<PrimPath>,
+    parents: HashSet<PrimPath>,
+    names: HashSet<String>,
+}
+
+impl Expressions {
+    fn check(&self, stage: &Stage, path: &PrimPath, attr: &str, text: &str, report: &mut Report) {
+        use bae_anim::ExpressionToken;
+        let Some(comp) = query::owning_comp(stage, path) else {
+            return;
+        };
+        let mut layers = false;
+        let mut context = false;
+        let mut other_comp = false;
+        let mut time = false;
+        let mut named = false;
+        for (range, kind) in bae_anim::expression_tokens(text) {
+            let token = &text[range];
+            match kind {
+                ExpressionToken::Identifier => match token {
+                    "layer" | "layers" => layers = true,
+                    "comp" => other_comp = true,
+                    "index" | "parent" | "hasParent" | "thisComp" | "numLayers" | "marker"
+                    | "activeCamera" => context = true,
+                    "time" => time = true,
+                    _ => {}
+                },
+                ExpressionToken::String => {
+                    named |= token
+                        .get(1..token.len().saturating_sub(1))
+                        .is_some_and(|s| self.names.contains(s));
+                }
+                _ => {}
+            }
+        }
+        let moving = self.sources.contains(&comp);
+        let retimed = time && self.retimed.contains(&comp);
+        // A dynamic layer lookup in the destination (or through comp()) can
+        // point at an instance being removed. Do not consent away that link.
+        let blocking =
+            layers && (self.parents.contains(&comp) || (other_comp && (!moving || named)));
+        if !(blocking || moving && (layers || other_comp || context || retimed)) {
+            return;
+        }
+        let layer = query::owning_layer(stage, path).unwrap_or_else(|| path.clone());
+        let why = if blocking {
+            "An expression may reference the selected layer and cannot be redirected."
+        } else if retimed {
+            "An expression uses time in a shifted or stretched composition."
+        } else {
+            "An expression depends on another layer, a composition, an index or a marker."
+        };
+        report.push(&layer, Some((path.clone(), attr.to_owned())), why, blocking);
     }
 }
 
 /// Check every selected instance before making any change. Never delete an unresolved reference.
 pub fn problems(stage: &Stage, layers: &[PrimPath]) -> Vec<Problem> {
-    let mut found = Vec::new();
-    let mut add = |layer: &PrimPath, reason| {
-        let p = Problem {
-            layer: query::owning_layer(stage, layer).unwrap_or_else(|| layer.clone()),
-            reason,
-        };
-        if !found.contains(&p) {
-            found.push(p);
-        }
-    };
-    let mut sources = HashSet::new();
-    let mut parents = HashSet::new();
-    let mut names = Vec::new();
+    let mut report = Report::default();
+    let mut expressions = Expressions::default();
+    let mut checked_crops = HashSet::new();
     for path in layers {
         let Some(source) = query::precomp_source(stage, path) else {
-            add(path, "Select pre-comp layers only.");
+            report.block(path, "Select pre-comp layers only.");
             continue;
         };
-        check_layer(stage, path, &source, &mut add);
-        sources.insert(source);
-        names.push(query::display_name_of(stage, path));
+        check_layer(stage, path, &source, &mut report);
+        if let Some(info) = query::comp_info(stage, &source) {
+            check_format(stage, path, &info, &mut report);
+            if stage
+                .prim(path)
+                .is_some_and(|v| !on(&v, "collapse_transformation"))
+                && checked_crops.insert(source.clone())
+            {
+                check_crop(stage, &info, &mut report);
+            }
+        }
+        let timing = query::layer_timing(stage, path);
+        if timing.start_time != Time::ZERO || timing.stretch_percent() != 100. {
+            expressions.retimed.insert(source.clone());
+        }
+        expressions.sources.insert(source);
+        expressions
+            .names
+            .insert(query::display_name_of(stage, path));
         if let Some(comp) = query::owning_comp(stage, path) {
-            parents.insert(comp);
+            expressions.parents.insert(comp);
         }
     }
-    for comp in &parents {
+    for comp in &expressions.parents {
         if !query::soloed_groups(stage, comp).is_empty() {
-            add(comp, "Solo would change which layers are visible.");
+            report.warn(comp, "Solo would change which layers are visible.");
         }
         let stack = query::comp_layers(stage, comp);
         for pair in stack.windows(2) {
@@ -233,7 +455,7 @@ pub fn problems(stage: &Stage, layers: &[PrimPath]) -> Vec<Problem> {
                 && different(&v, "track_matte", "none")
                 && v.value("track_matte_layer").is_none()
             {
-                add(
+                report.block(
                     &pair[1],
                     "This layer uses the selected layer as a track matte.",
                 );
@@ -249,51 +471,14 @@ pub fn problems(stage: &Stage, layers: &[PrimPath]) -> Vec<Problem> {
         if v.is_a(&PrimType::MASK)
             && let Some(owner) = layers.iter().find(|l| l.is_ancestor_of(&path))
         {
-            add(owner, "Masks clip the combined image.");
+            report.warn(owner, "Masks clip the combined image.");
         }
-        let owner = || query::owning_comp(stage, &path);
         for name in v.attr_names() {
             let Some(attr) = v.attr(name) else {
                 continue;
             };
             if let Some(expr) = attr.expression.as_ref().filter(|e| e.enabled) {
-                let text = &expr.source;
-                // A layer index or a name may be computed. Inspect tokens so references split
-                // by whitespace still count, but words in comments do not.
-                let comp = owner();
-                let moving = comp.as_ref().is_some_and(|p| sources.contains(p));
-                let local = comp.as_ref().is_some_and(|p| parents.contains(p));
-                let mut reads_layers = false;
-                let mut reads_comp = false;
-                let mut uses_local = false;
-                let mut named = false;
-                for (range, kind) in bae_anim::expression_tokens(text) {
-                    let token = &text[range];
-                    match kind {
-                        bae_anim::ExpressionToken::Identifier => match token {
-                            "layer" | "layers" | "numLayers" => reads_layers = true,
-                            "comp" => reads_comp = true,
-                            "index" | "parent" | "thisComp" => uses_local = true,
-                            _ => {}
-                        },
-                        bae_anim::ExpressionToken::String => {
-                            named |= names.iter().any(|name| {
-                                token.get(1..token.len().saturating_sub(1)) == Some(name.as_str())
-                            })
-                        }
-                        _ => {}
-                    }
-                }
-                if moving
-                    || layers.iter().any(|l| l.is_prefix_of(&path))
-                    || (local && (reads_layers || uses_local))
-                    || (reads_layers && (reads_comp || named))
-                {
-                    add(
-                        &path,
-                        "An expression depends on the layer or its composition.",
-                    );
-                }
+                expressions.check(stage, &path, name, &expr.source, &mut report);
             }
             for value in attr
                 .value
@@ -309,19 +494,28 @@ pub fn problems(stage: &Stage, layers: &[PrimPath]) -> Vec<Problem> {
                 match name {
                     "parent" if layers.contains(target) && query::is_layer(stage, &path) => {
                         if query::is_locked(stage, &path) {
-                            add(&path, "A locked child cannot be reparented.");
+                            report.block(&path, "A locked child cannot be reparented.");
                         }
                     }
-                    "track_matte_layer" => add(
+                    "track_matte_layer" => report.block(
                         &path,
                         "This layer uses the selected layer as a track matte.",
                     ),
-                    _ => add(&path, "A property references the selected layer."),
+                    _ => {
+                        let layer =
+                            query::owning_layer(stage, &path).unwrap_or_else(|| path.clone());
+                        report.push(
+                            &layer,
+                            Some((path.clone(), name.to_owned())),
+                            "A property references the selected layer.",
+                            true,
+                        );
+                    }
                 }
             }
         }
     }
-    found
+    report.0
 }
 
 fn timings(
@@ -405,17 +599,25 @@ impl Command for Unprecompose {
     type Output = LayersOutput;
     const ID: &'static str = "layer.unprecompose";
     const TITLE: &'static str = "Un-precompose";
-    const DESCRIPTION: &'static str = "Expand selected pre-comp instances in place and keep their source compositions. Refuse changes that cannot preserve the picture.";
+    const DESCRIPTION: &'static str = "Expand selected pre-comp instances in place and keep their source compositions. Report changes to picture or sound unless allow_changes is true. Unresolved references always block expansion.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<LayersOutput, CommandError> {
         let stage = tx.stage();
         let comp = same_comp(stage, &p.layers)?;
-        ensure_unlocked(stage, &p.layers)?;
         let problems = problems(stage, &p.layers);
-        if !problems.is_empty() {
+        if problems
+            .iter()
+            .any(|issue| issue.blocking || !p.allow_changes)
+        {
             let lines = problems
                 .iter()
-                .map(|p| format!("{} — {}", query::display_name_of(stage, &p.layer), p.reason))
+                .map(|p| {
+                    format!(
+                        "{} — {}",
+                        p.subject(stage, |_, name| name.to_owned()),
+                        p.reason
+                    )
+                })
                 .collect::<Vec<_>>();
             return Err(fail(lines.join("\n")));
         }

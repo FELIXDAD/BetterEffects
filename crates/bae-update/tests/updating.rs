@@ -1129,6 +1129,98 @@ fn a_download_goes_on_where_it_stopped() {
     assert!(asked.contains("range: bytes=100000-"), "{asked}");
 }
 
+/// What passes an agent's words on to the BAE that was open does not keep the new version away: it
+/// is ended with that.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn an_agents_connection_makes_room() {
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let program = program(&computer.install("0.2.6"));
+    let mut agents = Command::new(&program)
+        .args(["mcp", "--attach"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _ = agents.stdout.as_mut().unwrap().read(&mut [0; 8]);
+    let said = computer.update(&program, &releases, "start");
+    assert!(!said.contains("problem"), "{said}");
+    computer.hears("0.2.7 First");
+    // (On macOS it goes on, and ends when it is asked something.)
+    #[cfg(not(windows))]
+    agents.kill().unwrap();
+    assert!(!agents.wait().unwrap().success());
+}
+
+/// Some AI tools start it again as soon as it ends.
+#[cfg(windows)]
+#[test]
+fn a_connection_that_comes_back_makes_room_too() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let program = program(&computer.install("0.2.6"));
+    let over = AtomicBool::new(false);
+    let connects = || {
+        while !over.load(Ordering::Relaxed) {
+            let mut again = Command::new(&program);
+            let again = again.args(["mcp", "--attach"]).stdout(Stdio::null());
+            let Ok(mut again) = again.spawn() else {
+                continue;
+            };
+            while again.try_wait().unwrap().is_none() {
+                if over.load(Ordering::Relaxed) {
+                    let _ = again.kill();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        // Two of them, so that there is always one.
+        scope.spawn(connects);
+        scope.spawn(connects);
+        std::thread::sleep(Duration::from_millis(300));
+        let done = std::panic::catch_unwind(|| {
+            let said = computer.update(&program, &releases, "start");
+            assert!(!said.contains("problem"), "{said}");
+            computer.hears("0.2.7 First");
+        });
+        over.store(true, Ordering::Relaxed);
+        done.unwrap();
+    });
+}
+
+/// What was put aside under an AI tool may run for days: the next version does not mind.
+#[cfg(windows)]
+#[test]
+fn what_was_put_aside_and_still_runs_is_not_in_the_way() {
+    let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
+    releases.publish(&computer.package("0.2.7", ""), "0.2.7");
+    let folder = computer.install("0.2.6");
+    let program = program(&folder);
+    let aside = folder
+        .join(".update/aside/1")
+        .join(program.file_name().unwrap());
+    std::fs::create_dir_all(aside.parent().unwrap()).unwrap();
+    std::fs::copy(&program, &aside).unwrap();
+    let mut old = Command::new(&aside)
+        .arg("sleep")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _ = old.stdout.as_mut().unwrap().read(&mut [0; 8]);
+    let said = computer.update(&program, &releases, "start");
+    assert!(!said.contains("problem"), "{said}");
+    computer.hears("0.2.7 First");
+    // Nor does cleaning up.
+    computer.run(&program, &["x.bae"]);
+    computer.hears("0.2.7 Nothing");
+    assert!(old.try_wait().unwrap().is_none() && aside.is_file());
+    old.kill().unwrap();
+    old.wait().unwrap();
+}
+
 #[test]
 fn what_is_in_the_way_is_said() {
     let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
@@ -1182,11 +1274,16 @@ fn what_is_in_the_way_is_said() {
         let said = computer.update(&program, &good, "start");
         other.kill().unwrap();
         other.wait().unwrap();
-        assert!(said.contains("problem InUse(\"bae"), "{said}");
-        // Closed while the other one runs, BAE says the next time why it was not installed.
+        let who = "InUse(\"bae sleep\")";
+        assert!(said.contains(&format!("problem {who}")), "{said}");
+        // It opens again and says why, once.
         assert_eq!(computer.log(), "");
-        computer.run(&program, &["x.bae"]);
-        assert!(computer.log().contains("why: None"), "{}", computer.log());
+        let told = [format!("why: Some({who})"), "why: None".into()];
+        for said in &told {
+            computer.run(&program, &["x.bae"]);
+            assert!(computer.log().contains(said), "{}", computer.log());
+        }
+        // Closed while the other one runs, too.
         let mut other = Command::new(&program)
             .arg("sleep")
             .stdout(Stdio::piped())
@@ -1196,10 +1293,10 @@ fn what_is_in_the_way_is_said() {
         computer.update(&program, &good, "nothing");
         other.kill().unwrap();
         other.wait().unwrap();
-        for (said, times) in [("why: Some(InUse(\"bae", 1), ("why: None", 2)] {
+        for said in &told {
             computer.run(&program, &["x.bae"]);
             let log = computer.log();
-            assert_eq!(log.matches(said).count(), times, "{log}");
+            assert_eq!(log.matches(said).count(), 2, "{log}");
         }
     }
     assert_eq!(contents(&folder), before);

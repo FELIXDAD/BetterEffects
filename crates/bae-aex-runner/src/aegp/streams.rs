@@ -1667,13 +1667,23 @@ unsafe extern "C" fn new_value<const OLD: bool>(
 ) -> ae::A_Err {
     // SAFETY: called in a command or idle hook; the plug-in's handle, time
     // and out value.
-    let (frame, Some(s), Some(t), Some(out)) = (
-        unsafe { frame_at(h) },
-        unsafe { stream(h) },
-        unsafe { time.as_ref() },
-        unsafe { value.as_mut() },
-    ) else {
-        return bad();
+    let (frame, s, t, out) = unsafe { (frame_at(h), stream(h), time.as_ref(), value.as_mut()) };
+    // Without a time: what it is in this frame. (Deep Glow 1.5.2 and 1.5.5 ask so. AE 26.2.1
+    // ends with such a call, and does not load those versions; the ones before it drew them.)
+    let now = frame.as_ref().map(|f| f.when.time(f.when.comp_seconds()));
+    let (mode, t) = match (t, &now) {
+        (None, Some(now)) => (ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode, Some(now)),
+        _ => (mode, t),
+    };
+    let missing = [
+        (s.is_none(), "no such stream"),
+        (t.is_none(), "no time"),
+        (out.is_none(), "nowhere to put the value"),
+    ];
+    let (Some(s), Some(t), Some(out)) = (s, t, out) else {
+        let why = missing.iter().filter(|m| m.0).map(|m| m.1);
+        let why = why.collect::<Vec<_>>().join(", ");
+        return crate::gaps::refused_for(ae::A_Err_PARAMETER as ae::A_Err, &why);
     };
     let mut held = |marker: Result<Marker, ae::A_Err>| match marker {
         Ok(m) => {
@@ -2505,6 +2515,41 @@ pub(super) mod tests {
             }];
             f(frame)
         })
+    }
+
+    /// Without a time a stream has the value of the frame, whichever way time is counted; a
+    /// call with no stream or no room for the value is refused.
+    #[test]
+    fn a_value_without_a_time_is_the_frames() {
+        with_frame(|frame| {
+            let layer = frame.when.layer.id;
+            // SAFETY: a number's value, or the first of a point's.
+            let number = |v: &ae::AEGP_StreamValue2| unsafe { v.val.one_d };
+            let modes = [ae::AEGP_LTimeMode_LayerTime, ae::AEGP_LTimeMode_CompTime];
+            for s in [StreamRef::Param(1), StreamRef::Layer { layer, which: 1 }] {
+                let h = new_stream(s);
+                let now = frame.when.time(frame.when.comp_seconds());
+                for (mode, pre) in modes.into_iter().flat_map(|m| [(m, 0), (m, 1)]) {
+                    // SAFETY: all-zero is a value; a live stream and out values.
+                    unsafe {
+                        let comp = ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode;
+                        let (mut a, mut b): (ae::AEGP_StreamValue2, ae::AEGP_StreamValue2) =
+                            std::mem::zeroed();
+                        assert_eq!(new_value::<false>(0, h, comp, &now, pre, &mut a), ok());
+                        let none = std::ptr::null();
+                        let mode = mode as ae::AEGP_LTimeMode;
+                        assert_eq!(new_value::<false>(0, h, mode, none, pre, &mut b), ok());
+                        assert_eq!(number(&a), number(&b));
+                        let nowhere = std::ptr::null_mut();
+                        assert_ne!(new_value::<false>(0, h, mode, none, pre, nowhere), ok());
+                        assert_ne!(
+                            new_value::<false>(0, nowhere.cast(), mode, &now, pre, &mut b),
+                            ok()
+                        );
+                    }
+                }
+            }
+        });
     }
 
     /// Without a plug-in to copy it there is no data in the value. (With one:

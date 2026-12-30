@@ -160,6 +160,7 @@ impl ApplyEffect {
 #[derive(Deserialize, JsonSchema)]
 pub struct ApplyEffectParams {
     /// Layers to add the effect to (AE applies it to every selected layer).
+    #[serde(default)]
     pub layers: Vec<PrimPath>,
     /// Effect matchName, e.g. `ADBE Gaussian Blur 2` (built-in effects use AE's
     /// matchNames; plugin effects `<plugin-id>/<effect>`).
@@ -168,6 +169,10 @@ pub struct ApplyEffectParams {
     /// at the bottom (AE: Effect menu and double-click in Effects & Presets).
     #[serde(default)]
     pub index: Option<usize>,
+    /// With no `layers`: a new comp-size solid or adjustment layer that takes
+    /// it (AE: Edit > Quick Apply).
+    #[serde(default)]
+    pub new_layer: Option<NewPresetLayer>,
 }
 
 impl bae_model::Command for ApplyEffect {
@@ -180,13 +185,16 @@ impl bae_model::Command for ApplyEffect {
     fn run(
         &self,
         tx: &mut Transaction<'_>,
-        p: Self::Params,
+        mut p: Self::Params,
     ) -> Result<EffectsOutput, CommandError> {
-        if p.layers.is_empty() {
-            return Err(fail("no layers given"));
-        }
         let def = find_def(&self.defs, &p.match_name)
             .ok_or_else(|| fail(format!("unknown effect `{}`", p.match_name)))?;
+        if p.layers.is_empty() {
+            let Some(new) = &p.new_layer else {
+                return Err(fail("no layers given"));
+            };
+            p.layers = vec![new.create(tx, "solid")?];
+        }
         ensure_unlocked(tx.stage(), &p.layers)?;
         let mut out = Vec::new();
         for layer in &p.layers {
@@ -334,6 +342,10 @@ pub struct ApplyPresetParams {
     /// the Animation Presets menu above an effect in Effect Controls).
     #[serde(default)]
     pub onto: Option<PrimPath>,
+    /// Effects selected on the layers: one of the same kind as an effect of the
+    /// preset gives way to it, in its place (AE).
+    #[serde(default)]
+    pub selected: Vec<PrimPath>,
 }
 
 impl ApplyPresetParams {
@@ -361,9 +373,9 @@ pub struct AppliedPreset {
     pub effects: Vec<PrimPath>,
 }
 
-/// The layer [`ApplyPreset`] makes for a preset applied with no layer: a
-/// text layer for a preset with text properties, a shape layer for one with
-/// shapes (AE), else a comp-size solid.
+/// The layer [`ApplyPreset`] and [`ApplyEffect`] make for what is applied with
+/// no layer: a text layer for a preset with text properties, a shape layer for
+/// one with shapes (AE), else a comp-size solid.
 #[derive(Deserialize, JsonSchema)]
 pub struct NewPresetLayer {
     pub comp: PrimPath,
@@ -373,6 +385,37 @@ pub struct NewPresetLayer {
     /// A text layer even for a preset without text properties.
     #[serde(default)]
     pub text: bool,
+    /// An adjustment layer whatever it is for.
+    #[serde(default)]
+    pub adjustment: bool,
+    /// Its place in the layer stack, 0 = top (default 0; a text layer is on top).
+    #[serde(default)]
+    pub index: Option<usize>,
+}
+
+impl NewPresetLayer {
+    /// Makes it, a layer of `kind` unless it is asked to be an adjustment layer.
+    fn create(&self, tx: &mut Transaction<'_>, kind: &str) -> Result<PrimPath, CommandError> {
+        use bae_model::Command as _;
+        let kind = if self.adjustment { "adjustment" } else { kind };
+        let mut params = serde_json::json!({"comp": self.comp, "name": self.name});
+        let layer = if kind == "text" {
+            // AE's has no text but the preset's.
+            let comp = query::comp_info(tx.stage(), &self.comp);
+            let comp = comp.ok_or_else(|| fail("no such composition"))?;
+            params["text"] = "".into();
+            params["position"] =
+                serde_json::json!([f64::from(comp.width) / 2.0, f64::from(comp.height) / 2.0]);
+            let params = serde_json::from_value(params).map_err(|e| fail(e.to_string()))?;
+            crate::text::CreateText.run(tx, params)?
+        } else {
+            params["kind"] = kind.into();
+            params["index"] = self.index.into();
+            let params = serde_json::from_value(params).map_err(|e| fail(e.to_string()))?;
+            crate::layer::CreateLayer.run(tx, params)?
+        };
+        Ok(layer.path)
+    }
 }
 
 impl bae_model::Command for ApplyPreset {
@@ -380,7 +423,7 @@ impl bae_model::Command for ApplyPreset {
     type Output = AppliedPreset;
     const ID: &'static str = "effect.apply_preset";
     const TITLE: &'static str = "Apply Animation Preset";
-    const DESCRIPTION: &'static str = "Apply an animation preset (AE: Animation > Apply Animation Preset, Effects & Presets): add its effects with their stored parameter values, keys and expressions to each layer, at the bottom of the stack, and set the layer properties it stores. Keys start at `time`. One undo step.";
+    const DESCRIPTION: &'static str = "Apply an animation preset (AE: Animation > Apply Animation Preset, Effects & Presets): add its effects with their stored parameter values, keys and expressions to each layer, at the bottom of the stack or in place of a selected effect of the same kind, and set the layer properties it stores. Keys start at `time`. One undo step.";
 
     fn run(
         &self,
@@ -404,22 +447,7 @@ impl bae_model::Command for ApplyPreset {
             } else {
                 "solid"
             };
-            let mut params = serde_json::json!({"comp": new.comp, "name": new.name});
-            let layer = if kind == "text" {
-                // AE's has no text but the preset's.
-                let comp = query::comp_info(tx.stage(), &new.comp);
-                let comp = comp.ok_or_else(|| fail("no such composition"))?;
-                params["text"] = "".into();
-                params["position"] =
-                    serde_json::json!([f64::from(comp.width) / 2.0, f64::from(comp.height) / 2.0]);
-                let params = serde_json::from_value(params).map_err(|e| fail(e.to_string()))?;
-                crate::text::CreateText.run(tx, params)?
-            } else {
-                params["kind"] = kind.into();
-                let params = serde_json::from_value(params).map_err(|e| fail(e.to_string()))?;
-                crate::layer::CreateLayer.run(tx, params)?
-            };
-            p.layers = vec![layer.path];
+            p.layers = vec![new.create(tx, kind)?];
         }
         // A pseudo effect is defined by the preset when the app does not
         // know it (AE's own effects never are).
@@ -447,7 +475,7 @@ impl bae_model::Command for ApplyPreset {
             if !query::is_layer(tx.stage(), layer) {
                 return Err(fail(format!("{layer} is not a layer")));
             }
-            self.apply(tx, layer, &p.preset, &defs, p.time, &mut out)?;
+            self.apply(tx, layer, &p, &defs, &mut out)?;
         }
         Ok(AppliedPreset {
             layers: p.layers,
@@ -490,11 +518,16 @@ impl ApplyPreset {
         &self,
         tx: &mut Transaction<'_>,
         layer: &PrimPath,
-        preset: &crate::preset::PresetContent,
+        ApplyPresetParams {
+            preset,
+            time,
+            selected,
+            ..
+        }: &ApplyPresetParams,
         defs: &[Arc<EffectDef>],
-        time: Time,
         out: &mut Vec<PrimPath>,
     ) -> Result<(), CommandError> {
+        let time = *time;
         let kind = query::layer_kind(tx.stage(), layer);
         let kind = kind.as_deref().unwrap_or_default();
         // Cameras and lights have no picture for effects and masks to work on.
@@ -512,8 +545,14 @@ impl ApplyPreset {
             crate::content::DeleteContent.run(tx, crate::content::DeleteContentParams { prims })?;
         }
         let mut effects = Vec::new();
+        let mut giving_way = effects_of(tx.stage(), layer);
+        giving_way.retain(|e| selected.contains(e));
         for (e, def) in preset.effects.iter().zip(defs).filter(|_| has_picture) {
-            effects.push(self.add_effect(tx, layer, e, def, time)?);
+            let kind = |old: &PrimPath| match_name_of(tx.stage(), old);
+            let mut old = giving_way.iter();
+            let old = old.position(|old| kind(old).as_ref() == Some(&e.match_name));
+            let old = old.map(|i| giving_way.remove(i));
+            effects.push(self.add_effect(tx, layer, (e, def), time, old.as_ref())?);
         }
         // Contents (masks, shape items, text animators), each into its folder
         // where the layer has one (text animators: text layers).
@@ -578,18 +617,28 @@ impl ApplyPreset {
         Ok(())
     }
 
-    /// Adds one effect of a preset at the bottom of the layer's.
+    /// Adds one effect of a preset in place of `old`, else at the bottom of the
+    /// layer's.
     fn add_effect(
         &self,
         tx: &mut Transaction<'_>,
         layer: &PrimPath,
-        e: &PresetEffect,
-        def: &EffectDef,
+        (e, def): (&PresetEffect, &EffectDef),
         from: Time,
+        old: Option<&PrimPath>,
     ) -> Result<PrimPath, CommandError> {
-        // Named like any new instance (AE numbers repeats).
-        let effect = add_instance(tx, layer, def, None)?;
-        if let Some(name) = e.name.as_deref().filter(|n| *n != def.name) {
+        // Named like any new instance (AE numbers repeats). It is there before
+        // the old one goes, so that its path is a new one.
+        let place = old.and_then(|old| {
+            let effects = effects_of(tx.stage(), layer);
+            effects.iter().position(|e| e == old)
+        });
+        let effect = add_instance(tx, layer, def, place)?;
+        if let Some(old) = old {
+            delete_all(tx, std::slice::from_ref(old))?;
+        }
+        let name = e.name.as_deref().filter(|n| *n != def.name);
+        if let Some(name) = name.or_else(|| old.map(|_| def.name.as_str())) {
             let own = Some(&effect);
             let display = instance_name(tx.stage(), layer, &def.match_name, name, own);
             set(tx, &effect, "name", Value::String(display))?;

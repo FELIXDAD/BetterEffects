@@ -22,6 +22,7 @@ mod command;
 pub mod fetch;
 mod go;
 mod keys;
+mod others;
 mod own;
 pub mod patience;
 mod place;
@@ -52,6 +53,7 @@ use std::time::{Duration, Instant};
 
 /// Puts the Chinese of what this crate says into the table.
 pub fn register_words() {
+    bae_i18n::register(others::ZH);
     bae_i18n::register(problem::ZH);
     bae_i18n::register(updater::ZH);
 }

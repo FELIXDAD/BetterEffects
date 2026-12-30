@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::others::Others;
 use crate::patience::patiently;
 use crate::place::{Kind, Place, program_in};
 use crate::state::{Phase, State};
@@ -36,6 +37,10 @@ pub enum Then {
 const ENDS_WITHIN: Duration = Duration::from_secs(20 * 60);
 /// Others from the same folder, to end after it (plug-ins' processes).
 const OTHERS_END_WITHIN: Duration = Duration::from_secs(30);
+/// The connections of AI tools, to see that BAE has ended; and how long they are ended again and
+/// again when the tool starts them anew, before the program is put aside under them.
+const RELAYS_SEE_IT_WITHIN: Duration = Duration::from_millis(500);
+const RELAYS_COME_BACK_FOR: Duration = Duration::from_secs(2);
 /// Another step that is at work already, to end.
 const OTHER_STEP_ENDS_WITHIN: Duration = Duration::from_secs(60);
 /// How long the new version is watched. One that is only slow is left alone.
@@ -222,11 +227,9 @@ impl Step<'_> {
             });
         };
         let until = Instant::now() + OTHERS_END_WITHIN;
-        while others_run(place) {
+        while let Some(problem) = Others::of(self.product, place).still_there() {
             if Instant::now() > until {
                 // (It goes on waiting for the next time.)
-                let running = bae_platform::process::run_from(&place.root);
-                let problem = Problem::in_use(&running, place);
                 state.why = Some(problem.clone());
                 let _ = place.set_state(&state);
                 self.start(then);
@@ -250,10 +253,15 @@ impl Step<'_> {
                 }
             }
         }
+        // BAE has ended, and AI tools' connections to it have nothing left to say: a moment for
+        // those that see it themselves.
+        if Others::of(self.product, place).has_relays() {
+            std::thread::sleep(RELAYS_SEE_IT_WITHIN);
+        }
         (self.log)(&format!("{} becomes {}", state.from, state.to));
         state.why = None;
         let began = Instant::now();
-        if let Err(error) = exchange(place, &mut state) {
+        if let Err(error) = exchange(self.product, place, &mut state) {
             let problem = Problem::of(&error, &place.root);
             self.back(Some(problem.clone()), then)?;
             return Err(problem);
@@ -330,7 +338,7 @@ impl Step<'_> {
         state.phase = Phase::Returning;
         let of = |error: io::Error| Problem::of(&error, &place.root);
         place.set_state(&state).map_err(of)?;
-        restore(place, &state).map_err(of)?;
+        restore(self.product, place, &state).map_err(of)?;
         state.phase = Phase::Back;
         place.set_state(&state).map_err(of)
     }
@@ -350,7 +358,7 @@ impl Step<'_> {
 }
 
 /// Puts the files of the waiting version in place of the old ones.
-fn exchange(place: &Place, state: &mut State) -> io::Result<()> {
+fn exchange(product: &Product, place: &Place, state: &mut State) -> io::Result<()> {
     if place.kind == Kind::Bundle {
         state.phase = Phase::Swapping;
         place.set_state(state)?;
@@ -370,7 +378,7 @@ fn exchange(place: &Place, state: &mut State) -> io::Result<()> {
         if std::env::var("BAE_UPDATE_TEST_CUT").is_ok_and(|at| at == *file) {
             std::process::abort(); // (A power cut, for the tests.)
         }
-        move_over(&place.fresh().join(file), &place.root.join(file))?;
+        move_over(product, place, &place.fresh().join(file), file)?;
     }
     Ok(())
 }
@@ -411,7 +419,7 @@ pub(crate) fn sweep(place: &Place, state: &State) {
 }
 
 /// What [`exchange`] did is undone, also when it, or this, was interrupted anywhere.
-fn restore(place: &Place, state: &State) -> io::Result<()> {
+fn restore(product: &Product, place: &Place, state: &State) -> io::Result<()> {
     if place.kind == Kind::Bundle {
         return match bundle_version(&place.root) {
             // It never got there, or is back already.
@@ -422,7 +430,7 @@ fn restore(place: &Place, state: &State) -> io::Result<()> {
     for file in &state.files {
         let (kept, to) = (place.kept().join(file), place.root.join(file));
         if kept.exists() {
-            move_over(&kept, &to)?;
+            move_over(product, place, &kept, file)?;
         } else if state.added.contains(file) && to.exists() {
             patiently(|| fs::remove_file(&to))?;
         }
@@ -430,12 +438,42 @@ fn restore(place: &Place, state: &State) -> io::Result<()> {
     Ok(())
 }
 
-/// `from` in the place of `to`, in one step: there is no moment without the file.
-fn move_over(from: &Path, to: &Path) -> io::Result<()> {
+/// `from` in the place of the installed `file`, in one step: there is no moment without it.
+fn move_over(product: &Product, place: &Place, from: &Path, file: &str) -> io::Result<()> {
+    let to = &place.root.join(file);
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder)?;
     }
+    if cfg!(windows) && *to == place.program(product) && Others::of(product, place).has_relays() {
+        return replace_running(product, place, from, to);
+    }
     patiently(|| fs::rename(from, to))
+}
+
+/// The program, where an AI tool is connected to it. Windows replaces none that runs, and some
+/// tools start theirs again as soon as it ended. But one that runs may be called something else:
+/// what runs goes on, and what is started from then on is the new version.
+fn replace_running(product: &Product, place: &Place, from: &Path, to: &Path) -> io::Result<()> {
+    let until = Instant::now() + RELAYS_COME_BACK_FOR;
+    while Instant::now() < until {
+        Others::of(product, place).end_relays();
+        if fs::rename(from, to).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // (There may be one from the last time, which still runs.)
+    let folder = crate::others::aside(place).join(std::process::id().to_string());
+    fs::create_dir_all(&folder)?;
+    let aside = folder.join(to.file_name().unwrap_or_default());
+    fs::rename(to, &aside)?;
+    if let Err(error) = patiently(|| fs::rename(from, to)) {
+        fs::rename(&aside, to)?;
+        return Err(error);
+    }
+    // The tool's next one is the new version.
+    Others::of(product, place).end_relays();
+    Ok(())
 }
 
 /// The two bundles change places, in one step.
@@ -503,13 +541,4 @@ fn ended(pid: u32, within: Duration) -> bool {
         }
         true
     }
-}
-
-/// Whether a program of the installation runs, other than this one: BAE itself, one an agent
-/// uses, a plug-in's process.
-fn others_run(place: &Place) -> bool {
-    let running = bae_platform::process::run_from(&place.root);
-    running
-        .iter()
-        .any(|(_, program)| !program.starts_with(&place.waiting))
 }

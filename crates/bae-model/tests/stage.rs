@@ -1009,6 +1009,14 @@ fn an_undo_group_joins_transactions_into_one_step() {
         float(&stage, "/comps/main/layers/title", "opacity"),
         Some(30.0)
     );
+    // Cancelled while it went on: nothing of it to redo.
+    let cancelled = UndoGroup::new();
+    set(&mut stage, Some(cancelled), None, 35.0);
+    assert_eq!(stage.undo_group(&a), Some(cancelled));
+    stage.undo(&a).unwrap();
+    stage.forget_undone(&a);
+    assert!(!stage.can_redo(&a));
+    assert_ne!(stage.undo_group(&a), Some(cancelled));
 
     // Another step in between: the group's next transaction is a step of its own.
     let other = UndoGroup::new();

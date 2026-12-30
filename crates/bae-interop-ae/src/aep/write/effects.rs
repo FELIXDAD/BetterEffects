@@ -548,13 +548,18 @@ pub(super) fn slider(p: Option<&EffectParamDef>) -> Option<([f64; 4], u16, u16)>
             display,
             ..
         } => Some((
-            [*valid_min, *valid_max, *slider_min, *slider_max],
+            [
+                *valid_min,
+                *valid_max,
+                slider_min.min(*slider_max),
+                slider_min.max(*slider_max),
+            ],
             u16::from(*precision),
             match display.as_str() {
                 "percent" | "fraction" => 1,
                 "pixels" => 2,
                 _ => 0,
-            },
+            } | if slider_min > slider_max { 8 } else { 0 },
         )),
         _ => None,
     }

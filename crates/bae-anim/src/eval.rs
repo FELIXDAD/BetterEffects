@@ -1083,6 +1083,40 @@ fn compile_comp(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, EvalErro
     Ok(comp)
 }
 
+/// `layers` of `comp` with those they hang on, at comp time `time`, without the rest of the comp:
+/// where a layer is costs no more in a large comp than in a small one. `None` when something else
+/// has a say in it: an expression, or the camera a layer turns to. (What the layers show is left out.)
+pub fn evaluate_layers_alone(
+    stage: &Stage,
+    comp: &PrimPath,
+    layers: &[PrimPath],
+    time: Time,
+) -> Option<EvaluatedComp> {
+    let mut out = compile_settings(stage, comp).ok()?;
+    let mut paths = layers.to_vec();
+    let mut next = 0;
+    while let Some(layer) = paths.get(next) {
+        let parent = setting_ref(&stage.prim(layer)?, l::PARENT);
+        // (One that is gone, or in another comp, is none.)
+        let parent = parent.filter(|p| {
+            let there = || stage.prim(p).is_some_and(|v| v.is_a(&PrimType::LAYER));
+            !paths.contains(p) && p.parent() == layer.parent() && there()
+        });
+        paths.extend(parent);
+        next += 1;
+    }
+    let places = places(&paths);
+    for path in &paths {
+        let layer = compile_layer_at(stage, path, &places, out.duration, None).ok()?;
+        let camera = matches!(layer.kind, LayerKind::Camera | LayerKind::Light);
+        if layer.expressions.0 || (layer.auto_orient == AutoOrient::Towards && !camera) {
+            return None;
+        }
+        out.layers.push(layer);
+    }
+    Some(out.evaluate(time, time, 0, None, None, None))
+}
+
 /// The comp at `path` without its layers and markers.
 fn compile_settings(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, EvalError> {
     let view = stage

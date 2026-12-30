@@ -9,6 +9,7 @@ use serde_json::{Value as Json, json};
 fn a_comp_compiled_in_part_is_as_one_compiled_whole() {
     let mut reg = CommandRegistry::with_builtins();
     bae_motion::register_commands(&mut reg);
+    let mut alone = 0;
     for seed in 1..=60u64 {
         let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut roll = |n: usize| {
@@ -37,7 +38,7 @@ fn a_comp_compiled_in_part_is_as_one_compiled_whole() {
             let (one, two) = (any(0), any(1));
             let kind = ["null", "solid", "shape", "camera", "light"][roll(5)];
             let create = json!({"comp": comp, "kind": kind, "name": format!("L{}", roll(5))});
-            let (id, p): (&str, Json) = match roll(if layers.len() < 4 { 4 } else { 17 }) {
+            let (id, p): (&str, Json) = match roll(if layers.len() < 4 { 4 } else { 20 }) {
                 0..=3 => ("layer.create", create),
                 4 => ("layer.duplicate", json!({"layers": [one, two]})),
                 5 | 6 => ("layer.delete", json!({"layers": [one]})),
@@ -55,6 +56,18 @@ fn a_comp_compiled_in_part_is_as_one_compiled_whole() {
                     json!({"path": one, "name": format!("N{}", roll(9))}),
                 ),
                 14 => ("prim.delete", json!({"path": one})),
+                16 => (
+                    "attr.set",
+                    json!({"path": one, "attr": "transform:position", "value": {"type": "vec3", "value": [roll(64) as f64, roll(36) as f64, 0.0]}}),
+                ),
+                17 => (
+                    "attr.set",
+                    json!({"path": one, "attr": "transform:rotation", "value": {"type": "float", "value": roll(360) as f64}}),
+                ),
+                18 => (
+                    "layer.set_attr",
+                    json!({"layers": [one], "attr": "three_d", "value": {"type": "bool", "value": true}}),
+                ),
                 15 => {
                     let source = [
                         "index * 3",
@@ -96,12 +109,38 @@ fn a_comp_compiled_in_part_is_as_one_compiled_whole() {
             }
             let at = Time::ZERO;
             let in_part = kept.evaluate_comp_shared(&stage, &comp, at).unwrap();
-            let whole = Evaluator::default().evaluate_comp(&stage, &comp, at);
+            let whole = Evaluator::default()
+                .evaluate_comp(&stage, &comp, at)
+                .unwrap();
             assert!(
-                *in_part == whole.unwrap(),
+                *in_part == whole,
                 "seed {seed}, step {step}:\n{}",
                 log.join("\n")
             );
+            // Two layers without the rest are where they are with it.
+            let (one, two) = (
+                roll(whole.layers.len().max(1)),
+                roll(whole.layers.len().max(1)),
+            );
+            let asked = whole.layers.iter().enumerate();
+            let asked = asked.filter(|(i, _)| [one, two].contains(i));
+            let asked: Vec<PrimPath> = asked.map(|(_, l)| l.path.clone()).collect();
+            let Some(few) = bae_anim::evaluate_layers_alone(&stage, &comp, &asked, at) else {
+                continue;
+            };
+            alone += 1;
+            for path in &asked {
+                let (a, b) = (few.layer(path).unwrap(), whole.layer(path).unwrap());
+                assert!(
+                    a.world_matrix == b.world_matrix
+                        && a.flat_matrix == b.flat_matrix
+                        && a.transform == b.transform
+                        && a.switches.three_d == b.switches.three_d,
+                    "seed {seed}, step {step}: {path} alone\n{}",
+                    log.join("\n")
+                );
+            }
         }
     }
+    assert!(alone > 500, "{alone}");
 }

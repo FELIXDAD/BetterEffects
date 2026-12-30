@@ -1,7 +1,10 @@
-//! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): FX Console and others
-//! that ask AE for idle time. Which ones do is known once each was started; what they asked
-//! for is kept with the file's stamp, so that of the others none is started again, and
-//! somebody without such a plug-in has no process more.
+//! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): those that ask AE for idle
+//! time. Which ones do is known once each was started; what they asked for is kept with the file's
+//! stamp, so that of the others none is started again, and somebody without such a plug-in has no
+//! process more.
+//!
+//! FX Console, which is one, is not started while BAE's own window for what it does is used
+//! ([`use_quick_search`]), which takes over what is set in it ([`console_settings`]).
 //!
 //! Those that only have commands in the menus are started when the user chooses one: what the
 //! commands are is known from the first start.
@@ -16,15 +19,18 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
-pub use bae_aex_host::stay::MenuCommand;
+pub use bae_aex_host::stay::{Keys, MenuCommand};
 use bae_aex_host::stay::{Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::CompFacts;
+pub use fx_console::{ConsoleFavorite, ConsoleItem, ConsoleSettings, ConsoleShortcut};
 use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::stamp;
 use crate::effect::comp_info;
+
+mod fx_console;
 
 /// What is known of a general plug-in's file from when it was started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -177,6 +183,8 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
         stamp: 0,
         selected: 0,
         chinese: false,
+        kept: Vec::new(),
+        rests: false,
     },
     residents: Vec::new(),
 });
@@ -223,10 +231,121 @@ pub fn tell(
         stamp,
         selected,
         chinese,
+        kept: std::mem::take(&mut bae.now.kept),
+        rests: false,
     };
     for (.., resident) in &bae.residents {
         resident.tell(bae.now.clone());
     }
+}
+
+/// BAE is in a window of the system's (`rests`), or no longer ([`crate::effect::scripts::away`]).
+pub(crate) fn rest(rests: bool) {
+    let mut bae = BAE.lock();
+    bae.now.rests = rests;
+    for (.., resident) in &bae.residents {
+        resident.tell(bae.now.clone());
+    }
+}
+
+/// BAE acts on these combinations of keys itself from here on, and on no others: plug-ins that
+/// stay do not see them. They look at the keyboard on their own, some thirty times a second, so
+/// that what BAE makes of a key does not keep it from them (one that finds effects by name, like
+/// BAE's own window, may open with the same Ctrl+Space). May be said at any time, before there are
+/// any too.
+pub fn keep_keys(keys: Vec<Keys>) {
+    let mut bae = BAE.lock();
+    if bae.now.kept == keys {
+        return;
+    }
+    bae.now.kept = keys;
+    for (.., resident) in &bae.residents {
+        resident.tell(bae.now.clone());
+    }
+}
+
+/// BAE's own Quick Search is used, in the place of FX Console.
+static BUILT_IN: AtomicBool = AtomicBool::new(true);
+/// FX Console, if it is installed.
+static FX_CONSOLE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub(crate) fn found_fx_console(path: PathBuf) {
+    *FX_CONSOLE.lock() = Some(path);
+}
+
+/// Whether BAE's own Quick Search is used (Preferences), also while BAE runs: FX Console, if it is
+/// installed, is ended then, and started when it is not.
+pub fn use_quick_search(on: bool) {
+    if BUILT_IN.swap(on, Ordering::AcqRel) == on {
+        return;
+    }
+    if on {
+        end_fx_console();
+        return;
+    }
+    // (While the folders are still looked through it starts with the others.)
+    let (Some(starts), Some(path)) = (STARTS.get().cloned(), FX_CONSOLE.lock().clone()) else {
+        return;
+    };
+    if !is_started(starts.kept.lock().files.get(&path), starts.runner) {
+        return;
+    }
+    let started = std::thread::Builder::new()
+        .name("bae-aex-fx-console".into())
+        .spawn(move || starts.start(path, None));
+    if let Err(e) = started {
+        tracing::warn!("FX Console cannot start: {e}");
+    }
+}
+
+/// Whether `path` is FX Console, and BAE's own is used in its place.
+fn is_replaced(path: &Path) -> bool {
+    BUILT_IN.load(Ordering::Acquire) && FX_CONSOLE.lock().as_deref() == Some(path)
+}
+
+fn end_fx_console() {
+    let (gone, owner) = {
+        let mut bae = BAE.lock();
+        let is_it = |(_, path, _): &mut (u64, PathBuf, Resident)| is_replaced(path);
+        let gone: Vec<_> = bae.residents.extract_if(.., is_it).collect();
+        (gone, bae.owner)
+    };
+    if gone.is_empty() {
+        return;
+    }
+    // (Its process ends with it. It may have had a window open that BAE's waited for.)
+    drop(gone);
+    bae_platform::process::take_input_again(owner.unwrap_or_default());
+}
+
+/// The keys FX Console opens its window with in After Effects, if it is installed and BAE's own
+/// window takes its place. Reads a small file.
+pub fn console_keys() -> Option<Keys> {
+    let takes = BUILT_IN.load(Ordering::Acquire) && FX_CONSOLE.lock().is_some();
+    takes.then(fx_console::window_keys)
+}
+
+/// What the user has set in FX Console, if it is installed: shortcuts, favourites, blacklist, for
+/// BAE's own window. Only read. `effects`: all there are, once for each language their names can be
+/// in; by those names the match names are found (its files have no others).
+pub fn console_settings(
+    effects: impl IntoIterator<Item = bae_app::InstalledEffect>,
+) -> Option<ConsoleSettings> {
+    if FX_CONSOLE.lock().is_none() {
+        return None;
+    }
+    let mut names = std::collections::HashMap::new();
+    for effect in effects {
+        // (Two of one name: the one in a menu, which is the one FX Console shows.)
+        let shown = effect.category != bae_model::effect::UNLISTED;
+        let known = names.entry(effect.name.to_lowercase());
+        let known = known.or_insert_with(|| (false, effect.match_name.clone()));
+        if shown && !known.0 {
+            *known = (true, effect.match_name);
+        }
+    }
+    let names = names.into_iter().map(|(name, (_, is))| (name, is));
+    Some(fx_console::settings(&names.collect()))
 }
 
 /// The processes of the plug-ins that stay.
@@ -247,14 +366,15 @@ struct Starts {
 
 static STARTS: OnceLock<Starts> = OnceLock::new();
 
-/// Starts those of the general plug-ins in `files` that stay, once BAE's window is there;
-/// what they ask for is kept at `kept`.
-pub(crate) fn start(files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices: &Notices) {
+/// Starts those of the general plug-ins in `files` that stay, once BAE's window is there, and FX
+/// Console where the user wants it; what they ask for is kept at `kept`.
+pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices: &Notices) {
     let runner = stamp(runner_exe);
     let known = std::fs::read(kept)
         .ok()
         .and_then(|b| bae_model::read_json::<BTreeMap<PathBuf, Known>>(&b).ok());
     let mut known = known.unwrap_or_default();
+    files.extend(FX_CONSOLE.lock().clone());
     known.retain(|path, known| files.contains(path) && known.stamp == stamp(path));
     let starts = STARTS.get_or_init(|| Starts {
         runner_exe: runner_exe.to_owned(),
@@ -266,9 +386,12 @@ pub(crate) fn start(files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices
         notices: notices.clone(),
     });
     let kept = &starts.kept;
-    let mut files = files;
     files.dedup();
     files.retain(|path| {
+        // (From here on the user starts it with the preference, or ends it.)
+        if is_replaced(path) {
+            return false;
+        }
         let mut kept = kept.lock();
         if let Some(known) = kept.files.get(path)
             && let Ok(stays) = &known.stays
@@ -320,8 +443,11 @@ impl Starts {
                 THERE.wait(&mut bae);
             }
             let there = bae.residents.iter().find(|(_, p, _)| *p == path);
-            if let (Some((.., resident)), Some(id)) = (there, command) {
-                return resident.choose(id);
+            if let Some((.., resident)) = there {
+                if let Some(id) = command {
+                    resident.choose(id);
+                }
+                return;
             }
             bae.owner.unwrap_or_default()
         };
@@ -378,6 +504,10 @@ impl Starts {
         };
         // (Under the lock: what BAE says from here on reaches it, and its end finds it.)
         let mut bae = BAE.lock();
+        // (The user may have taken BAE's own again meanwhile.)
+        if is_replaced(&path) {
+            return;
+        }
         match Resident::new(left, host) {
             Ok(resident) => {
                 resident.tell(bae.now.clone());

@@ -750,7 +750,12 @@ impl TimelinePanel {
                     self.display.rectified,
                 );
             }
-            RowKind::Group { id, label, open } => {
+            RowKind::Group {
+                id,
+                label,
+                open,
+                expandable,
+            } => {
                 let mask = crate::session::group_prim(id)
                     .filter(|p| p.parent() == layer.child("masks").ok());
                 let mask_locked = mask
@@ -798,16 +803,6 @@ impl TimelinePanel {
                 }
                 let x = l + indent(cols, row.depth);
                 let tw = Rect::from_center_size(pos2(x + 6.0, cy), vec2(12.0, 12.0));
-                icons::paint(
-                    &before_values(ui.painter(), cols, rect),
-                    tw,
-                    if *open {
-                        Icon::ChevronDown
-                    } else {
-                        Icon::ChevronRight
-                    },
-                    color::ICON,
-                );
                 let mut name_x = x + 12.0;
                 if let Some(mask) = &mask {
                     let row = mask_row::MaskRow {
@@ -823,14 +818,26 @@ impl TimelinePanel {
                 }
                 // AE: only the arrow expands; the name selects the row (Shift or
                 // Cmd/Ctrl adds), for Copy, Paste, Duplicate and Delete.
-                let twirl = ui
-                    .interact(tw.expand(3.0), rid("group"), Sense::click())
-                    .labeled_toggle(
-                        egui::WidgetType::CollapsingHeader,
-                        &bae_ui::a11y::context(&[&layer_ctx, tr(label)]),
-                        *open,
+                let twirl_clicked = *expandable && {
+                    icons::paint(
+                        &before_values(ui.painter(), cols, rect),
+                        tw,
+                        if *open {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        },
+                        color::ICON,
                     );
-                if twirl.clicked() {
+                    ui.interact(tw.expand(3.0), rid("group"), Sense::click())
+                        .labeled_toggle(
+                            egui::WidgetType::CollapsingHeader,
+                            &bae_ui::a11y::context(&[&layer_ctx, tr(label)]),
+                            *open,
+                        )
+                        .clicked()
+                };
+                if twirl_clicked {
                     let reveal = self.opened_by(layer, id, &session.lock());
                     if let Some(reveal) = reveal {
                         if *open {
@@ -1037,6 +1044,47 @@ impl TimelinePanel {
                     let (font, ink) = (theme::body(), color::TEXT);
                     let p = before_values(ui.painter(), cols, rect);
                     widgets::clipped_name(&p, at, label, font, ink, room);
+                }
+                if id.strip_prefix(layer.as_str()) == Some("#transform") {
+                    let b = Rect::from_min_size(
+                        pos2(l + cols.x(Column::Switches) + 4.0, rect.top()),
+                        vec2(52.0, ROW_H),
+                    );
+                    let locked = query::is_locked(stage, layer) || bae_ui::read_only::locked(ui);
+                    let reset = ui
+                        .interact(
+                            b,
+                            rid("reset"),
+                            if locked {
+                                Sense::hover()
+                            } else {
+                                Sense::click()
+                            },
+                        )
+                        .labeled(
+                            egui::WidgetType::Link,
+                            &bae_ui::a11y::context(&[&layer_ctx, tr("Transform"), tr("Reset")]),
+                        );
+                    let ink = if locked {
+                        color::TEXT_DISABLED
+                    } else if reset.hovered() {
+                        color::ACCENT_HOVER
+                    } else {
+                        color::ACCENT
+                    };
+                    ui.painter().text(
+                        b.left_center(),
+                        Align2::LEFT_CENTER,
+                        tr("Reset"),
+                        theme::body(),
+                        ink,
+                    );
+                    if reset.clicked() {
+                        if !layer_selected {
+                            select_layer(session, stage, layer, egui::Modifiers::NONE);
+                        }
+                        cx.invoke(crate::actions::ids::RESET_TRANSFORM);
+                    }
                 }
                 // A stroke's Dashes: + and − (AE).
                 if let Some(stroke) = id

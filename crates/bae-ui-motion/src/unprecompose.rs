@@ -24,18 +24,31 @@ pub(crate) fn run(cx: &mut PanelContext<'_>, session: &SharedSession) {
         return;
     }
     let issues = bae_motion::unprecompose::problems(cx.stage, &layers);
-    if !issues.is_empty() {
-        let mut lines = vec![tr("The picture would change. No layers were expanded.").to_owned()];
-        for issue in issues {
-            let name = query::display_name_of(cx.stage, &issue.layer);
-            lines.push(format!("{} — {}", name, tr(issue.reason)));
-        }
+    let label = |path: &PrimPath, attr: &str| {
+        crate::props::prop_label(cx.stage, path, attr)
+            .map_or_else(|| attr.to_owned(), |name| tr(&name).to_owned())
+    };
+    let describe = |p: &bae_motion::unprecompose::Problem| {
+        format!("{} — {}", p.subject(cx.stage, label), tr(p.reason))
+    };
+    if issues.iter().any(|issue| issue.blocking) {
+        let mut lines = vec![tr("These layers cannot be expanded.").to_owned()];
+        lines.extend(issues.iter().filter(|p| p.blocking).map(describe));
         crate::dialogs::alert(cx, tr(TITLE), lines.join("\n"));
         return;
     }
     let Some(comp) = query::owning_comp(cx.stage, &layers[0]) else {
         return;
     };
+    let changes = !issues.is_empty();
+    let mut lines = Vec::new();
+    if changes {
+        lines.push(
+            tr("The following settings or clipping may be lost. Picture or sound may change.")
+                .to_owned(),
+        );
+        lines.extend(issues.iter().map(describe));
+    }
     let mut links = Vec::new();
     for child in query::comp_layers(cx.stage, &comp) {
         if let Some(parent) = cx
@@ -52,52 +65,106 @@ pub(crate) fn run(cx: &mut PanelContext<'_>, session: &SharedSession) {
             ));
         }
     }
-    if links.is_empty() {
-        invoke(cx, session, &layers);
-    } else {
-        let message = format!(
-            "{}\n{}",
-            tr("These layers will follow a null with the original parent’s transform."),
-            links.join("\n")
+    if !links.is_empty() {
+        lines.push(
+            tr("These layers will follow a null with the original parent’s transform.").to_owned(),
         );
+        lines.extend(links);
+    }
+    if lines.is_empty() {
+        invoke(cx, session, &layers, false);
+    } else {
         crate::dialogs::open(
             cx.resources,
-            crate::dialogs::Dialog::ReparentOnExpand { layers, message },
+            crate::dialogs::Dialog::Unprecompose(Confirmation {
+                layers,
+                changes,
+                message: lines.join("\n"),
+                revision: cx.stage.revision(),
+            }),
         );
     }
 }
 
-fn invoke(cx: &mut PanelContext<'_>, session: &SharedSession, layers: &[PrimPath]) {
-    if let Some(comp) = query::owning_comp(cx.stage, &layers[0]) {
-        let before = query::comp_layers(cx.stage, &comp);
-        session.lock().expect(Pending::NewLayers { comp, before });
-        cx.invoke_with("layer.unprecompose", serde_json::json!({"layers":layers}));
-    }
-}
-
-pub(crate) fn confirm(
-    ctx: &egui::Context,
+fn invoke(
     cx: &mut PanelContext<'_>,
     session: &SharedSession,
     layers: &[PrimPath],
-    message: &str,
-) -> bool {
-    use bae_ui::dialog::{self, Outcome};
-    let id = egui::Id::new("bae-ui-motion.unprecompose");
-    match dialog::window(ctx, id, tr(TITLE), |ui| {
-        ui.set_max_width(420.);
-        egui::ScrollArea::vertical()
-            .max_height(280.)
-            .show(ui, |ui| ui.label(message));
-        dialog::buttons_labeled(ui, true, tr(TITLE), tr("Cancel"))
-    }) {
-        Some(Outcome::Ok) => {
-            invoke(cx, session, layers);
-            false
+    allow_changes: bool,
+) {
+    if let Some(comp) = query::owning_comp(cx.stage, &layers[0]) {
+        let before = query::comp_layers(cx.stage, &comp);
+        session.lock().expect(Pending::NewLayers { comp, before });
+        cx.invoke_with(
+            "layer.unprecompose",
+            serde_json::json!({"layers":layers, "allow_changes":allow_changes}),
+        );
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Confirmation {
+    pub layers: Vec<PrimPath>,
+    pub message: String,
+    changes: bool,
+    revision: u64,
+}
+
+impl Confirmation {
+    pub(crate) fn show(
+        &self,
+        ctx: &egui::Context,
+        cx: &mut PanelContext<'_>,
+        session: &SharedSession,
+    ) -> bool {
+        use bae_ui::dialog::{self, Outcome};
+        let id = egui::Id::new("bae-ui-motion.unprecompose");
+        let answer = dialog::window(ctx, id, tr(TITLE), |ui| {
+            ui.set_max_width(420.);
+            egui::ScrollArea::vertical()
+                .max_height(280.)
+                .show(ui, |ui| ui.label(&self.message));
+            if !self.changes {
+                return dialog::buttons_labeled(ui, true, tr(TITLE), tr("Cancel"));
+            }
+            // Only a deliberate click accepts a change. Enter and Escape both cancel.
+            if dialog::keys(ui.ctx(), true) != Outcome::None {
+                return Outcome::Cancel;
+            }
+            ui.add_space(9.);
+            let mut action = Outcome::None;
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mac = cfg!(target_os = "macos");
+                    for cancel in [!mac, mac] {
+                        let label = if cancel {
+                            tr("Cancel")
+                        } else {
+                            tr("Un-precompose Anyway")
+                        };
+                        if dialog::pill(ui, label, cancel, true).clicked() {
+                            action = if cancel { Outcome::Cancel } else { Outcome::Ok };
+                        }
+                    }
+                });
+            });
+            action
+        });
+        match answer {
+            Some(Outcome::Ok) => {
+                if self.revision == cx.stage.revision() {
+                    invoke(cx, session, &self.layers, self.changes);
+                } else {
+                    cx.notice(tr(
+                        "The project changed. Check the selection and try again.",
+                    ));
+                }
+                false
+            }
+            Some(Outcome::Cancel) => false,
+            Some(Outcome::None) => true,
+            None => !dialog::closed_by_title_bar(ctx, id),
         }
-        Some(Outcome::Cancel) => false,
-        Some(Outcome::None) => true,
-        None => !dialog::closed_by_title_bar(ctx, id),
     }
 }
 
@@ -114,9 +181,31 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "These layers will follow a null with the original parent’s transform.",
         "以下图层将改用空对象作父级，保留原来的父级变换。",
     ),
+    ("These layers cannot be expanded.", "以下图层无法解开。"),
     (
-        "The picture would change. No layers were expanded.",
-        "无法保证画面一致，未解开预合成。",
+        "The following settings or clipping may be lost. Picture or sound may change.",
+        "解开后可能丢失以下设置或裁切，画面或声音可能改变。",
+    ),
+    ("Un-precompose Anyway", "仍然解开"),
+    (
+        "The project changed. Check the selection and try again.",
+        "工程已更改，请核对选择后重试。",
+    ),
+    (
+        "The compositions have different dimensions.",
+        "内外合成的尺寸不同。",
+    ),
+    (
+        "The compositions have different pixel aspect ratios.",
+        "内外合成的像素长宽比不同。",
+    ),
+    (
+        "The compositions have different frame rates.",
+        "内外合成的帧速率不同。",
+    ),
+    (
+        "Content outside the source composition may become visible.",
+        "原来被源合成边框裁掉的部分可能露出。",
     ),
     (
         "The source composition preserves its own frame rate.",
@@ -183,8 +272,16 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("Masks clip the combined image.", "蒙版作用于合成后的画面。"),
     (
-        "An expression depends on the layer or its composition.",
-        "表达式引用了图层或所在合成。",
+        "An expression may reference the selected layer and cannot be redirected.",
+        "表达式可能引用选中图层，无法自动改指。",
+    ),
+    (
+        "An expression uses time in a shifted or stretched composition.",
+        "表达式使用 time，预合成的起点或时间伸缩会改变结果。",
+    ),
+    (
+        "An expression depends on another layer, a composition, an index or a marker.",
+        "表达式依赖其他图层、合成、索引或标记。",
     ),
     (
         "A locked child cannot be reparented.",

@@ -1977,3 +1977,152 @@ fn return_renames_the_effect_whose_row_shows() {
     assert_eq!(tl.rename_group, Some((row, shown)));
     assert_eq!(tl.renaming(), None);
 }
+
+fn shape_control(h: &H, text: &str) -> Rect {
+    h.painted_text
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|(s, _)| s.starts_with(bae_ui::tr(text)))
+        .map(|(_, r)| *r)
+        .unwrap_or_else(|| panic!("no {text} in {:?}", h.painted_text))
+}
+
+/// New shape layers have no Contents prim until Add is used.
+#[test]
+fn empty_shape_layer_keeps_contents_after_undo_and_delete() {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let layer = path(&h.run("layer.create", json!({"comp":comp,"kind":"shape"}))["path"]);
+    let folder = layer.child("contents").unwrap();
+    let mut tl = TimelinePanel::default();
+    tl.expanded.insert(layer.to_string());
+    h.session().lock().selected_layers = vec![layer.clone()];
+    h.painted_text = Some(Vec::new());
+    let empty = |h: &mut H, tl: &mut TimelinePanel| {
+        let version = h.stage.revision();
+        h.frame(tl, vec![], Modifiers::NONE);
+        shape_control(h, "Contents");
+        shape_control(h, "Reset");
+        let add = shape_control(h, "Add:").center();
+        assert_eq!(version, h.stage.revision());
+        assert!(h.stage.children(&folder).is_empty());
+        assert!(
+            !h.labels(tl)
+                .iter()
+                .any(|label| label.ends_with("· Contents"))
+        );
+        add
+    };
+    for undo in [true, false] {
+        let add = empty(&mut h, &mut tl);
+        assert!(!h.stage.has_prim(&folder));
+        h.click(&mut tl, add, Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let rect = shape_control(&h, "Rectangle").center();
+        let result = h.click(&mut tl, rect, Modifiers::NONE);
+        assert_eq!(result.invocations.len(), 1);
+        assert_eq!(result.invocations[0].id, "shape.add_item");
+        assert_eq!(result.invocations[0].params["targets"], json!([layer]));
+        h.apply(&result);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let child = h.stage.children(&folder)[0].clone();
+        let id = format!("{layer}#{child}");
+        assert!(tl.last_groups.iter().any(|(g, ..)| *g == id));
+        assert!(
+            h.labels(&mut tl)
+                .iter()
+                .any(|label| label.ends_with("· Contents"))
+        );
+        if undo {
+            h.undo();
+        } else {
+            h.session().lock().selected_groups = vec![id];
+            h.apply(&h.action(&mut tl, Invocation::new(crate::actions::ids::DELETE)));
+        }
+        empty(&mut h, &mut tl);
+    }
+}
+
+#[test]
+fn empty_shape_layers_accept_every_add_menu_entry_in_one_undo() {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let layers =
+        [(); 2].map(|_| path(&h.run("layer.create", json!({"comp":comp,"kind":"shape"}))["path"]));
+    let folders = layers.each_ref().map(|l| l.child("contents").unwrap());
+    h.session().lock().selected_layers = layers.to_vec();
+    let mut tl = TimelinePanel::default();
+    tl.expanded.insert(layers[0].to_string());
+    h.painted_text = Some(Vec::new());
+    for &(item, title) in crate::tools::toolbar::ADD_MENU.iter().flatten() {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let add = shape_control(&h, "Add:").center();
+        h.click(&mut tl, add, Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let entry = shape_control(&h, title).center();
+        let r = h.click(&mut tl, entry, Modifiers::NONE);
+        assert_eq!(r.invocations.len(), 1, "{title}");
+        assert_eq!(r.invocations[0].params["targets"], json!(layers), "{title}");
+        assert_eq!(r.invocations[0].params["item"], item, "{title}");
+        h.apply(&r);
+        for folder in &folders {
+            assert_eq!(h.stage.children(folder).len(), 1, "{title}");
+        }
+        h.undo();
+        for folder in &folders {
+            assert!(!h.stage.has_prim(folder), "{title}");
+        }
+    }
+}
+
+#[test]
+fn empty_shape_properties_add_menu_and_transform_reset() {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let layer = path(&h.run("layer.create", json!({"comp":comp,"kind":"shape"}))["path"]);
+    h.session().lock().selected_layers = vec![layer.clone()];
+    h.painted_text = Some(Vec::new());
+    let mut props = crate::PropertiesPanel::default();
+    h.frame(&mut props, vec![], Modifiers::NONE);
+    let add = shape_control(&h, "Add:").right_center() + egui::vec2(12., 0.);
+    h.click(&mut props, add, Modifiers::NONE);
+    h.frame(&mut props, vec![], Modifiers::NONE);
+    let ellipse = shape_control(&h, "Ellipse").center();
+    let r = h.click(&mut props, ellipse, Modifiers::NONE);
+    assert_eq!(r.invocations[0].params["item"], "ellipse");
+    assert_eq!(r.invocations[0].params["targets"], json!([layer]));
+    h.apply(&r);
+    let mut tl = TimelinePanel::default();
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(tl.expanded.contains(&format!("{layer}#contents")));
+    h.session().lock().selected_layers = vec![h.layer.clone()];
+    let reset = shape_control(&h, "Reset").center();
+    let r = h.click(&mut tl, reset, Modifiers::NONE);
+    assert_eq!(r.invocations[0].id, crate::actions::ids::RESET_TRANSFORM);
+    assert_eq!(h.session().lock().selected_layers, [layer]);
+}
+
+#[test]
+fn empty_shape_layers_accept_add_from_the_selection_toolbar() {
+    let mut h = H::new();
+    h.width = 2240.;
+    let comp = h.comp.clone();
+    let layers =
+        [(); 2].map(|_| path(&h.run("layer.create", json!({"comp":comp,"kind":"shape"}))["path"]));
+    h.session().lock().selected_layers = layers.to_vec();
+    h.painted_text = Some(Vec::new());
+    let mut tools = crate::ae_shells::ToolsPanel::new(crate::tools::shared(&h.resources));
+    h.frame(&mut tools, vec![], Modifiers::NONE);
+    let add = shape_control(&h, "Add:").right_center() + egui::vec2(12., 0.);
+    h.click(&mut tools, add, Modifiers::NONE);
+    h.frame(&mut tools, vec![], Modifiers::NONE);
+    let group = shape_control(&h, "Group (empty)").center();
+    let r = h.click(&mut tools, group, Modifiers::NONE);
+    assert_eq!(r.invocations[0].params["item"], "group");
+    assert_eq!(r.invocations[0].params["targets"], json!(layers));
+    h.apply(&r);
+    for layer in layers {
+        assert_eq!(h.stage.children(&layer.child("contents").unwrap()).len(), 1);
+    }
+}

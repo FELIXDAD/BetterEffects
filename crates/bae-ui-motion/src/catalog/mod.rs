@@ -78,6 +78,8 @@ const READS: &[&str] = &[
     "motion.comp.save_frame_as_file",
     "motion.comp.save_frame_as_photoshop_layers",
     "motion.comp.save_frame_as_proexr",
+    "motion.comp.keep_frame",
+    "motion.comp.frame_gallery",
     "motion.comp.save_current_preview",
     "motion.comp.open_in_essential_graphics",
     "motion.comp.composition_flowchart",

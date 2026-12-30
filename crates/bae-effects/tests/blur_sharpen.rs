@@ -162,20 +162,127 @@ fn a_lens_blur_map_gives_every_pixel_an_iris_of_its_own() {
     }
 }
 
-/// Premultiplied pixels with their straight colour raised to `g` (signed).
-fn regamma(p: &Pixels, g: f32) -> Pixels {
-    Pixels::new(p.rect, |x, y| {
-        let c = p.get(x, y);
-        if c[3] <= 0. {
-            return c;
-        }
-        let f = |v: f32| (v / c[3]).signum() * (v / c[3]).abs().powf(g) * c[3];
-        [f(c[0]), f(c[1]), f(c[2]), c[3]]
-    })
+/// AE 26.2.1, 32 bpc. A red impulse, then a step in straight colour and alpha.
+#[test]
+fn ae_channel_blur_filters_alpha_before_premultiplied_color() {
+    let Some(gpu) = context() else { return };
+    let fx = builtin("ADBE Channel Blur");
+    let rect = IRect::new(-64, -4, 64, 5);
+    let dot = Pixels::new(rect, |x, y| [f32::from(x == 0 && y == 0), 0., 0., 1.]);
+    let horizontal = vec![(1, Value::Float(20.)), (6, Value::Int(2))];
+    let line = run(&gpu, F32, fx, horizontal.clone(), &dot, rect, 1.);
+    for (x, expected) in [(0, 0.04747168), (8, 0.03123432), (24, 0.00001402567)] {
+        let actual = line.get(x, 0)[0];
+        assert!((actual - expected).abs() < 1e-6, "x={x}: {actual}");
+    }
+    assert_eq!(line.get(0, 1)[0], 0.);
+    for (amount, center) in [(0.5, 0.4125716), (1., 0.2470846), (2., 0.1082622)] {
+        let result = run(
+            &gpu,
+            F32,
+            fx,
+            vec![(1, Value::Float(amount))],
+            &dot,
+            rect,
+            1.,
+        );
+        assert!((result.get(0, 0)[0] - center).abs() < 1e-6);
+    }
+    let step = Pixels::new(rect, |x, _| {
+        let (r, a) = if x < 0 {
+            (200., 1.)
+        } else {
+            (60., 128. / 255.)
+        };
+        [a * r / 255., 0., 0., a]
+    });
+    let red = run(&gpu, F32, fx, horizontal, &step, rect, 1.);
+    assert!((unpremultiply(red.get(0, 0))[0] - 0.8674).abs() < 0.0001);
+    let both = vec![(1, Value::Float(20.)), (4, Value::Float(20.))];
+    let result = run(&gpu, F32, fx, both, &step, rect, 1.);
+    let pixel = unpremultiply(result.get(0, 0));
+    assert!((pixel[0] - 0.5451).abs() < 0.0001, "{pixel:?}");
+    assert!((pixel[3] - 0.7392).abs() < 0.0001, "{pixel:?}");
 }
 
 #[test]
-fn channel_blur_matches_independent_gaussians_with_partial_coverage() {
+fn ae_bilateral_blur_without_colorize_returns_gray_at_both_scales() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(60, 32);
+    let source = Pixels::new(rect, |x, _| {
+        if x < 30 {
+            [0.4, 0.1, 0.05, 0.5]
+        } else {
+            [0., 0., 0.9, 1.]
+        }
+    });
+    for radius in [3., 25.] {
+        let params = vec![(1, Value::Float(radius)), (3, Value::Bool(false))];
+        let out = run(
+            &gpu,
+            F16,
+            builtin("ADBE Bilateral"),
+            params,
+            &source,
+            rect,
+            1.,
+        );
+        for (c, src) in out.data.iter().zip(&source.data) {
+            assert_eq!(c[0], c[1]);
+            assert_eq!(c[1], c[2]);
+            assert_eq!(c[3], src[3]);
+            assert!(c[0] > 0. && c[0] < c[3]);
+        }
+    }
+}
+
+#[test]
+fn ae_smart_blur_threshold_is_per_channel_and_edges_face_right_and_down() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(48, 36);
+    let input = Pixels::new(rect, |x, y| {
+        if x < 24 && y < 18 {
+            [62., 45., 40., 255.]
+        } else {
+            [6., 10., 19., 255.]
+        }
+        .map(|v| v / 255.)
+    });
+    let render = |mode: i64, radius, threshold| {
+        let params = vec![
+            (1, Value::Float(radius)),
+            (2, Value::Float(threshold)),
+            (3, Value::Int(mode)),
+        ];
+        run(
+            &gpu,
+            F16,
+            builtin("ADBE Smart Blur"),
+            params,
+            &input,
+            rect,
+            1.,
+        )
+    };
+    let mixed = render(1, 3., 50.);
+    let [r, g, b, _] = mixed.get(23, 8).map(|v| v * 255.);
+    assert!(
+        (r - 62.).abs() < 3. && (g - 31.).abs() < 3. && (b - 31.).abs() < 3.,
+        "{r} {g} {b}"
+    );
+    let wide = render(1, 50., 75.);
+    assert!((wide.get(23, 8)[0] * 255. - 62.).abs() < 2.);
+    let edges = render(2, 3., 25.);
+    let overlay = render(3, 3., 25.);
+    for (x, y) in [(23, 8), (10, 17)] {
+        assert_eq!(edges.get(x, y), [1.; 4]);
+        assert_eq!(overlay.get(x, y), [1.; 4]);
+        assert_eq!(edges.get(x + 1, y + 1), [0., 0., 0., 1.]);
+    }
+}
+
+#[test]
+fn channel_blur_tiles_and_footage_keep_their_phase() {
     let Some(gpu) = context() else { return };
     let rect = IRect::new(-5, 7, 49, 44);
     let input = test_image(rect);
@@ -186,40 +293,6 @@ fn channel_blur_matches_independent_gaussians_with_partial_coverage() {
         (3, true, [0., 8., 32., 80.]),
     ] {
         let roi = if repeat { rect } else { rect.inflate(3) };
-        let gaussians = radii.map(|r| {
-            if r == 0. {
-                input.clone()
-            } else {
-                let gaussian = builtin("ADBE Gaussian Blur 2");
-                let instance = instance(
-                    &gaussian.info.match_name,
-                    vec![
-                        (1, Value::Float(r)),
-                        (2, Value::Int(dimensions)),
-                        (3, Value::Bool(repeat)),
-                    ],
-                );
-                // Gaussian Blur filters straight colour raised to 2.4, the
-                // channel effect the numbers as they are: the curve is undone
-                // around the reference.
-                let p = EffectParams {
-                    float: true,
-                    ..EffectParams::new(&instance)
-                };
-                let mut target = bae_effects::Standalone::new(gpu.clone(), F32);
-                let encoded = regamma(&input, 1. / 2.4);
-                let result = gaussian
-                    .render(&mut target, &p, &encoded.upload(&gpu, F32), roi)
-                    .unwrap();
-                target.finish().unwrap();
-                regamma(&Pixels::download(&gpu, &result), 2.4)
-            }
-        });
-        let want = Pixels::new(roi, |x, y| {
-            let alpha = gaussians[3].get(x, y)[3];
-            let [r, g, b] = [0, 1, 2].map(|c| unpremultiply(gaussians[c].get(x, y))[c] * alpha);
-            [r, g, b, alpha]
-        });
         let mut params = vec![(5, Value::Bool(repeat)), (6, Value::Int(dimensions))];
         params.extend((1..=4).zip(radii.map(Value::Float)));
         let out = run(
@@ -231,9 +304,6 @@ fn channel_blur_matches_independent_gaussians_with_partial_coverage() {
             roi,
             1.,
         );
-        // (Wide ones are made at smaller levels of averages here, not there.)
-        let near = if radii.contains(&80.) { 0.006 } else { 0.0001 };
-        assert_close(&out, &want, roi, near, "per-channel Gaussian");
         let tile = IRect::new(-1, 13, 22, 30);
         let part = run(
             &gpu,
@@ -468,6 +538,34 @@ fn a_point_of_light_becomes_the_iris_as_in_after_effects() {
                 ours.abs() < 0.05,
                 "{params:?} at {x}, {y}: {ours}, AE nothing"
             );
+        }
+    }
+}
+
+#[test]
+fn wide_smart_blur_does_not_repeat_a_thin_line() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(384, 32);
+    let source = Pixels::new(rect, |x, _| {
+        let v = if x == 192 { 136. } else { 128. };
+        [v / 255., v / 255., v / 255., 1.]
+    });
+    for radius in [25., 50., 100.] {
+        let params = vec![(1, Value::Float(radius)), (2, Value::Float(100.))];
+        let out = run(
+            &gpu,
+            F32,
+            builtin("ADBE Smart Blur"),
+            params,
+            &source,
+            rect,
+            1.,
+        );
+        // At this contrast all taps see the line. A second peak large
+        // enough to survive rounding to 8 bpc would show a ghost.
+        for x in 0..384 {
+            let v = out.get(x, 16)[0] * 255.;
+            assert!((v - 128.).abs() < 0.5, "radius {radius} at {x} gave {v}");
         }
     }
 }

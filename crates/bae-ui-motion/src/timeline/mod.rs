@@ -115,6 +115,7 @@ enum RowKind {
         id: String,
         label: String,
         open: bool,
+        expandable: bool,
     },
     Prop {
         path: PrimPath,
@@ -791,11 +792,13 @@ impl Outline<'_> {
                     label,
                     children,
                 } => {
-                    let open = is_open(id);
+                    let expandable = !children.is_empty() || !id.ends_with("#contents");
+                    let open = expandable && is_open(id);
                     let kind = RowKind::Group {
                         id: id.clone(),
                         label: label.clone(),
                         open,
+                        expandable,
                     };
                     self.push(kind, depth);
                     if open && props::is_waveform(id) {

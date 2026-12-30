@@ -8,6 +8,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::others::Others;
 use crate::patience::patiently;
 use crate::signature::Statement;
 use crate::state::{Phase, State, locked};
@@ -277,28 +278,19 @@ pub fn install_now(product: &Product, exe: &Path, then: &Then) -> Result<(), Pro
         place.clear();
         return Err(Problem::OwnCopy);
     }
-    // (Its own processes for plug-ins end with it.)
-    let running = bae_platform::process::run_from(&place.root);
-    let programs = place.program(product);
-    let same = |p: &Path| {
-        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
-        name(p) == name(&programs)
+    let begun = match Others::of(product, &place).to_close() {
+        Some(problem) => Err(problem),
+        None => step::begin(product, &place, false, then).map_err(|e| Problem::of(&e, &place.root)),
     };
-    if running
-        .iter()
-        .any(|(_, p)| same(p) && !p.starts_with(&place.waiting))
+    // (Nobody sees it now: BAE is being closed. The next one says it.)
+    if let Err(problem) = &begun
+        && *then != Then::Try
+        && let Ok(Some(mut state)) = place.state()
     {
-        let problem = Problem::in_use(&running, &place);
-        // (Nobody sees it now: BAE is being closed.)
-        if *then == Then::Nothing
-            && let Ok(Some(mut state)) = place.state()
-        {
-            state.why = Some(problem.clone());
-            let _ = place.set_state(&state);
-        }
-        return Err(problem);
+        state.why = Some(problem.clone());
+        let _ = place.set_state(&state);
     }
-    step::begin(product, &place, false, then).map_err(|e| Problem::of(&e, &place.root))
+    begun
 }
 
 impl Updater {
@@ -512,6 +504,18 @@ impl Updater {
             place.clear();
         }
         self.set(Status::Idle);
+    }
+
+    /// There is something to show that is not in the [`Status`].
+    pub fn tell(&self) {
+        (self.changed)();
+    }
+
+    /// Who has to be closed before the waiting version can be put in place. (It looks at every
+    /// process there is.)
+    pub fn in_the_way(&self) -> Option<Problem> {
+        let place = Place::of(&self.product, &self.exe).ok()?;
+        Others::of(&self.product, &place).to_close()
     }
 
     /// See [`install_now`].

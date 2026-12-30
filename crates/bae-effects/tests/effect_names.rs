@@ -157,6 +157,15 @@ fn both_names_of_an_effect_find_it() {
     ] {
         assert_eq!(app.turned(source), None, "{source}");
     }
+    // BAE's own name of this one is not written as AE's ("Change to Color").
+    let params = json!({"layers": [app.layer], "match_name": "ADBE Change To Color"});
+    app.run("effect.apply", params);
+    let last = app.effects().pop().unwrap();
+    for name in ["更改为颜色", "Change to Color", "Change To Color"] {
+        let source = format!("effect(\"{name}\").propertyIndex");
+        assert_eq!(app.turned(&source), number(4.0), "{name}");
+    }
+    app.run("effect.remove", json!({"effects": [last]}));
     // What is really called so comes first, wherever it is.
     let last = app.slider(None, 44.0);
     app.rename(&last, "滑块控制");

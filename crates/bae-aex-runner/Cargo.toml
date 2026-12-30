@@ -24,8 +24,18 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# DirectX 12 for the plug-ins that render with it (COM: windows-sys has none).
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_GdiPlus",
     "Win32_Security",
@@ -60,6 +70,8 @@ bae-aex.workspace = true
 bae-aex-host = { workspace = true, features = ["testing"] }
 bae-app.workspace = true
 bae-gpu.workspace = true
+bae-media.workspace = true
+bae-motion.workspace = true
 bae-plugin.workspace = true
 bae-render.workspace = true
 tempfile.workspace = true
@@ -73,6 +85,10 @@ libc.workspace = true
 # Plug-ins for the tests.
 [[example]]
 name = "takes_memory"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "asks_first"
 crate-type = ["cdylib"]
 
 [[example]]

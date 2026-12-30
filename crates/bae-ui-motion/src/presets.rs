@@ -196,13 +196,20 @@ pub(crate) struct IndexedPreset {
     pub effect: Option<String>,
     /// What a search finds it by, in small letters: its name and the folders it is in.
     pub find: String,
+    /// One of a plug-in: its name in the other language and, on the next line, the plug-in's.
+    pub also: Option<Arc<str>>,
     /// When it was changed, its size, and whether it is only in the cloud.
     stamp: Option<(std::time::SystemTime, u64, bool)>,
 }
 
 impl IndexedPreset {
     fn found_by(folder: &str, name: &str) -> String {
-        format!("{}\n{}", name.to_lowercase(), folder.to_lowercase())
+        let mut find = format!("{}\n{}", name.to_lowercase(), folder.to_lowercase());
+        // A Chinese name by its pinyin, whole and by the initials.
+        if let Some((whole, initials)) = bae_ui::find::said(name) {
+            find.extend(["\n", &whole, "\n", &initials]);
+        }
+        find
     }
 
     pub(crate) fn source(&self) -> PresetSource {
@@ -311,6 +318,11 @@ impl PresetIndex {
     }
 
     /// The presets that come with every After Effects installed here.
+    /// All folders were looked through.
+    pub(crate) fn is_listed(&self) -> bool {
+        self.state.lock().unwrap().scanned.is_some()
+    }
+
     pub(crate) fn ae(&self) -> Arc<[AePresets]> {
         self.state.lock().unwrap().ae.clone()
     }
@@ -365,6 +377,7 @@ impl PresetIndex {
                             name,
                             path: path.into(),
                             effect: None,
+                            also: None,
                             stamp: None,
                         });
                     let entries: PresetList = entries.collect();
@@ -396,7 +409,7 @@ impl PresetIndex {
         presets.extend(own.iter().flat_map(|folder| list(folder)));
         let plugged = (self.plugged)();
         let also: HashMap<PathBuf, String> = (plugged.iter())
-            .map(|p| (p.path.clone(), p.also.to_lowercase()))
+            .map(|p| (p.path.clone(), p.also.clone()))
             .collect();
         let plugged = plugged.into_iter().map(|p| (p.plugin, p.name, p.path));
         let mut plugged: Vec<_> = plugged.collect();
@@ -423,11 +436,13 @@ impl PresetIndex {
                 return (*entry).clone();
             }
             let mut find = IndexedPreset::found_by(&folder, &name);
-            if let Some(also) = also.get(&path) {
-                find = format!("{find}\n{also}");
+            let also = also.get(&path);
+            if let Some(also) = also {
+                find = format!("{find}\n{}", also.to_lowercase());
             }
             IndexedPreset {
                 find,
+                also: also.map(|a| a.as_str().into()),
                 folder,
                 name,
                 effect: if away { None } else { effect_of(&path) },
@@ -663,11 +678,24 @@ pub(crate) fn apply_to_selection(
     parts: &Parts,
 ) {
     if selected.is_empty() {
-        return apply_to_new_layer(cx, source, parts);
+        return apply_to_new_layer(cx, source, parts, false);
     }
+    let layers = put_on_selection(cx, selected, source, parts);
+    if let Some(layer) = layers.first() {
+        crate::effects::open_controls(cx, layer);
+    }
+}
+
+/// [`apply_to_selection`] for layers there are, with the panels as they are; which it went on.
+pub(crate) fn put_on_selection(
+    cx: &mut PanelContext<'_>,
+    selected: &[PrimPath],
+    source: &PresetSource,
+    parts: &Parts,
+) -> Vec<PrimPath> {
     // Lights and cameras take no effects, but settings of their own.
     if !parts.only_effects() {
-        return apply_to_layers(cx, selected, source, parts);
+        return put_on_layers(cx, selected, source, parts);
     }
     let mut effects = parts.content.effects.iter();
     let audio = !parts.content.effects.is_empty()
@@ -675,9 +703,9 @@ pub(crate) fn apply_to_selection(
     let (layers, refused) = crate::effects::applicable(cx, selected, audio);
     if layers.is_empty() && refused {
         crate::effects::refuse_lights_and_cameras(cx);
-    } else {
-        apply_to_layers(cx, &layers, source, parts);
+        return Vec::new();
     }
+    put_on_layers(cx, &layers, source, parts)
 }
 
 /// The alert listing what an AE preset brings that BAE cannot apply yet.
@@ -688,31 +716,42 @@ const UNUSED: &str = "BAE keeps these settings of the preset but does not use th
 /// The alert for a preset of BAE before 0.2.7 with expression controls.
 const WITHOUT_NAMES: &str = "An earlier version of BAE saved this preset, without the names and the expressions of its effects.";
 
-pub(crate) fn apply_to_layers(
+/// Puts it on exactly `layers`; the same, when there is something to put on them.
+pub(crate) fn put_on_layers(
     cx: &mut PanelContext<'_>,
     layers: &[PrimPath],
     source: &PresetSource,
     parts: &Parts,
-) {
+) -> Vec<PrimPath> {
     if layers.is_empty() {
-        return;
+        return Vec::new();
     }
     parts.alert(cx);
     if parts.content.is_empty() {
-        return;
+        return Vec::new();
     }
     if let Some(recent) = cx.resources.get::<Arc<RecentPresets>>() {
         recent.note(source);
     }
-    // AE selects the layers it goes on (a drop's target too).
-    let time = {
+    // AE selects the layers it goes on (a drop's target too) and the effects it
+    // brings: applied again, it takes their place.
+    let params = {
         let session = crate::common::session(cx.resources);
         let mut s = session.lock();
         s.selected_layers = layers.to_vec();
-        s.active_time()
+        let mut params = parts.params(layers, s.active_time());
+        params["selected"] = json!(s.selected_effects);
+        let before = |l| bae_motion::effect::effects_of(cx.stage, l);
+        if !parts.content.effects.is_empty() {
+            s.expect(crate::session::Pending::NewEffects {
+                layers: layers.to_vec(),
+                before: layers.iter().flat_map(before).collect(),
+            });
+        }
+        params
     };
-    cx.invoke_with("effect.apply_preset", parts.params(layers, time));
-    crate::effects::open_controls(cx, &layers[0]);
+    cx.invoke_with("effect.apply_preset", params);
+    layers.to_vec()
 }
 
 /// Gives `effect` the values, keys and expressions of a preset for effects of
@@ -733,33 +772,61 @@ pub(crate) fn apply_onto(cx: &mut PanelContext<'_>, effect: &PrimPath, source: &
 /// active comp (text for a preset with text properties, else a comp-size
 /// solid), named after the preset, takes it in the same undo step and
 /// becomes the selected layer.
-pub(crate) fn apply_to_new_layer(cx: &mut PanelContext<'_>, source: &PresetSource, parts: &Parts) {
+/// (`adjustment`: an adjustment layer, whatever the preset has.)
+pub(crate) fn apply_to_new_layer(
+    cx: &mut PanelContext<'_>,
+    source: &PresetSource,
+    parts: &Parts,
+    adjustment: bool,
+) {
     let session = crate::common::session(cx.resources);
-    let Some(info) = crate::common::active_comp(cx.stage, &session) else {
+    if crate::common::active_comp(cx.stage, &session).is_none() {
         return;
-    };
+    }
     parts.alert(cx);
     if parts.content.is_empty() {
         return;
     }
+    let time = session.lock().active_time();
+    let new_layer = new_layer(cx, &source.name(), adjustment);
     if let Some(recent) = cx.resources.get::<Arc<RecentPresets>>() {
         recent.note(source);
     }
-    let time = {
-        let mut s = session.lock();
-        s.expect(crate::session::Pending::NewLayers {
-            comp: info.path.clone(),
-            before: query::comp_layers(cx.stage, &info.path),
-        });
-        s.active_time()
-    };
     let mut params = parts.params(&[], time);
-    params["new_layer"] = json!({"comp": info.path, "name": source.name()});
+    params["new_layer"] = json!(new_layer);
     cx.invoke_with("effect.apply_preset", params);
     cx.invoke_with(
         bae_ui::action::ids::OPEN_PANEL,
         json!({"id": "effect_controls"}),
     );
+}
+
+/// The new layer of the active composition that takes what is called `name` (`new_layer` of
+/// `effect.apply` and `effect.apply_preset`), selected when it is there: at the top, an
+/// adjustment layer right above the selected ones (AE 26.2). `None`: no composition is open.
+pub(crate) fn new_layer(
+    cx: &PanelContext<'_>,
+    name: &str,
+    adjustment: bool,
+) -> Option<serde_json::Value> {
+    let session = crate::common::session(cx.resources);
+    let comp = crate::common::active_comp(cx.stage, &session)?.path;
+    let before = query::comp_layers(cx.stage, &comp);
+    let selected = crate::effects::selected_layers(cx);
+    let index = before.iter().position(|l| selected.contains(l));
+    session.lock().expect(crate::session::Pending::NewLayers {
+        comp: comp.clone(),
+        before,
+    });
+    Some(match adjustment {
+        true => json!({
+            "comp": comp,
+            "name": tr("{name} Adjustment").replace("{name}", name),
+            "adjustment": true,
+            "index": index,
+        }),
+        false => json!({"comp": comp, "name": name}),
+    })
 }
 
 /// Animation ▸ Apply Animation Preset...: the open panel, then the preset.
@@ -810,6 +877,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Show Effects", "显示效果"),
     ("Show Animation Presets", "显示动画预设"),
     ("Refresh List", "刷新列表"),
+    ("{name} Adjustment", "{name} 调整"),
 ];
 
 #[cfg(test)]

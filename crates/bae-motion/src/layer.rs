@@ -1388,7 +1388,18 @@ impl Command for SetParent {
             }
         }
         let evaluated = if p.keep_transform {
-            bae_anim::evaluate_comp(tx.stage(), &comp, p.time).ok()
+            let stage = tx.stage();
+            // Only what is moved and what it hangs on, now and then: a script does this for every
+            // letter of a long text.
+            let old = p.layers.iter().filter_map(|l| parent_of(stage, l));
+            let mut asked: Vec<PrimPath> = Vec::new();
+            for layer in p.layers.iter().cloned().chain(old).chain(p.parent.clone()) {
+                if !asked.contains(&layer) {
+                    asked.push(layer);
+                }
+            }
+            bae_anim::evaluate_layers_alone(stage, &comp, &asked, p.time)
+                .or_else(|| bae_anim::evaluate_comp(stage, &comp, p.time).ok())
         } else {
             None
         };

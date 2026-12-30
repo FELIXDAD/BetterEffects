@@ -9,11 +9,12 @@
 //! them as a system menu after the frame ([`take_request`]) and hands the
 //! choice back ([`deliver`]); the popup's own code then runs the chosen line
 //! as a click would. A popup that fits, and every popup of the main window,
-//! is drawn as before.
+//! is drawn as before; only the windows with the system's menus wherever they
+//! are ([`menu`]) have them in the main window, too.
 
 use std::time::{Duration, Instant};
 
-use egui::{Context, Id, Pos2, Ui, Vec2, ViewportId, emath::TSTransform, vec2};
+use egui::{Context, Id, Pos2, Response, Ui, Vec2, ViewportId, emath::TSTransform, vec2};
 
 use crate::action::Invocation;
 
@@ -298,10 +299,22 @@ pub fn instead_of_popup(
     at: Pos2,
     items: impl FnOnce() -> Vec<Item>,
 ) -> Outcome {
-    let ctx = ui.ctx().clone();
-    if !in_os_window(&ctx) {
+    if !in_os_window(ui.ctx()) {
         return Outcome::Draw;
     }
+    let fits = |ui: &Ui, items: &[Item]| fits(ui.ctx(), menu_size(ui, items));
+    unless(ui, owner, at, items, fits)
+}
+
+/// Shows `items` as a system menu unless they are `drawn`.
+fn unless(
+    ui: &Ui,
+    owner: Id,
+    at: Pos2,
+    items: impl FnOnce() -> Vec<Item>,
+    drawn: impl FnOnce(&Ui, &[Item]) -> bool,
+) -> Outcome {
+    let ctx = ui.ctx().clone();
     let now = Instant::now();
     let pass_now = ctx.cumulative_pass_nr();
     let fresh = |at: Instant, pass: u64| now - at < STALE_CHOICE && pass_now <= pass + STALE_PASSES;
@@ -314,7 +327,7 @@ pub fn instead_of_popup(
         // None, or a stale one: start afresh.
         _ => {
             let items = items();
-            if items.is_empty() || fits(&ctx, menu_size(ui, &items)) {
+            if items.is_empty() || drawn(ui, &items) {
                 ctx.data_mut(|d| d.remove::<State>(id));
                 set_hidden(ui, false);
                 return Outcome::Draw;
@@ -359,6 +372,90 @@ fn set_hidden(ui: &Ui, hidden: bool) {
         TSTransform::IDENTITY
     };
     ui.ctx().set_transform_layer(ui.layer_id(), shift);
+}
+
+fn everywhere_id() -> Id {
+    Id::new("bae.native_menu.everywhere")
+}
+
+/// The shell: it shows system menus, in its main window as well ([`menu`]).
+pub fn shown_everywhere(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(everywhere_id(), true));
+}
+
+/// In an open popup's contents: `items` as a system menu at `at`, in every window; the path of
+/// the line that was chosen. They are drawn where no shell shows them (without a window).
+pub fn menu(ui: &mut Ui, at: Pos2, items: Vec<Item>) -> Option<Vec<usize>> {
+    let shown = ui.data(|d| d.get_temp::<bool>(everywhere_id()));
+    let lines = || items.clone();
+    match unless(ui, ui.id(), at, lines, |_, _| shown != Some(true)) {
+        Outcome::Draw => draw(ui, &items, &mut Vec::new()),
+        Outcome::Waiting => None,
+        Outcome::Dismissed => {
+            ui.close();
+            None
+        }
+        Outcome::Chosen(chosen) => {
+            ui.close();
+            Some(chosen.path)
+        }
+    }
+}
+
+/// [`menu`] below `button`, which opens it.
+pub fn below(button: &Response, id: Id, items: impl FnOnce() -> Vec<Item>) -> Option<Vec<usize>> {
+    let show = |ui: &mut Ui| menu(ui, button.rect.left_bottom(), items());
+    let popup = egui::Popup::menu(button).id(id).show(show);
+    popup.and_then(|popup| popup.inner)
+}
+
+/// [`menu`] at the pointer, for the right button on `response`.
+pub fn context(response: &Response, items: impl FnOnce() -> Vec<Item>) -> Option<Vec<usize>> {
+    let popup = egui::Popup::context_menu(response).show(|ui| {
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        menu(ui, pointer.unwrap_or(ui.min_rect().min), items())
+    });
+    popup.and_then(|popup| popup.inner)
+}
+
+fn draw(ui: &mut Ui, items: &[Item], path: &mut Vec<usize>) -> Option<Vec<usize>> {
+    let mut chosen = None;
+    for (i, item) in items.iter().enumerate() {
+        path.push(i);
+        match item {
+            Item::Separator => {
+                ui.separator();
+            }
+            Item::Submenu {
+                label,
+                enabled,
+                items,
+            } => {
+                ui.add_enabled_ui(*enabled, |ui| {
+                    crate::widgets::menu_button(ui, label.as_str(), |ui| {
+                        chosen = draw(ui, items, path).or(chosen.take());
+                    });
+                });
+            }
+            Item::Action {
+                label,
+                enabled,
+                checked,
+                ..
+            } => {
+                let line = ui.add_enabled_ui(*enabled, |ui| match *checked {
+                    Some(mut on) => crate::widgets::checkbox(ui, &mut on, label),
+                    None => ui.button(label),
+                });
+                if line.inner.clicked() {
+                    chosen = Some(path.clone());
+                    ui.close();
+                }
+            }
+        }
+        path.pop();
+    }
+    chosen
 }
 
 /// The shell: the menus asked for in the frame that just ran.
@@ -473,6 +570,40 @@ mod tests {
             out = Some(instead_of_popup(ui, Id::new("m"), Pos2::ZERO, || lines(3)));
         });
         assert_eq!(out, Some(Outcome::Draw));
+        assert!(take_requests(&ctx).is_empty());
+    }
+
+    #[test]
+    fn a_menu_of_the_systems_is_one_in_the_main_window_where_the_shell_shows_them() {
+        let ctx = Context::default();
+        let at = Pos2::new(20.0, 30.0);
+        let small = vec2(300.0, 200.0);
+        let root = ViewportId::ROOT;
+        let lines = || {
+            vec![
+                Item::info("Glow"),
+                Item::Separator,
+                Item::tagged("Clear", true, ""),
+            ]
+        };
+        let mut out = None;
+        // No shell: drawn.
+        pass(&ctx, false, root, small, 0.0, &mut |ui| {
+            out = menu(ui, at, lines());
+        });
+        assert_eq!((out.clone(), take_requests(&ctx).len()), (None, 0));
+        shown_everywhere(&ctx);
+        pass(&ctx, true, root, small, 0.1, &mut |ui| {
+            out = menu(ui, at, lines());
+        });
+        let requests = take_requests(&ctx);
+        assert_eq!((out.clone(), requests.len()), (None, 1));
+        assert_eq!((requests[0].viewport, requests[0].at), (root, at));
+        deliver(&ctx, requests[0].owner, Some(vec![2]));
+        pass(&ctx, true, root, small, 0.2, &mut |ui| {
+            out = menu(ui, at, lines());
+        });
+        assert_eq!(out, Some(vec![2]));
         assert!(take_requests(&ctx).is_empty());
     }
 

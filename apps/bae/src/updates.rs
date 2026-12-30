@@ -7,7 +7,8 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use bae_platform::AppDirs;
@@ -63,6 +64,8 @@ pub struct Updates {
     closed: Option<Status>,
     /// The box is up.
     open: bool,
+    /// Who has to be closed first, while the box offers to restart.
+    in_the_way: InTheWay,
     /// Looks for new versions of plug-ins on the same occasions.
     pub plug_ins: Option<Arc<bae_ui_market::Service>>,
     /// How high it was the last time.
@@ -71,6 +74,60 @@ pub struct Updates {
 
 /// BAE ends at once: the old version is being put back and starts then.
 pub struct GoesBack;
+
+/// Who keeps the version that waits from being put in place ([`Updater::in_the_way`]). That is
+/// looked at again and again while the box is up, on a thread of its own: it takes a moment.
+#[derive(Clone, Default)]
+struct InTheWay {
+    found: Arc<Mutex<Option<String>>>,
+    looks: Arc<AtomicBool>,
+    last: Option<Instant>,
+}
+
+/// How often that is.
+const LOOKS_AGAIN: Duration = Duration::from_secs(2);
+
+impl InTheWay {
+    fn look(&mut self, updater: &Arc<Updater>, now: Instant) {
+        if self.last.is_some_and(|last| now < last + LOOKS_AGAIN)
+            || self.looks.swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        self.last = Some(now);
+        let (own, updater) = (self.clone(), updater.clone());
+        std::thread::spawn(move || {
+            let found = updater.in_the_way();
+            tracing::debug!(
+                "who is in the way: {found:?}, looked for {:.1?}",
+                now.elapsed()
+            );
+            own.set(&updater, found);
+            own.looks.store(false, Ordering::Release);
+        });
+    }
+
+    fn set(&self, updater: &Updater, found: Option<Problem>) {
+        let found = found.map(|problem| problem.sentence());
+        let before = std::mem::replace(&mut *self.found.lock().unwrap(), found.clone());
+        if before != found {
+            updater.tell();
+        }
+    }
+
+    fn says(&self) -> Option<String> {
+        self.found.lock().unwrap().clone()
+    }
+}
+
+/// See [`Updates::finish`].
+fn finish(updater: &Updater, restart: bool, project: Option<PathBuf>) -> Result<(), Problem> {
+    let then = match restart {
+        true => Then::Start(project.into_iter().map(OsString::from).collect()),
+        false => Then::Nothing,
+    };
+    updater.install(&then)
+}
 
 impl Updates {
     /// Asked first, by the one BAE that will have a window. `changed` is called from other
@@ -123,6 +180,7 @@ impl Updates {
             asked: false,
             closed: None,
             open: false,
+            in_the_way: InTheWay::default(),
             plug_ins: None,
             height: 0.0,
         })
@@ -154,7 +212,17 @@ impl Updates {
     }
 
     /// Looks when it is time; when to be asked again.
-    pub fn tick(&mut self, now: Instant) -> Option<Instant> {
+    pub fn tick(&mut self, now: Instant, front: bool) -> Option<Instant> {
+        let next = self.look_for_versions(now);
+        // (Nobody reads the box while BAE is not in front.)
+        if !(self.open && front && self.waits()) {
+            return next;
+        }
+        self.in_the_way.look(&self.updater, now);
+        next.into_iter().chain([now + LOOKS_AGAIN]).min()
+    }
+
+    fn look_for_versions(&mut self, now: Instant) -> Option<Instant> {
         let due = self.next_look?;
         if now < due {
             return Some(due);
@@ -229,11 +297,21 @@ impl Updates {
     /// The new version takes the place of this one when BAE has ended, `project` open again
     /// where it was restarted for it.
     pub fn finish(&self, restart: bool, project: Option<PathBuf>) -> Result<(), Problem> {
-        let then = match restart {
-            true => Then::Start(project.into_iter().map(OsString::from).collect()),
-            false => Then::Nothing,
-        };
-        self.updater.install(&then)
+        finish(&self.updater, restart, project)
+    }
+
+    /// [`Self::finish`] for a thread that has nothing else of this; `None`: no version waits.
+    pub fn to_finish(
+        &self,
+    ) -> Option<impl FnOnce(bool, Option<PathBuf>) -> Result<(), Problem> + Send + 'static> {
+        let updater = self.waits().then(|| self.updater.clone())?;
+        Some(move |restart, project| finish(&updater, restart, project))
+    }
+
+    /// The user wants to restart: whether nobody has to be closed first, as far as the box knows.
+    /// (Of one that came a moment ago BAE hears when it is closed, and opens again.)
+    pub fn may_restart(&self) -> bool {
+        self.in_the_way.says().is_none()
     }
 
     /// Whether a version waits to be put in place.
@@ -347,8 +425,10 @@ impl Updates {
                 .inner_margin(egui::Margin::symmetric(14, 12))
                 .show(ui, |ui| {
                     ui.set_width(WIDTH);
+                    let in_the_way = self.in_the_way.says().filter(|_| self.waits());
+                    let busy = busy.or(in_the_way.as_deref());
                     answer = match self.news.clone() {
-                        Some(news) => self.tell_news(ui, &news),
+                        Some(news) => self.tell_news(ui, &news, busy),
                         None => self.tell(ui, &status, busy),
                     };
                 });
@@ -363,7 +443,12 @@ impl Updates {
         answer
     }
 
-    fn tell_news(&mut self, ui: &mut egui::Ui, news: &News) -> Option<Invocation> {
+    fn tell_news(
+        &mut self,
+        ui: &mut egui::Ui,
+        news: &News,
+        busy: Option<&str>,
+    ) -> Option<Invocation> {
         let mine = self.updater.product.version;
         let (title, text, by_hand_version) = match news {
             News::Updated { .. } => (
@@ -373,7 +458,11 @@ impl Updates {
             ),
             News::NotYet { version, why } => (
                 tr("BAE {version} was not installed").replace("{version}", &version.to_string()),
-                why.sentence(),
+                match (busy, why.who()) {
+                    (Some(busy), _) => busy.to_owned(),
+                    (None, Some(who)) => tr("When BAE was closed, {programs} was still open. Now it can be updated.").replace("{programs}", &who),
+                    (None, None) => why.sentence(),
+                },
                 None,
             ),
             News::Incomplete => (
@@ -394,8 +483,17 @@ impl Updates {
         };
         heading(ui, &title, &text);
         ui.add_space(8.0);
+        let mut answer = None;
         ui.horizontal(|ui| {
-            if dialog::pill(ui, tr("OK"), true, true).clicked() {
+            if let News::NotYet { version, .. } = news {
+                if dialog::pill(ui, tr("Restart and Update"), true, busy.is_none()).clicked() {
+                    answer = Some(restart());
+                }
+                if dialog::pill(ui, tr("Later"), false, true).clicked() {
+                    self.news = None;
+                    self.close(&Status::Ready(*version));
+                }
+            } else if dialog::pill(ui, tr("OK"), true, true).clicked() {
                 self.news = None;
             }
             if let News::Updated { kept } = news {
@@ -412,7 +510,7 @@ impl Updates {
         if matches!(news, News::WentBack { .. } | News::Incomplete) {
             by_hand(ui, by_hand_version);
         }
-        None
+        answer
     }
 
     fn whats_new(&self, ui: &mut egui::Ui, version: Version) {
@@ -483,10 +581,7 @@ impl Updates {
             }
             Status::Ready(version) => {
                 if dialog::pill(ui, tr("Restart and Update"), true, busy.is_none()).clicked() {
-                    answer = Some(Invocation::with_params(
-                        bae_ui::action::ids::QUIT,
-                        serde_json::json!({ RESTART: true }),
-                    ));
+                    answer = Some(restart());
                 }
                 if dialog::pill(ui, tr("Later"), false, true).clicked() {
                     self.close(status);
@@ -528,6 +623,14 @@ impl Updates {
         self.closed = Some(status.clone());
         self.open = false;
     }
+}
+
+/// Quits BAE, for the new version.
+fn restart() -> Invocation {
+    Invocation::with_params(
+        bae_ui::action::ids::QUIT,
+        serde_json::json!({ RESTART: true }),
+    )
 }
 
 const WIDTH: f32 = 330.0;
@@ -585,6 +688,10 @@ pub const ZH: &[(&str, &str)] = &[
     ("Downloading BAE {version}", "正在下载 BAE {version}"),
     ("Checking the package…", "正在核对安装包…"),
     ("BAE {version} is ready", "BAE {version} 已经准备好"),
+    (
+        "When BAE was closed, {programs} was still open. Now it can be updated.",
+        "上次关 BAE 的时候，{programs}还开着，没有装上。现在可以更新了。",
+    ),
     (
         "BAE restarts with the new version and opens the project again. Otherwise it is installed when you quit.",
         "重启后就是新版，现在的工程会重新打开。不重启的话，退出 BAE 时会自动换好。",
@@ -660,6 +767,7 @@ mod tests {
             asked: false,
             closed: None,
             open: false,
+            in_the_way: InTheWay::default(),
             plug_ins: None,
             height: 0.0,
         };
@@ -866,11 +974,15 @@ mod tests {
         };
         let now = Instant::now();
         let updates = &mut h.state_mut().updates;
-        assert_eq!(updates.tick(now), None, "not before there is a window");
+        assert_eq!(
+            updates.tick(now, true),
+            None,
+            "not before there is a window"
+        );
         updates.window_shown(now);
-        assert_eq!(updates.tick(now), Some(now + FIRST_LOOK));
+        assert_eq!(updates.tick(now, true), Some(now + FIRST_LOOK));
         assert_eq!(updates.updater.status(), Status::Idle);
-        let next = updates.tick(now + FIRST_LOOK).unwrap();
+        let next = updates.tick(now + FIRST_LOOK, true).unwrap();
         assert_eq!(next, now + FIRST_LOOK + BETWEEN_LOOKS);
         assert!(!h.state().updates.shows(), "looking draws nothing");
         wait(&mut h);
@@ -913,7 +1025,7 @@ mod tests {
         // Switched off: nothing is asked of anybody.
         choose(&h, AUTOMATICALLY, false);
         h.state().updates.updater.set(Status::Idle);
-        h.state_mut().updates.tick(next).unwrap();
+        h.state_mut().updates.tick(next, true).unwrap();
         assert_eq!(h.state().updates.updater.status(), Status::Idle);
     }
 
@@ -972,6 +1084,21 @@ mod tests {
         h.run_steps(3);
         assert!(says(&h, "0.2.7") && says(&h, "bae-aex-runner.exe"));
         assert!(h.query_by_label(tr("GitHub Downloads")).is_none());
+        // It is offered again, but not while somebody else is still there.
+        h.state().updates.updater.set(Status::Ready(NEW));
+        let who = Problem::InUse("bae mcp".into());
+        *h.state().updates.in_the_way.found.lock().unwrap() = Some(who.sentence());
+        h.run_steps(3);
+        assert!(says(&h, &who.sentence()) && !says(&h, "bae-aex-runner.exe"));
+        click(&mut h, "Restart and Update");
+        assert!(h.state().answer.is_none());
+        *h.state().updates.in_the_way.found.lock().unwrap() = None;
+        h.run_steps(3);
+        click(&mut h, "Restart and Update");
+        let quit = h.state_mut().answer.take().unwrap();
+        assert_eq!(quit.params, serde_json::json!({ "update": true }));
+        click(&mut h, "Later");
+        assert!(texts(&h).is_empty(), "{:?}", texts(&h));
         h.state_mut().updates.news = Some(News::Incomplete);
         h.run_steps(3);
         assert!(says(&h, tr("BAE was not updated completely")));

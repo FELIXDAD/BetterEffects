@@ -24,16 +24,19 @@ jobs:
           shared-key: icons-gpt
           cache-all-crates: true
           cache-on-failure: true
-      - name: Original command must expose the three reported issues
-        run: |
-          if cargo test --locked -p bae-motion --test commands expand_change > model.log 2>&1; then exit 1; fi
-          tail -42 model.log
-          grep '3 failed' model.log
-      - name: Original command cannot opt in to an opacity change
+      - name: Expansion checks, ordinary commands and the new warning cases
+        run: cargo test --locked -p bae-motion --test commands -- unprecompose_ expand_change_
+      - name: Measure the revised preflight, expansion and undo
+        if: '!cancelled()'
+        run: cargo test --locked -p bae-motion --test commands unprecompose_sample -- --ignored --nocapture
+      - name: Script opt-in, errors and returned handles
+        if: '!cancelled()'
+        run: cargo test --locked -p bae-script --test scripts -- expand_change_ unprecompose_by_index
+      - name: Check both cancel keys and compare the ordinary and forced expansions frame by frame
         if: '!cancelled()'
         env:
           BAE_REQUIRE_GPU: '1'
-        run: |
-          if cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib expand_change_opacity > frames.log 2>&1; then exit 1; fi
-          tail -30 frames.log
-          grep -i 'opacity cannot' frames.log
+        run: cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- tests::unprecompose:: catalog::tests::catalog_doc_is_up_to_date
+      - name: Check affected crates
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-ui-motion -p bae-motion -p bae-script -p bae-catalog --all-targets --no-deps -- -D warnings

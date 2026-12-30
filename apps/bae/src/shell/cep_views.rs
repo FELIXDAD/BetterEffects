@@ -728,6 +728,7 @@ pub fn popup_context_menu(window: &winit::window::Window, items: &[MenuItem]) ->
     let menu = muda::Submenu::new("", true);
     let mut ids = Vec::new();
     add(&menu, items, &mut ids);
+    let _away = super::dialogs::in_a_window();
     match window.window_handle().map(|h| h.as_raw()) {
         #[cfg(target_os = "macos")]
         // SAFETY: the window's own view, alive while the window is.

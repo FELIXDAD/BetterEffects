@@ -3,9 +3,11 @@
 //! the scanner to run some before the others.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use crate::InstalledEffect;
 
 /// Given whether somebody waits for it.
 type Load = Box<dyn FnOnce(bool) + Send>;
@@ -14,6 +16,7 @@ type Index = HashMap<String, Arc<Job>>;
 struct Job {
     done: OnceLock<()>,
     load: Mutex<Option<Load>>,
+    of: Arc<Shared>,
 }
 
 impl Job {
@@ -29,12 +32,17 @@ impl Job {
                 load(wanted);
             }
         });
+        self.of.version.fetch_add(1, Ordering::Release);
     }
 }
 
 #[derive(Default)]
 struct Shared {
     index: OnceLock<Weak<Index>>,
+    /// What is known of those that are registered ([`Registering::tells`]).
+    told: Mutex<Arc<[InstalledEffect]>>,
+    /// [`PendingRegistrations::version`].
+    version: AtomicU64,
     /// Asked for before the others ([`PendingRegistrations::first`]).
     first: Mutex<VecDeque<String>>,
     /// [`PendingRegistrations::settled`].
@@ -102,6 +110,41 @@ impl PendingRegistrations {
         self.0.settled.wait();
     }
 
+    /// Those that were found and are still to be read, as far as they are known by now.
+    pub fn waiting(&self) -> Vec<InstalledEffect> {
+        let index = self.0.index.get().map(Weak::upgrade);
+        let waits = |effect: &&InstalledEffect| match &index {
+            None => true,
+            Some(Some(index)) => {
+                let job = index.get(effect.match_name.as_str());
+                job.is_some_and(|job| job.done.get().is_none())
+            }
+            Some(None) => false,
+        };
+        let told = self.0.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let told = told.clone();
+        told.iter().filter(waits).cloned().collect()
+    }
+
+    /// Whether it is known by now which there are; until then more can come.
+    pub fn are_known(&self) -> bool {
+        self.0.index.get().is_some()
+    }
+
+    /// Waits until [`Self::are_known`], `at_most` so long.
+    pub fn wait_until_known(&self, at_most: Duration) -> bool {
+        let begun = Instant::now();
+        while !self.are_known() && begun.elapsed() < at_most {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.are_known()
+    }
+
+    /// Another number once [`Self::waiting`] may be another.
+    pub fn version(&self) -> u64 {
+        self.0.version.load(Ordering::Acquire) + u64::from(self.are_known())
+    }
+
     fn next_wanted(&self, index: &Index) -> Option<Arc<Job>> {
         let mut first = self.0.first.lock().unwrap_or_else(PoisonError::into_inner);
         std::iter::from_fn(|| first.pop_front()).find_map(|name| index.get(&name).cloned())
@@ -119,6 +162,19 @@ impl Registering {
     /// [`Self::as_asked`] was said.
     pub fn is_as_asked(&self) -> bool {
         self.as_asked
+    }
+
+    /// What there is to read, by what its files say of it: for lists that are to have all from the
+    /// beginning ([`PendingRegistrations::waiting`]). Said again it takes the place of what was.
+    pub fn tells(&self, effects: impl IntoIterator<Item = InstalledEffect>) {
+        let shared = &self.pending.0;
+        *shared.told.lock().unwrap_or_else(PoisonError::into_inner) = effects.into_iter().collect();
+        shared.version.fetch_add(1, Ordering::Release);
+    }
+
+    /// For who asks for them.
+    pub fn pending(&self) -> PendingRegistrations {
+        self.pending.clone()
     }
 
     /// To be called once nobody needs to wait for what is left
@@ -163,6 +219,7 @@ impl Registering {
             let job = Arc::new(Job {
                 done: OnceLock::new(),
                 load: Mutex::new(Some(Box::new(load))),
+                of: self.pending.0.clone(),
             });
             for name in names {
                 index.insert(name, job.clone());
@@ -231,6 +288,48 @@ mod tests {
         mpsc,
     };
     use std::time::Duration;
+
+    /// What waits is known by name before it is read, all of it and each until it is.
+    #[test]
+    fn those_that_wait_are_known_by_name() {
+        let effect = |name: &str| InstalledEffect {
+            match_name: name.to_owned(),
+            name: format!("{name} as shown"),
+            category: "Test".to_owned(),
+        };
+        let (pending, scanner) = PendingRegistrations::start();
+        assert!(!pending.are_known() && pending.waiting().is_empty());
+        assert!(!pending.wait_until_known(Duration::from_millis(1)));
+        let before = pending.version();
+        // ("Gone" is in no file after all.)
+        scanner.tells(["first", "second", "Gone"].map(effect));
+        assert_ne!(pending.version(), before);
+        assert_eq!(pending.waiting().len(), 3);
+        let (go_on, wait) = mpsc::channel::<()>();
+        let (reads, reading) = mpsc::channel();
+        let run = std::thread::spawn(move || {
+            scanner.run(
+                [("first", None), ("second", Some((reads, wait)))].map(|(name, gate)| {
+                    let load = move || {
+                        if let Some((reads, wait)) = gate {
+                            reads.send(()).unwrap();
+                            wait.recv().unwrap();
+                        }
+                    };
+                    (vec![name.to_owned()], load)
+                }),
+            );
+        });
+        reading.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(pending.wait_until_known(Duration::ZERO));
+        // One is read by now, the other is being read.
+        assert_eq!(pending.waiting(), [effect("second")]);
+        let before = pending.version();
+        go_on.send(()).unwrap();
+        run.join().unwrap();
+        assert!(pending.waiting().is_empty());
+        assert_ne!(pending.version(), before);
+    }
 
     /// The app's are found without its resources, in time to read a plug-in
     /// the scan has not come to.

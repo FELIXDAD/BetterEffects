@@ -51,6 +51,16 @@ static LINE: Mutex<Line> = Mutex::new(Line {
     works: false,
 });
 
+thread_local! {
+    static ASKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread waits for an answer of BAE's, and is only here because one of its windows
+/// was sent something meanwhile: it cannot ask another thing.
+pub(crate) fn asks() -> bool {
+    ASKS.get()
+}
+
 /// Holds the pipes: whoever asks BAE something reads its answer before another does.
 pub struct Turn(MutexGuard<'static, Line>);
 
@@ -90,13 +100,23 @@ impl Turn {
 
     /// Says `reply` to BAE and waits for its answer.
     pub(crate) fn ask(&mut self, reply: &Reply) -> Option<Request> {
-        self.say(reply).then(|| self.0.pipes.as_mut()?.1())?
+        if !self.say(reply) {
+            return None;
+        }
+        let (_, next) = self.0.pipes.as_mut()?;
+        ASKS.set(true);
+        let answer = next();
+        ASKS.set(false);
+        answer
     }
 }
 
 /// Asks BAE; a runner started by hand looks itself. No answer when BAE is not there for it
 /// (a thread of the plug-in's that goes on after its command).
 fn ask(question: Question) -> Option<Answer> {
+    if asks() {
+        return None;
+    }
     let mut turn = turn();
     if turn.0.pipes.is_none() {
         if cfg!(test) {

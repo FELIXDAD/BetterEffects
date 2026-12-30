@@ -50,28 +50,23 @@ fn unprecompose_shortcut_is_for_precomp_instances() {
     assert_eq!(query::comp_layers(&h.stage, &parent), [instance]);
 }
 
-#[test]
-fn unprecompose_all_frames_match_and_export_as_ordinary_layers() {
-    let (mut h, comp, instance) = scene();
-    let dest = std::env::var_os("BAE_EXPANDED_FIXTURE").map(std::path::PathBuf::from);
-    if dest.is_none()
-        && bae_gpu::wgpu::Instance::enabled_backend_features().is_empty()
+fn render_film(
+    comp: &PrimPath,
+) -> Option<impl FnMut(&Harness) -> Vec<bae_gpu::transfer::ImageData> + '_> {
+    if bae_gpu::wgpu::Instance::enabled_backend_features().is_empty()
         && std::env::var_os(bae_gpu::testing::REQUIRE_GPU_ENV).is_none()
     {
         eprintln!("skipping render comparison without a compiled GPU backend");
-        return;
+        return None;
     }
-    let Some(gpu) = bae_gpu::testing::shared_context() else {
-        assert!(dest.is_none(), "fixture requested but there is no GPU");
-        return;
-    };
+    let gpu = bae_gpu::testing::shared_context()?;
     let mut renderer = bae_render::Renderer::new(gpu);
-    let mut render = |h: &Harness| {
+    Some(move |h: &Harness| {
         let mut anim = bae_render::AnimEvaluator::new(None);
         (0..10)
             .map(|i| {
                 let time = Time(i * Time::FLICKS_PER_SECOND / 30);
-                let evaluated = bae_anim::evaluate_comp(&h.stage, &comp, time).unwrap();
+                let evaluated = bae_anim::evaluate_comp(&h.stage, comp, time).unwrap();
                 let rc = anim.convert(&h.stage, &evaluated, 0).unwrap();
                 let frame = renderer
                     .render_frame(&rc, &bae_render::RenderRequest::full())
@@ -81,6 +76,16 @@ fn unprecompose_all_frames_match_and_export_as_ordinary_layers() {
                     .unwrap()
             })
             .collect::<Vec<_>>()
+    })
+}
+
+#[test]
+fn unprecompose_all_frames_match_and_export_as_ordinary_layers() {
+    let (mut h, comp, instance) = scene();
+    let dest = std::env::var_os("BAE_EXPANDED_FIXTURE").map(std::path::PathBuf::from);
+    let Some(mut render) = render_film(&comp) else {
+        assert!(dest.is_none(), "fixture requested but there is no GPU");
+        return;
     };
     let before = render(&h);
     assert_ne!(before[0].data, before[9].data, "the fixture must move");
@@ -128,13 +133,12 @@ fn unprecompose_lists_external_children_before_reparenting() {
     crate::unprecompose::run(&mut cx, &h.session());
     assert!(requests.invocations.is_empty());
     let dialogs = crate::dialogs::shared(&h.resources);
-    let Some(crate::dialogs::Dialog::ReparentOnExpand { layers, message }) =
-        dialogs.lock().open.take()
+    let Some(crate::dialogs::Dialog::Unprecompose(confirmation)) = dialogs.lock().open.take()
     else {
         panic!("missing parent list");
     };
-    assert_eq!(layers, std::slice::from_ref(&instance));
-    assert!(message.contains("Follower"));
+    assert_eq!(confirmation.layers, std::slice::from_ref(&instance));
+    assert!(confirmation.message.contains("Follower"));
     assert!(h.stage.has_prim(&instance));
 }
 
@@ -175,26 +179,8 @@ fn expand_change_opacity_differs_and_undo_restores_the_original() {
         "attr.set",
         json!({"path":instance,"attr":"transform:opacity","value":Value::Float(50.)}),
     );
-    if bae_gpu::wgpu::Instance::enabled_backend_features().is_empty()
-        && std::env::var_os(bae_gpu::testing::REQUIRE_GPU_ENV).is_none()
-    {
+    let Some(mut render) = render_film(&comp) else {
         return;
-    }
-    let Some(gpu) = bae_gpu::testing::shared_context() else {
-        return;
-    };
-    let mut renderer = bae_render::Renderer::new(gpu);
-    let mut render = |h: &Harness| {
-        let mut anim = bae_render::AnimEvaluator::new(None);
-        let evaluated = bae_anim::evaluate_comp(&h.stage, &comp, Time::ZERO).unwrap();
-        let rc = anim.convert(&h.stage, &evaluated, 0).unwrap();
-        let frame = renderer
-            .render_frame(&rc, &bae_render::RenderRequest::full())
-            .unwrap();
-        renderer
-            .read_rgba8(&frame, bae_render::OutputAlpha::Straight)
-            .unwrap()
-            .data
     };
     let before = render(&h);
     h.run(
@@ -203,8 +189,42 @@ fn expand_change_opacity_differs_and_undo_restores_the_original() {
     );
     let after = render(&h);
     let alpha = (40 * 160 + 50) * 4 + 3;
-    assert!((127..=128).contains(&before[alpha]));
-    assert_eq!(after[alpha], 255);
     h.stage.undo(&h.author).unwrap();
-    assert_eq!(render(&h), before);
+    let restored = render(&h);
+    for i in 0..10 {
+        assert!((127..=128).contains(&before[i].data[alpha]), "frame {i}");
+        assert_eq!(after[i].data[alpha], 255, "frame {i}");
+        assert!(restored[i].data == before[i].data, "undo frame {i}");
+    }
+}
+
+#[test]
+fn expand_change_enter_and_escape_cancel_visual_changes() {
+    for k in [egui::Key::Enter, egui::Key::Escape] {
+        let (mut h, _, instance) = scene();
+        h.run(
+            "attr.set",
+            json!({"path":instance,"attr":"transform:opacity","value":Value::Float(50.)}),
+        );
+        let id = PanelId::new("timeline");
+        let mut requests = PanelRequests::default();
+        let mut cx = PanelContext::new(
+            &id,
+            "timeline",
+            &h.stage,
+            &h.author,
+            &h.resources,
+            &mut requests,
+        );
+        crate::unprecompose::run(&mut cx, &h.session());
+        assert!(requests.invocations.is_empty());
+        assert!(matches!(
+            h.dialogs().lock().open,
+            Some(crate::dialogs::Dialog::Unprecompose(_))
+        ));
+        let answer = h.answer_dialog(k);
+        assert!(answer.invocations.is_empty());
+        assert!(!h.dialogs().is_open());
+        assert!(h.stage.has_prim(&instance));
+    }
 }

@@ -2285,7 +2285,8 @@ impl Panel for CompositionViewer {
             g.end_continuous_if_idle();
         }
         // AE: Caps Lock stops the viewer refreshing; the last picture stays.
-        let frozen = bae_ui::keylocks::caps_lock(cx.resources);
+        // (And a plug-in can ask for that while its handles are dragged.)
+        let frozen = bae_ui::keylocks::caps_lock(cx.resources) || session.lock().holds_picture();
         // Effect Controls shows an effect's input histogram (AE's Levels): the
         // live thread takes it while it is not of this time and edit.
         if let Some(now) = histogram_now.filter(|now| Some(now) != histogram_stamp.as_ref())

@@ -825,6 +825,8 @@ pub struct Session {
     /// a key asked for (told by the panel).
     pub(crate) twirled: Arc<HashSet<PrimPath>>,
     pub scrub: Option<Scrub>,
+    /// When a plug-in last asked not to draw the picture while its handles are dragged.
+    picture_held: Option<std::time::Instant>,
     /// The layers being dragged in a viewer, by the viewers drawn in this UI
     /// pass ([`Session::animate_peers`] empties it before).
     pub(crate) moving_layers: Vec<crate::DragSample>,
@@ -927,6 +929,17 @@ impl WeakSession {
 }
 
 impl Session {
+    /// The picture stays as it is: a plug-in wants that while its handles are dragged
+    /// (`PF_EO_NEVER_UPDATE`). Said again in every frame.
+    pub(crate) fn hold_picture(&mut self) {
+        self.picture_held = Some(std::time::Instant::now());
+    }
+
+    pub(crate) fn holds_picture(&self) -> bool {
+        const FRAMES: std::time::Duration = std::time::Duration::from_millis(300);
+        self.picture_held.is_some_and(|at| at.elapsed() < FRAMES)
+    }
+
     /// This session with another project open. What the application set up once and what
     /// the user chose for themselves stays; what is of the project goes.
     ///
@@ -1047,6 +1060,7 @@ impl Session {
             close_groups: _,
             twirled: _,
             scrub: _,
+            picture_held: _,
             moving_layers: _,
             remote_drags: _,
             editing_now: _,

@@ -1,6 +1,7 @@
 //! The GPU plug-ins render on through AE's PF GPU Device Suite: a device of
-//! the runner's own on the platform's framework (Metal on macOS, CUDA on
-//! Windows), with frames uploaded from and read back to the frame memory.
+//! the runner's own on the platform's framework (Metal on macOS; CUDA on Windows, or
+//! DirectX 12 where there is none or the plug-in does not take it), with frames uploaded from
+//! and read back to the frame memory.
 //! Only when `BAE_AEX_GPU=1` (until it is measured faster than the CPU).
 
 use std::ffi::c_void;
@@ -12,19 +13,64 @@ use crate::trace::trace;
 
 pub(crate) use bae_aex_host::gpu_enabled as enabled;
 
+#[cfg(windows)]
+mod directx;
+
+/// The device the plug-in that renders now was told of.
+static CURRENT: Mutex<Option<&'static Device>> = Mutex::new(None);
+
+/// The device in use: the one of the plug-in that renders, else the platform's own.
+pub(crate) fn device() -> Option<&'static Device> {
+    let current = *CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+    current.or_else(usual)
+}
+
+/// From now on `device` is the one plug-ins ask about.
+pub(crate) fn take(device: &'static Device) {
+    *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(device);
+}
+
+fn opened(device: Result<Device, String>) -> Option<Device> {
+    match device {
+        Ok(d) => Some(d),
+        Err(e) => {
+            eprintln!("bae-aex-runner: no GPU for plug-ins: {e}");
+            None
+        }
+    }
+}
+
 /// The runner's GPU device, opened on first use; `None` without one (the
 /// reason is logged once).
-pub(crate) fn device() -> Option<&'static Device> {
+fn usual() -> Option<&'static Device> {
     static DEVICE: OnceLock<Option<Device>> = OnceLock::new();
-    DEVICE
-        .get_or_init(|| match Device::open() {
-            Ok(d) => Some(d),
-            Err(e) => {
-                eprintln!("bae-aex-runner: no GPU for plug-ins: {e}");
-                None
-            }
-        })
-        .as_ref()
+    DEVICE.get_or_init(|| opened(Device::open())).as_ref()
+}
+
+/// The devices a plug-in may be offered, one after the other until it takes one; `directx`: it
+/// says that it renders with DirectX 12.
+pub(crate) fn offered(directx: bool) -> impl Iterator<Item = &'static Device> {
+    let other = move || {
+        #[cfg(windows)]
+        if directx {
+            static DEVICE: OnceLock<Option<Device>> = OnceLock::new();
+            // (For tests, on a computer without a graphics card.)
+            let software = std::env::var_os("BAE_AEX_SOFTWARE_DIRECTX").is_some();
+            let open = || {
+                let backend = Backend::DirectX(directx::DirectX::open(software)?);
+                Ok(Device {
+                    backend,
+                    host: Mutex::new(Vec::new()),
+                })
+            };
+            return DEVICE.get_or_init(|| opened(open())).as_ref();
+        }
+        let _ = directx;
+        None
+    };
+    std::iter::once_with(usual)
+        .chain(std::iter::once_with(other))
+        .flatten()
 }
 
 /// `framework`'s name, for logs.
@@ -50,6 +96,8 @@ enum Backend {
     Metal(metal::Metal),
     #[cfg(windows)]
     Cuda(cuda::Cuda),
+    #[cfg(windows)]
+    DirectX(directx::DirectX),
 }
 
 impl Device {
@@ -74,6 +122,8 @@ impl Device {
             Backend::Metal(_) => ae::PF_GPU_Framework_METAL as _,
             #[cfg(windows)]
             Backend::Cuda(_) => ae::PF_GPU_Framework_CUDA as _,
+            #[cfg(windows)]
+            Backend::DirectX(_) => ae::PF_GPU_Framework_DIRECTX as _,
         }
     }
 
@@ -95,6 +145,11 @@ impl Device {
                 info.contextPV = c.context;
                 info.command_queuePV = c.stream;
             }
+            #[cfg(windows)]
+            Backend::DirectX(d) => {
+                info.devicePV = d.device_ptr();
+                info.command_queuePV = d.queue_ptr();
+            }
         }
         info
     }
@@ -107,6 +162,8 @@ impl Device {
             Backend::Metal(m) => m.alloc(bytes),
             #[cfg(windows)]
             Backend::Cuda(c) => c.alloc(bytes),
+            #[cfg(windows)]
+            Backend::DirectX(d) => d.alloc(bytes),
         }
     }
 
@@ -116,6 +173,8 @@ impl Device {
             Backend::Metal(m) => m.free(memory),
             #[cfg(windows)]
             Backend::Cuda(c) => c.free(memory),
+            #[cfg(windows)]
+            Backend::DirectX(d) => d.free(memory),
         }
     }
 
@@ -126,6 +185,8 @@ impl Device {
             Backend::Metal(m) => m.write(memory, bytes),
             #[cfg(windows)]
             Backend::Cuda(c) => c.write(memory, bytes),
+            #[cfg(windows)]
+            Backend::DirectX(d) => d.write(memory, bytes),
         }
     }
 
@@ -137,6 +198,8 @@ impl Device {
             Backend::Metal(m) => m.read(memory, bytes),
             #[cfg(windows)]
             Backend::Cuda(c) => c.read(memory, bytes),
+            #[cfg(windows)]
+            Backend::DirectX(d) => d.read(memory, bytes),
         }
     }
 

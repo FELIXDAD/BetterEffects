@@ -264,7 +264,7 @@ fn installed_plugin_answers_a_change() {
         a.commands
             .execute(&mut a.stage, &a.author, "attr.set", set)
             .unwrap();
-        let questions = dialog::questions(&a.stage, before, true);
+        let questions = dialog::questions(&a.stage, before, dialog::By::Edit);
         shown(&mut a, "changed", questions);
     }
     std::fs::remove_dir_all(a.dir).unwrap();
@@ -626,7 +626,7 @@ fn a_number_is_dragged_while_controls_are_drawn() {
                         a.commands
                             .execute(&mut a.stage, &a.author, "attr.set", set)
                             .unwrap();
-                        let changed = dialog::questions(&a.stage, before, true);
+                        let changed = dialog::questions(&a.stage, before, dialog::By::Edit);
                         // (Only when the plug-in has answered what it was asked before.)
                         let _ = send.try_send((a.stage.reading_copy(), changed));
                         let began = std::time::Instant::now();
@@ -661,4 +661,99 @@ fn a_number_is_dragged_while_controls_are_drawn() {
         }
         let _ = std::fs::remove_dir_all(&a.dir);
     }
+}
+
+/// How long the plug-in takes to say that a key pressed in a control or on a handle of its own
+/// was not for it: so much later BAE's shortcut (the space bar plays) does what it does. When the
+/// plug-in has nothing else to do, and while it is told of a number that was just changed and
+/// draws the control for it.
+#[test]
+#[ignore = "a measurement with the installed effect"]
+fn a_key_is_pressed_in_a_control() {
+    use crate::effect::drawn::{self, Interface, Modifiers, Over, UiEvent, UiEventKind};
+    const SPACE: u32 = 1;
+    let mut a = applied_of(&runner_here(), &chosen(), [1920, 1080]).unwrap();
+    let def = a.registries.effects.get(&registry_id(&a.match_name));
+    let def = def.unwrap().def().clone();
+    let plugin = dialog::registered(&def).unwrap();
+    let number: Option<u32> = std::env::var("BAE_AEX_DIALOG_CHANGE")
+        .ok()
+        .and_then(|id| id.parse().ok());
+    let controls = def.params.iter().filter_map(|p| {
+        let [_, height] = plugin.own_control(p.id)?;
+        Some((p.id, None, height as i32))
+    });
+    let over = Over {
+        window: drawn::Window::Comp,
+        to_comp: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        middle: [960.0, 540.0],
+        to_frame: [0.5, 0.0, 0.0, 0.5, 0.0, 0.0],
+    };
+    let handles = plugin.may_draw_handles();
+    let handles = handles.then_some((drawn::HANDLES, Some(over), 540));
+    let places: Vec<_> = controls.chain(handles).collect();
+    for (param, over, height) in places {
+        let ask = |stage: &Stage, action| {
+            let request = Request {
+                effect: a.effect.clone(),
+                time: Time::ZERO,
+                action,
+                step: None,
+            };
+            dialog::run(stage, request, 0, |_| {}, || None, None)
+        };
+        let event = |kind| {
+            DialogAction::Event(UiEvent {
+                param,
+                panel: 1,
+                over,
+                kind,
+                frame: [0, 0, if over.is_some() { 960 } else { 280 }, height],
+                scale: 2.0,
+                interface: Interface::DARK,
+                point: [20, 10],
+                clicks: 0,
+                modifiers: Modifiers::default(),
+            })
+        };
+        if let Err(e) = ask(&a.stage, event(UiEventKind::Draw)) {
+            println!("--> {} {param}: {e}", a.match_name);
+            continue;
+        }
+        let (mut quiet, mut busy, mut wanted) = (Vec::new(), Vec::new(), 0);
+        for i in 0..20 {
+            let began = std::time::Instant::now();
+            let mut answer = ask(&a.stage, event(UiEventKind::Key(SPACE))).unwrap();
+            quiet.push(began.elapsed().as_secs_f64() * 1000.0);
+            wanted += usize::from(answer.take_ui().is_some_and(|(.., ui)| ui.handled));
+            let Some(number) = number else { continue };
+            let before = dialog::before(&a.stage);
+            let attr = bae_model::effect::param_attr(number);
+            let value = bae_model::Value::Float(1.0 + f64::from(i));
+            let set = json!({"path":a.effect,"attr":attr,"value":value});
+            a.commands
+                .execute(&mut a.stage, &a.author, "attr.set", set)
+                .unwrap();
+            let began = std::time::Instant::now();
+            for (_, action) in dialog::questions(&a.stage, before, dialog::By::Edit) {
+                let _ = ask(&a.stage, action);
+            }
+            let _ = ask(&a.stage, event(UiEventKind::Draw));
+            let _ = ask(&a.stage, event(UiEventKind::Key(SPACE)));
+            busy.push(began.elapsed().as_secs_f64() * 1000.0);
+        }
+        for (what, mut times) in [("alone", quiet), ("behind a change", busy)] {
+            if times.is_empty() {
+                continue;
+            }
+            times.sort_by(f64::total_cmp);
+            println!(
+                "--> {} {param} {what}: {:.1} ms, the longest {:.1}; {wanted} for the plug-in",
+                a.match_name,
+                times[times.len() / 2],
+                times[times.len() - 1]
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&a.dir);
 }

@@ -497,6 +497,8 @@ pub mod keys {
     /// BAE: agents may connect to the running app over MCP (the Agent
     /// Activity panel switches it; AE has no such preference).
     pub const AGENT_MCP_ENDPOINT: &str = "agent.mcp_endpoint";
+    /// BAE: its own Quick Search opens with Ctrl+Space, in the place of FX Console.
+    pub const QUICK_SEARCH_BY_BAE: &str = "previews.quick_search_by_bae";
     // Appearance
     /// BAE: the UI language (`system`, `zh-CN`, `en`).
     pub const LANGUAGE: &str = "appearance.language";

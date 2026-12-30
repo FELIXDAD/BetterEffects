@@ -59,8 +59,10 @@ pub(crate) fn changed() -> Option<Vec<MenuCommand>> {
 
 /// Asks the plug-in what of its own can be chosen now.
 pub(crate) fn asked() {
-    let hooks = MENU_HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
-    let hooks = hooks.clone();
+    let hooks = MENU_HOOKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     if hooks.is_empty() {
         return;
     }
@@ -88,8 +90,7 @@ pub(crate) fn asked() {
 /// The user chose `command`.
 pub(crate) fn chosen(command: i32) {
     asked();
-    let hooks = HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut hooks = hooks.clone();
+    let mut hooks = HOOKS.lock().unwrap_or_else(PoisonError::into_inner).clone();
     hooks.retain(|h| h.command == 0 || h.command == command);
     hooks.sort_by_key(|h| h.priority);
     let _doing = crate::crash::doing("a menu command");

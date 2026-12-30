@@ -108,6 +108,17 @@ impl Fx {
     }
 
     fn apply_bytes(&mut self, name: &str, bytes: &[u8], layers: &[&PrimPath]) -> Json {
+        self.apply_onto(name, bytes, layers, &[])
+    }
+
+    /// [`Fx::apply_bytes`] with the effects `selected`.
+    fn apply_onto(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        layers: &[&PrimPath],
+        selected: &[PrimPath],
+    ) -> Json {
         let defs = |m: &str| {
             let mut all = definitions().into_iter();
             all.find(|d| d.match_name == m).map(Arc::new)
@@ -116,6 +127,7 @@ impl Fx {
         assert!(preset.skipped.is_empty(), "{name}: {:?}", preset.skipped);
         let mut params = serde_json::to_value(&preset).unwrap();
         params["layers"] = json!(layers);
+        params["selected"] = json!(selected);
         params["time"] = json!(Time::from_seconds(2.0));
         if layers.is_empty() {
             params["new_layer"] = json!({"comp": self.comp});
@@ -636,4 +648,44 @@ fn a_saved_effect_has_the_name_its_expressions_have() {
     fx.apply_bytes("saved", &bytes, &[&other]);
     assert_eq!(fx.names(&other, "effects"), ["Slider Control"]);
     assert_eq!(fx.expression(&other, opacity).as_deref(), Some(source));
+}
+
+/// An effect of a preset takes the place of a selected one of its kind, the others go to the
+/// bottom; what is applied again onto what it brought takes its place (AE 26.2.1).
+#[test]
+fn a_preset_takes_the_place_of_selected_effects() {
+    let mut fx = Fx::new();
+    let solid = fx.solid();
+    let bytes = include_bytes!("../../bae-interop-ae/tests/ffx/renamed-zh.ffx");
+    for (match_name, name) in [
+        ("ADBE Slider Control", "Old"),
+        ("ADBE Slider Control", "Other"),
+        ("ADBE Gaussian Blur 2", "Blur"),
+    ] {
+        let params = json!({"layers": [solid], "match_name": match_name});
+        let effect = p(fx.run("effect.apply", params)["effects"][0]
+            .as_str()
+            .unwrap());
+        fx.run(
+            "attr.set",
+            json!({"path": effect, "attr": "name", "value": {"type": "string", "value": name}}),
+        );
+    }
+    let effects = |fx: &Fx| fx.stage.children(&solid.child("effects").unwrap());
+    let first = effects(&fx);
+    // The blur is of no kind the preset has.
+    let selected = [first[2].clone(), first[0].clone()];
+    let out = fx.apply_onto("renamed-zh", bytes, &[&solid], &selected);
+    let brought: Vec<PrimPath> = serde_json::from_value(out["effects"].clone()).unwrap();
+    let names = ["速度", "Other", "Blur", "Amount of it", "滑块控制"];
+    assert_eq!(fx.names(&solid, "effects"), names);
+    let now = effects(&fx);
+    assert_eq!(brought, [&now[0], &now[3], &now[4]].map(Clone::clone));
+    assert!(!first.contains(&brought[0]));
+
+    fx.apply_onto("renamed-zh", bytes, &[&solid], &brought);
+    assert_eq!(fx.names(&solid, "effects"), names);
+    fx.apply_bytes("renamed-zh", bytes, &[&solid]);
+    let more = ["速度 2", "Amount of it 2", "滑块控制 2"];
+    assert_eq!(fx.names(&solid, "effects"), [&names[..], &more].concat());
 }

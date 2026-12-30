@@ -241,7 +241,7 @@ pub fn has_sound(stage: &Stage, layer: &PrimPath) -> bool {
             let name = stage
                 .prim(e)
                 .and_then(|e| e.value("match_name")?.as_str().map(str::to_owned));
-            name.as_deref() == Some("ADBE Aud Tone")
+            name.is_some_and(|name| bae_model::effect::makes_sound(&name))
         })),
     };
     // (A comp may be in another many times.)

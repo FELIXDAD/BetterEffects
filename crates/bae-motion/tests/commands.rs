@@ -2729,6 +2729,44 @@ fn set_expressions_edits_several_properties_in_one_step() {
     );
 }
 
+/// AE 26.2.1: the next number is the one after the highest, whatever was removed or renamed.
+#[test]
+fn text_animators_are_numbered() {
+    use bae_motion::text_animators::{animators_of, shown_name};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let text = fx.layer(&comp, "text", json!({"text": "Hello"}));
+    let add = |fx: &mut Fx| {
+        let params = json!({"layers": [text], "property": "opacity"});
+        fx.run("text.animate", params);
+    };
+    let names = |fx: &Fx| -> Vec<String> {
+        let all = animators_of(&fx.stage, &text);
+        all.iter().map(|a| shown_name(&fx.stage, a)).collect()
+    };
+    let name = |fx: &mut Fx, at: usize, name: &str| {
+        let path = &animators_of(&fx.stage, &text)[at];
+        let value = json!({"type": "string", "value": name});
+        let params = json!({"path": path, "attr": "name", "value": value});
+        fx.run("attr.set", params);
+    };
+    for _ in 0..3 {
+        add(&mut fx);
+    }
+    assert_eq!(names(&fx), ["Animator 1", "Animator 2", "Animator 3"]);
+    let first = animators_of(&fx.stage, &text).remove(0);
+    fx.run("prim.delete", json!({"path": first}));
+    add(&mut fx);
+    assert_eq!(names(&fx), ["Animator 2", "Animator 3", "Animator 4"]);
+    name(&mut fx, 2, "Mine");
+    // As the window made them before: they go by their place.
+    name(&mut fx, 0, "");
+    name(&mut fx, 1, "");
+    assert_eq!(names(&fx), ["Animator 1", "Animator 2", "Mine"]);
+    add(&mut fx);
+    assert_eq!(names(&fx)[3], "Animator 3");
+}
+
 #[test]
 fn text_animators_animate_add_selector_and_remove() {
     use bae_motion::text_animators::{animators_of, selectors_of};
@@ -4256,6 +4294,48 @@ fn a_path_parameter_starts_on_the_layers_mask() {
     let value = |id| fx.value(&effect, &bae_model::effect::param_attr(id));
     assert_eq!(value(1), Some(Value::PrimRef(mask)));
     assert_eq!((value(2), value(3), value(4)), (None, None, None));
+}
+
+/// AE 26.2's Quick Apply with no layer to go on: the effect is on a new comp-size solid, or on an
+/// adjustment layer at the given place, in one step.
+#[test]
+fn an_effect_with_no_layer_goes_on_a_new_one() {
+    let mut fx = Fx::new();
+    let defs = std::sync::Arc::new(bae_app::Registry::<bae_model::EffectDef>::new());
+    let def = bae_model::EffectDef {
+        match_name: "Glow".into(),
+        name: "Glow".into(),
+        category: String::new(),
+        plugin: None,
+        params: Vec::new(),
+        thread_safe: true,
+        gpu: false,
+    };
+    let owner = bae_app::Owner::plugin("test");
+    defs.register(owner, "glow".to_owned(), def).unwrap();
+    bae_motion::effect::register_effect_commands(&mut fx.reg, defs);
+    let comp = fx.comp();
+    let old = fx.layer(&comp, "solid", json!({}));
+    let layers = |fx: &Fx| bae_motion::query::comp_layers(&fx.stage, &comp);
+    let kind = |fx: &Fx, l: &PrimPath| bae_motion::query::layer_kind(&fx.stage, l).unwrap();
+    let new = json!({"comp": comp, "name": "Glow"});
+    fx.run(
+        "effect.apply",
+        json!({"match_name": "Glow", "new_layer": new}),
+    );
+    let now = layers(&fx);
+    assert_eq!((now.len(), &now[1]), (2, &old));
+    assert_eq!(kind(&fx, &now[0]), "solid");
+    assert_eq!(bae_motion::effect::effects_of(&fx.stage, &now[0]).len(), 1);
+    let new = json!({"comp": comp, "name": "Glow", "adjustment": true, "index": 1});
+    fx.run(
+        "effect.apply",
+        json!({"match_name": "Glow", "new_layer": new}),
+    );
+    let now = layers(&fx);
+    assert_eq!((now.len(), &now[2]), (3, &old));
+    assert_eq!(kind(&fx, &now[1]), "adjustment");
+    assert_eq!(bae_motion::effect::effects_of(&fx.stage, &now[1]).len(), 1);
 }
 
 /// An AE preset's effect the app does not define (a pseudo effect carrying
@@ -5881,7 +5961,7 @@ fn unprecompose_only_replaces_the_selected_instance() {
 fn unprecompose_carries_animated_transforms_and_reconnects_parent_links() {
     let mut fx = Fx::new();
     let (parent, source) = (fx.comp(), fx.comp());
-    let base = fx.layer(&source, "null", json!({}));
+    let base = fx.layer(&source, "null", json!({"position":[0.,0.]}));
     let inner = fx.layer(&source, "solid", json!({}));
     let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
     let other = fx.layer(&parent, "solid", json!({}));
@@ -5944,7 +6024,7 @@ fn unprecompose_carries_animated_transforms_and_reconnects_parent_links() {
 fn unprecompose_clips_and_retimes_without_moving_local_keys() {
     let mut fx = Fx::new();
     let (parent, source) = (fx.comp(), fx.comp());
-    let inner = fx.layer(&source, "solid", json!({}));
+    let inner = fx.layer(&source, "solid", json!({"size":[120,80]}));
     let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
     for (path, attr, value) in [
         (&inner, "start_time", Value::Time(Time(SEC))),
@@ -6147,7 +6227,10 @@ fn unprecompose_reports_external_mattes_and_expressions_without_dangling_links()
     );
     let before = fx.stage.revision();
     let error = fx
-        .try_run("layer.unprecompose", json!({"layers":[instance]}))
+        .try_run(
+            "layer.unprecompose",
+            json!({"layers":[instance],"allow_changes":true}),
+        )
         .unwrap_err();
     for reason in ["Consumer", "as a track matte", "expression"] {
         assert!(error.contains(reason), "{error}");

@@ -67,6 +67,15 @@ fn is_users_edit(id: &str) -> bool {
     matches!(id, "attr.set" | "attr.set_at" | "attr.set_many")
 }
 
+/// Effects just added whose plug-ins want their options dialog, and the undo step each
+/// belongs to: one after the other, as in AE.
+#[derive(Default)]
+pub(super) struct Added {
+    waiting: std::collections::VecDeque<(PrimPath, Option<UndoGroup>)>,
+    /// The one whose dialog is open.
+    open: Option<(PrimPath, Option<UndoGroup>)>,
+}
+
 impl Shell {
     /// Runs a command on the project; AE plug-ins hear of the changes to their
     /// parameters, and their answer joins the command's undo step. So do the
@@ -89,7 +98,12 @@ impl Shell {
         let before = dialog::before(self.document.stage());
         let outcome = self.document.run(inv);
         if matches!(outcome, Outcome::Changed) {
-            for (effect, action) in dialog::questions(self.document.stage(), before, edit) {
+            let by = match inv.id.as_str() {
+                _ if edit => dialog::By::Edit,
+                "effect.apply" => dialog::By::Adding,
+                _ => dialog::By::Other,
+            };
+            for (effect, action) in dialog::questions(self.document.stage(), before, by) {
                 self.ask_aex(effect, action, step);
             }
             if edit {
@@ -203,6 +217,12 @@ impl Shell {
         let answer = match result {
             Ok(mut changes) => {
                 control = changes.take_ui();
+                if changes.refreshes() {
+                    drawn::refresh();
+                }
+                if let Some(effect) = changes.asks_dialog() {
+                    self.aex_added.waiting.push_back((effect.clone(), step));
+                }
                 changes.prepare(self.document.stage())
             }
             Err(e) => {
@@ -214,22 +234,73 @@ impl Shell {
             if answer.window
                 && let Some(view) = &self.view
             {
-                view.window.focus_window();
+                dialogs::to_front(&view.window);
             }
             drawn::answered(effect, param, panel, Ok(answer));
         }
         let Some(answer) = answer else {
+            self.open_added();
             self.request_redraw();
             return;
         };
         self.join_step(answer.edits, step);
         if !answer.message.is_empty() {
             self.workspace.alert(PendingAlert::new(Alert::ok(
-                AlertKind::Info,
+                kind_of(answer.is_error),
                 answer.message.as_str(),
             )));
         }
+        self.open_added();
         self.request_redraw();
+    }
+
+    /// Opens the dialog of the next effect that was added and needs it, unless one is open.
+    fn open_added(&mut self) {
+        while !self.aex_dialog
+            && let Some((effect, step)) = self.aex_added.waiting.pop_front()
+        {
+            if self.document.stage().prim(&effect).is_none() {
+                continue;
+            }
+            let request = dialog::Request {
+                time: self.time_of(&effect),
+                effect: effect.clone(),
+                action: DialogAction::First,
+                step,
+            };
+            self.open_aex_dialog(serde_json::to_value(request).expect("a request is JSON"));
+            if self.aex_dialog {
+                self.aex_added.open = Some((effect, step));
+            }
+        }
+    }
+
+    /// The user cancelled the dialog of an effect that was just added, or it failed: the
+    /// effect was never there (AE 26.2.1).
+    fn take_back(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        effect: &PrimPath,
+        step: Option<UndoGroup>,
+    ) {
+        if self.document.stage().prim(effect).is_none() {
+            return;
+        }
+        if step.is_some() && self.document.undo_group() == step {
+            self.dispatch(event_loop, Invocation::new(ids::UNDO));
+            self.document.forget_undone();
+            if let Some(menu) = &mut self.menu {
+                menu.set_undo_state(self.document.undo_state());
+            }
+        }
+        // (The user did something else meanwhile, or added it to several layers.)
+        if self.document.stage().prim(effect).is_some() {
+            let mut params = serde_json::json!({"effects": [effect]});
+            if let Some(step) = step {
+                params[UNDO_GROUP] = serde_json::json!(step);
+            }
+            self.dispatch(event_loop, Invocation::with_params("effect.remove", params));
+        }
     }
 
     pub(super) fn open_aex_dialog(&mut self, params: serde_json::Value) {
@@ -301,22 +372,38 @@ impl Shell {
         result: Result<dialog::Changes, String>,
     ) {
         self.aex_dialog = false;
+        let added = self.aex_added.open.take();
         if let Some(view) = &self.view {
             #[cfg(windows)]
             dialogs::take_input_again(&view.window);
-            view.window.focus_window();
+            dialogs::to_front(&view.window);
             if view.status.notice == tr("Opening plug-in dialog…") {
                 self.set_notice(String::new());
             }
         }
         match result {
+            Ok(changes) if changes.refused().is_some() => {
+                if let (Some((effect, step)), Some((_, why))) = (added, changes.refused()) {
+                    self.take_back(event_loop, &effect, step);
+                    if !why.is_empty() {
+                        self.workspace
+                            .alert(PendingAlert::new(Alert::ok(AlertKind::Error, why)));
+                    }
+                }
+            }
             Ok(changes) => {
+                if changes.refreshes() {
+                    drawn::refresh();
+                }
                 let Some(changes) = changes.prepare(self.document.stage()) else {
                     self.set_notice(tr("The effect or its layer was deleted. Plug-in changes were not applied.").to_owned());
                     self.request_redraw();
                     return;
                 };
-                if changes.edits.is_empty() {
+                if let Some((_, step)) = added {
+                    // (Part of adding it.)
+                    self.join_step(changes.edits, step);
+                } else if changes.edits.is_empty() {
                     // A plug-in can return success both on Cancel and when its
                     // external editor never appeared. Do not claim either.
                     if changes.message.is_empty() {
@@ -340,7 +427,7 @@ impl Shell {
                 }
                 if !changes.message.is_empty() {
                     self.workspace.alert(PendingAlert::new(Alert::ok(
-                        AlertKind::Info,
+                        kind_of(changes.is_error),
                         changes.message.as_str(),
                     )));
                 }
@@ -350,6 +437,7 @@ impl Shell {
                 format!("{} {e}", tr("Plug-in dialog failed.")),
             ))),
         }
+        self.open_added();
         self.request_redraw();
     }
 }
@@ -409,6 +497,14 @@ fn answer(questions: &std::sync::mpsc::Receiver<Question>, proxy: &Proxy) {
         if proxy.send_event(event).is_err() {
             break;
         }
+    }
+}
+
+/// How a plug-in's message is shown.
+fn kind_of(is_error: bool) -> AlertKind {
+    match is_error {
+        true => AlertKind::Error,
+        false => AlertKind::Info,
     }
 }
 

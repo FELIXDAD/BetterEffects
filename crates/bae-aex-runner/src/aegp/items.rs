@@ -394,6 +394,17 @@ fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
             unsafe extern "C" fn(I, *mut ae::A_Time) -> E
         ),
     ];
+    fns.push(f!(
+        "AEGP_RenderNewItemSoundData",
+        super::item_sound::of_item_suite,
+        unsafe extern "C" fn(
+            I,
+            *const ae::A_Time,
+            *const ae::A_Time,
+            *const ae::AEGP_SoundDataFormat,
+            *mut ae::AEGP_SoundDataH,
+        ) -> E
+    ));
     // The project's items (AEGP_ProjectH from the Proj suite).
     fns.push(f!(
         "AEGP_GetFirstProjItem",

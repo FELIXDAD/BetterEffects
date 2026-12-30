@@ -215,6 +215,8 @@ pub enum WarningCode {
     MissingFonts,
     /// Other projects are referenced and not packed.
     ExternalProjects,
+    /// Effects say they need files of their own, which are not packed.
+    EffectFiles,
     /// Some movies cannot be trimmed here (no trimmer for the format or
     /// platform); they were packed whole.
     TrimNotAvailable,
