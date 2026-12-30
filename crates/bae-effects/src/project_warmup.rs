@@ -111,6 +111,7 @@ fn prepare_projects(rx: mpsc::Receiver<Project>) {
             match name {
                 Some("PEDG2") => add(crate::effects::deep_glow::prewarm),
                 Some("PC_CratesLongShadow") => add(crate::effects::long_shadow::prewarm),
+                Some("tc Shine") => add(crate::effects::shine::prewarm),
                 _ => {}
             }
             let Some(fx) = name.and_then(crate::get) else {
