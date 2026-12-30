@@ -392,7 +392,9 @@ def details(d, r):
     d.settle()
     d.bae.shot("languages")
     r.add(bool(d.rects("^Languages$")), "the details list the languages")
-    d.push("^Back$")
+    # Back is fixed above the scrollable cards.
+    d.hand.click(d.middle("^Back$"))
+    assert until(lambda: not d.rects("^Languages$"), 20, None), "the details did not close"
     d.search("")
     d.close_market()
 
