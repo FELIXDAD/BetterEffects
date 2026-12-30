@@ -1133,7 +1133,11 @@ impl Rows {
         // As many rows as there are segments, or fewer when those are long: each in a few.
         let long: f64 = segments.iter().map(|s| (s[3] - s[1]).abs()).sum();
         let few = 4.0 * segments.len() as f64 * (bottom - top) / long.max(1e-9);
-        let count = few.clamp(1.0, segments.len().max(1) as f64) as usize;
+        // (Out of a damaged project a number may be none: then all are in one row.)
+        let count = match few.is_finite() {
+            true => few.clamp(1.0, segments.len().max(1) as f64) as usize,
+            false => 1,
+        };
         let mut rows = Self {
             top,
             height: ((bottom - top) / count as f64).max(1e-9),
@@ -1162,7 +1166,8 @@ impl Rows {
     fn of_ys(&self, a: f64, b: f64) -> std::ops::RangeInclusive<usize> {
         let last = self.first.len() - 2;
         let row = |y: f64| (((y - self.top) / self.height) as usize).min(last);
-        row(a.min(b))..=row(a.max(b))
+        let (first, end) = (row(a.min(b)), row(a.max(b)));
+        first..=end.max(first)
     }
 
     /// The segments in the rows from `a` to `b`, some more than once.
@@ -1831,7 +1836,9 @@ fn steps<'a>(
             + (at(k + 1) - at(k)).abs();
     }
     let n = samples.len();
+    // (Not a number is 0 here.)
     let steps = ((1.5 * goes / texel).ceil() + 1.0).clamp(1.0, n as f64) as usize;
+    let steps = steps.max(1);
     if steps == n || !samples.iter().all(alike) {
         let share = 1.0 / n as f32;
         let each = samples.iter().enumerate();
@@ -2905,6 +2912,59 @@ mod tests {
             }
         }
         assert!(looked > 15_000 && through > 150, "{looked}, {through}");
+    }
+
+    /// Out of a damaged project or a wrong expression a path can be anything: points that are no
+    /// numbers or endlessly far, all in one place, only two. A moving mask of it with an
+    /// expansion is planned all the same, whichever of its times is bad.
+    #[test]
+    fn a_path_of_anything_does_not_end_the_program() {
+        const NONE: f64 = f64::NAN;
+        const FAR: f64 = f64::INFINITY;
+        let of = |points: &[[f64; 2]]| BezierPath {
+            vertices: points.to_vec(),
+            in_tangents: vec![[0.0; 2]; points.len()],
+            out_tangents: vec![[0.0; 2]; points.len()],
+            closed: true,
+            feather: Vec::new(),
+        };
+        let good: &[[f64; 2]] = &[[10.0, 10.0], [90.0, 60.0], [90.0, 10.0], [10.0, 60.0]];
+        let bad: [&[[f64; 2]]; 12] = [
+            &[],
+            &[[5.0, 5.0]],
+            &[[5.0, 5.0], [50.0, 40.0]],
+            &[[5.0, 5.0]; 4],
+            &[[10.0, 10.0], [NONE, 60.0], [90.0, 10.0], [10.0, 60.0]],
+            &[[10.0, 10.0], [90.0, NONE], [90.0, 10.0], [10.0, 60.0]],
+            &[[NONE; 2]; 4],
+            &[[10.0, 10.0], [90.0, FAR], [90.0, 10.0], [10.0, 60.0]],
+            &[[10.0, -FAR], [90.0, FAR], [FAR, 10.0], [-FAR, 60.0]],
+            &[[1e200, 10.0], [90.0, -1e200], [90.0, 1e300], [10.0, 60.0]],
+            &[[1e-300, 0.0], [0.0, 1e-300], [1e-300, 1e-300], [0.0, 0.0]],
+            &[[10.0, 20.0], [90.0, 20.0], [50.0, 20.0], [70.0, 20.0]],
+        ];
+        for points in bad {
+            let mut pieces = polygon(points);
+            insides_left(&mut pieces);
+            let all: Vec<u32> = (0..pieces.len() as u32).collect();
+            is_inside([30.0, 30.0], &all, &pieces);
+            for share in [None, Some(0.5)] {
+                for distances in [&[8.0][..], &[-4.0, 0.0, 9.0]] {
+                    outline(&pieces, distances, share, [1.0, 1.0], [120, 80]);
+                }
+            }
+            for shapes in [[points, good], [good, points], [points, points]] {
+                let mut m = mask(MaskMode::Add, of(shapes[0]));
+                for (k, shape) in shapes.iter().cycle().take(8).enumerate() {
+                    m.motion.push(crate::MaskSample {
+                        shape: Some(of(shape)),
+                        feather: [k as f32, NONE as f32],
+                        expansion: [6.0, -3.0, NONE as f32, FAR as f32][k % 4],
+                    });
+                }
+                make_raster(&m, IRect::new(0, 0, 120, 80), 1.0, 1.0);
+            }
+        }
     }
 
     /// Numbers from 0 to 1, the same every time.
