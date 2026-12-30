@@ -1,0 +1,31 @@
+name: Built-in effect definition baseline
+on: { push: { branches: ['tmp/size-0214-export'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bae" "$RUNNER_TEMP/report"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev > /dev/null
+          rustup show
+      - run: |
+          export EFFECT_DUMP="$RUNNER_TEMP/report/builder.jsonl"
+          cargo --config 'profile.dev.package."*".opt-level=0' build --locked -p bae-effects --example size_snapshot 2>&1 | tee "$RUNNER_TEMP/report/build.log"
+          HOME="$RUNNER_TEMP/bae" target/debug/examples/size_snapshot > "$RUNNER_TEMP/report/registered.jsonl"
+          wc -l "$RUNNER_TEMP"/report/*.jsonl
+          if test -f crates/bae-effects/definitions.tsv; then exit 1; fi
+          echo "Expected failure on base, no packed Rust parameter table" > "$RUNNER_TEMP/report/before.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: effect-source, path: '${{ runner.temp }}/report', retention-days: 7 }

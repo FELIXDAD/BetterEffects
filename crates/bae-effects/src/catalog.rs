@@ -267,6 +267,10 @@ impl DefBuilder {
     }
 
     pub fn build(self) -> (EffectDef, Vec<(u32, String)>) {
+        use std::io::Write;
+        let mut out = std::fs::OpenOptions::new().create(true).append(true)
+            .open(std::env::var("EFFECT_DUMP").unwrap()).unwrap();
+        writeln!(out, "{}", serde_json::to_string(&(&self.def, &self.zh)).unwrap()).unwrap();
         (self.def, self.zh)
     }
 }
