@@ -46,9 +46,9 @@ impl Shell {
         &mut self,
         event_loop: &ActiveEventLoop,
         inv: &mut Invocation,
-    ) -> Outcome {
+    ) -> (Outcome, serde_json::Value) {
         if !script_commands::runs_script(inv) {
-            return self.run_watched(inv).0;
+            return self.run_watched(inv);
         }
         let mut host = ForScript {
             shell: self,
@@ -69,7 +69,7 @@ impl Shell {
             self.cep
                 .run(&panel, &bae_cep::bridge::reply(callback, &text));
         }
-        outcome
+        (outcome, output)
     }
 
     /// Runs a script of an extension's page (`in_page`) or an AE plug-in with the menu

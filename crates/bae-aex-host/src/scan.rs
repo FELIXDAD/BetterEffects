@@ -203,6 +203,27 @@ pub fn ae_is_open() -> bool {
     })
 }
 
+/// Installed camera LUTs, newest first, then any additional AE folders
+/// configured by the user. Match the application's own bundle on macOS.
+pub fn camera_lut_folders(added: Vec<PathBuf>) -> impl Iterator<Item = PathBuf> {
+    installed_ae()
+        .into_iter()
+        .rev()
+        .chain(added.into_iter().map(AfterEffects::at))
+        .filter_map(camera_folder)
+}
+
+fn camera_folder(ae: AfterEffects) -> Option<PathBuf> {
+    let inside = if cfg!(windows) {
+        ae.program()
+    } else {
+        let mut name = ae.app.file_name()?.to_owned();
+        name.push(".app");
+        ae.app.join(name).join("Contents")
+    };
+    Some(inside.join("Lumetri/LUTs/Technical"))
+}
+
 /// The newest After Effects' application folder.
 pub fn newest_ae() -> Option<PathBuf> {
     newest_of(installed_ae())
@@ -825,6 +846,20 @@ pub fn scan(folders: &[PathBuf]) -> Found {
 #[cfg(test)]
 mod preset_tests {
     use super::*;
+
+    #[test]
+    fn camera_input_directory_is_inside_the_installed_application() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("Adobe After Effects 2026");
+        let inner = if cfg!(windows) {
+            "Support Files"
+        } else {
+            "Adobe After Effects 2026.app/Contents"
+        };
+        let dir = app.join(inner).join("Lumetri/LUTs/Technical");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(camera_folder(AfterEffects::at(app)), Some(dir));
+    }
 
     /// Every After Effects with a Presets folder, the newest first; one that
     /// was removed but left its folder is passed over.

@@ -80,6 +80,7 @@ mod prefs;
 mod presets;
 mod quick_apply;
 mod styles_lacking;
+mod unprecompose;
 mod vision_bake;
 pub use bae_catalog::QUICK_APPLY;
 pub use frames::register_frame_gallery;
@@ -92,6 +93,7 @@ pub use quick_apply::{
     QuickApply, close_quick_apply_console, quick_apply_asks_for_a_key, quick_apply_console_is_open,
     register_quick_apply,
 };
+pub use unprecompose::notice as unprecompose_notice;
 pub use vision_bake::last_failure as generation_failure;
 pub mod plugin_menus;
 pub mod presence;
@@ -267,6 +269,7 @@ impl AppModule for MotionUiModule {
         bae_ui::i18n::register(data_layers::ZH);
         bae_ui::i18n::register(model_layers::ZH);
         bae_ui::i18n::register(why::ZH);
+        bae_ui::i18n::register(unprecompose::ZH);
         // A shared project's other people: marks in the panels, Window ▸
         // Collaborators.
         bae_ui::i18n::register(presence::ZH);

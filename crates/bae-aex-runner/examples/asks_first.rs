@@ -1,12 +1,17 @@
 //! An effect for tests (`tests/hears.rs`, `tools/windows/plugin_asks.py`) that needs its options
 //! dialog when it is added, has a control of its own that takes the A key, and halves the sound
 //! of its layer (or makes one, where there is none). In the dialog it asks a question in a message
-//! box (Windows only; elsewhere it is as if it was answered with OK). No code of Adobe's.
+//! box (Windows only; elsewhere it is as if it was answered with OK). Its control opens another
+//! such box when the button is let go, as some open their editor, if there is a file
+//! `BAE_TEST_ASKS`.editor; what happens with it is written into the file `BAE_TEST_ASKS`. No code
+//! of Adobe's.
 
 // (The bindings' constants are signed on Windows.)
 #![allow(clippy::unnecessary_cast)]
 
 use std::ffi::{c_char, c_void};
+use std::io::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use after_effects_sys as ae;
 
@@ -37,6 +42,39 @@ pub unsafe extern "C" fn PluginDataEntryFunction2(
         )
     };
     err as ae::PF_Err
+}
+
+/// Whether the press the button was let go of began in this process.
+static PRESSED: AtomicBool = AtomicBool::new(false);
+
+/// Writes `what` down, with the process it was in.
+fn say(what: &str) {
+    if let Some(log) = std::env::var_os("BAE_TEST_ASKS") {
+        let log = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(log);
+        let _ = log.map(|mut log| writeln!(log, "{} {what}", std::process::id()));
+    }
+}
+
+/// The button was let go over the control: whether the user says OK in the editor it opens.
+fn edits() -> bool {
+    let opens = std::env::var_os("BAE_TEST_ASKS").is_some_and(|log| {
+        let opens = std::path::PathBuf::from(log).with_extension("editor");
+        opens.exists()
+    });
+    if !opens {
+        return false;
+    }
+    if !PRESSED.swap(false, Ordering::Relaxed) {
+        say("let go of nothing");
+        return false;
+    }
+    say("opens");
+    let ok = asks();
+    say(if ok { "OK" } else { "Cancel" });
+    ok
 }
 
 /// Whether the user says yes.
@@ -163,6 +201,19 @@ pub unsafe extern "C" fn EffectMain(
                 match e.e_type {
                     t if t == ae::PF_Event_DRAW as ae::PF_EventType => {
                         draw(i, e, (**params.add(1)).u.fs_d.value as f32);
+                    }
+                    t if t == ae::PF_Event_DO_CLICK as ae::PF_EventType => {
+                        PRESSED.store(true, Ordering::Relaxed);
+                        say("press");
+                        e.u.do_click.send_drag = 1;
+                        e.evt_out_flags |= ae::PF_EO_HANDLED_EVENT as ae::PF_EventOutFlags;
+                    }
+                    t if t == ae::PF_Event_DRAG as ae::PF_EventType => {
+                        if e.u.do_click.last_time != 0 && edits() {
+                            let bar = &mut **params.add(1);
+                            bar.u.fs_d.value += 5.0;
+                            bar.uu.change_flags |= ae::PF_ChangeFlag_CHANGED_VALUE as ae::A_long;
+                        }
                     }
                     t if t == ae::PF_Event_KEYDOWN as ae::PF_EventType => {
                         // (Its own, and no other.)

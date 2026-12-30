@@ -20,37 +20,7 @@ static MATTE: Shader = Shader {
 };
 
 pub(crate) fn builtin() -> Builtin {
-    let (def, zh) = DefBuilder::new(MATCH_NAME, "Set Matte", "Channel")
-        .layer(1, "Take Matte From Layer", "从图层获取遮罩")
-        .layer_stage(1)
-        .popup(
-            2,
-            "Use For Matte",
-            "用于遮罩",
-            4,
-            &[
-                "Red Channel",
-                "Green Channel",
-                "Blue Channel",
-                "Alpha Channel",
-                "Luminance",
-                "Hue",
-                "Lightness",
-                "Saturation",
-                "Full",
-                "Off",
-            ],
-        )
-        .checkbox(3, "Invert Matte", "反转遮罩", false)
-        .checkbox(4, "If Layer Sizes Differ", "如果图层大小不同", true)
-        .checkbox(
-            5,
-            "Composite Matte with Original",
-            "将遮罩与原始图像合成",
-            true,
-        )
-        .checkbox(6, "Premultiply Matte Layer", "预乘遮罩图层", true)
-        .build();
+    let (def, zh) = DefBuilder::stored(MATCH_NAME).build();
     rust_builtin(
         (
             Arc::new(Sampled {

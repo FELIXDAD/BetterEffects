@@ -208,9 +208,9 @@ impl Panel for AlignPanel {
             };
             let resp = combo(ui, current, 106.0);
             let resp = resp.on_hover_text(tr("Align Options"));
-            egui::Popup::menu(&resp)
-                .id(ui.id().with("align_to"))
-                .show(|ui| {
+            bae_ui::native_menu::show_popup(
+                egui::Popup::menu(&resp).id(ui.id().with("align_to")),
+                &mut |ui| {
                     ui.add_enabled_ui(selected.len() >= 2, |ui| {
                         if ui
                             .selectable_label(to == AlignTo::Selection, tr("Selection"))
@@ -225,7 +225,8 @@ impl Panel for AlignPanel {
                     {
                         self.to = AlignTo::Composition;
                     }
-                });
+                },
+            );
         });
         ui.add_space(6.0);
         let can_align = !selected.is_empty() && (to == AlignTo::Composition || selected.len() >= 2);

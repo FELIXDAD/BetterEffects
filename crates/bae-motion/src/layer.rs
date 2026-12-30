@@ -710,7 +710,7 @@ fn add_shape(
 // ---------------------------------------------------------------------------
 
 /// Check that every path is a layer of one comp; returns the comp.
-fn same_comp(stage: &Stage, layers: &[PrimPath]) -> Result<PrimPath, CommandError> {
+pub(crate) fn same_comp(stage: &Stage, layers: &[PrimPath]) -> Result<PrimPath, CommandError> {
     let mut comp: Option<PrimPath> = None;
     for l in layers {
         if !query::is_layer(stage, l) {
