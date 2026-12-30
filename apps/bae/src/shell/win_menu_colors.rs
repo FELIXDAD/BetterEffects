@@ -86,15 +86,24 @@ fn fit_blending_menu(hwnd: HWND, menu: HMENU) {
         if let Some(at) = split {
             let index = (at + 1) as u32;
             if GetMenuItemInfoW(menu, index, true, &mut item).is_ok() {
-                if height > monitor.rcWork.bottom - monitor.rcWork.top {
-                    item.fType |= MFT_MENUBARBREAK;
-                } else {
-                    item.fType &= !MFT_MENUBARBREAK;
-                }
+                item.fType = column_break(
+                    item.fType,
+                    height > monitor.rcWork.bottom - monitor.rcWork.top,
+                );
                 let _ = SetMenuItemInfoW(menu, index, true, &item);
             }
         }
     }
+}
+
+/// The preceding group already ends in a separator. Ask for the new column
+/// without the extra vertical rule painted by the classic menu renderer.
+fn column_break(mut kind: MENU_ITEM_TYPE, split: bool) -> MENU_ITEM_TYPE {
+    kind &= !(MFT_MENUBARBREAK | MFT_MENUBREAK);
+    if split {
+        kind |= MFT_MENUBREAK;
+    }
+    kind
 }
 
 #[repr(C)]
@@ -286,6 +295,14 @@ unsafe fn fill(dc: HDC, rect: &RECT, color: egui::Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_screens_break_at_the_group_without_a_classic_rule() {
+        let split = column_break(MFT_RADIOCHECK | MFT_MENUBARBREAK, true);
+        assert_eq!(split, MFT_RADIOCHECK | MFT_MENUBREAK);
+        assert_eq!(column_break(split, true), split);
+        assert_eq!(column_break(split, false), MFT_RADIOCHECK);
+    }
 
     #[test]
     fn the_rows_below_the_menu_reach_the_app() {
