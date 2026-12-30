@@ -143,8 +143,8 @@ impl Again {
 struct Candidate {
     /// How long ago it was used last.
     since: Duration,
-    /// How long after one frame the next comes, for one that is used over and over.
-    every: Option<Duration>,
+    /// How long after that it is used again, for one that is used over and over.
+    next: Option<Duration>,
     /// [`Again::cost`].
     again: Duration,
     bytes: u64,
@@ -153,11 +153,11 @@ struct Candidate {
 impl Candidate {
     /// What it is worth to keep it: what its next start takes, by how long that is off. One that
     /// was not used for long will not be for as long; one that every frame uses is used again
-    /// when the next frame comes to it, so of those the one that has just drawn goes: going by
-    /// age each of them would be started in each frame. `bytes`: by what it holds, too.
+    /// once all the others were, so of those the one that has just drawn goes: going by age each
+    /// of them would be started in each frame. `bytes`: by what it holds, too.
     fn worth(&self, bytes: bool) -> f64 {
-        let off = match self.every {
-            Some(every) => every.saturating_sub(self.since),
+        let off = match self.next {
+            Some(next) => next.saturating_sub(self.since),
             None => self.since,
         };
         let worth = self.again.as_secs_f64().max(0.02) / off.as_secs_f64().max(0.01);
@@ -184,12 +184,15 @@ const AT_ONCE: u64 = 4;
 impl State {
     fn candidate(&self, now: Instant, bytes: u64) -> Option<Candidate> {
         let since = now.saturating_duration_since(self.used?);
-        let every = self.gaps.iter().max().copied();
+        // A frame uses it twice, all effects one after another each time: to hear what it
+        // covers, and to draw. So the next time is as far off as the one before last was.
+        let [last, before, ..] = self.gaps;
+        let next = if before.is_zero() { last } else { before };
         // (What asked for idle time goes on by itself.)
         let may = self.runner.is_some() && !self.idle;
         may.then(|| Candidate {
             since,
-            every: every.filter(|_| self.in_use(now)),
+            next: Some(next).filter(|_| self.in_use(now)),
             again: self.again.cost(),
             bytes,
         })
@@ -293,7 +296,7 @@ fn let_go(plugins: &[std::sync::Arc<Plugin>], starts: &Plugin, over: Over) -> Op
 
 fn let_go_unused(plugins: &[std::sync::Arc<Plugin>], over: Over) -> Option<u64> {
     choose(plugins, over, |_, c| {
-        c.every.is_none() && c.since > Duration::from_secs(2)
+        c.next.is_none() && c.since > Duration::from_secs(2)
     })
 }
 
@@ -403,9 +406,9 @@ mod tests {
     #[test]
     fn what_nobody_uses_and_what_starts_soon_goes_first() {
         let ms = Duration::from_millis;
-        let one = |since, every: Option<u64>, again, mb: u64| Candidate {
+        let one = |since, next: Option<u64>, again, mb: u64| Candidate {
             since: ms(since),
-            every: every.map(ms),
+            next: next.map(ms),
             again: ms(again),
             bytes: mb << 20,
         };
@@ -431,6 +434,30 @@ mod tests {
         let all = [one(9000, None, 50, 60), one(8000, None, 50, 600)];
         assert_eq!(first(&all, 1, false), [0]);
         assert_eq!(first(&all, 1, true), [1]);
+    }
+
+    /// It is asked what it covers, and draws 0.3 s later, once the others were asked; the next
+    /// frame asks 0.7 s after that.
+    #[test]
+    fn the_next_use_is_as_far_off_as_the_one_before_last() {
+        let ms = Duration::from_millis;
+        let began = Instant::now();
+        let mut state = State {
+            runner: Some(super::super::tests::stand_in()),
+            ..Default::default()
+        };
+        let next = |state: &State, at| state.candidate(began + ms(at), 0).unwrap().next;
+        state.note_use(began);
+        assert_eq!(next(&state, 10), None);
+        for frame in 0..3 {
+            state.note_use(began + ms(1000 * frame));
+            state.note_use(began + ms(1000 * frame + 300));
+        }
+        assert_eq!(next(&state, 2310), Some(ms(700)));
+        state.note_use(began + ms(3000));
+        assert_eq!(next(&state, 3010), Some(ms(300)));
+        // Nobody uses it any more.
+        assert_eq!(next(&state, 5000), None);
     }
 
     /// The first frame says what a start costs once the next one says what a frame does.

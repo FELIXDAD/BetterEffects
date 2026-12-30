@@ -4810,7 +4810,7 @@ mod tests {
 
     /// A process that stands in for a runner: it runs until its input
     /// closes (when the runner is dropped).
-    fn stand_in() -> Runner {
+    pub(super) fn stand_in() -> Runner {
         #[cfg(windows)]
         let program = std::path::Path::new(r"C:\Windows\System32\more.com");
         #[cfg(not(windows))]
