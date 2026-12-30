@@ -4,6 +4,73 @@ use egui_kittest::kittest::Queryable as _;
 use serde_json::json;
 
 #[test]
+fn menu_commands_include_current_plugin_actions_in_scripts_and_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop_with(dir.path(), false);
+    let app = &h.state().app;
+    let menus = app.get_registry::<bae_ui::MenuItemSpec>().unwrap();
+    let owner = bae_app::Owner::plugin("test.menu");
+    let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let check = enabled.clone();
+    let item =
+        bae_ui::MenuItemSpec::new(&["Window"], "Example Command", "motion.layer.fit_to_comp")
+            .enabled_when(move |_| check.load(std::sync::atomic::Ordering::Relaxed));
+    menus.register(owner, "test.menu.example", item).unwrap();
+    let actions = app.resource::<bae_ui::Actions>().unwrap().clone();
+    app.resource::<bae_ui_motion::script_services::Desktop>()
+        .unwrap()
+        .use_actions(move |inv| actions.send(inv));
+    let check = r#"
+        var rows = bae.menuCommands(), add, copy, plugin;
+        for (var i = 0; i < rows.length; i++) {
+            var r = rows[i];
+            if (r.id === 2161) add = r;
+            if (r.name === "Copy" && r.path[0] === "Edit") copy = r;
+            if (r.name === "Example Command") plugin = r;
+        }
+        if (!add || add.enabled || !add.localizedName || add.name !== "Add to Render Queue") throw Error("queue");
+        if (!copy) throw Error("Edit > Copy missing");
+        if (!copy.shortcut) throw Error("Edit > Copy missing shortcut");
+        if (copy.id !== 19 || copy.id !== app.findMenuCommandId("Copy")) throw Error("Edit > Copy id " + copy.id);
+        if (!plugin || plugin.path[0] !== "Window" || !plugin.enabled ||
+            plugin.id !== app.findMenuCommandId(plugin.name)) throw Error("plugin");
+    "#;
+    run(&mut h, check);
+    run_with(&mut h, json!({"session":"main", "source":check}));
+    run(
+        &mut h,
+        r#"var c = app.project.items.addComp("S",200,100,1,2,25);
+        c.layers.addSolid([1,0,0],"Solid",50,50,1); c.openInViewer();"#,
+    );
+    let execute = r#"
+        var layer = app.project.activeItem.layer(1);
+        layer.selected = true;
+        layer.property("Scale").setValue([100,100]);
+        app.executeCommand(app.findMenuCommandId("Example Command"));
+        if (layer.property("Scale").value[0] !== 400) throw Error("command did not run immediately");
+    "#;
+    run(&mut h, execute);
+    run_with(&mut h, json!({"session":"main","source":execute}));
+    enabled.store(false, std::sync::atomic::Ordering::Relaxed);
+    run(
+        &mut h,
+        r#"var rows=bae.menuCommands(); for(var i=0;i<rows.length;i++)
+        if(rows[i].name==="Example Command" && rows[i].enabled) throw Error("still enabled");"#,
+    );
+    run_with(
+        &mut h,
+        json!({"session":"main","source":r#"layer.property("Scale").setValue([100,100]);
+          app.executeCommand(plugin.id);
+          if (layer.property("Scale").value[0] !== 100) throw Error("disabled action");"#}),
+    );
+    menus.unregister("test.menu.example");
+    run_with(
+        &mut h,
+        json!({"session":"main","source":"if(app.findMenuCommandId('Example Command')) throw Error('stale'); app.executeCommand(plugin.id);"}),
+    );
+}
+
+#[test]
 fn scripts_can_walk_pins_selected_with_the_puppet_tool() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = desktop(dir.path());

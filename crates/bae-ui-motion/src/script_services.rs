@@ -2,6 +2,7 @@
 mod actions;
 #[cfg(test)]
 mod call_system_tests;
+mod commands;
 #[cfg(test)]
 mod footage_tests;
 mod sockets;
@@ -222,6 +223,7 @@ type GpuSource = Arc<dyn Fn() -> Result<Arc<bae_gpu::GpuContext>> + Send + Sync>
 type RunAction = Arc<dyn Fn(bae_ui::Invocation) + Send + Sync>;
 
 struct State {
+    commands: commands::Commands,
     /// The app's preferences (none until the app attaches them: writes
     /// refused). Held weakly: the app owns the store, whose subscribers hold
     /// the session, and a strong reference here kept both alive after the app
@@ -334,6 +336,7 @@ impl Desktop {
     ) -> Self {
         let settings = load_settings(file.as_deref());
         Self(Arc::new(State {
+            commands: Default::default(),
             prefs: Mutex::default(),
             current: Mutex::default(),
             sockets: Default::default(),
@@ -1252,10 +1255,16 @@ impl bae_script::ScriptApplication for Desktop {
                 bae_ui::action::ids::CLOSE_PROJECT,
                 json!({"changes": args["changes"]}),
             )),
+            "menuCommands" => Ok(self.0.commands.session()),
             "menuItem" => {
                 let id = args["id"].as_u64().ok_or("expected a menu command id")?;
-                Ok(menu_command(id).map_or(
-                    Value::Null,
+                Ok(menu_command(id).map_or_else(
+                    || {
+                        self.0
+                            .commands
+                            .registered(id)
+                            .map_or(Value::Null, |_| json!({}))
+                    },
                     |i| json!({"action": i.action, "params": i.params}),
                 ))
             }
@@ -1266,13 +1275,18 @@ impl bae_script::ScriptApplication for Desktop {
                     let id = args["args"]["id"]
                         .as_u64()
                         .ok_or("expected a menu command id")?;
-                    let item = menu_command(id).ok_or("unknown menu command")?;
-                    let params = if item.params.is_empty() {
-                        Value::Null
+                    let menu = if let Some(item) = menu_command(id) {
+                        let params = if item.params.is_empty() {
+                            Value::Null
+                        } else {
+                            serde_json::from_str(item.params).map_err(|e| e.to_string())?
+                        };
+                        bae_ui::Invocation::with_params(item.action, params)
+                    } else if let Some((item, true)) = self.0.commands.registered(id) {
+                        item.invocation()
                     } else {
-                        serde_json::from_str(item.params).map_err(|e| e.to_string())?
+                        return Ok(Value::Null);
                     };
-                    let menu = bae_ui::Invocation::with_params(item.action, params);
                     let step = serde_json::from_value(args["step"].clone());
                     self.post(match step {
                         Ok(step) => bae_ui::action::part_of(menu, step),
@@ -1336,8 +1350,10 @@ impl bae_script::ScriptApplication for Desktop {
             "menuId" => {
                 let name = args["name"].as_str().ok_or("expected menu title")?;
                 Ok(json!(
-                    menu_item(&|i| i.title == name || bae_ui::tr(i.title) == name)
-                        .map_or(0, |i| script_id(&i))
+                    menu_item(&|i| i.title == name || bae_ui::tr(i.title) == name).map_or_else(
+                        || self.0.commands.named(name).unwrap_or(0),
+                        |i| script_id(&i)
+                    )
                 ))
             }
             op if op.starts_with("queue") => self.queue(stage, op, args),
