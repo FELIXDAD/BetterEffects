@@ -1,5 +1,5 @@
 //! GIF89a. Each frame has a local adaptive palette, with entry zero reserved
-//! for transparency. Dispose to background before drawing the next full frame.
+//! for transparency. Opaque frames retain unchanged pixels from the last frame.
 use super::*;
 use crate::{EncodeOutput, EncodeSettings, Encoder, EncoderFormat, VideoCodec};
 use std::io::{BufWriter, Write};
@@ -19,24 +19,21 @@ impl EncoderFormat for Format {
         let path = &s.path;
         check_dimensions(path, s.width.into(), s.height.into())?;
         let rate = s.frame_rate;
-        if s.width.max(s.height) > 65535
-            || u64::from(rate.num) > 100 * u64::from(rate.den)
-            || 100 * u64::from(rate.den) > 65535 * u64::from(rate.num)
+        if s.width.max(s.height) > 65535 || 100 * u64::from(rate.den) > 65535 * u64::from(rate.num)
         {
             return Err(MediaError::Unsupported(
                 "GIF dimensions or frame delay".into(),
             ));
         }
-        let mut size = [0; 4];
-        size[..2].copy_from_slice(&(s.width as u16).to_le_bytes());
-        size[2..].copy_from_slice(&(s.height as u16).to_le_bytes());
         let start = || -> std::io::Result<_> {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
             let mut out = BufWriter::new(std::fs::File::create(path)?);
             out.write_all(b"GIF89a")?;
-            out.write_all(&size)?;
+            for n in [s.width, s.height] {
+                out.write_all(&(n as u16).to_le_bytes())?;
+            }
             out.write_all(&[0x70, 0, 0])?;
             if plays != 1 {
                 out.write_all(b"!\xff\x0bNETSCAPE2.0\x03\x01")?;
@@ -49,7 +46,7 @@ impl EncoderFormat for Format {
         Ok(Box::new(Writer {
             out,
             settings: s.clone(),
-            size,
+            previous: Vec::new(),
             frames: 0,
             dither,
         }))
@@ -59,7 +56,7 @@ impl EncoderFormat for Format {
 struct Writer {
     out: BufWriter<std::fs::File>,
     settings: EncodeSettings,
-    size: [u8; 4],
+    previous: Vec<[u8; 4]>,
     frames: u64,
     dither: bool,
 }
@@ -68,17 +65,9 @@ impl Encoder for Writer {
         &self.settings
     }
     fn frames_written(&self) -> u64 {
+        let rate = self.settings.frame_rate;
         self.frames
-    }
-    fn input_format(&self) -> Option<(PixelFormat, AlphaMode)> {
-        Some((
-            PixelFormat::Rgba8,
-            if self.settings.has_alpha() {
-                AlphaMode::Straight
-            } else {
-                AlphaMode::Opaque
-            },
-        ))
+            .div_ceil(u64::from(rate.num).div_ceil(50 * u64::from(rate.den)))
     }
     fn push_frame(&mut self, frame: &CpuFrame) -> Result<(), MediaError> {
         let s = &self.settings;
@@ -87,26 +76,65 @@ impl Encoder for Writer {
         {
             return Err(MediaError::Unsupported("bad GIF frame".into()));
         }
-        let (format, alpha) = self.input_format().unwrap();
-        let pixels = crate::export::convert_frame_cow(frame, format, alpha);
-        let (palette, indices) =
-            quantize(&pixels.data, s.width as usize, self.dither, s.has_alpha());
+        let rate = s.frame_rate;
+        let stride = u64::from(rate.num).div_ceil(50 * u64::from(rate.den));
+        if !self.frames.is_multiple_of(stride) {
+            self.frames += 1;
+            return Ok(());
+        }
+        let alpha = if s.has_alpha() {
+            AlphaMode::Straight
+        } else {
+            AlphaMode::Opaque
+        };
+        let pixels = crate::export::convert_frame_cow(frame, PixelFormat::Rgba8, alpha);
+        let (w, h) = (s.width as usize, s.height as usize);
+        let (palette, mut indices) = quantize(&pixels.data, w, self.dither, s.has_alpha());
+        let mut rect = [0, 0, w, h];
+        if !s.has_alpha() {
+            let current = pixels.data.as_chunks::<4>().0;
+            if !self.previous.is_empty() {
+                let (mut l, mut t, mut r, mut b) = (w, h, 0, 0);
+                for (i, (a, p)) in current.iter().zip(&self.previous).enumerate() {
+                    if a[..3] == p[..3] {
+                        indices[i] = 0;
+                        continue;
+                    }
+                    l = l.min(i % w);
+                    r = r.max(i % w + 1);
+                    t = t.min(i / w);
+                    b = b.max(i / w + 1);
+                }
+                if r == 0 {
+                    (l, t, r, b) = (0, 0, 1, 1);
+                }
+                for row in t..b {
+                    indices.copy_within(row * w + l..row * w + r, (row - t) * (r - l));
+                }
+                indices.truncate((r - l) * (b - t));
+                rect = [l, t, r - l, b - t];
+            }
+            self.previous.clear();
+            self.previous.extend_from_slice(current);
+        }
         let bytes = weezl::encode::Encoder::new(BitOrder::Lsb, 8)
             .encode(&indices)
             .map_err(|_| MediaError::Unsupported("GIF LZW".into()))?;
         // Round endpoints, not each delay, so fractional rates don't drift.
-        let rate = s.frame_rate;
         let clock = |i: u64| {
             (u128::from(i) * 100 * u128::from(rate.den) + u128::from(rate.num / 2))
                 / u128::from(rate.num)
         };
-        let delay = (clock(self.frames + 1) - clock(self.frames)) as u16;
+        let end = (self.frames + stride).min(s.frames.unwrap_or(u64::MAX));
+        let delay = (clock(end).saturating_sub(clock(self.frames))).max(2) as u16;
         let out = &mut self.out;
         let mut write = || -> std::io::Result<()> {
-            out.write_all(&[0x21, 0xf9, 4, 9])?;
+            out.write_all(&[0x21, 0xf9, 4, if s.has_alpha() { 9 } else { 5 }])?;
             out.write_all(&delay.to_le_bytes())?;
-            out.write_all(&[0, 0, 0x2c, 0, 0, 0, 0])?;
-            out.write_all(&self.size)?;
+            out.write_all(&[0, 0, 0x2c])?;
+            for n in rect {
+                out.write_all(&(n as u16).to_le_bytes())?;
+            }
             out.write_all(&[0x87])?;
             out.write_all(palette.as_flattened())?;
             out.write_all(&[8])?;
@@ -128,7 +156,7 @@ impl Encoder for Writer {
             .map_err(|e| MediaError::write(path, e))?;
         Ok(EncodeOutput {
             files: vec![path.clone()],
-            frames: self.frames,
+            frames: self.frames_written(),
             stats: crate::EncodeStats {
                 bytes: self.bytes_written(),
                 threads: 1,
@@ -174,8 +202,8 @@ fn quantize(data: &[u8], width: usize, dither: bool, alpha: bool) -> (Palette, V
             if bin[3] == 0 {
                 cells.push(cell);
             }
-            for c in 0..3 {
-                bin[c] += u64::from(p[c]);
+            for (s, &v) in bin[..3].iter_mut().zip(p) {
+                *s += u64::from(v);
             }
             bin[3] += 1;
         }

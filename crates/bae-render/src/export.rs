@@ -1099,14 +1099,7 @@ impl ExportFormat {
     /// GIF palette dither and play count, shared by CLI, templates and the menu.
     pub fn gif_options(level: Option<&str>) -> Option<(bool, u16)> {
         let (mode, n) = level.unwrap_or("dither:0").split_once(':')?;
-        Some((
-            match mode {
-                "plain" => false,
-                "dither" => true,
-                _ => return None,
-            },
-            n.parse().ok()?,
-        ))
+        matches!(mode, "plain" | "dither").then_some((mode == "dither", n.parse().ok()?))
     }
 
     /// One file per frame.
@@ -1915,6 +1908,9 @@ impl Sink {
             };
             let mut encode =
                 encode_settings(settings, float_project, &path, size, job.rate, first)?;
+            if settings.format == ExportFormat::Gif {
+                encode.frames = Some(job.times.len() as u64);
+            }
             if settings.format.is_quicktime() {
                 encode.start_timecode = start_timecode(job);
                 encode.frames = Some(job.times.len() as u64);
