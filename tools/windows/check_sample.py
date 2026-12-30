@@ -19,9 +19,9 @@ out.mkdir(exist_ok=True, parents=True)
 if label == "windows":
     sample = home / "plugins" / "stagger"
     shutil.copytree("work/stagger", sample)
-    # This pre-release branch still advertises 0.2.13 to its own plug-ins.
+    # This pre-release branch still advertises 0.2.12 to its own plug-ins.
     file = sample / "bae-plugin.toml"
-    file.write_text(file.read_text().replace('host = ">=0.2.14"', 'host = ">=0.2.13"'))
+    file.write_text(file.read_text().replace('host = ">=0.2.14"', 'host = ">=0.2.12"'))
 
 bae, d = ready(os.path.abspath(sys.argv[1]), str(out), home=str(home))
 
