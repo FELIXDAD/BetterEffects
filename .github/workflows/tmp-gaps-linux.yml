@@ -53,6 +53,11 @@ jobs:
           check tall-size -p bae-media --features bae-gpu/vulkan --lib -- measure_tall_still_upload --ignored || failures=1
           check tall -p bae-media --features bae-gpu/vulkan --lib -- oversized_stills_cover downscaled_frames_average an_uploaded_frame_knows || failures=1
           check png -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- a_tall_png_keeps || failures=1
+          git switch --detach 5ae6b8bedc2
+          old scroll-red -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- a_scrolling_grid_is_as_sharp --ignored
+          git switch --detach 4df8f063e6a
+          check scroll -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- a_scrolling_grid_is_as_sharp --ignored || failures=1
+          grep -q 'oversized scroll' "$out/scroll.log" || failures=1
           git switch --detach 76591a16f4a
           old keys-red -p bae-ui --lib -- regional_layouts_change_keycaps
           git switch --detach bfc3d24ebc3
