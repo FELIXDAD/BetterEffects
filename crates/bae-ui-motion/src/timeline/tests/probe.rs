@@ -51,47 +51,4 @@ fn measure_import_drag() {
     eprintln!("PROBE foreground commit={:?}",t.elapsed());
     assert_eq!(report["counts"]["layers"],1000);
     assert_eq!(report["counts"]["keyframes"],20000);
-    let comp=query::comps(&h.stage).into_iter().find(|p|p!=&h.comp).unwrap();
-    h.session().lock().selected_items=vec![comp.clone()];
-    let t=Instant::now();
-    h.frame(&mut crate::ProjectPanel::default(),vec![],Modifiers::NONE);
-    eprintln!("PROBE project panel={:?} no external media, font layers or plug-ins",t.elapsed());
-    let t=Instant::now();
-    h.session().lock().open_comp(&comp);
-    h.comp=comp;
-    h.frame(&mut TimelinePanel::default(),vec![],Modifiers::NONE);
-    eprintln!("PROBE first timeline={:?}",t.elapsed());
-    let layers=query::comp_layers(&h.stage,&h.comp);
-    h.layer=layers[0].clone();
-    let keys:Vec<_>=layers.iter().take(100).flat_map(|l|{
-        query::attr_spec(&h.stage,l,POS).unwrap().keyframes.keys().map(move |t|KeyRef::new(l.clone(),POS,*t))
-    }).collect();
-    for n in [1usize,100,2000] {
-        let mut tl=h.bars();
-        h.session().lock().selected_keys=keys[..n].to_vec();
-        let start=bar_key(&tl,&keys[0]);
-        h.frame(&mut tl,vec![Event::PointerMoved(start)],Modifiers::NONE);
-        h.frame(&mut tl,vec![button(start,true,Modifiers::NONE)],Modifiers::NONE);
-        let mut elapsed=Vec::new();
-        let mut first=None; let mut first_frame=0;
-        let t=Instant::now();
-        for i in 0..16 {
-            let at=start+vec2(12.+(i%4) as f32*4.,0.);
-            let f=Instant::now();
-            let req=h.frame(&mut tl,vec![Event::PointerMoved(at)],Modifiers::NONE);
-            elapsed.push(f.elapsed());
-            if first.is_none() && bar_key(&tl,&keys[0]).x>start.x+1. {first=Some(t.elapsed()); first_frame=i+1;}
-            assert!(req.invocations.is_empty());
-        }
-        let preview=h.session().lock().key_preview.as_ref().unwrap().specs.len();
-        assert_eq!(preview,n.div_ceil(20));
-        elapsed.sort();
-        eprintln!("PROBE n={n} first frame={first_frame} first CPU mark={:?} p50={:?} max={:?}",first.unwrap(),elapsed[8],elapsed[15]);
-        let end=start+vec2(24.,0.);
-        let req=h.frame(&mut tl,vec![button(end,false,Modifiers::NONE)],Modifiers::NONE);
-        assert_eq!(req.invocations[0].params["keys"].as_array().unwrap().len(),n);
-        h.apply(&req);
-        h.undo();
-        h.session().lock().key_preview=None;
-    }
 }

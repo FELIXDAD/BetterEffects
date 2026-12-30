@@ -1,7 +1,7 @@
 name: Cold text layout and double-click timings
 on:
   push:
-    branches: [tmp/014-cold-frames]
+    branches: [tmp/014-cold-windows]
 permissions:
   contents: read
 env:
@@ -25,7 +25,8 @@ jobs:
       - name: Reproduce cold measurement in paint
         shell: bash
         run: |
-          git restore --source 6aea61b245f -- crates/bae-ui-motion/src/{ae_panels/character.rs,render.rs,render/text_preview.rs,viewer/outlines.rs}
+          git restore --source 6aea61b245f -- crates/bae-model crates/bae-interop-ae crates/bae-ui-motion/src/{ae_panels/character.rs,render.rs,render/text_preview.rs,viewer/outlines.rs}
+          cargo test --locked --release -p bae-ui-motion --lib measure_import_drag -- --ignored --nocapture 2>&1 | tee out/direct.txt
           if cargo test --locked --release -p bae-ui-motion --lib cold_text_outlines_use_a_placeholder_until_measured >out/old.txt 2>&1; then exit 1; fi
           tail -50 out/old.txt
           grep -q 'cold outlines must not shape text in paint' out/old.txt
@@ -42,7 +43,7 @@ jobs:
         if: always() && !cancelled()
         run: |
           git restore --source e9a3fc5d1de -- crates
-          cargo clippy --locked --release --workspace -- -D warnings
+          cargo clippy --locked --release -p bae-ui-motion -p bae-interop-ae -p bae-model -- -D warnings
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -90,6 +91,11 @@ jobs:
               python -c "from PIL import Image; Image.open('out/$lang-$kind.bmp').save('out/$lang-$kind.png')"
             done
           done
+      - name: Check the entire workspace on a supported plugin platform
+        if: always() && !cancelled()
+        run: |
+          git restore --source e9a3fc5d1de -- crates apps
+          cargo clippy --locked --release --workspace --all-targets -- -D warnings
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -157,4 +163,3 @@ jobs:
           path: |
             out/*.json
             out/*.png
-

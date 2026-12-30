@@ -62,3 +62,8 @@ edit(src/"ae_panels/character.rs","""let mut fonts = free_fonts(std::time::Durat
     let font_start=std::time::Instant::now();
     let layout = bae_text::layout_text(&mut fonts, doc);
     tracing::info!("PROBE fonts-layout {:.4} {}",font_start.elapsed().as_secs_f64()*1000.0,std::thread::current().name().unwrap_or("-"));""")
+
+edit(Path("apps/bae/src/shell/mod.rs"), """        if presented {
+            if self.last_present.is_none()""", """        tracing::info!("PROBE total {:.4} main presented={}",frame_start.elapsed().as_secs_f64()*1000.0,presented);
+        if presented {
+            if self.last_present.is_none()""")
