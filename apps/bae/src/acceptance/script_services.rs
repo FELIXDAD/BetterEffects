@@ -4,6 +4,61 @@ use egui_kittest::kittest::Queryable as _;
 use serde_json::json;
 
 #[test]
+fn menu_commands_include_current_plugin_actions_in_scripts_and_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop_with(dir.path(), false);
+    let app = &h.state().app;
+    let menus = app.get_registry::<bae_ui::MenuItemSpec>().unwrap();
+    let owner = bae_app::Owner::plugin("test.menu");
+    let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let check = enabled.clone();
+    let item = bae_ui::MenuItemSpec::new(&["Window"], "Example Command", "test.action")
+        .params(json!({"n": 7}))
+        .enabled_when(move |_| check.load(std::sync::atomic::Ordering::Relaxed));
+    menus.register(owner, "test.menu.example", item).unwrap();
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = calls.clone();
+    app.resource::<bae_ui_motion::script_services::Desktop>()
+        .unwrap()
+        .use_actions(move |inv| log.lock().unwrap().push(inv.id));
+    let check = r#"
+        var rows = bae.menuCommands(), add, copy, plugin;
+        for (var i = 0; i < rows.length; i++) {
+            var r = rows[i];
+            if (r.id === 2161) add = r;
+            if (r.name === "Copy" && r.path[0] === "Edit") copy = r;
+            if (r.name === "Example Command") plugin = r;
+        }
+        if (!add || add.enabled || !add.localizedName || add.name !== "Add to Render Queue") throw Error("queue");
+        if (!copy || !copy.shortcut || copy.id !== app.findMenuCommandId("Copy")) throw Error("copy");
+        if (!plugin || plugin.path[0] !== "Window" || !plugin.enabled ||
+            plugin.id !== app.findMenuCommandId(plugin.name)) throw Error("plugin");
+    "#;
+    run(&mut h, check);
+    run_with(
+        &mut h,
+        json!({"session":"main", "source": format!("{check} app.executeCommand(plugin.id);")}),
+    );
+    assert_eq!(*calls.lock().unwrap(), ["test.action"]);
+    enabled.store(false, std::sync::atomic::Ordering::Relaxed);
+    run(
+        &mut h,
+        r#"var rows=bae.menuCommands(); for(var i=0;i<rows.length;i++)
+        if(rows[i].name==="Example Command" && rows[i].enabled) throw Error("still enabled");"#,
+    );
+    run_with(
+        &mut h,
+        json!({"session":"main","source":"app.executeCommand(plugin.id);"}),
+    );
+    menus.unregister("test.menu.example");
+    run_with(
+        &mut h,
+        json!({"session":"main","source":"if(app.findMenuCommandId('Example Command')) throw Error('stale'); app.executeCommand(plugin.id);"}),
+    );
+    assert_eq!(*calls.lock().unwrap(), ["test.action"]);
+}
+
+#[test]
 fn script_locale_follows_the_desktop_in_file_and_session_runs() {
     let dir = tempfile::tempdir().unwrap();
     let mut ui = desktop_with(dir.path(), false);
