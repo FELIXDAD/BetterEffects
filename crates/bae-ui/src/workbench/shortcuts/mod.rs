@@ -176,6 +176,7 @@ pub(super) struct Session {
     just_opened: bool,
     /// The keyboard's keys, the modifier caps clicked, the key clicked and the
     /// Key table row selected; what the keys show (cached).
+    layout_code: &'static str,
     caps: Vec<keyboard::KeyCap>,
     latched: text::Mods,
     key: Option<Key>,
@@ -540,7 +541,8 @@ impl Workbench {
                 visible: None,
                 generation: 0,
                 just_opened: true,
-                caps: keyboard::layout(),
+                layout_code: "en",
+                caps: keyboard::layout("en"),
                 latched: text::Mods::NONE,
                 key: None,
                 key_row: None,
@@ -987,12 +989,21 @@ impl Workbench {
                 s.copied_at = Some(ui.input(|i| i.time));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // AE lists its keyboard layouts; BAE draws the US one.
-                combo(ui, "layout", tr("Keyboard Layout:"), "en", 70.0, |ui| {
-                    for code in presets::KEYBOARD_LAYOUTS {
-                        check_item(ui, code, *code == "en", *code == "en");
-                    }
-                });
+                combo(
+                    ui,
+                    "layout",
+                    tr("Keyboard Layout:"),
+                    s.layout_code,
+                    70.0,
+                    |ui| {
+                        for &code in presets::KEYBOARD_LAYOUTS {
+                            if check_item(ui, code, code == s.layout_code, true).clicked() {
+                                s.layout_code = code;
+                                s.caps = keyboard::layout(code);
+                            }
+                        }
+                    },
+                );
                 ui.label(egui::RichText::new(tr("Keyboard Layout:")).color(color::TEXT));
             });
         });
