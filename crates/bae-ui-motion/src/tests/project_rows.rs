@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// A project with `count` pictures of `size` in `dir`.
-fn pictures(dir: &Path, count: usize, size: [u32; 2]) -> Harness {
+pub(super) fn pictures(dir: &Path, count: usize, size: [u32; 2]) -> Harness {
     let first = dir.join("picture 0 of them.png");
     let mut file = png::Encoder::new(std::fs::File::create(&first).unwrap(), size[0], size[1]);
     file.set_color(png::ColorType::Rgb);
