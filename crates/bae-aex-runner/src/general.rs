@@ -617,7 +617,7 @@ fn start(plugin: &Path) -> Result<(), String> {
     started_as(plugin, true)
 }
 
-fn started_as(plugin: &Path, guest: bool) -> Result<(), String> {
+pub(crate) fn started_as(plugin: &Path, guest: bool) -> Result<(), String> {
     {
         let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
         if started.iter().any(|p| p == plugin) {

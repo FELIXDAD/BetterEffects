@@ -4,7 +4,7 @@ AEGP Register Suite	AEGP_RegisterCommandHook	part	通用插件的会叫；效果
 AEGP Register Suite	AEGP_RegisterUpdateMenuHook	part	通用插件的会叫；效果自己登记的不叫（日志说一次）
 AEGP Register Suite	AEGP_RegisterArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
 AEGP Register Suite	AEGP_RegisterInteractiveArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
-AEGP Register Suite	AEGP_RegisterIO	pretends	收下，它认识的文件格式导入不了、导不出（日志写一句）
+AEGP Register Suite	AEGP_RegisterIO	part	第 6 版登记格式和回调，独立进程可核验文件，尚未接通读写帧。第 7、8 版拒绝并记日志
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	pretends	收下，这种文件导入不了（日志写一句）
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	pretends	收下，这种文件导入不了
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	pretends	收下，这种文件导入不了，回调永远不会被叫
