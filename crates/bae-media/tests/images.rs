@@ -358,6 +358,35 @@ fn exr_image_is_the_root_rgba_like_ae() {
 }
 
 #[test]
+fn heif_and_avif_use_still_readers() {
+    let dir = tempfile::tempdir().unwrap();
+    let formats = MediaFormats::builtin();
+    let path = dir.path().join("photo.mp4");
+    for (major, compatible, id) in [
+        (b"heic", b"mif1", "heif"),
+        (b"mif1", b"heix", "heif"),
+        (b"mif1", b"avif", "avif"),
+        (b"avif", b"mif1", "avif"),
+    ] {
+        let header = [&b"\0\0\0\x14ftyp"[..], major, &[0; 4], compatible].concat();
+        std::fs::write(&path, header).unwrap();
+        assert!(
+            formats
+                .find(&path)
+                .is_ok_and(|f| f.id() == id && f.is_image()),
+            "{id} must use the still reader"
+        );
+    }
+    std::fs::write(&path, b"\0\0\0\x14ftypisom\0\0\0\0mp42").unwrap();
+    assert!(!formats.find(&path).is_ok_and(|f| f.is_image()));
+    for ext in ["heic", "HEIF", "AvIf"] {
+        let file = path.with_extension(ext);
+        std::fs::write(&file, []).unwrap();
+        assert!(formats.find(&file).unwrap().is_image());
+    }
+}
+
+#[test]
 fn format_is_sniffed_not_guessed_from_extension() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("actually_png.jpg");
