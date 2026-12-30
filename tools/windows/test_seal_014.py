@@ -19,7 +19,7 @@ class TestSeal(unittest.TestCase):
                 self.assertTrue(walk.main())
             table = (folder / "result.md").read_text(encoding="utf-8")
             self.assertIn("test fault", table)
-            self.assertEqual(table.count("通过"), 4)
+            self.assertEqual(table.count("|通过|"), 4)
             self.assertIn("WebP", table)
 
     def test_only_a_trial_can_defer_unmerged_work(self):
@@ -32,7 +32,7 @@ class TestSeal(unittest.TestCase):
                     mock.patch.object(walk, "run_step", return_value=("通过", "read")) as run:
                 self.assertFalse(walk.main())
                 self.assertEqual(run.call_count, 1)
-            self.assertEqual((folder / "result.md").read_text(encoding="utf-8").count("待收"), 9)
+            self.assertEqual((folder / "result.md").read_text(encoding="utf-8").count("|待收|"), 9)
 
     def test_synthetic_queue_must_reference_the_surviving_compositions(self):
         with tempfile.TemporaryDirectory() as work:
