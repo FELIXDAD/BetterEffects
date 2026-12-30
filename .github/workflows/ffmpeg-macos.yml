@@ -21,5 +21,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: BAE-FFmpeg-arm64
-          path: BAE-FFmpeg-arm64.tar.gz
+          path: |
+            BAE-FFmpeg-arm64.zip
+            BAE-FFmpeg-arm64-sources.tar.gz
+            BAE-FFmpeg-arm64-components.txt
+            BAE-FFmpeg-arm64-SHA256SUMS.txt
+            tools/media/ffmpeg-macos-notices.md
+            tools/media/build-ffmpeg-macos.sh
           if-no-files-found: error
