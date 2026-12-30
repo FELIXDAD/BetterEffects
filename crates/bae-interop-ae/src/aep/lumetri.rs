@@ -810,6 +810,9 @@ pub(crate) fn choose_luts(attrs: &mut Attrs, def: &EffectDef, project: &Path) ->
         );
         if chosen != CUSTOM {
             attrs.remove(&param_attr(name));
+            if ids[0] == 5 && chosen > 4 && bae_color::lutfile::camera_lut(&lut).is_some() {
+                continue;
+            }
         }
         let own = at.filter(|_| named.is_none()).and_then(|at| {
             // (A path of another system's too.)
