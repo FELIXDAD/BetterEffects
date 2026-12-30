@@ -538,7 +538,11 @@ fn started(
             true => bae_aex_host::windows::unseen_owner(),
             false => owner,
         };
-        Ok((runner.stay(path, owner)?, runner))
+        let stays = runner.stay_with_scripts(path, owner, |asked| {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            crate::effect::scripts::run(&name, asked)
+        })?;
+        Ok((stays, runner))
     };
     match start(known) {
         Ok((stays, runner)) if stays.idle && runner.is_unseen() => {
@@ -547,6 +551,9 @@ fn started(
         }
         // It asks something, and the user wants to see it.
         Err(RunnerError::Unseen) => start(false),
+        // The discovery process did not execute any script. This is the one
+        // which will keep running if the plug-in registers an idle hook.
+        Err(RunnerError::NeedsStartupScript) => start(true),
         done => done,
     }
 }
