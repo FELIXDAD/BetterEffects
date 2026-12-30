@@ -14,13 +14,13 @@ const ROUND: f64 = 0.552_284_7;
 /// The ring's width, of the radius and in pixels of the layer.
 const RING: [f64; 2] = [0.075, 0.12];
 /// As many as the shader has room for, and as wide as its groups are.
-const SPANS: usize = 192;
+const SPANS: usize = 384;
 const LANES: u32 = 256;
 const HEADER: usize = 80;
 const BYTES: u32 = (HEADER + SPANS * 16) as u32;
-/// Pixels from the middle to the first and last row of the widest shape summed at a
-/// size: the next is at half of it.
-const ROWS: f64 = 40.;
+/// Rows from the middle of the shape to its first or last, at half the size and at each
+/// smaller one: as fine as takes about the same time.
+const ROWS: [f64; 2] = [80., 128.];
 
 /// The shape in pixels around the light it comes from, y down.
 pub(super) struct Iris {
@@ -103,11 +103,11 @@ impl Iris {
     /// How often to halve the picture before it is summed.
     fn halvings(&self) -> u32 {
         let reach = self.reach();
-        let rows = (reach.y / ROWS).max(reach.x / (8. * ROWS));
-        if rows > 1. {
-            rows.log2().ceil() as u32
-        } else {
-            0
+        let rows = reach.y.max(reach.x / 8.);
+        match rows / ROWS[1] {
+            _ if rows <= aperture::HALF_RADIUS + 1. => 0,
+            _ if rows <= 2. * ROWS[0] => 1,
+            of => of.log2().ceil().max(2.) as u32,
         }
     }
 
@@ -309,19 +309,13 @@ fn spread(
     Ok(out)
 }
 
-/// How often the picture is halved for `iris`.
-fn halvings(v: Params<'_>, iris: &Iris) -> u32 {
-    let wide = v.f(1) * v.p.scale >= aperture::HALF_RADIUS;
-    iris.halvings().max(u32::from(wide))
-}
-
 /// What is read around a pixel's iris: texels of the smallest picture it is summed in.
 pub(super) fn padding(v: Params<'_>, mapped: bool) -> i32 {
     let iris = Iris::new(v, v.p.scale);
     if mapped {
         return (0.25 * iris.reach().max_element()) as i32 + 8;
     }
-    match halvings(v, &iris) {
+    match iris.halvings() {
         0 => 2,
         halvings => 3 << halvings.min(20),
     }
@@ -365,7 +359,7 @@ pub(super) fn lens(
         let away = shader.dispatch(target, v, source, input, [Some(map)], [1, 0])?;
         return map::render(target, v, &light, &away, &iris, roi);
     }
-    let halvings = halvings(v, &iris);
+    let halvings = iris.halvings();
     if halvings == 0 {
         return spread(target, v, &light, &iris, roi, v.p.store() as u32);
     }

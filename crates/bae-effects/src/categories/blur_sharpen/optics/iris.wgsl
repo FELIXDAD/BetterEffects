@@ -9,7 +9,7 @@ struct Iris {
     store: u32,
     repeats: u32,
     linear: u32,
-    spans: array<vec4f, 192>,
+    spans: array<vec4f, 384>,
 }
 @group(0) @binding(0) var<uniform> u: Iris;
 @group(0) @binding(1) var light: texture_2d<f32>;
