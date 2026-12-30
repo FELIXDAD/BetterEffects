@@ -67,6 +67,7 @@ tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 bae-platform.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_SystemInformation"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true
@@ -78,6 +79,10 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "looks"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "reads_frames"
 crate-type = ["cdylib"]
 
 [[example]]

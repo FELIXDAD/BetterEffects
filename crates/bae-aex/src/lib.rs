@@ -9,6 +9,7 @@
 
 pub mod catalog;
 pub mod effect;
+mod gather;
 pub mod gpu_frame;
 mod input_reuse;
 pub mod learned;
@@ -18,6 +19,7 @@ pub mod stay;
 mod tree;
 
 pub use bae_aex_host::windows;
+pub use gather::{PICTURES_ENV, set_pictures_at_once};
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -919,6 +919,8 @@ pub struct EffectPart<'a> {
     pub index: usize,
     /// Its result is the effect's.
     pub last: bool,
+    /// How many layers all parts have together.
+    pub all: usize,
     /// What the part before drew.
     pub before: Option<&'a GpuImage>,
 }
@@ -1511,7 +1513,8 @@ pub trait Effect: Send + Sync {
     /// How many of its [`Self::layer_dependencies`] it draws with at a time. With more
     /// of them it draws in parts, one after the other: each has that many, in their
     /// order, and what the part before drew ([`EffectParams::part`]), so that no more
-    /// than these are in GPU memory at once. `None`: with all at once.
+    /// than these are in GPU memory at once. `None`: with all at once. (But for the last, a
+    /// part is not told of the comp, masks, keyframes and other times.)
     fn layers_at_once(&self, _params: &EffectParams<'_>) -> Option<usize> {
         None
     }

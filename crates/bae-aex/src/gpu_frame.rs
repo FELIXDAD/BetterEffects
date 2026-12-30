@@ -544,6 +544,40 @@ impl FrameBuffers {
         Ok(())
     }
 
+    /// Bytes `range` of `memory` to where `to` says, also in itself, once the graphics card is
+    /// done with both. (Not into what it is copied from.)
+    pub fn copy_to(
+        &self,
+        gpu: &GpuContext,
+        memory: FrameMemory,
+        range: Range<usize>,
+        to: (&FrameBuffers, FrameMemory, usize),
+    ) {
+        let (to, to_memory, at) = to;
+        let (FrameBuffers::Staged { gpu: from, .. }, FrameBuffers::Staged { gpu: to, .. }) =
+            (self, to)
+        else {
+            // SAFETY: both are mapped, and BAE's until the next request.
+            unsafe {
+                let from = std::slice::from_raw_parts(memory.ptr.add(range.start), range.len());
+                copy_parallel(to_memory.ptr.add(at), from);
+            }
+            return;
+        };
+        let len = range.len() as u64;
+        // (WebGPU copies nothing within a buffer.)
+        let between = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bae.aex-frame-copy"),
+            size: len,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.device().create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(from, range.start as u64, &between, 0, len);
+        encoder.copy_buffer_to_buffer(&between, 0, to, at as u64, len);
+        gpu.queue().submit([encoder.finish()]);
+    }
+
     /// Records, before passes read `range`: its bytes from the memory.
     pub fn fetch(
         &self,
@@ -651,13 +685,7 @@ pub fn direct_frames(gpu: &Arc<GpuContext>) -> bool {
 fn probe(gpu: &Arc<GpuContext>) -> Result<(), String> {
     let mut shm = bae_ipc::shm::Shm::create(bae_aex_host::ipc::REGION_ALIGN)
         .map_err(|e| format!("frame memory: {e}"))?;
-    let memory = FrameMemory {
-        ptr: shm.map.as_mut_ptr(),
-        len: shm.map.len(),
-        id: 0,
-        #[cfg(windows)]
-        mapping: shm.map.section(),
-    };
+    let memory = bae_aex_host::ipc::memory_of(&mut shm, 0);
     let device = gpu.device();
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     // SAFETY: `shm` outlives the buffer, dropped (with the GPU done) below.

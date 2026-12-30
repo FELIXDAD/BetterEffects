@@ -741,6 +741,8 @@ pub struct EffectNode {
 pub(crate) struct NodePart {
     pub index: usize,
     pub last: bool,
+    /// [`crate::effect::EffectPart::all`].
+    pub all: usize,
     /// The node of the part before.
     pub before: Option<NodeId>,
 }
@@ -6769,7 +6771,8 @@ impl Builder<'_, '_> {
         let at_once = effect
             .layers_at_once(&with_scene)
             .filter(|n| (1..dependencies.len()).contains(n));
-        let parts = at_once.map_or(0, |n| (dependencies.len() - 1) / n);
+        let all = dependencies.len();
+        let parts = at_once.map_or(0, |n| (all - 1) / n);
         let mut part = None;
         for (number, dep) in dependencies.into_iter().enumerate() {
             // The pictures of a part are planned right before it, and given back after.
@@ -6780,6 +6783,7 @@ impl Builder<'_, '_> {
                 let this = NodePart {
                     index: number / n - 1,
                     last: false,
+                    all,
                     before: part,
                 };
                 let settings = hash_of(&("part", h.clone().finish(), this.index));
@@ -6995,6 +6999,7 @@ impl Builder<'_, '_> {
                 part: at_once.map(|_| NodePart {
                     index: parts,
                     last: true,
+                    all,
                     before: part,
                 }),
             })),

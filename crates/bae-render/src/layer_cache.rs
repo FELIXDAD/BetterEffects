@@ -192,10 +192,11 @@ fn rect_bits(r: &crate::geom::Rect) -> [u64; 4] {
 /// adjustment mixes. Sources keep their own caches (decoded footage,
 /// rasterized vectors), solids and masks are cheap to draw again.
 pub(crate) fn keeps(kind: &NodeKind) -> bool {
-    matches!(
-        kind,
-        NodeKind::Effect(_) | NodeKind::Composite(_) | NodeKind::Mix(_)
-    )
+    match kind {
+        // (A part of one is nothing to anybody else, and may carry more than its picture.)
+        NodeKind::Effect(e) => e.part.is_none_or(|part| part.last),
+        kind => matches!(kind, NodeKind::Composite(_) | NodeKind::Mix(_)),
+    }
 }
 
 /// The images, by their keys, that effects of `graph` read of other times, and what those

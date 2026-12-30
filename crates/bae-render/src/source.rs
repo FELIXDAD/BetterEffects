@@ -162,6 +162,18 @@ pub struct GpuImage {
     /// Of a frame: the layers that are coarser in it than they would be, as there is no room
     /// for a larger picture of them ([`crate::graph::RenderGraph::coarse`]).
     pub(crate) coarse: Option<Arc<[PrimPath]>>,
+    /// See [`GpuImage::carrying`].
+    carried: Option<Carried>,
+}
+
+/// What a part of an effect hands to the next.
+#[derive(Clone)]
+struct Carried(Arc<dyn std::any::Any + Send + Sync>);
+
+impl fmt::Debug for Carried {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("..")
+    }
 }
 
 /// Who reads what a source renders ([`EncodeContext::reader`]).
@@ -229,7 +241,20 @@ impl GpuImage {
             kept: None,
             missing: None,
             coarse: None,
+            carried: None,
         }
+    }
+
+    /// With something else besides the picture: an effect that draws in parts finds in
+    /// [`crate::effect::EffectPart::before`] what its part before made. It goes with the image.
+    pub fn carrying(mut self, it: Arc<dyn std::any::Any + Send + Sync>) -> Self {
+        self.carried = Some(Carried(it));
+        self
+    }
+
+    /// What it was given with [`Self::carrying`].
+    pub fn carried<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.carried.clone()?.0.downcast().ok()
     }
 
     /// The next frame gets another view, if not another texture: what the renderer
@@ -497,6 +522,12 @@ impl EncodeContext<'_> {
             .iter()
             .find(|(d, _)| d.layer == *layer)
             .map(|(_, image)| image)
+    }
+
+    /// All images other than the effect's input, in the order of
+    /// [`crate::Effect::layer_dependencies`].
+    pub fn effect_layers(&self) -> &[(LayerDependency, GpuImage)] {
+        self.effect_inputs
     }
 
     /// The image of exactly `dependency` (layer, time and stage).

@@ -854,6 +854,7 @@ pub(crate) fn execute(
                 params.part = fx.part.map(|part| crate::effect::EffectPart {
                     index: part.index,
                     last: part.last,
+                    all: part.all,
                     before: before.as_ref(),
                 });
                 let mut alloc = PoolAllocator {
