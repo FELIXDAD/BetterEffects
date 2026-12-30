@@ -46,16 +46,16 @@ impl Shell {
         &mut self,
         event_loop: &ActiveEventLoop,
         inv: &mut Invocation,
-    ) -> Outcome {
+    ) -> (Outcome, serde_json::Value) {
         if !script_commands::runs_script(inv) {
-            return self.run_watched(inv).0;
+            return self.run_watched(inv);
         }
         let mut host = ForScript {
             shell: self,
             event_loop,
             watched: true,
         };
-        script_commands::run(&mut host, inv.clone(), false).0
+        script_commands::run(&mut host, inv.clone(), false)
     }
 
     /// Runs a script of an extension's page (`in_page`) or an AE plug-in with the menu

@@ -1,0 +1,47 @@
+name: Windows sizes for native menus and floating panels
+on:
+  push:
+    branches: ['tmp/icons-blend-sizes']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  sizes:
+    if: '!cancelled()'
+    runs-on: windows-latest
+    timeout-minutes: 275
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Measure all changes
+        if: '!cancelled()'
+        run: cargo xtask size --json size-report.json
+        continue-on-error: true
+      - name: Measure release deltas
+        if: '!cancelled()'
+        shell: bash
+        run: |
+          for change in float theme script blend; do
+            git apply --ignore-space-change -R "$change.patch"
+            cargo xtask size --json "without-$change.json" || test -s "without-$change.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sizes
+          path: |
+            size-report.json
+            without-*.json
+          retention-days: 7
+

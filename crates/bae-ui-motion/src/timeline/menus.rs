@@ -445,9 +445,12 @@ pub(crate) fn catalog_entry(top: &str, title: &str) -> Option<&'static Node> {
     })
 }
 
-/// The entries of a menu of modes: title and token.
+/// The entries of a menu of modes: title and token. Dividers have no token.
 pub(super) fn modes_in(nodes: &[Node]) -> Vec<(&'static str, String)> {
     let mode = |n: &Node| {
+        if matches!(n, Node::Separator) {
+            return Some(("(-", String::new()));
+        }
         let Node::Item(it) = n else { return None };
         let params: serde_json::Value = serde_json::from_str(it.params).ok()?;
         Some((it.title, params["mode"].as_str()?.to_owned()))
