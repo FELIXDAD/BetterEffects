@@ -1,0 +1,94 @@
+name: SDK registration, interruption and layer answers
+on:
+  push:
+    branches: ['tmp/sdk-gpt-next-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: |
+          set -euo pipefail
+          mkdir results
+          cargo fmt --check -p bae-aex-runner -p bae-aex-host -p bae-aex
+          bash .github/ci-next.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-next-linux
+          path: results/
+          retention-days: 5
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 145
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: |
+          set -euo pipefail
+          mkdir -p results
+          bash .github/ci-next.sh
+      - run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-ipc --all-targets --no-deps -- -D warnings 2>&1 | tee results/clippy.txt
+      - if: always()
+        run: |
+          set -euo pipefail
+          cp .github/honest-probe.rs crates/bae-aex-runner/examples/script_answers.rs
+          printf '\n[[example]]\nname = "script_answers"\ncrate-type = ["cdylib"]\n' >> crates/bae-aex-runner/Cargo.toml
+          cargo build --locked -p bae-aex-runner --example opens_windows --example window_answers --example script_answers
+          python -m pip install pillow comtypes psutil
+          git apply --whitespace=nowarn -R .github/all.patch
+          for label in before regs cancel planes events startup early idle arb; do
+            if [[ "$label" != before ]]; then git apply ".github/$label.patch"; fi
+            mkdir -p "measured/$label"
+            cargo build --locked --release -p bae -p bae-aex-runner --bin bae --bin bae-aex-runner 2>&1 | tee "results/release-$label.txt"
+            cp target/release/{bae,bae-aex-runner}.exe "measured/$label/"
+          done
+          wc -c measured/*/*.exe | tee results/bytes.txt
+          python -u .github/ci-next-perf.py 2>&1 | tee results/perf.txt
+      - if: always()
+        run: |
+          set -euo pipefail
+          python -u .github/ci-script-check.py 2>&1 | tee results/script-answers.txt
+      - if: always()
+        run: |
+          set -euo pipefail
+          export BAE_AEX_RUNNER="$(cygpath -aw measured/idle/bae-aex-runner.exe)"
+          python -u tools/windows/plugin_windows.py measured/idle/bae.exe results/windows --plugin target/debug/examples/opens_windows.dll 2>&1 | tee results/windows.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-next-windows
+          path: |
+            results/*.txt
+            results/*.json
+            results/**/*playback.png
+            results/windows/**/*.png
+          retention-days: 5

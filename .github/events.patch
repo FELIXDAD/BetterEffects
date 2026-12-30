@@ -1,0 +1,417 @@
+diff --git a/apps/bae/src/shell/aex_dialog.rs b/apps/bae/src/shell/aex_dialog.rs
+index 22b436a500b..a0bc4112404 100644
+--- a/apps/bae/src/shell/aex_dialog.rs
++++ b/apps/bae/src/shell/aex_dialog.rs
+@@ -14,7 +14,7 @@ pub(super) struct Question {
+     stage: bae_model::Stage,
+     base: Option<std::path::PathBuf>,
+     /// The window a plug-in's own one belongs to (Windows).
+-    owner: usize,
++    owner: dialog::Window,
+     /// It may look at the layer.
+     draws: Draws,
+ }
+@@ -162,7 +162,7 @@ impl Shell {
+             },
+             stage: self.document.stage().reading_copy(),
+             base: self.project_folder(),
+-            owner: self.owner_window().unwrap_or_default(),
++            owner: self.plug_in_window(self.owner_window().unwrap_or_default()),
+             draws: self.draws_for_plug_ins(),
+         };
+         let questions = self.aex_questions.get_or_insert_with(|| {
+@@ -189,6 +189,14 @@ impl Shell {
+         Some(0)
+     }
+ 
++    fn plug_in_window(&self, owner: usize) -> dialog::Window {
++        let selection = self
++            .app
++            .resource::<bae_ui_motion::SharedTools>()
++            .is_some_and(|tools| tools.current() == bae_ui_motion::Tool::Selection);
++        dialog::Window { owner, selection }
++    }
++
+     fn draws_for_plug_ins(&self) -> Draws {
+         Draws {
+             gpu: self.view.as_ref().map(|view| view.gpu.clone()),
+@@ -330,6 +338,7 @@ impl Shell {
+             self.set_notice(tr("Could not get the parent window for the plug-in.").to_owned());
+             return;
+         };
++        let owner = self.plug_in_window(owner);
+         let base = self
+             .document
+             .location()
+@@ -353,7 +362,7 @@ impl Shell {
+                 let result = snapshot().map_err(|e| e.to_string()).and_then(|stage| {
+                     let mut drawing = Drawing::None;
+                     let draws = || draws.on(&mut drawing);
+-                    dialog::run(&stage, request, owner, allow_foreground, draws, base)
++                    dialog::run_in_window(&stage, request, owner, allow_foreground, draws, base)
+                 });
+                 let _ = proxy.send_event(UserEvent::AexDialog(Box::new(result)));
+             });
+@@ -482,7 +491,7 @@ fn answer(questions: &std::sync::mpsc::Receiver<Question>, proxy: &Proxy) {
+             allow_foreground(pid);
+             watch.start(pid, name);
+         };
+-        let result = dialog::run(
++        let result = dialog::run_in_window(
+             &question.stage,
+             question.request,
+             question.owner,
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 1d3146b87a7..d2af6fe53f3 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1531,6 +1531,9 @@ pub type ParamControls = std::collections::BTreeMap<u32, ParamUi>;
+ pub struct Dialog {
+     /// Action at the current layer time.
+     pub action: DialogAction,
++    /// State of the effect and tool at the time of this interaction.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub interaction: Option<Interaction>,
+     /// Which use of the effect it is: what the plug-in keeps for a control from
+     /// one [`DialogAction::Event`] to the next.
+     pub instance: u64,
+@@ -1550,6 +1553,15 @@ pub struct Dialog {
+     pub context: FrameContext,
+ }
+ 
++/// What the host can report to an effect during an interaction.
++#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
++pub struct Interaction {
++    /// The effect's own switch.
++    pub enabled: bool,
++    /// The selection tool was active. Other tools have no measured mapping yet.
++    pub selection: bool,
++}
++
+ /// One interaction's changes, indexed like the selector's parameter list.
+ #[derive(Default, Debug, Serialize, Deserialize)]
+ pub struct DialogResult {
+@@ -3563,6 +3575,7 @@ mod tests {
+             };
+             let dialog = Dialog {
+                 action,
++                interaction: None,
+                 instance: 1,
+                 owner: 0,
+                 at,
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 7d849957093..12884a31fc8 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -723,19 +723,21 @@ unsafe extern "C" fn force_rerender(
+     ae::PF_Err_NONE as ae::PF_Err
+ }
+ 
+-/// PF_EffectIsActiveOrEnabled: an effect the runner renders is on.
++/// PF_EffectIsActiveOrEnabled only knows this event's live context.
+ unsafe extern "C" fn effect_is_active(
+-    _: ae::PF_ContextH,
++    context: ae::PF_ContextH,
+     enabled: *mut ae::PF_Boolean,
+ ) -> ae::PF_Err {
+     // SAFETY: the plug-in's out value.
+-    match unsafe { enabled.as_mut() } {
+-        Some(out) => {
+-            *out = 1;
+-            ae::PF_Err_NONE as ae::PF_Err
+-        }
+-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+-    }
++    let Some(out) = (unsafe { enabled.as_mut() }) else {
++        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
++    };
++    let state = dialog::interaction(Some(context));
++    *out = state.is_some_and(|s| s.enabled).into();
++    state.map_or_else(
++        || crate::gaps::unavailable("PF_EffectIsActiveOrEnabled"),
++        |_| 0,
++    )
+ }
+ 
+ static ADV_ITEM_SUITE1: ae::PF_AdvItemSuite1 = ae::PF_AdvItemSuite1 {
+@@ -11170,10 +11172,10 @@ pub(crate) mod tests {
+         let adv = acquired(ae::kPFAdvItemSuite, ae::kPFAdvItemSuiteVersion1).unwrap();
+         // SAFETY: the table acquire_suite gave.
+         let adv = unsafe { &*adv.cast::<ae::PF_AdvItemSuite1>() };
+-        let mut on = 0;
++        let mut on = 7;
+         // SAFETY: an out value.
+-        unsafe { adv.PF_EffectIsActiveOrEnabled.unwrap()(std::ptr::null_mut(), &mut on) };
+-        assert_eq!(on, 1);
++        let err = unsafe { adv.PF_EffectIsActiveOrEnabled.unwrap()(std::ptr::null_mut(), &mut on) };
++        assert_eq!((err, on), (515, 0));
+     }
+ 
+     #[cfg(windows)]
+diff --git a/crates/bae-aex-runner/src/host/dialog.rs b/crates/bae-aex-runner/src/host/dialog.rs
+index a92e32adb6e..876536a6a9c 100644
+--- a/crates/bae-aex-runner/src/host/dialog.rs
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -31,6 +31,8 @@ impl Asks {
+ /// Native editors may request frames on worker threads. Each checkout owns
+ /// its pixels until check-in, even when multiple images are held at once.
+ pub(crate) struct Session {
++    interaction: Option<bae_aex_host::ipc::Interaction>,
++    pub(super) context: usize,
+     controls: bae_aex_host::ipc::ParamControls,
+     /// The parameters it set through their streams, not in the list it was given.
+     streamed: std::collections::BTreeSet<u32>,
+@@ -44,6 +46,8 @@ pub(crate) struct Session {
+ impl Session {
+     pub(crate) fn new(asks: Asks) -> Self {
+         Self {
++            interaction: None,
++            context: 0,
+             controls: Default::default(),
+             streamed: Default::default(),
+             frames: std::sync::Mutex::new(asks.frames),
+@@ -124,6 +128,19 @@ pub(crate) unsafe extern "C" fn main_hwnd(out: *mut c_void) -> ae::A_Err {
+     unsafe { get_platform_data(std::ptr::null_mut(), ae::PF_PlatData_MAIN_WND as _, out) }
+ }
+ 
++/// A tool query has no context handle. An effect query must name this event's
++/// context. Compare handles without dereferencing a foreign or stale one.
++pub(super) fn interaction(
++    context: Option<ae::PF_ContextH>,
++) -> Option<bae_aex_host::ipc::Interaction> {
++    // SAFETY: called by the plug-in during its command, on its UI thread.
++    let session = unsafe { running() }?.dialog.as_deref()?;
++    if context.is_some_and(|h| h.is_null() || h as usize != session.context) {
++        return None;
++    }
++    session.interaction
++}
++
+ /// An application that can show windows, without an icon in the Dock.
+ #[cfg(target_os = "macos")]
+ pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
+@@ -411,6 +428,7 @@ impl Module {
+             }
+         }
+         let mut session = Session::new(asks);
++        session.interaction = dialog.interaction;
+         if let DialogAction::Event(event) = dialog.action {
+             session.pointer = events::point(event.point);
+         }
+@@ -679,6 +697,7 @@ pub(super) mod tests {
+     pub(in crate::host) fn dialog(action: DialogAction, values: Vec<ParamValue>) -> Dialog {
+         Dialog {
+             action,
++            interaction: None,
+             instance: 1,
+             owner: 0,
+             at: FrameTime {
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index 78c58df0ec5..7338ac6753c 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -78,13 +78,17 @@ pub(super) static CUSTOM_UI_SUITE: ae::PF_EffectCustomUISuite2 = ae::PF_EffectCu
+     PF_GetContextAsyncManager: Some(crate::aegp::later::manager),
+ };
+ 
+-/// Which of AE's tools is chosen: a control in Effect Controls only ever sees
+-/// the arrow.
++/// Report the selection tool only when the host confirms it.
+ unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
+     if out.is_null() {
+         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+     }
+-    // SAFETY: the plug-in's out value.
++    if !dialog::interaction(None).is_some_and(|state| state.selection) {
++        // SAFETY: the plug-in's out value.
++        unsafe { out.write(ae::PF_SuiteTool_NONE as _) };
++        return crate::gaps::unavailable("PF_GetCurrentTool");
++    }
++    // SAFETY: the plug-in's out value. AE 26.2.1 reported 1 for the arrow.
+     unsafe { out.write(ae::PF_SuiteTool_ARROW as _) };
+     ae::PF_Err_NONE as ae::PF_Err
+ }
+@@ -268,6 +272,9 @@ impl Module {
+         editor: &mut Editor,
+         flat: &mut bool,
+     ) -> Result<DialogResult, Error> {
++        if let Some(session) = call.dialog.as_mut() {
++            session.context = (&raw mut editor.context.pointer) as usize;
++        }
+         let mut data = self.frame_in_data(call, when);
+         let frame = call.frame.as_mut().unwrap();
+         let control = |d: &&ae::PF_ParamDef| d.ui_flags & OWN_CONTROL != 0;
+@@ -815,6 +822,67 @@ pub(super) mod tests {
+     /// How many contexts are open.
+     static OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+ 
++    /// Ask through the suites while the editor's context is live.
++    #[test]
++    fn event_answers_follow_the_current_effect_and_tool() {
++        static ANSWERS: std::sync::Mutex<Vec<[i32; 6]>> = std::sync::Mutex::new(Vec::new());
++        unsafe extern "C" fn probe(
++            cmd: ae::PF_Cmd,
++            input: *mut ae::PF_InData,
++            out: *mut ae::PF_OutData,
++            params: ae::PF_ParamList,
++            output: *mut ae::PF_LayerDef,
++            extra: *mut c_void,
++        ) -> ae::PF_Err {
++            // SAFETY: the command gives the event and both suite tables.
++            unsafe {
++                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
++                    let event = &*extra.cast::<ae::PF_EventExtra>();
++                    if event.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
++                        let adv: &ae::PF_AdvItemSuite1 = suite(&*input, ae::kPFAdvItemSuite, 1);
++                        let helper: &ae::PF_HelperSuite1 = suite(&*input, ae::kPFHelperSuite, 1);
++                        let enabled = adv.PF_EffectIsActiveOrEnabled.unwrap();
++                        let (mut current, mut other, mut tool) = (7, 7, -1);
++                        let a = enabled(event.contextH, &mut current);
++                        let mut foreign = std::ptr::null_mut();
++                        let b = enabled(&mut foreign, &mut other);
++                        let c = helper.PF_GetCurrentTool.unwrap()(&mut tool);
++                        ANSWERS.lock().unwrap().push([
++                            a,
++                            current.into(),
++                            b,
++                            other.into(),
++                            c,
++                            tool as i32,
++                        ]);
++                    }
++                }
++                bar(cmd, input, out, params, output, extra)
++            }
++        }
++        let _canvas = canvas();
++        let module = set_up("State", probe);
++        let mut editors = Editors::default();
++        for (enabled, selection) in [(true, true), (false, false), (true, true)] {
++            let event = event(UiEventKind::Click, 2, 1);
++            let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
++            question.interaction = Some(bae_aex_host::ipc::Interaction { enabled, selection });
++            module
++                .event(&mut editors, question, event, Asks::none())
++                .unwrap();
++        }
++        module.close_all(editors);
++        let got = std::mem::take(&mut *ANSWERS.lock().unwrap());
++        assert_eq!(
++            got,
++            [
++                [0, 1, 515, 0, 0, 1],
++                [0, 0, 515, 0, 515, 0],
++                [0, 1, 515, 0, 0, 1],
++            ]
++        );
++    }
++
+     /// An effect with a bar it draws itself: as wide as its value, which a
+     /// click and the drag after it set; a double-click asks for a colour, and
+     /// its red is the value.
+diff --git a/crates/bae-aex-runner/src/using.rs b/crates/bae-aex-runner/src/using.rs
+index a8e3955d532..1cbe5882b10 100644
+--- a/crates/bae-aex-runner/src/using.rs
++++ b/crates/bae-aex-runner/src/using.rs
+@@ -509,6 +509,7 @@ impl Use {
+     fn dialog(&self, action: DialogAction, state: &State) -> Dialog {
+         Dialog {
+             action,
++            interaction: None,
+             instance: 1,
+             owner: 0,
+             at: at(USUAL.time),
+diff --git a/crates/bae-aex/src/effect/dialog.rs b/crates/bae-aex/src/effect/dialog.rs
+index 4f012e4db10..45244b4d8c4 100644
+--- a/crates/bae-aex/src/effect/dialog.rs
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -584,6 +584,7 @@ pub fn new_state(name: &str) -> Option<Vec<u8>> {
+     params.layer_bounds = IRect::from_size(1920, 1080);
+     let dialog = Dialog {
+         action: DialogAction::New,
++        interaction: None,
+         instance: 0,
+         owner: 0,
+         at: AexEffect::at(&params),
+@@ -625,10 +626,25 @@ pub(super) fn sound(
+     before: bae_media::Before<'_>,
+ ) -> Result<Vec<f32>, String> {
+     let no_window = || None;
+-    let done = run_with(stage, request, 0, |_| {}, no_window, None, before)?;
++    let done = run_with(stage, request, 0.into(), |_| {}, no_window, None, before)?;
+     Ok(done.sound)
+ }
+ 
++/// Window and tool when the UI dispatched the request.
++pub struct Window {
++    pub owner: usize,
++    pub selection: bool,
++}
++
++impl From<usize> for Window {
++    fn from(owner: usize) -> Self {
++        Self {
++            owner,
++            selection: false,
++        }
++    }
++}
++
+ /// Called off the event loop on the document snapshot taken at the click.
+ /// A dialog never borrows a render runner, its lock, or its watchdog.
+ /// `renderer`: draws the layer once the plug-in asks for it; `None`: there is nothing to draw
+@@ -640,20 +656,33 @@ pub fn run<'r>(
+     foreground: impl FnOnce(u32),
+     renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
+     base: Option<std::path::PathBuf>,
++) -> Result<Changes, String> {
++    run_in_window(stage, request, owner.into(), foreground, renderer, base)
++}
++
++/// Like [`run`], with the tool captured before the worker started.
++pub fn run_in_window<'r>(
++    stage: &Stage,
++    request: Request,
++    window: Window,
++    foreground: impl FnOnce(u32),
++    renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
++    base: Option<std::path::PathBuf>,
+ ) -> Result<Changes, String> {
+     let silence = &mut |_, _| Vec::new();
+-    run_with(stage, request, owner, foreground, renderer, base, silence)
++    run_with(stage, request, window, foreground, renderer, base, silence)
+ }
+ 
+ fn run_with<'r>(
+     stage: &Stage,
+     request: Request,
+-    owner: usize,
++    window: Window,
+     foreground: impl FnOnce(u32),
+     renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
+     base: Option<std::path::PathBuf>,
+     before: bae_media::Before<'_>,
+ ) -> Result<Changes, String> {
++    let Window { owner, selection } = window;
+     let Request {
+         effect,
+         time,
+@@ -757,6 +786,10 @@ fn run_with<'r>(
+     let mut layer = AexEffect::layer(&params);
+     layer.to_world = Some(layers[index].world.to_cols_array_2d());
+     let previous = controls(stage, &effect);
++    let interaction = Some(bae_aex_host::ipc::Interaction {
++        enabled: instance.enabled,
++        selection,
++    });
+     let instance = {
+         use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+         // AE has a context for each panel the effect is shown in.
+@@ -769,6 +802,7 @@ fn run_with<'r>(
+     }
+     let dialog = Dialog {
+         action,
++        interaction,
+         instance,
+         owner,
+         layer,

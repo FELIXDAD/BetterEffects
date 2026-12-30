@@ -1,0 +1,345 @@
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 12884a31fc8..02e32a1b786 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -1648,7 +1648,7 @@ impl FrameCall {
+     pub(crate) fn take_back(&self, index: usize, handle: ae::PF_ArbitraryH) {
+         // SAFETY: null, or the module that made this and outlives it.
+         if let Some(module) = unsafe { self.module.as_ref() } {
+-            module.dispose_arbitrary(vec![(index, handle)]);
++            module.dispose_arbitrary([(index, handle)]);
+         }
+     }
+ 
+@@ -5807,7 +5807,7 @@ impl Module {
+                 let mut d = descriptor(i as u32, p);
+                 if let ParamKind::ArbitraryData { default_flat, .. } = &mut d.kind {
+                     // SAFETY: the definition is arbitrary data.
+-                    match self.flatten(i, unsafe { p.u.arb_d.dephault }) {
++                    match self.flat_default(i, unsafe { p.u.arb_d.dephault }) {
+                         Ok(flat) => *default_flat = flat,
+                         Err(e) => eprintln!(
+                             "bae-aex-runner: {}: default not flattened: {e}",
+@@ -5897,11 +5897,11 @@ impl Module {
+             e.u.copy_func_params.src_arbH = handle;
+             e.u.copy_func_params.dst_arbPH = &mut copy;
+         });
+-        if done.is_err() || copy.is_null() {
++        if done.is_err() || copy.is_null() || copy == handle {
+             let flat = self.flatten(index, handle).ok()?;
+             copy = self.unflatten(index, &flat).ok()?;
+         }
+-        (!copy.is_null()).then_some(copy)
++        (!copy.is_null() && copy != handle).then_some(copy)
+     }
+ 
+     /// Parameter `index`'s data at layer seconds `t`, in a new handle: between
+@@ -5932,7 +5932,7 @@ impl Module {
+         let right = match self.unflatten(index, after) {
+             Ok(right) => right,
+             Err(e) => {
+-                self.dispose_arbitrary(vec![(index, left)]);
++                self.dispose_arbitrary([(index, left)]);
+                 return Err(e);
+             }
+         };
+@@ -5945,11 +5945,13 @@ impl Module {
+             e.u.interp_func_params.interpPH = &mut made;
+         });
+         // One that cannot has the first until the second.
+-        let (kept, over) = match done.is_ok() && !made.is_null() {
+-            true => (made, vec![(index, left), (index, right)]),
+-            false => (left, vec![(index, right)]),
++        let kept = if done.is_ok() && !made.is_null() {
++            made
++        } else {
++            left
+         };
+-        self.dispose_arbitrary(over);
++        let over = [(index, left), (index, right)];
++        self.dispose_arbitrary(over.into_iter().filter(|(_, h)| *h != kept));
+         Ok(kept)
+     }
+ 
+@@ -5958,12 +5960,12 @@ impl Module {
+     pub(crate) fn packed_again(&self, index: usize, flat: &[u8]) -> Result<Vec<u8>, Error> {
+         let handle = self.unflatten(index, flat)?;
+         let again = self.flatten(index, handle);
+-        self.dispose_arbitrary(vec![(index, handle)]);
++        self.dispose_arbitrary([(index, handle)]);
+         again
+     }
+ 
+     /// Lets the plug-in dispose the data the frame made.
+-    fn dispose_arbitrary(&self, made: Vec<(usize, ae::PF_ArbitraryH)>) {
++    fn dispose_arbitrary(&self, made: impl IntoIterator<Item = (usize, ae::PF_ArbitraryH)>) {
+         for (index, handle) in made {
+             let disposed =
+                 self.arbitrary(index, ae::PF_Arbitrary_DISPOSE_FUNC as u32, |e, refcon| {
+@@ -8215,6 +8217,8 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
+     }
+ }
+ 
++mod arbitrary;
++
+ #[cfg(test)]
+ pub(crate) mod tests {
+     use super::*;
+diff --git a/crates/bae-aex-runner/src/host/arbitrary.rs b/crates/bae-aex-runner/src/host/arbitrary.rs
+new file mode 100644
+index 00000000000..04f077f5629
+--- /dev/null
++++ b/crates/bae-aex-runner/src/host/arbitrary.rs
+@@ -0,0 +1,222 @@
++//! Ownership and comparison of a plug-in's arbitrary parameters.
++
++use super::*;
++
++impl Module {
++    /// Ask for a new value only when the plug-in did not provide a default.
++    fn new_arbitrary(&self, index: usize) -> Option<ae::PF_ArbitraryH> {
++        let mut handle = std::ptr::null_mut();
++        self.arbitrary(index, ae::PF_Arbitrary_NEW_FUNC as u32, |e, refcon| {
++            e.u.new_func_params.refconPV = refcon;
++            e.u.new_func_params.arbPH = &mut handle;
++        })
++        .ok()?;
++        (!handle.is_null()).then_some(handle)
++    }
++
++    pub(super) fn flat_default(
++        &self,
++        index: usize,
++        default: ae::PF_ArbitraryH,
++    ) -> Result<Vec<u8>, Error> {
++        if default.is_null()
++            && let Some(new) = self.new_arbitrary(index)
++        {
++            let flat = self.flatten(index, new);
++            self.dispose_arbitrary([(index, new)]);
++            return flat;
++        }
++        self.flatten(index, default)
++    }
++
++    /// The frame normally owns an unflattened value. The few interactive
++    /// calls with no value of their own must not edit the shared default.
++    pub(super) fn for_edit(
++        &self,
++        index: usize,
++        def: &mut ae::PF_ParamDef,
++    ) -> Option<ae::PF_ArbitraryH> {
++        // SAFETY: the caller checked the definition's type.
++        let arb = unsafe { &mut def.u.arb_d };
++        if !arb.value.is_null() && arb.value != arb.dephault {
++            return None;
++        }
++        let made = if arb.dephault.is_null() {
++            self.new_arbitrary(index)?
++        } else {
++            self.copy(index, arb.dephault)?
++        };
++        arb.value = made;
++        Some(made)
++    }
++
++    /// Two serialized versions may differ only in an effect's scratch
++    /// data. Never suppress a change on the strength of a missing callback.
++    pub(super) fn unchanged_arbitrary(&self, frame: &FrameCall, index: usize) -> bool {
++        let Some(ParamValue::Arbitrary(before)) = frame.values.get(index - 1) else {
++            return false;
++        };
++        if frame
++            .animation
++            .params
++            .iter()
++            .any(|k| k.param as usize + 1 == index)
++        {
++            return false;
++        }
++        // SAFETY: the caller checked the definition's type.
++        let edited = unsafe { frame.defs[index].u.arb_d.value };
++        if edited.is_null() {
++            return false;
++        }
++        let Ok(old) = self.unflatten(index, before) else {
++            return false;
++        };
++        if old.is_null() || old == edited {
++            return false;
++        }
++        let mut order = ae::PF_ArbCompare_NOT_EQUAL as ae::PF_ArbCompareResult;
++        let result = self.arbitrary(index, ae::PF_Arbitrary_COMPARE_FUNC as u32, |e, refcon| {
++            e.u.compare_func_params.refconPV = refcon;
++            e.u.compare_func_params.a_arbH = old;
++            e.u.compare_func_params.b_arbH = edited;
++            e.u.compare_func_params.compareP = &mut order;
++        });
++        self.dispose_arbitrary([(index, old)]);
++        result.is_ok() && order == ae::PF_ArbCompare_EQUAL as ae::PF_ArbCompareResult
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::host::dialog::Asks;
++    use crate::host::dialog::tests::{dialog, set_up};
++    use bae_aex_host::ipc::DialogAction;
++    use bae_model::Value;
++    use std::cell::Cell;
++
++    thread_local! {
++        static LIVE: Cell<i32> = const { Cell::new(0) };
++    }
++
++    fn made(value: u8) -> ae::PF_ArbitraryH {
++        LIVE.set(LIVE.get() + 1);
++        Box::into_raw(Box::new(value)).cast()
++    }
++
++    /// The upper bit is scratch storage. Only the plug-in knows that a
++    /// value with that bit set still means the same thing.
++    unsafe extern "C" fn entry<const DEFAULT: bool>(
++        cmd: ae::PF_Cmd,
++        input: *mut ae::PF_InData,
++        out: *mut ae::PF_OutData,
++        params: ae::PF_ParamList,
++        _: *mut ae::PF_LayerDef,
++        extra: *mut c_void,
++    ) -> ae::PF_Err {
++        // SAFETY: the command selects the arguments. All non-null handles
++        // are one-byte values allocated by this effect.
++        unsafe {
++            let read = |handle: ae::PF_ArbitraryH| *handle.cast::<u8>();
++            match cmd as u32 {
++                c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
++                    let mut def: ae::PF_ParamDef = std::mem::zeroed();
++                    def.param_type = ae::PF_Param_ARBITRARY_DATA;
++                    def.flags = ae::PF_ParamFlag_SUPERVISE as _;
++                    def.u.arb_d.id = 81;
++                    if DEFAULT {
++                        def.u.arb_d.dephault = made(7);
++                    }
++                    (*input).inter.add_param.unwrap()((*input).effect_ref, -1, &mut def);
++                    (*out).num_params = 2;
++                }
++                c if c == ae::PF_Cmd_USER_CHANGED_PARAM as u32 => {
++                    let def = &mut **params.add(1);
++                    let Some(v) = def.u.arb_d.value.cast::<u8>().as_mut() else {
++                        return 1;
++                    };
++                    *v = if *v == 7 { 8 } else { *v | 128 };
++                    def.uu.change_flags = ae::PF_ChangeFlag_CHANGED_VALUE as _;
++                }
++                c if c == ae::PF_Cmd_ARBITRARY_CALLBACK as u32 => {
++                    let e = &*extra.cast::<ae::PF_ArbParamsExtra>();
++                    if e.id != 81 {
++                        return 1;
++                    }
++                    match e.which_function as u32 {
++                        f if f == ae::PF_Arbitrary_NEW_FUNC as u32 => {
++                            *e.u.new_func_params.arbPH = made(7);
++                        }
++                        f if f == ae::PF_Arbitrary_COPY_FUNC as u32 => {
++                            let p = e.u.copy_func_params;
++                            *p.dst_arbPH = made(read(p.src_arbH));
++                        }
++                        f if f == ae::PF_Arbitrary_COMPARE_FUNC as u32 => {
++                            let p = e.u.compare_func_params;
++                            *p.compareP = if read(p.a_arbH) & 127 == read(p.b_arbH) & 127 {
++                                ae::PF_ArbCompare_EQUAL as _
++                            } else {
++                                ae::PF_ArbCompare_NOT_EQUAL as _
++                            };
++                        }
++                        f if f == ae::PF_Arbitrary_FLAT_SIZE_FUNC as u32 => {
++                            if e.u.flat_size_func_params.arbH.is_null() {
++                                return 1;
++                            }
++                            *e.u.flat_size_func_params.flat_data_sizePLu = 1;
++                        }
++                        f if f == ae::PF_Arbitrary_FLATTEN_FUNC as u32 => {
++                            let p = e.u.flatten_func_params;
++                            *p.flat_dataPV.cast::<u8>() = read(p.arbH);
++                        }
++                        f if f == ae::PF_Arbitrary_UNFLATTEN_FUNC as u32 => {
++                            let p = e.u.unflatten_func_params;
++                            if p.buf_sizeLu != 1 {
++                                return 1;
++                            }
++                            *p.arbPH = made(*p.flat_dataPV.cast::<u8>());
++                        }
++                        f if f == ae::PF_Arbitrary_DISPOSE_FUNC as u32 => {
++                            drop(Box::from_raw(e.u.dispose_func_params.arbH.cast::<u8>()));
++                            LIVE.set(LIVE.get() - 1);
++                        }
++                        _ => return 1,
++                    }
++                }
++                _ => {}
++            }
++        }
++        0
++    }
++
++    #[test]
++    fn arbitrary_defaults_are_private_and_equality_is_the_plugins() {
++        let default = |module: &Module| {
++            let params = module.params();
++            let ParamKind::ArbitraryData { default_flat, .. } = &params[0].kind else {
++                panic!("expected an arbitrary parameter");
++            };
++            assert_eq!(default_flat, &[7]);
++        };
++        let edit = |module: &Module, value| {
++            let ask = dialog(DialogAction::Changed(1), vec![value]);
++            module.answer(ask, Asks::none()).unwrap().values
++        };
++        let module = set_up("New", entry::<false>);
++        default(&module);
++        let changed = vec![(1, Value::Bytes(vec![8].into()))];
++        assert_eq!(edit(&module, ParamValue::None), changed);
++        assert!(edit(&module, ParamValue::Arbitrary(vec![3])).is_empty());
++        assert_eq!(edit(&module, ParamValue::Arbitrary(vec![7])), changed);
++        assert_eq!(LIVE.get(), 0);
++        let module = set_up("Copy", entry::<true>);
++        assert_eq!(edit(&module, ParamValue::None), changed);
++        default(&module);
++        assert_eq!(LIVE.get(), 1);
++        // SAFETY: the effect owns its default throughout setup and use.
++        let handle = unsafe { module.params[1].u.arb_d.dephault };
++        module.dispose_arbitrary(vec![(1, handle)]);
++        assert_eq!(LIVE.get(), 0);
++    }
++}
+diff --git a/crates/bae-aex-runner/src/host/dialog.rs b/crates/bae-aex-runner/src/host/dialog.rs
+index 876536a6a9c..1c4d88d2537 100644
+--- a/crates/bae-aex-runner/src/host/dialog.rs
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -423,6 +423,11 @@ impl Module {
+             if i == 0 || def.param_type == ae::PF_Param_LAYER {
+                 def.u.ld.data = std::ptr::null_mut();
+             }
++            if def.param_type == ae::PF_Param_ARBITRARY_DATA
++                && let Some(handle) = self.for_edit(i, def)
++            {
++                frame.arbitrary.push((i, handle));
++            }
+             if let Some(u) = dialog.controls.get(&(i as u32)) {
+                 restore(def, u, &mut call.strings);
+             }
+@@ -589,9 +594,12 @@ impl Module {
+     /// The values the plug-in changed.
+     pub(super) fn edited(&self, call: &Call) -> Result<Vec<(u32, Value)>, Error> {
+         let mut values = Vec::new();
+-        for (i, def) in call.frame.as_ref().unwrap().defs.iter().enumerate().skip(1) {
++        let frame = call.frame.as_ref().unwrap();
++        for (i, def) in frame.defs.iter().enumerate().skip(1) {
+             // SAFETY: after setup this union holds the change flags.
+             if unsafe { def.uu.change_flags } & ae::PF_ChangeFlag_CHANGED_VALUE as i32 != 0
++                && !(def.param_type == ae::PF_Param_ARBITRARY_DATA
++                    && self.unchanged_arbitrary(frame, i))
+                 && let Some(value) = self.edited_value(i, def)?
+             {
+                 values.push((i as u32, value));

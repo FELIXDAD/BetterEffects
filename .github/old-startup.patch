@@ -1,0 +1,38 @@
+diff --git a/crates/bae-aex-runner/src/stay.rs b/crates/bae-aex-runner/src/stay.rs
+index 3cd00371994..65e533dee7d 100644
+--- a/crates/bae-aex-runner/src/stay.rs
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -140,15 +140,6 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
+         end(1);
+     });
+     aegp::answers_for_several(true);
+-    let started = general::stay(plugin);
+-    let reply = match started {
+-        Ok(()) => Reply::Stays(Stays {
+-            idle: aegp::has_idle_hooks(),
+-            commands: aegp::commands(),
+-        }),
+-        Err(e) => Reply::Failed(e),
+-    };
+-    general::turn().say(&reply);
+     let mut script = |source: &str| {
+         if general::asks() {
+             return Err("the plug-in waits for another script".into());
+@@ -163,6 +154,17 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
+             None => Err("BAE is gone".into()),
+         }
+     };
++    // The entry point itself may run a script before registering any hooks.
++    // It is not idle time: it needs the answer to finish starting.
++    let started = aegp::with_scripts(&mut script, || general::stay(plugin));
++    let reply = match started {
++        Ok(()) => Reply::Stays(Stays {
++            idle: aegp::has_idle_hooks(),
++            commands: aegp::commands(),
++        }),
++        Err(e) => Reply::Failed(e),
++    };
++    general::turn().say(&reply);
+     // All of it is idle time: AE's functions are there for the plug-in's windows too.
+     aegp::with_idle(None, 0, &mut script, app::run);
+     finish()
