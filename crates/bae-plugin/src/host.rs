@@ -110,6 +110,15 @@ pub struct LoadedPlugin {
 }
 
 impl LoadedPlugin {
+    /// Only installed pages are eligible for the Window menu. A project
+    /// directory was never approved as a source of executable web content.
+    pub fn panels(&self) -> &[crate::manifest::PanelDecl] {
+        if self.scope == Scope::Project || self.package.root.is_none() {
+            return &[];
+        }
+        &self.package.manifest.panels
+    }
+
     /// The plugin id.
     pub fn id(&self) -> &str {
         self.package.id()
@@ -554,6 +563,13 @@ impl PluginHost {
         target: &mut dyn EffectRegistrar,
     ) -> Result<&LoadedPlugin, LoadError> {
         let id = package.id().to_owned();
+        // A project did not go through the market's installation checks.
+        if scope == Scope::Project {
+            let faults = package.check_loops();
+            if !faults.is_empty() {
+                return Err(LoadError::Invalid(faults));
+            }
+        }
         // Conflicts with entries owned by someone else.
         for e in &package.effects {
             if let Some(owner) = target.foreign_owner(&e.def.match_name, &id) {
