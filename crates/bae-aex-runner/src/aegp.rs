@@ -25,7 +25,7 @@ use crate::host::{Call, OtherEffect, When, call, running, unsupported};
 /// Suites AE always has whose functions the runner does not give yet:
 /// plug-ins get them, and every function says which one was called (its
 /// slot in the suite) and fails, so a log shows what to implement next.
-const STUBBED_SUITES: [&[u8]; 42] = [
+const STUBBED_SUITES: [&[u8]; 43] = [
     b"AEGP Stream Suite\0",
     b"AEGP Keyframe Suite\0",
     b"AEGP Dynamic Stream Suite\0",
@@ -68,13 +68,14 @@ const STUBBED_SUITES: [&[u8]; 42] = [
     b"AEGP Output Module Suite\0",
     b"AEGP File Import Manager Suite\0",
     b"AEGP Render Asyc Manager Suite\0",
+    b"AEGP IO In Suite\0",
 ];
 
 /// Function slots of a stubbed suite (more than any of them has).
 pub(crate) const STUB_SLOTS: usize = 64;
 /// Tables for suites AE has that the runner does not: a plug-in gets them as
 /// in AE, and is told when it calls one of their functions.
-const SPARE_TABLES: usize = 9;
+const SPARE_TABLES: usize = 8;
 
 /// A suite function slot. Stubs read the first eight integer arguments
 /// (registers or stack slots of the call; those a caller did not pass are
