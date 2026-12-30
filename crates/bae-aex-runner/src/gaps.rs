@@ -115,11 +115,24 @@ pub(crate) fn take_last() -> Option<i32> {
     LAST.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
+/// A typed callback with no host operation. The plug-in can handle the error
+/// and continue its command. Keep the name in the same form as suite stubs.
+pub(crate) fn unavailable(name: &'static str) -> i32 {
+    let code = after_effects_sys::PF_Err_INVALID_CALLBACK as _;
+    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(code);
+    once(Key::Callback(name), || {
+        format!("callback not provided: {name} (error {code})")
+    });
+    code
+}
+
 /// What a line is said once for.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Key {
     /// A text: a suite and version, a callback.
     Text(String),
+    /// The callback's own name, without allocating on repeated calls.
+    Callback(&'static str),
     /// A place in the runner's code (file, line, column).
     Place(&'static str, u32, u32),
 }
