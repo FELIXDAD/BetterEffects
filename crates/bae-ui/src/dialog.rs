@@ -288,6 +288,15 @@ fn show_window_dyn(
     !closed && shown.is_some()
 }
 
+pub(crate) fn title_colors(appearance: theme::Appearance) -> (Color32, Color32) {
+    let ink = if appearance == theme::Appearance::Light {
+        color::TEXT_STRONG
+    } else {
+        TITLE_INK
+    };
+    (theme::title_gray(TITLE_BG, appearance), ink)
+}
+
 /// Paints the title bar in `bar` (the window's top) and lets it drag the
 /// window. Returns how far it was dragged and whether its close button (AE's
 /// dialogs have one on Windows, none on macOS) was clicked.
@@ -297,6 +306,7 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
         .labeled(egui::WidgetType::Label, title);
     let p = ui.painter();
     let r = CORNER as u8;
+    let (background, ink) = title_colors(theme::appearance());
     p.rect_filled(
         bar,
         CornerRadius {
@@ -305,7 +315,7 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
             sw: 0,
             se: 0,
         },
-        TITLE_BG,
+        background,
     );
     let font = theme::bold(ui.ctx(), TITLE_SIZE).unwrap_or(FontId::proportional(TITLE_SIZE));
     p.with_clip_rect(bar.shrink2(vec2(MARGIN, 0.0))).text(
@@ -313,7 +323,7 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
         Align2::LEFT_CENTER,
         title,
         font,
-        TITLE_INK,
+        ink,
     );
     let mut close = false;
     if close_button {
@@ -330,9 +340,9 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
                 },
                 Color32::from_rgb(0xc4, 0x2b, 0x1c),
             );
-            Color32::WHITE
+            color::ON_ACCENT
         } else {
-            TITLE_INK
+            ink
         };
         widgets::paint_cross(
             p,
@@ -461,7 +471,7 @@ pub fn pill_width(
         };
         p.rect_filled(rect, CONTROL_H / 2.0, fill);
         if enabled {
-            crate::theme::color::ON_ACCENT
+            color::ON_ACCENT
         } else {
             TEXT_DISABLED
         }
@@ -1841,7 +1851,7 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
                         Align2::CENTER_CENTER,
                         "i",
                         FontId::proportional(13.0),
-                        crate::theme::color::ON_ACCENT,
+                        color::ON_ACCENT,
                     );
                 }
             }
