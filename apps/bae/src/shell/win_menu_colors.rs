@@ -68,32 +68,34 @@ fn menu_tip(hwnd: HWND, w: WPARAM, l: LPARAM) {
     use windows_core::{PCWSTR, PWSTR};
     close_tip();
     let flags = (w.0 >> 16) as u32;
-    if l.0 == 0
-        || flags & (MF_POPUP.0 | MF_SEPARATOR.0) != 0
-        || flags & MF_MOUSESELECT.0 == 0
-        || flags & (MF_DISABLED.0 | MF_GRAYED.0) == 0
-    {
+    if l.0 == 0 || flags & (MF_POPUP.0 | MF_SEPARATOR.0) != 0 {
         return;
     }
     // SAFETY: WM_MENUSELECT supplies a live HMENU and command id. All
     // messages here are synchronous. The owner and tooltip share a thread.
     unsafe {
+        // Use the row under the pointer. A disabled command need not have
+        // MF_MOUSESELECT, and WM_MENUSELECT only carries a 16-bit ID.
+        let menu = HMENU(l.0 as _);
+        let mut pos = POINT::default();
+        if GetCursorPos(&mut pos).is_err() {
+            return;
+        }
+        let row = MenuItemFromPoint(None, menu, pos);
+        if row < 0 || GetMenuItemID(menu, row) & 0xffff != w.0 as u32 & 0xffff {
+            return;
+        }
+        let state = GetMenuState(menu, row as u32, MF_BYPOSITION);
+        if state & (MF_DISABLED.0 | MF_GRAYED.0) == 0 {
+            return;
+        }
         let mut title = [0u16; 160];
-        let count = GetMenuStringW(
-            HMENU(l.0 as _),
-            (w.0 & 0xffff) as u32,
-            Some(&mut title),
-            MF_BYCOMMAND,
-        );
+        let count = GetMenuStringW(menu, row as u32, Some(&mut title), MF_BYPOSITION);
         let Some(tip) =
             super::menu::encoder_tip(&String::from_utf16_lossy(&title[..count as usize]))
         else {
             return;
         };
-        let mut pos = POINT::default();
-        if GetCursorPos(&mut pos).is_err() {
-            return;
-        }
         let Ok(window) = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
             TOOLTIPS_CLASSW,
@@ -112,7 +114,8 @@ fn menu_tip(hwnd: HWND, w: WPARAM, l: LPARAM) {
         };
         let mut text: Vec<u16> = tip.encode_utf16().chain([0]).collect();
         let info = TTTOOLINFOW {
-            cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
+            // The common-controls v5 and v6 layouts agree through lParam.
+            cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
             hwnd,
             uId: 1,
             uFlags: TTF_TRACK | TTF_ABSOLUTE,
