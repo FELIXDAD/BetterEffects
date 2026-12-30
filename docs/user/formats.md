@@ -42,13 +42,15 @@ DPX、AVI、AIFF、MP3 在菜单里是灰的，现在还不能导出。要 AVI �
 | --- | --- | --- |
 | 视&NoBreak;频 | mp4、mov 里的 H.264、H.265、ProRes、QuickTime 动画；GIF（0.2.7 起） | MKV、WebM、AVI、MXF、FLV、WMV、MPG、TS；AV1、VP9、DNxHR、CineForm、MJPEG |
 | 图&NoBreak;片 | PNG、JPG、TIFF、PSD、EXR、HDR；TGA、BMP（0.2.7 起） | |
-| 矢&NoBreak;量 | AI、PDF | |
+| 矢&NoBreak;量 | AI、PDF、SVG（导入为形状图层） | |
 | 声&NoBreak;音 | WAV、MP3、M4A、AAC、AIFF、FLAC、WMA | Ogg、Opus、杜比（AC-3） |
 | 三&NoBreak;维 | glTF、GLB、OBJ、FBX | |
 | 数&NoBreak;据 | JSON、CSV | |
 | 工&NoBreak;程 | `.aep`、`.mogrt`、`.bae`、`.baez` | |
 
 **一串编了号的图片，要当成一段视频用**：在“导入文件”里选其中一张，勾上“JPEG 序列”（别的格式也一样），或者把整个文件夹拖进来。直接拖一张图，得到的就是一张图（0.2.7 起；以前会变成整段序列）。
+
+从“文件 ▸ 导入”选择 SVG，会新建合成和可编辑的形状图层。支持路径、基本图形、分组、变换、填充、描边、线性和径向渐变、viewBox、文件内 use 和简单类样式。文字、滤镜、蒙版、图案、动画等会列在导入提示里。外部文件、脚本和实体不会载入。文件上限 2 MiB，嵌套过深或展开后图形过多也会停止。
 
 解码组件只要装一次：BAE 读不了某个视频时，会给一个“下载解码组件”的按钮，点一下就好。怎么在没有网的电脑上装，看[H.265 和别的视频格式](h265.md)。
 
