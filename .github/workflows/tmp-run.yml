@@ -1,0 +1,20 @@
+name: tmp does the window show it
+on: { push: { branches: ['tmp/hl-lag'] } }
+permissions: { contents: write, actions: read }
+env: { PYTHONIOENCODING: utf-8, PYTHONUTF8: '1' }
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh run download 52653895386 -R "$GITHUB_REPOSITORY" -n 12-windows-program -D program; ls -la program
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; pip install pillow comtypes --quiet
+      - run: |
+          python -c "import gzip;open('eyes.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+          cp tools/hl/lag.py tools/windows/lag.py; timeout 600 python -u tools/windows/lag.py program/bae.exe out eyes.aep > said.txt 2>&1 || true; tail -40 said.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: lag, path: 'out/*.png', retention-days: 2 }
