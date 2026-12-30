@@ -1,0 +1,42 @@
+name: SDK window callbacks baseline
+on:
+  push:
+    branches: [tmp/sdk-gpt-windows-red]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: |
+          set -euo pipefail
+          mkdir results
+          cargo fmt --check -p bae-aex-runner
+          bash .github/ci-linux.sh
+          cargo build --locked -p bae-aex-runner --example window_answers 2>&1 | tee results/build.txt
+          if cargo test --locked -p bae-aex-runner --test window_answers -- --nocapture 2>&1 | tee results/baseline.txt; then exit 1; fi
+          grep -q 'answer PF_CreateNewAppProgressDialog 0' results/baseline.txt
+          grep -q 'answer AEGP_ShowHideAllFloaters 0' results/baseline.txt
+          grep -q 'answer PF_AppProgressDialogUpdate 0' results/baseline.txt
+          grep -q 'answer PF_ForceForeground 0' results/baseline.txt
+          cargo test --locked -p bae-aex-runner --lib interface::list -- --ignored --nocapture > results/suites.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-baseline
+          path: results/*.txt
+          retention-days: 3
