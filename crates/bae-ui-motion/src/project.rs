@@ -181,9 +181,48 @@ pub(crate) fn item_size(stage: &Stage, item: &PrimPath) -> Option<(f64, f64)> {
     Some((num("width")?, num("height")?))
 }
 
+/// Replace with Precomp wraps a source using its first layer, then
+/// redirects every other use. Check the entire selection before offering it.
+fn can_replace_sources(stage: &Stage, items: &[PrimPath]) -> bool {
+    if items.is_empty()
+        || !items.iter().all(|item| {
+            matches!(
+                item_kind(stage, item),
+                Some(ItemKind::Footage | ItemKind::Solid)
+            )
+        })
+    {
+        return false;
+    }
+    let sources: HashSet<_> = items.iter().collect();
+    let mut found = HashSet::new();
+    for comp in query::comps(stage) {
+        for layer in query::comp_layers(stage, &comp) {
+            let Some(view) = stage.prim(&layer) else {
+                continue;
+            };
+            let Some(source) = view.value("source").and_then(Value::as_prim_ref) else {
+                continue;
+            };
+            if !sources.contains(source) {
+                continue;
+            }
+            if query::is_locked(stage, &layer)
+                || (found.insert(source.clone())
+                    && !bae_motion::precompose::can_leave_attributes(stage, &layer))
+            {
+                return false;
+            }
+        }
+    }
+    found.len() == sources.len()
+}
+
 #[derive(Default)]
 pub struct ProjectPanel {
     collapsed: HashSet<PrimPath>,
+    /// Project revision, selected sources and availability while the menu stays open.
+    precomp: Option<(u64, Vec<PrimPath>, bool)>,
     search: String,
     columns: Columns,
     /// User-defined order of movable (non-fixed) columns by English title.
@@ -842,6 +881,18 @@ impl ProjectPanel {
             ui.scroll_with_delta_animation(by, egui::style::ScrollAnimation::none());
             ui.ctx().request_repaint();
         }
+    }
+
+    fn can_replace(&mut self, stage: &Stage, items: &[PrimPath]) -> bool {
+        if let Some((revision, selected, enabled)) = &self.precomp
+            && *revision == stage.revision()
+            && selected == items
+        {
+            return *enabled;
+        }
+        let enabled = can_replace_sources(stage, items);
+        self.precomp = Some((stage.revision(), items.to_vec(), enabled));
+        enabled
     }
 
     fn info_area(&mut self, ui: &mut Ui, cx: &PanelContext<'_>, selected: Option<&PrimPath>) {
@@ -1942,7 +1993,18 @@ impl Panel for ProjectPanel {
                             false if model() => m::PROJECT_MODEL,
                             false => m::PROJECT_ITEM,
                         };
-                        let chosen = m::show_item(ui, cx, entries, &[], kind);
+                        let items = session.lock().selected_items.clone();
+                        let replace = !bae_ui::read_only::ProjectReadOnly::of(cx.resources)
+                            && self.can_replace(cx.stage, &items);
+                        let off: &[&str] = if replace { &[] } else { &["Replace with Precomp"] };
+                        let chosen = m::show_item(ui, cx, entries, off, kind);
+                        if replace && chosen == Some("Replace with Precomp") {
+                            cx.one_step(|cx| {
+                                for item in &items {
+                                    cx.invoke_with("item.replace_with_precomp", json!({"item": item}));
+                                }
+                            });
+                        }
                         if chosen == Some(m::LINK_MISSING) {
                             session.lock().selected_items = vec![row.path.clone()];
                             cx.invoke(crate::actions::ids::REPLACE_FOOTAGE);

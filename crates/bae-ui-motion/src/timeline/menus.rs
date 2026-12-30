@@ -1039,11 +1039,10 @@ pub(crate) fn keys_with_labels(stage: &Stage, layers: &[PrimPath], labels: &[u8]
     out
 }
 
-/// An animator's Add menu (AE): Property ▸ (the Animate Text properties; those
-/// not rendered yet are greyed), Selector ▸ Range, Wiggly, Expression.
+/// An animator's Add menu (AE): Property and Selector.
 pub(crate) fn animator_add_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, animator: &PrimPath) {
-    let add = |ui: &mut Ui, cx: &mut PanelContext<'_>, title: &str, property: &str, on: bool| {
-        if ui.add_enabled(on, egui::Button::new(tr(title))).clicked() {
+    let add = |ui: &mut Ui, cx: &mut PanelContext<'_>, title: &str, property: &str| {
+        if ui.button(tr(title)).clicked() {
             cx.invoke_with(
                 "text.animate",
                 json!({"animator": animator, "property": property}),
@@ -1051,18 +1050,17 @@ pub(crate) fn animator_add_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, animator
             ui.close();
         }
     };
-    // AE's Animate Text list; what does not render yet is greyed.
     common::submenu(ui, tr("Property"), &mut |ui| {
-        for (title, property, on) in [
-            ("Anchor Point", "anchor_point", true),
-            ("Position", "position", true),
-            ("Scale", "scale", true),
-            ("Skew", "skew", true),
-            ("Rotation", "rotation", true),
-            ("Opacity", "opacity", true),
-            ("All Transform Properties", "all_transform", true),
+        for (title, property) in [
+            ("Anchor Point", "anchor_point"),
+            ("Position", "position"),
+            ("Scale", "scale"),
+            ("Skew", "skew"),
+            ("Rotation", "rotation"),
+            ("Opacity", "opacity"),
+            ("All Transform Properties", "all_transform"),
         ] {
-            add(ui, cx, title, property, on);
+            add(ui, cx, title, property);
         }
         ui.separator();
         for (title, prefix) in [("Fill Color", "fill"), ("Stroke Color", "stroke")] {
@@ -1074,20 +1072,52 @@ pub(crate) fn animator_add_menu(ui: &mut Ui, cx: &mut PanelContext<'_>, animator
                     ("Brightness", "brightness"),
                     ("Opacity", "opacity"),
                 ] {
-                    add(ui, cx, item, &format!("{prefix}_{part}"), true);
+                    add(ui, cx, item, &format!("{prefix}_{part}"));
                 }
             });
         }
-        add(ui, cx, "Stroke Width", "stroke_width", true);
+        add(ui, cx, "Stroke Width", "stroke_width");
         ui.separator();
-        add(ui, cx, "Tracking", "tracking", true);
-        add(ui, cx, "Line Anchor", "line_anchor", true);
-        add(ui, cx, "Line Spacing", "line_spacing", true);
+        add(ui, cx, "Tracking", "tracking");
+        add(ui, cx, "Line Anchor", "line_anchor");
+        add(ui, cx, "Line Spacing", "line_spacing");
         ui.separator();
-        add(ui, cx, "Character Offset", "character_offset", true);
-        add(ui, cx, "Character Value", "character_value", true);
+        add(ui, cx, "Character Offset", "character_offset");
+        add(ui, cx, "Character Value", "character_value");
         ui.separator();
-        add(ui, cx, "Blur", "blur", false);
+        add(ui, cx, "Blur", "blur");
+        let axes = query::owning_layer(cx.stage, animator)
+            .map(|layer| actions::text_font_axes(cx.stage, &layer))
+            .unwrap_or_default();
+        ui.add_enabled_ui(!axes.is_empty(), |ui| {
+            common::long_submenu(ui, tr("Variable Font Axes"), &mut |ui| {
+                let mut animate = |ui: &mut Ui, tags: &[&str]| {
+                    cx.invoke_with(
+                        "text.animate",
+                        json!({
+                            "animator": animator, "property": "font_axes", "axes": tags
+                        }),
+                    );
+                    ui.close();
+                };
+                if ui
+                    .add_enabled(
+                        axes.len() <= bae_model::font_axis::MOST,
+                        egui::Button::new(tr("All Font Axes")),
+                    )
+                    .clicked()
+                {
+                    let tags: Vec<_> = axes.iter().map(|a| a.tag.as_str()).collect();
+                    animate(ui, &tags);
+                }
+                ui.separator();
+                for axis in &axes {
+                    if ui.button(&axis.name).clicked() {
+                        animate(ui, &[&axis.tag]);
+                    }
+                }
+            });
+        });
     });
     common::submenu(ui, tr("Selector"), &mut |ui| {
         for (title, kind) in [

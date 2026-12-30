@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
+use bae_ui::Accessible as _;
+use bae_ui::icons::{self, Icon};
 use bae_ui::theme::color;
 use bae_ui::widgets;
 use bae_ui::{Invocation, Panel, PanelContext, TabInfo, tr};
@@ -19,6 +21,25 @@ use egui::{Sense, Ui, vec2};
 use super::EffectDrag;
 use crate::actions;
 use crate::common;
+
+/// Only BAE's own glyphs. The cube marks GPU support next to the effect.
+fn row_icon(ui: &mut Ui, icon: Icon, label: &str, tint: egui::Color32) {
+    let (rect, response) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        icons::paint(ui.painter(), rect, icon, tint);
+    }
+    response
+        .labeled(egui::WidgetType::Image, label)
+        .on_hover_text(label);
+}
+
+fn preset_row(ui: &mut Ui, selected: bool, name: &str) -> egui::Response {
+    ui.horizontal(|ui| {
+        row_icon(ui, Icon::Keyframe, tr("Animation Preset"), color::TEXT);
+        ui.selectable_label(selected, name).interact(Sense::drag())
+    })
+    .inner
+}
 
 /// The Effects & Presets panel.
 #[derive(Default)]
@@ -236,9 +257,7 @@ impl EffectsPanel {
                     } else {
                         for r in group.iter().filter(|r| recipe_matches(r, query)) {
                             let selected = matches!(self.selection, Some(Selection::Builtin(n)) if n == r.name);
-                            let resp = ui
-                                .selectable_label(selected, tr(r.name))
-                                .interact(egui::Sense::drag());
+                            let resp = preset_row(ui, selected, tr(r.name));
                             self.reveal_if(selected, &resp);
                             rows.push((Selection::Builtin(r.name), None));
                             if resp.clicked() { self.selection = Some(Selection::Builtin(r.name)); }
@@ -318,9 +337,7 @@ impl EffectsPanel {
             }
             let selected =
                 matches!(&self.selection, Some(Selection::Preset(p)) if *p == entry.path);
-            let resp = ui
-                .selectable_label(selected, &entry.name)
-                .interact(egui::Sense::drag());
+            let resp = preset_row(ui, selected, &entry.name);
             self.reveal_if(selected, &resp);
             rows.push((Selection::Preset(entry.path.clone()), None));
             crate::drag_feedback::source(
@@ -734,11 +751,14 @@ impl Panel for EffectsPanel {
                             if self.options.grouping != Grouping::Alphabetical {
                                 ui.add_space(28.0);
                             }
-                            let text = egui::RichText::new(&e.name).color(if can {
-                                color::TEXT
+                            let tint = if can { color::TEXT } else { color::TEXT_DISABLED };
+                            row_icon(ui, Icon::Adjustment, tr("Effect"), tint);
+                            if e.capabilities & 8 != 0 {
+                                row_icon(ui, Icon::Cube, tr("GPU Accelerated"), if can { color::ACCENT_HOVER } else { tint });
                             } else {
-                                color::TEXT_DISABLED
-                            });
+                                ui.add_space(16.0 + ui.spacing().item_spacing.x);
+                            }
+                            let text = egui::RichText::new(&e.name).color(tint);
                             if !can {
                                 ui.add(egui::Label::new(text).sense(Sense::hover()))
                                     .on_hover_text(tr("Not available in BAE yet"));

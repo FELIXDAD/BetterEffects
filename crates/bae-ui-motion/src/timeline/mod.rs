@@ -863,7 +863,9 @@ impl TimelinePanel {
         };
         let now = session.lock().indicator(&info.path);
         match id {
-            actions::ids::SELECT_VISIBLE_KEYS => self.select_visible_keys(stage, session),
+            actions::ids::SELECT_VISIBLE_KEYS | VISIBLE_SELECTED | VISIBLE_ALL => {
+                self.select_visible_keys(stage, session, id)
+            }
             // ; — frames around the CTI, or back to the whole comp.
             actions::ids::ZOOM_FRAMES => {
                 if self.zoom < 1.0 {
@@ -970,29 +972,47 @@ impl TimelinePanel {
             .is_some_and(|r| self.folded.get(layer) == Some(r))
     }
 
-    /// Ctrl+Alt+A: every keyframe and property shown in the Timeline.
-    fn select_visible_keys(&mut self, stage: &Stage, session: &SharedSession) {
+    /// Ctrl+Alt+A selects the shown properties as well. Label groups select
+    /// only matching keys, keeping the current property selection.
+    fn select_visible_keys(&mut self, stage: &Stage, session: &SharedSession, scope: &str) {
         let Some(info) = common::active_comp(stage, session) else {
             return;
         };
         let layers = self.layer_list(stage, &info.path);
         let mut s = session.lock();
+        let by_label = scope != actions::ids::SELECT_VISIBLE_KEYS;
+        let labels = by_label.then(|| actions::selected_key_labels(stage, &s));
+        if labels.as_ref().is_some_and(Vec::is_empty) {
+            return;
+        }
+        let selected = (scope == VISIBLE_SELECTED).then(|| actions::target_layers(stage, &s));
         let mut keys = Vec::new();
         let mut props = Vec::new();
         for row in self.rows(stage, &layers, &s).iter() {
-            if let RowKind::Prop { path, attr, .. } = &row.kind {
+            let RowKind::Prop { path, attr, .. } = &row.kind else {
+                continue;
+            };
+            if selected
+                .as_ref()
+                .is_some_and(|on| !on.contains(&layers.paths[row.layer_index]))
+            {
+                continue;
+            }
+            if !by_label {
                 props.push((path.clone(), attr.clone()));
-                if let Some(spec) = query::attr_spec(stage, path, attr) {
-                    keys.extend(
-                        spec.keyframes
-                            .keys()
-                            .map(|t| KeyRef::new(path.clone(), attr.clone(), *t)),
-                    );
+            }
+            if let Some(spec) = query::attr_spec(stage, path, attr) {
+                for (time, key) in &spec.keyframes {
+                    if labels.as_ref().is_none_or(|ls| ls.contains(&key.label)) {
+                        keys.push(KeyRef::new(path.clone(), attr.clone(), *time));
+                    }
                 }
             }
         }
         s.selected_keys = keys;
-        s.selected_props = props;
+        if !by_label {
+            s.selected_props = props;
+        }
     }
 }
 
@@ -1593,6 +1613,20 @@ pub(crate) fn twirl_key(params: &serde_json::Value) -> &'static str {
         .map_or(actions::ids::TWIRL, |(k, ..)| k)
 }
 
+const VISIBLE_SELECTED: &str = "visible_selected_layers";
+const VISIBLE_ALL: &str = "visible_all_layers";
+
+pub(crate) fn visible_label_scope(inv: &Invocation) -> Option<&'static str> {
+    if inv.id != actions::ids::SELECT_KEY_LABEL_GROUP {
+        return None;
+    }
+    match inv.params["scope"].as_str()? {
+        VISIBLE_SELECTED => Some(VISIBLE_SELECTED),
+        VISIBLE_ALL => Some(VISIBLE_ALL),
+        _ => None,
+    }
+}
+
 pub(crate) const QUEUED: [&str; 11] = [
     actions::ids::TOGGLE_SWITCHES_MODES,
     actions::ids::TOGGLE_PARENT_COLUMN,
@@ -1704,6 +1738,10 @@ impl Panel for TimelinePanel {
 
     fn on_action(&mut self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
         let session = common::session(cx.resources);
+        if let Some(scope) = visible_label_scope(action) {
+            self.run_queued(scope, cx.stage, &session);
+            return true;
+        }
         match action.id.as_str() {
             id @ (actions::ids::TOGGLE_SWITCHES_MODES | actions::ids::TOGGLE_PARENT_COLUMN) => {
                 self.toggle_columns(id);

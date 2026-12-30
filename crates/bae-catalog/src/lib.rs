@@ -130,6 +130,10 @@ impl Key {
         if self.action == MINI_FLOW {
             return None;
         }
+        // ClearMask needs the viewer's vertex selection.
+        if self.context == "CCompCmd" && self.command == "ClearMask" {
+            return Some("composition");
+        }
         context_scope(self.context)
     }
 }
