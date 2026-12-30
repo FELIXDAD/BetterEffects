@@ -1,7 +1,7 @@
 name: HEIC reference RGB at hard edges
 on:
   push:
-    branches: [tmp/formats-photo-edges]
+    branches: [tmp/formats-photo-mac-win]
 permissions:
   contents: read
 jobs:
