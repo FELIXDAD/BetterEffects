@@ -1167,7 +1167,7 @@ fn sort_key(
         };
     }
     let file = bae_model::asset::AssetFile::from_prim(&v);
-    let text = || column_value(stage, files, path, kind, by);
+    let text = || column_value(stage, files, path, kind, by, common::TimeStyle::read(stage));
     let (numbers, text) = match by {
         "Type" => ([0.0; 2], String::new()),
         "Label" => ([label_of(&v) as f64, 0.0], String::new()),
@@ -1218,6 +1218,7 @@ fn column_value(
     path: &PrimPath,
     kind: ItemKind,
     title: &str,
+    style: common::TimeStyle,
 ) -> String {
     let Some(v) = stage.prim(path) else {
         return String::new();
@@ -1269,9 +1270,41 @@ fn column_value(
         }
         _ => {
             let times = Times::of(stage, &v);
-            (times.at(&v, title).zip(times.rate))
-                .map(|(t, r)| widgets::timecode(r.time_to_frame(t), r.as_f64()))
-                .unwrap_or_default()
+            let Some(t) = times.at(&v, title) else {
+                return String::new();
+            };
+            let r = times
+                .rate
+                .unwrap_or_else(|| bae_model::FrameRate::from_fps(f64::from(style.base)));
+            let duration = matches!(title, "Duration" | "Media Duration");
+            let comp = kind == ItemKind::Comp;
+            let source = if !comp && style.zero_media {
+                0
+            } else {
+                v.value("timecode:start_frame")
+                    .and_then(|n| n.as_f64())
+                    .map_or_else(|| r.time_to_frame(times.start), |n| n as i64)
+            };
+            let marked = match title {
+                "In Point" => v.value("in_point").is_some(),
+                "Out Point" => v.value("out_point").is_some(),
+                _ => false,
+            };
+            let relative = if duration || (!comp && marked) {
+                t
+            } else {
+                t - times.start
+            };
+            let drop = v
+                .value("timecode:drop_frame")
+                .and_then(|n| n.as_bool())
+                .unwrap_or(false);
+            style.format(
+                r.as_f64(),
+                r.time_to_frame(relative),
+                (!duration).then_some(source),
+                drop,
+            )
         }
     }
 }
@@ -1705,6 +1738,7 @@ impl Panel for ProjectPanel {
                 // (Wider with pictures, the same for every row: the names begin at one line.)
                 let room = if small { crate::thumbnails::ROOM.x + 6.0 } else { ICON_ROOM };
                 let list = List { top: ui.cursor().min, names: name_right, room };
+                let time_style = common::TimeStyle::read(stage);
                 for (i, row) in rows.iter().enumerate() {
                     let (_, rect) = ui.allocate_space(vec2(width, ROW_H));
                     // Keyed by the item, so a press and its release (and the
@@ -1860,7 +1894,7 @@ impl Panel for ProjectPanel {
                         if col.title == "Name" || col.title == "Label" { continue; }
                         let r = Rect::from_min_size(pos2(rect.left()+x, rect.top()), vec2(width, rect.height()));
                         if ui.is_rect_visible(r) {
-                            widgets::clipped_text(ui.painter(), r.left_center()+vec2(4.0,0.0), &column_value(stage, &files, &row.path, row.kind, col.title), theme::small(), color::TEXT, width-8.0);
+                            widgets::clipped_text(ui.painter(), r.left_center()+vec2(4.0,0.0), &column_value(stage, &files, &row.path, row.kind, col.title, time_style), theme::small(), color::TEXT, width-8.0);
                         }
                     }
 
