@@ -191,7 +191,8 @@
         /* {file}: the open sequence as a project of its own, and the clips that are selected.
            BAE reads it: it has what an XML leaves out. */
         take: function (a) {
-            var s = current(), clips = [];
+            // (As this system writes it: Premiere takes no path with both kinds of slashes.)
+            var s = current(), clips = [], file = new File(a.file).fsName;
             function of(all, kind) {
                 var i;
                 for (i = 0; i < all.numTracks; i += 1) {
@@ -203,8 +204,8 @@
             of(s.videoTracks, "video");
             of(s.audioTracks, "audio");
             if (!clips.length) { throw new Error("nothing is selected"); }
-            if (!s.exportAsProject(a.file) && !new File(a.file).exists) { throw new Error("Premiere could not write the sequence"); }
-            return {file: a.file, sequence: s.name, clips: clips};
+            if (!s.exportAsProject(file) && !new File(file).exists) { throw new Error("Premiere could not write the sequence"); }
+            return {file: file, sequence: s.name, clips: clips};
         },
 
         /* {clips: [{kind, track, start}], sound}: switched off, for what BAE made of them lies
