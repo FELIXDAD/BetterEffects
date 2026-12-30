@@ -1,0 +1,27 @@
+name: Build one-frame stereo timing probe
+on: { push: { branches: ['tmp/effects-cost-linux-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  probes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          set -eo pipefail
+          source .github/cross.sh
+          mkdir -p output
+          opts=(--target aarch64-apple-darwin --locked --release --no-run --message-format=json-render-diagnostics)
+          cargo-zigbuild test "${opts[@]}" -p bae-media --lib | jq -r 'select(.reason=="compiler-artifact" and .executable!=null and .target.name=="bae_media") | .executable' | xargs -I{} cp {} output/audio
+          test -s output/audio
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing
+          path: output/
+          retention-days: 1
