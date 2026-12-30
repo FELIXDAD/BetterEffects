@@ -9267,3 +9267,15 @@ fn font_picker_clicking_a_family_accepts_text_and_escape_releases_focus() {
     frame(&mut panel, vec![]);
     assert!(!h.ctx.text_edit_focused());
 }
+
+#[test]
+fn canceling_unlabeled_alpha_does_not_import_the_item() {
+    let h = Harness::new();
+    let file = serde_json::from_value(json!({"path":"edge.tga"})).unwrap();
+    h.dialogs().lock().unlabeled_queue.push_back(
+        crate::dialogs::unlabeled_alpha::UnlabeledAlpha::new(file, json!({})),
+    );
+    let out = h.answer_dialog(egui::Key::Escape);
+    assert!(out.invocations.is_empty());
+    assert!(!h.dialogs().is_open());
+}
