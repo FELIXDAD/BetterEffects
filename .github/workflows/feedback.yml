@@ -1,7 +1,7 @@
 name: Feedback release deltas
 on:
   push:
-    branches: [tmp/feedback-0214-size]
+    branches: [tmp/feedback-c-save-win]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 25
+          fetch-depth: 80
       - name: Prepare the uninstrumented window checks
         if: runner.os == 'Windows'
         run: |
@@ -58,13 +58,30 @@ jobs:
             cargo xtask size --no-breakdown --json "results/sizes/$label.json" 2>&1 | tee "results/sizes/$label.log" | tail -25 || errors=1
             test -s "results/sizes/$label.json"
             if [ "$RUNNER_OS" = Windows ] && { [ "$label" = viewer ] || [ "$label" = save ]; }; then
+              cargo build --locked --release -p bae-aex-runner --bin bae-aex-runner || exit 1
               cp work/source.aep work/scene/Scene.aep
               cp work/source.bae work/scene/Scene.bae
               python work/windows/release_window.py target/release/bae.exe "results/$label" 2>&1 | tee "results/sizes/$label-window.log" || errors=1
               python work/windows/format_window.py target/release/bae.exe "results/$label" "$label" 2>&1 | tee "results/sizes/$label-format.log" || errors=1
             fi
           done 3< "$RUNNER_TEMP/order"
+          git switch --detach "$GITHUB_SHA"
           exit "$errors"
+      - name: Save progress, confirmations and autosave
+        if: success() || failure()
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p results/sizes
+          git restore --source=bb11bd07976 -- apps/bae/src/ui/workspace.rs apps/bae/src/autosave.rs apps/bae/src/autosave/tests.rs
+          git restore --source=bb11bd07976 -- apps/bae/src/shell/mod.rs
+          cargo test --locked -p bae-shell --lib -- a_due_auto_save_does_not_start a_save_confirmation_fades 2>&1 | tee results/sizes/old.txt | tail -24 || true
+          git restore -- apps/bae/src
+          git restore --source=a886348772a -- apps/bae/src/shell/mod.rs
+          cargo test --locked -p bae-shell --lib a_save_note_that_reports 2>&1 | tee results/sizes/old-note.txt | tail -20 || true
+          git restore -- apps/bae/src
+          cargo test --locked -p bae-shell --lib -- a_due_auto_save_does_not_start a_save_confirmation_fades a_save_note_that_reports a_project_edited_together_is_all_in_its_file_when_it_is_closed a_save_of_a_project_closed_meanwhile_is_not_the_new_ones 2>&1 | tee results/sizes/tests.txt | tail -32
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee results/sizes/lint.txt | tail -32
       - uses: actions/upload-artifact@v4
         if: always()
         with:

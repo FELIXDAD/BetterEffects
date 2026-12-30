@@ -43,7 +43,7 @@ fn feedback_scene() {
         .collect();
     let items = run(&mut p, "item.import", json!({"files": files}))["items"].clone();
     assert_eq!(items.as_array().unwrap().len(), 300);
-    let keys: Vec<_> = (0..100)
+    let keys: Vec<_> = (0..30)
         .map(|frame| {
             json!({
                 "offset": Time::from_seconds(f64::from(frame) / 25.0),
@@ -51,7 +51,7 @@ fn feedback_scene() {
             })
         })
         .collect();
-    for shot in 0..30_usize {
+    for shot in 0..51_usize {
         let comp = run(
             &mut p,
             "comp.create",
