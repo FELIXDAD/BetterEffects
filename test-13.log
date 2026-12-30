@@ -1,0 +1,104 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.91s
+     Running unittests src/lib.rs (target/debug/build/bae-actions/970a52dc86ddf822/out/bae_actions-970a52dc86ddf822)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/bae-app/90183f2d22a05bc7/out/bae_app-90183f2d22a05bc7)
+
+running 21 tests
+test builder::tests::registrations_outside_modules_are_core ... ok
+test builder::tests::finish_may_add_modules ... ok
+test builder::tests::modules_register_with_owners_and_dedupe ... ok
+test pending::tests::failed_discovery_releases_readers ... ok
+test builder::tests::runtime_registration_and_plugin_unload ... ok
+test pending::tests::more_threads_run_while_one_waits ... ok
+test pending::tests::the_apps_are_found_without_its_resources ... ok
+test pending::tests::requested_names_share_one_job_and_skip_unrelated_work ... ok
+test pending::tests::those_that_wait_are_known_by_name ... ok
+test registry::tests::concurrent_writers_and_readers ... ok
+test registry::tests::in_flight_items_outlive_unregistration ... ok
+test registry::tests::invalid_ids_are_rejected ... ok
+test registry::tests::listeners_receive_batched_events_and_may_reenter ... ok
+test registry::tests::register_get_and_duplicates ... ok
+test registry::tests::replace_keeps_position_and_reports ... ok
+test registry::tests::snapshots_are_stable_and_ordered ... ok
+test registry::tests::unregister_owner_removes_only_that_owner ... ok
+test registry::tests::unsized_items ... ok
+test resources::tests::insert_get_remove ... ok
+test pending::tests::what_takes_long_is_not_waited_for ... ok
+test pending::tests::what_a_project_uses_comes_first_and_is_never_held_back ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+
+     Running unittests src/lib.rs (target/debug/build/bae-i18n/0f94a3018501b31b/out/bae_i18n-0f94a3018501b31b)
+
+running 10 tests
+test find::tests::a_command_is_found_with_the_menu_it_is_in ... ok
+test find::tests::a_typing_error_still_finds_something ... ok
+test find::tests::characters_are_found_by_all_their_readings ... ok
+test find::tests::nothing_typed_fits_everything ... ok
+test find::tests::a_name_is_found_in_both_languages_and_by_its_pinyin ... ok
+test find::tests::the_likeliest_comes_first ... ok
+test find::tests::latin_words_in_a_chinese_name_are_typed_as_they_are ... ok
+test tests::falls_back_to_english ... ok
+test tests::locale_detection ... ok
+test find::tests::what_programs_call_it_finds_it_from_its_beginning_on ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/bae-prefs/9c78310dd984eaca/out/bae_prefs-9c78310dd984eaca)
+
+running 22 tests
+test ae::tests::preferences_are_read ... ok
+test ae::tests::preferences_that_need_two_keys_are_read ... ok
+test ae::tests::shortcuts_the_user_changed_are_found ... ok
+test ae::tests::recent_projects_are_read ... ok
+test ae::tests::values_are_read_as_ae_writes_them ... ok
+test ae::tests::templates_are_read ... ok
+test expr_themes::tests::all_factory_palettes_and_saved_colors_round_trip ... ok
+test i18n::tests::text_defaults_have_chinese ... ok
+test schema::unsupported_tests::preferences_have_a_place_in_the_dialog ... ok
+test schema::unsupported_tests::unsupported_settings_come_from_the_generated_pages ... ok
+test tests::ae_defaults ... ok
+test tests::custom_skins_are_kept_with_the_file_and_a_reset ... ok
+test ae::tests::what_is_different_is_offered ... ok
+test tests::enable_conditions ... ok
+test tests::every_string_translated ... ok
+test tests::keys_unique_and_defaults_valid ... ok
+test ae::tests::every_key_is_read ... ok
+test tests::lenient_reading ... ok
+test tests::pages_in_ae_order ... ok
+test tests::set_validates ... ok
+test tests::store_notifies ... ok
+test tests::measured_limits_follow_the_machine_until_the_user_sets_a_value ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests bae_actions
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bae_app
+
+running 1 test
+test crates/bae-app/src/lib.rs - (line 9) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.48s; merged doctests compilation took 0.48s
+   Doc-tests bae_i18n
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bae_prefs
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

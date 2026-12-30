@@ -1,0 +1,20 @@
+mac-b: of dd0ebdd2f1066c223918349e5eb965cbdbb61bab (Merge size/vello-packed into next/0.2.13 (#3278: the shaders of vello are packed), 13:55 UTC
+ok 179s  -p bae-model: 249 passed, 0 failed, 1 ignored
+ok 105s  -p bae-anim: 233 passed, 0 failed, 1 ignored
+ok 230s  -p bae-motion: 288 passed, 0 failed, 1 ignored
+test callbacks::functions_of_an_earlier_run_are_called has been running for over 60 seconds
+ok 126s  -p bae-script: 165 passed, 0 failed, 1 ignored
+ok 29s  -p bae-extendscript: 65 passed, 0 failed, 1 ignored
+ok 103s  -p bae-interop-ae: 348 passed, 0 failed, 0 ignored
+ok 28s  -p bae-cep: 47 passed, 0 failed, 0 ignored
+ok 7s  -p bae-catalog: 2 passed, 0 failed, 0 ignored
+ok 127s  -p bae-update -p bae-delta: 42 passed, 0 failed, 1 ignored
+ok 333s  -p bae-host: 35 passed, 0 failed, 0 ignored
+ok 289s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 31s  -p bae-package: 45 passed, 0 failed, 0 ignored
+ok 5s  -p bae-prefs -p bae-i18n -p bae-actions -p bae-app: 54 passed, 0 failed, 0 ignored
+ok 43s  -p bae-platform: 61 passed, 0 failed, 1 ignored
+ok 176s  -p bae-text: 119 passed, 0 failed, 1 ignored
+ok 79s  -p bae-plugin: 87 passed, 0 failed, 2 ignored
+ok 48s  -p xtask: 52 passed, 0 failed, 0 ignored
+mac-b: done, 32 minutes, 14:27 UTC
