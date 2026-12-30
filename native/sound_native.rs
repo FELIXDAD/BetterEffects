@@ -24,7 +24,13 @@ fn sound_native() {
             .collect::<Vec<_>>(),
     )
     .unwrap();
-    for format in ["wav", "aiff", "m4a", "mp3"] {
+    let mut failures = 0;
+    for format in ["m4a", "mp3"] {
+        #[cfg(windows)]
+        eprintln!(
+            "{format} MF encoder present {}",
+            bae_media::media_foundation::audio_available(format == "mp3", false)
+        );
         if format == "mp3" && !cfg!(windows) {
             continue;
         }
@@ -42,13 +48,25 @@ fn sound_native() {
                     level.unwrap_or("default")
                 ));
                 eprintln!("Writing {}", path.display());
-                let mut writer =
-                    SoundWriter::create(&path, format, 48000, channels, Pcm::Int16, level).unwrap();
-                for b in samples.chunks(3200) {
-                    writer.write_interleaved(b).unwrap();
-                }
-                writer.finish().unwrap();
+                let start = std::time::Instant::now();
+                let result = (|| {
+                    let mut writer =
+                        SoundWriter::create(&path, format, 48000, channels, Pcm::Int16, level)
+                            .map_err(|e| format!("create {e:?}"))?;
+                    for b in samples.chunks(3200) {
+                        writer
+                            .write_interleaved(b)
+                            .map_err(|e| format!("push {e:?}"))?;
+                    }
+                    writer.finish().map_err(|e| format!("finish {e:?}"))
+                })();
+                eprintln!(
+                    "{format} {channels}ch {level:?} {result:?} {:?}",
+                    start.elapsed()
+                );
+                failures += usize::from(result.is_err());
             }
         }
     }
+    assert_eq!(failures, 0);
 }

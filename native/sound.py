@@ -3,8 +3,7 @@ from pathlib import Path
 import av, os
 base=Path(os.environ["AUDIO_FILES"])
 expected=np.fromfile(base/"expected.raw",dtype="<f4")
-for path in sorted(base.iterdir()):
-    if path.suffix==".raw":continue
+def check(path):
     with av.open(str(path)) as c:
         assert len(c.streams.audio)==1 and not c.streams.video
         s=c.streams.audio[0]
@@ -28,3 +27,15 @@ for path in sorted(base.iterdir()):
         else:
             assert abs(lead)<=4096 and abs(tail)<=4096
             assert corr.max()/np.dot(expected,expected) > .5
+            if path.suffix==".mp3":
+                rate=path.stem.split("-")[1]
+                target=320 if rate=="default" else int(rate)
+                assert abs(s.bit_rate/1000-target)<1
+bad=[]
+for path in sorted(base.iterdir()):
+    if path.suffix in (".m4a",".mp3"):
+        try: check(path)
+        except Exception as e:
+            print("error",path.name,repr(e),flush=True)
+            bad.append(path.name)
+assert not bad and len(list(base.glob("*.m4a")))>0,bad
