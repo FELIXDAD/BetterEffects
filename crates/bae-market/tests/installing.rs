@@ -461,24 +461,24 @@ fn a_script_is_installed_only_as_it_was_approved() {
 #[test]
 fn what_is_in_use_goes_all_the_same() {
     let place = Place::new();
-    place.install(&place.tint("1.0.0")).unwrap();
     // (A program that waits, called as something else.)
-    let run = || {
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+    let install = |version: &str| {
+        let folder = place.tint(version);
+        let file = folder.join("presets/soft.baepreset");
+        fs::copy(system.join("System32/cmd.exe"), file).unwrap();
+        place.install(&folder).unwrap();
         let there = place.store.get(TINT).unwrap().path;
         let file = there.join("presets/soft.baepreset");
-        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
-        fs::copy(system.join("System32/cmd.exe"), &file).unwrap();
         let mut program = std::process::Command::new(&file);
         let program = program.stdin(std::process::Stdio::piped());
         let program = program.stdout(std::process::Stdio::null()).spawn().unwrap();
         assert!(fs::remove_file(&file).is_err(), "it is in use");
         (there, program)
     };
-    let (first, mut one) = run();
-    place.install(&place.tint("1.1.0")).unwrap();
-    assert!(!first.exists());
-    let (second, mut two) = run();
-    assert_ne!(first, second);
+    let (first, mut one) = install("1.0.0");
+    let (second, mut two) = install("1.1.0");
+    assert!(first != second && !first.exists());
     assert_eq!(place.store.go_back(TINT).unwrap().path, first);
     assert!(first.join("bae-plugin.toml").is_file() && !second.exists());
     place.store.remove(TINT).unwrap();
