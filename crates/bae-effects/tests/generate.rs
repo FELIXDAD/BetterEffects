@@ -948,7 +948,10 @@ fn fractal_respects_coverage_and_paints_only_the_set_in_solid_color() {
         )
     };
     let solid = draw(4);
-    assert_eq!(solid.get(160, 80), [0.5, 0., 0., 0.5]);
+    // Hue conversion can leave a one-ulp residual in a zero channel on Metal.
+    let [r, g, b, a] = solid.get(160, 80);
+    assert_eq!(a, 0.5);
+    assert!((r - 0.5).abs() <= f32::EPSILON && g.abs() <= f32::EPSILON && b.abs() <= f32::EPSILON);
     assert_eq!(solid.get(4, 4), [0.; 4]);
     let first = draw(1).get(4, 4);
     assert_eq!(first[3], 0.5);
