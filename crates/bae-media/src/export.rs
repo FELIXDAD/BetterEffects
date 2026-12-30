@@ -1212,6 +1212,15 @@ impl SequenceWriter {
         let mut writer = encoder
             .write_header()
             .map_err(|e| MediaError::decode(path, e))?;
+        if s.color.icc_profile.is_some() {
+            let p = s.color.primaries.to_cicp();
+            let t = s.color.transfer.to_cicp();
+            if p != 2 && t != 2 {
+                writer
+                    .write_chunk(png::chunk::cICP, &[p, t, 0, 1])
+                    .map_err(|e| MediaError::decode(path, e))?;
+            }
+        }
         writer
             .write_image_data(&data)
             .map_err(|e| MediaError::decode(path, e))?;
@@ -1387,6 +1396,16 @@ impl SequenceWriter {
         let mut attributes = exr::meta::header::ImageAttributes::with_size(size);
         attributes.pixel_aspect = s.pixel_aspect.as_f64() as f32;
         attributes.chromaticities = exr_chromaticities(s.color.primaries);
+        if let Some(profile) = &s.color.icc_profile {
+            use exr::meta::attribute::AttributeValue;
+            attributes.other.insert(
+                "iccProfile".into(),
+                AttributeValue::Custom {
+                    kind: "iccProfile".into(),
+                    bytes: profile.iter().copied().collect(),
+                },
+            );
+        }
         if let Some(tc) = s.start_timecode {
             let frame_number = tc.to_frame_number(s.frame_rate) + index;
             let tc = Timecode::from_frame_number(frame_number, s.frame_rate, tc.drop_frame);

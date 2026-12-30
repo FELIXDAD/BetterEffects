@@ -885,7 +885,7 @@ fn embedded_p3_stills_return_to_the_working_space_within_one_level() {
         .solid_layer(&comp, "color", [0.75, 0.25, 0.5, 1.0], size, [0., 0.])
         .unwrap();
     let want = shown(&mut renderer, &scene, &comp, BitDepth::Bpc16)[0];
-    for format in [ExportFormat::Png, ExportFormat::Tiff] {
+    for format in [ExportFormat::Png, ExportFormat::Tiff, ExportFormat::Exr] {
         let path = dir.path().join(format!("color.{}", format.extension()));
         let mut settings = ExportSettings::new(format, &path);
         settings.output_profile = "image P3".into();
@@ -912,6 +912,13 @@ fn embedded_p3_stills_return_to_the_working_space_within_one_level() {
             &mut |_| {},
         )
         .unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let has = |text: &[u8]| bytes.windows(text.len()).any(|w| w == text);
+        if format == ExportFormat::Png {
+            assert!(has(b"iCCP") && has(b"cICP\x0c\x0d\x00\x01"));
+        } else if format == ExportFormat::Exr {
+            assert!(has(b"iccProfile\0iccProfile\0") && has(b"chromaticities\0chromaticities\0"));
+        }
         let name = format.name();
         let reimport = scene.comp(name, 8, 8, rate, duration).unwrap();
         let asset = scene
@@ -924,5 +931,176 @@ fn embedded_p3_stills_return_to_the_working_space_within_one_level() {
         for (a, b) in got.into_iter().zip(want) {
             assert!((a - b).abs() <= 1.0 / 255.0, "{name}: {got:?} / {want:?}");
         }
+    }
+}
+
+const OUTPUT_GRAYS: [f64; 3] = [0.18, 0.5, 0.9];
+
+fn gray_scene(rate: FrameRate) -> (SceneBuilder, PrimPath, PrimPath) {
+    let mut scene = SceneBuilder::new();
+    let project = scene.prim("/project", "Project").unwrap();
+    scene
+        .set(&project, "ae:workingGamma", Value::Float(2.4))
+        .unwrap();
+    let comp = scene
+        .comp("gray", 24, 8, rate, rate.frame_to_time(1))
+        .unwrap();
+    for (j, gray) in OUTPUT_GRAYS.into_iter().enumerate() {
+        scene
+            .solid_layer(
+                &comp,
+                &format!("gray{j}"),
+                [gray, gray, gray, 1.],
+                [8, 8],
+                [j as f64 * 8., 0.],
+            )
+            .unwrap();
+    }
+    (scene, project, comp)
+}
+
+/// AE 26.2.1, 32 bpc. Read the file itself before footage interpretation.
+#[test]
+fn measured_gray_in_the_output_modules_matches_ae() {
+    use bae_render::export::{ExportFormat, ExportJob, ExportSettings, export_frames};
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = Renderer::new(gpu);
+    let dir = tempfile::tempdir().unwrap();
+    let rate = FrameRate::FPS_24;
+    let (mut scene, project, comp) = gray_scene(rate);
+    for (i, (space, linearize, format, mode, target, want)) in [
+        (
+            SRGB_NAME,
+            false,
+            ExportFormat::Png,
+            Some(false),
+            "Rec.709 Gamma 2.4",
+            135.,
+        ),
+        (
+            SRGB_NAME,
+            false,
+            ExportFormat::Png,
+            Some(true),
+            "Rec.709 Gamma 2.4",
+            55.,
+        ),
+        (
+            SRGB_NAME,
+            false,
+            ExportFormat::Tiff,
+            None,
+            "Rec.709 Gamma 2.4",
+            0.21405,
+        ),
+        (SRGB_NAME, true, ExportFormat::Png, None, "", 188.),
+        ("", false, ExportFormat::Exr, None, "", 0.18946537),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        scene
+            .set(&project, "working_space", Value::String(space.into()))
+            .unwrap();
+        scene
+            .set(&project, "linearize", Value::Bool(linearize))
+            .unwrap();
+        let path = dir.path().join(format!("patch{i}.{}", format.extension()));
+        let mut settings = ExportSettings::new(format, &path);
+        let png = format == ExportFormat::Png;
+        settings.bits = Some(if png { 8 } else { 32 });
+        settings.linear_light = mode;
+        settings.output_profile = target.into();
+        export_frames(
+            &mut renderer,
+            &mut AnimEvaluator::new(None),
+            &ExportJob {
+                stage: scene.stage(),
+                comp: &comp,
+                times: &[(Some(0), bae_model::Time::ZERO)],
+                rate,
+                request: &RenderRequest {
+                    purpose: bae_render::RenderPurpose::Final,
+                    depth: BitDepth::Float32,
+                    ..Default::default()
+                },
+                settings: &settings,
+                encoders: None,
+                preview: None,
+            },
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
+        let mut file = bae_media::MediaFormats::builtin()
+            .open(&path, &Default::default())
+            .unwrap();
+        let frame = file
+            .decode_cpu(&bae_media::FrameRequest {
+                full_floats: true,
+                ..bae_media::FrameRequest::new(0)
+            })
+            .unwrap();
+        let got = frame.pixel_f32(12, 4)[0] * if png { 255. } else { 1. };
+        eprintln!("gray case {i}: BAE {got}, AE {want}");
+        assert!((got - want).abs() <= if png { 1.0001 } else { 0.00005 });
+    }
+}
+
+/// AE 26.2.1 reimports its own float TIFF too bright when unmanaged.
+/// Keep output linear and check the whole trip through BAE instead.
+#[test]
+fn unmanaged_float_tiff_round_trips_three_gray_levels() {
+    use bae_render::export::{ExportFormat, ExportJob, ExportSettings, export_frames};
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = Renderer::new(gpu);
+    let dir = tempfile::tempdir().unwrap();
+    let rate = FrameRate::FPS_24;
+    let (mut scene, _, comp) = gray_scene(rate);
+    let path = dir.path().join("unmanaged.tif");
+    let mut settings = ExportSettings::new(ExportFormat::Tiff, &path);
+    settings.bits = Some(32);
+    export_frames(
+        &mut renderer,
+        &mut AnimEvaluator::new(None),
+        &ExportJob {
+            stage: scene.stage(),
+            comp: &comp,
+            times: &[(Some(0), bae_model::Time::ZERO)],
+            rate,
+            request: &RenderRequest {
+                purpose: bae_render::RenderPurpose::Final,
+                depth: BitDepth::Float32,
+                ..Default::default()
+            },
+            settings: &settings,
+            encoders: None,
+            preview: None,
+        },
+        None,
+        &mut |_| {},
+    )
+    .unwrap();
+    let reimport = scene
+        .comp("read", 24, 8, rate, rate.frame_to_time(1))
+        .unwrap();
+    let asset = scene
+        .footage_asset("float_tiff", &path, None, Some([24, 8]))
+        .unwrap();
+    scene
+        .layer(&reimport, "source", "footage", Some(&asset))
+        .unwrap();
+    let got = shown(&mut renderer, &scene, &reimport, BitDepth::Float32);
+    for (i, gray) in OUTPUT_GRAYS.into_iter().enumerate() {
+        let rgb = got[24 * 4 + 8 * i + 4];
+        eprintln!("TIFF 32: {gray} -> {rgb:?}");
+        assert!(
+            rgb.into_iter()
+                .all(|v| (f64::from(v) - gray).abs() <= 1. / 255.)
+        );
     }
 }
