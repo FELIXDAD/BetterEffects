@@ -1,0 +1,63 @@
+name: Feedback Windows window checks
+on:
+  push:
+    branches: [tmp/feedback-0214-windows]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 24
+          persist-credentials: false
+      - run: |
+          rustup show
+          New-Item -Type Directory -Force results, work/home, work/bae, work/scene
+          "FEEDBACK_DIR=$pwd\work\scene" >> $env:GITHUB_ENV
+          "BAE_HOME=$pwd\work\bae" >> $env:GITHUB_ENV
+          "HOME=$pwd\work\home" >> $env:GITHUB_ENV
+          "CARGO_HOME=$env:USERPROFILE\.cargo" >> $env:GITHUB_ENV
+          "RUSTUP_HOME=$env:USERPROFILE\.rustup" >> $env:GITHUB_ENV
+      - name: Confirm 25.x Save As wrote 26 before the format choice was added
+        shell: bash
+        run: |
+          set -o pipefail
+          files="apps/bae/src/document.rs apps/bae/src/document/saving.rs apps/bae/src/files.rs apps/bae/src/i18n.rs apps/bae/src/shell/dialogs.rs apps/bae/src/shell/win_save.rs crates/bae-host/src/aep.rs"
+          git restore --source=08961a1bcdd -- $files
+          trap 'git restore --source=HEAD -- $files' EXIT
+          if cargo test --locked -p bae-shell --lib -- save_as_25_keeps_that_version 2>&1 | tee results/before25.log | tail -28; then exit 1; fi
+          grep -F 'save_as_25_keeps_that_version_until_the_next_save_as ... FAILED' results/before25.log
+      - name: Save As, edit during Save, script, format question, failure, close and open
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p bae-shell --lib -- saved_folder_state_distinguishes_all_open saved_comps_and_times_come_back an_ae_project_opens_with_the_comps ae_copies_run_in_order a_late_ae_question_reports save_as_25_keeps_that_version aep_saves_on_the_worker another_save_queues_while_aep stale_ae_save an_ae_project_can_be_saved_without editing_goes_on_while_the_project_is_saved a_save_waiting_for_another_goes_with_its_project after_effects_projects_save_in_place_and_can_switch_to_bae versions_are_written_on_the_save_thread tick_waits_for_the_interval_and_for_changes the_same_state_is_copied_once a_failed_copy_is_retried_soon a_copy_for_an_older_after_effects_leaves_the_open_project_alone a_project_of_an_older_after_effects_is_saved_to_another_file --test-threads=1 2>&1 | tee results/queue.log | tail -65
+      - name: Verify the original stays intact on failed replacement and a file in use
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p bae-interop-ae --test update_aep -- backup_is_exact a_file_in_use_is_said 2>&1 | tee results/replace.log | tail -30
+      - name: Generate the project and measure Save As and auto-save
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p bae-host --test feedback_scene 2>&1 | tee results/scene.log | tail -24
+          cat save_as.rs >> apps/bae/src/document/aep.rs
+          cargo test --locked -p bae-shell --lib -- measure_feedback_background_steps --nocapture 2>&1 | tee results/save-as.log | tail -45
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: feedback-storage-windows
+          path: results/*.log
+          retention-days: 3
