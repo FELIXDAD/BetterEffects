@@ -1,0 +1,37 @@
+name: Update step checks
+on:
+  push:
+    branches: ['tmp/icons-update-lint']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Lint the updater and plug-in host on Linux
+        run: |
+          cargo clippy --locked -p bae-update -p bae-aex-host --all-targets --no-deps -- -D warnings
+      - name: Lint the Windows installer and the Windows-only plug-in tests
+        if: '!cancelled()'
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get install -y -q gcc-mingw-w64-x86-64
+          cargo clippy --locked --target x86_64-pc-windows-gnu -p bae-update --all-targets --no-deps -- -D warnings
+          cargo clippy --locked --target x86_64-pc-windows-gnu -p bae-aex-host -p bae-aex-runner --all-targets --no-deps -- -D warnings
