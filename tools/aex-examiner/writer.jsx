@@ -17,7 +17,7 @@
         }
         project.renderQueue.items.add(comp);
         project.save(file);
-        say([project.renderQueue.numItems, file.fsName].join("\t"));
+        return [project.renderQueue.numItems, file.fsName].join("\t");
     } finally {
         project.close(CloseOptions.DO_NOT_SAVE_CHANGES);
     }
