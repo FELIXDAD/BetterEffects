@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 27s
+     Running unittests src/lib.rs (target/debug/build/bae-media/9ddaa5b456114412/out/bae_media-9ddaa5b456114412)
+
+running 4 tests
+test export::tests::long_gop_codecs_default_to_a_keyframe_every_two_seconds ... ok
+test export::tests::conversions ... ok
+test export::tests::sequence_patterns ... ok
+test export::tests::settings_validation ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 233 filtered out; finished in 0.00s
+
