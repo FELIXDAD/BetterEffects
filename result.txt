@@ -1,0 +1,11 @@
+linux: of 6fb10434b8d29eac52f43b8ff9d09c2f2a77ad7f (tmp: train 371 of e92eed13b9b942d5a9c9f960a20d985a5e570ec2), 14:57 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.072s
+ok tools/git: Ran 8 tests in 1.432s
+ok tools/merge-train: Ran 70 tests in 11.314s
+ok tools/progress-web: Ran 15 tests in 7.447s
+ok 269s clippy
+ok 88s  -p bae-model --test every_released_version: 2 passed, 0 failed, 0 ignored
+ok 251s  -p bae-script: 168 passed, 0 failed, 1 ignored
+ok 127s  -p bae-agent --test command_schemas: 1 passed, 0 failed, 0 ignored
+linux: done, 12 minutes, 15:10 UTC
