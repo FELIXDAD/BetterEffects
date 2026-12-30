@@ -1,6 +1,6 @@
 //! The pictures of the Project panel's icon view: of the cells that are seen, made one by one when
 //! the view stands still, never while something plays, is rendered or dragged. A file has its first
-//! picture, a composition its own at its poster time, a sound what it looks like; a video has some
+//! picture, a composition its own at its poster time, a sound what it looks like; a video or sequence has some
 //! more, from its beginning to its end, once the pointer is on it. These previews are kept on
 //! the disk ([`super::store`]).
 
@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use bae_media::small::Small;
+use bae_media::{SequenceMode, small::Small};
 use bae_model::{Change, PrimPath, PrimView, psd::LayerImage};
 use bae_ui::PanelContext;
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
@@ -26,7 +26,7 @@ use crate::project::ItemKind;
 /// Pixels of a picture on the disk, for the largest cells; smaller ones have half as many.
 const LARGE: [u32; 2] = [480, 270];
 const HALF: [u32; 2] = [LARGE[0] / 2, LARGE[1] / 2];
-/// How many pictures a video has for the pointer, side by side in one on the disk.
+/// How many pictures a video or sequence has for the pointer, side by side in one on the disk.
 pub(crate) const MOMENTS: usize = 10;
 /// Parts of a sound.
 const PARTS: u32 = 240;
@@ -74,7 +74,69 @@ pub(super) struct Video {
     item: PrimPath,
     key: u64,
     file: PathBuf,
+    sequence: SequenceMode,
+    range: Option<(i64, i64)>,
     ctx: Context,
+}
+
+fn cell_key(
+    files: &Snapshot,
+    path: &std::path::Path,
+    item: &PrimView<'_>,
+    layer: Option<&LayerImage>,
+) -> u64 {
+    let key = key_of(files, path, layer);
+    let mode = crate::import::sequence_mode(item);
+    if mode == SequenceMode::Single {
+        return key;
+    }
+    let members = files
+        .sequences
+        .get(&(path.to_owned(), mode == SequenceMode::Alphabetical));
+    let mut hash = std::hash::DefaultHasher::new();
+    (key, mode, bae_model::asset::sequence_range(item), members).hash(&mut hash);
+    hash.finish()
+}
+
+enum HoverSource {
+    Movie(super::Movie),
+    Sequence(bae_media::ImageSequence),
+}
+
+impl HoverSource {
+    fn open(job: &Video) -> Option<Self> {
+        let mut sequence = match job.sequence {
+            SequenceMode::Single => return super::Movie::open(&job.file).map(Self::Movie),
+            SequenceMode::Alphabetical => {
+                bae_media::sequence::alphabetical_sequence(&job.file).ok()?
+            }
+            SequenceMode::Sequence => bae_media::sequence::detect_sequence(&job.file).ok()??,
+        };
+        if let Some((first, last)) = job.range {
+            sequence = sequence.within(first, last);
+        }
+        Some(Self::Sequence(sequence))
+    }
+
+    fn sample(&mut self, n: usize) -> Option<Small> {
+        // Sample each interval's midpoint. Wide arithmetic also handles sparse frame numbers.
+        let at =
+            |frames: u64| ((2 * n as u128 + 1) * u128::from(frames) / (2 * MOMENTS as u128)) as i64;
+        match self {
+            Self::Movie(movie) => movie.picture(at(movie.frames), HALF),
+            Self::Sequence(seq) => {
+                let frame = seq.first().checked_add(at(seq.len()))?;
+                if !seq.contains(frame) {
+                    return None;
+                }
+                let file = seq.path_for(frame);
+                if is_away(&file) {
+                    return None;
+                }
+                bae_media::small::of(&file, HALF).or_else(|| super::decoded(&file, None, HALF))
+            }
+        }
+    }
 }
 
 struct Made {
@@ -224,7 +286,7 @@ impl Cells {
             }
             return;
         }
-        let Some(mut movie) = super::Movie::open(&video.file) else {
+        let Some(mut source) = HoverSource::open(video) else {
             return;
         };
         let mut all = vec![None; MOMENTS];
@@ -232,9 +294,7 @@ impl Cells {
             if !wanted() {
                 return;
             }
-            // (The middle of its part: the very last picture is often a black one.)
-            let at = (2 * n as u64 + 1) * movie.frames / (2 * MOMENTS as u64);
-            if let Some(small) = movie.picture(at as i64, HALF) {
+            if let Some(small) = source.sample(n) {
                 tell(n, small.clone());
                 all[n] = Some(small);
             }
@@ -410,10 +470,16 @@ impl CellPictures {
         let mut holds = false;
         if let Some(kept) = self.kept.get_mut(path) {
             kept.seen = self.frame;
-            if kept.generation != files.generation && kind == ItemKind::Footage {
+            if kind == ItemKind::Footage
+                && (kept.generation != files.generation
+                    || (kept.revision != cx.stage.revision() && Media::of(item) == Media::Sequence))
+            {
                 let file = files.files.get(path)?;
-                if key_of(files, file, LayerImage::from_asset(item).as_ref()) == kept.key {
+                if cell_key(files, file, item, LayerImage::from_asset(item).as_ref()) == kept.key {
                     kept.generation = files.generation;
+                    kept.revision = cx.stage.revision();
+                } else {
+                    kept.generation = u64::MAX;
                 }
             }
             holds = kept.generation == files.generation && (kept.large || !self.large);
@@ -565,7 +631,7 @@ impl CellPictures {
         } else {
             let (view, file) = (cx.stage.prim(item)?, files.files.get(item)?);
             let layer = LayerImage::from_asset(&view);
-            let key = key_of(files, file, layer.as_ref());
+            let key = cell_key(files, file, &view, layer.as_ref());
             match Media::of(&view) {
                 Media::Sound => (key, Of::Sound(file.clone())),
                 // (A document of Illustrator's has one in it.)
@@ -597,7 +663,10 @@ impl CellPictures {
             if kept.generation != files.generation {
                 return None;
             }
-            let video = Media::of(&cx.stage.prim(&item)?) == Media::Video;
+            let video = matches!(
+                Media::of(&cx.stage.prim(&item)?),
+                Media::Video | Media::Sequence
+            );
             let whole = kept.moments.iter().filter(|m| m.is_some()).count() == MOMENTS;
             (video && !whole).then_some((item, kept.key))
         });
@@ -608,6 +677,7 @@ impl CellPictures {
             thumbnails.cells.under.forget();
         }
         if let Some((item, key)) = &video
+            && let Some(view) = cx.stage.prim(item)
             && let Some(file) = files.files.get(item)
             && let Some(worker) = thumbnails.worker()
         {
@@ -615,6 +685,8 @@ impl CellPictures {
                 item: item.clone(),
                 key: *key,
                 file: file.clone(),
+                sequence: crate::import::sequence_mode(&view),
+                range: bae_model::asset::sequence_range(&view),
                 ctx: ctx.clone(),
             });
             let _ = worker.try_send(Request::Wanted);
@@ -720,6 +792,39 @@ mod tests {
     }
 
     #[test]
+    fn hovering_respects_the_imported_range_and_alphabetical_order() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in (0..12u8).rev() {
+            let path = dir.path().join(format!("shot{n:02}.png"));
+            let mut png = png::Encoder::new(std::fs::File::create(path).unwrap(), 8, 8);
+            png.set_color(png::ColorType::Rgb);
+            let mut file = png.write_header().unwrap();
+            file.write_image_data(&[n * 20, 64, 200].repeat(64))
+                .unwrap();
+            file.finish().unwrap();
+        }
+        let mut job = Video {
+            item: PrimPath::new("/assets/shot").unwrap(),
+            file: dir.path().join("shot01.png"),
+            key: 5,
+            sequence: SequenceMode::Sequence,
+            range: Some((1, 10)),
+            ctx: Context::default(),
+        };
+        let reds = |job: &Video| {
+            let mut source = HoverSource::open(job).unwrap();
+            (0..MOMENTS)
+                .map(|i| source.sample(i).unwrap().rgba[0])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(reds(&job), (1..=10).map(|n| n * 20).collect::<Vec<_>>());
+        job.sequence = SequenceMode::Alphabetical;
+        job.range = None;
+        std::fs::rename(dir.path().join("shot11.png"), dir.path().join("first.png")).unwrap();
+        assert_eq!(reds(&job), [220, 0, 40, 60, 80, 100, 120, 160, 180, 200]);
+    }
+
+    #[test]
     fn hovering_samples_ten_different_frames_and_reuses_the_strip() {
         use bae_media::{
             AlphaMode, CpuFrame, EncodeSettings, FrameRate, MediaEncoders, PixelFormat, VideoCodec,
@@ -749,6 +854,8 @@ mod tests {
             item: PrimPath::new("/assets/colors").unwrap(),
             file: file.clone(),
             key: 5,
+            sequence: SequenceMode::Single,
+            range: None,
             ctx: Context::default(),
         };
         let sample = || {

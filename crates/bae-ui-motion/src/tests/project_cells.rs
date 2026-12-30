@@ -17,6 +17,7 @@ struct Cells {
     range: std::ops::Range<usize>,
     paths: Vec<PrimPath>,
     shown: Vec<Option<([usize; 2], egui::TextureId)>>,
+    hover: bool,
 }
 
 impl Cells {
@@ -27,6 +28,7 @@ impl Cells {
             range: 0..usize::MAX,
             paths: Vec::new(),
             shown: Vec::new(),
+            hover: false,
         }
     }
 }
@@ -43,6 +45,9 @@ impl Panel for Cells {
         }
         for item in &self.paths[self.range.start..self.range.end.min(self.paths.len())] {
             let view = cx.stage.prim(item).unwrap();
+            if self.hover {
+                self.pictures.moment(item, 0.5);
+            }
             let shown = self.pictures.picture(cx, &view, ItemKind::Footage, &files);
             self.shown.push(match shown {
                 Some(Shown::Image(texture)) => Some((texture.size(), texture.id())),
@@ -50,6 +55,45 @@ impl Panel for Cells {
             });
         }
         self.pictures.end(ui.ctx(), cx, &files);
+    }
+}
+
+#[test]
+fn hovering_a_sequence_loads_ten_moments() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = pictures(dir.path(), 10, [32, 18]);
+    let first = dir.path().join("picture 0 of them.png");
+    let import = h.run(
+        "item.import",
+        json!({"files":[{"path":first, "attrs":{
+            "kind":{"type":"enum","value":"sequence"},
+            "sequence:pattern":{"type":"string","value":"picture # of them.png"}
+        }}]}),
+    );
+    let item = PrimPath::new(import["items"][0].as_str().unwrap()).unwrap();
+    let mut cells = Cells::new(160.);
+    cells.paths.push(item.clone());
+    cells.hover = true;
+    settle(&h, &mut cells, |c| c.shown[0].is_some());
+    let start = Instant::now();
+    loop {
+        h.frame("project", &mut cells, Vec::new());
+        let moments: std::collections::HashSet<_> = (0..10)
+            .filter_map(|i| {
+                cells
+                    .pictures
+                    .moment(&item, (i as f32 + 0.5) / 10.)
+                    .map(|t| t.id())
+            })
+            .collect();
+        if moments.len() == 10 {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "missing hover frames: {moments:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 

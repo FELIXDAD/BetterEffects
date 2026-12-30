@@ -80,6 +80,7 @@ pub(crate) fn found(resources: &Resources) -> Arc<Snapshot> {
 pub(crate) struct Snapshot {
     pub files: Arc<HashMap<PrimPath, PathBuf>>,
     pub stamps: HashMap<PathBuf, Stamp>,
+    pub sequences: HashMap<(PathBuf, bool), u64>,
     pub generation: u64,
     items: Items,
     /// The movies whose sound cannot be read.
@@ -571,7 +572,8 @@ fn check(
         if let Some(&alphabetical) = inputs.sequences.get(item)
             && scanned.lock().unwrap().insert((path.clone(), alphabetical))
         {
-            sequence_stamps(&path, alphabetical, &mut scan.stamps);
+            let key = sequence_stamps(&path, alphabetical, &mut scan.stamps);
+            scan.sequences.insert((path.clone(), alphabetical), key);
         }
         let stamp = (info.len(), info.modified().ok());
         scan.stamps.insert(path.clone(), stamp);
@@ -621,6 +623,7 @@ fn check(
             all.files.extend(other.files);
             all.items.extend(other.items);
             all.stamps.extend(other.stamps);
+            all.sequences.extend(other.sequences);
             all.away.extend(other.away);
         }
         all
@@ -644,6 +647,7 @@ fn check(
         files: Arc::new(all.files),
         items: Arc::new(all.items),
         stamps: all.stamps,
+        sequences: all.sequences,
         away: all.away,
         generation: 0,
         silent: Vec::new(),
@@ -656,6 +660,7 @@ struct Scan {
     files: HashMap<PrimPath, PathBuf>,
     items: HashMap<PrimPath, Unavailable>,
     stamps: HashMap<PathBuf, Stamp>,
+    sequences: HashMap<(PathBuf, bool), u64>,
     away: HashSet<PathBuf>,
 }
 
@@ -665,12 +670,14 @@ fn sequence_stamps(
     first: &std::path::Path,
     alphabetical: bool,
     stamps: &mut HashMap<PathBuf, Stamp>,
-) {
+) -> u64 {
     use bae_media::sequence::{parse_numbered_name, same_sequence};
-    let Some(dir) = first.parent() else { return };
+    use std::hash::{Hash, Hasher};
+    let Some(dir) = first.parent() else { return 0 };
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+        return 0;
     };
+    let mut key = 0u64;
     let reference = first
         .file_name()
         .and_then(|s| s.to_str())
@@ -694,9 +701,15 @@ fn sequence_stamps(
             && let Ok(info) = entry.metadata()
             && info.is_file()
         {
-            stamps.insert(member, (info.len(), info.modified().ok()));
+            let stamp = (info.len(), info.modified().ok());
+            let mut hash = std::hash::DefaultHasher::new();
+            (&member, stamp).hash(&mut hash);
+            // Directory enumeration order can change between scans.
+            key = key.wrapping_add(hash.finish());
+            stamps.insert(member, stamp);
         }
     }
+    key
 }
 
 /// AE's icon of a missing item: colour bars over a grey ramp.
@@ -794,6 +807,7 @@ mod tests {
         let (previous, changed) = refresh();
         assert_eq!(previous.generation, snapshot.generation);
         assert_ne!(previous.generation, changed.generation);
+        assert_ne!(previous.sequences, changed.sequences);
         assert_eq!(changed.stamps[&member].0, 7);
         std::fs::remove_file(&first).unwrap();
         let (_, offline) = refresh();

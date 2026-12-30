@@ -620,9 +620,9 @@ impl ProjectPanel {
         let media = Media::of(item);
         let show_tag = r.width() > 55.;
         let missing = self.unavailable.contains_key(path);
-        let at = hover
-            .flatten()
-            .filter(|_| media == Media::Video && !missing && kind == ItemKind::Footage);
+        let at = hover.flatten().filter(|_| {
+            matches!(media, Media::Video | Media::Sequence) && !missing && kind == ItemKind::Footage
+        });
         let pic = &mut self.grid.pictures;
         let moment = at
             .and_then(|at| pic.moment(path, at))

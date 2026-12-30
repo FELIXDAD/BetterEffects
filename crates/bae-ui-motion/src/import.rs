@@ -470,7 +470,7 @@ fn selected_footage(cx: &PanelContext<'_>, session: &SharedSession) -> Vec<PrimP
 }
 
 /// How a footage item's file is read again.
-fn sequence_mode(item: &bae_model::PrimView<'_>) -> SequenceMode {
+pub(crate) fn sequence_mode(item: &bae_model::PrimView<'_>) -> SequenceMode {
     if item.value("kind").and_then(|v| v.as_str()) != Some("sequence") {
         SequenceMode::Single
     } else if item
