@@ -497,7 +497,7 @@ soft-tint/
    Windows（把路径换成你解压 BAE 的地方）：
 
    ```powershell
-   Set-Alias bae "C:\BAE\bae.exe"
+   function bae { [Console]::OutputEncoding = [Text.Encoding]::UTF8; & "C:\BAE\bae.exe" @args | Out-Host }
    ```
 
    → 你应该看到命令没有报错。
@@ -541,6 +541,8 @@ soft-tint/
    ./bae-plugin.json
    两个文件一起放进 Release：别人从你的仓库安装，靠的是小的那个。
    ```
+
+   **说明**：`size` 和 `sha256` 后面的数，每个插件都不一样。
 
    **注意**：不可以改这两个文件的名字，也不可以改里面的内容。
 

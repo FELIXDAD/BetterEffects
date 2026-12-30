@@ -494,7 +494,7 @@ soft-tint/
    Windows (replace the path with the folder where you unzipped BAE):
 
    ```powershell
-   Set-Alias bae "C:\BAE\bae.exe"
+   function bae { [Console]::OutputEncoding = [Text.Encoding]::UTF8; & "C:\BAE\bae.exe" @args | Out-Host }
    ```
 
    → You see no error.
@@ -538,6 +538,8 @@ soft-tint/
    ./bae-plugin.json
    Put both files into the release: people install from the repository by the small one.
    ```
+
+   **Note**: The numbers after `size` and `sha256` are different for each plug-in.
 
    **Caution**: You must not change the names or the contents of these two files.
 
