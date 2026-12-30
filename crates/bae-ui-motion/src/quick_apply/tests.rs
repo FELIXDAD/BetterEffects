@@ -266,43 +266,39 @@ impl Fx {
     }
 }
 
-/// The mark at the end of the bar is decoration, including when
-/// clicking it brings the invisible background to the front.
+/// Dismiss by clicking outside, then open the console at the same place.
+/// Clicking the decorative mark must leave the buttons usable.
 #[test]
-fn the_console_remains_clickable_after_the_blue_mark() {
+fn the_console_remains_clickable_after_reopening() {
     let fx = Fx::new(&[0]);
-    for raise_background in [false, true] {
+    let open = || {
         fx.frame(vec![Event::PointerMoved(Pos2::new(600.0, 400.0))]);
         fx.console();
-        let top = fx
-            .quick()
-            .open
-            .lock()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .at
-            .unwrap()
-            .round();
-        let at = |back| top + vec2(397.0 - back, 22.0);
-        let outside = fx.ctx.layer_id_at(Pos2::new(20.0, 20.0)).unwrap();
-        assert!(fx.click_at(at(23.0)).is_empty());
-        assert!(fx.is_open());
-        if raise_background {
-            fx.ctx.move_to_top(outside);
-            fx.frame(vec![]);
-        }
-        let camera = fx.click_at(at(195.0));
-        assert!(
-            camera.iter().any(|inv| inv.id == crate::frames::KEEP),
-            "camera did not receive a click, background raised = {raise_background}"
-        );
-        assert!(fx.is_open());
-        fx.click_at(at(66.0));
-        assert!(fx.quick().settings.lock().unwrap().is_some());
-        fx.press(Key::Escape, Modifiers::NONE);
-        assert!(!fx.is_open());
-    }
+    };
+    open();
+    fx.click_at(Pos2::new(20.0, 20.0));
+    assert!(!fx.is_open());
+    open();
+    // The 397-point bar is centered on x=600. Its right edge is at x=799.
+    let top = fx
+        .quick()
+        .open
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .at
+        .unwrap();
+    let at = |back| top.round() + vec2(397.0 - back, 22.0);
+    assert!(fx.click_at(at(23.0)).is_empty());
+    assert!(fx.is_open());
+    let camera = fx.click_at(at(195.0));
+    assert!(camera.iter().any(|inv| inv.id == crate::frames::KEEP));
+    assert!(fx.is_open());
+    fx.click_at(at(66.0));
+    assert!(fx.quick().settings.lock().unwrap().is_some());
+    fx.press(Key::Escape, Modifiers::NONE);
+    assert!(!fx.is_open());
 }
 
 const BLUR: &str = "ADBE Gaussian Blur 2";
