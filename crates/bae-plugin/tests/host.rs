@@ -49,8 +49,8 @@ fn write_package(root: &Path, version: &str) -> PathBuf {
 fn a_project_does_not_install_its_own_page() {
     let tmp = tempfile::tempdir().unwrap();
     let root = write_package(tmp.path(), "1.0.0");
-    let text = manifest("1.0.0").replace("api = \"0.1\"", "api = \"1.1\"")
-        + "host = '>=0.2.14'\n[[panel]]\nid='graph'\nname='Graph'\npage='index.html'\n";
+    let text = manifest("1.0.0").replace("api = \"0.1\"", "api = \"1.1\"\nhost = '>=0.2.14'")
+        + "[[panel]]\nid='graph'\nname='Graph'\npage='index.html'\n";
     std::fs::write(root.join("bae-plugin.toml"), text).unwrap();
     std::fs::write(root.join("index.html"), "<body>").unwrap();
     let mut regs = EffectRegistries::default();
