@@ -1201,8 +1201,23 @@ fn serve() -> u8 {
                 let answer = bae_aex_runner::with_scripts(&mut script, || match dialog.action {
                     DialogAction::Event(event) => {
                         let pick = pick_through(line.clone());
-                        let frames = frames_through(line, pictures.clone());
-                        module.event(&mut editors, *dialog, event, Asks { frames, pick })
+                        let frames = frames_through(line.clone(), pictures.clone());
+                        module.event_with_editor(
+                            &mut editors,
+                            *dialog,
+                            event,
+                            Asks { frames, pick },
+                            || {
+                                #[cfg(windows)]
+                                if interactive
+                                    && (bae_aex_host::windows::editor_open()
+                                        || (bae_aex_runner::has_idle_hooks()
+                                            && bae_aex_runner::wants_idle_time()))
+                                {
+                                    serve_editor(comp, &mut scripts_through(line));
+                                }
+                            },
+                        )
                     }
                     DialogAction::Sound(block) => {
                         let mut before = sound_through(line);
@@ -1217,14 +1232,6 @@ fn serve() -> u8 {
                         module.answer(*dialog, asks)
                     }
                 });
-                #[cfg(windows)]
-                if interactive
-                    && answer.is_ok()
-                    && (bae_aex_host::windows::editor_open()
-                        || (bae_aex_runner::has_idle_hooks() && bae_aex_runner::wants_idle_time()))
-                {
-                    serve_editor(comp, &mut script);
-                }
                 match answer {
                     Ok(mut r) => {
                         r.again = bae_aex_runner::host::wants_frames_again();
@@ -1303,7 +1310,7 @@ fn serve_editor(comp: Option<CompInfo>, script: &mut bae_aex_runner::Script<'_>)
     };
     const OPENS_WITHIN: Duration = Duration::from_secs(2);
     const LOOKS: Duration = Duration::from_millis(250);
-    let started = Instant::now();
+    let mut started = Instant::now();
     let mut opened = false;
     loop {
         // SAFETY: read and dispatch only the calling thread's own messages.
@@ -1322,8 +1329,16 @@ fn serve_editor(comp: Option<CompInfo>, script: &mut bae_aex_runner::Script<'_>)
             opened = true;
         } else {
             let wants = bae_aex_runner::wants_idle_time();
+            if opened {
+                if !bae_aex_runner::has_idle_hooks() || !wants {
+                    return;
+                }
+                // A window can request idle time as it closes.
+                started = Instant::now();
+                opened = false;
+            }
             let within = if wants { OPENS_WITHIN } else { LOOKS };
-            if opened || started.elapsed() >= within {
+            if started.elapsed() >= within {
                 return;
             }
         }

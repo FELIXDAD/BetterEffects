@@ -317,6 +317,27 @@ mod tests {
     use bae_aex_host::ipc::{Dialog, DialogAction, DialogResult};
     use bae_aex_host::ui::{DrawCmd, PathEl, UiEventKind};
 
+    thread_local! {
+        /// The editor's last change, made after the event returned.
+        static LATE: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn the_editor_finishes_before_its_sequence_is_packed() {
+        let _canvas = canvas();
+        let module = set_up("Number", number::<true>);
+        let mut editors = Editors::default();
+        let click = event(UiEventKind::Click, 12, 1);
+        let request = question(DialogAction::Event(click), 0.0, None);
+        let result = module
+            .event_with_editor(&mut editors, request, click, Asks::none(), || {
+                LATE.set(Some(42));
+            })
+            .unwrap();
+        assert_eq!(bytes(&result), Some(&b"F*"[..]));
+        module.close_all(editors);
+    }
+
     /// An effect with a number in its sequence data, which a click, a drag and
     /// the watched parameter set, and which is as wide as the bar it draws. It
     /// works with `b'L'` and the number, which is never saved: `b'F'` and the
@@ -385,7 +406,13 @@ mod tests {
                         number => new(b'F', number),
                     };
                 }
-                GET_FLAT => o.sequence_data = new(b'F', *has(i.sequence_data, b'L')),
+                GET_FLAT => {
+                    let live = has(i.sequence_data, b'L');
+                    if let Some(value) = LATE.take() {
+                        *live = value;
+                    }
+                    o.sequence_data = new(b'F', *live);
+                }
                 c if c == ae::PF_Cmd_SEQUENCE_SETDOWN as u32 => {
                     has(i.sequence_data, b'L');
                     host_dispose_handle(i.sequence_data);
