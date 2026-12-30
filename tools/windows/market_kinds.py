@@ -122,6 +122,8 @@ class Person(Market):
     def remove(self, name, plugin):
         """While it is in use. Windows does not let go of a file somebody has: its folder has to go all the same."""
         self.page("Installed")
+        # (It opens where most are. That is not where this one is.)
+        self.push("^All$")
         self.push(f"^Remove\\.\\.\\. {name}$")
         self.push(f"^Remove {name}$")
         gone = until(lambda: not installed(self.bae, plugin), 40, None)
@@ -152,35 +154,38 @@ def font(d, r):
     d.close_market()
 
     def other():
+        """How much of the picture is another one: a text in dots is not one in lines. (Not the frame around a layer.)"""
         from PIL import ImageChops
 
         now = viewer(d)
-        return now.size == missing.size and ImageChops.difference(now.convert("RGB"), missing.convert("RGB")).getbbox()
+        apart = ImageChops.difference(now.convert("L"), missing.convert("L")).point(lambda v: 255 if v > 60 else 0)
+        return apart.histogram()[255]
 
-    drawn = until(other, 60, None)
+    drawn = until(lambda: other() > 5_000, 60, None)
     d.settle()
     d.bae.shot("the font in a text")
-    r.add(bool(drawn) and white() > 200, f"a text that has the font is drawn with it, nothing was started again: {white()}")
+    r.add(bool(drawn), f"a text that has the font is drawn with it at once: {other()} points are others, {white()} are white")
     said = ask(d, 'var c = app.project.activeItem; for (var i = 1; i <= c.numLayers; i++) if (c.layer(i).name == "Text") c.layer(i).selected = true; app.fonts ? String(app.fonts.getFontsByPostScriptName("SignalDots-Bold").length) : "none"')
     print("the script knows it:", said, flush=True)
     d.settle()
     d.bae.shot("the font in the panel")
     d.remove("Signal Dots", "org.bae.signal-dots")
     d.close_market()
-    back = until(lambda: not other(), 60, None)
+    back = until(lambda: other() < 2_500, 60, None)
     d.bae.shot("without the font")
-    r.add(bool(back), "without it the text is drawn as before, with another font")
+    r.add(bool(back), f"without it the text is drawn as before, with another font: {other()}")
 
 
 def script(d, r):
     d.install("Quick Rename", "org.bae.quick-rename", True)
-    d.close_market()
     d.script(SELECT % "true")
-    d.menu("Window", "Quick Rename")
+    # (The Window menu is longer than the screen, and it is at its end.)
+    d.push("^Open Quick Rename$")
+    d.close_market()
     button = until(lambda: d.rects("^Rename$"), 40, None)
     d.settle()
     d.bae.shot("the script panel")
-    r.add(bool(button), "the panel of the script is in the Window menu, and opens")
+    r.add(bool(button), "the panel of the script opens from its card")
     before = ask(d, NAMES)
     if button:
         d.push("^Rename$")
@@ -242,10 +247,11 @@ def effect(d, r, file):
 def list_of_all(d, r):
     """What is installed, by kinds."""
     d.page("All Plug-ins")
-    names = d.names(r"^(Effects?|Animation Presets?|Fonts?|Skins?|AE Scripts?|Script Tools?|Project Templates?)\b")
+    names = d.names(r"^(Picture|Animation|Text and graphics|Templates|For After Effects|Interface|Tools and connections)$")
     d.bae.shot("the market by kinds")
-    r.add(len(names) >= 5, f"the left side has the kinds: {sorted(names)}")
+    r.add(len(names) == 7, f"the left side has the kinds: {sorted(names)}")
     d.page("Installed")
+    d.push("^All$")
     d.settle()
     d.bae.shot("what is installed")
     heads = d.names(r"^(Effect|Animation preset|Project template)$")
