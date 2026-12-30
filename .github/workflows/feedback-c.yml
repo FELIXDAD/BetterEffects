@@ -1,0 +1,84 @@
+name: Save revision and plugin timeouts
+on:
+  push:
+    branches: [tmp/feedback-c-save-compare]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+  XDG_RUNTIME_DIR: /tmp
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - run: |
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-c
+          cache-on-failure: true
+          cache-all-crates: true
+      - name: Measure save once with a generated project
+        run: |
+          set -eo pipefail
+
+          export FEEDBACK_DIR="$RUNNER_TEMP/scene"
+          export BAE_HOME="$RUNNER_TEMP/bae"
+          export CARGO_HOME="$HOME/.cargo"
+          export RUSTUP_HOME="$HOME/.rustup"
+          export HOME="$RUNNER_TEMP/home"
+          mkdir -p "$HOME" "$BAE_HOME"
+          for keep in no yes; do
+            export FEEDBACK_DIR="$RUNNER_TEMP/scene-$keep" KEEP=$keep
+            cargo test --locked -q -p bae-host --test save_cost -- --nocapture 2>&1 | tee -a after-memory.txt | tail -40
+          done
+      - name: Expect failures before the fix
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          failed=0
+          git restore --source=bb11bd07976 --worktree -- crates
+          for entry in "bae-model --test single_file a_desktop_save_keeps"; do
+            log=before-${entry%% *}.txt
+            cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
+          done
+          true
+      - name: After the fix
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          failed=0
+          git restore -- crates
+          for entry in "bae-model --test single_file -- a_desktop_save_keeps a_save_keeps_what_someone_else_saved" "bae-aex-host --lib a_plugin_that_hangs_on_a_quiet_question" "bae-host --lib an_unanswered_state_request"; do
+            log=after-${entry%% *}.txt
+            cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
+          done
+          exit "$failed"
+      - name: Format and lint
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          cargo fmt --all -- --check > format.txt
+          cargo clippy --locked -q -p bae-model -p bae-aex-host -p bae-aex -p bae-host --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee lint.txt
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: focused
+          path: |
+            before-*.txt
+            after-*.txt
+            format.txt
+            lint.txt
+          retention-days: 1
