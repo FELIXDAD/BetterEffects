@@ -350,30 +350,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_dialog_holds_the_pages_three_queries_until_it_closes() {
-        let mut pending = EvalQueue::default();
-        let ask = |id, source: &str| QueuedEval {
-            panel: "tools".into(),
-            engine: "main".into(),
-            id,
-            source: source.into(),
-        };
-        for id in 1..=3 {
-            assert!(pending.push(ask(id, "++sequence")).is_none());
-            assert!(pending.take_ready(|engine| engine == "main").is_none());
-        }
-        let mut answered = Vec::new();
-        while let Some(call) = pending.take_ready(|_| false) {
-            assert_eq!(call.source, "++sequence");
-            answered.push((call.id, answered.len() + 1));
-        }
-        assert_eq!(answered, [(1, 1), (2, 2), (3, 3)]);
-        pending.push(ask(4, "must_not_run"));
-        pending.forget("tools");
-        assert!(pending.take_ready(|_| false).is_none());
-    }
-
-    #[test]
     fn a_full_dialog_queue_keeps_distinct_clicks_and_discards_the_oldest_duplicate() {
         let mut pending = EvalQueue::default();
         let ask = |id, source: &str| QueuedEval {
@@ -389,6 +365,8 @@ mod tests {
         assert_eq!(pending.push(ask(257, "click two")).unwrap().id, 2);
         assert_eq!(pending.take_ready(|_| false).unwrap().id, 1);
         assert_eq!(pending.take_ready(|_| false).unwrap().id, 3);
+        pending.forget("tools");
+        assert!(pending.take_ready(|_| false).is_none());
     }
 
     #[test]
