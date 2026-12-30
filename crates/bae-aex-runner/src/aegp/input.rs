@@ -120,7 +120,7 @@ unsafe extern "C" fn set(h: Handle, options: Options, old: *mut Options) -> Err 
     })
 }
 
-unsafe extern "C" fn get(h: Handle, out: *mut Options) -> Err {
+unsafe extern "C" fn input_options(h: Handle, out: *mut Options) -> Err {
     // SAFETY: the plug-in supplies a writable slot for the borrowed handle.
     let Some(out) = (unsafe { fresh(out) }) else {
         return bad();
@@ -137,7 +137,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
     }
     #[rustfmt::skip]
     let given = [
-        f!("AEGP_GetInSpecOptionsHandle", get, *mut Options),
+        f!("AEGP_GetInSpecOptionsHandle", input_options, *mut Options),
         f!("AEGP_SetInSpecOptionsHandle", set, Options, *mut Options),
         f!("AEGP_GetInSpecFilePath", file, *mut ae::AEGP_MemHandle),
         f!("AEGP_SetInSpecNativeFPS", fps, i32),
