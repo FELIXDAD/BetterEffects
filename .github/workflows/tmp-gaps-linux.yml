@@ -1,0 +1,75 @@
+name: tmp gaps linux
+on:
+  push:
+    branches: ['tmp/gaps-linux-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 25
+          persist-credentials: false
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/gaps-work/home" "$RUNNER_TEMP/gaps-work/bae"
+          rustup toolchain install || rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+      - name: Check focused footage and menu regressions
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/results"
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          export HOME="$RUNNER_TEMP/gaps-work/home" BAE_HOME="$RUNNER_TEMP/gaps-work/bae"
+          failures=0
+          focused() {
+            cargo test --locked -p bae-ui-motion --lib -- "$@" --test-threads=1 --nocapture
+          }
+          cargo fmt --all -- --check 2>&1 | tee "$out/format.log" | tail -60 || failures=1
+          git switch --detach e25e9d8800d
+          if focused preserve_rgb_overrides_linear_light_until_undone 2>&1 |tee "$out/rgb-red.log"|tail -20; then failures=1; fi
+          if cargo test --locked -p bae-interop-ae --test aep_layout -- footage_with_the_colors_of_a_solid_is_mended 2>&1 |tee "$out/aep-red.log"|tail -20; then failures=1; fi
+          for name in rgb aep; do grep -q '0 passed; 1 failed' "$out/$name-red.log" || failures=1; done
+          git switch --detach 67796deb48e
+          focused preserve_rgb_overrides_linear_light_until_undone invert_alpha_round_trips linear_light_round_trips 2>&1 |tee "$out/rgb.log"|tail -30 || failures=1
+          cargo test --locked -p bae-interop-ae --test aep_layout -- footage_with_the_colors_of_a_solid_is_mended 2>&1 |tee "$out/aep.log"|tail -30 || failures=1
+          cargo test --locked -p bae-interop-ae --lib -- preserve_rgb_on_a_kept_source_only_changes_the_flag the_profile_in_a_picture_is_found 2>&1 |tee "$out/source.log"|tail -30 || failures=1
+          cargo test --locked -p bae-model --test project -- preserve_rgb_survives_an_unrelated_edit_and_resave 2>&1 |tee "$out/project.log"|tail -25 || failures=1
+          git switch --detach 74324bf564b
+          cargo test --locked -p bae-model --test project -- preserve_rgb_survives_an_unrelated_edit_and_resave 2>&1 |tee "$out/legacy.log"|tail -25 || failures=1
+          git switch --detach 67c9057571a
+          if focused animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers recent_script_shortcut_repeats_only_the_first_available_entry 2>&1 |tee "$out/menu-red.log"|tail -25; then failures=1; fi
+          grep -q '0 passed; 2 failed' "$out/menu-red.log" || failures=1
+          git switch --detach 5936785ab26
+          focused animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers recent_script_shortcut_repeats_only_the_first_available_entry runs_with_the_session_and_reports_alerts catalog_doc_is_up_to_date ae_default_shortcuts_of_working_commands_are_bound 2>&1 |tee "$out/menu.log"|tail -35 || failures=1
+          df -h .
+          exit "$failures"
+      - name: Check the affected UI crates
+        if: always()
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/results"
+          git switch --detach "$GITHUB_SHA"
+          failures=0
+          cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-model -p bae-motion -p bae-render -p bae-interop-ae --all-targets -- -D warnings 2>&1 | tee "$out/lint.log" | tail -80 || failures=1
+          git switch --detach 5936785ab26
+          cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-catalog --all-targets -- -D warnings 2>&1 | tee "$out/menu-lint.log" | tail -60 || failures=1
+          for v in CC CXX AR RANLIB; do export "${v}_x86_64_pc_windows_msvc=$PWD/tools/ci/no_cc.sh"; done
+          cargo clippy --locked --no-deps --keep-going --target x86_64-pc-windows-msvc -p bae-shell --all-targets -- -D warnings 2>&1 | tee "$out/shell.log" | tail -100 || failures=1
+          df -h .
+          exit "$failures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-compat
+          path: ${{ runner.temp }}/results
+          retention-days: 3
