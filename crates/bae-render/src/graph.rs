@@ -7330,11 +7330,9 @@ impl Builder<'_, '_> {
             let id = self.composited(nested, Some(nested), 0, roi, scale, depth + 1, true)?;
             return Ok(Some((id, true)));
         }
-        // (An adjustment layer is what is below it, while it is there.)
-        let there = layer.in_point <= at.time && at.time < layer.out_point;
-        if matches!(dep.stage, LayerStage::BeforeEffect { .. })
-            && (!layer.active || layer.adjustment && !there)
-        {
+        // comp_beyond also supplies the backdrop outside an adjustment
+        // layer's in and out points (AE 26.2.1, SmartFX checkout_layer).
+        if matches!(dep.stage, LayerStage::BeforeEffect { .. }) && !layer.active {
             return Ok(None);
         }
         let mut stage = dep.stage.clone();
