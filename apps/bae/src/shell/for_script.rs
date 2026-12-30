@@ -65,9 +65,15 @@ impl Shell {
                 .get("result")
                 .filter(|_| output["error"].is_null())
                 .ok_or(());
-            let text = bae_cep::bridge::eval_result(value);
-            self.cep
-                .run(&panel, &bae_cep::bridge::reply(callback, &text));
+            if value.is_err() {
+                let detail = output["error"].as_str().unwrap_or("evalScript");
+                self.cep.run(&panel, &bae_cep::bridge::notice(detail));
+            }
+            if callback != 0 {
+                let text = bae_cep::bridge::eval_result(value);
+                self.cep
+                    .run(&panel, &bae_cep::bridge::reply(callback, &text));
+            }
         }
         outcome
     }

@@ -33,6 +33,8 @@ fn scripts() -> &'static [String; 3] {
 #[derive(Clone, Debug)]
 pub struct PageConstants {
     pub extension_id: String,
+    /// Localized heading for a failure in the page or its host script.
+    pub script_error: String,
     /// [`crate::host::environment`].
     pub host_environment: String,
     /// [`crate::host::system_paths`].
@@ -79,6 +81,7 @@ pub struct PageConstants {
 pub fn bootstrap(page: &PageConstants) -> String {
     let constants = json!({
         "extensionId": page.extension_id,
+        "scriptError": page.script_error,
         "hostEnvironment": page.host_environment,
         "systemPaths": page.system_paths,
         "extensions": page.extensions,
@@ -270,6 +273,15 @@ impl EvalQueue {
     }
 }
 
+/// Shows a failure in the calling panel, even if it did not ask for a callback.
+pub fn notice(detail: &str) -> String {
+    let detail = crate::quiet::quiet(detail)
+        .chars()
+        .take(180)
+        .collect::<String>();
+    format!("window.__bae_cep.notice({});", json!(detail))
+}
+
 /// Script answering `evalScript` callback `id` with `result`.
 pub fn reply(id: u64, result: &str) -> String {
     format!("window.__bae_cep.reply({id}, {});", json!(result))
@@ -436,6 +448,7 @@ mod tests {
     fn bootstrap_and_calls_are_javascript_strings() {
         let page = PageConstants {
             extension_id: "com.a.panel".into(),
+            script_error: "Script error".into(),
             host_environment: r#"{"appName":"AEFT"}"#.into(),
             system_paths: json!({"extension": "file:///x"}),
             extensions: vec![json!({"id": "com.a.panel"})],

@@ -66,8 +66,27 @@
     }
   }
 
+  // An extension may ignore evalScript's callback. Keep one short notice in
+  // its own view, including when it floats above the app's status bar.
+  var warning;
+  function notice(detail) {
+    if (!document.documentElement || !BAE.scriptError) return;
+    if (!warning) {
+      warning = document.createElement("div");
+      warning.setAttribute("role", "status");
+      warning.style.cssText = "position:fixed;bottom:4px;left:4px;right:4px;z-index:2147483647;" +
+        "background:#302c29;color:#fff;padding:6px;max-height:40vh;overflow:hidden;" +
+        "font:13px/1.35 sans-serif;overflow-wrap:anywhere;white-space:normal";
+      warning.style.pointerEvents = "none";
+      document.documentElement.appendChild(warning);
+      setTimeout(function () { warning.remove(); warning = null; }, 4500);
+    }
+    warning.textContent = BAE.scriptError + (detail ? " · " + String(detail).slice(0, 180) : "");
+  }
+
   // BAE calls these (WebView.evaluate_script).
   window.__bae_cep = {
+    notice: notice,
     reply: function (id, result) {
       var fn = callbacks[id];
       delete callbacks[id];
@@ -108,6 +127,7 @@
     },
     // The page called what BAE has not: once for each name.
     missing: function (name) {
+      notice(name);
       if (told[name]) {
         return;
       }
@@ -145,6 +165,7 @@
   }
   window.addEventListener("error", function (event) {
     if (!event.message) return;
+    notice(event.message);
     var where = (event.filename || "").split("/").pop();
     log(event.message + (where ? " (" + where + ":" + event.lineno + ")" : ""));
   });
@@ -167,6 +188,7 @@
     };
   });
   window.addEventListener("unhandledrejection", function (event) {
+    notice(said(event.reason));
     log("unhandled rejection: " + said(event.reason));
   });
 

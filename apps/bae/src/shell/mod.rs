@@ -3949,12 +3949,11 @@ impl Shell {
                     lost.panel,
                     lost.id
                 );
+                let page = bae_ui::PanelId::new(lost.panel);
+                self.cep.run(&page, &bridge::notice("evalScript"));
                 if lost.id != 0 {
                     let error = bridge::eval_result(Err(()));
-                    self.cep.run(
-                        &bae_ui::PanelId::new(lost.panel),
-                        &bridge::reply(lost.id, &error),
-                    );
+                    self.cep.run(&page, &bridge::reply(lost.id, &error));
                 }
             }
         } else if let Some(result) = self.cep_eval(event_loop, panel, loaded, &script, id)
@@ -3991,14 +3990,18 @@ impl Shell {
             self.request_redraw();
         }
         if let Some(id) = report.as_ref().ok().and_then(|r| r.dialog) {
-            if callback != 0 {
-                self.cep_dialogs.insert(id, (panel.clone(), callback));
-            }
+            self.cep_dialogs.insert(id, (panel.clone(), callback));
             self.request_redraw();
             return None;
         }
         Some(match report.ok() {
             Some(report) if report.error.is_none() => {
+                if let Some(call) = report.log.iter().find_map(|line| {
+                    line.strip_suffix(": BAE has no such command, nothing was done")
+                        .filter(|s| s.starts_with("app.executeCommand("))
+                }) {
+                    self.cep.run(panel, &bae_cep::bridge::notice(call));
+                }
                 if let Some(at) = report.error_at
                     && self.cep_last_caught.get(panel) != Some(&at)
                 {
@@ -4009,11 +4012,12 @@ impl Shell {
                 bae_cep::bridge::eval_result(Ok(&report.result))
             }
             report => {
+                let detail = report
+                    .as_ref()
+                    .and_then(|r| r.error.as_deref())
+                    .unwrap_or("evalScript");
+                self.cep.run(panel, &bae_cep::bridge::notice(detail));
                 if code.contains("evalFile") || code.contains(".show(") {
-                    let detail = report
-                        .as_ref()
-                        .and_then(|r| r.error.as_deref())
-                        .unwrap_or_default();
                     self.set_notice(format!(
                         "{} · {}: {}",
                         loaded.extension.id,

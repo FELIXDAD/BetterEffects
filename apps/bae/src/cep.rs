@@ -896,6 +896,7 @@ impl PageInfo {
         let curl = bae_platform::curl::program();
         bae_cep::bridge::PageConstants {
             extension_id: loaded.extension.id.clone(),
+            script_error: tr("Script error").to_owned(),
             host_environment: self.environment.clone(),
             system_paths: bae_cep::host::system_paths(
                 &bae_cep::host::SystemPaths {
