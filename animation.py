@@ -29,3 +29,16 @@ else:
     errors=[abs(samples[3*i+c]-v) for i in range(65536) for c,v in enumerate((i>>8,i&255,128))]
     print('Ramp RGB MAE',sum(errors)/len(errors),'max',max(errors))
     assert sum(errors)/len(errors)<10
+
+    old=Image.open(p/'whole.gif')
+    new=Image.open(p/'patches.gif')
+    assert old.n_frames==new.n_frames==30
+    total=0
+    for i in range(30):
+        old.seek(i);new.seek(i)
+        assert new.info['duration']>=20
+        total+=new.info['duration']
+        assert old.convert('RGBA').tobytes()==new.convert('RGBA').tobytes(), i
+    assert total==1000
+    print('384 x 216 x 30 identical frame pixels at 60->30 fps; 1000ms', (p/'whole.gif').stat().st_size, '->', (p/'patches.gif').stat().st_size)
+    assert (p/'patches.gif').stat().st_size<(p/'whole.gif').stat().st_size

@@ -49,6 +49,10 @@ jobs:
           export ANIMATION_DIR="$RUNNER_TEMP/anim"
           python3 animation.py
           cp animated.rs crates/bae-media/tests/animated.rs
+          git restore --source=a3ee59de8f2 -- crates/bae-media/src/gif/write.rs
+          trap 'git restore --source=HEAD -- crates/bae-media/src/gif/write.rs' EXIT
+          WHOLE_FRAMES=1 cargo test --locked -p bae-media --test animated gif_size -- --nocapture
+          git restore --source=HEAD -- crates/bae-media/src/gif/write.rs
           cargo test --locked -p bae-media --test animated -- --nocapture
           python3 animation.py check
       - name: Check both system backends
