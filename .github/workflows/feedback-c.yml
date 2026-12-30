@@ -1,0 +1,69 @@
+name: Linux focused import and picker checks
+on:
+  push:
+    branches: [tmp/feedback-c-next14]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+  XDG_RUNTIME_DIR: /tmp
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: |
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-c
+          cache-on-failure: true
+          cache-all-crates: true
+      - name: Old parser, picker and cache
+        run: |
+          set -eo pipefail
+          git restore --source=3013b942bc7 -- crates/bae-interop-ae/src/aep/mesh_warp.rs
+          git restore --source=a23d0f19e2e -- crates/bae-effects/src/categories/channel_3d.rs crates/bae-interop-ae/src/aep/exr_effects.rs crates/bae-media/src/{cache,library}.rs crates/bae-render/src/footage.rs crates/bae-ui-motion/src/viewer/{effect_points,mod}.rs
+          for entry in "bae-interop-ae --lib -- rectangular_mesh_warp imports_counted_mattes" "bae-media --lib exr_sequence_channels_follow" "bae-effects --test channel_3d source_channel_edges_match" "bae-ui-motion --lib -- cryptomatte_click_commits the_timeline_receives_background"; do
+            log=before-${entry%% *}.txt
+            if cargo test --locked -q -p $entry 2>&1 | tee "$log" | tail -c 1700; then echo "unexpected pass" ; fi
+          done
+      - name: New parser, picker and cache
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          git restore -- crates
+          failed=0
+          for entry in "bae-interop-ae --lib -- mesh_warp exr_effects::" "bae-interop-ae --test import mesh_warp" "bae-media --lib exr_sequence_channels_follow" "bae-effects --test channel_3d source_channel_edges_match" "bae-ui-motion --lib -- cryptomatte_ the_timeline_receives_background mesh_warps_vertices" "bae-shell --lib acceptance::ae_import::"; do
+            log=after-${entry%% *}.txt
+            cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2600 || failed=1
+          done
+          exit "$failed"
+      - name: Lint and format
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          git restore -- crates
+          cargo fmt --all -- --check > format.txt
+          cargo clippy --locked -q -p bae-host -p bae-interop-ae -p bae-effects -p bae-render -p bae-media -p bae-ui-motion -p bae-shell --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee lint.txt
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: next14
+          path: |
+            before-*.txt
+            after-*.txt
+            format.txt
+            lint.txt
+          retention-days: 1
