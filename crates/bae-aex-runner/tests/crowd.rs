@@ -60,11 +60,12 @@ fn more_plug_ins_than_processes_draw_the_same() {
     );
     assert_eq!(done.effects, PLUGINS, "{:?}", done.problems);
     let effect = |n: usize| {
-        let id = bae_render::effect::registry_id(&name(n));
+        let called = name(n);
+        let id = bae_render::effect::registry_id(&called);
         let megabytes = registries.definitions.get(&id).unwrap().params[0].id;
         RenderEffect {
             path: PrimPath::new(&format!("/comp/layers/solid/effects/e{n}")).unwrap(),
-            effect: name(n),
+            effect: called.clone(),
             enabled: true,
             params: vec![(megabytes, Value::Int(1))],
         }
