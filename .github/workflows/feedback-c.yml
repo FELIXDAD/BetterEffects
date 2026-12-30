@@ -11,7 +11,34 @@ env:
   PYTHONUTF8: '1'
   BAE_GPU_VALIDATION: '0'
 jobs:
+  menu3323:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bdf750e1c9952cc4111c3ce815774f4121f4a80f
+          persist-credentials: false
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Current menu in scripts and sessions
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo test --locked -p bae-shell --lib acceptance::script_services::menu_commands_include_current_plugin_actions_in_scripts_and_sessions -- --exact --nocapture 2>&1 | tee script-menu.log | tail -40
+          grep -q '1 passed' script-menu.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menu3323
+          path: script-menu.log
+          retention-days: 2
   checks:
+    needs: menu3323
+    if: always() && !cancelled()
     runs-on: macos-latest
     timeout-minutes: 300
     steps:
@@ -30,7 +57,7 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          git switch --detach 0b0cb60957f
+          git switch --detach faff77e160a
           cargo xtask size --no-breakdown --json results/selection.json 2>&1 | tee results/selection.txt | tail -23
       - uses: actions/upload-artifact@v4
         with:
@@ -42,7 +69,7 @@ jobs:
         run: |
           set -eo pipefail
           failed=0
-          for pair in theme:167f7d97349 base:e92eed13b9b idle:6a9872d1053 menu:9583c01fa12 pins:0c49ef747a8 original:e953f70787a folders:2b546fc94b8 viewer:f5e065b7ff1 save:aa3d3c5171f backup:16345f06619 cep:3fc0e37572b roto:68fd11f22eb; do
+          for pair in theme:2d7f35d3ad3 base:e92eed13b9b idle:6a9872d1053 menu:bdf750e1c99 pins:e60a22af611 original:e953f70787a folders:2b546fc94b8 viewer:f5e065b7ff1 save:aa3d3c5171f backup:16345f06619 cep:3fc0e37572b roto:68fd11f22eb; do
             name=${pair%:*}
             git switch --detach "${pair#*:}"
             cargo xtask size --no-breakdown --json "results/$name.json" 2>&1 | tee "results/$name.txt" | tail -22 || failed=1
