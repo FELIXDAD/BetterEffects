@@ -38,7 +38,6 @@ pub fn capture(app: &App) -> Option<ViewState> {
             })
             .collect(),
         active: s.active_comp.clone(),
-        closed_folders: Some(s.closed_folders.clone()),
     })
 }
 
@@ -76,21 +75,6 @@ pub fn restore(app: &mut App, doc: &Document) {
     session.replace_project();
     {
         let mut s = session.lock();
-        s.closed_folders = saved
-            .as_ref()
-            .and_then(|view| view.closed_folders.clone())
-            .unwrap_or_else(|| {
-                // A project without a saved folder view opens with every folder closed.
-                bae_motion::items::items(stage)
-                    .into_iter()
-                    .filter(|item| {
-                        stage
-                            .prim(item)
-                            .is_some_and(|p| p.is_a(&bae_model::PrimType::FOLDER))
-                    })
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .into()
-            });
         s.footage_project_dir = doc
             .origin()
             .and_then(std::path::Path::parent)
@@ -513,31 +497,6 @@ mod tests {
     fn active(app: &App) -> Option<String> {
         let s = app.resource::<SharedSession>().unwrap().lock();
         s.active_comp.as_ref().map(ToString::to_string)
-    }
-
-    #[test]
-    fn saved_folder_state_distinguishes_all_open_from_an_old_project() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("Folders.bae");
-        let (mut app, mut doc) = app_and_doc();
-        run(&mut doc, "folder.create", json!({"name":"A"}));
-        run(&mut doc, "folder.create", json!({"name":"B","parent":"/A"}));
-        for (view, expected) in [
-            (json!({"comps":[]}), json!(["/A", "/A/B"])),
-            (json!({"closed_folders":["/A/B"]}), json!(["/A/B"])),
-            (json!({"closed_folders":[]}), json!([])),
-        ] {
-            doc.set_manifest_field(MANIFEST_KEY, Some(view));
-            doc.save_as(&path).unwrap();
-            doc.open(&path).unwrap();
-            restore(&mut app, &doc);
-            remember(&app, &mut doc);
-            assert!(!doc.is_dirty());
-            assert_eq!(
-                doc.manifest_field(MANIFEST_KEY).unwrap()["closed_folders"],
-                expected
-            );
-        }
     }
 
     #[test]

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// A project with `count` pictures of `size` in `dir`.
-pub(super) fn pictures(dir: &Path, count: usize, size: [u32; 2]) -> Harness {
+fn pictures(dir: &Path, count: usize, size: [u32; 2]) -> Harness {
     let first = dir.join("picture 0 of them.png");
     let mut file = png::Encoder::new(std::fs::File::create(&first).unwrap(), size[0], size[1]);
     file.set_color(png::ColorType::Rgb);
@@ -213,61 +213,5 @@ fn a_thousand_rows_go_by() {
             more.push(run(true, stops) - without);
         }
         println!("stops {stops}: {more:.3?} ms more a frame");
-    }
-}
-
-#[test]
-#[ignore = "timing the project panel with synthesized media"]
-fn project_scroll_sample() {
-    for icons in [false, true] {
-        for count in [500, 5000] {
-            let dir = tempfile::tempdir().unwrap();
-            let cache = tempfile::tempdir().unwrap();
-            let mut h = pictures(dir.path(), count, [960, 540]);
-            h.resources
-                .insert(bae_platform::AppDirs::under_root(cache.path()));
-            for pass in 0..if count == 500 { 2 } else { 1 } {
-                h.resources.insert(Arc::new(Thumbnails::default()));
-                let mut panel = ProjectPanel::default();
-                if icons {
-                    panel.measure_icons();
-                }
-                let start = Instant::now();
-                h.frame("project", &mut panel, vec![]);
-                let first = start.elapsed();
-                let visible = if icons {
-                    let mut patience = Patience::new(0);
-                    loop {
-                        let (count, waiting) = panel.measure_icons();
-                        if count > 0 && !waiting {
-                            break count;
-                        }
-                        patience.check(count, "visible icons");
-                        std::thread::sleep(Duration::from_millis(5));
-                        h.frame("project", &mut panel, vec![]);
-                    }
-                } else {
-                    settle(&h, &mut panel);
-                    panel.row_pictures.count()
-                };
-                let ready = start.elapsed();
-                assert!(visible > 0 && visible < count);
-                let mut times = Vec::new();
-                for frame in 0..240 {
-                    let t = Instant::now();
-                    scroll(
-                        &h,
-                        &mut panel,
-                        if frame % 120 < 60 { -100.0 } else { 100.0 },
-                    );
-                    times.push(t.elapsed());
-                }
-                times.sort_unstable();
-                println!(
-                    "icons={icons} {count}, pass {pass}: first={first:?}, ready={ready:?}, visible={visible}, scroll p50={:?} p99={:?}",
-                    times[120], times[237]
-                );
-            }
-        }
     }
 }

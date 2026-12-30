@@ -1,15 +1,13 @@
 //! Small pictures, made by one thread with a low priority: of the files the Media Browser lists,
-//! of the item selected in the Project panel ([`Pictures`]), of the rows of its list
-//! ([`RowPictures`]) and of the cells of its icon view ([`cells`]).
+//! of the item selected in the Project panel ([`Pictures`]) and of the rows of its list
+//! ([`RowPictures`]).
 
 use egui::{ColorImage, Context};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 
-pub(crate) mod cells;
 mod items;
 mod rows;
-mod store;
 pub(crate) use items::{Facts, Pictures, Shown};
 pub(crate) use rows::{ROOM, RowPictures};
 
@@ -21,7 +19,7 @@ enum Request {
         reply: mpsc::Sender<ResultImage>,
         ctx: Context,
     },
-    /// Something is in [`Thumbnails::item`], [`Thumbnails::rows`] or [`Thumbnails::cells`].
+    /// Something is in [`Thumbnails::item`] or [`Thumbnails::rows`].
     Wanted,
 }
 
@@ -30,7 +28,6 @@ pub(crate) struct Thumbnails {
     worker: OnceLock<Option<mpsc::SyncSender<Request>>>,
     item: Arc<items::Wanted>,
     rows: Arc<rows::Rows>,
-    cells: Arc<cells::Cells>,
 }
 
 impl Thumbnails {
@@ -39,7 +36,6 @@ impl Thumbnails {
             .get_or_init(|| {
                 let (tx, rx) = mpsc::sync_channel::<Request>(2);
                 let (item, rows) = (self.item.clone(), self.rows.clone());
-                let cells = self.cells.clone();
                 std::thread::Builder::new()
                     .name("bae-media-thumbnails".into())
                     .spawn(move || {
@@ -57,7 +53,7 @@ impl Thumbnails {
                                 }
                                 item.work(items::make);
                                 job = rx.try_recv().ok();
-                                if job.is_none() && !rows.work() && !cells.work() {
+                                if job.is_none() && !rows.work() {
                                     break;
                                 }
                             }
@@ -119,50 +115,19 @@ fn decoded(
     layer: Option<bae_model::psd::LayerImage>,
     room: [u32; 2],
 ) -> Option<bae_media::small::Small> {
-    Movie::of(path, layer)?.picture(0, room)
-}
-
-/// A file whose pictures are looked at one after the other.
-struct Movie {
-    source: Box<dyn bae_media::MediaSource>,
-    frames: u64,
-}
-
-impl Movie {
-    fn open(path: &Path) -> Option<Self> {
-        Self::of(path, None)
+    let options = bae_media::OpenOptions {
+        psd_layer: layer,
+        ..Default::default()
+    };
+    let mut source = crate::import::formats().open(path, &options).ok()?;
+    let frame = source
+        .decode_cpu(&bae_media::FrameRequest::new(0).straight())
+        .ok()?;
+    if frame.width == 0 || frame.height == 0 {
+        return None;
     }
-
-    fn of(path: &Path, layer: Option<bae_model::psd::LayerImage>) -> Option<Self> {
-        let options = bae_media::OpenOptions {
-            psd_layer: layer,
-            ..Default::default()
-        };
-        let source = crate::import::formats().open(path, &options).ok()?;
-        let frames = source.info().video.as_ref().and_then(|v| v.frame_count);
-        Some(Self {
-            source,
-            frames: frames.unwrap_or(1).max(1),
-        })
-    }
-
-    fn picture(&mut self, index: i64, room: [u32; 2]) -> Option<bae_media::small::Small> {
-        let request = bae_media::FrameRequest::new(index).straight();
-        let frame = self.source.decode_cpu(&request).ok()?;
-        if frame.width == 0 || frame.height == 0 {
-            return None;
-        }
-        Some(in_color(self.source.info(), &frame, room))
-    }
-}
-
-/// `frame` of a file inside `room`.
-fn in_color(
-    info: &bae_media::MediaInfo,
-    frame: &bae_media::CpuFrame,
-    room: [u32; 2],
-) -> bae_media::small::Small {
     // EXR and float TIFF hold linear light: shown as a new project draws them.
+    let info = source.info();
     let float = (info.video.as_ref()).is_some_and(|v| v.sample_type != bae_media::SampleType::UInt);
     let samples = bae_color::interpret::Samples::of(&info.format, float);
     let color = bae_color::interpret::input_transform(
@@ -174,7 +139,7 @@ fn in_color(
     )
     .unwrap_or_default();
     let seen = |rgb| color.apply(rgb);
-    bae_media::small::shrink(frame, room, seen)
+    Some(bae_media::small::shrink(&frame, room, seen))
 }
 
 #[cfg(test)]

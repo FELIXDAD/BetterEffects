@@ -5,7 +5,7 @@
 //! project data; nothing here is saved in the project or synchronized. Project data
 //! changes only through commands ([`bae_ui::PanelContext::invoke_with`]).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -725,8 +725,6 @@ pub struct Session {
     pub key_dialog: Option<crate::timeline::KeyDialog>,
     /// Project panel selection.
     pub selected_items: Vec<PrimPath>,
-    /// Project folders closed in this session, independent of the panel layout.
-    pub closed_folders: Arc<BTreeSet<PrimPath>>,
     pub playback: Option<Playback>,
     pub(crate) playback_stats: PlaybackStats,
     pace: crate::pace_log::PaceLog,
@@ -1029,7 +1027,6 @@ impl Session {
             graph_editor: _,
             key_dialog: _,
             selected_items: _,
-            closed_folders: _,
             playback: _,
             playback_stats: _,
             pace: _,

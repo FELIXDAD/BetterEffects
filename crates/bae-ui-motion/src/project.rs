@@ -3,10 +3,7 @@
 //! Composition / Delete buttons. Double-click a comp to open it; drag an item into
 //! the timeline or viewer to add it as a layer.
 
-mod grid;
-
-use std::collections::{BTreeSet, HashSet};
-use std::sync::Arc;
+use std::collections::HashSet;
 
 use bae_anim::glam::DVec2;
 use bae_model::{LayerKind, PrimPath, PrimType, Stage, Time, Value};
@@ -186,8 +183,7 @@ pub(crate) fn item_size(stage: &Stage, item: &PrimPath) -> Option<(f64, f64)> {
 
 #[derive(Default)]
 pub struct ProjectPanel {
-    grid: grid::Grid,
-    collapsed: Arc<BTreeSet<PrimPath>>,
+    collapsed: HashSet<PrimPath>,
     search: String,
     columns: Columns,
     /// User-defined order of movable (non-fixed) columns by English title.
@@ -275,7 +271,6 @@ struct List {
     /// The right end of the names, and the room of the pictures before them ([`indent`]).
     names: f32,
     room: f32,
-    tiles: Option<grid::Tiles>,
 }
 
 impl List {
@@ -291,9 +286,8 @@ struct RowsCache {
     files: u64,
     sort: Order,
     search: String,
-    collapsed: Arc<BTreeSet<PrimPath>>,
-    scope: Option<grid::Scope>,
-    rows: Arc<[Row]>,
+    collapsed: HashSet<PrimPath>,
+    rows: Vec<Row>,
 }
 
 #[derive(Clone)]
@@ -636,11 +630,7 @@ impl ProjectPanel {
     }
 
     /// The rows shown, filtered by the latest background scan for Missing Footage.
-    fn rows(
-        &self,
-        stage: &Stage,
-        effects: Option<&crate::effects::EffectRegistries>,
-    ) -> Arc<[Row]> {
+    fn rows(&self, stage: &Stage, effects: Option<&crate::effects::EffectRegistries>) -> Vec<Row> {
         let needle = self.search.trim().to_lowercase();
         let missing_footage = is_search(&needle, MISSING_FOOTAGE);
         let unused_only = is_search(&needle, UNUSED);
@@ -675,9 +665,8 @@ impl ProjectPanel {
         };
         if cacheable
             && let Some(c) = self.rows_cache.borrow_mut().as_mut()
-            && c.scope == self.grid.scope()
             && c.search == self.search
-            && Arc::ptr_eq(&c.collapsed, &self.collapsed)
+            && c.collapsed == self.collapsed
             && c.sort == self.sort
             && c.files == files
             && stage.holds_since(c.revision, shows)
@@ -754,52 +743,15 @@ impl ProjectPanel {
                 }
             }
         }
-        if self.grid.enabled {
-            if self.grid.flat || !needle.is_empty() {
-                for path in bae_motion::items::items(stage) {
-                    let Some(kind) = item_kind(stage, &path) else {
-                        continue;
-                    };
-                    if self.grid.flat && kind == ItemKind::Folder {
-                        continue;
-                    }
-                    if needle.is_empty()
-                        || matches(&path, &query::display_name_of(stage, &path).to_lowercase())
-                    {
-                        out.push(Row {
-                            path,
-                            kind,
-                            depth: 0,
-                        });
-                    }
-                }
-                self.sort.sort(&mut out, |r| {
-                    sort_key(stage, &self.files, &r.path, r.kind, &self.sort.by)
-                });
-            } else {
-                let folder = self.grid.folder.clone().unwrap_or_else(PrimPath::root);
-                out.extend(
-                    self.sorted(stage, &folder)
-                        .into_iter()
-                        .map(|(path, kind)| Row {
-                            path,
-                            kind,
-                            depth: 0,
-                        }),
-                );
-            }
-        } else {
-            walk(
-                self,
-                stage,
-                &PrimPath::root(),
-                0,
-                &needle,
-                &matches,
-                &mut out,
-            );
-        }
-        let out: Arc<[Row]> = out.into();
+        walk(
+            self,
+            stage,
+            &PrimPath::root(),
+            0,
+            &needle,
+            &matches,
+            &mut out,
+        );
         if cacheable {
             *self.rows_cache.borrow_mut() = Some(RowsCache {
                 revision: stage.revision(),
@@ -807,7 +759,6 @@ impl ProjectPanel {
                 sort: self.sort.clone(),
                 search: self.search.clone(),
                 collapsed: self.collapsed.clone(),
-                scope: self.grid.scope(),
                 rows: out.clone(),
             });
         }
@@ -838,24 +789,18 @@ impl ProjectPanel {
             return;
         };
         let area = Rect::from_two_pos(list.top + marquee.from, at);
-        let (cols, height) = list.tiles.map_or((1, ROW_H), |t| (t.columns, t.pitch.y));
-        let row = |y: f32| ((y - list.top.y) / height).max(0.) as usize;
-        let start = row(area.top()) * cols;
-        let end = ((row(area.bottom()) + 1) * cols).min(rows.len());
-        let touched = rows
-            .get(start..end)
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-            .filter(|(i, row)| {
-                if let Some(tiles) = list.tiles {
-                    return tiles.rect(start + i).intersects(area);
-                }
-                area.bottom() >= list.top.y
-                    && area.right() >= list.top.x + list.item(row.depth)
-                    && area.left() <= list.top.x + list.names
-            })
-            .map(|(_, r)| &r.path);
+        let row = |y: f32| ((y - list.top.y) / ROW_H).max(0.0) as usize;
+        let end = match area.bottom() < list.top.y {
+            true => 0,
+            false => (row(area.bottom()) + 1).min(rows.len()),
+        };
+        let touches = |row: &&Row| {
+            area.right() >= list.top.x + list.item(row.depth)
+                && area.left() <= list.top.x + list.names
+        };
+        let touched = (rows.get(row(area.top())..end).unwrap_or_default().iter())
+            .filter(touches)
+            .map(|row| &row.path);
         let before: HashSet<&PrimPath> = marquee.before.iter().collect();
         let selected: Vec<PrimPath> = if marquee.turns {
             let touched: HashSet<&PrimPath> = touched.clone().collect();
@@ -1340,9 +1285,9 @@ pub(crate) fn render_depth(stage: &bae_model::Stage) -> bae_render::BitDepth {
     bae_render::BitDepth::of_bits(bae_motion::project_settings::bit_depth(stage))
 }
 
+#[cfg(test)]
 impl ProjectPanel {
     /// An item is being renamed.
-    #[cfg(test)]
     pub(crate) fn is_renaming(&self) -> bool {
         self.rename.is_some()
     }
@@ -1354,621 +1299,11 @@ impl ProjectPanel {
         effects: Option<&crate::effects::EffectRegistries>,
     ) -> Vec<PrimPath> {
         self.rows(stage, effects)
-            .iter()
-            .map(|r| r.path.clone())
+            .into_iter()
+            .map(|r| r.path)
             .collect()
     }
 
-    fn list_ui(
-        &mut self,
-        ui: &mut Ui,
-        cx: &mut PanelContext<'_>,
-        rows: &[Row],
-        small: bool,
-        hits: &mut Vec<grid::Hit>,
-        rename_finished: &mut bool,
-    ) {
-        let session = common::session(cx.resources);
-        let stage = cx.stage;
-        let width = ui.available_width();
-        let panel_rect = ui.max_rect();
-        let unavailable = self.unavailable.clone();
-        let files = self.files.clone();
-        let footer_h = 25.;
-        let proxy_missing = |item: &PrimPath| {
-            bae_model::asset::proxy_of(stage, item).is_some_and(|p| {
-                matches!(
-                    unavailable.get(&p),
-                    Some(crate::footage_status::Unavailable::Missing)
-                )
-            })
-        };
-        // The 20 pt header (with its lines) above the list, the column
-        // scroll bar and the footer below it.
-        let list_h = (ui.available_height()
-            - footer_h
-            - 20.0
-            - ui.spacing().scroll.bar_width
-            - 3.0 * ui.spacing().item_spacing.y)
-            .max(20.0);
-        self.row_pictures.begin(ui.ctx(), cx);
-        let scroll = egui::ScrollArea::horizontal()
-            .id_salt("project_columns")
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                // The header touches the list (AE).
-                ui.spacing_mut().item_spacing.y = 0.0;
-                // AE 26: Name, then the label column, Type, Size, Frame Rate …; a
-                // 16 pt gutter for folder twirls comes first.
-                let mut x = 16.0;
-                let mut cells = Vec::new();
-                for col in self.ordered_columns() {
-                    if self.columns.visible(col) {
-                        let width = self.widths.get(col.title).copied().unwrap_or(col.width);
-                        cells.push((col, x, width));
-                        x += width;
-                    }
-                }
-                let columns_right = x;
-                let width = width.max(x);
-                // A 1 pt line above and below the 18 pt header.
-                let (head, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
-                ui.painter().hline(
-                    head.x_range(),
-                    head.top() + 0.5,
-                    egui::Stroke::new(1.0, color::FIELD),
-                );
-                ui.painter().hline(
-                    head.x_range(),
-                    head.bottom() - 0.5,
-                    egui::Stroke::new(1.0, color::FIELD),
-                );
-                let mut drop_move: Option<(&'static str, usize)> = None;
-                for &(col, x, width) in &cells {
-                    let r = Rect::from_min_size(
-                        pos2(head.left() + x, head.top()),
-                        vec2(width, head.height()),
-                    );
-                    let being_dragged = self.drag_column.is_some_and(|(t, _)| t == col.title);
-                    if being_dragged {
-                        ui.painter().rect_filled(r, 0.0, color::FIELD);
-                    }
-                    // The divider at each column's left edge.
-                    ui.painter().vline(
-                        r.left() + 0.5,
-                        (r.top() + 5.0)..=(r.bottom() - 5.0),
-                        egui::Stroke::new(1.0, color::FIELD_BORDER),
-                    );
-                    let ink = if being_dragged {
-                        color::TEXT_DISABLED
-                    } else {
-                        color::TEXT
-                    };
-                    let icon_ink = if being_dragged {
-                        color::ICON_DIM
-                    } else {
-                        color::ICON
-                    };
-                    if col.title == "Label" {
-                        icons::paint(
-                            ui.painter(),
-                            Rect::from_center_size(r.center() + vec2(1.0, 0.0), vec2(13.0, 13.0)),
-                            Icon::Tag,
-                            icon_ink,
-                        );
-                    } else {
-                        widgets::clipped_text(
-                            ui.painter(),
-                            r.left_center() + vec2(7.0, 0.0),
-                            tr(col.title),
-                            theme::small(),
-                            ink,
-                            width - 9.0,
-                        );
-                    }
-                    // Which way the list is sorted: at the right of its column, up or down (AE: over the
-                    // title where that is as wide; none over the picture of Label).
-                    if self.sort.by == col.title && col.title != "Label" {
-                        let a = pos2(r.right() - 11.0, r.center().y);
-                        let up = if self.sort.is_descending() { -2.5 } else { 2.5 };
-                        ui.painter().add(egui::Shape::convex_polygon(
-                            vec![a + vec2(-5.0, up), a + vec2(5.0, up), a + vec2(0.0, -up)],
-                            color::ICON,
-                            egui::Stroke::NONE,
-                        ));
-                    }
-                    // Shrink movable column hit rect horizontally so the 7 pt column
-                    // resize handles on both edges never compete with header drags.
-                    let body = if col.fixed {
-                        r
-                    } else {
-                        let inset = 4.0_f32.min((r.width() - 4.0).max(0.0) * 0.5);
-                        Rect::from_min_max(
-                            pos2(r.left() + inset, r.top()),
-                            pos2(r.right() - inset, r.bottom()),
-                        )
-                    };
-                    let visible = body.intersect(ui.clip_rect()).intersect(panel_rect);
-                    if visible.is_positive() {
-                        let name = bae_ui::a11y::context(&[tr("Project Columns"), tr(col.title)]);
-                        let sense = if col.fixed {
-                            Sense::click()
-                        } else {
-                            Sense::click_and_drag()
-                        };
-                        let resp = ui
-                            .interact(visible, ui.id().with(col.title), sense)
-                            .labeled(egui::WidgetType::Button, &name);
-                        if resp.clicked() {
-                            self.sort.click(col.title);
-                        }
-                        if !col.fixed && resp.drag_started_by(egui::PointerButton::Primary) {
-                            let grab_dx = ui
-                                .input(|i| i.pointer.press_origin())
-                                .map_or(width * 0.5, |p| (p.x - r.left()).clamp(0.0, width));
-                            self.drag_column = Some((col.title, grab_dx));
-                        }
-                        common::context_menu(&resp, &mut |ui| {
-                            self.columns.header_menu(ui, COLUMNS, col)
-                        });
-                    }
-                }
-                // Escape gives a column that is dragged back.
-                if self.drag_column.is_some()
-                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-                {
-                    self.drag_column = None;
-                }
-                // Active column reorder drag: draw insertion bar + floating header ghost,
-                // and commit the new order on pointer release.
-                if let Some((drag_title, grab_dx)) = self.drag_column {
-                    let movable_cells: Vec<(&'static Column, f32, f32)> =
-                        cells.iter().copied().filter(|(c, ..)| !c.fixed).collect();
-                    if let Some(pointer) = ui.ctx().pointer_latest_pos()
-                        && !movable_cells.is_empty()
-                    {
-                        let mut best_idx = 0usize;
-                        let mut best_x = head.left() + movable_cells[0].1;
-                        let mut best_dist = (pointer.x - best_x).abs();
-                        for (i, &(_, cx_off, cw)) in movable_cells.iter().enumerate() {
-                            let edge_x = head.left() + cx_off + cw;
-                            let dist = (pointer.x - edge_x).abs();
-                            if dist < best_dist {
-                                best_dist = dist;
-                                best_idx = i + 1;
-                                best_x = edge_x;
-                            }
-                        }
-                        let overlay = ui.ctx().layer_painter(egui::LayerId::new(
-                            egui::Order::Foreground,
-                            ui.id().with("project_column_drag_overlay"),
-                        ));
-                        overlay.vline(
-                            best_x,
-                            head.y_range(),
-                            egui::Stroke::new(2.0, color::ACCENT),
-                        );
-                        overlay.circle_filled(pos2(best_x, head.top() + 2.0), 3.0, color::ACCENT);
-                        let drag_w = movable_cells
-                            .iter()
-                            .find(|(c, ..)| c.title == drag_title)
-                            .map_or(72.0, |&(_, _, cw)| cw);
-                        let ghost = Rect::from_min_size(
-                            pos2(pointer.x - grab_dx, head.top()),
-                            vec2(drag_w, head.height()),
-                        );
-                        overlay.rect_filled(ghost, 2.0, color::PANEL.gamma_multiply(0.86));
-                        overlay.rect_stroke(
-                            ghost,
-                            2.0,
-                            egui::Stroke::new(1.0, color::ACCENT),
-                            egui::StrokeKind::Inside,
-                        );
-                        if drag_title == "Label" {
-                            icons::paint(
-                                &overlay,
-                                Rect::from_center_size(
-                                    ghost.center() + vec2(1.0, 0.0),
-                                    vec2(13.0, 13.0),
-                                ),
-                                Icon::Tag,
-                                color::TEXT_STRONG,
-                            );
-                        } else {
-                            widgets::clipped_text(
-                                &overlay,
-                                ghost.left_center() + vec2(7.0, 0.0),
-                                tr(drag_title),
-                                theme::small(),
-                                color::TEXT_STRONG,
-                                drag_w - 9.0,
-                            );
-                        }
-                        if !ui.input(|i| i.pointer.primary_down()) {
-                            drop_move = Some((drag_title, best_idx));
-                            self.drag_column = None;
-                        }
-                    } else if !ui.input(|i| i.pointer.primary_down()) {
-                        self.drag_column = None;
-                    }
-                }
-                if let Some((drag_title, insert_before)) = drop_move {
-                    let visible: Vec<&'static str> = cells
-                        .iter()
-                        .filter(|(c, ..)| !c.fixed)
-                        .map(|(c, ..)| c.title)
-                        .collect();
-                    self.move_column(drag_title, &visible, insert_before);
-                }
-                // Their right edges are dragged.
-                for &(col, x, width) in &cells {
-                    let edge = Rect::from_center_size(
-                        pos2(head.left() + x + width, head.center().y),
-                        vec2(7.0, head.height()),
-                    );
-                    let edge = edge.intersect(ui.clip_rect()).intersect(panel_rect);
-                    if edge.is_positive() {
-                        let name = bae_ui::a11y::context(&[tr("Column Width"), tr(col.title)]);
-                        let resp = ui
-                            .interact(
-                                edge,
-                                ui.id().with(("column edge", col.title)),
-                                Sense::drag(),
-                            )
-                            .labeled(egui::WidgetType::ResizeHandle, &name)
-                            .on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
-                        if resp.drag_started() {
-                            let taken = ui.input(|i| i.pointer.press_origin());
-                            self.edge = taken.map(|taken| (width, taken.x));
-                        }
-                        // (From where it was taken: a frame may have more than one bit of the way.)
-                        if (resp.dragged() || resp.drag_stopped())
-                            && let Some(((was, taken), at)) =
-                                self.edge.zip(resp.interact_pointer_pos())
-                        {
-                            let least = if col.title == "Name" { 60.0 } else { 20.0 };
-                            let width = (was + at.x - taken).clamp(least, 2000.0);
-                            self.widths.insert(col.title.to_owned(), width);
-                        }
-                    }
-                }
-                let name_right = cells
-                    .iter()
-                    .find(|(col, ..)| col.title == "Name")
-                    .map(|(_, x, width)| x + width)
-                    .unwrap();
-                egui::ScrollArea::vertical()
-                    .max_height(list_h)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        // Rows touch: each is 18 pt plus its line (AE).
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        // A shared project: dots on the comps others have open.
-                        let people = crate::presence::others(cx.resources);
-                        // (Wider with pictures, the same for every row: the names begin at one line.)
-                        let room = if small {
-                            crate::thumbnails::ROOM.x + 6.0
-                        } else {
-                            ICON_ROOM
-                        };
-                        let list = List {
-                            top: ui.cursor().min,
-                            names: name_right,
-                            room,
-                            tiles: None,
-                        };
-                        for (i, row) in rows.iter().enumerate() {
-                            let (_, rect) = ui.allocate_space(vec2(width, ROW_H));
-                            // Keyed by the item, so a press and its release (and the
-                            // clicks of a double-click) land on the same row whatever
-                            // selecting it changes above.
-                            let id = ui.make_persistent_id(("project_row", row.path.as_str()));
-                            if self.scroll_to.as_ref() == Some(&row.path) {
-                                ui.scroll_to_rect(rect, Some(egui::Align::Center));
-                                self.scroll_to = None;
-                            }
-                            let visible = rect.intersect(ui.clip_rect()).intersect(panel_rect);
-                            if !visible.is_positive() {
-                                continue;
-                            }
-                            let resp = ui.interact(visible, id, Sense::click_and_drag());
-                            let selected = session.lock().selected_items.contains(&row.path);
-                            let resp = resp.labeled_toggle(
-                                egui::WidgetType::SelectableLabel,
-                                &query::display_name_of(stage, &row.path),
-                                selected,
-                            );
-                            let p = ui.painter();
-                            // AE 26: no stripes; a 1 pt line under each row; a
-                            // selected row is gray with its name on a light field.
-                            let _ = i;
-                            if selected {
-                                p.rect_filled(rect, 0.0, color::ROW_SELECTED);
-                            }
-                            p.hline(
-                                rect.x_range(),
-                                rect.bottom() - 0.5,
-                                egui::Stroke::new(1.0, color::SEPARATOR),
-                            );
-                            // Label swatch.
-                            let label = stage.prim(&row.path).map_or(0, |v| label_of(&v));
-                            if let Some(&(_, x, width)) =
-                                cells.iter().find(|(c, ..)| c.title == "Label")
-                            {
-                                icons::swatch(
-                                    p,
-                                    pos2(
-                                        rect.left() + x + width / 2.0 + 1.0,
-                                        rect.center().y - 0.5,
-                                    ),
-                                    10.0,
-                                    theme::label_color(label),
-                                );
-                            }
-                            // Name with icon and twirl, inside their column ([`indent`]).
-                            let column = Rect::from_min_max(
-                                rect.min,
-                                pos2(rect.left() + name_right - 1.0, rect.bottom()),
-                            );
-                            let p = &widgets::in_column(p, column);
-                            let clicked = ui
-                                .input(|i| {
-                                    i.pointer
-                                        .primary_clicked()
-                                        .then(|| i.pointer.interact_pos())
-                                        .flatten()
-                                })
-                                .filter(|pos| column.contains(*pos));
-                            let deep = indent(row.depth, name_right, room);
-                            let mut x = rect.left() + 2.0 + deep;
-                            if row.kind == ItemKind::Folder {
-                                let open = !self.collapsed.contains(&row.path);
-                                let tw = Rect::from_center_size(
-                                    pos2(x + 5.0, rect.center().y),
-                                    vec2(12.0, 12.0),
-                                );
-                                icons::paint(
-                                    p,
-                                    tw,
-                                    if open {
-                                        Icon::ChevronDown
-                                    } else {
-                                        Icon::ChevronRight
-                                    },
-                                    color::ICON,
-                                );
-                                if clicked.is_some_and(|pos| tw.contains(pos)) {
-                                    if open {
-                                        Arc::make_mut(&mut self.collapsed).insert(row.path.clone());
-                                    } else {
-                                        Arc::make_mut(&mut self.collapsed).remove(&row.path);
-                                    }
-                                }
-                            }
-                            // AE's proxy square left of the item: filled while the
-                            // proxy is used, hollow while it is off; a click toggles.
-                            if row.kind != ItemKind::Folder
-                                && let Some(on) = proxy_state(stage, &row.path)
-                            {
-                                let r = Rect::from_center_size(
-                                    pos2(x + 6.0, rect.center().y),
-                                    vec2(7.0, 7.0),
-                                );
-                                // A proxy whose file is gone: drawn in the warning color;
-                                // the original is used (its tooltip says so).
-                                let missing = proxy_missing(&row.path);
-                                let ink = if missing {
-                                    ui.visuals().warn_fg_color
-                                } else {
-                                    color::TEXT
-                                };
-                                if on {
-                                    p.rect_filled(r, 0.0, ink);
-                                } else {
-                                    p.rect_stroke(
-                                        r,
-                                        0.0,
-                                        egui::Stroke::new(1.0, ink),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                }
-                                if missing {
-                                    ui.interact(
-                                        r.expand(3.0).intersect(column),
-                                        ui.id().with(("proxy_missing", row.path.as_str())),
-                                        egui::Sense::hover(),
-                                    )
-                                    .on_hover_text(tr(
-                                        "The proxy file is missing; the original is used.",
-                                    ));
-                                }
-                                if clicked.is_some_and(|pos| r.expand(3.0).contains(pos)) {
-                                    cx.invoke_with(
-                                        "item.set_proxy_enabled",
-                                        json!({"items": [row.path]}),
-                                    );
-                                }
-                            }
-                            x += 14.0;
-                            let mut icon_rect = Rect::from_center_size(
-                                pos2(x + room / 2.0 - 1.0, rect.center().y),
-                                vec2(15.0, 15.0),
-                            );
-                            // AE: footage that cannot be shown has the colour-bars
-                            // icon and an italic name.
-                            let unavailable = unavailable.get(&row.path);
-                            if unavailable.is_some() {
-                                crate::footage_status::paint_icon(p, icon_rect);
-                            } else {
-                                let seen = (small
-                                    && row.kind == ItemKind::Footage
-                                    && icon_rect.left() < column.right())
-                                .then(|| {
-                                    picture_in_row(
-                                        &mut self.row_pictures,
-                                        p,
-                                        icon_rect.center(),
-                                        stage,
-                                        &row.path,
-                                        &files,
-                                    )
-                                });
-                                match seen.flatten() {
-                                    Some(place) => icon_rect = place,
-                                    None => paint_kind(p, icon_rect, stage, &row.path, row.kind),
-                                }
-                            }
-                            x += room;
-                            // The outline a drag carries (AE): the icon and the name column.
-                            let name_rect = Rect::from_min_max(
-                                pos2(x - 2.0, rect.top() + 2.0),
-                                pos2(rect.left() + name_right - 4.0, rect.bottom() - 2.0),
-                            );
-                            let name = query::display_name_of(stage, &row.path);
-                            let renaming =
-                                self.rename.as_ref().is_some_and(|(r, _)| r == &row.path);
-                            let mut whole = true;
-                            if renaming {
-                                // (With room to write in, too deep a folder's as well.)
-                                let right = rect.left() + name_right - 4.0;
-                                let left = x.min((right - 80.0).max(rect.left() + 2.0));
-                                let field = Rect::from_min_max(
-                                    pos2(left, rect.top() + 1.0),
-                                    pos2(right, rect.bottom() - 1.0),
-                                );
-                                *rename_finished |= self.edit_name(ui, cx, row, field, &name);
-                            } else if selected {
-                                let field = Rect::from_min_max(
-                                    pos2(x - 2.0, rect.top()),
-                                    pos2(rect.left() + name_right - 2.0, rect.bottom() - 1.0),
-                                );
-                                p.rect_filled(field, 0.0, color::NAME_FIELD);
-                                whole = name_text(
-                                    p,
-                                    pos2(x, rect.center().y),
-                                    &name,
-                                    color::NAME_TEXT,
-                                    rect.left() + name_right - x - 4.0,
-                                    unavailable.is_some(),
-                                );
-                            } else {
-                                whole = name_text(
-                                    p,
-                                    pos2(x, rect.center().y),
-                                    &name,
-                                    color::TEXT,
-                                    rect.left() + name_right - x - 4.0,
-                                    unavailable.is_some(),
-                                );
-                            }
-                            crate::presence::dots(
-                                ui.painter(),
-                                pos2(rect.left() + name_right - 6.0, rect.center().y),
-                                &people,
-                                &row.path,
-                            );
-                            // What a row has no room for is said beside the pointer: the whole name, and
-                            // which folders it is in where they are deeper than the row shows.
-                            let shown = whole && deep >= row.depth as f32 * 19.0;
-                            let on_name = || {
-                                ui.ctx()
-                                    .pointer_latest_pos()
-                                    .is_some_and(|at| column.contains(at))
-                            };
-                            let silent = files.unread_sound(&row.path);
-                            let is_said = unavailable.is_some() || silent.is_some();
-                            if resp.hovered() && (is_said || !shown && on_name()) {
-                                let place = (!shown).then(|| place_of(stage, &row.path));
-                                let why =
-                                    unavailable.map(crate::footage_status::Unavailable::describe);
-                                let silent = silent.map(crate::footage_status::describe_sound);
-                                let lines: Vec<String> =
-                                    place.into_iter().chain(why).chain(silent).collect();
-                                resp.clone().on_hover_text(lines.join("\n"));
-                            }
-                            for &(col, x, width) in &cells {
-                                if col.title == "Name" || col.title == "Label" {
-                                    continue;
-                                }
-                                let r = Rect::from_min_size(
-                                    pos2(rect.left() + x, rect.top()),
-                                    vec2(width, rect.height()),
-                                );
-                                if ui.is_rect_visible(r) {
-                                    widgets::clipped_text(
-                                        ui.painter(),
-                                        r.left_center() + vec2(4.0, 0.0),
-                                        &column_value(
-                                            stage, &files, &row.path, row.kind, col.title,
-                                        ),
-                                        theme::small(),
-                                        color::TEXT,
-                                        width - 8.0,
-                                    );
-                                }
-                            }
-
-                            // Right of all the columns is nothing.
-                            let beside = |at: Option<Pos2>| {
-                                at.is_some_and(|at| at.x > rect.left() + columns_right)
-                            };
-                            let on_nothing = beside(resp.interact_pointer_pos());
-                            // A drag by the picture, the name (all of its column) or the label takes the
-                            // selected items (this one when it is not selected), in list order; one from
-                            // anywhere else draws a box (AE).
-                            let taken = ui.input(|i| i.pointer.press_origin()).is_none_or(|at| {
-                                let x = at.x - rect.left();
-                                let label = cells.iter().find(|(c, ..)| c.title == "Label");
-                                (list.item(row.depth)..=name_right).contains(&x)
-                                    || label.is_some_and(|(_, left, width)| {
-                                        (*left..*left + width).contains(&x)
-                                    })
-                            });
-                            if !taken && resp.drag_started_by(egui::PointerButton::Primary) {
-                                self.begin_marquee(ui, &session, &list);
-                            }
-                            hits.push(grid::Hit {
-                                i,
-                                resp,
-                                icon_rect,
-                                name_rect,
-                                on_nothing,
-                                taken,
-                            });
-                        }
-                        // Empty area: deselect / context menu; a double-click opens
-                        // Import File, as AE does. A point short of the bottom:
-                        // fractional heights at 1.5x must not make the list scroll.
-                        let rest = ui.available_rect_before_wrap();
-                        let rest = Rect::from_min_size(
-                            rest.min,
-                            vec2(rest.width(), (rest.height() - 1.0).floor().max(0.0)),
-                        );
-                        if rest.height() > 4.0 {
-                            let resp = ui
-                                .allocate_rect(rest, Sense::click_and_drag())
-                                .labeled(egui::WidgetType::Other, tr("Project Items"));
-                            click_on_nothing(ui, cx, &session, &resp);
-                            if resp.drag_started_by(egui::PointerButton::Primary) {
-                                self.begin_marquee(ui, &session, &list);
-                            }
-                            common::context_menu(&resp, &mut |ui| {
-                                self.blank_menu(ui, cx);
-                            });
-                        }
-                        self.draw_marquee(ui, &session, rows, &list);
-                    });
-            });
-
-        self.row_pictures.end(ui.ctx(), cx, &files);
-
-        // egui identifies its native scroll bars by axis (horizontal is zero).
-        if let Some(bar) = ui.ctx().read_response(scroll.id.with(0_usize)) {
-            bar.labeled(egui::WidgetType::ScrollBar, tr("Scroll Project Columns"));
-        }
-    }
-
-    #[cfg(test)]
     pub(crate) fn start_rename(&mut self, item: PrimPath, text: &str) {
         self.rename = Some((item, text.to_owned()));
     }
@@ -1976,10 +1311,7 @@ impl ProjectPanel {
 
 impl Panel for ProjectPanel {
     fn menu(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
-        self.view_menu(ui, cx);
-        if !self.grid.enabled {
-            self.columns.menu(ui, COLUMNS);
-        }
+        self.columns.menu(ui, COLUMNS);
         if ui.button(tr("Project Settings...")).clicked() {
             cx.invoke(crate::actions::ids::PROJECT_SETTINGS);
             ui.close();
@@ -2004,34 +1336,23 @@ impl Panel for ProjectPanel {
             "widths": self.widths,
             "sort": self.sort,
             "thumbnail_grid": self.thumbnail_grid,
-            "icon_view": self.grid.enabled,
-            "icon_size": self.grid.size,
-            "flatten": self.grid.flat,
         }))
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let panel_rect = ui.max_rect();
         let session = common::session(cx.resources);
-        {
-            let mut s = session.lock();
-            s.sync(cx.stage);
-            self.collapsed.clone_from(&s.closed_folders);
-        }
+        session.lock().sync(cx.stage);
         let stage = cx.stage;
         self.unavailable = crate::footage_status::FootageStatus::shared(ui.ctx()).items(
             stage,
             cx.resources,
             ui.ctx(),
         );
-        self.grid
-            .sync(stage, &session, &self.sort, self.files.generation);
         // Another panel asked to rename an item here (the Timeline's Rename).
         if let Some(p) = session.lock().rename_item.take()
             && stage.has_prim(&p)
         {
-            self.grid.reveal(&p);
-            self.scroll_to = Some(p.clone());
             self.rename = Some((p.clone(), query::display_name_of(stage, &p)));
         }
         // Layer ▸ Reveal … in Project: open the folders above the item, select
@@ -2044,11 +1365,10 @@ impl Panel for ProjectPanel {
             && stage.has_prim(&item)
         {
             for folder in item.ancestors() {
-                Arc::make_mut(&mut self.collapsed).remove(&folder);
+                self.collapsed.remove(&folder);
             }
             self.search.clear();
             session.lock().selected_items = vec![item.clone()];
-            self.grid.reveal(&item);
             self.scroll_to = Some(item);
         }
         let selected_first = session.lock().selected_items.first().cloned();
@@ -2147,13 +1467,29 @@ impl Panel for ProjectPanel {
         let width = ui.available_width();
         let effects = crate::effects::registries(cx.resources);
         let unavailable = self.unavailable.clone();
+        let proxy_missing = |item: &PrimPath| {
+            bae_model::asset::proxy_of(stage, item).is_some_and(|p| {
+                matches!(
+                    unavailable.get(&p),
+                    Some(crate::footage_status::Unavailable::Missing)
+                )
+            })
+        };
         let files = crate::footage_status::FootageStatus::shared(ui.ctx()).latest();
-        self.files = files;
+        self.files = files.clone();
         let rows = self.rows(stage, effects.as_ref());
         let small = !crate::prefs::current(cx.resources)
             .bool("appearance.disable_thumbnails_in_project_panel");
-
+        self.row_pictures.begin(ui.ctx(), cx);
         let footer_h = 25.0;
+        // The 20 pt header (with its lines) above the list, the column
+        // scroll bar and the footer below it.
+        let list_h = (ui.available_height()
+            - footer_h
+            - 20.0
+            - ui.spacing().scroll.bar_width
+            - 3.0 * ui.spacing().item_spacing.y)
+            .max(20.0);
         let mut open_comp: Option<PrimPath> = None;
         let mut open_footage: Option<PrimPath> = None;
         // The Enter that commits a rename must not start a new one.
@@ -2165,122 +1501,490 @@ impl Panel for ProjectPanel {
         let mut folder_rows: Vec<(Rect, PrimPath)> = Vec::new();
         let mut comp_rows: Vec<(Rect, PrimPath)> = Vec::new();
         let mut footage_rows: Vec<(Rect, PrimPath)> = Vec::new();
-        let mut hits = Vec::new();
-        if self.grid.enabled {
-            self.grid_ui(ui, cx, &rows, small, &mut hits, &mut rename_finished);
-        } else {
-            self.list_ui(ui, cx, &rows, small, &mut hits, &mut rename_finished);
+        let scroll = egui::ScrollArea::horizontal().id_salt("project_columns").auto_shrink([false, true]).show(ui, |ui| {
+        // The header touches the list (AE).
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // AE 26: Name, then the label column, Type, Size, Frame Rate …; a
+        // 16 pt gutter for folder twirls comes first.
+        let mut x = 16.0;
+        let mut cells = Vec::new();
+        for col in self.ordered_columns() {
+            if self.columns.visible(col) {
+                let width = self.widths.get(col.title).copied().unwrap_or(col.width);
+                cells.push((col, x, width));
+                x += width;
+            }
         }
-        for grid::Hit {
-            i,
-            resp,
-            icon_rect,
-            name_rect,
-            on_nothing,
-            taken,
-        } in hits
+        let columns_right = x;
+        let width = width.max(x);
+        // A 1 pt line above and below the 18 pt header.
+        let (head, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
+        ui.painter().hline(head.x_range(), head.top() + 0.5, egui::Stroke::new(1.0, color::FIELD));
+        ui.painter().hline(head.x_range(), head.bottom() - 0.5, egui::Stroke::new(1.0, color::FIELD));
+        let mut drop_move: Option<(&'static str, usize)> = None;
+        for &(col, x, width) in &cells {
+            let r = Rect::from_min_size(pos2(head.left()+x, head.top()), vec2(width, head.height()));
+            let being_dragged = self.drag_column.is_some_and(|(t, _)| t == col.title);
+            if being_dragged {
+                ui.painter().rect_filled(r, 0.0, color::FIELD);
+            }
+            // The divider at each column's left edge.
+            ui.painter().vline(r.left() + 0.5, (r.top() + 5.0)..=(r.bottom() - 5.0), egui::Stroke::new(1.0, color::FIELD_BORDER));
+            let ink = if being_dragged { color::TEXT_DISABLED } else { color::TEXT };
+            let icon_ink = if being_dragged { color::ICON_DIM } else { color::ICON };
+            if col.title == "Label" {
+                icons::paint(ui.painter(), Rect::from_center_size(r.center() + vec2(1.0, 0.0), vec2(13.0,13.0)), Icon::Tag, icon_ink);
+            } else {
+                widgets::clipped_text(ui.painter(), r.left_center()+vec2(7.0,0.0), tr(col.title), theme::small(), ink, width - 9.0);
+            }
+            // Which way the list is sorted: at the right of its column, up or down (AE: over the
+            // title where that is as wide; none over the picture of Label).
+            if self.sort.by == col.title && col.title != "Label" {
+                let a = pos2(r.right() - 11.0, r.center().y);
+                let up = if self.sort.is_descending() { -2.5 } else { 2.5 };
+                ui.painter().add(egui::Shape::convex_polygon(
+                    vec![a + vec2(-5.0, up), a + vec2(5.0, up), a + vec2(0.0, -up)],
+                    color::ICON,
+                    egui::Stroke::NONE,
+                ));
+            }
+            // Shrink movable column hit rect horizontally so the 7 pt column
+            // resize handles on both edges never compete with header drags.
+            let body = if col.fixed {
+                r
+            } else {
+                let inset = 4.0_f32.min((r.width() - 4.0).max(0.0) * 0.5);
+                Rect::from_min_max(pos2(r.left() + inset, r.top()), pos2(r.right() - inset, r.bottom()))
+            };
+            let visible = body.intersect(ui.clip_rect()).intersect(panel_rect);
+            if visible.is_positive() {
+                let name = bae_ui::a11y::context(&[tr("Project Columns"), tr(col.title)]);
+                let sense = if col.fixed { Sense::click() } else { Sense::click_and_drag() };
+                let resp = ui.interact(visible, ui.id().with(col.title), sense)
+                    .labeled(egui::WidgetType::Button, &name);
+                if resp.clicked() {
+                    self.sort.click(col.title);
+                }
+                if !col.fixed && resp.drag_started_by(egui::PointerButton::Primary) {
+                    let grab_dx = ui
+                        .input(|i| i.pointer.press_origin())
+                        .map_or(width * 0.5, |p| (p.x - r.left()).clamp(0.0, width));
+                    self.drag_column = Some((col.title, grab_dx));
+                }
+                common::context_menu(&resp, &mut |ui| self.columns.header_menu(ui, COLUMNS, col));
+            }
+        }
+        // Escape gives a column that is dragged back.
+        if self.drag_column.is_some()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            let row = &rows[i];
-            match row.kind {
-                ItemKind::Folder => folder_rows.push((resp.rect, row.path.clone())),
-                ItemKind::Comp => comp_rows.push((resp.rect, row.path.clone())),
-                ItemKind::Footage | ItemKind::Solid => {
-                    footage_rows.push((resp.rect, row.path.clone()))
+            self.drag_column = None;
+        }
+        // Active column reorder drag: draw insertion bar + floating header ghost,
+        // and commit the new order on pointer release.
+        if let Some((drag_title, grab_dx)) = self.drag_column {
+            let movable_cells: Vec<(&'static Column, f32, f32)> = cells
+                .iter()
+                .copied()
+                .filter(|(c, ..)| !c.fixed)
+                .collect();
+            if let Some(pointer) = ui.ctx().pointer_latest_pos()
+                && !movable_cells.is_empty()
+            {
+                let mut best_idx = 0usize;
+                let mut best_x = head.left() + movable_cells[0].1;
+                let mut best_dist = (pointer.x - best_x).abs();
+                for (i, &(_, cx_off, cw)) in movable_cells.iter().enumerate() {
+                    let edge_x = head.left() + cx_off + cw;
+                    let dist = (pointer.x - edge_x).abs();
+                    if dist < best_dist {
+                        best_dist = dist;
+                        best_idx = i + 1;
+                        best_x = edge_x;
+                    }
+                }
+                let overlay = ui.ctx().layer_painter(egui::LayerId::new(
+                    egui::Order::Foreground,
+                    ui.id().with("project_column_drag_overlay"),
+                ));
+                overlay.vline(
+                    best_x,
+                    head.y_range(),
+                    egui::Stroke::new(2.0, color::ACCENT),
+                );
+                overlay.circle_filled(pos2(best_x, head.top() + 2.0), 3.0, color::ACCENT);
+                let drag_w = movable_cells
+                    .iter()
+                    .find(|(c, ..)| c.title == drag_title)
+                    .map_or(72.0, |&(_, _, cw)| cw);
+                let ghost = Rect::from_min_size(
+                    pos2(pointer.x - grab_dx, head.top()),
+                    vec2(drag_w, head.height()),
+                );
+                overlay.rect_filled(
+                    ghost,
+                    2.0,
+                    color::PANEL.gamma_multiply(0.86),
+                );
+                overlay.rect_stroke(
+                    ghost,
+                    2.0,
+                    egui::Stroke::new(1.0, color::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+                if drag_title == "Label" {
+                    icons::paint(
+                        &overlay,
+                        Rect::from_center_size(ghost.center() + vec2(1.0, 0.0), vec2(13.0, 13.0)),
+                        Icon::Tag,
+                        color::TEXT_STRONG,
+                    );
+                } else {
+                    widgets::clipped_text(
+                        &overlay,
+                        ghost.left_center() + vec2(7.0, 0.0),
+                        tr(drag_title),
+                        theme::small(),
+                        color::TEXT_STRONG,
+                        drag_w - 9.0,
+                    );
+                }
+                if !ui.input(|i| i.pointer.primary_down()) {
+                    drop_move = Some((drag_title, best_idx));
+                    self.drag_column = None;
+                }
+            } else if !ui.input(|i| i.pointer.primary_down()) {
+                self.drag_column = None;
+            }
+        }
+        if let Some((drag_title, insert_before)) = drop_move {
+            let visible: Vec<&'static str> = cells
+                .iter()
+                .filter(|(c, ..)| !c.fixed)
+                .map(|(c, ..)| c.title)
+                .collect();
+            self.move_column(drag_title, &visible, insert_before);
+        }
+        // Their right edges are dragged.
+        for &(col, x, width) in &cells {
+            let edge = Rect::from_center_size(pos2(head.left() + x + width, head.center().y), vec2(7.0, head.height()));
+            let edge = edge.intersect(ui.clip_rect()).intersect(panel_rect);
+            if edge.is_positive() {
+                let name = bae_ui::a11y::context(&[tr("Column Width"), tr(col.title)]);
+                let resp = ui.interact(edge, ui.id().with(("column edge", col.title)), Sense::drag())
+                    .labeled(egui::WidgetType::ResizeHandle, &name)
+                    .on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+                if resp.drag_started() {
+                    let taken = ui.input(|i| i.pointer.press_origin());
+                    self.edge = taken.map(|taken| (width, taken.x));
+                }
+                // (From where it was taken: a frame may have more than one bit of the way.)
+                if (resp.dragged() || resp.drag_stopped())
+                    && let Some(((was, taken), at)) = self.edge.zip(resp.interact_pointer_pos())
+                {
+                    let least = if col.title == "Name" { 60.0 } else { 20.0 };
+                    let width = (was + at.x - taken).clamp(least, 2000.0);
+                    self.widths.insert(col.title.to_owned(), width);
                 }
             }
-            let missing = matches!(
-                unavailable.get(&row.path),
-                Some(crate::footage_status::Unavailable::Missing)
-            );
-            if on_nothing {
-                click_on_nothing(ui, cx, &session, &resp);
-            } else if resp.clicked() {
-                let mods = ui.input(|i| i.modifiers);
-                let shown: Vec<_> = rows.iter().map(|r| r.path.clone()).collect();
-                let mut s = session.lock();
-                self.picks
-                    .click(&mut s.selected_items, &shown, &row.path, mods);
-            }
-            if !on_nothing && bae_ui::clicks::double_clicked(&resp) {
-                match row.kind {
-                    ItemKind::Comp => open_comp = Some(row.path.clone()),
-                    // AE asks where missing footage is; the other
-                    // footage and solids open in the Footage panel.
-                    ItemKind::Footage if missing => {
-                        session.lock().selected_items = vec![row.path.clone()];
-                        cx.invoke(crate::actions::ids::REPLACE_FOOTAGE);
+        }
+        let name_right = cells.iter().find(|(col, ..)| col.title == "Name").map(|(_, x, width)| x + width).unwrap();
+        egui::ScrollArea::vertical()
+            .max_height(list_h)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                // Rows touch: each is 18 pt plus its line (AE).
+                ui.spacing_mut().item_spacing.y = 0.0;
+                // A shared project: dots on the comps others have open.
+                let people = crate::presence::others(cx.resources);
+                // (Wider with pictures, the same for every row: the names begin at one line.)
+                let room = if small { crate::thumbnails::ROOM.x + 6.0 } else { ICON_ROOM };
+                let list = List { top: ui.cursor().min, names: name_right, room };
+                for (i, row) in rows.iter().enumerate() {
+                    let (_, rect) = ui.allocate_space(vec2(width, ROW_H));
+                    // Keyed by the item, so a press and its release (and the
+                    // clicks of a double-click) land on the same row whatever
+                    // selecting it changes above.
+                    let id = ui.make_persistent_id(("project_row", row.path.as_str()));
+                    if self.scroll_to.as_ref() == Some(&row.path) {
+                        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                        self.scroll_to = None;
                     }
-                    ItemKind::Footage | ItemKind::Solid => open_footage = Some(row.path.clone()),
-                    ItemKind::Folder if self.grid.enabled => {
-                        self.enter(Some(row.path.clone()), &session)
+                    let visible = rect.intersect(ui.clip_rect()).intersect(panel_rect);
+                    if !visible.is_positive() {
+                        continue;
                     }
-                    ItemKind::Folder => {
-                        let closed = Arc::make_mut(&mut self.collapsed);
-                        if !closed.remove(&row.path) {
-                            closed.insert(row.path.clone());
+                    let resp = ui.interact(visible, id, Sense::click_and_drag());
+                    match row.kind {
+                        ItemKind::Folder => folder_rows.push((rect, row.path.clone())),
+                        ItemKind::Comp => comp_rows.push((rect, row.path.clone())),
+                        ItemKind::Footage | ItemKind::Solid => {
+                            footage_rows.push((rect, row.path.clone()));
                         }
                     }
-                }
-            }
-            if taken && resp.drag_started() {
-                let mut s = session.lock();
-                if !s.selected_items.contains(&row.path) {
-                    s.selected_items = vec![row.path.clone()];
-                }
-            }
-            let dragged = || {
-                let mut selected = session.lock().selected_items.clone();
-                selected.retain(|item| rows.iter().any(|r| r.path == *item));
-                selected
-            };
-            if taken {
-                crate::drag_feedback::source(
-                    &resp,
-                    || {
-                        crate::drag_feedback::Ghost::row(
-                            icon_rect,
-                            name_rect,
-                            &resp,
-                            dragged().len(),
-                        )
-                    },
-                    || ItemDrag(dragged()),
-                );
-            }
-            // AE 26's item menu (the same for comps, footage and folders).
-            common::context_menu(&resp, &mut |ui| {
-                {
-                    let mut s = session.lock();
-                    if !s.selected_items.contains(&row.path) {
-                        s.selected_items = vec![row.path.clone()];
+                    let selected = session.lock().selected_items.contains(&row.path);
+                    let resp =
+                        resp.labeled_toggle(egui::WidgetType::SelectableLabel, &query::display_name_of(stage, &row.path), selected);
+                    let p = ui.painter();
+                    // AE 26: no stripes; a 1 pt line under each row; a
+                    // selected row is gray with its name on a light field.
+                    let _ = i;
+                    if selected {
+                        p.rect_filled(rect, 0.0, color::ROW_SELECTED);
                     }
+                    p.hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1.0, color::SEPARATOR));
+                    // Label swatch.
+                    let label = stage.prim(&row.path).map_or(0, |v| label_of(&v));
+                    if let Some(&(_, x, width)) = cells.iter().find(|(c, ..)| c.title == "Label") {
+                        icons::swatch(p, pos2(rect.left() + x + width / 2.0 + 1.0, rect.center().y - 0.5), 10.0, theme::label_color(label));
+                    }
+                    // Name with icon and twirl, inside their column ([`indent`]).
+                    let column = Rect::from_min_max(rect.min, pos2(rect.left() + name_right - 1.0, rect.bottom()));
+                    let p = &widgets::in_column(p, column);
+                    let clicked = ui.input(|i| i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten())
+                        .filter(|pos| column.contains(*pos));
+                    let deep = indent(row.depth, name_right, room);
+                    let mut x = rect.left() + 2.0 + deep;
+                    if row.kind == ItemKind::Folder {
+                        let open = !self.collapsed.contains(&row.path);
+                        let tw = Rect::from_center_size(pos2(x + 5.0, rect.center().y), vec2(12.0, 12.0));
+                        icons::paint(p, tw, if open { Icon::ChevronDown } else { Icon::ChevronRight }, color::ICON);
+                        if clicked.is_some_and(|pos| tw.contains(pos)) {
+                            if open {
+                                self.collapsed.insert(row.path.clone());
+                            } else {
+                                self.collapsed.remove(&row.path);
+                            }
+                        }
+                    }
+                    // AE's proxy square left of the item: filled while the
+                    // proxy is used, hollow while it is off; a click toggles.
+                    if row.kind != ItemKind::Folder
+                        && let Some(on) = proxy_state(stage, &row.path)
+                    {
+                        let r = Rect::from_center_size(pos2(x + 6.0, rect.center().y), vec2(7.0, 7.0));
+                        // A proxy whose file is gone: drawn in the warning color;
+                        // the original is used (its tooltip says so).
+                        let missing = proxy_missing(&row.path);
+                        let ink = if missing { ui.visuals().warn_fg_color } else { color::TEXT };
+                        if on {
+                            p.rect_filled(r, 0.0, ink);
+                        } else {
+                            p.rect_stroke(r, 0.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+                        }
+                        if missing {
+                            ui.interact(r.expand(3.0).intersect(column), ui.id().with(("proxy_missing", row.path.as_str())), egui::Sense::hover())
+                                .on_hover_text(tr("The proxy file is missing; the original is used."));
+                        }
+                        if clicked.is_some_and(|pos| r.expand(3.0).contains(pos)) {
+                            cx.invoke_with("item.set_proxy_enabled", json!({"items": [row.path]}));
+                        }
+                    }
+                    x += 14.0;
+                    let mut icon_rect = Rect::from_center_size(pos2(x + room / 2.0 - 1.0, rect.center().y), vec2(15.0, 15.0));
+                    // AE: footage that cannot be shown has the colour-bars
+                    // icon and an italic name.
+                    let unavailable = unavailable.get(&row.path);
+                    if unavailable.is_some() {
+                        crate::footage_status::paint_icon(p, icon_rect);
+                    } else {
+                        let seen = (small && row.kind == ItemKind::Footage && icon_rect.left() < column.right())
+                            .then(|| picture_in_row(&mut self.row_pictures, p, icon_rect.center(), stage, &row.path, &files));
+                        match seen.flatten() {
+                            Some(place) => icon_rect = place,
+                            None => paint_kind(p, icon_rect, stage, &row.path, row.kind),
+                        }
+                    }
+                    x += room;
+                    // The outline a drag carries (AE): the icon and the name column.
+                    let name_rect = Rect::from_min_max(
+                        pos2(x - 2.0, rect.top() + 2.0),
+                        pos2(rect.left() + name_right - 4.0, rect.bottom() - 2.0),
+                    );
+                    let name = query::display_name_of(stage, &row.path);
+                    let renaming = self.rename.as_ref().is_some_and(|(r, _)| r == &row.path);
+                    let mut whole = true;
+                    if renaming {
+                        // (With room to write in, too deep a folder's as well.)
+                        let right = rect.left() + name_right - 4.0;
+                        let left = x.min((right - 80.0).max(rect.left() + 2.0));
+                        let field = Rect::from_min_max(pos2(left, rect.top() + 1.0), pos2(right, rect.bottom() - 1.0));
+                        let mut done = None;
+                        if let Some((_, buf)) = &mut self.rename {
+                            let id = ui.id().with(("rename", row.path.as_str()));
+                            done = common::rename_field(ui, field, buf, id);
+                        }
+                        if let Some(result) = done {
+                            rename_finished = true;
+                            if let Some(new) = result.filter(|n| !n.trim().is_empty() && *n != name) {
+                                cx.invoke_with(
+                                    "attr.set",
+                                    json!({"path": row.path, "attr": "name", "value": {"type": "string", "value": new}}),
+                                );
+                            }
+                            self.rename = None;
+                        }
+                    } else if selected {
+                        let field = Rect::from_min_max(pos2(x - 2.0, rect.top()), pos2(rect.left() + name_right - 2.0, rect.bottom() - 1.0));
+                        p.rect_filled(field, 0.0, color::NAME_FIELD);
+                        whole = name_text(p, pos2(x, rect.center().y), &name, color::NAME_TEXT, rect.left() + name_right - x - 4.0, unavailable.is_some());
+                    } else {
+                        whole = name_text(p, pos2(x, rect.center().y), &name, color::TEXT, rect.left() + name_right - x - 4.0, unavailable.is_some());
+                    }
+                    crate::presence::dots(
+                        ui.painter(),
+                        pos2(rect.left() + name_right - 6.0, rect.center().y),
+                        &people,
+                        &row.path,
+                    );
+                    // What a row has no room for is said beside the pointer: the whole name, and
+                    // which folders it is in where they are deeper than the row shows.
+                    let shown = whole && deep >= row.depth as f32 * 19.0;
+                    let on_name = || ui.ctx().pointer_latest_pos().is_some_and(|at| column.contains(at));
+                    let silent = files.unread_sound(&row.path);
+                    let is_said = unavailable.is_some() || silent.is_some();
+                    if resp.hovered() && (is_said || !shown && on_name()) {
+                        let place = (!shown).then(|| place_of(stage, &row.path));
+                        let why = unavailable.map(crate::footage_status::Unavailable::describe);
+                        let silent = silent.map(crate::footage_status::describe_sound);
+                        let lines: Vec<String> =
+                            place.into_iter().chain(why).chain(silent).collect();
+                        resp.clone().on_hover_text(lines.join("\n"));
+                    }
+                    for &(col, x, width) in &cells {
+                        if col.title == "Name" || col.title == "Label" { continue; }
+                        let r = Rect::from_min_size(pos2(rect.left()+x, rect.top()), vec2(width, rect.height()));
+                        if ui.is_rect_visible(r) {
+                            widgets::clipped_text(ui.painter(), r.left_center()+vec2(4.0,0.0), &column_value(stage, &files, &row.path, row.kind, col.title), theme::small(), color::TEXT, width-8.0);
+                        }
+                    }
+
+                    // Interaction.
+                    let missing = matches!(
+                        unavailable,
+                        Some(crate::footage_status::Unavailable::Missing)
+                    );
+                    // Right of all the columns is nothing.
+                    let beside = |at: Option<Pos2>| at.is_some_and(|at| at.x > rect.left() + columns_right);
+                    let on_nothing = beside(resp.interact_pointer_pos());
+                    if on_nothing {
+                        click_on_nothing(ui, cx, &session, &resp);
+                    } else if resp.clicked() {
+                        let mods = ui.input(|i| i.modifiers);
+                        let shown: Vec<_> = rows.iter().map(|r| r.path.clone()).collect();
+                        let mut s = session.lock();
+                        self.picks.click(&mut s.selected_items, &shown, &row.path, mods);
+                    }
+                    if !on_nothing && bae_ui::clicks::double_clicked(&resp) {
+                        match row.kind {
+                            ItemKind::Comp => open_comp = Some(row.path.clone()),
+                            // AE asks where missing footage is; the other
+                            // footage and solids open in the Footage panel.
+                            ItemKind::Footage if missing => {
+                                session.lock().selected_items = vec![row.path.clone()];
+                                cx.invoke(crate::actions::ids::REPLACE_FOOTAGE);
+                            }
+                            ItemKind::Footage | ItemKind::Solid => {
+                                open_footage = Some(row.path.clone())
+                            }
+                            ItemKind::Folder if !self.collapsed.remove(&row.path) => {
+                                self.collapsed.insert(row.path.clone());
+                            }
+                            _ => {}
+                        }
+                    }
+                    // A drag by the picture, the name (all of its column) or the label takes the
+                    // selected items (this one when it is not selected), in list order; one from
+                    // anywhere else draws a box (AE).
+                    let taken = ui.input(|i| i.pointer.press_origin()).is_none_or(|at| {
+                        let x = at.x - rect.left();
+                        let label = cells.iter().find(|(c, ..)| c.title == "Label");
+                        (list.item(row.depth)..=name_right).contains(&x)
+                            || label.is_some_and(|(_, left, width)| (*left..*left + width).contains(&x))
+                    });
+                    if !taken && resp.drag_started_by(egui::PointerButton::Primary) {
+                        self.begin_marquee(ui, &session, &list);
+                    }
+                    if taken && resp.drag_started() {
+                        let mut s = session.lock();
+                        if !s.selected_items.contains(&row.path) {
+                            s.selected_items = vec![row.path.clone()];
+                        }
+                    }
+                    let dragged = || {
+                        let mut selected = session.lock().selected_items.clone();
+                        selected.retain(|item| rows.iter().any(|r| r.path == *item));
+                        selected
+                    };
+                    if taken {
+                        crate::drag_feedback::source(
+                            &resp,
+                            || crate::drag_feedback::Ghost::row(icon_rect, name_rect, &resp, dragged().len()),
+                            || ItemDrag(dragged()),
+                        );
+                    }
+                    // AE 26's item menu (the same for comps, footage and folders).
+                    common::context_menu(&resp, &mut |ui| {
+                        {
+                            let mut s = session.lock();
+                            if !s.selected_items.contains(&row.path) {
+                                s.selected_items = vec![row.path.clone()];
+                            }
+                        }
+                        use crate::context_menu as m;
+                        let kind = row.kind.context_kind();
+                        let model = || {
+                            let item = cx.stage.prim(&row.path);
+                            item.is_some_and(|v| crate::model_layers::is_model(&v))
+                        };
+                        let entries = match missing {
+                            true => m::PROJECT_MISSING,
+                            false if model() => m::PROJECT_MODEL,
+                            false => m::PROJECT_ITEM,
+                        };
+                        let chosen = m::show_item(ui, cx, entries, &[], kind);
+                        if chosen == Some(m::LINK_MISSING) {
+                            session.lock().selected_items = vec![row.path.clone()];
+                            cx.invoke(crate::actions::ids::REPLACE_FOOTAGE);
+                        }
+                        if chosen == Some(crate::model_layers::FIND_PICTURES) {
+                            session.lock().selected_items = vec![row.path.clone()];
+                            cx.invoke(crate::actions::ids::FIND_MODEL_PICTURES);
+                        }
+                        if chosen == Some("Rename") {
+                            self.rename = Some((row.path.clone(), name.clone()));
+                        }
+                    });
                 }
-                use crate::context_menu as m;
-                let kind = row.kind.context_kind();
-                let model = || {
-                    let item = cx.stage.prim(&row.path);
-                    item.is_some_and(|v| crate::model_layers::is_model(&v))
-                };
-                let entries = match missing {
-                    true => m::PROJECT_MISSING,
-                    false if model() => m::PROJECT_MODEL,
-                    false => m::PROJECT_ITEM,
-                };
-                let chosen = m::show_item(ui, cx, entries, &[], kind);
-                if chosen == Some(m::LINK_MISSING) {
-                    session.lock().selected_items = vec![row.path.clone()];
-                    cx.invoke(crate::actions::ids::REPLACE_FOOTAGE);
+                // Empty area: deselect / context menu; a double-click opens
+                // Import File, as AE does. A point short of the bottom:
+                // fractional heights at 1.5x must not make the list scroll.
+                let rest = ui.available_rect_before_wrap();
+                let rest = Rect::from_min_size(rest.min, vec2(rest.width(), (rest.height() - 1.0).floor().max(0.0)));
+                if rest.height() > 4.0 {
+                    let resp = ui
+                        .allocate_rect(rest, Sense::click_and_drag())
+                        .labeled(egui::WidgetType::Other, tr("Project Items"));
+                    click_on_nothing(ui, cx, &session, &resp);
+                    if resp.drag_started_by(egui::PointerButton::Primary) {
+                        self.begin_marquee(ui, &session, &list);
+                    }
+                    common::context_menu(&resp, &mut |ui| {
+                        crate::context_menu::show(ui, cx, crate::context_menu::PROJECT_BLANK);
+                    });
                 }
-                if chosen == Some(crate::model_layers::FIND_PICTURES) {
-                    session.lock().selected_items = vec![row.path.clone()];
-                    cx.invoke(crate::actions::ids::FIND_MODEL_PICTURES);
-                }
-                if chosen == Some("Rename") {
-                    self.rename =
-                        Some((row.path.clone(), query::display_name_of(stage, &row.path)));
-                }
+                self.draw_marquee(ui, &session, &rows, &list);
             });
+
+        });
+
+        self.row_pictures.end(ui.ctx(), cx, &files);
+
+        // egui identifies its native scroll bars by axis (horizontal is zero).
+        if let Some(bar) = ui.ctx().read_response(scroll.id.with(0_usize)) {
+            bar.labeled(egui::WidgetType::ScrollBar, tr("Scroll Project Columns"));
         }
+
         // Footer (AE 26): a black line, then at the left Interpret Footage,
         // New Folder, New Composition, project render settings, the project's
         // color depth in a field and Delete.
@@ -2343,19 +2047,17 @@ impl Panel for ProjectPanel {
             delete = session.lock().selected_items.clone();
         }
 
-        self.grid_controls(ui, cx, foot);
         // Apply.
         let target_folder = selected_first
             .as_ref()
             .filter(|p| item_kind(stage, p) == Some(ItemKind::Folder))
-            .cloned()
-            .or_else(|| self.current_folder());
+            .cloned();
         if menu_new_comp {
             common::new_comp(cx, &session, target_folder.as_ref());
             cx.open_panel("composition");
         }
         if menu_new_folder {
-            crate::actions::new_folder_in(cx, &session, self.current_folder());
+            crate::actions::new_folder(cx, &session);
         }
         // AE asks first when the items are in use.
         crate::dialogs::delete_items::delete(cx, delete, true);
@@ -2410,9 +2112,7 @@ impl Panel for ProjectPanel {
             light_up(under.map_or(panel_rect, |(r, _)| *r));
         }
         if !dropped.is_empty() && over {
-            let folder = under
-                .map(|(_, f)| f.clone())
-                .or_else(|| self.current_folder());
+            let folder = under.map(|(_, f)| f.clone());
             // AE projects dropped here are imported, as in AE; a BAE
             // project opens.
             crate::import::take_drop(ui.ctx());
@@ -2508,9 +2208,7 @@ impl Panel for ProjectPanel {
             })
         {
             let target = folder_at(p);
-            let folder = target
-                .map(|(_, f)| f.clone())
-                .or_else(|| self.current_folder());
+            let folder = target.map(|(_, f)| f.clone());
             let parent = folder.clone().unwrap_or_else(PrimPath::root);
             let into_itself = |item: &PrimPath| {
                 folder
@@ -2540,7 +2238,6 @@ impl Panel for ProjectPanel {
         {
             self.rename = Some((p.clone(), query::display_name_of(stage, p)));
         }
-        session.lock().closed_folders.clone_from(&self.collapsed);
     }
 
     fn on_action(&mut self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
@@ -2555,44 +2252,22 @@ impl Panel for ProjectPanel {
             cx.invoke(bae_ui::action::ids::CLOSE_PROJECT);
             return true;
         }
-        use crate::render_queue::keys;
-        if action.id == crate::actions::ids::NEW_COMP
-            && let Some(folder) = self.current_folder()
-        {
-            let selected = session
-                .lock()
-                .selected_items
-                .first()
-                .cloned()
-                .filter(|item| item_kind(cx.stage, item) == Some(ItemKind::Folder));
-            common::new_comp(cx, &session, Some(selected.as_ref().unwrap_or(&folder)));
-            return true;
-        }
-        if action.id == crate::actions::ids::NEW_FOLDER && self.grid.enabled {
-            crate::actions::new_folder_in(cx, &session, self.current_folder());
-            return true;
-        }
-        let horizontal = matches!(action.id.as_str(), keys::TWIRL_OPEN | keys::TWIRL_CLOSED);
+        // Down / Up (with Shift, all up to there): the next / previous row; Right / Left: open
+        // / close the selected folders (AE's Project panel).
         if matches!(
             action.id.as_str(),
-            keys::SELECT_NEXT | keys::SELECT_PREVIOUS
-        ) || (horizontal && self.grid.enabled)
-        {
-            self.collapsed.clone_from(&session.lock().closed_folders);
+            crate::render_queue::keys::SELECT_NEXT | crate::render_queue::keys::SELECT_PREVIOUS
+        ) {
             let effects = crate::effects::registries(cx.resources);
-            let rows = self.shown_items(cx.stage, effects.as_ref());
-            let down = matches!(action.id.as_str(), keys::SELECT_NEXT | keys::TWIRL_OPEN);
-            let stride = if self.grid.enabled && !horizontal {
-                self.grid.columns.max(1)
-            } else {
-                1
-            };
+            let rows: Vec<PrimPath> = self
+                .rows(cx.stage, effects.as_ref())
+                .into_iter()
+                .map(|r| r.path)
+                .collect();
+            let down = action.id == crate::render_queue::keys::SELECT_NEXT;
             let add = action.params["add"].as_bool() == Some(true);
             let mut s = session.lock();
-            if let Some(seen) = self
-                .picks
-                .step_by(&mut s.selected_items, &rows, down, add, stride)
-            {
+            if let Some(seen) = self.picks.step(&mut s.selected_items, &rows, down, add) {
                 self.scroll_to = Some(seen);
             }
             return true;
@@ -2602,18 +2277,15 @@ impl Panel for ProjectPanel {
             crate::render_queue::keys::TWIRL_OPEN | crate::render_queue::keys::TWIRL_CLOSED
         ) {
             let open = action.id == crate::render_queue::keys::TWIRL_OPEN;
-            let mut s = session.lock();
-            self.collapsed.clone_from(&s.closed_folders);
-            for item in &s.selected_items {
-                if item_kind(cx.stage, item) == Some(ItemKind::Folder) {
+            for item in session.lock().selected_items.clone() {
+                if item_kind(cx.stage, &item) == Some(ItemKind::Folder) {
                     if open {
-                        Arc::make_mut(&mut self.collapsed).remove(item);
+                        self.collapsed.remove(&item);
                     } else {
-                        Arc::make_mut(&mut self.collapsed).insert(item.clone());
+                        self.collapsed.insert(item);
                     }
                 }
             }
-            s.closed_folders.clone_from(&self.collapsed);
             return true;
         }
         // Numpad Enter (AE: Open Footage Item in Footage Panel): the selected
@@ -2653,11 +2325,11 @@ impl Panel for ProjectPanel {
         let stage = cx.stage;
         let effects = crate::effects::registries(cx.resources);
         // Select All: in closed folders, too, but only what a search shows (AE).
-        let all = || {
-            if !self.grid.enabled && self.search.trim().is_empty() {
-                bae_motion::items::items(stage)
-            } else {
-                self.shown_items(stage, effects.as_ref())
+        let all = || match self.search.trim() {
+            "" => bae_motion::items::items(stage),
+            _ => {
+                let rows = self.rows(stage, effects.as_ref()).into_iter();
+                rows.map(|r| r.path).collect()
             }
         };
         crate::item_keys::run(action, cx, &session, all)
@@ -2719,12 +2391,6 @@ pub(crate) fn type_name(stage: &Stage, path: &PrimPath, kind: ItemKind) -> &'sta
 /// Chinese strings of this module (keys are the English text, see
 /// `bae_ui::i18n`).
 pub(crate) const ZH: &[(&str, &str)] = &[
-    ("Icon View", "图标视图"),
-    ("Icon Size", "图标大小"),
-    ("Flatten All", "全部摊平"),
-    ("{count} items", "{count} 项"),
-    ("1 item", "1 项"),
-    ("Sort By", "排序依据"),
     (
         "The file is missing. Colour bars are shown instead.",
         "文件缺失，显示为彩条。",
@@ -2810,7 +2476,6 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
                 panel.widths = serde_json::from_value(s["widths"].clone()).unwrap_or_default();
                 panel.sort = serde_json::from_value(s["sort"].clone()).unwrap_or_default();
                 panel.thumbnail_grid = s["thumbnail_grid"].as_bool().unwrap_or_default();
-                panel.grid.restore(s);
             }
             Box::new(panel)
         }),
@@ -2953,7 +2618,7 @@ mod search_filter_tests {
         let used = |panel: &mut ProjectPanel, stage: &Stage| {
             // (A row that is not there shows whether the rows were made anew.)
             let mut kept = panel.rows_cache.borrow_mut();
-            kept.as_mut().unwrap().rows = Arc::default();
+            kept.as_mut().unwrap().rows.clear();
             drop(kept);
             panel.shown_items(stage, None).len()
         };
