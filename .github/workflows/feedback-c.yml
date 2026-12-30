@@ -1,0 +1,103 @@
+name: Backup retention, panel diagnostics and audio probe
+on:
+  push:
+    branches: [tmp/feedback-c-backup-cep]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+  XDG_RUNTIME_DIR: /tmp
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - run: |
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-c
+          cache-on-failure: true
+          cache-all-crates: true
+      - name: Expect failures before the fix
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          failed=0
+          git restore --source=6370a198a2d -- Cargo.lock crates/bae-interop-ae crates/bae-host
+          git restore --source=bf7fa8dbd10 -- crates/bae-script crates/bae-extendscript
+          for entry in "bae-interop-ae --test update_aep backups_keep_the_first" "bae-script --test scripts session_locates_caught"; do
+            log=before-${entry%% *}.txt
+            cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
+          done
+          true
+      - name: After the fix
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          failed=0
+          git restore -- Cargo.lock crates
+          for entry in "bae-interop-ae --test update_aep -- backup a_read_only_ae a_project_whose_file an_aep_saves_on" "bae-host --lib a_file_written_anew_says" "bae-script --test scripts -- session_locates_caught sessions_keep_their_globals" "bae-extendscript --test engine functions_closures_and_this"; do
+            log=after-${entry%% *}.txt
+            cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
+          done
+          exit "$failed"
+      - name: Format and lint
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          cargo fmt --all -- --check > format.txt
+          cargo clippy --locked -q -p bae-interop-ae -p bae-host -p bae-script -p bae-extendscript --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee lint.txt
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: focused
+          path: |
+            before-*.txt
+            after-*.txt
+            format.txt
+            lint.txt
+          retention-days: 1
+      - name: Install audio test tools (Windows)
+        if: (success() || failure()) && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --yes --no-progress }
+      - name: Install audio test tools (Mac)
+        if: (success() || failure()) && runner.os == 'macOS'
+        shell: bash
+        run: command -v ffmpeg >/dev/null || brew install ffmpeg
+      - name: Install audio test tools (Linux)
+        if: (success() || failure()) && runner.os == 'Linux'
+        shell: bash
+        run: command -v ffmpeg >/dev/null || sudo apt-get install -yq ffmpeg
+      - name: Prepare generated audio and invoke the script host
+        if: success() || failure()
+        shell: bash
+        timeout-minutes: 60
+        env:
+          AUDIO_PROBE: ${{ runner.temp }}/音频 空格 (1)
+          PYTHONUTF8: '1'
+        run: |
+          cp audio_probe.rs crates/bae-ui-motion/src/script_services/audio_probe.rs
+          printf '\n#[cfg(test)]\nmod audio_probe;\n' >> crates/bae-ui-motion/src/script_services.rs
+          python3 prepare_audio.py
+          cargo test --locked -p bae-ui-motion --lib audio_panel_processes -- --nocapture
+          python3 prepare_audio.py report > audio-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audio-${{ runner.os }}
+          path: audio-results.txt
+          retention-days: 1
