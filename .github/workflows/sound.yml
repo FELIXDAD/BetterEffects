@@ -1,0 +1,52 @@
+name: Focused sound
+on:
+  push:
+    branches: [tmp/formats-sound]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  other:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+      - name: Confirm regression on old code
+        run: |
+          git restore --source=8c11443244f -- crates/bae-media crates/bae-render crates/bae-ui-motion
+          trap 'git restore --source=HEAD -- crates/bae-media crates/bae-render crates/bae-ui-motion' EXIT
+          if cargo test --locked -p bae-ui-motion --lib standalone_audio_formats_have_file_extensions >old.log 2>&1; then exit 1; fi
+          tail -24 old.log
+          grep -F 'audio format missing' old.log
+      - name: Lint touched crates
+        run: |
+          cargo fmt -p bae-media -p bae-render -p bae-ui-motion --check
+          cargo clippy --locked -p bae-media -p bae-render -p bae-ui-motion --all-targets --no-deps -- -D warnings
+      - name: Run only affected tests
+        if: always()
+        run: |
+          cargo test --locked -p bae-media --test audio standalone_pcm_keeps_every_sample
+          cargo test --locked -p bae-ui-motion --lib -- standalone_audio_formats_have_file_extensions movie_formats_channels_and_names save_frame_as_and_output_module_templates user_templates_round_trip_and_apply_to_another_composition
+          cargo test --locked -p bae-render --lib -- fractional_frames_share_blocks_and_stop_at_a_cut bitrate_is_mbps
+      - name: Check both system backends
+        if: always()
+        run: |
+          for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done; done
+          mkdir -p /tmp/no-sdk; export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
+          result=0
+          for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
+            cargo clippy --locked --target "$target" -p bae-media -p bae-render -p bae-ui-motion --lib --no-deps -- -D warnings || result=1
+          done
+          exit $result
