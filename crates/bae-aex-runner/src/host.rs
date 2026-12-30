@@ -9159,7 +9159,7 @@ pub(crate) mod tests {
             let mut instance = instance.unwrap();
             let mut pixels = [0x80_u8; 8].repeat(width * height);
             let mut out = vec![0_u8; pixels.len()];
-            let mut world = |pixels| World {
+            let world = |pixels| World {
                 width: width as u32,
                 height: height as u32,
                 depth: Depth::Sixteen,

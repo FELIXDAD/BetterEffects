@@ -63,7 +63,7 @@ fn more_plug_ins_than_processes_draw_the_same() {
         let id = bae_render::effect::registry_id(&name(n));
         let megabytes = registries.definitions.get(&id).unwrap().params[0].id;
         RenderEffect {
-            path: PrimPath::new(format!("/comp/layers/solid/effects/e{n}")).unwrap(),
+            path: PrimPath::new(&format!("/comp/layers/solid/effects/e{n}")).unwrap(),
             effect: name(n),
             enabled: true,
             params: vec![(megabytes, Value::Int(1))],
