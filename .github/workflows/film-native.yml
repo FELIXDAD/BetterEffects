@@ -79,6 +79,9 @@ jobs:
       - name: Windows menu and GIF rate
         if: always() && runner.os == 'Windows'
         run: python -u tools/windows/film_probe.py target/release/bae.exe --zh
+      - name: SVG Import File and viewer
+        if: always() && runner.os == 'Windows'
+        run: python -u tools/windows/svg_probe.py target/release/bae.exe
       - name: Same-toolchain SVG baseline
         if: always()
         run: |
