@@ -3560,8 +3560,8 @@ fn puppet_pins_are_properties() {
     assert_eq!(
         out,
         norm(json!([
-            "Puppet tip 2 Puppet Pin 3",
-            "Puppet tip 2/Position Puppet Pin 3/Position",
+            "Puppet net tip 2 Puppet Pin 3",
+            "Puppet net tip 2/Position Puppet Pin 3 Puppet Pin 3/Position",
             "Transform/Position Transform/Opacity",
             true
         ]))
