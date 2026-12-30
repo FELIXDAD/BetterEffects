@@ -94,6 +94,86 @@ fn new_layer_gets_the_host_view_records_before_existing_layer() {
 }
 
 #[test]
+fn backups_keep_the_first_and_last_ten_per_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("Film.aep");
+    let other = dir.path().join("Film 2.aep");
+    // The existing folder was made while the interface was in Chinese.
+    bae_i18n::register(&[("BAE Backups", "BAE 备份")]);
+    let folder = dir.path().join("BAE 备份");
+    fs::create_dir(&folder).unwrap();
+    let version = |i| file(&layer(1, i, "Scene", &[]));
+    let unrelated = folder.join("Film 2025-01-02 03-04-05.aep");
+    let legacy = dir.path().join("Film BAE 备份 179860173287.aep");
+    for path in [&project, &other, &unrelated, &legacy] {
+        fs::write(path, version(0)).unwrap();
+    }
+    let second = save_aep(&other, &version(1), None).unwrap().unwrap();
+    let mut backups = Vec::new();
+    for i in 1..=12 {
+        let p = save_aep(&project, &version(i), Some(&version(i - 1)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(p.parent(), Some(folder.as_path()));
+        assert!(
+            p.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("Film 20")
+        );
+        if i == 2 {
+            let f = fs::File::options().write(true).open(&p).unwrap();
+            let time = f.metadata().unwrap().modified().unwrap();
+            f.set_modified(time - std::time::Duration::from_secs(2))
+                .unwrap();
+        }
+        backups.push(p);
+    }
+    for (i, path) in backups.iter().enumerate() {
+        if i == 1 {
+            assert!(!path.exists());
+        } else {
+            assert_eq!(fs::read(path).unwrap(), version(i as u8));
+        }
+    }
+    // A user replaced a backup with a different file.
+    fs::write(&backups[2], b"private").unwrap();
+    save_aep(&project, &version(13), None).unwrap();
+    assert_eq!(fs::read(&backups[2]).unwrap(), b"private");
+    for path in [&second, &unrelated, &legacy, &backups[0]] {
+        assert_eq!(fs::read(path).unwrap(), version(0));
+    }
+}
+
+#[test]
+fn backups_fall_back_beside_the_project_when_the_folder_cannot_be_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("Film.aep");
+    let folder = dir.path().join("BAE Backups");
+    let a = file(&layer(1, 0, "A", &[]));
+    let b = file(&layer(1, 1, "B", &[]));
+    fs::write(&project, &a).unwrap();
+    fs::create_dir(&folder).unwrap();
+    let writable = fs::metadata(&folder).unwrap().permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&folder, read_only).unwrap();
+    let result = save_aep(&project, &b, Some(&a));
+    fs::set_permissions(&folder, writable).unwrap();
+    let backup = result.unwrap().unwrap();
+    assert_eq!(backup.parent(), Some(dir.path()));
+    assert_eq!(fs::read(backup).unwrap(), a);
+    assert_eq!(fs::read(&project).unwrap(), b);
+    fs::remove_dir(&folder).unwrap();
+    fs::write(&folder, b"private").unwrap();
+    let backup = save_aep(&project, &a, Some(&b)).unwrap().unwrap();
+    assert_eq!(backup.parent(), Some(dir.path()));
+    assert_eq!(fs::read(backup).unwrap(), b);
+    assert_eq!(fs::read(folder).unwrap(), b"private");
+}
+
+#[test]
 fn backup_is_exact_and_stale_or_failed_writes_do_not_replace_the_target() {
     let dir = std::env::temp_dir().join(format!("bae-save-aep-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
@@ -106,18 +186,10 @@ fn backup_is_exact_and_stale_or_failed_writes_do_not_replace_the_target() {
     assert_eq!(fs::read(&path).unwrap(), a);
     assert_eq!(files(&dir), 1);
     let backup = save_aep(&path, &b, Some(&a)).unwrap().unwrap();
-    assert!(
-        backup
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .contains("BAE 备份")
-    );
+    assert_eq!(backup.parent().unwrap(), dir.join("BAE Backups"));
     assert_eq!(fs::read(&backup).unwrap(), a);
     assert_eq!(fs::read(&path).unwrap(), b);
-    fs::remove_file(backup).unwrap();
-    fs::remove_file(&path).unwrap();
-    fs::remove_dir(dir).unwrap();
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -192,7 +264,7 @@ fn an_aep_saves_on_a_share_without_a_full_sync() {
     set_full_sync(None);
     assert!(failed.is_err(), "a disk error did not fail the save");
     assert_eq!(fs::read(&path).unwrap(), b);
-    assert_eq!(files(&dir), 1);
+    assert_eq!(files(&dir), 2); // The project and its backup directory.
     fs::remove_dir_all(dir).unwrap();
 }
 
