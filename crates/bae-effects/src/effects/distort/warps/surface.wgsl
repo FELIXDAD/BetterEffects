@@ -1,25 +1,3 @@
-fn bezier(a:vec2f,b:vec2f,c:vec2f,d:vec2f,t:f32)->vec2f {
-    let s=1.-t;
-    return s*s*s*a+3.*s*s*t*b+3.*s*t*t*c+t*t*t*d;
-}
-fn surface(q:vec2f)->vec2f {
-    let top=bezier(pt(1),pt(2),pt(3),pt(4),q.x);
-    let bottom=bezier(pt(10),pt(9),pt(8),pt(7),q.x);
-    let left=bezier(pt(1),pt(12),pt(11),pt(10),q.y);
-    let right=bezier(pt(4),pt(5),pt(6),pt(7),q.y);
-    return mix(top,bottom,q.y)+mix(left,right,q.x)-mix(mix(pt(1),pt(4),q.x),mix(pt(10),pt(7),q.x),q.y);
-}
-fn inverse_surface(p:vec2f)->vec2f {
-    var q=uv(p);
-    for(var i=0;i<12;i++) {
-        let a=surface(q);let dx=surface(q+vec2f(0.001,0))-a;let dy=surface(q+vec2f(0,0.001))-a;
-        let err=p-a;let det=cross2(dx,dy);
-        if dot(err,err)<0.00001 || abs(det)<1e-10 {break;}
-        q+=0.001*vec2f(cross2(err,dy),cross2(dx,err))/det;
-        if i>=i32(v(14))+1 {break;}
-    }
-    return q;
-}
 // As AE 26.2.1: the feather goes in and out of the edge by as much; Normal puts the
 // lens over the layer, None leaves the lens alone.
 fn magnify(p:vec2f)->vec4f {
@@ -73,7 +51,6 @@ fn page(p:vec2f)->vec4f {
 }
 fn warp(p:vec2f)->vec4f {
     switch u.kind {
-        case 1u:{return sample_at(pos(inverse_surface(p)));}
         case 2u:{return magnify(p);}
         case 4u:{return page(p);}
         default:{
