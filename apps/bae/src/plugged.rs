@@ -1,12 +1,30 @@
-//! Skins that plug-ins bring (`[[skin]]`): the interface offers them beside its own.
+//! What plug-ins bring that the program itself puts in its place: skins (`[[skin]]`), which the
+//! interface offers beside its own, and scripts made for After Effects (`[[ae_script]]`), which
+//! are in the menus.
 
 use bae_plugin::PluginRuntime;
 use bae_prefs::PrefsStore;
 use bae_ui::skin::{PLUGGED_PREFIX, Skin};
+use bae_ui_motion::scripts::{Plugged, ScriptMenus};
+
+/// Brings what is in the plug-ins that are loaded now, and takes away what is no more.
+pub fn follow(runtime: &PluginRuntime, prefs: &PrefsStore, menus: Option<&ScriptMenus>) {
+    skins(runtime, prefs);
+    let Some(menus) = menus else {
+        return;
+    };
+    let scripts = runtime.ae_scripts().into_iter().map(|file| Plugged {
+        id: format!("{}/{}", file.plugin, file.id),
+        name: file.name,
+        path: file.path,
+        panel: file.panel,
+    });
+    menus.set_plugged(scripts.collect());
+}
 
 /// The interface has the skins of the plug-ins that are loaded now, and no others; the one that was
 /// chosen is worn, or AE's look when its plug-in is gone.
-pub fn from_plug_ins(runtime: &PluginRuntime, prefs: &PrefsStore) {
+fn skins(runtime: &PluginRuntime, prefs: &PrefsStore) {
     let skins = runtime.skins().into_iter().filter_map(|file| {
         let id = format!("{PLUGGED_PREFIX}{}/{}", file.plugin, file.id);
         let text = std::fs::read_to_string(&file.path).map_err(|e| e.to_string());

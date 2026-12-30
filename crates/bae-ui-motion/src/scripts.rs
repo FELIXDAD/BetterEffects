@@ -830,6 +830,7 @@ mod tests {
             owner: Owner::Core,
             windows: Default::default(),
             turn: Default::default(),
+            plugged: Default::default(),
         };
         let folders = [(Whose::Added, dir.path().to_owned())];
         let before = std::cell::Cell::new(0);
@@ -851,14 +852,40 @@ mod tests {
         put("ScriptUI Panels/q.jsx");
         assert_eq!(search(), (3, "a.jsx p.jsx q.jsx".to_owned()));
         let kept = |name: &str| menus.panels.get(&crate::scriptui::key(Path::new(name)));
-        let before = kept("p.jsx").unwrap();
+        let there = kept("p.jsx").unwrap();
         for gone in ["a.jsx", "ScriptUI Panels/q.jsx"] {
             std::fs::remove_file(dir.path().join(gone)).unwrap();
         }
         put("b.jsx");
         assert_eq!(search(), (2, "b.jsx p.jsx".to_owned()));
-        assert!(Arc::ptr_eq(&before, &kept("p.jsx").unwrap()) && kept("q.jsx").is_none());
+        assert!(Arc::ptr_eq(&there, &kept("p.jsx").unwrap()) && kept("q.jsx").is_none());
         assert_eq!(count_scripts(dir.path()), 2);
+
+        // Those of plug-ins come and go with them, whatever the folders have.
+        let of_a_plug_in = |id: &str, name: &str, panel: bool| Plugged {
+            id: format!("com.example.t/{id}"),
+            name: name.into(),
+            path: dir.path().join("b.jsx"),
+            panel,
+        };
+        let number = of_a_plug_in("number", "Number Layers", false);
+        let tools = of_a_plug_in("tools", "Tools", true);
+        menus.set_plugged(vec![number.clone(), tools.clone()]);
+        let window = |menus: &ScriptMenus| {
+            let key = crate::scriptui::plugged_key("com.example.t/tools");
+            let item = menus.menu.get(&format!("menu.window.{key}"));
+            assert_eq!(item.is_some(), menus.panels.contains(&key));
+            item.map(|item| item.title.clone())
+        };
+        assert_eq!(window(&menus).as_deref(), Some("Tools"));
+        before.set(menus.menu.snapshot().len());
+        assert_eq!(search(), (2, "Number Layers Tools b.jsx p.jsx".to_owned()));
+        menus.set_plugged(vec![number]);
+        assert_eq!(window(&menus), None);
+        before.set(menus.menu.snapshot().len());
+        assert_eq!(search(), (2, "Number Layers b.jsx p.jsx".to_owned()));
+        menus.set_plugged(Vec::new());
+        assert_eq!(menus.menu.snapshot().len(), 2);
     }
 
     /// Choosing an installed script runs `script.run` with the session's comp,

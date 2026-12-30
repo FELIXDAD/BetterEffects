@@ -35,6 +35,7 @@ mod mcp_cli;
 mod misplaced;
 mod model_cli;
 mod pack_cli;
+mod plugged;
 mod plugin_failures;
 mod plugin_waits;
 mod recent;
@@ -48,7 +49,6 @@ mod sharing_read_only;
 #[cfg(test)]
 mod sharing_safety;
 mod shell;
-mod skins;
 mod startup;
 mod ui;
 #[cfg(test)]

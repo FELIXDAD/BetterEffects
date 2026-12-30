@@ -223,6 +223,12 @@ id = "lower-third"
 name = "Lower Third"
 file = "templates/lower-third.baez" # .bae 或 .baez；素材要在里面，用 .baez
 
+[[ae_script]]                       # AE 脚本（API 1.1）：出现在“文件 ▸ 脚本”里
+id = "number-layers"
+name = "Number Layers"              # 菜单里显示这个名字
+file = "scripts/number-layers.jsx"  # .jsx 或 .js；看不到源码的 .jsxbin 不收
+panel = false                       # true：脚本面板，出现在“窗口”菜单最下面
+
 [[skin]]                            # 界面皮肤（API 1.1）：出现在 首选项 ▸ 外观 ▸ 皮肤 里
 id = "night-harbor"
 name = "Night Harbor"
@@ -230,6 +236,8 @@ file = "skins/night-harbor.toml"    # 格式见 docs/ui/skins.md，和“导出�
 ```
 
 只有效果、预设、模板、皮肤的插件不带代码，安装时不用问用户。
+
+AE 脚本没有权限表：它能读这台电脑上的文件；首选项里“允许脚本写入文件和访问网络”开着时，还能写文件、上网、启动别的程序。所以安装前一定会问用户，换一个版本再问一次。`#include` 的文件和图片放在插件文件夹里，用相对路径。
 
 `[[shape_operator]]`、`[[importer]]`、`[[exporter]]`、`[[codec]]`、`[[panel]]`、`[[workspace]]`、`[[keymap]]`、`[[expression_library]]` 的格式见规格 §5.3.8；API 1.0 的宿主会解析它们，但还不加载（给出警告）。
 

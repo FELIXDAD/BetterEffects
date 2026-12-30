@@ -298,6 +298,39 @@ mod tests {
         assert_eq!(skin, "market:com.example.night/blue");
     }
 
+    #[test]
+    fn a_script_for_after_effects_runs_and_its_panel_opens() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("tools");
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = format!(
+            "schema_version = 1\n[plugin]\nid = \"com.example.tools\"\nversion = \"1.0.0\"\napi = \"1.1\"\nhost = \">={}\"\nname = \"Tools\"\n[[ae_script]]\nid = \"number\"\nname = \"Number Layers\"\nfile = \"number.jsx\"\n[[ae_script]]\nid = \"panel\"\nname = \"Tools\"\nfile = \"panel.jsx\"\npanel = true\n",
+            bae_platform::VERSION
+        );
+        std::fs::write(folder.join("bae-plugin.toml"), manifest).unwrap();
+        for name in ["number.jsx", "panel.jsx"] {
+            std::fs::write(folder.join(name), "alert(1);").unwrap();
+        }
+        let store = Store::new(&AppDirs::under_root(root.path()));
+        let staged = store.stage(&folder).unwrap();
+        let approval = staged.ask().unwrap().approval;
+        assert!(store.install(staged, Origin::File, None).is_err());
+        let staged = store.stage(&folder).unwrap();
+        (store.install(staged, Origin::File, Some(&approval))).unwrap();
+        let places = places(&store.get("com.example.tools").unwrap());
+        let shown = places.iter().map(|p| (p.at.as_str(), p.button.text));
+        let shown: Vec<_> = shown.collect();
+        assert_eq!(shown, [("File > Scripts", "Run"), ("Window", "Open")]);
+        let file = places[0].button.does.params["path"].as_str().unwrap();
+        assert!(Path::new(file).is_file(), "{file}");
+        let panel = &places[1].button.does;
+        assert_eq!(panel.id, bae_ui::action::ids::OPEN_PANEL);
+        assert_eq!(
+            panel.params["id"],
+            "scriptui.market:com.example.tools/panel"
+        );
+    }
+
     /// `bae plugin check` knows the colors the interface has.
     #[test]
     fn a_skin_is_checked_for_the_colors_there_are() {
