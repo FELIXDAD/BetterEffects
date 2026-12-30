@@ -140,6 +140,9 @@ pub(crate) const SAME_IN_CHINESE: &[&str] = &[
     ".jsx",
     "Lottie",
     ".json",
+    // BAE's panel there: 把面板装进 Premiere Pro..., 导入 Premiere 项目.
+    "Premiere Pro",
+    "Premiere",
 ];
 
 #[test]
