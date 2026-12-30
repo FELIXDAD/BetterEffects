@@ -112,7 +112,9 @@ fn menu_commands_include_current_plugin_actions_in_scripts_and_sessions() {
             if (r.name === "Example Command") plugin = r;
         }
         if (!add || add.enabled || !add.localizedName || add.name !== "Add to Render Queue") throw Error("queue");
-        if (!copy || !copy.shortcut || copy.id !== app.findMenuCommandId("Copy")) throw Error("copy");
+        if (!copy) throw Error("Edit > Copy missing");
+        if (!copy.shortcut) throw Error("Edit > Copy missing shortcut");
+        if (copy.id !== 19 || copy.id !== app.findMenuCommandId("Copy")) throw Error("Edit > Copy id " + copy.id);
         if (!plugin || plugin.path[0] !== "Window" || !plugin.enabled ||
             plugin.id !== app.findMenuCommandId(plugin.name)) throw Error("plugin");
     "#;
