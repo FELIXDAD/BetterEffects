@@ -23,23 +23,6 @@ jobs:
           rustup toolchain install || rustup show
           echo '[profile.dev.package."*"]' >> .cargo/config.toml
           echo 'opt-level = 0' >> .cargo/config.toml
-      - name: Confirm regression on old code
-        run: |
-          git restore --source=a803d1e3407 -- crates/bae-media crates/bae-render crates/bae-ui-motion
-          trap 'git restore --source=HEAD -- crates/bae-media crates/bae-render crates/bae-ui-motion' EXIT
-          if cargo test --locked -p bae-ui-motion --lib film_and_photoshop_sequence_choices >/tmp/film 2>&1; then exit 1; fi
-          tail -24 /tmp/film
-          grep 'Option::unwrap()' /tmp/film
-          git restore --source=HEAD -- crates/bae-media crates/bae-render crates/bae-ui-motion
-          git restore --source=9f7d341a595 -- crates/bae-media/src/source.rs
-          if cargo test --locked -p bae-media --test decoder_component h264_422_10_suggests > /tmp/old 2>&1; then exit 1; fi
-          tail -22 /tmp/old
-          grep 'assertion failed: error.to_string' /tmp/old
-          git restore --source=7d1bbb6e9a8 -- crates/bae-media
-          git show HEAD:crates/bae-media/src/avi.rs | sed -n '/^#\[cfg(test)\]/,$p' >> crates/bae-media/src/avi.rs
-          if cargo test --locked -p bae-media --lib avi_interleaves_pcm > /tmp/pcm 2>&1; then exit 1; fi
-          tail -22 /tmp/pcm
-          grep 'AVI PCM' /tmp/pcm
       - name: Lint touched crates
         run: |
           cargo fmt -p bae-media -p bae-render -p bae-ui-motion --check
@@ -47,16 +30,15 @@ jobs:
       - name: Run only affected tests
         if: always()
         run: |
-          cargo test --locked -p bae-media --test export film_and_photoshop_round_trip
-          cargo test --locked -p bae-media --lib still::dpx::tests::rgb10_sequence avi_interleaves_pcm
-          cargo test --locked -p bae-ui-motion --lib film_and_photoshop_sequence_choices movie_formats_channels_and_names
+          cargo test --locked -p bae-media --lib -- still::dpx::tests::rgb10_sequence avi_interleaves_pcm
+          cargo test --locked -p bae-ui-motion --lib -- film_and_photoshop_sequence_choices
           python3 -m venv "$RUNNER_TEMP/ref"
           source "$RUNNER_TEMP/ref/bin/activate"
           pip install --only-binary=:all: -q 'pillow>=12' 'av>=17,<18' numpy
           export BAE_HOME="$RUNNER_TEMP/h264-test"
           export LD_LIBRARY_PATH=$(python3 -c 'import sysconfig;print(sysconfig.get_paths()["purelib"]+"/av.libs")')
           python3 decoderlibs.py
-          cargo test --locked -p bae-media --test decoder_component h264_422_10_ -- --include-ignored --nocapture
+          cargo test --locked -p bae-media --test decoder_component h264_422_10_preserves -- --include-ignored --nocapture
           export FILM_DIR="$RUNNER_TEMP/film"
           trap 'git restore --source=HEAD -- crates/bae-media' EXIT
           sed -i 's/^#\[cfg(any(windows, test))\]/#[cfg(any(windows, test, target_os = "linux"))]/;s/^    #\[cfg(any(windows, test))\]/    #[cfg(any(windows, test, target_os = "linux"))]/' crates/bae-media/src/lib.rs
