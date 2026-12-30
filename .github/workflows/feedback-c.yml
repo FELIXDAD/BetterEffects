@@ -35,21 +35,29 @@ jobs:
         run: |
           set -eo pipefail
           failed=0
-          git restore --source=16ccbd5f429 -- Cargo.lock crates
-          for entry in "bae-effects --features bae-gpu/vulkan --test matte -- roto_ae_frozen imported_ae_dabs"; do
+          git restore --source=16ccbd5f429 -- Cargo.lock crates/bae-effects/src/categories/matte/roto.rs crates/bae-effects/src/categories/matte/roto/cut.rs crates/bae-effects/src/categories/matte/roto/cut.wgsl crates/bae-effects/tests/matte.rs crates/bae-interop-ae/src/aep.rs crates/bae-interop-ae/src/aep/roto.rs crates/bae-interop-ae/tests/import.rs crates/bae-render/Cargo.toml crates/bae-render/src/anim.rs crates/bae-vision/Cargo.toml crates/bae-vision/src/ae.rs crates/bae-vision/src/lib.rs crates/bae-vision/src/samurai.rs crates/bae-vision/src/segment.wgsl crates/bae-vision/tests/ae_strokes.rs
+          sed -i '/let alpha = |x| frame\[(4 \* 64 + x) \* 4 + 3\];/i\        std::fs::write(format!("{}/native-{t}.rgba", std::env::var("RUNNER_TEMP").unwrap()), \&frame).unwrap();' crates/bae-effects/tests/matte.rs
+          for entry in "bae-effects --features bae-gpu/vulkan --test matte -- roto_ae_frozen imported_ae_dabs roto_foreground_and_background_propagate"; do
             log=before-${entry%% *}.txt
             cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
           done
-          true
+          mkdir "$RUNNER_TEMP/before"
+          mv "$RUNNER_TEMP"/native-*.rgba "$RUNNER_TEMP/before/"
       - name: After the fix
         if: success() || failure()
         run: |
           set -eo pipefail
           failed=0
           git restore -- Cargo.lock crates
+          sed -i '/let alpha = |x| frame\[(4 \* 64 + x) \* 4 + 3\];/i\        std::fs::write(format!("{}/native-{t}.rgba", std::env::var("RUNNER_TEMP").unwrap()), \&frame).unwrap();' crates/bae-effects/tests/matte.rs
           for entry in "bae-ui-motion --features bae-gpu/vulkan --lib playback_cost_is_shared_at_actual_resolution" "bae-vision --lib samurai" "bae-vision --test ae_strokes" "bae-render --lib roto_index_survives" "bae-interop-ae --test import roto_brush_does_not_damage_the_aep" "bae-effects --features bae-gpu/vulkan --test matte -- roto_ae_frozen imported_ae_dabs roto_foreground_and_background_propagate"; do
             log=after-${entry%% *}.txt
             cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
+          done
+          git restore -- crates/bae-effects/tests/matte.rs
+          for at in 1 0.96 1.04; do
+            cmp "$RUNNER_TEMP/before/native-$at.rgba" "$RUNNER_TEMP/native-$at.rgba"
+            echo "identical $(wc -c < "$RUNNER_TEMP/native-$at.rgba") bytes at $at s" >> after-native.txt
           done
           exit "$failed"
       - name: Format and lint
