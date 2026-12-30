@@ -673,7 +673,9 @@ impl Document {
         }
         for (job, begun) in &mut self.saves.left {
             if begun.target == old {
-                job.target.clone_from(&target);
+                if let Snapshot::Native(job) = job {
+                    job.target.clone_from(&target);
+                }
                 begun.target.clone_from(&target);
             }
         }
