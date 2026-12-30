@@ -1,0 +1,22 @@
+name: size as signed
+on: { push: { branches: ['tmp/linux-xtask'] } }
+concurrency: { group: size-xtask, cancel-in-progress: true }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0' }
+jobs:
+  xtask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: tmp/src-as-signed }
+      - run: rustup toolchain install || rustup show; rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc
+      - if: ${{ !cancelled() }}
+        run: |
+          pip install -q --break-system-packages ziglang cargo-zigbuild
+          RUSTFLAGS="-Clink-arg=-undefined -Clink-arg=dynamic_lookup" cargo-zigbuild test --no-run --locked --target aarch64-apple-darwin -p xtask
+          mkdir o; for f in $(find target/aarch64-apple-darwin/debug -type f -perm -u+x -name 'xtask-*' ! -name '*.d'); do cp $f o/xtask-tests; done; ls -l o
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: xtask-mac, path: o, retention-days: 3 }
