@@ -6438,9 +6438,8 @@ impl Builder<'_, '_> {
                     false => asked,
                 };
             } else if all != domain {
-                let shown = effect
-                    .shown_input(&params(i, all), reach)
-                    .or_else(|| (for_one != Some(wide)).then(|| needs(reach)));
+                let mapped = effect.shown_input(&params(i, all), reach);
+                let shown = mapped.or_else(|| (for_one != Some(wide)).then(|| needs(reach)));
                 // One that wants all there is for a single pixel does not say how far it
                 // reaches.
                 alls[i] = match shown.filter(|_| !effect.full_surface() && !measures) {
@@ -6449,7 +6448,21 @@ impl Builder<'_, '_> {
                     Some(shown) if !domain.contains(&shown) => {
                         let shown = shown.intersect(&wide);
                         let mut margins = [32, 16, 8, 4, 2].into_iter().map(around);
-                        let margin = margins.find(|m| m.contains(&shown)).unwrap_or(wide);
+                        // Only the first effect reads the backdrop. A turn in a wide
+                        // comp can need a quarter extra vertically but only a
+                        // sixteenth horizontally. Keep both axes on stable steps.
+                        let margin = if i == 0 && mapped.is_some() && !effect.goes_by_all() {
+                            let x = margins
+                                .clone()
+                                .find(|r| r.x0 <= shown.x0 && shown.x1 <= r.x1)
+                                .unwrap_or(wide);
+                            let y = margins
+                                .find(|r| r.y0 <= shown.y0 && shown.y1 <= r.y1)
+                                .unwrap_or(wide);
+                            IRect::new(x.x0, y.y0, x.x1, y.y1)
+                        } else {
+                            margins.find(|m| m.contains(&shown)).unwrap_or(wide)
+                        };
                         domain.union(&margin.intersect(&wide))
                     }
                     Some(_) => domain,

@@ -664,7 +664,7 @@ pub(crate) fn execute(
                 image
             }
             (NodeKind::Composite(c), None) => match ctx
-                .pass_through(node, c, &outputs)
+                .pass_through(node, c, &outputs, readers[index])
                 // (Not a picture as it is kept to those who cannot read one.)
                 .filter(|i| i.kept.is_none() || readers[index] != crate::source::Reader::Any)
             {
@@ -1960,6 +1960,7 @@ impl ExecCtx<'_> {
         node: &Node,
         c: &CompositeNode,
         outputs: &[Option<GpuImage>],
+        reader: crate::source::Reader,
     ) -> Option<GpuImage> {
         if !passes_copies_through() {
             return None;
@@ -1971,7 +1972,48 @@ impl ExecCtx<'_> {
             return None;
         };
         let image = outputs[id.index()].as_ref()?;
-        self.copies_whole(node, c, op, image).then(|| image.clone())
+        if self.copies_whole(node, c, op, image) {
+            return Some(image.clone());
+        }
+        // A single translated layer behind an adjustment can cover more than
+        // its backdrop. Let whole() copy just that rectangle for the effect.
+        if reader != crate::source::Reader::Effect
+            || node.cacheable
+            || node.pixel_scale != 1.0
+            || image.pixel_scale != 1.0
+            || image.is_part()
+            || image.origin != [0, 0]
+            || image.kept.is_some()
+            || image.alpha != ImageAlpha::Premultiplied
+            || image.texture.format() != self.format
+            || !image
+                .texture
+                .usage()
+                .contains(wgpu::TextureUsages::COPY_SRC)
+            || self.blend_kind(c, op) != BlendKind::Normal
+        {
+            return None;
+        }
+        let by = op.transform.translation;
+        let offset = by.as_ivec2();
+        if by != offset.as_dvec2()
+            || by.abs().max_element() > f64::from(1 << 26)
+            || op.transform.matrix2 != glam::DMat2::IDENTITY
+        {
+            return None;
+        }
+        let from = node.rect.offset(-offset.x, -offset.y);
+        if !image.rect.contains(&from)
+            || !copies_region(node, op, from)
+            || !shadow::casters(c, |_| false).is_empty()
+        {
+            return None;
+        }
+        let origin = [
+            (from.x0 - image.rect.x0) as u32,
+            (from.y0 - image.rect.y0) as u32,
+        ];
+        Some(image.part(origin, node.rect, 1.0))
     }
 
     /// Whether `op` of composite `node` draws `image` (its input) texel for
@@ -2732,9 +2774,12 @@ fn shrink_quad(data: &mut DrawData, rect: [f64; 4], clips: &[[f64; 4]]) {
 
 /// Whether `op` puts an image over all of composite `node` as it is.
 fn copies(node: &Node, op: &LayerOp) -> bool {
+    op.transform == DAffine2::IDENTITY && copies_region(node, op, node_pixels(node))
+}
+
+fn copies_region(node: &Node, op: &LayerOp, px: IRect) -> bool {
     let plain = op.blend == BlendMode::Normal
         && op.opacity == 1.0
-        && op.transform == DAffine2::IDENTITY
         && op.quality == bae_anim::LayerQuality::Best
         && !op.bicubic
         && !op.preserve_transparency
@@ -2745,7 +2790,6 @@ fn copies(node: &Node, op: &LayerOp) -> bool {
         && op.clips.is_empty()
         && op.lighting.is_none()
         && op.occlusion.is_none();
-    let px = node_pixels(node);
     plain
         && op.bounds.contains(&node.rect)
         && op.content.x0 <= f64::from(px.x0)
