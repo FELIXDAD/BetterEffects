@@ -1,0 +1,10 @@
+# limit 2400
+l | -p bae-agent --test command_schemas
+b | build -p bae-aex-runner --examples
+b m | -p bae-aex --lib -- idle_menu_changes_ask_for_one_refresh_without_rebuilding_the_menu
+b m | -p bae-ui-motion --lib -- timeline::tests::clear:: return_renames_the_effect_whose_row_shows layer_marker_text_clears_the_duration_band blend_dropdown_ blending_mode_menu_sets_and_steps mode_and_matte_share_the_divider
+b m | -p bae-ui-motion --lib -- viewer::tests::puppet::
+b m | -p bae-host --lib -- new_tool_pin_indices_and_names_survive_an_aep_round_trip unreadable_render_queue_keeps_a_backup
+b m | -p bae-motion --test two_people -- concurrent_puppet_pins_have_the_same_front_order_for_both_editors
+b m | -p bae-script --test scripts -- puppet_pins_are_properties
+b m | -p bae-shell --lib -- scripts_can_walk_pins_selected_with_the_puppet_tool
