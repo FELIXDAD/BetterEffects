@@ -4646,6 +4646,8 @@ impl Builder<'_, '_> {
         }];
         let mut input_all = Vec::with_capacity(effects.len());
         let mut all_samples = Vec::with_capacity(effects.len());
+        // Whether one after the first measures all of the layer.
+        let (own, mut measures) = (uncropped, false);
         for (effect, instance) in &effects {
             input_all.push(uncropped);
             let table = effect
@@ -4673,6 +4675,9 @@ impl Builder<'_, '_> {
                 parameter_samples: &samples,
                 ..params
             };
+            if !nearby(own, own).contains(&uncropped) && !effect.goes_by_all() {
+                measures |= wants_the_layer(&**effect, &params, uncropped, own);
+            }
             let input = bounds_chain.last_mut().expect("starts with the content");
             // One that stays within the masks: it is another picture from all of the layer.
             let within = support.is_some()
@@ -4866,10 +4871,11 @@ impl Builder<'_, '_> {
             // layer): then only what it needs of that is drawn, as on an adjustment layer. A
             // plug-in is told how large all of it is, and gets the part around what shows. Up
             // to three times the layer nothing is cut, wherever that lies: the same bits then.
-            let own = units(&content_rect, scale);
+            // Nor for one that measures the layer (how it moves, where its edges are): from
+            // another part it would make another picture.
             let near = nearby(roi, own);
             let fits = |all: &IRect| near.contains(all) || nearby(own, own).contains(all);
-            let far = i > 0 && !fits(&bounds_chain[i]);
+            let far = i > 0 && !measures && !fits(&bounds_chain[i]);
             let there = match far && effect.goes_by_all() {
                 true => bounds_chain[i].intersect(&near),
                 false => bounds_chain[i],
@@ -8345,6 +8351,14 @@ fn on_grid(rect: IRect, cell: i32) -> IRect {
         |v: i32| -(-v).div_euclid(cell) * cell,
     );
     IRect::new(down(rect.x0), down(rect.y0), up(rect.x1), up(rect.y1))
+}
+
+/// Whether `effect` reads all of the layer, `own`, for a single pixel of its picture, and not
+/// all there is, `all`: it measures the layer.
+fn wants_the_layer(effect: &dyn Effect, params: &EffectParams<'_>, all: IRect, own: IRect) -> bool {
+    let [x, y] = [(own.x0 + own.x1) / 2, (own.y0 + own.y1) / 2];
+    let read = effect.required_input(params, IRect::new(x, y, x + 1, y + 1), all);
+    own.area() > 1 && read != all && read.contains(&own)
 }
 
 /// `shown` and as much on each side as that, or `own`, is large.

@@ -515,6 +515,11 @@ fn of_the_tiles_around_a_layer_those_far_from_what_shows_are_not_drawn() {
             .unwrap();
         Pixels::download(&gpu, &frame.image)
     };
+    // One that measures the layer gets and draws what it did: all of it.
+    draw(Some("test.measures"), 1000.0, [40.0, 20.0]);
+    let notes = std::mem::take(&mut *noted.lock().unwrap());
+    let all = IRect::new(-1440, -810, 1760, 990);
+    assert_eq!(notes.last(), Some(&[all; 3]), "one that measures");
     for by in [[8.0, 4.0], [40.5, 20.0], [-290.0, 170.0]] {
         for effect in [None, Some("test.told"), Some("test.greedy")] {
             let [few, many] = [300.0, 1000.0].map(|tiles| draw(effect, tiles, by));
