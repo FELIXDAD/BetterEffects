@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "artifact": "app",
+  "package": "bae",
+  "version": "0.2.13",
+  "target": "x86_64-pc-windows-msvc",
+  "profile": "release",
+  "binary": "D:\\a\\BetterEffects\\BetterEffects\\target\\release\\bae.exe",
+  "bytes": 53481472,
+  "mib": 51.00390625,
+  "built_bytes": 53481472,
+  "budget_mib": 51.0,
+  "budget_bytes": 53477376,
+  "headroom_bytes": -4096,
+  "enforced": true,
+  "within_budget": false,
+  "pass": false
+}

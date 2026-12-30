@@ -1,0 +1,56 @@
+RESULT -p bae-interop-edit ok 288 s ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered|ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtere|ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered|ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered|ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtere|
+RESULT -p bae-media --lib splice ok 312 s ok. 3 passed; 0 failed; 0 ignored; 0 measured; 252 filter|
+RESULT -p bae-ui-motion --lib live ok 573 s ok. 14 passed; 0 failed; 0 ignored; 0 measured; 1285 filt|
+RESULT -p bae-shell --lib FAILED 899 s FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 634 fi|FAILED. 618 passed; 1 failed; 16 ignored; 0 measured; 0 f|
+test acceptance::activity_log::the_log_names_everything_in_chinese ... FAILED
+test acceptance::a11y_focus::a_press_or_focus_on_a_font_size_field_takes_the_keyboard ... ok
+test acceptance::ae_moves::a_project_nothing_was_changed_in_is_the_same_file ... ok
+test acceptance::ae_moves::what_refers_to_a_layer_finds_it_under_another_path ... ok
+test acceptance::ae_moves::a_deleted_comp_leaves_nothing_behind has been running for over 60 seconds
+test acceptance::ae_moves::items_dragged_into_a_folder_keep_what_ae_wrote has been running for over 60 seconds
+test acceptance::ae_moves::pre_composed_layers_keep_what_ae_wrote has been running for over 60 seconds
+test acceptance::ae_moves::items_dragged_into_a_folder_keep_what_ae_wrote ... ok
+test acceptance::aex_commands::commands_of_installed_plug_ins_are_in_the_menus ... ignored, starts the plug-ins installed here
+test acceptance::aex_examiner::the_examiner_is_answered_while_the_user_works ... ignored, tools/aex-examiner/run.py runs it
+--
+thread 'acceptance::activity_log::the_log_names_everything_in_chinese' (7688) panicked at crates\bae-shell\..\..\apps\bae\src\acceptance\mod.rs:1260:5:
+child test acceptance::activity_log::the_log_names_everything_in_chinese failed:
+
+running 1 test
+test acceptance::activity_log::the_log_names_everything_in_chinese ... a new composition: ["新建了合成 合成 1"]
+c.layers.addText('T1')                                                                     添加了图层 T1
+c.layers.addSolid([1, 0, 0], 'S1', 100, 100, 1)                                            添加了图层 S1 等 1 项
+c.layers.addNull(); c.layer(1).name = 'N1'                                                 添加了图层 N1 等 1 项
+c.layers.addCamera('K1', [100, 100])                                                       添加了图层 K1
+c.layers.addLight('L1', [100, 100])                                                        添加了图层 L1
+--
+FAILED
+
+failures:
+
+failures:
+    acceptance::activity_log::the_log_names_everything_in_chinese
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 634 filtered out; finished in 6.64s
+
+
+
+thread 'acceptance::activity_log::the_log_names_everything_in_chinese' (5948) panicked at crates\bae-shell\..\..\apps\bae\src\acceptance\activity_log.rs:200:5:
+[
+    "c.layer('S1').property('ADBE Effect Parade').property(1).remove() changed nothing: Unchanged {\"error\":\"TypeError at line 9: null is not an object\",\"name\":\"script\",\"result\":null}",
+    "c.layer('S1').property('ADBE Effect Parade').property(1).remove() changed nothing: Unchanged {\"error\":\"TypeError at line 9: null is not an object\",\"name\":\"script\",\"result\":null}",
+    "mask().remove() changed nothing: Unchanged {\"error\":\"TypeError at line 6: null is not an object\",\"name\":\"script\",\"result\":null}",
+    "c.layer('S1').remove() changed nothing: Unchanged {\"error\":\"TypeError at line 9: null is not an object\",\"name\":\"script\",\"result\":null}",
+]
+stack backtrace:
+   0: std::panicking::panic_handler
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std\src\panicking.rs:676
+--
+test result: FAILED. 618 passed; 1 failed; 16 ignored; 0 measured; 0 filtered out; finished in 260.59s
+
+error: test failed, to rerun pass `-p bae-shell --lib`
+error: 1 target failed:
+    `-p bae-shell --lib`
+RESULT -p bae-agent --test command_schemas ok 164 s ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered|
+RESULT -p bae-media --lib ok 26 s ok. 246 passed; 0 failed; 9 ignored; 0 measured; 0 filter|
+RESULT clippy ok 179 s
