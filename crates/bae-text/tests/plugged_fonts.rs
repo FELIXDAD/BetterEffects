@@ -49,9 +49,13 @@ fn fonts_of_a_plug_in_come_and_go_while_they_are_used() {
     );
     assert!(!layout.lines.is_empty());
 
-    // Its folder goes while the files are in use (Windows says no to much of that).
+    // The files go while they are in use. (Windows does not move their folder, but them:
+    // `bae_market` does it so.)
     let gone = root.join(".going");
-    fs::rename(root.join("signal-dots"), &gone).unwrap();
+    fs::create_dir(&gone).unwrap();
+    for style in ["Regular", "Bold"] {
+        fs::rename(file(style), gone.join(style)).unwrap();
+    }
     use_these(Vec::new());
     assert!(!found(&mut fonts, "SignalDots-Regular") && !found(&mut fonts, "SignalDots-Bold"));
     fs::remove_dir_all(&root).unwrap();
