@@ -80,6 +80,7 @@ const NO_ANSWER: Duration = Duration::from_secs(20);
 /// A copy being written on another thread, the state it holds, and where its
 /// project is.
 struct Running {
+    started: Instant,
     rx: mpsc::Receiver<anyhow::Result<Written>>,
     of: Of,
 }
@@ -206,6 +207,12 @@ impl AutoSave {
     /// Copies that failed in a row (0: the last one worked).
     pub fn failures(&self) -> u32 {
         self.failures
+    }
+
+    /// Only a copy of the current project belongs in its status bar.
+    pub fn running_since(&self, doc: &Document) -> Option<Instant> {
+        let running = self.running.as_ref()?;
+        (running.of.generation == doc.generation()).then_some(running.started)
     }
 
     /// The last copy is on this computer: why the project's folder could not be
@@ -370,7 +377,11 @@ impl AutoSave {
             });
         match spawned {
             Ok(_) => {
-                self.running = Some(Running { rx, of });
+                self.running = Some(Running {
+                    rx,
+                    of,
+                    started: now,
+                });
                 None
             }
             Err(error) => Some(self.done(Err(error.into()), of)),

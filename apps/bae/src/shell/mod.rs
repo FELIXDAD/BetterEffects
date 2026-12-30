@@ -106,6 +106,8 @@ use bae_ui::dialog::{Alert, AlertButton, AlertKind};
 
 /// The status bar's Cancel while a save runs.
 const CANCEL_SAVE: &str = "file.cancel_save";
+const CONFIRM_AE_SAVE: &str = "file.confirm_ae_save";
+const SHOW_SAVE_AFTER: Duration = Duration::from_millis(500);
 /// The alert after a failed GPU allocation.
 pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.";
 /// `BAE_DEBUG_LOSE_CARD=<file>`: once the file is there the device is removed as by the
@@ -817,6 +819,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         autosave: crate::autosave::AutoSave::default(),
         ask_about_left: false,
         saving: None,
+        auto_save_seconds: None,
         after_save: None,
         emergency: None,
         agents: None,
@@ -1097,6 +1100,7 @@ struct Shell {
     ask_about_left: bool,
     /// Since when a save is being written, and whether the status bar says so.
     saving: Option<(Instant, bool)>,
+    auto_save_seconds: Option<u64>,
     /// What asked to save first (Close, Open, Quit): runs again once saved.
     after_save: Option<Invocation>,
     /// The crash recovery copy of the open project (not for smoke tests).
@@ -1649,6 +1653,10 @@ impl Shell {
                 self.document.cancel_save();
                 self.set_notice(String::new());
             }
+            CONFIRM_AE_SAVE => {
+                self.document.answer_save(inv.params["accept"] == true);
+                self.request_redraw();
+            }
             id if crate::collab::is_command(id) => self.run_collab(&inv),
             id if crate::collab::is_version_command(id) => self.run_version(&inv),
             id if files::is_file_command(id) => {
@@ -1849,29 +1857,50 @@ impl Shell {
     /// it was the save itself.
     fn save_begun(&mut self, inv: &Invocation) {
         self.saving.get_or_insert((Instant::now(), false));
-        self.after_save = (!matches!(
+        if !matches!(
             inv.id.as_str(),
             ids::SAVE | ids::SAVE_AS | ids::SAVE_A_COPY | ids::INCREMENT_AND_SAVE
-        ))
-        .then(|| inv.clone());
+        ) {
+            self.after_save = Some(inv.clone());
+        }
     }
 
     /// A save written on another thread that is done: what follows a save,
     /// or the alert if it failed. Returns when to look again (the status bar
     /// says so when a save takes longer than a moment).
     fn poll_save(&mut self) -> Option<Instant> {
-        const SHOWN_AFTER: Duration = Duration::from_millis(400);
         const PROGRESS_EVERY: Duration = Duration::from_millis(250);
         while self.document.is_saving() {
             let before = self.document.location().map(std::path::Path::to_owned);
             let Some(done) = self.document.poll_save() else {
+                if let Some(question) = self.document.save_question() {
+                    let reply = |accept: bool| {
+                        Some(Invocation::with_params(
+                            CONFIRM_AE_SAVE,
+                            serde_json::json!({"accept": accept}),
+                        ))
+                    };
+                    self.workspace.alert(PendingAlert {
+                        alert: Alert::new(
+                            AlertKind::Warning,
+                            question,
+                            vec![
+                                AlertButton::new(tr("Save Anyway")).key('A'),
+                                AlertButton::new(tr("Cancel")).cancel().default(),
+                            ],
+                        ),
+                        then: vec![reply(true), reply(false)],
+                    });
+                    self.request_redraw();
+                }
                 let (since, shown) = self.saving.get_or_insert((Instant::now(), false));
-                let at = *since + SHOWN_AFTER;
+                let at = *since + SHOW_SAVE_AFTER;
                 if Instant::now() < at {
                     return Some(at);
                 }
                 // With how far it is while a file full of footage is copied.
-                let text = files::saving_text(self.document.save_progress());
+                let text =
+                    files::saving_text(self.document.save_progress(), self.document.save_phase());
                 let same = self
                     .view
                     .as_ref()
@@ -1879,7 +1908,9 @@ impl Shell {
                 if !*shown || !same {
                     *shown = true;
                     self.set_notice(text);
-                    if let Some(view) = &mut self.view {
+                    if self.document.can_cancel_save()
+                        && let Some(view) = &mut self.view
+                    {
                         view.status.notice_action = Some(ui::NoticeAction {
                             label: tr("Cancel").to_owned(),
                             invocation: Invocation::new(CANCEL_SAVE),
@@ -1892,7 +1923,7 @@ impl Shell {
                 }
                 return Some(Instant::now() + PROGRESS_EVERY);
             };
-            let after = if self.document.is_saving() {
+            let after = if done.result.is_ok() && self.document.is_saving() {
                 None
             } else {
                 self.after_save.take()
@@ -1904,11 +1935,19 @@ impl Shell {
             });
             if done.result.is_err() {
                 self.pending.extend(script);
+                if self.saving.take().is_some_and(|(_, shown)| shown) {
+                    self.set_notice(String::new());
+                }
             }
             match done.result {
                 Ok(()) => {
                     tracing::info!("saved {}", done.target.display());
                     self.after_file_command(!done.copy, before.as_deref());
+                    let notes = self.document.take_save_notes();
+                    if !notes.is_empty() {
+                        self.saving = None;
+                        self.set_notice(notes.join("  "));
+                    }
                     // Not between the user and what they are closing.
                     let left_out = self.document.take_left_out().filter(|_| after.is_none());
                     if let Some(left_out) = left_out {
@@ -3162,6 +3201,35 @@ impl Shell {
             None => None,
         };
         self.autosave.settle(&self.document);
+        let mut next = self.autosave.deadline(&prefs);
+        if self.document.is_saving() {
+            self.auto_save_seconds = None;
+        } else if let Some(started) = self.autosave.running_since(&self.document) {
+            let elapsed = started.elapsed();
+            let seconds = elapsed.as_secs();
+            next = Some(
+                started
+                    + if elapsed < SHOW_SAVE_AFTER {
+                        SHOW_SAVE_AFTER
+                    } else {
+                        Duration::from_secs(seconds + 1)
+                    },
+            );
+            if elapsed >= SHOW_SAVE_AFTER && self.auto_save_seconds != Some(seconds) {
+                self.auto_save_seconds = Some(seconds);
+                self.set_notice(
+                    tr("Auto-saving... ({seconds}s)")
+                        .replace("{seconds}", &format!("{:.1}", elapsed.as_secs_f32())),
+                );
+                self.request_redraw();
+            }
+        } else if self.auto_save_seconds.take().is_some()
+            && told.is_none()
+            && matches!(result, Some(Ok(_)))
+        {
+            self.set_notice(tr("Auto-saved.").to_owned());
+            self.request_redraw();
+        }
         if self.autosave.looked_at_left()
             && std::mem::take(&mut self.ask_about_left)
             && let Some(offer) = self.autosave.newest_left()
@@ -3178,7 +3246,7 @@ impl Shell {
             Some(crate::autosave::Told::Status(text)) => self.set_notice(text),
             None => {}
         }
-        self.autosave.deadline(&prefs)
+        next
     }
 
     /// The project at `location` was opened (`opened`), or could not be: asks about
@@ -4141,6 +4209,10 @@ impl Shell {
     fn quit(&mut self, event_loop: &ActiveEventLoop, inv: &Invocation) {
         let flag = |key: &str| inv.params.get(key).and_then(|v| v.as_bool()) == Some(true);
         let update = flag(crate::updates::RESTART);
+        if update && self.document.is_saving() {
+            self.save_begun(inv);
+            return;
+        }
         let updates = self.workspace.updates.as_ref().filter(|_| update);
         let is_free = updates.is_none_or(|updates| updates.may_restart());
         if update && (self.busy().is_some() || !is_free) {
