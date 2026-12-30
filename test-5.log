@@ -1,0 +1,113 @@
+warning: unused variable: `now`
+    --> crates/bae-render/src/export.rs:2831:33
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates/bae-render/src/export.rs:2831:45
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates/bae-render/src/color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates/bae-render/src/color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates/bae-render/src/source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates/bae-render/src/source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 56.85s
+     Running unittests src/lib.rs (target/debug/build/bae-vector/563bf7404ecbcbf9/out/bae_vector-563bf7404ecbcbf9)
+
+running 59 tests
+test batch::tests::a_batch_as_full_as_it_gets_is_drawn ... ok
+test batch::tests::a_cut_batch_keeps_layers_in_space ... ok
+test batch::tests::a_cut_batch_keeps_blending_modes ... ok
+test batch::tests::a_frame_of_more_rasters_than_are_kept_is_drawn_in_one_batch ... ok
+test batch::tests::a_group_has_atlases_of_its_own ... ok
+test batch::tests::a_cut_batch_keeps_masks_and_mattes ... ok
+test batch::tests::a_plug_in_gets_the_same_shape_whatever_is_drawn_with_it ... ok
+test batch::tests::shapes_in_space_are_drawn_in_one_batch ... ok
+test batch::tests::slots_do_not_overlap_and_stay_in_their_atlas ... ok
+test content::tests::dashes_fall_where_after_effects_draws_them ... ok
+test content::tests::group_matrix_follows_ae_order ... ok
+test content::tests::parses_evaluated_contents ... ok
+test load::tests::an_angle_is_never_counted_as_less ... ok
+test load::tests::what_fits_is_drawn ... ok
+test operators::tests::smooth_points_keep_the_curves_handles ... ok
+test operators::tests::vertices_go_across_the_line_between_control_points ... ok
+test ops::tests::empty_range_draws_nothing ... ok
+test ops::tests::multiple_subpaths_concatenate ... ok
+test ops::tests::ranges_follow_lottie_rules ... ok
+test ops::tests::simultaneously_vs_individually ... ok
+test ops::tests::trims_by_arc_length ... ok
+test ops::tests::wrap_around_joins_through_vertex_zero ... ok
+test paint::tests::an_uneven_scale_slants_a_linear_gradient ... ok
+test paint::tests::colours_clamp_to_unit_range ... ok
+test paint::tests::dash_patterns ... ok
+test paint::tests::gradient_ramp_merges_colour_and_opacity_stops ... ok
+test paint::tests::stroke_outset_covers_miters_and_caps ... ok
+test paint::tests::tokens ... ok
+test path::tests::curved_closing_segment_is_kept ... ok
+test path::tests::empty_path_draws_nothing ... ok
+test path::tests::missing_tangents_count_as_zero ... ok
+test path::tests::reverse_keeps_first_vertex_of_closed_paths ... ok
+test path::tests::round_trip_open_and_closed ... ok
+test path::tests::straight_segments_become_lines ... ok
+test picture::tests::a_small_one_is_the_mean_of_what_it_stands_for ... ok
+test primitive::tests::degenerate_parameters ... ok
+test primitive::tests::ellipse_starts_at_twelve ... ok
+test primitive::tests::rounded_rect_matches_ae_construction ... ok
+test primitive::tests::sharp_rect_starts_top_right_clockwise ... ok
+test primitive::tests::star_and_polygon_vertices ... ok
+test render::tests::a_drawing_that_is_too_much_is_drawn_in_parts ... ok
+test render::tests::a_drawing_that_is_too_much_says_so ... ok
+test scene::tests::bounds_include_stroke_extents ... ok
+test scene::tests::composite_above_moves_paint_in_front ... ok
+test scene::tests::enclosing_operator_applies_to_nested_paints ... ok
+test scene::tests::group_opacity_isolates_only_when_needed ... ok
+test scene::tests::group_transform_and_parent_paint ... ok
+test scene::tests::merge_suppresses_paints_above_it ... ok
+test scene::tests::paints_above_all_paths_draw_nothing ... ok
+test scene::tests::paints_draw_paths_above_them_bottom_to_top ... ok
+test scene::tests::source_rect_extents_are_aes ... ok
+test scene::tests::trim_below_a_paint_still_trims_it ... ok
+test trace::tests::a_ring_traces_to_two_round_paths_and_specks_are_dropped ... ok
+test variable_stroke::tests::a_stroke_wider_than_its_contour_fills_it ... ok
+test variable_stroke::tests::closed_paths_are_rings_with_their_joins ... ok
+test variable_stroke::tests::outlines_have_the_area_of_their_widths ... ok
+test variable_stroke::tests::widths_follow_after_effects ... ok
+test batch::tests::a_cut_batch_keeps_the_order_of_its_layers ... ok
+test batch::tests::a_layer_that_is_too_much_is_said_to_be_missing ... ok
+
+test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 68.80s
+

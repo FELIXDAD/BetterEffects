@@ -1,0 +1,8 @@
+mac-b: of f4d092959640d4ca33d439717a181a34305ec290 (Merge fix/adjustment-edges into try/0211c (#2934: Motion Tile before a transform), 02:05 UTC
+ok 407s  -p bae-text: 113 passed, 0 failed, 1 ignored
+ok 121s  -p bae-gpu: 54 passed, 0 failed, 0 ignored
+ok 532s  -p bae-render: 464 passed, 0 failed, 11 ignored
+ok 151s  -p bae-model: 245 passed, 0 failed, 1 ignored
+ok 126s  -p bae-vector --lib: 59 passed, 0 failed, 0 ignored
+ok 556s  -p bae-effects --test adjustment_edges --test adjustment_modes --test whole_layers --test kept_pictures --test generate --test cc --test matte --test old_software_card --test channel_3d --test color_3 --test distort --test color_correction: 139 passed, 0 failed, 3 ignored
+mac-b: done, 31 minutes, 02:36 UTC
