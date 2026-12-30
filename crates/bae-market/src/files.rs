@@ -130,7 +130,7 @@ mod tests {
         ] {
             assert!(is_plain(good), "{good}");
         }
-        let long = format!("{}.png", "x".repeat(LONGEST_NAME));
+        let long = format!("{}.png", "x".repeat(140));
         for bad in [
             "../a.png",
             "/a.png",

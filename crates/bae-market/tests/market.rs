@@ -69,7 +69,7 @@ impl World {
         write(
             "bae-plugin.toml",
             &format!(
-                "schema_version = 1\n[plugin]\nid = \"{ID}\"\nversion = \"{version}\"\napi = \"1.0\"\nname = \"Dots\"\ndescription = \"Prints dots.\"\nauthors = [\"Somebody <a@example.com>\"]\nlicense = \"MIT\"\n[market]\ncategory = \"stylize\"\ntags = [\"print\"]\ncover = \"cover.png\"\nchanges = \"New in {version}.\"\n{more}\n"
+                "schema_version = 1\n[plugin]\nid = \"{ID}\"\nversion = \"{version}\"\napi = \"1.0\"\nname = \"Dots\"\ndescription = \"Prints dots.\"\nauthors = [\"Somebody <a@example.com>\"]\nlicense = \"MIT\"\n[market]\ncategory = \"stylize\"\ntags = [\"print\"]\nrepository = \"https://github.com/somebody/dots\"\ncover = \"cover.png\"\nchanges = \"New in {version}.\"\n{more}\n"
             ),
         );
         write(

@@ -46,6 +46,7 @@ pub fn is_litter(name: &str) -> bool {
         || name.ends_with(".baeplugin")
 }
 
+/// Whether a plug-in has a use for a file of this name.
 pub fn has_a_use(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     match name.rsplit_once('.') {
