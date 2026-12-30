@@ -3,6 +3,8 @@
 //! AEGP_SetInSpecDuration and AEGP_SetInSpecAlphaLabel all returned zero.
 //! AEGP_GetInSpecFilePath returned zero and a handle. The first
 //! AEGP_SetInSpecOptionsHandle returned zero and no displaced handle.
+//! BAE Three v3 got a non-null AEGP_GetInSpecOptionsHandle and zero in
+//! FlattenOptions and DrawSparseFrame. Reopening kept all three frames.
 mod install;
 
 use bae_aex_host::ipc::Runner;
