@@ -16,6 +16,7 @@ bae-anim.workspace = true
 # The working spaces' definitions (no GPU without its `media` feature).
 bae-color.workspace = true
 bae-model.workspace = true
+bae-vision.workspace = true
 bae-interop-psd.workspace = true
 glam.workspace = true
 schemars.workspace = true

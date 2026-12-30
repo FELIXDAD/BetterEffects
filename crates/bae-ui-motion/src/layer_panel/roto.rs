@@ -423,7 +423,7 @@ fn ink(tool: Tool, background: bool) -> Color32 {
 }
 
 fn lock_reason(cx: &PanelContext<'_>, fx: &EvaluatedEffect) -> Option<&'static str> {
-    if fx.param(FROZEN).and_then(Value::as_prim_ref).is_some() {
+    if bae_vision::is_frozen(fx.param(FROZEN)) {
         Some("Object Matte propagation is frozen. Unfreeze to update.")
     } else if cx
         .resources

@@ -8664,3 +8664,51 @@ fn a_kept_font_axis_does_not_damage_the_aep() {
     assert_eq!(aep::mended(&anew), None);
     assert_eq!(aep::mended(&bytes), None);
 }
+
+#[test]
+fn roto_embedded_matte_roundtrips_through_the_effect_parade() {
+    use bae_interop_ae::aep;
+    use bae_model::effect::param_attr;
+    use std::io::Write;
+    let bytes = fixture_bytes("roto");
+    let defs = ae_defs(&bytes);
+    let open = |bytes: &[u8]| {
+        let doc = aep::read_aep(bytes, "roto.aep").unwrap();
+        let mut r = Run::new();
+        bae_interop_ae::open_document_into(&doc, Path::new("roto.aep"), &mut r.stage, &effects)
+            .unwrap();
+        r
+    };
+    let mut r = open(&bytes);
+    let layer = r
+        .stage
+        .children(&PrimPath::new("/Roto/layers").unwrap())
+        .remove(0);
+    let fx = r.stage.children(&layer.child("effects").unwrap()).remove(0);
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    z.write_all(&[0, 255]).unwrap();
+    let data = bae_model::base64_bytes::encode(&z.finish().unwrap());
+    let text = format!("3,,1,0,1,1,1,2,1,1,24,123,1,0,{data},0,");
+    let table = bae_vision::samurai::parse(text.as_bytes(), FrameRate::FPS_24).unwrap();
+    let frozen = Value::Bytes(table.frozen.unwrap());
+    let attr = param_attr(bae_vision::FROZEN);
+    r.stage
+        .transact(&r.author, "freeze", |tx| {
+            tx.apply(bae_model::Op::SetValue {
+                path: fx.clone(),
+                attr: attr.clone(),
+                value: Some(frozen.clone()),
+            })
+        })
+        .unwrap();
+    let exported = bae_interop_ae::export::export(&r.stage, &Default::default());
+    let written = aep::encode(&exported, &defs).unwrap();
+    assert!(written.windows(text.len()).any(|w| w == text.as_bytes()));
+    let back = open(&written);
+    assert_eq!(back.value(fx.as_str(), &attr), Some(frozen));
+    assert_eq!(back.value(layer.as_str(), aep::UNREAD), None);
+    assert_eq!(
+        back.value(fx.as_str(), &param_attr(bae_vision::SPAN)),
+        Some(bae_vision::span_value(&table.spans))
+    );
+}
