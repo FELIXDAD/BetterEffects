@@ -2958,7 +2958,7 @@ fn read_markers(
             set(s, "label", Value::Int(i64::from(label)));
         }
         let params = head.u32(4).unwrap_or(0) as usize;
-        let pairs = strings.get(5..).unwrap_or(&[]).chunks_exact(2);
+        let (pairs, _) = strings.get(5..).unwrap_or(&[]).as_chunks::<2>();
         if pairs.len() < params {
             unsupported(report, path, Some("ADBE Marker"), NOT_READ_YET);
         }
@@ -2967,12 +2967,12 @@ fn read_markers(
         // occurrence instead: even older writers decode "-n2" as an empty
         // name, distinct from a literal "-n2" (encoded as "--n2").
         let mut unnamed = 1;
-        for pair in pairs.take(params) {
-            let key = if pair[0].is_empty() {
+        for [name, value] in pairs.iter().take(params) {
+            let key = if name.is_empty() {
                 unnamed += 1;
                 format!("-n{unnamed}")
             } else {
-                names::encode_segment(&pair[0])
+                names::encode_segment(name)
             };
             let attr = format!("ae:param:{key}");
             if bae_model::validate_attr_name(&attr).is_err() {
@@ -2984,7 +2984,7 @@ fn read_markers(
                 );
                 continue;
             }
-            set(s, &attr, Value::String(pair[1].clone()));
+            set(s, &attr, Value::String(value.clone()));
         }
         out.push(PrimTree {
             name: format!("marker_{}", k + 1),
