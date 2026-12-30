@@ -62,6 +62,11 @@ def main():
         if archive.is_dir():
             archive, = archive.rglob("BAE-*-" + OLD[0])
         print(f"Package {archive.name} sha256={hashlib.sha256(archive.read_bytes()).hexdigest()}", flush=True)
+        if MAC:
+            helper = root / "seal-ax"
+            subprocess.run(["swiftc", Path(__file__).with_name("seal_mac.swift"), "-o", helper], check=True)
+            subprocess.run([helper, "resolution"], check=True)
+            os.environ["SEAL_AX"] = str(helper)
         exe = unpack(archive, root / "current")
         launch = [sys.executable, "-u", Path(__file__).with_name("seal_014.py"), exe, args.out]
         if args.group:
