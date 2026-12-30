@@ -9162,7 +9162,11 @@ fn gaps_toolbar_home_requests_the_start_page() {
 fn gaps_effects_and_presets_have_accessible_row_icons() {
     let h = Harness::new();
     let mut panel = crate::effects::browser::EffectsPanel::default();
-    for (search, label) in [("Gaussian Blur", "Effect"), ("Fade", "Animation Preset")] {
+    for (search, label) in [
+        ("Gaussian Blur", "Effect"),
+        ("Gaussian Blur", "GPU Accelerated"),
+        ("Fade", "Animation Preset"),
+    ] {
         panel.search(search);
         let labels = h.labels("effects", &mut panel);
         assert!(labels.iter().any(|l| l == label), "{labels:?}");

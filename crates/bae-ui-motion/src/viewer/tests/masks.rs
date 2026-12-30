@@ -103,6 +103,15 @@ fn gaps_alt_delete_targets_mask_points_then_whole_masks_only() {
     h.click(v[0] + 220.0, v[1] + 130.0, Modifiers::NONE);
     assert_eq!(h.viewer.select.vertices.indices, [2]);
     let clear = "motion.layer.delete_mask_or_vertices";
+    let keys = crate::actions::bindings();
+    for panel in ["composition", "layer"] {
+        for chord in ["Alt+Backspace", "Alt+Delete"] {
+            let chord = bae_ui::Chord::parse(chord).unwrap();
+            assert!(keys.bindings.iter().any(|b| b.action == clear
+                && b.when.as_deref() == Some(panel)
+                && b.chord == chord));
+        }
+    }
     let r = h.action_with(clear, json!({}));
     h.apply(&r);
     assert_eq!(h.bezier(&mask).vertices.len(), 3);
