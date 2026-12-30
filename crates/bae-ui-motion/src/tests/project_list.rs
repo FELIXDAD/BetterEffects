@@ -294,7 +294,11 @@ fn gaps_replace_selected_footage_with_precomps_together() {
         json!({"path":path, "attrs":{"width":Value::Int(320),"height":Value::Int(180)}})
     });
     let items = h.run("item.import", json!({"files":files}));
-    let comp = h.run("comp.create", json!({"name":"Main"}))["path"].clone();
+    let comp = h.run(
+        "comp.create",
+        json!({"name":"Main","width":320,"height":180}),
+    )["path"]
+        .clone();
     let mut layers = Vec::new();
     for source in items["items"].as_array().unwrap() {
         let out = h.run(
@@ -306,7 +310,11 @@ fn gaps_replace_selected_footage_with_precomps_together() {
     let mut panel = ProjectPanel::default();
     h.session().lock().selected_items = serde_json::from_value(items["items"].clone()).unwrap();
     drawn(&h, &mut panel, Vec::new());
-    let row = place(&drawn(&h, &mut panel, Vec::new()), "Left.mov").center();
+    let row = texts(&drawn(&h, &mut panel, Vec::new()), "Left.mov")
+        .last()
+        .unwrap()
+        .1
+        .center();
     drawn(&h, &mut panel, vec![Event::PointerMoved(row)]);
     for pressed in [true, false] {
         drawn(

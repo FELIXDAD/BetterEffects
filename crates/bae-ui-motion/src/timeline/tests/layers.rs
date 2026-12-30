@@ -2015,7 +2015,7 @@ fn choose_property(h: &mut H, font: &str, path_in_menu: &[&str]) -> PrimPath {
     h.apply(&picked);
     assert_eq!(
         bae_motion::text_animators::animators_of(&h.stage, &text),
-        [animator.clone()]
+        std::slice::from_ref(&animator)
     );
     animator
 }
