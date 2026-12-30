@@ -1,0 +1,42 @@
+name: Focused heif-integer
+on:
+  push:
+    branches: [tmp/formats-heif-integer]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  other:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+          cargo fmt -p bae-media --check || (cargo fmt -p bae-media && git diff -- crates/bae-media)
+      - name: Lint touched crates
+        run: |
+          cargo fmt -p bae-media --check
+          cargo clippy --locked -p bae-media --all-targets --no-deps -- -D warnings
+      - name: Run only affected tests
+        if: always()
+        run: |
+          cargo test --locked -p bae-media --lib -- orientation::tests:: the_preview_of_a_document_is_found
+      - name: Check both system backends
+        if: always()
+        run: |
+          for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done; done
+          mkdir -p /tmp/no-sdk; export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
+          for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
+            cargo clippy --locked --target "$target" -p bae-media --lib --no-deps -- -D warnings
+          done
