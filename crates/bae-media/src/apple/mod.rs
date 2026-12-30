@@ -658,6 +658,10 @@ impl AvSource {
                 return Err(MediaError::DecoderComponentRequired);
             }
         }
+        if !video.alpha.has_alpha() && moov.as_deref().and_then(crate::mp4::raw_alpha) == Some(true)
+        {
+            video.alpha = AlphaMode::Straight;
+        }
         if video.alpha.has_alpha()
             && let Some((alpha, matte)) = moov.as_deref().and_then(crate::mp4::adobe_alpha)
         {

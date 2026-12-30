@@ -90,6 +90,19 @@ fn main() -> ExitCode {
                 let official = arguments.get(5).is_some();
                 bae_update::ready(&product, &exe, &downloads, version, official, &go_on, &said)?;
                 let then = match text(4).as_str() {
+                    #[cfg(windows)]
+                    "stuck-runner" => {
+                        // It outlives this window. It must not keep the output pipe open.
+                        let runner = exe.with_file_name("bae-aex-runner.exe");
+                        let child = std::process::Command::new(runner)
+                            .arg("with-child")
+                            .stdout(std::process::Stdio::null())
+                            .spawn()
+                            .unwrap();
+                        println!("runner {}", child.id());
+                        drop(child);
+                        Then::Start(vec!["a project.bae".into()])
+                    }
                     "start" => Then::Start(vec!["a project.bae".into()]),
                     "nothing" => Then::Nothing,
                     _ => return Ok(()),
@@ -99,6 +112,22 @@ fn main() -> ExitCode {
             if let Err(problem) = done {
                 println!("problem {problem:?}");
                 return ExitCode::FAILURE;
+            }
+            ExitCode::SUCCESS
+        }
+        #[cfg(windows)]
+        "with-child" | "leave-child" => {
+            let child = std::process::Command::new(&exe)
+                .arg("sleep")
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            if let Some(log) = std::env::var_os("PROBE_LOG") {
+                say(Path::new(&log), &format!("{first} {}", child.id()));
+            }
+            drop(child);
+            if first == "with-child" {
+                std::thread::sleep(Duration::from_secs(60));
             }
             ExitCode::SUCCESS
         }

@@ -1821,6 +1821,75 @@ fn copies_of_a_layer_have_the_same_particles() {
     }
 }
 
+fn weather_alpha(effect: &str, set: Vec<(u32, Value)>) -> Option<f32> {
+    let gpu = context()?;
+    let rect = IRect::from_size(640, 360);
+    let format = TextureFormat::Rgba16Float;
+    let input = Pixels::new(rect, |_, _| [0.; 4]).upload(&gpu, format);
+    let inst = instance(effect, set);
+    let p = EffectParams {
+        time: Time::from_seconds(0.48),
+        layer_bounds: rect,
+        ..EffectParams::new(&inst)
+    };
+    let mut target = Standalone::new(gpu.clone(), format);
+    let out = builtin(effect)
+        .render(&mut target, &p, &input, rect)
+        .unwrap();
+    target.finish().unwrap();
+    Some(
+        Pixels::download(&gpu, &out)
+            .data
+            .iter()
+            .map(|px| px[3])
+            .sum(),
+    )
+}
+
+#[test]
+fn weather_thin_rain_has_the_same_streak_in_both_appearances() {
+    // At a projected radius below one pixel there is no hollow core.
+    let draw = |mode| {
+        weather_alpha(
+            "CSRainfall",
+            vec![(2, Value::Float(0.5)), (18, Value::Int(mode))],
+        )
+    };
+    let Some(solid) = draw(2) else { return };
+    let clear = draw(1).unwrap();
+    assert!(
+        solid > 0. && (clear - solid).abs() < 0.01 * solid,
+        "{clear}, {solid}"
+    );
+}
+
+#[test]
+fn weather_regular_wiggle_sweeps_the_flake_during_the_frame() {
+    // With almost no fall or wind, only wiggle can extend the swept disc.
+    let draw = |amount| {
+        weather_alpha(
+            "CSSnowfall",
+            vec![
+                (1, Value::Float(100.)),
+                (2, Value::Float(3.)),
+                (3, Value::Float(0.)),
+                (4, Value::Float(100.)),
+                (5, Value::Float(0.01)),
+                (7, Value::Float(0.)),
+                (11, Value::Float(amount)),
+                (12, Value::Float(0.)),
+                (13, Value::Float(1.)),
+                (14, Value::Float(0.)),
+                (15, Value::Bool(false)),
+                (16, Value::Float(0.)),
+            ],
+        )
+    };
+    let Some(still) = draw(0.) else { return };
+    let moving = draw(20.).unwrap();
+    assert!(still > 0. && moving > 1.4 * still, "{moving}, {still}");
+}
+
 /// Wave World on a layer of `size`, `t` seconds in, over `ground`.
 fn waves(
     size: [u32; 2],

@@ -50,7 +50,7 @@ mod pose;
 mod shadow;
 pub(crate) mod shadowmap;
 mod steps;
-pub(crate) use steps::{at_rest, squeeze};
+pub(crate) use steps::{at_rest, discard_gpu_sample, squeeze};
 pub(crate) mod studio;
 pub(crate) mod submitter;
 use submitter::Submitter;

@@ -1229,3 +1229,381 @@ fn surfaces_end_where_ae_cuts_them() {
         check_colors(&got, points, want, &what);
     }
 }
+
+fn check_particle_matte(name: &str, mode: u32) {
+    use bae_model::Time;
+    use bae_render::EffectParams;
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(160, 90);
+    let src = Pixels::new(rect, |_, _| [0.; 4]).upload(&gpu, F16);
+    let draw = |choice| {
+        let inst = instance(name, vec![i(mode, choice)]);
+        let params = EffectParams {
+            time: Time::from_seconds(0.48),
+            layer_bounds: rect,
+            ..EffectParams::new(&inst)
+        };
+        let mut target = bae_effects::Standalone::new(gpu.clone(), F16);
+        let image = builtin(name)
+            .render(&mut target, &params, &src, rect)
+            .unwrap();
+        target.finish().unwrap();
+        Pixels::download(&gpu, &image)
+    };
+    let normal = draw(1);
+    let matte = draw(4);
+    assert!(normal.data.iter().any(|c| c[0] > 0.1));
+    for (a, b) in normal.data.iter().zip(&matte.data) {
+        assert_eq!(*b, [0., 0., 0., a[3]]);
+    }
+}
+
+#[test]
+fn ae_cc_particle_world_black_matte() {
+    check_particle_matte("CC Particle World", 39);
+}
+
+#[test]
+fn ae_cc_particle_systems_black_matte() {
+    check_particle_matte("CC Particle Systems II", 28);
+}
+
+fn check_stencil(name: &str) {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(4, 4);
+    let src = Pixels::new(rect, |_, _| [0.125, 0.125, 0.125, 0.5]);
+    for (mode, alpha) in [
+        (35, 0.25),
+        (36, 0.0625),
+        (37, 0.25),
+        (38, 0.4375),
+        (40, 1.),
+        (41, 0.75),
+    ] {
+        let out = run(
+            &gpu,
+            F32,
+            builtin(name),
+            vec![i(2, mode), b(3, true)],
+            &src,
+            rect,
+            1.,
+        );
+        let c = out.get(1, 1);
+        assert!((c[3] - alpha).abs() < 0.0001, "{mode}: {c:?}");
+        let rgb = if mode == 41 { 0.3125 } else { alpha * 0.25 };
+        assert!((c[0] - rgb).abs() < 0.0001, "{mode}: {c:?}");
+    }
+}
+
+#[test]
+fn ae_cc_composite_stencils_change_alpha_with_rgb_only() {
+    check_stencil("CS Composite");
+}
+
+#[test]
+fn ae_cc_obsolete_composite_stencils_change_alpha_with_rgb_only() {
+    check_stencil("CC Composite");
+}
+
+#[test]
+fn ae_cc_bend_legal_limits_the_strip_before_the_start() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(100, 100);
+    let white = Pixels::new(rect, |_, _| [1.; 4]);
+    let draw = |mode| {
+        run(
+            &gpu,
+            F32,
+            builtin("CC Bend It"),
+            vec![p(2, 50., 50.), p(3, 50., 30.), i(4, 3), i(5, mode)],
+            &white,
+            rect,
+            1.,
+        )
+    };
+    let legal = draw(1);
+    assert_eq!(legal.get(50, 68), [1.; 4]);
+    assert_eq!(legal.get(50, 71), [0.; 4]);
+    assert_eq!(draw(2).get(50, 71), [1.; 4]);
+}
+
+#[test]
+fn ae_cc_power_pin_keeps_the_convex_side_of_a_fold() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(640, 360);
+    let white = Pixels::new(rect, |_, _| [1.; 4]);
+    for (corner, x, y, inside, outside) in [
+        (2, 480., 270., (600, 45), (160, 90)),
+        (5, 160., 90., (400, 64), (480, 270)),
+    ] {
+        let image = run(
+            &gpu,
+            F32,
+            builtin("CC Power Pin"),
+            vec![p(corner, x, y)],
+            &white,
+            rect,
+            1.,
+        );
+        assert_eq!(image.get(outside.0, outside.1), [0.; 4]);
+        assert!(image.get(inside.0, inside.1)[3] > 0.5);
+    }
+}
+
+#[test]
+fn ae_cc_sphere_limits_the_lit_back_face_before_composition() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(128, 128);
+    let src = Pixels::new(rect, |_, _| [0.5, 0., 0., 0.5]);
+    let params = vec![
+        f(6, 50.),
+        p(7, 64., 64.),
+        f(12, 0.),
+        f(13, -90.),
+        f(16, 75.),
+        f(18, 0.),
+        b(23, false),
+        b(24, false),
+    ];
+    let image = run_depth(
+        &gpu,
+        F32,
+        builtin("CC Sphere"),
+        params,
+        &src,
+        rect,
+        1.,
+        false,
+    );
+    let c = image.get(104, 64);
+    // Front red is 0.5 * 0.75. The back contributes at most 0.5 * (1 - 0.5).
+    assert!(
+        (c[0] - 0.625).abs() < 0.01 && (c[3] - 0.75).abs() < 0.01,
+        "{c:?}"
+    );
+}
+
+fn check_transparent_map(name: &str, map_id: u32, params: Vec<(u32, Value)>) {
+    use bae_render::{EffectParams, ImageAlpha};
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(64, 48);
+    let path = bae_model::PrimPath::new("/comps/main/layers/map").unwrap();
+    let mut args = params;
+    args.push((map_id, Value::PrimRef(path.clone())));
+    let inst = instance(name, args);
+    let params = EffectParams {
+        layer_bounds: rect,
+        ..EffectParams::new(&inst)
+    };
+    let fx = builtin(name);
+    let src = Pixels::new(rect, |x, _| [x as f32 / 64., 0.4, 0.3, 1.]).upload(&gpu, F32);
+    let draw = |alpha| {
+        let mut map = Pixels::new(rect, |x, _| {
+            let v = if x >= 32 { 1. } else { 0. };
+            [v, v, v, alpha]
+        })
+        .upload(&gpu, F32);
+        map.alpha = ImageAlpha::Straight;
+        let inputs = fx
+            .effect()
+            .layer_dependencies(&params)
+            .into_iter()
+            .map(|dep| {
+                let image = if dep.layer == path {
+                    map.clone()
+                } else {
+                    src.clone()
+                };
+                (dep, image)
+            })
+            .collect();
+        let mut target = bae_effects::Standalone::new(gpu.clone(), F32);
+        target.set_effect_inputs(inputs, vec![]);
+        let image = fx.render(&mut target, &params, &src, rect).unwrap();
+        target.finish().unwrap();
+        Pixels::download(&gpu, &image)
+    };
+    let visible = draw(1.);
+    let hidden = draw(0.);
+    assert!(hidden.data.iter().zip(&visible.data).all(|(a, b)| a == b));
+    assert_eq!(fx.effect().straight_map(&inst).unwrap().layer, path);
+}
+
+#[test]
+fn ae_cc_maps_glass_reads_hidden_lightness() {
+    check_transparent_map("CC Glass", 2, vec![f(4, 4.)]);
+}
+
+#[test]
+fn ae_cc_maps_blobbylize_reads_hidden_lightness() {
+    check_transparent_map("CC Blobbylize", 2, vec![f(4, 4.)]);
+}
+
+#[test]
+fn ae_cc_maps_glass_wipe_requests_straight_gradient() {
+    check_transparent_map("CC Glass Wipe", 3, vec![f(1, 50.)]);
+}
+
+#[test]
+fn ae_cc_maps_warpomatic_interpolates_straight_colors() {
+    use bae_render::{EffectParams, effect::LayerDependency};
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(32, 32);
+    let path = bae_model::PrimPath::new("/comps/main/layers/map").unwrap();
+    let inst = instance(
+        "CC WarpoMatic",
+        vec![f(1, 50.), (2, Value::PrimRef(path.clone())), f(5, 0.)],
+    );
+    let params = EffectParams {
+        layer_bounds: rect,
+        ..EffectParams::new(&inst)
+    };
+    let src = Pixels::new(rect, |_, _| [0., 0., 0.25, 0.25]).upload(&gpu, F32);
+    let map = Pixels::new(rect, |_, _| [1., 0., 0., 1.]).upload(&gpu, F32);
+    let mut target = bae_effects::Standalone::new(gpu.clone(), F32);
+    target.set_effect_inputs(
+        vec![(LayerDependency::source(path, params.comp_time), map)],
+        vec![],
+    );
+    let image = builtin("CC WarpoMatic")
+        .render(&mut target, &params, &src, rect)
+        .unwrap();
+    target.finish().unwrap();
+    let c = Pixels::download(&gpu, &image).get(16, 16);
+    assert!(
+        (c[0] - 0.3125).abs() < 0.003
+            && (c[2] - c[0]).abs() < 0.003
+            && (c[3] - 0.625).abs() < 0.003,
+        "{c:?}"
+    );
+}
+
+#[test]
+fn ae_cc_maps_threads_overlap_as_two_translucent_strands() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(80, 80);
+    let src = Pixels::new(rect, |_, _| [0.5, 0.5, 0.5, 0.5]);
+    let out = run(
+        &gpu,
+        F32,
+        builtin("CS Threads"),
+        vec![f(1, 20.), f(2, 20.), p(5, 40., 40.), f(8, 0.)],
+        &src,
+        rect,
+        1.,
+    );
+    assert_eq!(out.get(50, 50)[3], 0.75);
+    assert_eq!(out.get(40, 50)[3], 0.5);
+}
+
+#[test]
+fn ae_cc_maps_scatterize_twist_weights_the_pixel_alpha() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(128, 64);
+    let src = Pixels::new(rect, |_, _| [0., 0., 0.5, 0.5]);
+    let out = run(
+        &gpu,
+        F32,
+        builtin("CC Scatterize"),
+        vec![f(2, 30.)],
+        &src,
+        rect,
+        1.,
+    );
+    // The middle row at the untwisted edge has full share and unit density.
+    assert!((out.get(1, 32)[3] - 0.4375).abs() < 0.001);
+}
+
+#[test]
+fn ae_cc_finish_overbrights_passes_integer_pixels_through() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(4, 4);
+    let src = Pixels::new(rect, |_, _| [0.25, 0.5, 0.125, 0.5]);
+    for id in 1..=3 {
+        let out = run_depth(
+            &gpu,
+            F32,
+            builtin("CC Overbrights"),
+            vec![i(1, id)],
+            &src,
+            rect,
+            1.,
+            false,
+        );
+        let got = out.get(1, 1);
+        assert!(
+            got.iter()
+                .zip(src.get(1, 1))
+                .all(|(a, b)| (a - b).abs() < 0.005),
+            "{got:?}"
+        );
+    }
+}
+
+#[test]
+fn ae_cc_finish_smoothie_empty_sampling_path_is_transparent() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(40, 40);
+    let src = Pixels::new(rect, |_, _| [1.; 4]);
+    let out = run(
+        &gpu,
+        F32,
+        builtin("CC Mr. Smoothie"),
+        vec![p(4, 20., 20.), p(5, 20., 20.)],
+        &src,
+        rect,
+        1.,
+    );
+    assert_eq!(out.get(20, 20), [0.; 4]);
+}
+
+#[test]
+fn ae_cc_finish_plastic_has_no_dust_on_a_fully_shaded_slope() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(48, 24);
+    let src = Pixels::new(rect, |x, _| {
+        if x < 24 {
+            [1.; 4]
+        } else {
+            [0.25, 0.25, 0.25, 1.]
+        }
+    });
+    let params = vec![f(4, 0.), f(13, 25.), f(15, -90.), f(21, 75.)];
+    let out = run(&gpu, F32, builtin("CC Plastic"), params, &src, rect, 1.);
+    let c = out.get(24, 12);
+    assert!((c[0] - 0.1875).abs() < 0.001, "{c:?}");
+}
+
+#[test]
+fn ae_cc_finish_classic_stars_grow_by_elapsed_time() {
+    use bae_model::Time;
+    use bae_render::EffectParams;
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(320, 180);
+    let input = Pixels::new(rect, |_, _| [0.; 4]).upload(&gpu, F16);
+    let support = |life| {
+        let inst = instance("CC PS Classic", vec![f(3, life), i(9, 13)]);
+        let params = EffectParams {
+            time: Time::from_seconds(0.48),
+            layer_bounds: rect,
+            ..EffectParams::new(&inst)
+        };
+        let mut target = bae_effects::Standalone::new(gpu.clone(), F16);
+        let image = builtin("CC PS Classic")
+            .render(&mut target, &params, &input, rect)
+            .unwrap();
+        target.finish().unwrap();
+        Pixels::download(&gpu, &image)
+            .data
+            .into_iter()
+            .filter(|v| v[3] > 0.01)
+            .count()
+    };
+    let normal = support(1.);
+    let long = support(3.);
+    assert!(
+        normal > 0 && long >= normal && long < normal * 2,
+        "{normal} vs {long}"
+    );
+}

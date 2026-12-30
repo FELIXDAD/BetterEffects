@@ -46,6 +46,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Pencil.AMP", "铅笔.AMP"),
     ("File version not recognized", "文件版本未被识别"),
     // Effect Controls / Effects & Presets.
+    ("Loading control…", "正在加载控件…"),
+    ("Waiting for plug-in…", "等待插件响应…"),
+    (
+        "Click to focus the open plug-in window.",
+        "点击切换到已打开的插件窗口。",
+    ),
     ("Swap Colors", "交换颜色"),
     ("Missing effect", "缺失效果"),
     (
@@ -61,6 +67,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "无法将效果应用于灯或摄像机。",
     ),
     ("Effect", "效果"),
+    ("GPU Accelerated", "GPU 加速"),
     ("Effects & Presets", "效果和预设"),
     ("Search", "搜索"),
     ("Scanning…", "正在扫描…"),

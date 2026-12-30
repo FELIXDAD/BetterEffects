@@ -2398,11 +2398,20 @@ fn plane(layer: &RenderLayer, part: &crate::source::ContentPlane) -> RenderLayer
     }
 }
 
-/// The footage in `comp` and the comps in it whose hidden colours an effect wants: the first
-/// of a layer, which gets its pictures as they are.
+/// Footage whose hidden colours are needed by the first effect on a layer or by
+/// another effect reading the footage directly as a source-stage map.
 fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<PrimPath> {
     fn look(comp: &RenderComp, effects: &EffectLibrary, found: &mut FxHashSet<PrimPath>) {
+        let mut maps = FxHashSet::default();
         for layer in &comp.layers {
+            for instance in layer.effects.iter().filter(|e| e.enabled) {
+                if let Some(effect) = effects.get(&instance.effect)
+                    && let Some(map) = effect.straight_map(instance)
+                    && map.stage == LayerStage::Source
+                {
+                    maps.insert(map.layer);
+                }
+            }
             match &layer.content {
                 LayerContent::Comp(nested) => look(nested, effects, found),
                 LayerContent::Footage(footage) => {
@@ -2414,6 +2423,15 @@ fn hiding(comp: &RenderComp, effects: &EffectLibrary) -> FxHashSet<PrimPath> {
                     }
                 }
                 _ => {}
+            }
+        }
+        if !maps.is_empty() {
+            for layer in &comp.layers {
+                if let LayerContent::Footage(footage) = &layer.content
+                    && maps.contains(&layer.path)
+                {
+                    found.insert(footage.asset.clone());
+                }
             }
         }
     }
@@ -5014,7 +5032,28 @@ impl Builder<'_, '_> {
                 )
             }
             Content::Source(source, time) => {
-                OpInput::Image(self.source_node(layer, &source, time, roi, roi_px, density, scale))
+                let limit = source.large_still_limit();
+                let reduced_density = limit.map(|side| {
+                    let [w, h] = source.size();
+                    1. / f64::from(w.max(h).div_ceil(side))
+                });
+                let native = limit.zip(reduced_density).is_some_and(|(side, coarse)| {
+                    let aligned = matches!(&placement, Placement::Affine(t)
+                        if t.matrix2.x_axis.y == 0. && t.matrix2.y_axis.x == 0.
+                        && t.matrix2.x_axis.x > 0. && t.matrix2.y_axis.y > 0.);
+                    aligned
+                        && layer.matrix_3d.is_none()
+                        && !has_effects
+                        && density > coarse
+                        && roi_px.width().max(roi_px.height()) <= side
+                });
+                let reduced = limit.is_some() && !native;
+                let wanted = if reduced { source.bounds() } else { roi_px };
+                let node = self.source_node(layer, &source, time, roi, wanted, density, scale);
+                if reduced && reduced_density.is_some_and(|coarse| magnification / scale > coarse) {
+                    self.coarse.insert(node, layer.path.clone());
+                }
+                OpInput::Image(node)
             }
             Content::Mix(source, frames) => {
                 OpInput::Image(
@@ -5398,6 +5437,9 @@ impl Builder<'_, '_> {
         "source".hash(&mut h);
         layer.path.hash(&mut h);
         source.content_hash(time).hash(&mut h);
+        if source.large_still_limit().is_some() {
+            roi_px.hash(&mut h);
+        }
         roi.hash(&mut h);
         density.to_bits().hash(&mut h);
         // Small sources are asked for whole: the request then stays the same

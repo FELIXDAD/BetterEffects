@@ -55,7 +55,7 @@ def main():
     print(bae.tool("script_run", source=SCENE % "inner")[:200])
     comes(RED, "red to begin with")
     d.pace()
-    d.menu("Layer", "Layer Settings")
+    d.menu("Layer", "Solid Settings")
     d.hand.click(d.middle("^Solid Color$"))
     d.settle()
     bae.shot("the picker")

@@ -1583,6 +1583,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Dolly to Cursor Tool", "推拉至光标工具"),
     ("Dolly to Camera POI Tool", "推拉至摄像机目标点工具"),
     ("Rounded Rectangle Tool", "圆角矩形工具"),
+    ("Home Screen", "主页"),
     ("Ellipse Tool", "椭圆工具"),
     ("Polygon Tool", "多边形工具"),
     ("Star Tool", "星形工具"),

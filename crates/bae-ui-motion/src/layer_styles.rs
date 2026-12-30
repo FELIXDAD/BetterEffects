@@ -194,13 +194,62 @@ impl ActionHandler for Actions {
     }
 }
 
+/// Rows for individual styles have no prim of their own.
+pub(super) fn clear_selected(
+    cx: &mut PanelContext<'_>,
+    s: &mut crate::session::Session,
+    layers: &[PrimPath],
+) {
+    let mut removed = false;
+    for layer in layers {
+        if s.selected_groups.contains(&format!("{layer}#styles")) {
+            cx.invoke_with(
+                "layer.styles",
+                json!({"layers": [layer], "operation": "remove_all"}),
+            );
+            removed = true;
+            continue;
+        }
+        let prefix = format!("{layer}#styles#");
+        let tokens: Vec<_> = s
+            .selected_groups
+            .iter()
+            .filter_map(|row| row.strip_prefix(&prefix))
+            .filter_map(styles::group)
+            .filter(|g| g.enabled != 0)
+            .map(|g| g.token)
+            .collect();
+        if !tokens.is_empty() {
+            cx.invoke_with(
+                "layer.styles",
+                json!({"layers": [layer], "operation": "remove", "styles": tokens}),
+            );
+            removed = true;
+        }
+    }
+    if removed {
+        s.selected_groups.clear();
+    }
+}
+
 pub(super) fn node(stage: &Stage, layer: &PrimPath) -> Option<Node> {
-    let path = layer.child(styles::PRIM).ok()?;
+    let path = styles::effective_styles(stage, layer)?;
+    let inherited = path.parent().as_ref() != Some(layer);
     let view = stage.prim(&path)?;
     let mut groups = Vec::new();
     for g in styles::GROUPS {
         let enabled = param_attr(g.enabled);
         if view.attr(&enabled).is_none() {
+            continue;
+        }
+        // Never expose the shared asset's attributes as editable properties
+        // of this layer. Removing a style makes a local copy in the command.
+        if inherited {
+            groups.push(Node::Group {
+                id: format!("{layer}#styles#{}", g.token),
+                label: tr(g.name).into(),
+                children: Vec::new(),
+            });
             continue;
         }
         let mut children = Vec::new();

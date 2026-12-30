@@ -260,6 +260,10 @@ const ZH: &[(&str, &str)] = &[
         "插件“{name}”的窗口没有响应，它开着的时候 BAE 也用不了。\n\n要结束这个插件吗？在它窗口里改的会丢掉，工程不受影响，可以接着保存。",
     ),
     (
+        "The plug-in “{name}” does not respond, and BAE gets no clicks or keys until it does.\n\nEnd the plug-in? Your project stays as it is and can be saved.",
+        "插件“{name}”没有响应，它不动，BAE 就收不到点击和按键。\n\n要结束这个插件吗？工程不受影响，可以接着保存。",
+    ),
+    (
         "“{layer}” has too many shapes to be drawn: it is missing in the picture.",
         "“{layer}”的图形太多，画不出来，画面里没有这一层。",
     ),
@@ -482,6 +486,15 @@ const ZH: &[(&str, &str)] = &[
     ("Open Project", "打开项目"),
     ("Opening project...", "正在打开项目..."),
     ("After Effects Project (.aep)", "After Effects 项目 (.aep)"),
+    (
+        "After Effects 25.x Project (.aep)",
+        "After Effects 25.x 项目 (.aep)",
+    ),
+    ("{name} (25.x)", "{name}（25.x）"),
+    (
+        "Saved as After Effects 25.x.",
+        "已保存为 After Effects 25.x 项目。",
+    ),
     ("Motion Graphics Template (.mogrt)", "动态图形模板 (.mogrt)"),
     (
         "The template’s project was unpacked to “{folder}”.",
@@ -564,6 +577,12 @@ const ZH: &[(&str, &str)] = &[
         "清除所有版本的 3D 缓存。",
     ),
     ("Saving project...", "正在保存项目…"),
+    ("Saving project... ({step}/3)", "正在保存…（{step}/3）"),
+    (
+        "Auto-saving... ({seconds}s)",
+        "正在自动保存…（{seconds} 秒）",
+    ),
+    ("Auto-saved.", "已自动保存。"),
     (
         "Saving project: {percent}% of {size}...",
         "正在保存项目：已完成 {percent}%，共 {size}…",
@@ -575,7 +594,9 @@ const ZH: &[(&str, &str)] = &[
         "“{name}”在这里没有可以做的。",
     ),
     ("BAE cannot do “{name}” yet.", "BAE 还不能执行“{name}”。"),
-    ("Project saved.", "项目已保存。"),
+    ("Saved {time}", "已保存 {time}"),
+    ("Saved.", "已保存。"),
+    ("Auto-saved {time}", "已自动保存 {time}"),
     ("RAM Available for BAE:", "BAE 可用内存："),
     ("Memory Usage Details", "内存使用情况详细信息"),
     ("Resident Memory:", "驻留内存："),

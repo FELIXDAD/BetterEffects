@@ -565,6 +565,18 @@ impl CompositionViewer {
 }
 
 impl CompositionViewer {
+    /// Share a completed render with the timeline and Adaptive Resolution.
+    /// The timeline shows the actual time, even at reduced resolution.
+    fn observe_render_cost(&mut self, comp: &PrimPath, session: &SharedSession) {
+        if let Some(g) = self.gpu.as_ref() {
+            let cost = g.take_cost();
+            if let Some(cost) = cost {
+                session.lock().frame_render_time = Some(cost.took);
+            }
+            self.adaptive.observe(comp, cost);
+        }
+    }
+
     /// AE: while the render queue renders this comp, the viewer shows each frame as it
     /// renders and its time (the comp's own `time` stays). AE lets nobody work meanwhile;
     /// here the viewer is the user's again once they move the time or change something,
@@ -1274,6 +1286,26 @@ impl Panel for CompositionViewer {
                     None => false,
                 }
             }
+            crate::masks::ids::CLEAR_MASK => {
+                if self.type_tool.is_editing()
+                    || bae_ui::read_only::ProjectReadOnly::of(cx.resources)
+                {
+                    return true;
+                }
+                if let Some(info) = common::active_comp(cx.stage, &session) {
+                    let vertices = &self.select.vertices;
+                    if vertices.is_empty() {
+                        crate::masks::clear_whole(cx, &session, &info.path);
+                    } else if vertices.prim.as_ref().is_some_and(|p| {
+                        crate::masks::is_mask(cx.stage, p)
+                            && !crate::masks::locked(cx.stage, p)
+                            && query::locked_layer_of(cx.stage, p).is_none()
+                    }) {
+                        self.delete_vertices(cx, &session, &info);
+                    }
+                }
+                true
+            }
             crate::actions::ids::DELETE if self.camera_tracks.has_selection() => {
                 self.camera_tracks.delete_selected(cx)
             }
@@ -1624,9 +1656,7 @@ impl Panel for CompositionViewer {
         }
         // Fast Previews while something is dragged.
         let interacting = resp.dragged() || self.select.busy() || session.lock().scrub.is_some();
-        if let Some(g) = self.gpu.as_ref() {
-            self.adaptive.observe(&info.path, g.take_cost());
-        }
+        self.observe_render_cost(&info.path, &session);
         // Adaptive Resolution: the finest factor that keeps up while the
         // pointer moves; the viewer's own once it rests.
         if interacting && self.display.fast == display::Fast::Adaptive {

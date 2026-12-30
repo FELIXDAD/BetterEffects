@@ -954,3 +954,48 @@ fn ps_arbitrary_map_turns_and_changes_levels_as_ae_does() {
     let all = draw(vec![(1, Value::Float(45.)), (3, maps.to_value())]);
     assert_eq!(all[1], [187, 123, 123, 255]);
 }
+
+/// AE stores camera input choices by name. Use our own curve under a menu
+/// name and compare both selectors to a custom file with the same contents.
+#[test]
+fn camera_input_lut_matches_the_same_cube_chosen_by_hand() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::new(-2, 7, 35, 27);
+    let input = test_image(rect);
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../bae-color/tests/data/ocio/curve1d.cube");
+    let bytes = bae_color::lutfile::embed(&file).unwrap();
+    let apply = |params| {
+        run(
+            &gpu,
+            Rgba32Float,
+            builtin("ADBE Lumetri"),
+            params,
+            &input,
+            rect,
+            1.,
+        )
+    };
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    use std::sync::atomic::Ordering;
+    bae_effects::LumetriLut::register_camera_luts(|name| {
+        if name != "ALEXA_Default_LogC2Rec709" {
+            return None;
+        }
+        CALLS.fetch_add(1, Ordering::Relaxed);
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../bae-color/tests/data/ocio/curve1d.cube");
+        bae_color::lutfile::embed(&file).ok()
+    });
+    let configured = apply(vec![(5, Value::Int(2)), (125, Value::Bytes(bytes.into()))]);
+    assert!(max_diff(&configured, &input, rect).0 > 0.01);
+    for id in [5, 127] {
+        let got = apply(vec![(id, Value::Int(5))]);
+        assert_close(&got, &configured, rect, 0.0001, "installed input");
+    }
+    assert_eq!(CALLS.load(Ordering::Relaxed), 1);
+    let missing = apply(vec![(5, Value::Int(6))]);
+    assert_close(&missing, &input, rect, 0.0001, "missing input");
+    assert!(bae_effects::LumetriLut::Input.missing_preset(6));
+    assert!(!bae_effects::LumetriLut::Input.missing_preset(5));
+}

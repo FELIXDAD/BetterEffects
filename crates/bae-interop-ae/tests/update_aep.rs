@@ -120,6 +120,28 @@ fn backup_is_exact_and_stale_or_failed_writes_do_not_replace_the_target() {
     fs::remove_dir(dir).unwrap();
 }
 
+#[test]
+fn a_read_only_ae_project_stays_intact_in_a_writable_folder() {
+    let dir = tempfile_dir("bae-save-aep-read-only");
+    let path = dir.join("Example.aep");
+    let before = file(&layer(1, 0, "A", &[]));
+    let after = file(&layer(1, 1, "B", &[]));
+    save_aep(&path, &before, None).unwrap();
+    let original = fs::metadata(&path).unwrap().permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&path, read_only).unwrap();
+    let result = save_aep(&path, &after, Some(&before));
+    fs::set_permissions(&path, original).unwrap();
+    assert_eq!(
+        result.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(files(&dir), 1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// The file was deleted, moved or renamed after it was opened: After Effects 26.2.1 writes it
 /// again where it was. What it was is kept beside it, as at every save. Without its folder
 /// there is nowhere to write to.

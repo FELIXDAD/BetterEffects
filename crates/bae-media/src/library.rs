@@ -201,8 +201,12 @@ impl OpenFile {
     fn frame_bytes(&self, request: &FrameRequest) -> u64 {
         let d = u32::from(request.downscale.max(1));
         self.info.video.as_ref().map_or(0, |v| {
-            u64::from(v.width.div_ceil(d))
-                .saturating_mul(u64::from(v.height.div_ceil(d)))
+            let [w, h] = match request.region {
+                Some([x, y, right, bottom]) => [right.saturating_sub(x), bottom.saturating_sub(y)],
+                None => [v.width, v.height],
+            };
+            u64::from(w.div_ceil(d))
+                .saturating_mul(u64::from(h.div_ceil(d)))
                 .saturating_mul(crate::compact::pixel_bytes(v, request))
         })
     }
@@ -1016,7 +1020,10 @@ impl DecodeQueue {
         let uploading = jobs.first().map_or(0, |job| job.gpu.uploads().0);
         let room = crate::memory::room_for_pictures(cache.stats().bytes, uploading);
         let others = cache.needs(jobs.iter().map(|j| (j.key(), j.output_bytes())), room);
-        let others = jobs.iter().filter(|j| others.contains(&j.key()));
+        // The next window uses other pixels of the same CPU picture.
+        let others = jobs
+            .iter()
+            .filter(|j| j.request.region.is_some() || others.contains(&j.key()));
         let others = others.filter_map(|j| Some((j.file.id, j.picture_bytes()?)));
         crate::pictures::needs(others.collect());
         let mut state = self.state.lock();
@@ -2094,6 +2101,15 @@ impl MediaLibrary {
             .filter_map(|(soon, file)| {
                 let file = file?;
                 let (index, request) = match file.info.kind {
+                    // The graph decides which native window is visible.
+                    // Do not upload a reduced copy of the whole scroll first.
+                    MediaKind::Still
+                        if file.info.video.as_ref().is_some_and(|v| {
+                            v.width.max(v.height) > gpu.context().limits().max_texture_dimension_2d
+                        }) =>
+                    {
+                        return None;
+                    }
                     MediaKind::Still => (0, soon.request),
                     MediaKind::Movie => {
                         let index = clamp_index(&file.info, frame_at(&file.info, soon.first?));
@@ -2452,10 +2468,35 @@ impl MediaLibrary {
         };
         let file = self.sources.lock().slots.get(&key)?.file.clone();
         let index = clamp_index(&file.info, frame_at(&file.info, time));
-        let frame = self
-            .cache
-            .get(&FrameKey::new(file.id, &FrameRequest { index, ..*request }))?;
-        Some(frame.channels?.info.clone())
+        // A sequence's beauty may have been decoded at Half or Quarter. Its
+        // other channels are full size, but only the variant used by the
+        // effect has the first-ranked IDs for picking.
+        let request = FrameRequest { index, ..*request };
+        let mut info = self.cache.channels(&FrameKey::new(file.id, &request));
+        if file.info.kind == MediaKind::ImageSequence
+            && info.as_ref().is_none_or(|i| !i.crypto.is_empty())
+        {
+            for downscale in [1, 2, 4] {
+                if downscale == request.downscale {
+                    continue;
+                }
+                let key = FrameKey::new(
+                    file.id,
+                    &FrameRequest {
+                        downscale,
+                        ..request
+                    },
+                );
+                if let Some(other) = self.cache.channels(&key)
+                    && info
+                        .as_ref()
+                        .is_none_or(|i| i.pick_bytes() < other.pick_bytes())
+                {
+                    info = Some(other);
+                }
+            }
+        }
+        info
     }
 
     /// Frame `request.index` decoded to the CPU (thumbnails, packaging, Agent
@@ -2985,6 +3026,21 @@ fn picture(
     key: &FrameKey,
     request: &FrameRequest,
 ) -> Option<Result<Arc<Compact>, MediaError>> {
+    // Only the GPU cache distinguishes viewports. All native windows share
+    // the same decoded CPU pixels, including transparent margins.
+    let whole;
+    let key = if request.region.is_some() {
+        whole = FrameKey::new(
+            key.source,
+            &FrameRequest {
+                region: None,
+                ..*request
+            },
+        );
+        &whole
+    } else {
+        key
+    };
     if let Some(picture) = crate::pictures::get(key) {
         return Some(Ok(picture));
     }
@@ -3424,6 +3480,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn exr_sequence_channels_follow_the_preview_scale_and_frame() {
+        use exr::prelude::{Image, SpecificChannels, Vec2, WritableImage as _};
+        let Some(ctx) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let gpu = MediaGpu::new(ctx);
+        let dir = tempfile::tempdir().unwrap();
+        let path = |i| dir.path().join(format!("preview_{i:04}.exr"));
+        let rate = crate::FrameRate::FPS_30;
+        let open = OpenOptions::sequence(rate);
+        let library =
+            MediaLibrary::new(MediaFormats::builtin(), Arc::new(FrameCache::new(1 << 20)));
+        for i in 0..2 {
+            let channels = SpecificChannels::rgba(|_: Vec2<usize>| (0f32, 0f32, 0f32, 1f32));
+            Image::from_channels((16, 16), channels)
+                .write()
+                .to_file(path(i))
+                .unwrap();
+        }
+        let full = FrameRequest::new(0);
+        let half = FrameRequest {
+            downscale: 2,
+            ..full
+        };
+        let frame = library
+            .frame_at(&path(0), &open, &half, Time::ZERO, &gpu)
+            .unwrap();
+        let cached = |i| library.cached_channels(&path(0), &open, &full, rate.frame_to_time(i));
+        assert!(Arc::ptr_eq(
+            &cached(0).unwrap(),
+            &frame.channels.unwrap().info
+        ));
+        assert!(cached(1).is_none());
     }
 
     /// The read-ahead gives a frame up, and the frame is wanted again before

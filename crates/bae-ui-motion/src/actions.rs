@@ -79,6 +79,7 @@ pub mod ids {
     pub const LAYER_SETTINGS: &str = "motion.layer.layer_settings";
     /// Layer > Pre-compose (Cmd/Ctrl+Shift+C): the selected layers.
     pub const PRE_COMPOSE: &str = "motion.layer.pre_compose";
+    pub const UNPRECOMPOSE: &str = "motion.layer.unprecompose";
     pub const INTERPRET_FOOTAGE: &str = "motion.file.interpret_footage_main";
     /// File > Interpret Footage > Proxy...: the dialog for the selected items' proxies.
     pub const INTERPRET_FOOTAGE_PROXY: &str = "motion.file.interpret_footage_proxy";
@@ -893,6 +894,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (ids::DUPLICATE, "Duplicate"),
     (ids::SPLIT, "Split Layer"),
     (ids::DELETE, "Delete"),
+    (crate::masks::ids::CLEAR_MASK, "Delete Mask or Vertices"),
     (ids::EASE, "Easy Ease"),
     (ids::TOGGLE_HOLD, "Toggle Hold Keyframe"),
     (ids::REVERSE_KEYS, "Time-Reverse Keyframes"),
@@ -921,6 +923,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (ids::TEXT_ORIENTATION, "Text Orientation"),
     (ids::LAYER_SETTINGS, "Layer Settings"),
     (ids::PRE_COMPOSE, "Pre-compose"),
+    (ids::UNPRECOMPOSE, crate::unprecompose::TITLE),
     (ids::IMPORT_FILE, "Import File"),
     (ids::IMPORT_SOLID, "Solid..."),
     (ids::IMPORT_PLACEHOLDER, "Placeholder..."),
@@ -1806,7 +1809,7 @@ pub(crate) fn text_font_axes(
 
 /// What Layer Settings edits: the solid item selected in the Project panel
 /// when that panel has focus, otherwise the one selected layer when it has
-/// settings (solid and adjustment layers, cameras, lights).
+/// settings (solid, adjustment and null layers, cameras, lights).
 pub(crate) fn layer_settings_target(
     stage: &bae_model::Stage,
     session: &SharedSession,
@@ -1861,7 +1864,10 @@ pub(crate) fn set_keyframe_targets(
     (false, props.into_iter().filter(|p| !has_key(p)).collect())
 }
 
-fn target_layers(stage: &bae_model::Stage, s: &crate::session::Session) -> Vec<PrimPath> {
+pub(crate) fn target_layers(
+    stage: &bae_model::Stage,
+    s: &crate::session::Session,
+) -> Vec<PrimPath> {
     let mut out: Vec<PrimPath> = if !s.selected_layers.is_empty() {
         s.selected_layers.clone()
     } else {
@@ -1877,6 +1883,25 @@ fn target_layers(stage: &bae_model::Stage, s: &crate::session::Session) -> Vec<P
     };
     out.retain(|l| !query::is_locked(stage, l));
     out
+}
+
+pub(crate) fn selected_key_labels(
+    stage: &bae_model::Stage,
+    s: &crate::session::Session,
+) -> Vec<u8> {
+    let mut labels: Vec<u8> = s
+        .selected_keys
+        .iter()
+        .filter_map(|k| {
+            query::attr_spec(stage, &k.path, &k.attr)
+                .and_then(|a| a.keyframes.get(&k.time))
+                .map(|kf| kf.label)
+        })
+        .filter(|l| *l != 0)
+        .collect();
+    labels.sort_unstable();
+    labels.dedup();
+    labels
 }
 
 /// Numbered comp marker `n` of `comp` (the comp marker whose comment is the number,
@@ -2892,13 +2917,31 @@ fn camera_focus(cx: &mut PanelContext<'_>, session: &SharedSession, id: &str) {
 /// File ▸ New ▸ New Folder: an “Untitled N” folder in the folder selected in
 /// the Project panel, else at the top level, selected and its name ready to be typed (AE).
 pub(crate) fn new_folder(cx: &mut PanelContext<'_>, session: &SharedSession) {
+    new_folder_in(cx, session, None);
+}
+
+pub(crate) fn new_folder_in(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    current: Option<PrimPath>,
+) {
     use crate::project::{ItemKind, item_kind};
     let parent = session
         .lock()
         .selected_items
         .first()
         .cloned()
-        .filter(|p| item_kind(cx.stage, p) == Some(ItemKind::Folder));
+        .filter(|p| item_kind(cx.stage, p) == Some(ItemKind::Folder))
+        .or(current);
+    create_folder(cx, session, parent, &[]);
+}
+
+pub(crate) fn create_folder(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    parent: Option<PrimPath>,
+    items: &[PrimPath],
+) {
     let root = PrimPath::root();
     let name = common::numbered(
         cx.stage,
@@ -2910,6 +2953,9 @@ pub(crate) fn new_folder(cx: &mut PanelContext<'_>, session: &SharedSession) {
     let mut params = json!({ "name": name, "label": prefs.int("labels.label_default_folder") });
     if let Some(folder) = &parent {
         params["parent"] = json!(folder);
+    }
+    if !items.is_empty() {
+        params["items"] = json!(items);
     }
     session.lock().expect(crate::session::Pending::NewItems {
         before: bae_motion::items::items(cx.stage),
@@ -3041,6 +3087,17 @@ fn go_to(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) {
         let mut s = session.lock();
         s.open_comp(&comp);
         if let Some(layer) = query::owning_layer(stage, &path) {
+            if inv.params["reveal_usage"] == true {
+                s.deselect_all();
+                let t = query::layer_timing(stage, &layer);
+                let span = t.in_point.min(t.out_point)..t.in_point.max(t.out_point);
+                if !span.contains(&s.time(&comp))
+                    && let Some(info) = query::comp_info(stage, &comp)
+                {
+                    s.set_time(&info, span.start);
+                }
+                cx.open_panel("composition");
+            }
             s.hidden_rows.remove(&layer);
             s.selected_layers = vec![layer.clone()];
             if let Some(attr) = attr {
@@ -3677,7 +3734,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             return true;
         }
         ids::IMPORT_FILE => {
-            if let Some(paths) = inv.params.get("paths") {
+            if let Some(path) = inv.params.get("recent").and_then(|v| v.as_str()) {
+                crate::import::import_recent(cx, session, std::path::Path::new(path));
+            } else if let Some(paths) = inv.params.get("paths") {
                 if let Ok(paths) = serde_json::from_value::<Vec<std::path::PathBuf>>(paths.clone())
                 {
                     crate::import::import_paths(cx, &paths, None);
@@ -3880,6 +3939,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             crate::dialogs::project_settings(cx);
             return true;
         }
+        ids::UNPRECOMPOSE => {
+            crate::unprecompose::run(cx, session);
+            return true;
+        }
         ids::PRE_COMPOSE => {
             // The selected layers; locked ones cannot be pre-composed (AE).
             let layers: Vec<PrimPath> = session
@@ -3955,7 +4018,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
     let layers = target_layers(stage, &s);
     let keys = s.selected_keys.clone();
     // Selected layer contents (shape groups, masks, effects, text animators).
-    let content: Vec<PrimPath> = s
+    let mut content: Vec<PrimPath> = s
         .selected_groups
         .iter()
         .filter_map(|g| crate::session::group_prim(g))
@@ -3968,6 +4031,38 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     .any(|l| p.as_str().starts_with(&format!("{l}/")))
         })
         .collect();
+    if id == ids::DELETE && keys.is_empty() {
+        // Clear on a container removes its children. The container itself
+        // need not have a prim, and can be selected alongside a child.
+        for layer in &layers {
+            for row in &s.selected_groups {
+                let Some((owner, group)) = row.split_once('#') else {
+                    continue;
+                };
+                if owner != layer.as_str() {
+                    continue;
+                }
+                match group {
+                    "masks" => content.extend(
+                        crate::masks::masks_of(stage, layer)
+                            .into_iter()
+                            .filter(|m| !crate::masks::locked(stage, m)),
+                    ),
+                    "effects" if s.selected_effects.is_empty() => {
+                        content.extend(bae_motion::effect::effects_of(stage, layer))
+                    }
+                    "contents" => {
+                        if let Ok(folder) = layer.child(query::CONTENTS) {
+                            content.extend(stage.children(&folder));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        content.cold_sort();
+        content.dedup();
+    }
     // AE: Duplicate on a top-level group (Effects, like Contents, Masks and
     // Transform) duplicates the layer.
     let effects_group = s.selected_groups.iter().any(|g| g.ends_with("#effects"));
@@ -4564,7 +4659,46 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 before: query::comp_layers(stage, &info.path),
             });
         }
-        ids::DELETE => {
+        ids::DELETE => cx.one_step(|cx| {
+            // Clearing Time Remap, including its last key, switches it off.
+            // A partial key selection still goes through key.delete.
+            let mut keys = keys;
+            let mut picks = std::collections::BTreeMap::new();
+            for key in &keys {
+                if key.attr == "time_remap" {
+                    *picks.entry(&key.path).or_insert(0) += 1;
+                }
+            }
+            if keys.is_empty() {
+                for (p, a) in &s.selected_props {
+                    if a == "time_remap" {
+                        picks.insert(p, 0);
+                    }
+                }
+            }
+            let remapped: Vec<_> = picks
+                .into_iter()
+                .filter_map(|(layer, count)| {
+                    let whole = count == 0
+                        || query::attr_spec(stage, layer, "time_remap")
+                            .is_some_and(|a| a.keyframes.len() == count);
+                    (whole && layers.contains(layer) && query::is_remapped(stage, layer))
+                        .then(|| layer.clone())
+                })
+                .collect();
+            if !remapped.is_empty() {
+                cx.invoke_with(
+                    "layer.time_remap",
+                    json!({"layers": remapped, "enabled": false}),
+                );
+                s.selected_props
+                    .retain(|(p, a)| a != "time_remap" || !remapped.contains(p));
+                keys.retain(|k| k.attr != "time_remap" || !remapped.contains(&k.path));
+                s.selected_keys.clear();
+                if keys.is_empty() {
+                    return;
+                }
+            }
             if !keys.is_empty() {
                 // AE: a property that keeps some of its keyframes is not selected any more.
                 s.selected_props.retain(|(path, attr)| {
@@ -4575,6 +4709,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 });
                 cx.invoke_with("key.delete", json!({"keys": keys}));
                 s.selected_keys.clear();
+            } else if !s.selected_groups.is_empty()
+                || !s.selected_props.is_empty()
+                || !s.selected_effects.is_empty()
+            {
+                // A row's owner is also selected. Clear must never fall through
+                // to that layer, even for an unknown, stale or read-only row.
+                crate::layer_styles::clear_selected(cx, &mut s, &layers);
             } else if !s.selected_layers.is_empty() {
                 cx.invoke_with(
                     "layer.delete",
@@ -4582,7 +4723,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 );
                 s.selected_layers.clear();
             }
-        }
+        }),
         ids::EASE if !keys.is_empty() => {
             let mode = inv
                 .params
@@ -4605,17 +4746,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         ids::SELECT_KEY_LABEL_GROUP if !keys.is_empty() => {
             // The labels of the selected keyframes, on the selected layers or all.
-            let mut labels: Vec<u8> = keys
-                .iter()
-                .filter_map(|k| {
-                    query::attr_spec(stage, &k.path, &k.attr)
-                        .and_then(|a| a.keyframes.get(&k.time))
-                        .map(|kf| kf.label)
-                })
-                .filter(|l| *l != 0)
-                .collect();
-            labels.sort_unstable();
-            labels.dedup();
+            if let Some(scope) = crate::timeline::visible_label_scope(inv) {
+                s.timeline_toggles.push(scope);
+                return true;
+            }
+            let labels = selected_key_labels(stage, &s);
             let scope = inv
                 .params
                 .get("scope")
@@ -5987,6 +6122,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Effect Reference...", "效果参考..."),
     ("Animation Presets...", "动画预设..."),
     ("Online User Forums...", "联机用户论坛..."),
+    ("Delete Mask or Vertices", "删除蒙版或顶点"),
     ("Delete Without Confirmation", "删除而没有确认"),
     // The undo name of `layer.replace_source`.
     ("Replace Layer Source", "替换图层源"),

@@ -452,8 +452,8 @@ impl TimelinePanel {
         if cols.visible(Column::Modes) {
             for (x, title) in [
                 (4.0, "Mode"),
-                (96.0 + 4.0 + 5.0, "T"),
-                (96.0 + SW + 8.0, "Track Matte"),
+                (cols.mode_end() + 4.0 + 5.0, "T"),
+                (cols.mode_end() + SW + 8.0, "Track Matte"),
             ] {
                 p.text(
                     pos2(l + cols.x(Column::Modes) + x, cy),

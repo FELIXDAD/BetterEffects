@@ -66,6 +66,7 @@ pub fn advise(package: &Package) -> Vec<Advice> {
         categories(package),
         chinese_names(package),
         english_names(package),
+        languages(package),
         reserved(package),
         same_when_kept(package),
         too_long(package),
@@ -238,7 +239,7 @@ fn chinese_names(package: &Package) -> Option<Advice> {
     let names = names(package);
     let without = names.iter().filter(|(_, at)| {
         let path: Vec<&str> = at.split('.').chain(["name"]).collect();
-        (package.locale.get(&path)).is_none_or(|name| name.trim().is_empty())
+        (package.locale.of(crate::locale::ZH, &path)).is_none_or(|name| name.trim().is_empty())
     });
     let without: Vec<_> = without.collect();
     let (_, at) = without.first()?;
@@ -262,6 +263,19 @@ fn english_names(package: &Package) -> Option<Advice> {
         "The English name is a Chinese one: {names}. In the English interface nobody can read it. Write the English name into bae-plugin.toml, and the Chinese one into locales/zh-CN.toml.",
         &[("{names}", &listed(&wrong))],
         true,
+    )
+}
+
+/// A translation whose file nobody can tell the language of is read by nobody.
+fn languages(package: &Package) -> Option<Advice> {
+    let files = package.locale.misnamed();
+    if files.is_empty() {
+        return None;
+    }
+    said(
+        "These are named after no language, so they are not read: {files}. Name them by the code of the language: zh-CN.toml, ja.toml, de.toml.",
+        &[("{files}", &listed(files))],
+        false,
     )
 }
 
@@ -519,6 +533,10 @@ const ZH: &[(&str, &str)] = &[
     (
         "The market still needs {keys}. `cover` and `repository` belong into [market], the others into [plugin].",
         "要上架还缺：{keys}。`cover` 和 `repository` 写在 [market] 里，别的写在 [plugin] 里。",
+    ),
+    (
+        "These are named after no language, so they are not read: {files}. Name them by the code of the language: zh-CN.toml, ja.toml, de.toml.",
+        "这些译文的文件名不是语言代号，BAE 不会读：{files}。改成语言的代号，例如 zh-CN.toml、ja.toml、de.toml。",
     ),
     (
         "The id `{id}` begins with `bae.`: those are BAE's own, and such a plug-in is not installed. Take another `id` in [plugin].",

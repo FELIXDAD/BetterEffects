@@ -113,6 +113,7 @@ impl Command for ImportPhotoshop {
                 .run(
                     tx,
                     CreateFolderParams {
+                        items: Vec::new(),
                         name: Some(format!("{stem} {}", crate::names::localized("Layers"))),
                         parent: Some(parent),
                         label: p.folder_label,

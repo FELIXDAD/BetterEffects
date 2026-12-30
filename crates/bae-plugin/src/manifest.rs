@@ -135,7 +135,33 @@ pub struct PluginInfo {
     pub icon: Option<String>,
 }
 
-/// The categories of the plug-in market.
+/// The plug-in API of manifests. (That of programs is [`ApiVersion::CURRENT`]: what came with 1.1
+/// is for things that are none.)
+pub const API: bae_plugin_sdk::HostApiSupport = bae_plugin_sdk::HostApiSupport {
+    current: ApiVersion::new(1, 1),
+    compatible_0x_minors: &[1],
+};
+
+/// The last BAE that does not know API 1.1: one that uses it has to say that it is not for that.
+const LAST_WITHOUT_1_1: semver::Version = semver::Version::new(0, 2, 13);
+
+/// Whether the manifest may have what came with API 1.1.
+fn is_1_1(api: ApiVersion) -> bool {
+    api.major == 1 && api.minor >= 1
+}
+
+/// The category of the Effect menu whose effects the market has as a kind of their own.
+const TRANSITION: &str = "Transition";
+
+/// The id of a category of the Effect menu: `Blur & Sharpen` is `blur-sharpen`.
+fn category_id(category: &str) -> Option<String> {
+    let known = crate::advice::EFFECT_CATEGORIES.contains(&category);
+    let words = category.split([' ', '&']).filter(|word| !word.is_empty());
+    known.then(|| words.collect::<Vec<_>>().join("-").to_lowercase())
+}
+
+/// The categories of the plug-in market, for API 1.0. (Later ones have those of
+/// `market/kinds.json`, and a category more is no matter of the program.)
 pub const MARKET_CATEGORIES: &[&str] = &[
     "stylize",
     "blur-sharpen",
@@ -154,7 +180,10 @@ pub const MARKET_CATEGORIES: &[&str] = &[
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MarketInfo {
-    /// One of [`MARKET_CATEGORIES`].
+    /// What it mainly is, of what is in it (API 1.1): `font`.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// One of [`MARKET_CATEGORIES`]; with API 1.1 one of its main kind.
     pub category: String,
     /// More words it is found by.
     #[serde(default)]
@@ -981,6 +1010,9 @@ pub struct FileDecl {
     pub name: String,
     /// The file (package-relative).
     pub file: String,
+    /// Where the market lists it, of the categories of its kind (API 1.1).
+    #[serde(default)]
+    pub category: Option<String>,
     /// Description.
     #[serde(default)]
     pub description: String,
@@ -1062,7 +1094,7 @@ fn for_another(table: &toml::Table) -> Option<(bool, ManifestError)> {
         .and_then(toml::Value::as_integer);
     let later = schema.is_some_and(|n| n > i64::from(SCHEMA_VERSION))
         || api.is_some_and(|api| {
-            let known = bae_plugin_sdk::HostApiSupport::SDK_DEFAULT.check(api);
+            let known = API.check(api);
             matches!(known, Err(bae_plugin_sdk::ApiMismatch::HostTooOld { .. }))
         });
     if !later && needs.is_none() {
@@ -1162,6 +1194,59 @@ impl PluginManifest {
             files.extend(market.screenshots.iter().map(String::as_str));
         }
         files
+    }
+
+    /// The kinds of things in it, by their ids in the market (docs/plugins/market-kinds.md), in the
+    /// order in which one of them is what the plug-in mainly is.
+    pub fn kinds(&self) -> Vec<&'static str> {
+        let transition = |e: &&EffectDecl| e.category == TRANSITION;
+        let (transitions, effects): (Vec<_>, Vec<_>) = self.effects.iter().partition(transition);
+        let kinds = [
+            ("script", self.commands.len() + self.automations.len()),
+            ("effect", effects.len()),
+            ("transition", transitions.len()),
+            ("template", self.templates.len()),
+            ("preset", self.presets.len()),
+        ];
+        let there = kinds.into_iter().filter(|(_, n)| *n > 0);
+        there.map(|(kind, _)| kind).collect()
+    }
+
+    /// Where the market lists it: a kind and maybe one of its categories, the main place first.
+    pub fn shelves(&self) -> Vec<(&str, Option<String>)> {
+        let mut all: Vec<(&str, Option<String>)> = Vec::new();
+        let market = self.market.as_ref();
+        let kinds = self.kinds();
+        let main = market.and_then(|m| m.kind.as_deref());
+        let main = main.or_else(|| kinds.first().copied());
+        // (The categories of API 1.0 are others.)
+        let given = market.filter(|_| is_1_1(self.plugin.api));
+        if let (Some(main), Some(market)) = (main, given) {
+            all.push((main, Some(market.category.clone())));
+        }
+        let of = |kind: &'static str| -> Vec<(&str, Option<String>)> {
+            let files = match kind {
+                "effect" => {
+                    let effects = self.effects.iter().filter(|e| e.category != TRANSITION);
+                    return effects.map(|e| (kind, category_id(&e.category))).collect();
+                }
+                "preset" => &self.presets,
+                "template" => &self.templates,
+                _ => return vec![(kind, None)],
+            };
+            files.iter().map(|f| (kind, f.category.clone())).collect()
+        };
+        all.extend(kinds.into_iter().flat_map(of));
+        all.sort_by_key(|(kind, _)| Some(*kind) != main);
+        let mut places: Vec<(&str, Option<String>)> = Vec::new();
+        for place in &all {
+            // (Where a category of a kind is known, the kind alone says nothing.)
+            let known = place.1.is_none() && all.iter().any(|(k, c)| *k == place.0 && c.is_some());
+            if !known && !places.contains(place) {
+                places.push(place.clone());
+            }
+        }
+        places
     }
 
     /// Whether a BAE of `version` on `platform` can run it, and if not, why.
@@ -1296,8 +1381,9 @@ impl Validator {
             }
         }
         if let Some(market) = &m.market {
-            self.market(market);
+            self.market(market, is_1_1(m.plugin.api));
         }
+        self.since_1_1(m);
         self.context.clear();
         let any = m.effects.len()
             + m.commands.len()
@@ -1317,9 +1403,69 @@ impl Validator {
         }
     }
 
-    fn market(&mut self, m: &MarketInfo) {
+    /// What only a manifest of API 1.1 may have, and what one has to have.
+    fn since_1_1(&mut self, m: &PluginManifest) {
+        let files = [("preset", &m.presets), ("template", &m.templates)];
+        let categories = files.iter().flat_map(|(table, list)| {
+            let with = list.iter().filter_map(|f| f.category.as_deref());
+            with.map(|category| (*table, category))
+        });
+        let categories: Vec<(&str, &str)> = categories.collect();
+        let kind = m.market.as_ref().and_then(|market| market.kind.as_deref());
+        if !is_1_1(m.plugin.api) {
+            self.context = "[market]".into();
+            if kind.is_some() {
+                self.err("`kind` needs api = \"1.1\" in [plugin]");
+            }
+            self.context.clear();
+            for (table, _) in &categories {
+                self.err(format!(
+                    "`category` in [[{table}]] needs api = \"1.1\" in [plugin]"
+                ));
+            }
+            return;
+        }
+        self.context = "[plugin]".into();
+        // (A build from before that release is one of the older ones by its number.)
+        let here = semver::Version::parse(bae_platform::VERSION).expect("BAE's own version");
+        let older =
+            |host: &semver::VersionReq| here > LAST_WITHOUT_1_1 && host.matches(&LAST_WITHOUT_1_1);
+        if m.plugin.host.as_ref().is_none_or(older) {
+            self.err("api = \"1.1\" needs `host = \">=0.2.14\"`: an older BAE cannot read it");
+        }
+        if m.native.is_some() {
+            self.err("native plug-ins are of api = \"1.0\"");
+        }
+        for effect in &m.effects {
+            if !crate::advice::EFFECT_CATEGORIES.contains(&effect.category.as_str()) {
+                self.context = format!("effect \"{}\"", effect.id);
+                self.err(format!(
+                    "unknown category `{}`, expected one of {}",
+                    effect.category,
+                    crate::advice::EFFECT_CATEGORIES.join(", ")
+                ));
+            }
+        }
+        self.context.clear();
+        for (_, category) in categories {
+            self.check(id::check_category_id(category));
+        }
+        if let Some(kind) = kind
+            && !m.kinds().contains(&kind)
+        {
+            self.context = "[market]".into();
+            self.err(format!(
+                "kind `{kind}`: there is nothing of it in the plug-in, only {}",
+                m.kinds().join(", ")
+            ));
+        }
+    }
+
+    fn market(&mut self, m: &MarketInfo, is_1_1: bool) {
         self.context = "[market]".into();
-        if !MARKET_CATEGORIES.contains(&m.category.as_str()) {
+        if is_1_1 {
+            self.check(id::check_category_id(&m.category));
+        } else if !MARKET_CATEGORIES.contains(&m.category.as_str()) {
             self.err(format!(
                 "unknown category `{}`, expected one of {}",
                 m.category,
@@ -1345,7 +1491,7 @@ impl Validator {
         if p.name.trim().is_empty() {
             self.err("name must not be empty");
         }
-        if let Err(e) = bae_plugin_sdk::HostApiSupport::SDK_DEFAULT.check(p.api) {
+        if let Err(e) = API.check(p.api) {
             self.err(format!("api = \"{}\": {e}", p.api));
         }
         for platform in &p.platforms {

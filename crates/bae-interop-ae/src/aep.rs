@@ -75,6 +75,7 @@ mod pard;
 mod path_names;
 pub(crate) mod profiles;
 mod puppet;
+mod queue;
 pub mod roto;
 mod settings;
 mod shown;
@@ -99,7 +100,9 @@ pub use lumetri::place_luts;
 pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
 pub use packet::with_packet;
 pub use pard::is_pseudo;
-pub use update::{mended, patch, save_aep};
+pub(crate) use queue::ATTR as RENDER_QUEUE;
+pub use queue::{QueueChange, reconcile_render_queue, with_original_queue};
+pub use update::{back_up_aep, mended, patch, save_aep, save_aep_copy};
 pub use verify::{Missing, ReadBack, missing};
 pub use versions::{Newer, NotThere, Older, current, for_older, older};
 
@@ -270,7 +273,7 @@ fn parse_chunks(data: &[u8], depth: usize) -> Result<Vec<Chunk<'_>>, Error> {
         let body = &data[start..end];
         let chunk = if &id == b"LIST" && body.len() >= 4 {
             let ty: [u8; 4] = body[..4].try_into().expect("4 bytes");
-            let children = if &ty == b"btdk" {
+            let children = if &ty == b"btdk" || (depth == 0 && &ty == b"LRdr") {
                 Vec::new()
             } else {
                 parse_chunks(&body[4..], depth + 1)?
@@ -956,14 +959,14 @@ pub fn effect_definitions(bytes: &[u8]) -> Result<HashMap<String, bae_model::Eff
 }
 
 pub fn read_aep(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
-    let mut doc = read_as_named(bytes, file_name)?;
+    let mut doc = read_as_named(bytes, file_name, true)?;
     path_names::restore(&mut doc, bytes);
     packet::restore(&mut doc, bytes);
     Ok(doc)
 }
 
 /// The project in `bytes` with its paths made from the names in it only.
-fn read_as_named(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
+fn read_as_named(bytes: &[u8], file_name: &str, keep_queue: bool) -> Result<Interchange, Error> {
     if !is_aep(bytes) {
         return Err(format_error(
             "not an After Effects project (no RIFX/Egg! header)",
@@ -1010,6 +1013,10 @@ fn read_as_named(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
         project_name: Some(file_name.to_owned()),
     });
     let mut spec = project_settings(&root);
+    // ReadBack checks the final bytes in place. Only opening needs a copy.
+    if keep_queue && let Some(raw) = queue::in_body(body) {
+        set(&mut spec, queue::ATTR, Value::Bytes(raw.to_vec().into()));
+    }
     for (name, kept) in pard::plug_ins(&root)
         .into_iter()
         .chain(color::profile(&root))
@@ -1179,6 +1186,11 @@ impl<'a> Reader<'a> {
                         }
                         // BAE's key of a layer by its index (`bae_model::psd`).
                         if let Some((index, name, canvas)) = &f.psd_layer {
+                            set(
+                                &mut t.spec,
+                                bae_model::psd::LayerImage::AE_SOURCE,
+                                Value::Bool(true),
+                            );
                             let key = bae_model::psd::LayerImage {
                                 key: bae_model::psd::LayerKey::Index(*index),
                                 canvas: *canvas,

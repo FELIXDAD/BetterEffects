@@ -72,7 +72,7 @@ BAE 可以运行 After Effects 风格的脚本：用 JavaScript 写，对象模�
 | `id` | 传给 `app.executeCommand(id)` 的编号。已知的 AE 命令沿用 AE 脚本编号。其余命令的编号在本次注册期间有效，重启或重载插件后请重新查询。 |
 | `name`、`localizedName` | 英文标题和当前界面显示的标题 |
 | `path` | 从顶层到所在子菜单的英文名称数组，不含命令标题 |
-| `shortcut` | 当前快捷键，没有时为空字符串 |
+| `shortcut` | 当前快捷键，使用按键表的通用写法。`Cmd` 在 Windows 上代表 Ctrl，在 Mac 上代表 ⌘。没有快捷键时为空字符串 |
 | `enabled` | 是否能点。面板会话读取菜单栏最近一次更新的状态，尚未显示的菜单项按不可用处理。 |
 
 例如，找出“合成”菜单中当前可用的“添加到渲染队列”并执行。
@@ -142,7 +142,7 @@ for (var i = 0; i < commands.length; i++) {
 | `inPoint`、`outPoint` | 可写（`layer.trim`） |
 | `startTime` | 可写（`layer.shift_time`，关键帧随图层移动） |
 | `enabled`、`solo`、`shy`、`locked`、`label` | 可写（`layer.set_attr`） |
-| `threeDLayer`、`adjustmentLayer`、`motionBlur`、`blendingMode` | AVLayer，可写；`blendingMode` 用 BAE 的混合模式名，例如 `"multiply"` |
+| `threeDLayer`、`adjustmentLayer`、`motionBlur`、`blendingMode` | AVLayer，可写；`blendingMode` 读写数值枚举，例如 `BlendingMode.ADD`（5220） |
 | `parent` | 可写；和 AE 一样保持图层在画面上的位置（`layer.set_parent`）。`setParentWithJump(layer)` 不保持 |
 | `selected` | 可写，只影响本次运行里的 `selectedLayers` |
 | `containingComp`、`source`、`nullLayer`、`hasVideo`、`width`、`height`、`stretch` | 只读 |
@@ -303,7 +303,7 @@ MCP 工具名会把调用 ID 中的点换成下划线，例如 `plugin_com_examp
 
 ### 播放头、表达式和权限
 
-`comp.time` 使用合成时间，单位为秒。赋值后播放头对齐到帧，各合成保留各自的时间。`Property.value` 返回该合成当前帧的表达式结果。用 `valueAtTime(t, true)` 读取表达式计算前的值，用 `valueAtTime(t, false)` 读取计算后的值。脚本可以用 `PropertyType.PROPERTY` 判断属性类型，用 `BlendingMode.MULTIPLY` 等常量读写图层混合模式。
+`comp.time` 使用合成时间，单位为秒。赋值后播放头对齐到帧，各合成保留各自的时间。`Property.value` 返回该合成当前帧的表达式结果。用 `valueAtTime(t, true)` 读取表达式计算前的值，用 `valueAtTime(t, false)` 读取计算后的值。脚本可以用 `PropertyType.PROPERTY` 判断属性类型，用 `BlendingMode.ADD` 等常量读写图层混合模式。
 
 插件安装时编译 ES 模块，调用时执行入口。每次调用的日志和提示合计最多 256 条、64 KiB。脚本通过应用命令注册表执行已加载模块的命令。涉及文件路径的命令需要宿主授予文件句柄，当前脚本接口不提供此类句柄。
 

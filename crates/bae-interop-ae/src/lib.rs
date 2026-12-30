@@ -41,7 +41,7 @@ mod report;
 pub mod time;
 
 pub use aep_text::{IllustratorText, TextOnPath, Unread, font_on_axes, illustrator_texts};
-pub use command::{Effects, ImportAe, ImportAeParams, register_commands};
+pub use command::{Effects, ImportAe, ImportAeParams, PreparedImport, register_commands};
 pub use error::Error;
 pub use format::{AssetEntry, ExportReport, Interchange, ReportItem};
 pub use import::{
