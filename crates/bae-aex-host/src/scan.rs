@@ -517,7 +517,7 @@ impl Default for Walked {
 }
 
 /// What a plug-in made for BAE is known by. It says itself which plug-ins for After Effects are in
-/// it ([`crate::scan`] is told their folders), and nobody loads those of one that is switched off.
+/// it ([`scan`] is told their folders), and nobody loads those of one that is switched off.
 const OF_BAE: &str = "bae-plugin.toml";
 
 fn walk(dir: &Path, depth: usize, out: &mut Walked) {
@@ -923,6 +923,22 @@ mod folder_tests {
             std::fs::create_dir_all(&path).unwrap();
             path
         }
+    }
+
+    /// A plug-in made for BAE says itself what of it is for After Effects: one that is switched off,
+    /// or an older version that is kept, is not found by looking.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn of_a_plug_in_for_bae_only_the_folder_it_names_counts() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let found = |folder: &Path| files_in(&[folder.to_owned()], &[]).files;
+        let beside = put(root.join("Vendor/Glow"));
+        let package = root.join("com.example.swarm/1.0.0");
+        let inside = put(package.join("plug-ins/Swarm"));
+        std::fs::write(package.join(OF_BAE), "").unwrap();
+        assert_eq!(found(root), [beside]);
+        assert_eq!(found(&package.join("plug-ins")), [inside]);
     }
 
     /// What AE 26.2.1 loaded of a plug-in put in folders of these names, and in folders in

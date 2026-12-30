@@ -286,6 +286,11 @@ mod tests {
         assert!(ask.level == Level::Native && !has_library(&panel));
         let keys: Vec<String> = ask.grants.iter().map(|g| g.key.clone()).collect();
         assert_eq!(keys, ["project:write", AE_EXTENSION]);
+        let plugin = "[[ae_plugin]]\nid = \"a\"\nname = \"A\"\nwindows = \"win\"";
+        let ask = Ask::of(&manifest(plugin), "f", None).unwrap();
+        let keys: Vec<String> = ask.grants.iter().map(|g| g.key.clone()).collect();
+        assert_eq!(keys, ["project:write", AE_PLUGIN]);
+        assert!(ask.level == Level::Native && ask.grants[1].serious);
     }
 
     #[test]
