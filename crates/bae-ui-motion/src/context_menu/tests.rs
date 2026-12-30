@@ -452,3 +452,56 @@ fn gaps_import_recent_footage_has_no_placeholder_when_empty() {
         );
     }
 }
+
+#[test]
+fn gaps_reveal_lists_each_use_in_the_same_composition() {
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(crate::MotionUiModule);
+    let app = app.build();
+    let mut stage = bae_model::Stage::new();
+    let mut commands = bae_model::CommandRegistry::with_builtins();
+    bae_motion::register_commands(&mut commands);
+    let author = bae_model::AuthorId::new("user:test").unwrap();
+    let mut create = |id: &str, params| {
+        let out = commands
+            .execute(&mut stage, &author, id, params)
+            .unwrap()
+            .output;
+        bae_model::PrimPath::new(out["path"].as_str().unwrap()).unwrap()
+    };
+    let source = create("comp.create", serde_json::json!({"width":16,"height":16}));
+    let comp = create("comp.create", serde_json::json!({"width":64,"height":64}));
+    let layers = ["First", "Second"].map(|name| {
+        create(
+            "layer.create",
+            serde_json::json!({
+                "comp":comp,"kind":"pre_comp","source":source,"name":name
+            }),
+        )
+    });
+    common::session(app.resources()).lock().selected_items = vec![source];
+    let id = bae_ui::PanelId::new("project");
+    let mut requests = bae_ui::PanelRequests::default();
+    let cx = PanelContext::new(
+        &id,
+        "Project",
+        &stage,
+        &author,
+        app.resources(),
+        &mut requests,
+    );
+    let lines = usage(&cx, None);
+    assert_eq!(lines.len(), 2);
+    for layer in layers {
+        let label = format!(
+            "{}, {}",
+            bae_motion::query::display_name_of(&stage, &comp),
+            bae_motion::query::display_name_of(&stage, &layer)
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(title, inv)| *title == label && inv.params["path"] == layer.as_str())
+        );
+    }
+}

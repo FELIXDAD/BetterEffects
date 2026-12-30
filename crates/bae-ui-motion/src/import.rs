@@ -14,9 +14,11 @@ use std::sync::Arc;
 pub(crate) mod auto_reload;
 mod decoder;
 pub(crate) mod locate;
+mod recent;
 mod verify;
 pub(crate) use decoder::Decoder;
 pub use decoder::DecoderDialog;
+pub use recent::RecentFootage;
 pub(crate) use verify::FrameChecks;
 
 use crate::actions::ids;
@@ -312,6 +314,21 @@ fn import_folder(cx: &PanelContext<'_>, session: &SharedSession) -> Option<PrimP
         }
         _ => None,
     }
+}
+
+/// Choosing a recent file is the same import into the selected folder. Keep
+/// missing paths in the list (a removable volume may come back).
+pub(crate) fn import_recent(cx: &mut PanelContext<'_>, session: &SharedSession, path: &Path) {
+    if !path.is_file() {
+        crate::dialogs::alert(
+            cx,
+            tr("Import Recent Footage"),
+            format!("{}\n{}", tr("File not found."), path.display()),
+        );
+        return;
+    }
+    let folder = import_folder(cx, session);
+    import_paths(cx, &[path.to_owned()], folder);
 }
 
 /// The open panel of File > Import > File.

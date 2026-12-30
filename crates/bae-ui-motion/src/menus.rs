@@ -1002,6 +1002,7 @@ impl ActionHandler for MotionActions {
 /// Chinese strings of this module (keys are the English text, see
 /// `bae_ui::i18n`).
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("File not found.", "找不到文件。"),
     ("Text Orientation", "文字方向"),
     // New layer menu
     ("New", "新建"),
