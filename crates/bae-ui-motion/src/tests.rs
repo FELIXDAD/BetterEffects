@@ -9269,3 +9269,36 @@ fn font_picker_clicking_a_family_accepts_text_and_escape_releases_focus() {
     frame(&mut panel, vec![]);
     assert!(!h.ctx.text_edit_focused());
 }
+
+#[test]
+fn items_dropped_on_new_folder_select_just_the_folder() {
+    use crate::project::ItemDrag;
+    let mut h = Harness::new();
+    let item: PrimPath =
+        serde_json::from_value(h.run("folder.create", json!({"name":"Original"}))["path"].clone())
+            .unwrap();
+    h.session().lock().selected_items = vec![item.clone()];
+    let mut project = ProjectPanel::default();
+    crate::drag_feedback::install(&h.ctx);
+    h.frame("project", &mut project, Vec::new());
+    let button = project.new_comp_button.unwrap().center() - egui::vec2(24., 0.);
+    egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(vec![item]));
+    for state in [None, Some(false)] {
+        let mut events = Vec::new();
+        pointer(&mut events, button, state);
+        let r = h.frame("project", &mut project, events);
+        assert!(crate::drag_feedback::accepted(&h.ctx));
+        if state.is_some() {
+            assert_eq!(r.invocations.len(), 1);
+            assert_eq!(r.invocations[0].id, "folder.create");
+            h.apply(r);
+        }
+    }
+    h.frame("project", &mut project, Vec::new());
+    let selected = h.session().lock().selected_items.clone();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].parent(), Some(PrimPath::root()));
+    assert_eq!(h.stage.children(&selected[0]).len(), 1);
+    h.frame("project", &mut project, Vec::new());
+    assert!(project.is_renaming());
+}

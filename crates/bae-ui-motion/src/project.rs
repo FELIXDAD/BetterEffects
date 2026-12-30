@@ -2303,7 +2303,8 @@ impl Panel for ProjectPanel {
         if button(ui, 12.0, Icon::InterpretFootage, "Interpret Footage").clicked() {
             cx.invoke(crate::actions::ids::INTERPRET_FOOTAGE);
         }
-        if button(ui, 35.0, Icon::Folder, "New Folder").clicked() {
+        let new_folder_button = button(ui, 35.0, Icon::Folder, "New Folder");
+        if new_folder_button.clicked() {
             menu_new_folder = true;
         }
         let new_comp_button = button(ui, 59.0, Icon::Composition, "New Composition");
@@ -2429,6 +2430,18 @@ impl Panel for ProjectPanel {
                 crate::import::drop_paths(cx, &files, folder, None);
             }
         }
+        // Unlike a click, a drop creates a folder at the project root.
+        let on_new_folder = pointer.is_some_and(|p| new_folder_button.rect.contains(p));
+        if on_new_folder
+            && let Some(drag) = egui::DragAndDrop::payload::<ItemDrag>(ui.ctx())
+            && !drag.0.is_empty()
+        {
+            crate::drag_feedback::accept(ui.ctx());
+            light_up(new_folder_button.rect.expand(2.0));
+            if ui.input(|i| i.pointer.primary_released()) {
+                crate::actions::create_folder(cx, &session, None, &drag.0);
+            }
+        }
         // Footage and comps dragged onto New Composition: New Comp from
         // Selection with them (AE: one item makes its comp and opens it).
         let on_new_comp = pointer.is_some_and(|p| new_comp_button.rect.contains(p));
@@ -2453,7 +2466,7 @@ impl Panel for ProjectPanel {
         // Onto a comp: they become its layers (AE). A comp does not go into itself, nor into
         // one that is in it.
         let onto_comp = pointer
-            .filter(|p| panel_rect.contains(*p) && !on_new_comp)
+            .filter(|p| panel_rect.contains(*p) && !on_new_comp && !on_new_folder)
             .and_then(|p| comp_rows.iter().find(|(r, _)| r.contains(p)));
         // (Nothing happens there with Alt/Option.)
         if let Some((row, comp)) = onto_comp
@@ -2477,7 +2490,7 @@ impl Panel for ProjectPanel {
         #[cfg(test)]
         self.footage_rows.clone_from(&footage_rows);
         let onto_footage = pointer
-            .filter(|p| alt && panel_rect.contains(*p) && !on_new_comp)
+            .filter(|p| alt && panel_rect.contains(*p) && !on_new_comp && !on_new_folder)
             .and_then(|p| footage_rows.iter().find(|(r, _)| r.contains(p)));
         if let Some((row, old)) = onto_footage
             && let Some(drag) = egui::DragAndDrop::payload::<ItemDrag>(ui.ctx())
@@ -2503,6 +2516,7 @@ impl Panel for ProjectPanel {
             && let Some(p) = pointer.filter(|p| {
                 panel_rect.contains(*p)
                     && !on_new_comp
+                    && !on_new_folder
                     && onto_comp.is_none()
                     && onto_footage.is_none()
             })
