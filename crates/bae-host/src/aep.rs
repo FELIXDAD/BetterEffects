@@ -236,6 +236,7 @@ fn write_older_with(
         },
     };
     let (bytes, lost) = aep::for_older(&whole.bytes, to)?;
+    aep::check_render_queue(Some(&whole.bytes), &whole.model, &bytes)?;
     let mut notes = whole.notes.clone();
     let kept = |one: &&aep::NotThere| one.what == aep::Newer::MeshKept;
     if lost.iter().any(|one| kept(&one)) {
@@ -594,6 +595,7 @@ fn made(
     if let Some(placed) = elsewhere.and_then(|s| s.found.placed(&bytes, path)) {
         bytes = placed;
     }
+    aep::check_render_queue(source.map(|s| &s.bytes[..]), &model, &bytes)?;
     // (Said once, not at each save.)
     let told = source.map_or_else(Vec::new, |s| aep::only_first_frames(&s.bytes, &s.model));
     let short = aep::only_first_frames(&bytes, &model).into_iter();

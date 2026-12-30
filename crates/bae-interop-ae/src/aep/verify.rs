@@ -52,7 +52,11 @@ pub(super) fn unsound(file: &[u8]) -> Result<Option<String>, Error> {
             .filter(is_id)
             .find(|named| !ids.contains(named))
     }
-    fn walk(chunks: &[Chunk<'_>], ids: &mut HashSet<u32>) -> Option<String> {
+    fn walk(
+        chunks: &[Chunk<'_>],
+        ids: &mut HashSet<u32>,
+        queued: &mut HashSet<u32>,
+    ) -> Option<String> {
         // What the next view records are of.
         let mut without = None;
         for c in chunks {
@@ -62,7 +66,7 @@ pub(super) fn unsound(file: &[u8]) -> Result<Option<String>, Error> {
                     c.child(b"ldta").and_then(|d| Fields(d.data).u32(0))
                 }
                 Some(b"Fold" | b"Sfdr") => {
-                    if let Some(why) = walk(&c.children, ids) {
+                    if let Some(why) = walk(&c.children, ids, queued) {
                         return Some(why);
                     }
                     continue;
@@ -84,10 +88,15 @@ pub(super) fn unsound(file: &[u8]) -> Result<Option<String>, Error> {
                 return Some(format!("{id} has no records of its views"));
             }
             if c.is_list(b"Item") {
+                if !queued.is_empty()
+                    && c.child(b"idta").and_then(|d| Fields(d.data).u16(0)) == Some(4)
+                {
+                    queued.remove(&id);
+                }
                 if let Some(layer) = stranger(c) {
                     return Some(format!("there is no layer {layer} in comp {id}"));
                 }
-                if let Some(why) = walk(&c.children, ids) {
+                if let Some(why) = walk(&c.children, ids, queued) {
                     return Some(why);
                 }
             }
@@ -95,7 +104,14 @@ pub(super) fn unsound(file: &[u8]) -> Result<Option<String>, Error> {
         without.map(|id| format!("{id} has no records of its views"))
     }
     let chunks = parse_chunks(update::body(file)?, 0)?;
-    Ok(walk(&chunks, &mut HashSet::new()))
+    let mut queued = super::queue::references(&chunks)?;
+    if let Some(problem) = walk(&chunks, &mut HashSet::new(), &mut queued) {
+        return Ok(Some(problem));
+    }
+    if let Some(id) = queued.into_iter().min() {
+        return Err(format_error(format!("missing render queue comp {id}")));
+    }
+    Ok(None)
 }
 
 /// How much there is of what a project is made of, comp by comp and layer by
@@ -222,7 +238,7 @@ pub struct ReadBack(Interchange);
 
 impl ReadBack {
     pub fn of(written: &[u8]) -> Result<ReadBack, Missing> {
-        super::read_as_named(written, "written.aep")
+        super::read_as_named(written, "written.aep", false)
             .map(ReadBack)
             .map_err(|_| Missing {
                 place: String::new(),

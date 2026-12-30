@@ -2681,14 +2681,22 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
     out.text("Default");
     out.number(b"fcid", 0);
     out.leaf(b"oacc", &[0; 2]);
-    let mut queue = Chunks::default();
-    let mut rh = [0; 20];
-    word(&mut rh, 0, 65538);
-    word(&mut rh, 16, 1);
-    queue.leaf(b"Rhed", &rh);
-    queue.number(b"Rout", 0);
-    queue.records(2246, 1, &[]);
-    out.list(b"LRdr", queue);
+    // Both projections for patching omit the queue: it stays in the source.
+    // Do not copy all the plug-ins' output data into the two temporaries.
+    if !index.marks {
+        if let Some(original) = super::queue::saved(doc)? {
+            out.0.extend_from_slice(original);
+        } else {
+            let mut queue = Chunks::default();
+            let mut rh = [0; 20];
+            word(&mut rh, 0, 65538);
+            word(&mut rh, 16, 1);
+            queue.leaf(b"Rhed", &rh);
+            queue.number(b"Rout", 0);
+            queue.records(2246, 1, &[]);
+            out.list(b"LRdr", queue);
+        }
+    }
     let len = u32::try_from(out.0.len() - 8).map_err(|_| format_error("RIFX exceeds 4 GiB"))?;
     word(&mut out.0, 4, len);
     Ok(out.0)

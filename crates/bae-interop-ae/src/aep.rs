@@ -75,6 +75,7 @@ mod pard;
 mod path_names;
 pub(crate) mod profiles;
 mod puppet;
+mod queue;
 pub mod roto;
 mod settings;
 mod shown;
@@ -99,6 +100,8 @@ pub use lumetri::place_luts;
 pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
 pub use packet::with_packet;
 pub use pard::is_pseudo;
+pub(crate) use queue::ATTR as RENDER_QUEUE;
+pub use queue::check_render_queue;
 pub use update::{mended, patch, save_aep};
 pub use verify::{Missing, ReadBack, missing};
 pub use versions::{Newer, NotThere, Older, current, for_older, older};
@@ -293,6 +296,32 @@ fn parse_chunks(data: &[u8], depth: usize) -> Result<Vec<Chunk<'_>>, Error> {
         at = end + (len & 1);
     }
     Ok(out)
+}
+
+/// A chunk with the bytes it takes in the file.
+struct RawChunk<'a> {
+    tag: &'a [u8],
+    data: &'a [u8],
+    whole: &'a [u8],
+}
+
+/// The chunks of a list.
+struct Raw<'a>(&'a [u8]);
+
+impl<'a> Iterator for Raw<'a> {
+    type Item = RawChunk<'a>;
+
+    fn next(&mut self) -> Option<RawChunk<'a>> {
+        let len = Fields(self.0).u32(4)? as usize;
+        let data = self.0.get(8..len.checked_add(8)?)?;
+        let (whole, rest) = self.0.split_at((8 + len + (len & 1)).min(self.0.len()));
+        self.0 = rest;
+        Some(RawChunk {
+            tag: &whole[..4],
+            data,
+            whole,
+        })
+    }
 }
 
 fn show_id(id: &[u8; 4]) -> String {
@@ -956,14 +985,14 @@ pub fn effect_definitions(bytes: &[u8]) -> Result<HashMap<String, bae_model::Eff
 }
 
 pub fn read_aep(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
-    let mut doc = read_as_named(bytes, file_name)?;
+    let mut doc = read_as_named(bytes, file_name, true)?;
     path_names::restore(&mut doc, bytes);
     packet::restore(&mut doc, bytes);
     Ok(doc)
 }
 
 /// The project in `bytes` with its paths made from the names in it only.
-fn read_as_named(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
+fn read_as_named(bytes: &[u8], file_name: &str, keep_queue: bool) -> Result<Interchange, Error> {
     if !is_aep(bytes) {
         return Err(format_error(
             "not an After Effects project (no RIFX/Egg! header)",
@@ -1010,6 +1039,10 @@ fn read_as_named(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
         project_name: Some(file_name.to_owned()),
     });
     let mut spec = project_settings(&root);
+    // ReadBack checks the final bytes in place. Only opening needs a copy.
+    if keep_queue && let Some(raw) = queue::in_body(body)? {
+        set(&mut spec, queue::ATTR, Value::Bytes(raw.to_vec().into()));
+    }
     for (name, kept) in pard::plug_ins(&root)
         .into_iter()
         .chain(color::profile(&root))
