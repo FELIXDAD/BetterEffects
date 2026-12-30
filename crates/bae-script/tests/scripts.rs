@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use bae_app::{Owner, Registry};
 use bae_model::effect::OWN_LAYER;
-use bae_model::{AuthorId, CommandRegistry, EffectDef, ParamKind, PrimPath, Stage, Time, Value};
+use bae_model::{
+    AuthorId, CommandRegistry, EffectDef, ParamKind, PrimPath, Stage, SublayerId, Time, Value,
+};
 use bae_motion::query;
 use bae_script::{RUN_SCRIPT, RunScript, ScriptEnv, ScriptReport};
 use serde_json::{Value as Json, json};
@@ -4029,6 +4031,58 @@ fn scripts_edit_locked_layers_as_ae_does() {
         json!({}),
     );
     assert!(r.error.is_some_and(|e| e.contains("is locked")));
+}
+
+/// An agent's script in a comp a person made: a new layer is on top at once, as in AE, not only
+/// when the script is over, and what it moves goes where it says.
+#[test]
+fn scripts_of_agents_see_their_layers_where_they_are() {
+    let mut fx = Fx::new();
+    fx.ok("var c = app.project.items.addComp('C', 100, 80, 1, 4, 24);
+        for (var i = 1; i <= 4; i++) c.layers.addSolid([1, 1, 1], 's' + i, 10, 10, 1); 1");
+    let agent = AuthorId::new("agent:helper").unwrap();
+    let own = SublayerId::new("agent/helper").unwrap();
+    fx.stage.create_sublayer(own.clone(), 0).unwrap();
+    fx.stage.set_edit_target(&own).unwrap();
+    let mut run = |source: &str| {
+        let names = "var c = app.project.item(1);
+            function all() { var r = []; for (var i = 1; i <= c.numLayers; i++) r.push(c.layer(i).name); return r.join(' '); }";
+        let p = json!({ "source": format!("{names} {source}"), "name": "test.jsx" });
+        let cmd = fx.reg.get(RUN_SCRIPT).unwrap();
+        let only_its_own = |id: &SublayerId| *id == own;
+        let done =
+            (fx.stage).transact_guarded(&agent, "script", &only_its_own, |tx| cmd.run_json(tx, p));
+        let report: ScriptReport = serde_json::from_value(done.unwrap().0).unwrap();
+        assert_eq!(report.error, None);
+        norm(report.result)
+    };
+    assert_eq!(run("all()"), json!("s4 s3 s2 s1"));
+    assert_eq!(
+        run("var n = c.layers.addSolid([1, 0, 0], 'n', 9, 9, 1); [n.index, all()]"),
+        json!([1.0, "n s4 s3 s2 s1"])
+    );
+    assert_eq!(run("all()"), json!("n s4 s3 s2 s1"));
+    // Down, and between two that are not its own.
+    assert_eq!(
+        run("var m = c.layers.addNull(); m.name = 'm'; m.moveToEnd(); [m.index, all()]"),
+        json!([6.0, "n s4 s3 s2 s1 m"])
+    );
+    assert_eq!(
+        run("c.layer('m').moveAfter(c.layer('s3')); c.layer('s1').moveToBeginning(); all()"),
+        json!("s1 n s4 s3 m s2")
+    );
+    // Where it was looked up before the move, too.
+    assert_eq!(
+        run(
+            "var k = c.layers.addSolid([0, 1, 0], 'k', 9, 9, 1); k.moveAfter(c.layer('s3')); [k.index, all()]"
+        ),
+        json!([5.0, "s1 n s4 s3 k m s2"])
+    );
+    // The one it copies is below the copy.
+    assert_eq!(
+        run("var d = c.layer('s2').duplicate(); [d.index, c.numLayers]"),
+        json!([7.0, 8.0])
+    );
 }
 
 /// The eye of a shape group or item, a text animator and a selector: off and

@@ -99,8 +99,8 @@ impl Transfers {
     // remove a whole proposal subtree in one op, or just a single sibling.
     // Reproject affected parents so removed names cannot affect later reuse.
     fn maintain(&mut self, tx: &Transaction<'_>) {
-        if !tx
-            .changes()
+        let changes = &tx.changes()[tx.settled..];
+        if !changes
             .iter()
             .any(|c| matches!(c, Change::PrimRemoved { .. } | Change::PrimMoved { .. }))
         {
@@ -115,7 +115,7 @@ impl Transfers {
                 let mut at = parent.clone();
                 let mut names = order.clone();
                 let mut changed = false;
-                for change in tx.changes() {
+                for change in changes {
                     match change {
                         Change::PrimRemoved { path }
                             if path.is_prefix_of(&at) || path.parent().as_ref() == Some(&at) =>
@@ -203,6 +203,7 @@ impl Transfers {
                 tx.apply_to(&id, Op::SetMeta { key, value })?;
             }
         }
+        tx.settled = tx.changes().len();
         Ok(())
     }
 }
@@ -218,6 +219,18 @@ pub enum Place<'a> {
 }
 
 impl Transaction<'_> {
+    /// Writes the orders of [`Self::order_children`] and [`Self::place_child`] now, not at the
+    /// end of the step: whoever looks at siblings in between, and moves by what it sees, needs
+    /// them as they will be. (A script does.)
+    pub fn settle_order(&mut self) -> Result<()> {
+        self.allow_locked(|tx| std::mem::take(&mut tx.transfers).finish(tx))
+    }
+
+    /// Whether [`Self::settle_order`] has something to write.
+    pub fn order_is_pending(&self) -> bool {
+        !self.transfers.0.is_empty()
+    }
+
     /// Record the intended composed order alongside the individual trees'
     /// moves. Local indices alone cannot express a move past a proposed item.
     pub fn order_children(&mut self, parent: &PrimPath, children: &[PrimPath]) {

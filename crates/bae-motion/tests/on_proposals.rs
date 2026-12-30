@@ -505,6 +505,52 @@ fn a_command_does_the_same_on_what_an_agent_proposed() {
     assert_eq!(wrong, 0);
 }
 
+/// An agent may not write into what people have, and moves their layers all the same: where
+/// they are is part of what it proposes.
+#[test]
+fn an_agent_moves_the_layers_of_a_person() {
+    let mut reg = CommandRegistry::with_builtins();
+    bae_motion::register_commands(&mut reg);
+    let mut fx = Fx {
+        stage: Stage::new(),
+        reg,
+    };
+    let size = json!({"width": 640, "height": 360, "fps": 30, "duration": 10 * SECOND});
+    let comp = path(&fx.user("comp.create", size).unwrap()["path"]);
+    // The last made is on top.
+    let [c, b, a] = ["C", "B", "A"].map(|name| {
+        let layer = json!({"comp": comp, "kind": "solid", "name": name});
+        path(&fx.user("layer.create", layer).unwrap()["path"])
+    });
+    let order = |stage: &Stage| bae_motion::query::comp_layers(stage, &comp);
+    let people = |stage: &Stage| {
+        let folder = bae_motion::query::layers_folder(&comp);
+        stage.sublayer(&root()).unwrap().children(&folder)
+    };
+    let theirs = people(&fx.stage);
+    assert_eq!(order(&fx.stage), [&a, &b, &c].map(Clone::clone));
+    fx.stage.create_sublayer(proposal(), 0).unwrap();
+    fx.stage.set_edit_target(&proposal()).unwrap();
+
+    let agent = AuthorId::new("agent:claude").unwrap();
+    let only_its_own = |id: &SublayerId| *id == proposal();
+    let reorder = fx.reg.get("layer.reorder").unwrap();
+    let to = |stage: &mut Stage, layer: &PrimPath, index: usize| {
+        let p = json!({"layers": [layer], "index": index});
+        let done =
+            stage.transact_guarded(&agent, "move", &only_its_own, |tx| reorder.run_json(tx, p));
+        done.unwrap();
+    };
+    to(&mut fx.stage, &c, 0);
+    assert_eq!(order(&fx.stage), [&c, &a, &b].map(Clone::clone));
+    to(&mut fx.stage, &a, 2);
+    assert_eq!(order(&fx.stage), [&c, &b, &a].map(Clone::clone));
+    assert_eq!(people(&fx.stage), theirs, "written into what people have");
+    fx.stage.undo(&agent).unwrap();
+    fx.stage.undo(&agent).unwrap();
+    assert_eq!(order(&fx.stage), [&a, &b, &c].map(Clone::clone));
+}
+
 /// Where `is` is not as it `should` be.
 fn diff(at: &str, should: &Json, is: &Json) -> Vec<String> {
     match (should, is) {

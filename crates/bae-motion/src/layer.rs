@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use bae_anim::glam::DVec3;
 use bae_model::{
     AttrSpec, Command, CommandError, Keyframe, LayerKind, ModelError, Op, Place, PrimPath,
-    PrimType, Stage, Time, Transaction, Value,
+    PrimType, Stage, SublayerId, Time, Transaction, Value,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -728,14 +728,23 @@ fn same_comp(stage: &Stage, layers: &[PrimPath]) -> Result<PrimPath, CommandErro
 
 /// Reorder the specs under `folder` in every local sublayer so that the composed
 /// order follows `order` (paths not in `order` keep their relative order at the end).
+/// Where one may not be written, an agent moves what a person made, the edit target
+/// keeps the order.
 pub(crate) fn apply_order(
     tx: &mut Transaction<'_>,
     folder: &PrimPath,
     order: &[PrimPath],
 ) -> Result<(), CommandError> {
-    tx.order_children(folder, order);
     let stack: Vec<_> = tx.stage().layer_stack().to_vec();
-    for id in stack {
+    let target = tx.target().clone();
+    let others = |id: &SublayerId| *id != target && !tx.may_write(id);
+    let (mine, others): (Vec<_>, Vec<_>) = stack.into_iter().partition(|id| !others(id));
+    let has = |id: &SublayerId| tx.stage().sublayer(id).is_some_and(|l| l.has_spec(folder));
+    if others.iter().any(has) {
+        tx.ensure_spec(folder)?;
+    }
+    tx.order_children(folder, order);
+    for id in mine {
         let Some(layer) = tx.stage().sublayer(&id) else {
             continue;
         };
