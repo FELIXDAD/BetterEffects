@@ -1,0 +1,53 @@
+name: Market 014 review fixes
+on: { push: { branches: ['tmp/market-014-linux2'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', BAE_GPU_VALIDATION: '0' }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { working-directory: src } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: src, persist-credentials: false }
+      - run: |
+          cp stubcc /tmp/stubcc
+          cp walk/market_cost.rs /tmp/market_cost.rs
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 0d074cf5a04bd942d94715658d461a412b4147dc 624e6694133aeaeeb11ead64043b2db768d29020
+          sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: market-chk-tests, cache-on-failure: true, cache-all-crates: true, workspaces: src }
+      - name: Kinds
+        run: |
+          git switch --detach 0d074cf5a04bd942d94715658d461a412b4147dc
+          exec > >(tee "$GITHUB_WORKSPACE/kinds.txt") 2>&1
+          cargo test --locked -p bae-ui-market --lib -- a_plug_in_is_searched_for what_comes_with_bae
+      - name: Recovery, withdrawals and website-only listings
+        if: '!cancelled()'
+        run: |
+          git switch --detach 624e6694133aeaeeb11ead64043b2db768d29020
+          exec > >(tee "$GITHUB_WORKSPACE/fixes.txt") 2>&1
+          bad=0
+          check() { echo "== $*"; "$@" || bad=1; }
+          check cargo fmt --all --check
+          check cargo clippy --locked --no-deps --all-targets -p bae-text -p bae-render -p bae-ui-motion -p bae-cep -p bae-ui -p bae-aex-host -p bae-aex -p bae-plugin -p bae-market -p bae-ui-market -- -D warnings
+          check cargo test --locked -p bae-market --lib -- store::moving
+          check cargo test --locked -p bae-market --test installing -- interrupted_update
+          check cargo test --locked -p bae-market --test market -- offline_startup a_fixed_update
+          check cargo test --locked -p bae-plugin --test file_names
+          check cargo test --locked -p bae-ui-market --lib -- a_website_opens mine:: place:: one_click_installs
+          check cargo test --locked -p bae-ui-motion --lib -- effects_in_use scripts_are_found_again
+          check cargo test --locked -p bae-plugin --lib -- ae_plugin:: skins:: extension::
+          export CC_x86_64_pc_windows_msvc=/tmp/stubcc CXX_x86_64_pc_windows_msvc=/tmp/stubcc AR_x86_64_pc_windows_msvc=/tmp/stubcc
+          check cargo clippy --locked --no-deps --all-targets --target x86_64-pc-windows-msvc -p bae -p bae-market -p bae-ui-market -- -D warnings
+          exit $bad
+      - name: Startup timing
+        if: '!cancelled()'
+        run: |
+          cp /tmp/market_cost.rs crates/bae-market/tests/market_cost.rs
+          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo test --locked --release -p bae-market --test market_cost -- --nocapture 2>&1 | tee "$GITHUB_WORKSPACE/time.txt"
+          exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux, path: "*.txt", retention-days: 5 }
