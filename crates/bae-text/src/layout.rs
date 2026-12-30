@@ -1241,11 +1241,13 @@ pub(crate) fn shape_text_varied(
     individual_chars: bool,
     variations: &[Vec<parley::FontVariation>],
 ) -> TextLayout {
-    let drawn = with_faux_as_drawn(fonts, doc);
+    let drawn = as_drawn(fonts, doc);
+    // (What is not installed is not, whatever is drawn for it.)
+    let font = fonts.resolve(&doc.style.font);
     let doc = &*drawn;
     let out = shape_as_styled(fonts, doc, individual_chars, variations);
     if out.faux.is_empty() {
-        return out;
+        return TextLayout { font, ..out };
     }
     // A Chinese character in Arial Bold: as if it were set in the font that has
     // it with Faux Bold, which is how After Effects is told of it.
@@ -1258,8 +1260,36 @@ pub(crate) fn shape_text_varied(
     }
     TextLayout {
         faux: out.faux,
+        font,
         ..shape_as_styled(fonts, &doc, individual_chars, variations)
     }
+}
+
+/// `doc` in the fonts and faux styles it is drawn with (AE 26.2): a font that is not installed and is
+/// for Chinese or Korean, says its project, is After Effects' for that script, Latin letters and all.
+fn as_drawn<'a>(fonts: &mut FontSystem, doc: &'a TextDocument) -> Cow<'a, TextDocument> {
+    let mut drawn = with_faux_as_drawn(fonts, doc);
+    let mut names: Vec<&str> = vec![&doc.style.font];
+    names.extend(doc.runs.iter().map(|r| r.style.font.as_str()));
+    names.dedup();
+    let mut others: Vec<(&str, &str)> = Vec::new();
+    for name in names {
+        if !others.iter().any(|(n, _)| *n == name)
+            && let Some(other) = fonts.stand_in(name)
+        {
+            others.push((name, other));
+        }
+    }
+    if !others.is_empty() {
+        let drawn = drawn.to_mut();
+        let runs = drawn.runs.iter_mut().map(|r| &mut r.style);
+        for style in std::iter::once(&mut drawn.style).chain(runs) {
+            if let Some((_, other)) = others.iter().find(|(name, _)| *name == style.font) {
+                style.font = (*other).to_owned();
+            }
+        }
+    }
+    drawn
 }
 
 /// `doc` without the faux styles After Effects 26.2 does not draw, though they

@@ -1785,6 +1785,12 @@ fn compile_layer(
     let text = (kind == LayerKind::Text)
         .then(|| spec_of(v, l::TEXT_SOURCE).and_then(|s| Prop::from_spec(&s, v, l::TEXT_SOURCE)))
         .flatten();
+    if kind == LayerKind::Text
+        && let Some(said) = v.value(bae_model::FONT_KINDS)
+        && let (Some(said), Some(bounds)) = (said.as_str(), crate::bounds::source_bounds())
+    {
+        bounds.fonts(said);
+    }
     let mut text_animators: Vec<Arc<CompiledPrim>> = child_prims(l::ANIMATORS)
         .into_iter()
         .filter_map(|cp| compile_generic(stage, &cp, 0, None))

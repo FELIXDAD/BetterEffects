@@ -463,8 +463,8 @@ fn blended_scene(text: &TextLayout) -> Option<bae_vector::VectorScene> {
                 return None;
             }
             let path = transform.inverse() * c.path.clone();
-            let round = match &thin {
-                Some(thin) => transform.inverse() * thin[i].path.clone(),
+            let round = match thin.as_ref().and_then(|thin| thin.get(i)) {
+                Some(thin) => transform.inverse() * thin.path.clone(),
                 None => path.clone(),
             };
             let paint = pass.keep(c.paint);
@@ -1282,6 +1282,10 @@ impl bae_anim::SourceBounds for TextProvider {
         let group = bae_vector::ShapeGroup::from_evaluated(contents, &mut warnings);
         let r = bae_vector::VectorScene::from_group(&group).source_rect(include_extents)?;
         Some([r.x0, r.y0, r.width(), r.height()])
+    }
+
+    fn fonts(&self, said: &str) {
+        crate::know_fonts(said);
     }
 }
 
