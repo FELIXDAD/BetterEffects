@@ -123,46 +123,11 @@ impl<'a> Reader<'a, '_> {
         }
         self.charge(32 + n.attributes().map(|a| a.value().len() / 8).sum::<usize>())?;
         let tag = n.tag_name().name();
-        if matches!(
-            tag,
-            "clipPath"
-                | "style"
-                | "defs"
-                | "title"
-                | "desc"
-                | "metadata"
-                | "linearGradient"
-                | "radialGradient"
-        ) {
+        let ignored = "clipPath style defs title desc metadata linearGradient radialGradient";
+        if ignored.split_ascii_whitespace().any(|key| key == tag) {
             return Ok(());
         }
         let style = self.style(n, parent)?;
-        if let Some(clip) = style.get("clip-path").filter(|c| **c != "none") {
-            let rect = clip
-                .strip_prefix("url(#")
-                .and_then(|v| v.strip_suffix(')'))
-                .and_then(|id| self.ids.get(id))
-                .and_then(|n| n.first_element_child());
-            let full = rect.is_some_and(|r| {
-                let len = |k: &str| {
-                    r.attribute(k)
-                        .and_then(|v| number(v).ok())
-                        .unwrap_or_default()
-                };
-                let (x, y) = (len("x"), len("y"));
-                r.has_tag_name("rect")
-                    && !r.has_attribute("transform")
-                    && len("rx") == 0.
-                    && len("ry") == 0.
-                    && x <= self.view.x0
-                    && y <= self.view.y0
-                    && x + len("width") >= self.view.x1
-                    && y + len("height") >= self.view.y1
-            });
-            if !full {
-                self.skip("clip-path");
-            }
-        }
         let get = |k: &str, d: &'a str| style.get(k).copied().unwrap_or(d);
         if get("display", "") == "none" || get("visibility", "") == "hidden" {
             return Ok(());
@@ -190,10 +155,52 @@ impl<'a> Reader<'a, '_> {
         if !m.is_finite() || m.as_coeffs().iter().any(|c| c.abs() > 1e8) {
             return Err(BAD);
         }
+        let mut clip = None;
+        if let Some(value) = style.get("clip-path").filter(|c| **c != "none") {
+            let shape = value
+                .strip_prefix("url(#")
+                .and_then(|v| v.strip_suffix(')'))
+                .and_then(|id| self.ids.get(id))
+                .filter(|n| {
+                    n.has_tag_name("clipPath")
+                        && !n.has_attribute("transform")
+                        && n.attribute("clipPathUnits") != Some("objectBoundingBox")
+                })
+                .and_then(|n| n.first_element_child());
+            let full = shape.is_some_and(|r| {
+                let len = |k: &str| number(r.attribute(k).unwrap_or("0")).unwrap_or_default();
+                let (x, y) = (len("x"), len("y"));
+                r.has_tag_name("rect")
+                    && !r.has_attribute("transform")
+                    && !n.has_attribute("transform")
+                    && len("rx") == 0.
+                    && len("ry") == 0.
+                    && Rect::new(x, y, x + len("width"), y + len("height")).contains_rect(view)
+            });
+            if !full {
+                let mut paths = Vec::new();
+                let at_top = depth == 0
+                    || depth == 1
+                        && !parent.contains_key("opacity")
+                        && !parent.contains_key("clip-path");
+                if at_top
+                    && matches!(tag, "g" | "svg")
+                    && let Some(s) = shape.filter(|s| s.next_sibling_element().is_none())
+                {
+                    self.walk(s, m, &Style::new(), depth + 1, &mut paths)?;
+                }
+                if let Some(AiItem::Path(p)) = paths.pop() {
+                    clip = Some(p.subpaths)
+                } else {
+                    self.skip("clip-path");
+                }
+            }
+        }
         let name = n.attribute("id").map(|s| s.chars().take(128).collect());
         if matches!(tag, "svg" | "g" | "use" | "symbol" | "switch" | "a") {
             let mut group = AiGroup::new(name);
             group.opacity = opacity;
+            group.clip = clip;
             if tag == "use" {
                 let target = reference(n).and_then(|id| self.ids.get(id)).copied();
                 if let Some(t) = target {
@@ -213,7 +220,9 @@ impl<'a> Reader<'a, '_> {
                 }
                 group.items.reverse();
             }
-            if !group.items.is_empty() {
+            if depth == 0 && opacity == 1.0 && group.clip.is_none() {
+                out.extend(group.items);
+            } else if !group.items.is_empty() {
                 out.push(AiItem::Group(group));
             }
             return Ok(());
@@ -337,6 +346,9 @@ impl<'a> Reader<'a, '_> {
                 }
                 if !dashes.len().is_multiple_of(2) {
                     dashes.extend_from_within(..);
+                }
+                if dashes.len() > 6 && matches!(brush, Brush::Gradient(_)) {
+                    self.skip("stroke-dasharray");
                 }
                 let dash_offset = number(get("stroke-dashoffset", "0"))? * scale;
                 let miter_limit = number(get("stroke-miterlimit", "4"))?.max(1.);
