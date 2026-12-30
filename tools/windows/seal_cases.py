@@ -415,12 +415,22 @@ class Walk(Desktop):
         row = self.box("Layer 1 .*Red")
         self.before()
         self.click(mid(row), right=True)
-        menu = wait(self.d.menus, "native context menu")[0]
-        self.box("^Transform$")
-        rect = self.bounds(menu)
-        median = ImageStat.Stat(ImageGrab.grab(rect).convert("L")).median[0]
-        check(median > 150 if light else median < 125, f"light={light}, luminance={median}")
-        return f"context menu luminance={median}, area={rect}"
+        line = self.box("^Transform$")
+        self.shot("right-click")
+        values = {}
+        # The layer menu can be drawn by BAE. The menu bar always uses a system popup.
+        for kind, rect in [("layer", line), ("native", None)]:
+            if rect is None:
+                self.key("Esc")
+                self.key("Esc")
+                self.tap("^File$")
+                menu = wait(self.d.menus, "native File popup")[0]
+                self.shot("native")
+                rect = self.bounds(menu)
+            median = ImageStat.Stat(ImageGrab.grab(rect).convert("L")).median[0]
+            values[kind] = median
+            check(median > 150 if light else median < 125, f"{kind} light={light}, luminance={median}")
+        return f"light={light}, luminance={values}"
 
     def dark(self):
         return self.context(False)

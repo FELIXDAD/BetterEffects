@@ -140,6 +140,9 @@ class Native:
         require(poll(lambda: menu in self.popups()), f"submenu did not open: {path}")
         rows = self.rows(menu)
         require(rows, f"empty menu {path}")
+        if len(path) == 1 and path[0] in SIGNATURES:
+            require(all(any(t in r.title for r in rows) for t in SIGNATURES[path[0]]),
+                    f"wrong menu for {path}, got {[r.title for r in rows]}")
         self.log.write(path, f"{len(rows)} 项，禁用 {[r.title for r in rows if not r.enabled]}", shot=ImageGrab.grab())
         for row in targets(rows):
             trail = [*path, row.title]
@@ -225,6 +228,7 @@ class Drawn:
         catalog(native.u.GetMenu(native.win))
         self.branches.update(map(canonical, BRANCHES))
         self.seen = set()
+        self.controls = set()
 
     def nodes(self):
         a = self.panels
@@ -247,6 +251,9 @@ class Drawn:
                 and 3 < r.rect[3]-r.rect[1] < 70]
         if parent:
             menu = [r for r in menu if r.rect[2] <= parent.rect[0]+14 or r.rect[0] >= parent.rect[2]-14]
+            # An informational submenu (e.g. effect About) contains only static text.
+            if not menu and canonical(parent.title) == "About":
+                menu = [Row(r.index, r.title, False, rect=r.rect) for r in rows if r.index == 50020]
         return list(dict.fromkeys(menu))
 
     def reveal(self, item, before, parent):
@@ -307,7 +314,7 @@ class Drawn:
             except Exception as error:
                 self.log.fail([*path, item.title], error)
 
-        if path[0] == "Dropdown":
+        if path[0] == "Dropdown" and not any("›" in r.title or canonical(r.title) in self.branches for r in on):
             return
         for item in on:
             candidate = canonical(item.title) in self.branches or "›" in item.title
@@ -315,17 +322,17 @@ class Drawn:
                 continue
             try:
                 # Leave the previous child before taking another tree difference.
-                self.hand.put(*center(item.rect))
-                time.sleep(.65 if candidate else .36)
                 now = self.lines(before, parent)
                 current = next((r for r in now if r.title == item.title), item)
                 current = self.reveal(current, before, parent)
                 self.hand.put(*center(current.rect))
-                baseline = before | identities(rows)
+                time.sleep(.65 if candidate else .36)
+                baseline = before | identities(rows) | identities(
+                    r for r in now if abs(r.rect[0]-current.rect[0]) < 18)
                 child = poll(lambda: self.lines(baseline, current), 1.05 if candidate else .25)
                 if child:
                     self.visit([*path, current.title], baseline, child, current)
-                elif candidate and canonical(item.title) != "About":
+                elif candidate and path[0] != "Dropdown":
                     self.log.write([*path, item.title], "未弹出子菜单", False, ImageGrab.grab())
             except Exception as error:
                 self.log.fail([*path, item.title], error)
@@ -382,8 +389,14 @@ class Drawn:
         ) and 0 < center(r.rect)[0] < width and 0 < center(r.rect)[1] < height-35]
         print("FIELDS", stage, fields)
         for field in fields:
-            if field.title in self.seen:
+            key = field.title, field.rect
+            if key in self.controls:
                 continue
+            # Re-read before each click. A collapsed panel can move its neighbours.
+            if field not in self.nodes():
+                self.log.write(["Dropdown", field.title], f"moved since enumeration: {field.rect}", False)
+                continue
+            self.controls.add(key)
             self.seen.add(field.title)
             self.open(["Dropdown", field.title], center(field.rect), right=False)
 
@@ -409,7 +422,9 @@ class Drawn:
                     w.tap(red)
                     if not w.find("Fill.*· Effect$"):
                         w.key("F3")
-                    at = center(w.box("Fill.*· Effect$"))
+                    fx = w.box("Fill.*· Effect$")
+                    # The FX checkbox is beside the title. Only the title owns the menu.
+                    at = center(next(box for box in w.find("^Fill$") if abs(center(box)[1]-center(fx)[1]) < 8))
                 elif root == "Text":
                     at = self.text()
                     require(at, "missing text target")
@@ -501,6 +516,10 @@ def check_folder(folder, lane):
     for root in ("Start", *ROOTS[lane], "End"):
         if not any(r["path"][0] == root for r in entries):
             missing.append(root)
+    for root in ROOTS[lane]:
+        found = [r for r in entries if r["path"][0] == root]
+        if found and not any(len(r["path"]) >= 2 + int(root == "Dropdown") for r in found):
+            missing.append(root + " 高亮读回")
     if not (folder / "before.png").is_file():
         missing.append("before.png")
     for item in entries:

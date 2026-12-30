@@ -12,6 +12,9 @@ python -u tools/windows/seal_package.py package results/win1 --group 1
 python -u tools/windows/seal_package.py package results/win2 --group 2
 python -u tools/windows/seal_package.py package results/win3 --group 3
 python -u tools/windows/seal_package.py package results/mac
+# 另两台 Windows 用相同的包检查菜单
+python -u tools/windows/seal_package.py package results/bar --menus bar
+python -u tools/windows/seal_package.py package results/popup --menus popup
 ```
 
 |组|步骤|主要判断|
@@ -23,12 +26,19 @@ python -u tools/windows/seal_package.py package results/mac
 
 试跑加 `--trial`。需要取到打包提交之前至少 1500 条记录，按合并标题里的 PR 号把未收项目记为“待收”。封口去掉该参数。`--only gif webp` 只复查两项，不能代替整趟。每项的超时互相独立，上一项失败仍会执行下一项。Windows 的图层样式和混合模式分别走英文、中文两次，中文证据带 `zh-` 前缀。
 
+## 逐级展开菜单
+
+两台 Windows 各走 1920×1080 100%、1920×1080 150%、1366×768 100%。核对实际屏幕和窗口 DPI，缩放切换失败直接记录该配置失败。只点入口，菜单项只悬停，按 Esc 收起。菜单栏按系统返回的子菜单逐级展开，读回实际高亮的行号和名称。项目、图层、关键帧、查看器、效果控件和文字用不同的右键入口。下拉按当前工作区可见的组合框、标签、时间轴模式和查看器按钮枚举。自绘菜单按无障碍名称定位，检查首尾可用项所在矩形内的画面变化。禁用项单列，不能算作亮起。
+
+菜单证据仅上传各组的 `menus.md`、每个配置目录的 `menus.jsonl`、`lines.md`、`walk.log` 和 `*.png`。汇总报告会检查六组是否齐全，并逐项列出菜单路径、实际值和截图。它不覆盖对话框内部或需要额外插件才出现的下拉。Mac 的系统菜单没有 Win32 高亮状态接口，不在这两组中。
+
 ## 收结果
 
 各组只上传 `result.md`、每项的 `*.png`、`walk.log`、`step.json` 和 `*readback.json`。不要上传个人目录、端口文件、临时工程或程序。每组下载到单独子目录后运行下面一行，不开窗口。
 
 ```sh
 python3 tools/windows/seal_014.py - combined --report --complete
+python3 tools/windows/seal_menus.py - combined --report
 ```
 
 `combined/result.md` 按顺序列出判定、实际值、秒数和截图。封口时缺项、同一项重复、版本不一致、缺前后图或仍有待收均返回非零。试跑汇总去掉 `--complete`。单项出错先看对应 `walk.log` 和现场截图，区分定位控件失败、系统对话框没关闭和实际读回不符。
