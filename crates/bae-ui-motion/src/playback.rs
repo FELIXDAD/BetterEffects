@@ -464,6 +464,11 @@ struct DisplayCache {
     prefs: Option<(u64, i64, bool)>,
     /// Requested frames that could be displayed but could not be cached in RAM.
     uncached: Vec<Time>,
+    /// When the project was edited last, until the frames from before are looked at
+    /// ([`Mailbox::next_check`]).
+    edited: Option<Instant>,
+    /// Those that are not looked at yet, the first one last (`None`: not listed).
+    to_check: Option<Vec<Time>>,
     scene: Option<SceneKey>,
     revision: u64,
     /// `bae_media::memory::epoch` the cache last followed.
@@ -484,11 +489,13 @@ impl Default for DisplayCache {
         Self {
             // Counts against the budget every viewer's frames share.
             frames: FrameCache::shared(64 << 20),
-            ram: FrameCache::shared_in(0, ram_budget),
+            ram: FrameCache::shared_in(0, ram_budget).keeping_changed(),
             kept: kept::Kept::default(),
             ram_budget,
             prefs: None,
             uncached: Vec::new(),
+            edited: None,
+            to_check: None,
             scene: None,
             revision: 1,
             memory_epoch: 0,
@@ -518,7 +525,7 @@ impl DisplayCache {
         let left = previous.as_ref().filter(|old| !old.same_view(key));
         if let Some(old) = left {
             self.frames.clear();
-            let none = FrameCache::shared_in(0, self.ram_budget);
+            let none = FrameCache::shared_in(0, self.ram_budget).keeping_changed();
             let ram = std::mem::replace(&mut self.ram, none);
             self.kept.put(old.clone(), ram);
         }
@@ -545,6 +552,7 @@ impl DisplayCache {
             self.ram.clear();
         }
         let _ = stage.changes_since(stage.revision());
+        (self.edited, self.to_check) = (Some(Instant::now()), None);
         self.revision += 1;
     }
 
@@ -725,6 +733,7 @@ fn make_room_in_play_order<T>(
 ) -> bool {
     let fits =
         |c: &FrameCache<T>| c.stats().bytes.saturating_add(incoming) <= c.capacity().min(budget);
+    while !fits(cache) && cache.evict_aside() {}
     if fits(cache) {
         return true;
     }
@@ -814,6 +823,10 @@ enum Work {
     Render(Arc<Scene>, Time, i64),
     /// Evaluate it and build its graph; it is drawn when its turn comes.
     Prepare(Arc<Scene>, Time, i64),
+    /// Evaluate it: is the frame from before an edit still what shows? It is not drawn.
+    Check(Arc<Scene>, Time),
+    /// Something to check once so much time has passed.
+    Later(Duration),
     CheckMore,
     Wait,
 }
@@ -949,6 +962,40 @@ impl Mailbox {
         }
     }
 
+    /// With the picture at rest after an edit: the next frame from before it, to see whether it
+    /// is still what shows. The green bar has those again, as in After Effects.
+    fn next_check(&mut self) -> Work {
+        /// While a value is dragged there is more to do.
+        const PAUSE: Duration = Duration::from_millis(150);
+        let cache = &mut self.cache;
+        let (Some(d), Some(edited)) = (&self.demand, cache.edited) else {
+            return Work::Wait;
+        };
+        let left = PAUSE.saturating_sub(edited.elapsed());
+        if !left.is_zero() {
+            return Work::Later(left);
+        }
+        let scene = &d.scene;
+        let ram = &cache.ram;
+        let list = cache.to_check.get_or_insert_with(|| {
+            let mut times = ram.earlier_times(&scene.key.path);
+            times.reverse();
+            times
+        });
+        while let Some(i) = list.iter().rposition(|t| !self.queued.contains(t)) {
+            let time = list[i];
+            if ram.has_earlier(&scene.key.frame(time)) && !self.failed.contains(&time) {
+                return Work::Check(scene.clone(), time);
+            }
+            list.remove(i);
+        }
+        if !list.is_empty() {
+            return Work::Wait;
+        }
+        (cache.edited, cache.to_check) = (None, None);
+        Work::CheckMore
+    }
+
     /// The next frame that is not at hand nor drawn; `beyond` those being
     /// prepared.
     fn next_wanted(&mut self, beyond: bool) -> Work {
@@ -992,6 +1039,9 @@ impl Mailbox {
         {
             return Work::Render(d.scene.clone(), time, 1);
         }
+        if d.stands_still() && self.cache.edited.is_some() {
+            return self.next_check();
+        }
         let Some(plan) = d.idle else {
             return self.next_missing(false);
         };
@@ -1000,7 +1050,7 @@ impl Mailbox {
         }
         let stats = self.cache.ram.stats();
         // Frames that repeat a picture take none.
-        let average = stats.bytes.checked_div(stats.entries as u64);
+        let average = (stats.bytes - stats.aside).checked_div(stats.entries as u64);
         let bytes = average.or_else(|| self.ready.back().map(|s| s.bytes));
         let Some(bytes) = bytes.filter(|b| *b > 0) else {
             return Work::Wait;
@@ -1059,7 +1109,9 @@ impl Mailbox {
     fn reach(&self, d: &Demand) -> Option<Reach> {
         let ram = &self.cache.ram;
         let (stats, capacity) = (ram.stats(), self.cache.room());
-        let average = stats.bytes.checked_div(stats.entries as u64);
+        // (Those set aside go first.)
+        let held = stats.bytes - stats.aside;
+        let average = held.checked_div(stats.entries as u64);
         let bytes = average.or_else(|| self.ready.back().map(|s| s.bytes));
         let bytes = bytes.filter(|b| *b > 0)?;
         let stride = i64::from(d.skip) + 1;
@@ -1069,7 +1121,7 @@ impl Mailbox {
         let room = (capacity / bytes).saturating_sub(DEPTH as u64);
         let room = room.min(i64::MAX as u64) as i64;
         let coming = self.queued.len() as u64 + 1;
-        let free = capacity.saturating_sub(stats.bytes) / bytes;
+        let free = capacity.saturating_sub(held) / bytes;
         if !d.looping || frames <= room || free >= coming {
             let frames = frames.min(room);
             return Some(Reach {
@@ -1294,7 +1346,7 @@ impl PlaybackPreview {
         let other = plays_at.map(|r| [r; 2]).filter(|r| *r != scene.resolution);
         let times = other
             .and_then(|r| state.cache.kept.times(scene, r))
-            .unwrap_or_else(|| state.cache.ram.cached_times(&scene.path));
+            .unwrap_or_else(|| state.cache.ram.ready_times(&scene.path));
         let mut spans: Vec<TimeRange> = Vec::new();
         for time in times {
             let end = rate.frame_to_time(rate.time_to_frame(time) + 1);
@@ -1620,10 +1672,21 @@ impl PlaybackPreview {
         let (Some(scene), Some(d)) = (&state.cache.scene, &state.demand) else {
             return (0, 0);
         };
-        let times = state.cache.ram.cached_times(&scene.path);
+        let times = state.cache.ram.ready_times(&scene.path);
         let frames: Vec<i64> = times.iter().map(|t| d.rate.time_to_frame(*t)).collect();
         let breaks = frames.windows(2).filter(|w| w[1] != w[0] + 1).count();
         (frames.len(), breaks + usize::from(!frames.is_empty()))
+    }
+
+    /// The frames under the green bar.
+    #[cfg(test)]
+    pub(crate) fn green(&self) -> Vec<i64> {
+        let state = self.shared.state.lock().unwrap();
+        let (Some(scene), Some(d)) = (&state.cache.scene, &state.demand) else {
+            return Vec::new();
+        };
+        let times = state.cache.ram.ready_times(&scene.path);
+        times.iter().map(|t| d.rate.time_to_frame(*t)).collect()
     }
 
     #[cfg(test)]
@@ -2257,6 +2320,8 @@ impl Drop for PlaybackPreview {
 struct Job {
     disk_revision: u64,
     epoch: u64,
+    /// Only whether a frame from before an edit is still the same ([`Work::Check`]).
+    check: bool,
     scene: Arc<Scene>,
     stage: Arc<Stage>,
     time: Time,
@@ -2595,28 +2660,36 @@ fn render_worker(
         };
         hears(&engine);
         // A frame kept through an edit: shown again without drawing when its
-        // content key is unchanged, dropped when it is not.
+        // content key is unchanged, set aside when it is not. One that was set
+        // aside is shown again when the edit is undone.
         let frame_key = job.scene.key.frame(job.time);
-        let kept = {
+        let (kept, earlier) = {
             let state = shared.state.lock().unwrap();
             let cache = state.is_current(&job.scene).then_some(&state.cache);
-            cache.and_then(|c| {
+            let kept = cache.and_then(|c| {
                 c.ram
                     .suspect(&frame_key)
                     .or_else(|| c.frames.suspect(&frame_key))
-            })
+            });
+            (kept, cache.is_some_and(|c| c.ram.has_earlier(&frame_key)))
         };
-        if let Some(kept) = kept {
-            let same =
-                engine.content_key(&job.stage, &job.rc, job.scene.key.resolution) == Some(kept);
+        if kept.is_some() || earlier {
+            let now = engine.content_key(&job.stage, &job.rc, job.scene.key.resolution);
             let mut state = shared.state.lock().unwrap();
             if state.epoch == job.epoch && state.is_current(&job.scene) {
                 let cache = &mut state.cache;
+                let same = now.is_some_and(|now| {
+                    let same = kept == Some(now);
+                    if !same {
+                        cache.frames.remove(&frame_key);
+                    }
+                    same || cache.ram.bring_back(&frame_key, now)
+                });
                 if same {
                     cache.ram.confirm_with(&frame_key, &deps, reads.clone());
                     cache.frames.confirm_with(&frame_key, &deps, reads.clone());
                 } else {
-                    cache.ram.remove(&frame_key);
+                    cache.ram.set_aside(&frame_key);
                     cache.frames.remove(&frame_key);
                 }
                 cache.revision += 1;
@@ -2634,6 +2707,21 @@ fn render_worker(
                     continue;
                 }
             }
+        }
+        if job.check {
+            // Another picture, or out of date: drawn when it is asked for.
+            let time = job.time;
+            let mut state = shared.state.lock().unwrap();
+            if state.epoch == job.epoch {
+                state.queued.retain(|t| *t != time);
+                let current = state.is_current(&job.scene);
+                if let Some(list) = state.cache.to_check.as_mut().filter(|_| current) {
+                    list.retain(|t| *t != time);
+                }
+            }
+            drop(state);
+            shared.changed.notify_all();
+            continue;
         }
         let (epoch, time) = (job.epoch, job.time);
         let scene = job.scene.clone();
@@ -3149,7 +3237,7 @@ fn deliver(
         };
         if cache.ram.suspect(&key).is_some() {
             // From before an edit: this one takes its place.
-            cache.ram.remove(&key);
+            cache.ram.set_aside(&key);
         }
         cache.kept.make_room(bytes);
         if order.is_none_or(|order| {

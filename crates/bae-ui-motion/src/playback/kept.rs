@@ -126,7 +126,7 @@ impl Kept {
         };
         let all = self.all.lock().unwrap();
         let is = |v: &&View| v.viewer == self.viewer && v.key.same_view(&key);
-        Some(all.iter().find(is)?.frames.cached_times(&now.path))
+        Some(all.iter().find(is)?.frames.ready_times(&now.path))
     }
 
     /// What `event` is about was made anew.
