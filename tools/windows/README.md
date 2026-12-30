@@ -1,5 +1,7 @@
 # 真窗口测试（Windows）
 
+[0.2.14 正式包走查](seal_014.md)覆盖 Windows 和 Mac，按项留图、读回和汇总。
+
 开真的 `bae.exe`，用 SendInput 真的按键、真的点鼠标，用真的系统剪贴板，再从 BAE 的 Agent 端口（`docs/agent-guide/connect-claude-code.md`）读工程，看结果对不对。
 
 别的测试直接叫命令，管不到按键有没有送到窗口。0.2.3 的 Ctrl+V 就是这样漏掉的：命令测了一千多次都对，窗口里按下去没有反应。
