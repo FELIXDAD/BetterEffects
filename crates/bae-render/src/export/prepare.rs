@@ -7,6 +7,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, Scope};
 
+use rustc_hash::FxHashMap;
+
 use super::{CompEvaluator, ExportJob, RenderError};
 use crate::footage::Coming;
 use crate::{LayerContent, RenderComp};
@@ -24,29 +26,49 @@ const LAYERS: usize = 24_000;
 
 /// How far the export is, and how far the lanes may go beyond that.
 struct Progress {
-    /// The frame drawn next; the largest number once the export has ended.
-    drawn: Mutex<usize>,
+    /// `(drawn, wanted)`: the frame drawn next (`usize::MAX` once the export
+    /// has ended), and the highest frame index requested by [`Frames::frame`]
+    /// or [`Frames::peek_comp`].
+    state: Mutex<(usize, usize)>,
     moved: Condvar,
     ahead: AtomicUsize,
 }
 
 impl Progress {
     fn set(&self, drawn: usize) {
-        *self.drawn.lock().unwrap() = drawn;
+        let mut state = self.state.lock().unwrap();
+        state.0 = drawn;
+        if drawn != usize::MAX {
+            state.1 = state.1.max(drawn);
+        }
         self.moved.notify_all();
+    }
+
+    /// Raises the lookahead floor so peeking frame `index` can never deadlock
+    /// even if `ahead` shrank for a very large comp.
+    fn want(&self, index: usize) {
+        let mut state = self.state.lock().unwrap();
+        if state.0 != usize::MAX && index > state.1 {
+            state.1 = index;
+            self.moved.notify_all();
+        }
     }
 
     /// Waits until frame `index` may be evaluated: no more once the export has ended.
     fn reaches(&self, index: usize) -> bool {
-        let mut drawn = self.drawn.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         loop {
-            if *drawn == usize::MAX {
+            let (drawn, wanted) = *state;
+            if drawn == usize::MAX {
                 return false;
             }
-            if index <= *drawn + self.ahead.load(Ordering::Relaxed) {
+            let limit = drawn
+                .saturating_add(self.ahead.load(Ordering::Relaxed))
+                .max(wanted);
+            if index <= limit {
                 return true;
             }
-            drawn = self.moved.wait(drawn).unwrap();
+            state = self.moved.wait(state).unwrap();
         }
     }
 }
@@ -56,9 +78,14 @@ type Lane = Receiver<Result<Prepared, RenderError>>;
 /// The frames of an export, evaluated ahead.
 pub(super) struct Frames {
     lanes: Vec<Lane>,
+    /// Next frame index each lane's receiver will yield.
+    next_on_lane: Vec<usize>,
+    /// Frames already received from worker lanes (via [`Self::peek_comp`]) and
+    /// waiting to be consumed in order by [`Self::frame`].
+    buffer: FxHashMap<usize, Result<Prepared, RenderError>>,
     progress: Arc<Progress>,
     /// Until the export has ended: the lanes are done before the last pictures are ready.
-    coming: Arc<Coming>,
+    coming: Option<Arc<Coming>>,
 }
 
 impl Frames {
@@ -67,11 +94,47 @@ impl Frames {
         self.lanes.is_empty()
     }
 
+    /// Receives from `index`'s lane until `index` is buffered (or the lane ends).
+    fn ensure(&mut self, index: usize) {
+        let count = self.lanes.len();
+        if count == 0 || self.buffer.contains_key(&index) {
+            return;
+        }
+        let lane = index % count;
+        if index < self.next_on_lane[lane] {
+            return;
+        }
+        self.progress.want(index);
+        while self.next_on_lane[lane] <= index {
+            let next = self.next_on_lane[lane];
+            match self.lanes[lane].recv() {
+                Ok(result) => {
+                    self.buffer.insert(next, result);
+                    self.next_on_lane[lane] = next + count;
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
     /// Frame `index`, which comes after the one asked for before; `None` when its lane
     /// has ended.
-    pub(super) fn frame(&self, index: usize) -> Option<Result<Prepared, RenderError>> {
+    pub(super) fn frame(&mut self, index: usize) -> Option<Result<Prepared, RenderError>> {
         self.progress.set(index);
-        self.lanes[index % self.lanes.len()].recv().ok()
+        self.ensure(index);
+        self.buffer.remove(&index)
+    }
+
+    /// Borrows the pre-evaluated [`RenderComp`] for frame `index` without
+    /// consuming it, when workers are active, frame `index` evaluated cleanly,
+    /// and its expressions made no `sampleImage` requests that require GPU
+    /// readback before the comp is final.
+    pub(super) fn peek_comp(&mut self, index: usize) -> Option<&RenderComp> {
+        self.ensure(index);
+        match self.buffer.get(&index) {
+            Some(Ok(prepared)) if !prepared.samples.has_requests() => Some(&prepared.comp),
+            _ => None,
+        }
     }
 }
 
@@ -94,7 +157,7 @@ pub(super) fn workers<'s, 'env>(
     evaluator: &dyn CompEvaluator,
     job: &ExportJob<'env>,
     depth: usize,
-    coming: Coming,
+    coming: Option<Coming>,
 ) -> Result<Frames, RenderError> {
     let count = thread::available_parallelism()
         .map_or(1, usize::from)
@@ -103,12 +166,14 @@ pub(super) fn workers<'s, 'env>(
         .min(job.times.len());
     let mut frames = Frames {
         lanes: Vec::new(),
+        next_on_lane: Vec::new(),
+        buffer: FxHashMap::default(),
         progress: Arc::new(Progress {
-            drawn: Mutex::new(0),
+            state: Mutex::new((0, 0)),
             moved: Condvar::new(),
             ahead: AtomicUsize::new(FRAMES),
         }),
-        coming: Arc::new(coming),
+        coming: coming.map(Arc::new),
     };
     if count < 2 {
         return Ok(frames);
@@ -140,8 +205,10 @@ pub(super) fn workers<'s, 'env>(
                     if let Ok(Prepared { comp, .. }) = &result {
                         let ahead = (LAYERS / layers(comp).max(1)).clamp(count, FRAMES);
                         progress.ahead.store(ahead, Ordering::Relaxed);
-                        let drawn = *progress.drawn.lock().unwrap();
-                        if drawn != usize::MAX {
+                        let drawn = progress.state.lock().unwrap().0;
+                        if drawn != usize::MAX
+                            && let Some(coming) = &coming
+                        {
                             coming.look(index, drawn, comp);
                         }
                     }
@@ -152,6 +219,7 @@ pub(super) fn workers<'s, 'env>(
             })
             .map_err(|e| RenderError::Other(format!("starting frame worker: {e}")))?;
         frames.lanes.push(rx);
+        frames.next_on_lane.push(lane);
     }
     Ok(frames)
 }

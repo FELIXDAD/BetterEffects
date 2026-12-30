@@ -2601,8 +2601,9 @@ impl Run<'_> {
     }
 }
 
-/// Renders frame `index` of `job`. Effects reading other frames evaluate them
-/// with the same evaluator; effects that render ahead see the frames to come.
+/// Renders frame `index` of `job`. Effects reading other frames reuse already
+/// evaluated frames from `prepared` when available (falling back to `evaluator`),
+/// and effects that render ahead see the frames to come.
 fn render_frame(
     renderer: &mut Renderer,
     evaluator: &mut dyn CompEvaluator,
@@ -2610,17 +2611,24 @@ fn render_frame(
     comp: &RenderComp,
     index: usize,
     cancel: Option<&Arc<AtomicBool>>,
+    prepared: Option<&mut prepare::Frames>,
 ) -> Result<RenderedFrame, RenderError> {
+    let ahead_times: Vec<(usize, Time)> = job.times[index + 1..]
+        .iter()
+        .enumerate()
+        .take(MAX_AHEAD)
+        .map(|(offset, &(_, t))| (index + 1 + offset, t))
+        .collect();
+    let next: Vec<Time> = ahead_times.iter().map(|&(_, t)| t).collect();
     let mut frames = Ahead {
         inner: crate::eval::EvaluatorFrames {
             stage: job.stage,
             evaluator,
         },
-        next: job.times[index + 1..]
-            .iter()
-            .take(MAX_AHEAD)
-            .map(|(_, t)| *t)
-            .collect(),
+        comp: job.comp,
+        next,
+        ahead_times,
+        prepared,
     };
     let mut draw = || renderer.render_frame_with(comp, job.request, Some(&mut frames));
     let Some(cancel) = cancel.cloned() else {
@@ -2677,7 +2685,15 @@ fn redraw(
     run.stopped = false;
     for mut pending in std::mem::take(&mut run.pending) {
         pending.stopped = bae_gpu::stopped_submissions();
-        let rendered = render_frame(renderer, evaluator, job, &pending.comp, pending.index, None)?;
+        let rendered = render_frame(
+            renderer,
+            evaluator,
+            job,
+            &pending.comp,
+            pending.index,
+            None,
+            None,
+        )?;
         let number = pending.frame.unwrap_or(pending.index as i64);
         run.note_bars(&rendered, number, job.settings)?;
         run.submit(renderer, &rendered, pending)?;
@@ -2722,11 +2738,30 @@ fn until_complete<F>(
 /// Frames effects may render ahead of the one being rendered.
 const MAX_AHEAD: usize = 8;
 
-/// The export's other frames: the evaluator's, and the times it renders
-/// next ([`crate::graph::CompFrames::next_times`]).
+/// The export's other frames: the evaluator's, pre-evaluated worker frames when
+/// available, and the times it renders next ([`crate::graph::CompFrames::next_times`]).
 struct Ahead<'a> {
     inner: crate::eval::EvaluatorFrames<'a>,
+    comp: &'a PrimPath,
     next: Vec<Time>,
+    ahead_times: Vec<(usize, Time)>,
+    prepared: Option<&'a mut prepare::Frames>,
+}
+
+impl Ahead<'_> {
+    /// Returns a pre-evaluated comp for `(comp, time)` from the background
+    /// `prepare::workers` lanes when `comp` is the exported comp and `time` is
+    /// in the upcoming `ahead_times` window.
+    fn peek_prepared(&mut self, comp: &PrimPath, time: Time) -> Option<&crate::RenderComp> {
+        if comp != self.comp {
+            return None;
+        }
+        let target = self
+            .ahead_times
+            .iter()
+            .find_map(|&(index, t)| (t == time).then_some(index))?;
+        self.prepared.as_deref_mut()?.peek_comp(target)
+    }
 }
 
 impl crate::graph::CompFrames for Ahead<'_> {
@@ -2806,6 +2841,9 @@ impl crate::graph::CompFrames for Ahead<'_> {
         comp: &PrimPath,
         time: Time,
     ) -> Result<Option<crate::RenderComp>, RenderError> {
+        if let Some(rc) = self.peek_prepared(comp, time) {
+            return Ok(Some(rc.clone()));
+        }
         self.inner.comp_at(comp, time)
     }
 
@@ -2815,6 +2853,12 @@ impl crate::graph::CompFrames for Ahead<'_> {
         time: Time,
         layer: &PrimPath,
     ) -> Result<Option<crate::RenderComp>, RenderError> {
+        if let Some(rc) = self.peek_prepared(comp, time)
+            && rc.layers.iter().any(|l| l.path == *layer && l.active)
+            && !rc.layers.iter().any(|l| l.unseen)
+        {
+            return Ok(Some(rc.clone()));
+        }
         self.inner.comp_beyond(comp, time, layer)
     }
 
@@ -2933,7 +2977,7 @@ fn export_continuous(
         }
         let start = job.times.first().map_or(Time::ZERO, |(_, time)| *time);
         let coming = renderer.coming_footage(job.request, start);
-        let prepared = prepare::workers(scope, evaluator, job, depth, coming)?;
+        let mut prepared = prepare::workers(scope, evaluator, job, depth, Some(coming))?;
         let mut preview_target = None;
         let mut previewed: Option<Instant> = None;
         for (index, (frame, time)) in job.times.iter().enumerate() {
@@ -2998,7 +3042,15 @@ fn export_continuous(
             collect(&mut run, renderer, evaluator, job, left)?;
             let t1 = Instant::now();
             let submissions = bae_gpu::stopped_submissions();
-            let rendered = match render_frame(renderer, evaluator, job, &rc, index, cancel) {
+            let rendered = match render_frame(
+                renderer,
+                evaluator,
+                job,
+                &rc,
+                index,
+                cancel,
+                (!prepared.is_empty()).then_some(&mut prepared),
+            ) {
                 Err(RenderError::Canceled) => {
                     stopped = true;
                     break;
@@ -3196,7 +3248,10 @@ mod ahead_tests {
                 stage: &stage,
                 evaluator: &mut evaluator,
             },
+            comp: &comp,
             next: Vec::new(),
+            ahead_times: Vec::new(),
+            prepared: None,
         };
         let told =
             crate::graph::scene_layers(&rc, Some(&frames), crate::effect::LayerDetail::Trees);
@@ -3205,5 +3260,207 @@ mod ahead_tests {
         let own =
             crate::graph::scene_layers(&rc, Some(&frames.inner), crate::effect::LayerDetail::Trees);
         assert_eq!(told, own);
+    }
+
+    /// `Ahead::comp_at` and `Ahead::comp_beyond` reuse already-evaluated comps
+    /// from `prepare::Frames` without synchronously re-evaluating on the main
+    /// thread, while still falling back when `sampleImage` requests exist, when
+    /// `comp_beyond` targets an inactive layer or a comp with `unseen` layers,
+    /// or when another comp/time is requested.
+    #[test]
+    fn ahead_comp_at_reuses_prepared_frames_without_main_thread_eval() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use crate::graph::CompFrames;
+
+        struct CountingEval {
+            main_evals: Arc<AtomicUsize>,
+            worker_evals: Arc<AtomicUsize>,
+            is_worker: bool,
+            active_layer: PrimPath,
+            inactive_layer: PrimPath,
+            sample_time: Time,
+            unseen_time: Time,
+            samples: Option<Arc<bae_anim::ImageSamples>>,
+        }
+
+        impl CountingEval {
+            fn make_comp(&self, comp: &PrimPath, time: Time) -> RenderComp {
+                let mut rc = RenderComp::new(comp.clone(), 64, 64);
+                rc.time = time;
+                let mut active = crate::RenderLayer::new(
+                    self.active_layer.clone(),
+                    crate::LayerContent::Solid {
+                        color: [1.0; 4],
+                        width: 64,
+                        height: 64,
+                    },
+                );
+                active.active = true;
+                active.unseen = time == self.unseen_time;
+                let mut inactive = crate::RenderLayer::new(
+                    self.inactive_layer.clone(),
+                    crate::LayerContent::Solid {
+                        color: [0.5; 4],
+                        width: 64,
+                        height: 64,
+                    },
+                );
+                inactive.active = false;
+                rc.layers = vec![active, inactive];
+                rc
+            }
+        }
+
+        impl CompEvaluator for CountingEval {
+            fn worker(&self) -> Option<Box<dyn CompEvaluator + Send>> {
+                Some(Box::new(Self {
+                    main_evals: Arc::clone(&self.main_evals),
+                    worker_evals: Arc::clone(&self.worker_evals),
+                    is_worker: true,
+                    active_layer: self.active_layer.clone(),
+                    inactive_layer: self.inactive_layer.clone(),
+                    sample_time: self.sample_time,
+                    unseen_time: self.unseen_time,
+                    samples: None,
+                }))
+            }
+
+            fn set_image_samples(&mut self, samples: Option<Arc<bae_anim::ImageSamples>>) {
+                self.samples = samples;
+            }
+
+            fn evaluate(
+                &mut self,
+                _stage: &bae_model::Stage,
+                comp: &PrimPath,
+                time: Time,
+            ) -> Result<RenderComp, RenderError> {
+                if self.is_worker {
+                    self.worker_evals.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    self.main_evals.fetch_add(1, Ordering::Relaxed);
+                }
+                if time == self.sample_time
+                    && let Some(samples) = &self.samples
+                {
+                    let key = bae_anim::SampleKey::new(
+                        comp.clone(),
+                        self.active_layer.clone(),
+                        time,
+                        [0.0, 0.0],
+                        [1.0, 1.0],
+                        false,
+                    );
+                    let _ = samples.get(&key);
+                }
+                Ok(self.make_comp(comp, time))
+            }
+
+            fn evaluate_beyond(
+                &mut self,
+                stage: &bae_model::Stage,
+                comp: &PrimPath,
+                time: Time,
+                _layer: &PrimPath,
+            ) -> Result<RenderComp, RenderError> {
+                self.evaluate(stage, comp, time)
+            }
+        }
+
+        if std::thread::available_parallelism().map_or(1, usize::from) < 3 {
+            return;
+        }
+        let mut scene = crate::fixture::SceneBuilder::new();
+        let rate = bae_model::FrameRate::FPS_24;
+        let comp = scene.comp("main", 64, 64, rate, Time::ONE_SECOND).unwrap();
+        let stage = scene.into_stage();
+        let active_layer = comp.child("layers").unwrap().child("active").unwrap();
+        let inactive_layer = comp.child("layers").unwrap().child("inactive").unwrap();
+        let t = |i: i64| Time::from_seconds(i as f64 / 24.0);
+        let times: Vec<(Option<i64>, Time)> = (0..10).map(|i| (Some(i), t(i))).collect();
+        let settings = ExportSettings::new(ExportFormat::H264, std::path::PathBuf::from("out.mp4"));
+        let job = ExportJob {
+            stage: &stage,
+            comp: &comp,
+            times: &times,
+            rate,
+            request: &RenderRequest::full(),
+            settings: &settings,
+            encoders: None,
+            preview: None,
+        };
+        let main_evals = Arc::new(AtomicUsize::new(0));
+        let worker_evals = Arc::new(AtomicUsize::new(0));
+        let mut evaluator = CountingEval {
+            main_evals: Arc::clone(&main_evals),
+            worker_evals: Arc::clone(&worker_evals),
+            is_worker: false,
+            active_layer: active_layer.clone(),
+            inactive_layer: inactive_layer.clone(),
+            sample_time: t(5),
+            unseen_time: t(6),
+            samples: None,
+        };
+
+        std::thread::scope(|scope| {
+            let mut prepared = prepare::workers(scope, &evaluator, &job, 3, None).unwrap();
+            assert!(!prepared.is_empty());
+
+            // Consume frame 0 as `export_continuous` does.
+            let f0 = prepared.frame(0).unwrap().unwrap();
+            assert_eq!(f0.comp.time, t(0));
+
+            let ahead_times: Vec<(usize, Time)> =
+                (1..=MAX_AHEAD).map(|i| (i, t(i as i64))).collect();
+            let next: Vec<Time> = ahead_times.iter().map(|&(_, time)| time).collect();
+            {
+                let mut ahead = Ahead {
+                    inner: crate::eval::EvaluatorFrames {
+                        stage: &stage,
+                        evaluator: &mut evaluator,
+                    },
+                    comp: &comp,
+                    next,
+                    ahead_times,
+                    prepared: Some(&mut prepared),
+                };
+
+                // Peeking future frames (including far into the MAX_AHEAD window) hits
+                // `prepared` with 0 synchronous main-thread evaluations.
+                for idx in [1, 2, 3, 8] {
+                    let rc = ahead.comp_at(&comp, t(idx)).unwrap().unwrap();
+                    assert_eq!(rc.time, t(idx));
+                }
+                // `comp_beyond` for an active layer without `unseen` layers also reuses `prepared`.
+                let rc = ahead
+                    .comp_beyond(&comp, t(2), &active_layer)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(rc.time, t(2));
+                assert_eq!(main_evals.load(Ordering::Relaxed), 0);
+
+                // `sampleImage` requests (`t(5)`), `comp_beyond` on an inactive layer,
+                // `comp_beyond` on a comp with `unseen` layers (`t(6)`), and another comp
+                // all cleanly fall back to the main evaluator.
+                let _ = ahead.comp_at(&comp, t(5)).unwrap().unwrap();
+                assert_eq!(main_evals.load(Ordering::Relaxed), 1);
+                let _ = ahead.comp_beyond(&comp, t(2), &inactive_layer).unwrap();
+                assert_eq!(main_evals.load(Ordering::Relaxed), 2);
+                let _ = ahead.comp_beyond(&comp, t(6), &active_layer).unwrap();
+                assert_eq!(main_evals.load(Ordering::Relaxed), 3);
+                let other = PrimPath::new("/comps/other").unwrap();
+                let _ = ahead.comp_at(&other, t(1)).unwrap();
+                assert_eq!(main_evals.load(Ordering::Relaxed), 4);
+            }
+
+            // All remaining frames 1..10 still come out in order from `prepared` without
+            // re-evaluating any frame twice on worker lanes.
+            for idx in 1..10 {
+                let f = prepared.frame(idx).unwrap().unwrap();
+                assert_eq!(f.comp.time, t(idx as i64));
+            }
+            assert_eq!(worker_evals.load(Ordering::Relaxed), 10);
+        });
     }
 }
