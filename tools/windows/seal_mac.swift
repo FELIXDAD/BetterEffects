@@ -40,24 +40,6 @@ func rows(_ pid: pid_t) {
     FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: output))
 }
 
-func typePath(_ pid: pid_t, _ text: String) {
-    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { exit(3) }
-    // Send short bursts only while our file dialog is in front.
-    var rest = text[...]
-    while !rest.isEmpty {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { exit(3) }
-        let piece = rest.prefix(10)
-        let units = Array(piece.utf16)
-        for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)!
-            event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-            event.post(tap: .cghidEventTap)
-            usleep(30000)
-        }
-        rest = rest.dropFirst(piece.count)
-    }
-}
-
 func resolution() {
     let display = CGMainDisplayID()
     let modes = CGDisplayCopyAllDisplayModes(display, nil) as? [CGDisplayMode] ?? []
@@ -73,6 +55,5 @@ let args = CommandLine.arguments
 switch args[1] {
 case "resolution": resolution()
 case "rows": rows(pid_t(args[2])!)
-case "type": typePath(pid_t(args[2])!, args[3])
 default: exit(2)
 }
