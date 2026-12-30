@@ -214,6 +214,107 @@ struct Ahead {
     /// a frame's own time gives), or a runner to render ahead in could not
     /// start: the plug-in renders no more ahead.
     off: bool,
+    /// Comp time whose ahead slots are being planned (`starts_ahead`), the
+    /// distinct effect instances seen at this and the previous comp time, and
+    /// the `(effect, future_time)` slots already reserved during this plan.
+    planned_at: Option<Time>,
+    planned_effects: Vec<PrimPath>,
+    prev_effects: Vec<PrimPath>,
+    planned_keys: Vec<(PrimPath, Time)>,
+}
+
+impl Ahead {
+    /// Records `effect` planning at `at` and returns how many distinct
+    /// instances of this plug-in are active across this and the previous frame.
+    fn note_plan(&mut self, effect: &PrimPath, at: Time) -> usize {
+        if self.planned_at != Some(at) {
+            self.prev_effects = std::mem::take(&mut self.planned_effects);
+            self.planned_keys.clear();
+            self.planned_at = Some(at);
+        }
+        if !self.planned_effects.contains(effect) {
+            self.planned_effects.push(effect.clone());
+        }
+        self.siblings(effect)
+    }
+
+    fn siblings(&self, effect: &PrimPath) -> usize {
+        let mut count = self.planned_effects.len();
+        if !self.planned_effects.contains(effect) {
+            count += 1;
+        }
+        for p in &self.prev_effects {
+            if !self.planned_effects.contains(p) && p != effect {
+                count += 1;
+            }
+        }
+        count.max(1)
+    }
+
+    /// How many future frames `effect` should request from `ahead` at `now`.
+    /// When `for_plan` is true, reserves those slots against `ready` so
+    /// multiple instances sharing one plug-in pool do not pre-render more
+    /// upstream frames than ready runners exist.
+    fn select_times(
+        &mut self,
+        effect: &PrimPath,
+        now: Time,
+        candidates: &[Time],
+        turn: Option<bool>,
+        for_plan: bool,
+    ) -> Vec<Time> {
+        if self.off {
+            return Vec::new();
+        }
+        // Only ready runners can take a frame; runners still starting up would
+        // leave pre-rendered upstream inputs unused.
+        let ready = self.runners.saturating_sub(self.leaving.len());
+        let siblings = if for_plan {
+            self.note_plan(effect, now)
+        } else {
+            self.siblings(effect)
+        };
+        let share = if ready == 0 {
+            0
+        } else {
+            (ready / siblings).max(1)
+        };
+        let runners = match turn {
+            None => share,
+            // One beside this frame, or none.
+            Some(turn) => share.min(usize::from(turn)),
+        };
+        let limit = if for_plan {
+            let busy_future = self.frames.iter().filter(|f| f.time != now).count();
+            let other_planned = self
+                .planned_keys
+                .iter()
+                .filter(|(e, _)| e != effect)
+                .count();
+            runners.min(ready.saturating_sub(busy_future + other_planned))
+        } else {
+            runners
+        };
+        let times: Vec<Time> = candidates
+            .iter()
+            .take(runners)
+            .filter(|t| {
+                !self
+                    .frames
+                    .iter()
+                    .any(|f| f.effect == *effect && f.time == **t)
+            })
+            .take(limit)
+            .copied()
+            .collect();
+        if for_plan {
+            self.planned_keys.retain(|(e, _)| e != effect);
+            for &t in &times {
+                self.planned_keys.push((effect.clone(), t));
+            }
+        }
+        times
+    }
 }
 
 /// A frame rendered ahead: which, how, and its rendering.
@@ -2835,7 +2936,7 @@ impl AexEffect {
     /// The comp times to render ahead from this frame (export, RAM
     /// preview): for an MFR-safe plug-in in the rendered comp, the next
     /// ones its other runners can take that are not rendering yet.
-    fn ahead_times(&self, params: &EffectParams<'_>) -> Vec<Time> {
+    fn ahead_times(&self, params: &EffectParams<'_>, for_plan: bool) -> Vec<Time> {
         if !self.renders_ahead(params) {
             return Vec::new();
         }
@@ -2849,30 +2950,8 @@ impl AexEffect {
             (Some(_), next) => Some(next.is_some_and(every_other)),
             (None, next) => Some(next.is_some_and(two)),
         };
-        let ahead = self.plugin.ahead.lock();
-        if ahead.off {
-            return Vec::new();
-        }
-        // As many as there are runners for: the others would be drawn up to
-        // this effect for nothing.
-        let runners = (ahead.runners + ahead.starting).saturating_sub(ahead.leaving.len());
-        let runners = match turn {
-            None => runners,
-            // One beside this frame, or none.
-            Some(turn) => runners.min(usize::from(turn)),
-        };
-        params
-            .ahead
-            .iter()
-            .take(runners)
-            .filter(|t| {
-                !ahead
-                    .frames
-                    .iter()
-                    .any(|f| f.effect == params.effect.path && f.time == **t)
-            })
-            .copied()
-            .collect()
+        let mut ahead = self.plugin.ahead.lock();
+        ahead.select_times(&params.effect.path, now, params.ahead, turn, for_plan)
     }
 
     /// Its frames, for [`TRIAL`].
@@ -3046,7 +3125,7 @@ impl AexEffect {
         {
             TRIAL.lock().frame(&self.of(params), at_once.is_some());
         }
-        let times = self.ahead_times(params);
+        let times = self.ahead_times(params, false);
         if slow && self.renders_ahead(params) {
             let pool = pool_size(self.frame_bytes(params)) - 1;
             let pool = match at_once {
@@ -3471,10 +3550,6 @@ impl AexEffect {
         let (origin, [w, h]) = self.world(params, input);
         let depth = self.depth(params);
         let began = Instant::now();
-        if let Err(e) = self.render_ahead(ctx, params, depth, output_roi) {
-            tracing::debug!("{}: rendering ahead: {e}", self.def.name);
-        }
-        let ahead_done = Instant::now();
         // A SmartFX effect renders the requested output, others draw over
         // their input; `s` layer pixels to a texel.
         let s = input.pixel_scale;
@@ -3516,13 +3591,34 @@ impl AexEffect {
             asked: Self::asked(params, s),
         };
         let values = self.values(params, s);
-        if let Some(image) = self.take_ahead(ctx, params, &values, &frame, out)? {
+        // If this frame's ahead job is already finished, collect it first so
+        // its runner immediately returns to `idle` and can start the next frame
+        // without blocking.
+        let finished_now = self.plugin.ahead.lock().frames.iter().any(|f| {
+            f.effect == params.effect.path && f.time == params.comp_time && f.job.is_finished()
+        });
+        let (taken, ahead_ms, wait_ms) = if finished_now {
+            let taken = self.take_ahead(ctx, params, &values, &frame, out)?;
+            let take_done = Instant::now();
+            if let Err(e) = self.render_ahead(ctx, params, depth, output_roi) {
+                tracing::debug!("{}: rendering ahead: {e}", self.def.name);
+            }
+            (taken, ms(take_done), ms_between(began, take_done))
+        } else {
+            if let Err(e) = self.render_ahead(ctx, params, depth, output_roi) {
+                tracing::debug!("{}: rendering ahead: {e}", self.def.name);
+            }
+            let ahead_done = Instant::now();
+            let taken = self.take_ahead(ctx, params, &values, &frame, out)?;
+            (taken, ms_between(began, ahead_done), ms(ahead_done))
+        };
+        if let Some(image) = taken {
             timing!(
                 "{}: frame at {} s rendered ahead: starting frames ahead {}, waiting for it {}",
                 self.def.name,
                 params.comp_time.as_seconds(),
-                ms_between(began, ahead_done),
-                ms(ahead_done)
+                ahead_ms,
+                wait_ms
             );
             return Ok(image);
         }
@@ -3756,8 +3852,8 @@ impl AexEffect {
             input.pixel_scale,
             output_roi,
             params.scale,
-            ms_between(began, ahead_done),
-            ms_between(ahead_done, take_done),
+            ahead_ms,
+            wait_ms,
             ms_between(take_done, steps[0]),
             ms_between(steps[0], steps[1]),
             ms_between(steps[1], steps[2]),
@@ -4608,7 +4704,7 @@ impl Effect for AexEffect {
 
     /// Frames it renders ahead ([`Self::render_ahead`]) with this one.
     fn starts_ahead(&self, params: &EffectParams<'_>) -> Vec<(Time, LayerDependency)> {
-        let times = self.ahead_times(params).into_iter();
+        let times = self.ahead_times(params, true).into_iter();
         times
             .filter_map(|t| Some((t, Self::before_at(params, t)?)))
             .collect()
@@ -6227,5 +6323,53 @@ mod tests {
         let f = |i: usize| f32::from_ne_bytes(float[4 * i..4 * i + 4].try_into().unwrap());
         assert_eq!(float.len(), frame(Depth::Float).input_len());
         assert_eq!((f(0), f(1), f(5), f(9)), (1.0, 0.0, 0.5, 1.0));
+    }
+
+    #[test]
+    fn ahead_plan_caps_slots_to_ready_runners_and_splits_across_siblings() {
+        let mut ahead = Ahead::default();
+        let e1: PrimPath = "/comp/layers/l1/effects/e1".parse().unwrap();
+        let e2: PrimPath = "/comp/layers/l2/effects/e1".parse().unwrap();
+        let e3: PrimPath = "/comp/layers/l3/effects/e1".parse().unwrap();
+        let t0 = Time::from_seconds(1.0);
+        let next = [
+            Time::from_seconds(2.0),
+            Time::from_seconds(3.0),
+            Time::from_seconds(4.0),
+        ];
+
+        // Runners still starting up must not trigger upstream pre-renders.
+        ahead.starting = 2;
+        assert!(ahead.select_times(&e1, t0, &next, None, true).is_empty());
+
+        // Single active instance with 2 ready runners gets both slots.
+        ahead.starting = 0;
+        ahead.runners = 2;
+        assert_eq!(ahead.select_times(&e1, t0, &next, None, true), &next[..2]);
+        // Re-planning the same instance at the same time is idempotent.
+        assert_eq!(ahead.select_times(&e1, t0, &next, None, true), &next[..2]);
+
+        // Three sibling instances sharing 2 ready runners: first two get 1 slot
+        // each, third gets 0 instead of forcing wasted upstream renders.
+        let t1 = Time::from_seconds(2.0);
+        let next1 = [
+            Time::from_seconds(3.0),
+            Time::from_seconds(4.0),
+            Time::from_seconds(5.0),
+        ];
+        assert_eq!(ahead.select_times(&e1, t1, &next1, None, true), &next1[..2]);
+        // Once all 3 siblings are seen on t1, advancing to t2 splits 3 runners evenly (1 each).
+        let _ = ahead.select_times(&e2, t1, &next1, None, true);
+        let _ = ahead.select_times(&e3, t1, &next1, None, true);
+        ahead.runners = 3;
+        let t2 = Time::from_seconds(3.0);
+        let next2 = [
+            Time::from_seconds(4.0),
+            Time::from_seconds(5.0),
+            Time::from_seconds(6.0),
+        ];
+        assert_eq!(ahead.select_times(&e1, t2, &next2, None, true), &[next2[0]]);
+        assert_eq!(ahead.select_times(&e2, t2, &next2, None, true), &[next2[0]]);
+        assert_eq!(ahead.select_times(&e3, t2, &next2, None, true), &[next2[0]]);
     }
 }
