@@ -1,0 +1,107 @@
+name: AEIO examiner input save and restore
+on: { push: { branches: ['tmp/aeio-reader-open-2'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 34
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+      - run: rustup toolchain install || rustup show
+      - name: Descriptor and slot tests with team one's headless Linux window and GPU stand-ins
+        run: |
+          # Linux-only scaffolding for the platform loop, following the interface team's test job.
+          set -euo pipefail
+          src=crates/bae-aex-runner/src
+          sed -i 's/match \&self.backend {/match self.backend {/' "$src/gpu.rs"
+          printf '\nmod app {\n    pub(super) fn begin(_: usize) {}\n    pub(super) fn wake() {}\n    pub(super) fn in_front() -> bool { true }\n    pub(super) fn hand_over() {}\n    pub(super) fn run() {}\n}\n' >> "$src/stay.rs"
+          printf '\nmod system {\n    use super::*;\n    pub(super) fn program(is: &Path) -> Program { Program { text: is.as_os_str().as_encoded_bytes().to_vec() } }\n    pub(super) unsafe fn lead(_: *const c_void) {}\n}\n' >> "$src/stay/program.rs"
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          filter=options_belong_to_one_input_and_the_path_is_a_freeable_handle
+          cargo test --locked -p bae-aex-runner --lib -- "$filter" interface::what_was_compared_is_there interface::a_versions_functions_take_what_they_take_in_ae
+          cargo test --locked -p bae-aex-runner --lib interface::list -- --ignored --nocapture > suites.txt
+          git restore --worktree -- "$src/gpu.rs" "$src/stay.rs" "$src/stay/program.rs"
+          python3 crates/bae-aex-runner/gen/interface.py "$HOME"/.cargo/registry/src/*/after-effects-sys-0.4.0 suites.txt
+          python3 crates/bae-aex-runner/gen/table.py
+          grep -w AEGP_SetInSpecOptionsHandle docs/reference/ae/plugin-interface.tsv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aeio-open-table
+          path: |
+            suites.txt
+            target/aex-interface-bae.tsv
+            docs/reference/ae/plugin-interface.tsv
+          retention-days: 7
+  mac:
+    needs: linux
+    runs-on: macos-15
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - name: Check packaging and build the reader alone
+        run: |
+          set -eu
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs crates/bae-aex-runner/examples/examiner/reader_options.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          cd bare
+          cargo clippy --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+          cargo build --lib
+      - name: Sign and verify the arm64 bundle and put it with the fixture
+        run: |
+          set -eu
+          python3 tools/aex-examiner/run.py pack-reader bare/target/debug/libaeio_reader.dylib kit
+          bundle="kit/plug-ins/BAE Three.plugin"
+          lipo "$bundle/Contents/MacOS/BAE Three" -verify_arch arm64
+          codesign --verify --strict --verbose=2 "$bundle"
+          ditto -c -k --keepParent kit aeio-reader.zip
+          shasum -a 256 aeio-reader.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aeio-reader-mac
+          path: aeio-reader.zip
+          retention-days: 7
+          if-no-files-found: error
+      - name: Native runner lints after the resident test fixes on next
+        run: |
+          set -eu
+          perl -0pi -e 's/\[profile.dev.package."\*"\]\nopt-level = 2/[profile.dev.package."*"]\nopt-level = 0/' Cargo.toml
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-aex --all-targets --keep-going --no-deps -- -D warnings
+  windows:
+    needs: [mac, linux]
+    if: always() && !cancelled() && needs.linux.result == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 48
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - name: Check packaging and build the reader alone
+        run: |
+          set -eu
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs crates/bae-aex-runner/examples/examiner/reader_options.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          cd bare
+          cargo test --lib -- the_registered_reader_can_save_and_restore_its_input
+          cargo clippy --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+          cargo build --lib
+      - name: Real input and handle lifetime through the native runner
+        run: |
+          set -eu
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo fmt -p bae-aex-host -p bae-aex-runner -- --check
+          cargo build --locked -p bae-aex-runner --example aeio_reader
+          cargo test --locked -p bae-aex-runner --test aeio_open
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner --all-targets --no-deps -- -D warnings
