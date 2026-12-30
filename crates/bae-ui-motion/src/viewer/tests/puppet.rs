@@ -16,6 +16,15 @@ fn puppet_pins_can_be_grabbed_twelve_screen_points_from_the_centre() {
     h.move_to(press, Modifiers::NONE, Vec::new());
     let pressed = h.pointer_button(press, true, Modifiers::NONE);
     assert!(
+        h.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+        if c.center.distance(centre) < 0.1 && c.stroke.width >= 1.0
+            && bae_ui::theme::adjust(c.stroke.color, bae_ui::theme::Appearance::Light).r() < 60
+            && c.stroke.color.a() == 255)),
+        "the pin needs a dark edge even in Light"
+    );
+    assert!(
         pressed.invocations.is_empty(),
         "a near press must not add another pin"
     );
