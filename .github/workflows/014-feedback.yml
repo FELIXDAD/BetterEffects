@@ -1,7 +1,7 @@
 name: Cold text layout and double-click timings
 on:
   push:
-    branches: [tmp/014-cold-windows]
+    branches: [tmp/014-cold-checks]
 permissions:
   contents: read
 env:
@@ -22,21 +22,12 @@ jobs:
           persist-credentials: false
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libxkbcommon-dev libgtk-3-dev libudev-dev libwayland-dev
       - run: rustup show && mkdir -p out
-      - name: Reproduce cold measurement in paint
-        shell: bash
-        run: |
-          git restore --source 6aea61b245f -- crates/bae-model crates/bae-interop-ae crates/bae-ui-motion/src/{ae_panels/character.rs,render.rs,render/text_preview.rs,viewer/outlines.rs}
-          cargo test --locked --release -p bae-ui-motion --lib measure_import_drag -- --ignored --nocapture 2>&1 | tee out/direct.txt
-          if cargo test --locked --release -p bae-ui-motion --lib cold_text_outlines_use_a_placeholder_until_measured >out/old.txt 2>&1; then exit 1; fi
-          tail -50 out/old.txt
-          grep -q 'cold outlines must not shape text in paint' out/old.txt
       - name: Verify the new implementation
         shell: bash
         if: always() && !cancelled()
         run: |
-          git restore --source HEAD -- crates
+          git restore --source e9a3fc5d1de -- crates
           cargo test --locked --release -p bae-ui-motion --lib -- cold_text_outlines viewer::tests::outlines viewer::tests::type_tool first_drag_frame importing_a_project_defers font_style_popup_fits 2>&1 | tee out/ui.txt
-          cargo test --locked --release -p bae-ui-motion --lib measure_import_drag -- --ignored --nocapture 2>&1 | tee out/timing.txt
           cargo test --locked --release -p bae-interop-ae --test import 2>&1 | tee out/import.txt
           cargo test --locked --release -p bae-model --lib 2>&1 | tee out/model.txt
       - name: Lint the production changes
@@ -44,6 +35,12 @@ jobs:
         run: |
           git restore --source e9a3fc5d1de -- crates
           cargo clippy --locked --release -p bae-ui-motion -p bae-interop-ae -p bae-model -- -D warnings
+      - name: Compare ordinary shared edits with the original code
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          git restore --source 6aea61b245f -- crates/bae-model
+          cargo test --locked --release -p bae-model --lib what_is_kept_is_what_is_there 2>&1 | tee out/original-model.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
