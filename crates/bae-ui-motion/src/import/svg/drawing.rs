@@ -1,0 +1,375 @@
+//! Resolve paint servers and walk drawable elements in document order.
+use super::*;
+impl<'a> Reader<'a, '_> {
+    fn gradient(&mut self, g: Node<'a>, bounds: Rect, m: Affine) -> Result<Brush> {
+        let mut chain = vec![g];
+        while let Some(href) = reference(*chain.last().unwrap()) {
+            let Some(&base) = self.ids.get(href) else {
+                self.skip("gradient href");
+                break;
+            };
+            if chain.len() == 16 || chain.contains(&base) {
+                self.skip("gradient href");
+                break;
+            }
+            chain.push(base);
+        }
+        let attr = |k: &str| chain.iter().find_map(|n| n.attribute(k));
+        if attr("spreadMethod").is_some_and(|s| s != "pad") {
+            self.skip("spreadMethod");
+        }
+        let user = attr("gradientUnits") == Some("userSpaceOnUse");
+        let rect = if user {
+            self.view
+        } else {
+            Rect::new(0., 0., 1., 1.)
+        };
+        let m = if user {
+            m
+        } else {
+            m * Affine::translate(bounds.origin().to_vec2())
+                * Affine::scale_non_uniform(bounds.width().max(1e-6), bounds.height().max(1e-6))
+        };
+        let transform = m * transform(attr("gradientTransform").unwrap_or(""))?;
+        if !transform.is_finite() || transform.determinant().abs() < 1e-14 {
+            return Err(BAD);
+        }
+        let at = |key: &str, default: &str, base: f64, size: f64| {
+            let v = attr(key).unwrap_or(default);
+            number(v).map(|p| if v.ends_with('%') { base + p * size } else { p })
+        };
+        let x = |k: &str, d: &str| at(k, d, rect.x0, rect.width());
+        let y = |k: &str, d: &str| at(k, d, rect.y0, rect.height());
+        let (kind, start, end) = match g.tag_name().name() {
+            "linearGradient" => (
+                GradientKind::Linear,
+                Point::new(x("x1", "0%")?, y("y1", "0%")?),
+                Point::new(x("x2", "100%")?, y("y2", "0%")?),
+            ),
+            "radialGradient" => {
+                let (cx, cy) = (x("cx", "50%")?, y("cy", "50%")?);
+                let diagonal = rect.width().hypot(rect.height()) / std::f64::consts::SQRT_2;
+                let r = at("r", "50%", 0., diagonal)?;
+                if r <= 0. {
+                    return Err(BAD);
+                }
+                let dx = x("fx", attr("cx").unwrap_or("50%"))? - cx;
+                let dy = y("fy", attr("cy").unwrap_or("50%"))? - cy;
+                (
+                    GradientKind::Radial {
+                        highlight_length: (100. * dx.hypot(dy) / r).min(100.),
+                        highlight_angle: dy.atan2(dx).to_degrees(),
+                    },
+                    Point::new(cx, cy),
+                    Point::new(cx + r, cy),
+                )
+            }
+            _ => return Err(BAD),
+        };
+        let mut stops = Vec::new();
+        let mut last = 0f32;
+        let stops_node = chain
+            .iter()
+            .find(|n| n.children().any(|s| s.has_tag_name("stop")))
+            .ok_or(BAD)?;
+        for stop in stops_node.children().filter(|n| n.has_tag_name("stop")) {
+            let s = self.style(stop, &Style::new())?;
+            let mut color = color(s.get("stop-color").copied().unwrap_or("black"))?;
+            color[3] *= number(s.get("stop-opacity").copied().unwrap_or("1"))?.clamp(0., 1.) as f32;
+            last = (number(stop.attribute("offset").unwrap_or("0"))? as f32).clamp(last, 1.);
+            stops.push(GradientStop {
+                offset: last,
+                color,
+            });
+        }
+        if let [one] = stops.as_slice() {
+            return Ok(Brush::Solid(one.color));
+        }
+        Ok(Brush::Gradient(Gradient {
+            kind,
+            start,
+            end,
+            stops,
+            transform,
+        }))
+    }
+
+    pub(super) fn walk(
+        &mut self,
+        n: Node<'a>,
+        m: Affine,
+        parent: &Style<'a>,
+        depth: u8,
+        out: &mut Vec<AiItem>,
+    ) -> Result<()> {
+        match self.element(n, m, parent, depth, out) {
+            Err(BAD) => {
+                self.skip(n.tag_name().name());
+                Ok(())
+            }
+            result => result,
+        }
+    }
+    fn element(
+        &mut self,
+        n: Node<'a>,
+        mut m: Affine,
+        parent: &Style<'a>,
+        depth: u8,
+        out: &mut Vec<AiItem>,
+    ) -> Result<()> {
+        if depth >= 48 {
+            return Err(LARGE);
+        }
+        self.charge(32 + n.attributes().map(|a| a.value().len() / 8).sum::<usize>())?;
+        let tag = n.tag_name().name();
+        if matches!(
+            tag,
+            "clipPath"
+                | "style"
+                | "defs"
+                | "title"
+                | "desc"
+                | "metadata"
+                | "linearGradient"
+                | "radialGradient"
+        ) {
+            return Ok(());
+        }
+        let style = self.style(n, parent)?;
+        if let Some(clip) = style.get("clip-path").filter(|c| **c != "none") {
+            let rect = clip
+                .strip_prefix("url(#")
+                .and_then(|v| v.strip_suffix(')'))
+                .and_then(|id| self.ids.get(id))
+                .and_then(|n| n.first_element_child());
+            let full = rect.is_some_and(|r| {
+                let len = |k: &str| {
+                    r.attribute(k)
+                        .and_then(|v| number(v).ok())
+                        .unwrap_or_default()
+                };
+                let (x, y) = (len("x"), len("y"));
+                r.has_tag_name("rect")
+                    && !r.has_attribute("transform")
+                    && len("rx") == 0.
+                    && len("ry") == 0.
+                    && x <= self.view.x0
+                    && y <= self.view.y0
+                    && x + len("width") >= self.view.x1
+                    && y + len("height") >= self.view.y1
+            });
+            if !full {
+                self.skip("clip-path");
+            }
+        }
+        let get = |k: &str, d: &'a str| style.get(k).copied().unwrap_or(d);
+        if get("display", "") == "none" || get("visibility", "") == "hidden" {
+            return Ok(());
+        }
+        let view = self.view;
+        let num = |key: &str| {
+            let v = n.attribute(key).unwrap_or("0");
+            let percent = if matches!(key, "y" | "cy" | "ry" | "height" | "y1" | "y2") {
+                view.height()
+            } else {
+                view.width()
+            };
+            number(v).map(|p| if v.ends_with('%') { percent * p } else { p })
+        };
+        let opacity = number(get("opacity", "1"))
+            .unwrap_or_else(|_| {
+                self.skip("opacity");
+                1.
+            })
+            .clamp(0., 1.);
+        m *= transform(n.attribute("transform").unwrap_or("")).unwrap_or_else(|_| {
+            self.skip("transform");
+            Affine::IDENTITY
+        });
+        if !m.is_finite() || m.as_coeffs().iter().any(|c| c.abs() > 1e8) {
+            return Err(BAD);
+        }
+        let name = n.attribute("id").map(|s| s.chars().take(128).collect());
+        if matches!(tag, "svg" | "g" | "use" | "symbol" | "switch" | "a") {
+            let mut group = AiGroup::new(name);
+            group.opacity = opacity;
+            if tag == "use" {
+                let target = reference(n).and_then(|id| self.ids.get(id)).copied();
+                if let Some(t) = target {
+                    self.walk(
+                        t,
+                        m * Affine::translate((num("x")?, num("y")?)),
+                        &style,
+                        depth + 1,
+                        &mut group.items,
+                    )?;
+                } else {
+                    self.skip("use");
+                }
+            } else {
+                for child in n.children().filter(|c| c.is_element()) {
+                    self.walk(child, m, &style, depth + 1, &mut group.items)?;
+                }
+                group.items.reverse();
+            }
+            if !group.items.is_empty() {
+                out.push(AiItem::Group(group));
+            }
+            return Ok(());
+        }
+        let mut p = match tag {
+            "path" => {
+                let d = n.attribute("d").unwrap_or("");
+                self.charge(d.len() / 3)?;
+                if d.contains(['A', 'a'])
+                    && (d.contains(['e', 'E'])
+                        || d.len() > 65536
+                        || d.split(|c: char| !c.is_ascii_digit() && c != '.').any(|v| {
+                            v.parse::<f64>()
+                                .is_ok_and(|v| v > 1e7 || v > 0. && v < 1e-5)
+                        }))
+                {
+                    return Err(BAD);
+                }
+                BezPath::from_svg(d).map_err(|_| BAD)?
+            }
+            "rect" => {
+                let (x, y) = (num("x")?, num("y")?);
+                Rect::new(x, y, x + num("width")?, y + num("height")?)
+                    .to_rounded_rect(num("rx")?.max(num("ry")?))
+                    .to_path(0.1)
+            }
+            "circle" | "ellipse" => {
+                let r = if tag == "circle" {
+                    (num("r")?, num("r")?)
+                } else {
+                    (num("rx")?, num("ry")?)
+                };
+                Ellipse::new((num("cx")?, num("cy")?), r, 0.).to_path(0.1)
+            }
+            "line" => {
+                kurbo::Line::new((num("x1")?, num("y1")?), (num("x2")?, num("y2")?)).to_path(0.1)
+            }
+            "polyline" | "polygon" => {
+                let data = n.attribute("points").ok_or(BAD)?;
+                self.charge(data.len() / 3)?;
+                if data.contains(['a', 'A']) {
+                    return Err(BAD);
+                }
+                let close = if tag == "polygon" { "Z" } else { "" };
+                BezPath::from_svg(&format!("M{data}{close}")).map_err(|_| BAD)?
+            }
+            other => {
+                self.skip(other);
+                return Ok(());
+            }
+        };
+        self.charge(p.elements().len())?;
+        if !p.is_finite() {
+            return Err(BAD);
+        }
+        let bounds = p.bounding_box();
+        p.apply_affine(m);
+        if !p.is_finite() {
+            return Err(BAD);
+        }
+        let mut path = AiPath::new(bae_vector::path::from_bez_path(&p));
+        path.name = name;
+        path.opacity = opacity;
+        for (key, default, alpha) in [
+            ("stroke", "none", "stroke-opacity"),
+            ("fill", "black", "fill-opacity"),
+        ] {
+            let value = get(key, default);
+            let brush = match value {
+                "none" => continue,
+                v if v.starts_with("url(") => {
+                    let Some(&g) = v
+                        .strip_prefix("url(#")
+                        .and_then(|s| s.strip_suffix(')'))
+                        .and_then(|id| self.ids.get(id))
+                    else {
+                        self.skip(key);
+                        continue;
+                    };
+                    if !matches!(g.tag_name().name(), "linearGradient" | "radialGradient") {
+                        self.skip(g.tag_name().name());
+                        continue;
+                    }
+                    self.gradient(g, bounds, m)
+                }
+                "currentColor" => color(get("color", "black")).map(Brush::Solid),
+                v => color(v).map(Brush::Solid),
+            };
+            let brush = match brush {
+                Err(BAD) => {
+                    self.skip(key);
+                    continue;
+                }
+                b => b?,
+            };
+            let kind = if key == "stroke" {
+                let width = number(get("stroke-width", "1"))? * m.determinant().abs().sqrt();
+                if width <= 0. {
+                    continue;
+                }
+                let cap = match get("stroke-linecap", "") {
+                    "round" => LineCap::Round,
+                    "square" => LineCap::Projecting,
+                    _ => LineCap::Butt,
+                };
+                let join = match get("stroke-linejoin", "") {
+                    "round" => LineJoin::Round,
+                    "bevel" => LineJoin::Bevel,
+                    _ => LineJoin::Miter,
+                };
+                let scale = m.determinant().abs().sqrt();
+                let mut dashes = match get("stroke-dasharray", "none") {
+                    "none" => Vec::new(),
+                    value => list(value)?,
+                };
+                if dashes.iter().any(|v| *v < 0.) || dashes.iter().all(|v| *v == 0.) {
+                    dashes.clear();
+                }
+                for d in &mut dashes {
+                    *d *= scale;
+                }
+                if !dashes.len().is_multiple_of(2) {
+                    dashes.extend_from_within(..);
+                }
+                let dash_offset = number(get("stroke-dashoffset", "0"))? * scale;
+                let miter_limit = number(get("stroke-miterlimit", "4"))?.max(1.);
+                PaintKind::Stroke(StrokeStyle {
+                    width,
+                    cap,
+                    join,
+                    dashes,
+                    dash_offset,
+                    miter_limit,
+                    ..Default::default()
+                })
+            } else {
+                PaintKind::Fill(if get("fill-rule", "") == "evenodd" {
+                    FillRule::EvenOdd
+                } else {
+                    FillRule::NonZero
+                })
+            };
+            path.paints.push(Paint {
+                kind,
+                brush,
+                opacity: number(get(alpha, "1"))?.clamp(0., 1.),
+                blend: Default::default(),
+                composite: Default::default(),
+            });
+        }
+        for child in n.children().filter(|n| n.is_element()) {
+            self.skip(child.tag_name().name());
+        }
+        if !path.paints.is_empty() && !path.subpaths.is_empty() {
+            out.push(AiItem::Path(path));
+        }
+        Ok(())
+    }
+}
