@@ -55,7 +55,11 @@ jobs:
           check png -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- a_tall_png_keeps || failures=1
           git switch --detach 5ae6b8bedc2
           old scroll-red -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- a_scrolling_grid_is_as_sharp --ignored
-          git switch --detach 4df8f063e6a
+          git switch --detach 368fac5734d
+          old scales-red -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- scaled_scrolls_still_use
+          git switch --detach a81bf3d3872
+          check scales -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- scaled_scrolls_still_use || failures=1
+          check region -p bae-media --features bae-gpu/vulkan --lib -- native_windows_do_not_share || failures=1
           check scroll -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- a_scrolling_grid_is_as_sharp --ignored || failures=1
           grep -q 'oversized scroll' "$out/scroll.log" || failures=1
           git switch --detach 76591a16f4a
