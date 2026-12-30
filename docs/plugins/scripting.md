@@ -67,7 +67,7 @@ BAE 可以运行 After Effects 风格的脚本：用 JavaScript 写，对象模�
 
 | 成员 | 说明 |
 |---|---|
-| `items` | 全部项目（ItemCollection，`items[1]`、`items.length`），按名称排，文件夹里的跟在它后面 |
+| `items` | 全部项目（ItemCollection，`items[1]`、`items.length`） |
 | `numItems`、`item(i)` | 项目数、第 i 个项目 |
 | `activeItem` | 当前合成（CompItem），没有时为 `null` |
 | `rootFolder` | 根文件夹（FolderItem） |

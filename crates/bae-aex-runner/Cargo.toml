@@ -76,10 +76,6 @@ name = "takes_memory"
 crate-type = ["cdylib"]
 
 [[example]]
-name = "looks"
-crate-type = ["cdylib"]
-
-[[example]]
 name = "sleeps"
 crate-type = ["cdylib"]
 

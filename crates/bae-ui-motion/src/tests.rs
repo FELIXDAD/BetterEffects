@@ -38,7 +38,6 @@ mod project_list;
 mod project_rows;
 mod says_why;
 mod track_survey;
-mod unprecompose;
 mod unread_sounds;
 mod viewer_frames;
 

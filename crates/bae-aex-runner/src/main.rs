@@ -21,8 +21,8 @@ use bae_aex_host::ipc::{
 use bae_aex_host::params::ParamValue;
 use bae_aex_host::pipl::PluginKind;
 use bae_aex_runner::host::{
-    Around, Asks, Editors, Frames, Instance, Module, Pick, When, World, corner_to_world,
-    layer_corner, moved_point, read_plugin,
+    Around, Asks, Editors, Instance, Module, Pick, When, World, corner_to_world, layer_corner,
+    moved_point, read_plugin,
 };
 use bae_aex_runner::{eprintln, general};
 use bae_ipc::shm::Mapping;
@@ -1112,7 +1112,6 @@ fn serve() -> u8 {
     let mut quiet: Vec<((std::path::PathBuf, u32), Module)> = Vec::new();
     let mut editors = Editors::default();
     let mut kept = AllKept::default();
-    let pictures = Pictures::default();
     let _last = SetDown;
     let mut turn = general::turn();
     if let (Ok(output), Ok(mut input)) = (output.try_clone(), input.try_clone()) {
@@ -1181,18 +1180,11 @@ fn serve() -> u8 {
                 let mut script = scripts_through(line.clone());
                 let answer = bae_aex_runner::with_scripts(&mut script, || match dialog.action {
                     DialogAction::Event(event) => {
-                        let pick = pick_through(line.clone());
-                        let frames = frames_through(line, pictures.clone());
+                        let pick = pick_through(line);
+                        let frames = Asks::none().frames;
                         module.event(&mut editors, *dialog, event, Asks { frames, pick })
                     }
-                    _ => {
-                        let frames = frames_through(line, pictures.clone());
-                        let asks = Asks {
-                            frames,
-                            ..Asks::none()
-                        };
-                        module.answer(*dialog, asks)
-                    }
+                    _ => module.answer(*dialog, Asks::none()),
                 });
                 match answer {
                     Ok(mut r) => {
@@ -1218,8 +1210,31 @@ fn serve() -> u8 {
                 let line = Arc::new(Mutex::new((pipe, input)));
                 let pick = pick_through(line.clone());
                 let mut script = scripts_through(line.clone());
-                let frames = frames_through(line, Pictures::default());
-                let asks = Asks { frames, pick };
+                let mut mapping: Option<Mapping> = None;
+                let frames = move |at, scale| {
+                    let mut line = line.lock().ok()?;
+                    let _turn = general::turn();
+                    let (pipe, input) = &mut *line;
+                    write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
+                    let bytes = read_message(input).ok()?;
+                    let Request::DialogPixels { size: [w, h], shm } =
+                        serde_json::from_slice(&bytes).ok()?
+                    else {
+                        return None;
+                    };
+                    if let Some(spec) = shm {
+                        mapping = Some(spec.open().ok()?);
+                    }
+                    let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+                    if len == 0 {
+                        return None;
+                    }
+                    Some(([w, h], mapping.as_ref()?.get(..len)?.to_vec()))
+                };
+                let asks = Asks {
+                    frames: Box::new(frames),
+                    pick,
+                };
                 let module = match Module::for_dialog(&plugin, effect as usize, dialog.owner) {
                     Ok(module) => module,
                     Err(e) => return u8::from(send(&mut output, &failure(e)).is_err()),
@@ -1296,41 +1311,6 @@ fn scripts_through(
         let (output, input) = &mut *line;
         run_in_bae(output, input, source)
     }
-}
-
-/// The memory BAE puts the pictures a plug-in asks for into: said once, until it is another.
-type Pictures = Arc<Mutex<Option<Mapping>>>;
-
-/// Asks BAE for the layer at a time, for a window or a control of the plug-in's.
-fn frames_through(
-    line: Arc<
-        Mutex<(
-            impl io::Write + Send + 'static,
-            impl io::Read + Send + 'static,
-        )>,
-    >,
-    pictures: Pictures,
-) -> Frames {
-    Box::new(move |at, scale| {
-        let mut line = line.lock().ok()?;
-        let _turn = general::turn();
-        let (pipe, input) = &mut *line;
-        write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
-        let bytes = read_message(input).ok()?;
-        let Request::DialogPixels { size: [w, h], shm } = serde_json::from_slice(&bytes).ok()?
-        else {
-            return None;
-        };
-        let mut memory = pictures.lock().ok()?;
-        if let Some(spec) = shm {
-            *memory = Some(spec.open().ok()?);
-        }
-        let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-        if len == 0 {
-            return None;
-        }
-        Some(([w, h], memory.as_ref()?.get(..len)?.to_vec()))
-    })
 }
 
 /// Asks BAE for a colour the user picks, over the pipes requests come through.

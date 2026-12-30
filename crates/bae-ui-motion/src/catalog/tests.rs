@@ -870,7 +870,7 @@ fn ae_mac_lines() -> Vec<String> {
 /// - viewer items name what the viewer shows ("Composition: (none)");
 /// - Services is the system's submenu (BAE uses the native one).
 fn mac_normalize(line: &str) -> Option<String> {
-    if line.starts_with("File > Scripts > ") && line.ends_with(".jsx") {
+    if line.ends_with(".jsx") {
         return None;
     }
     let line = line

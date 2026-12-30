@@ -7,7 +7,7 @@ pub mod shortcuts;
 
 /// Menu titles that read the same in Chinese (AE keeps them in English).
 pub const SAME_IN_CHINESE: &[&str] = &[
-    // AE's bundled script panels (file names).
+    // AE's bundled script panels (file names; Windows only).
     "Create Nulls From Paths.jsx",
     "VR Comp Editor.jsx",
     // Their panel tabs: the script names without the extension.

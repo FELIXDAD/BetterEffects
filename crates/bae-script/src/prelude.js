@@ -1051,14 +1051,6 @@
             return add({ kind: type === "comp" ? "pre_comp" : "footage", source: item._p, duration: d });
           },
           byName: function (n) { return comp.layer(n); },
-          unprecompose: function (indices) {
-            var layers = indices.map(function (i) {
-              var row = Number.isInteger(i) && member(layersOf(comp._p), i - 1);
-              if (!row) throw new RangeError("invalid layer index");
-              return row.path;
-            });
-            return H("invoke", { id: "layer.unprecompose", params: { layers: layers } }).paths.map(function (p) { return mkLayer(p); });
-          },
           precompose: function (indices, name, moveAllAttributes) {
             var layers = indices.map(function (i) {
               var row = Number.isInteger(i) && member(layersOf(comp._p), i - 1);

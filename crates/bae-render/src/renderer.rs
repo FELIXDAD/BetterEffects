@@ -732,11 +732,6 @@ impl Renderer {
         self.paced = on;
     }
 
-    /// Whether it does ([`Renderer::yield_to_ui`]).
-    pub fn yields_to_ui(&self) -> bool {
-        self.paced
-    }
-
     /// Frames are rendered one after another (export, the render queue):
     /// the textures each frame used stay for the next one outside the memory
     /// budgets. Off (the renders stop) gives back what the budgets do not

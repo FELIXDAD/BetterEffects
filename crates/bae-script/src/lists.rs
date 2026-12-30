@@ -7,7 +7,6 @@ use std::cell::RefCell;
 use std::hash::Hash;
 
 use bae_model::{Change, LayerKind, PrimPath, PrimType, SoloGroup, Stage, Transaction, Value};
-use bae_motion::name_order::by_name;
 use bae_motion::query;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value as Json, json};
@@ -105,10 +104,6 @@ impl Lists {
             }
             None => told && self.items.is_some() && query::owning_comp(stage, &parent).is_none(),
         };
-        // (Another name is another place among the items.)
-        if let Some(items) = self.items.as_mut().filter(|_| told && shown) {
-            items.changed.push(path.clone());
-        }
         self.version = self.version.wrapping_add((told && shown).into());
     }
 
@@ -203,7 +198,7 @@ impl Lists {
         list
     }
 
-    /// Items of the project by their names, whatever the Project panel is sorted by; with `folder` (`/`:
+    /// Items of the project by their places in the Project panel's order; with `folder` (`/`:
     /// those in none) the items right in it.
     pub fn items(&mut self, stage: &Stage, folder: Option<&PrimPath>, asked: &Asked) -> Json {
         let list = self.items_of(stage);
@@ -396,7 +391,7 @@ enum Of {
     Items,
 }
 
-/// Layers in the project's order, items by their names.
+/// Prims in the project's order.
 struct List {
     of: Of,
     all: Vec<PrimPath>,
@@ -475,13 +470,7 @@ impl List {
             if members.is_empty() {
                 continue;
             }
-            let place = match self.of {
-                Of::Layers(_) => self.place(stage, path),
-                // (What is in one that is no item itself goes to as many places.)
-                Of::Items if members.first() != Some(path) => None,
-                Of::Items => self.place_by_name(stage, path),
-            };
-            let Some(place) = place else {
+            let Some(place) = self.place(stage, path) else {
                 return false;
             };
             self.all.splice(place..place, members);
@@ -508,32 +497,6 @@ impl List {
             }
             path = parent;
         }
-    }
-
-    /// Where the item `path` belongs: before the first in the same folder whose name comes later.
-    fn place_by_name(&self, stage: &Stage, path: &PrimPath) -> Option<usize> {
-        let (name, made) = (query::display_name_of(stage, path), made(stage, path)?);
-        let folder = parent_folder(stage, path);
-        let (mut at, end) = match &folder {
-            None => (0, self.all.len()),
-            Some(folder) => {
-                let own = self.all.iter().position(|p| p == folder)?;
-                let within = self.all[own + 1..].iter();
-                let within = within.take_while(|p| folder.is_prefix_of(p)).count();
-                (own + 1, own + 1 + within)
-            }
-        };
-        while at < end {
-            let other = &self.all[at];
-            let order = by_name(&name, &query::display_name_of(stage, other));
-            if order.is_lt() || order.is_eq() && made < self::made(stage, other)? {
-                break;
-            }
-            // (What is in a folder follows it.)
-            let below = self.all[at..end].iter();
-            at += below.take_while(|p| other.is_prefix_of(p)).count();
-        }
-        Some(at)
     }
 
     fn first_named(&mut self, stage: &Stage, name: &str) -> Option<usize> {
@@ -565,45 +528,21 @@ impl Of {
     }
 }
 
-/// The project items at or below `paths`, which are in one folder: by name, as AE 26.2.1 has them,
-/// each folder before what is in it.
-fn items_in(stage: &Stage, paths: Vec<PrimPath>) -> Vec<PrimPath> {
-    let mut items = Vec::new();
-    add_items(stage, paths, &mut items);
-    items
-}
-
-fn add_items(stage: &Stage, mut paths: Vec<PrimPath>, out: &mut Vec<PrimPath>) {
+/// The project items at or below `paths`.
+fn items_in(stage: &Stage, mut paths: Vec<PrimPath>) -> Vec<PrimPath> {
     let mut items = Vec::new();
     paths.reverse();
     while let Some(path) = paths.pop() {
         let Some(v) = stage.prim(&path) else { continue };
         let kind = item_kind(&v);
-        if kind.is_some() && !crate::host::is_container(&path) {
-            items.push((query::display_name(&v), path, kind != Some("comp")));
-        } else if !v.is_a(&PrimType::LAYER) {
-            // (No item itself: what is in it is beside the others.)
+        if !(kind == Some("comp") || v.is_a(&PrimType::LAYER)) {
             paths.extend(stage.children(&path).into_iter().rev());
         }
-    }
-    // (Of the same name in the order they were made in.)
-    items.sort_by(|(a, ..), (b, ..)| by_name(a, b));
-    for (_, path, may_hold) in items {
-        out.push(path.clone());
-        if may_hold {
-            add_items(stage, stage.children(&path), out);
+        if kind.is_some() && !crate::host::is_container(&path) {
+            items.push(path);
         }
     }
-}
-
-/// The place of an item among those of its folder as they were made. `None` when that takes
-/// composing them.
-fn made(stage: &Stage, item: &PrimPath) -> Option<(usize, usize)> {
-    let place = stage.child_place(item)?;
-    match item.parent().filter(crate::host::is_container) {
-        Some(container) => Some((stage.child_place(&container)?, place)),
-        None => Some((place, 0)),
-    }
+    items
 }
 
 /// The kind of layers `layer` is on solo among.

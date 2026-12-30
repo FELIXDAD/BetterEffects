@@ -87,18 +87,9 @@ runner_alive() { [[ -f "$STATE/runner.json" ]] && (( $(date +%s) - $(mtime "$STA
 # ready.json is written after the runner's first evalScript came back from this instance.
 runner_ready() { [[ -f "$STATE/ready.json" ]] && (( $(mtime "$STATE/ready.json") >= $(proc_start "$1") )); }
 
-# What `sample` says of process `pid`. (Without -file each one stays in /tmp: 3.9 GB of them on
-# 2026-12-30.)
-sampled() {
-  local out="$STATE/sample-$$-$RANDOM.txt"
-  sample "$1" 1 -mayDie -file "$out" >/dev/null 2>&1
-  cat "$out" 2>/dev/null
-  rm -f "$out"
-}
-
 # Main-thread section of one `sample`.
 main_thread() {
-  sampled "$1" \
+  sample "$1" 1 -mayDie 2>/dev/null \
     | awk '/com.apple.main-thread/ {m=1; next} m && /^    [0-9]+ Thread_/ {m=0} m'
 }
 main_stack() {
@@ -242,7 +233,7 @@ save_evidence() {
     echo "--- CEP log (tail)"
     tail -5 "$CEP_LOG" 2>/dev/null
     echo "--- main thread (sample)"
-    sampled "$pid" | sed -n '/com.apple.main-thread/,/^    [0-9]* Thread_/p'
+    sample "$pid" 1 -mayDie 2>/dev/null | sed -n '/com.apple.main-thread/,/^    [0-9]* Thread_/p'
   } > "$f" 2>&1
   # Pictures of Illustrator's own small windows (dialogs), not of the whole screen.
   while IFS=$'\t' read -r id w _; do

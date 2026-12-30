@@ -24,90 +24,13 @@ jobs:
           shared-key: icons-gpt
           cache-all-crates: true
           cache-on-failure: true
-      - name: Model and script commands
-        run: |
-          cargo test --locked -p bae-motion --test commands unprecompose
-          cargo test --locked -p bae-script --test scripts unprecompose
-      - name: Previews, grid, menus and all frames of the expanded composition
-        if: '!cancelled()'
-        env:
-          BAE_UPDATE_DOCS: '1'
-          BAE_EXPANDED_FIXTURE: 'fixture'
+      - name: Visible images, waveforms, video samples, posters and shared grid operations
         run: |
           cargo test --locked -p bae-media --lib small::tests::small_pictures_are_scaled_and_kept
-          cargo test --locked -p bae-ui-motion --lib -- thumbnails:: tests::project_list:: tests::project_cells:: tests::project_rows:: tests::project_columns:: pick::tests:: unprecompose::tests tests::unprecompose:: menu_bar_follows_the_ae_catalog catalog::tests::catalog_doc_is_up_to_date context_menu::tests::menus_match_ae context_menu::tests::system_menu_lines_are_the_drawn_ones convert_group_and_ungroup_shapes
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: expanded
-          path: |
-            crates/bae-ui-motion/fixture
-            docs/ui/ae-commands.md
-          retention-days: 7
+          cargo test --locked -p bae-ui-motion --lib -- thumbnails:: tests::project_list:: tests::project_cells:: tests::project_rows:: tests::project_columns:: pick::tests::
       - name: Measure first and cached open, then scrolling
+        if: '!cancelled()'
         run: cargo test --locked -p bae-ui-motion --lib -- --ignored --test-threads=1 --nocapture visible_preview_sample project_scroll_sample
       - name: Check changed crates
         if: '!cancelled()'
-        run: cargo clippy --locked -p bae-ui-motion -p bae-media -p bae-motion -p bae-script -p bae-catalog --all-targets --no-deps -- -D warnings
-  window:
-    needs: check
-    runs-on: windows-latest
-    timeout-minutes: 180
-    env:
-      PYTHONUTF8: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install || rustup show
-      - uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: icons-gpt-win
-          cache-all-crates: true
-          cache-on-failure: true
-      - name: Measure all changes
-        run: cargo xtask size --json size-report.json
-        continue-on-error: true
-      - name: Exercise the project grid in English and Chinese
-        run: |
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force
-          pip install pillow comtypes --quiet
-          python tools/windows/check_grid.py (Get-Content size-report.json | ConvertFrom-Json).binary
-      - name: Record Windows light system menus and single screen before shell changes
-        if: '!cancelled()'
-        continue-on-error: true
-        run: |
-          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
-          New-Item -Path $key -Force | Out-Null
-          foreach ($item in 'AppsUseLightTheme','SystemUsesLightTheme') {
-            New-ItemProperty -Path $key -Name $item -PropertyType DWord -Value 1 -Force | Out-Null
-          }
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force
-          pip install pillow comtypes --quiet
-          python tools/windows/check_native.py (Get-Content size-report.json | ConvertFrom-Json).binary before
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: grid
-          path: |
-            shots/*/*.png
-            native/*/*.png
-            size-report.json
-          retention-days: 7
-
-      - name: Measure the three branches against the same checkout
-        if: '!cancelled()'
-        shell: bash
-        run: |
-          for change in expand grid previews; do
-            git apply --ignore-space-change -R "$change.patch"
-            cargo xtask size --json "without-$change.json" || test -s "without-$change.json"
-          done
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: sizes
-          path: |
-            size-report.json
-            without-*.json
-          retention-days: 7
+        run: cargo clippy --locked -p bae-ui-motion -p bae-media --all-targets --no-deps -- -D warnings

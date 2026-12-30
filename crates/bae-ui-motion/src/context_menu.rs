@@ -90,9 +90,6 @@ fn children(path: &str) -> &'static [Node] {
 /// Whether a catalog item runs: its command is done, or a module handles its
 /// action (as the menu bar decides, `catalog::live_by_handler`).
 pub(crate) fn runs(cx: &PanelContext<'_>, it: &catalog::Item) -> bool {
-    if it.action == crate::actions::ids::UNPRECOMPOSE {
-        return crate::unprecompose::enabled(cx.stage, cx.resources);
-    }
     it.status.works()
         || cx
             .resources
@@ -602,7 +599,6 @@ pub(crate) const VIEWER_LAYER: &[Entry] = &[
     Sep,
     Menu("Layer/Camera"),
     Menu("Layer/Pre-compose..."),
-    Menu("Layer/Un-precompose"),
     Sep,
     Own("Invert Selection"),
     Own("Select Children"),

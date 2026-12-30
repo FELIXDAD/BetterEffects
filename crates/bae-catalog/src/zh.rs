@@ -353,7 +353,6 @@ pub(crate) const MENU_ZH: &[(&str, &str)] = &[
     ("Create Environment Light Background Layer", "创建环境光背景图层"),
     ("Auto-trace...", "自动追踪..."),
     ("Pre-compose...", "预合成..."),
-    ("Un-precompose", "解开预合成"),
     ("Scene Edit Detection...", "场景编辑检测..."),
     // Effect
     ("Last Effect", "上一个效果"),

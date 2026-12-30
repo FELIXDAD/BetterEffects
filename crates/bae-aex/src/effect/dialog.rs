@@ -190,7 +190,7 @@ pub fn answer_script(
         action,
         step: None,
     };
-    let no_window = || None;
+    let no_window = || unreachable!("a quiet question draws nothing");
     let changes = run(stage, request, 0, |_| {}, no_window, base())?;
     Ok(changes.prepare(stage).map_or_else(Vec::new, |w| w.edits))
 }
@@ -278,17 +278,12 @@ struct QuietRunner {
 
 static QUIET: Mutex<Vec<QuietRunner>> = Mutex::new(Vec::new());
 
-/// The effect's input at a time and so many times smaller ([`Runner::dialog`]): plug-ins look at
-/// it in the windows they open, in their own controls and when a parameter changes.
-type Input<'a> = &'a mut dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>;
-
 /// Asks `plugin` a quiet question in a runner of its own: not the one that
 /// renders, which may be busy with a frame.
 fn ask_quietly(
     plugin: &Plugin,
     dialog: Dialog,
     foreground: impl FnOnce(u32),
-    input: Input<'_>,
 ) -> Result<DialogResult, RunnerError> {
     use std::sync::atomic::Ordering;
     if plugin.excess.controls.load(Ordering::Relaxed) {
@@ -335,15 +330,15 @@ fn ask_quietly(
         all[i].runner.clone()
     };
     let mut runner = runner.lock();
-    let clicked = dialog.action.may_take_long();
-    let mut ask = |runner: &mut Runner, mut dialog: Dialog| {
+    let ask = |runner: &mut Runner, mut dialog: Dialog| {
         if runner.is_unseen() {
             dialog.owner = bae_aex_host::windows::unseen_owner();
         }
         let (path, pick) = (plugin.path.clone(), &mut super::drawn::pick);
         let script = &mut |asked: &PluginScript| super::scripts::run(&plugin.name, asked);
-        runner.dialog(path, plugin.effect, dialog, &mut *input, pick, script)
+        runner.dialog(path, plugin.effect, dialog, |_, _| None, pick, script)
     };
+    let clicked = dialog.action.may_take_long();
     // One that was started for a click is no place for what the plug-in is asked without one.
     let elsewhere = |r: &Runner| dialog.action == DialogAction::Update && r.is_for_user();
     let runner = match &mut *runner {
@@ -542,14 +537,12 @@ pub fn new_state(name: &str) -> Option<Vec<u8>> {
 
 /// Called off the event loop on the document snapshot taken at the click.
 /// A dialog never borrows a render runner, its lock, or its watchdog.
-/// `renderer`: draws the layer once the plug-in asks for it; `None`: there is nothing to draw
-/// with.
-pub fn run<'r>(
+pub fn run(
     stage: &Stage,
     request: Request,
     owner: usize,
     foreground: impl FnOnce(u32),
-    renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
+    make_renderer: impl FnOnce() -> bae_render::Renderer,
     base: Option<std::path::PathBuf>,
 ) -> Result<Changes, String> {
     let Request {
@@ -681,67 +674,8 @@ pub fn run<'r>(
             .collect(),
     };
     let (own, at) = (l.path.clone(), l.time);
-    let mut renderer = std::cell::LazyCell::new(renderer);
-    let mut preview_error = None;
-    let mut unavailable = |reason: String| {
-        tracing::warn!("plug-in dialog input: {reason}");
-        preview_error.get_or_insert(reason);
-        None
-    };
-    let mut input = |at: LayerTime, scale: u32| {
-        if at.scale == 0 {
-            return unavailable("invalid preview time scale".into());
-        }
-        let Some(renderer) = std::cell::LazyCell::force_mut(&mut renderer) else {
-            return unavailable("nothing to draw it with".into());
-        };
-        let dep = bae_render::effect::LayerDependency::before_effect(
-            l.path.clone(),
-            Time::from_seconds(at.seconds()),
-            effect.clone(),
-        );
-        let scale = scale.max(1);
-        let width = w.div_ceil(scale);
-        let height = h.div_ceil(scale);
-        let region = IRect::from_size(width, height);
-        let request = bae_render::RenderRequest {
-            resolution: bae_render::Resolution::Custom(scale),
-            ..Default::default()
-        };
-        let mut pixels = vec![0; width as usize * height as usize * 4];
-        let frame = match renderer.render_layer(&scene, &request, &mut frames, &dep, region) {
-            Ok(frame) => frame,
-            Err(err) => return unavailable(err.to_string()),
-        };
-        let Some(frame) = frame else {
-            // Outside the layer's active span there are no input pixels.
-            return Some(([width, height], pixels));
-        };
-        let image = match renderer.read_rgba8(&frame, bae_render::OutputAlpha::Premultiplied) {
-            Ok(image) => image,
-            Err(err) => return unavailable(err.to_string()),
-        };
-        // The graph clips to available pixels. Return the full input canvas.
-        for (y, row) in image
-            .data
-            .chunks_exact(image.bytes_per_row as usize)
-            .enumerate()
-        {
-            let offset = ((frame.image.rect.y0 as usize + y) * width as usize
-                + frame.image.rect.x0 as usize)
-                * 4;
-            let Some(dest) = pixels.get_mut(offset..offset + row.len()) else {
-                return unavailable("preview pixels outside the layer".into());
-            };
-            dest.copy_from_slice(row);
-        }
-        for p in pixels.as_chunks_mut::<4>().0 {
-            p.rotate_right(1);
-        }
-        Some(([width, height], pixels))
-    };
     if action.is_quiet() {
-        let asked = ask_quietly(&fx.plugin, dialog, foreground, &mut input);
+        let asked = ask_quietly(&fx.plugin, dialog, foreground);
         let mut result = asked.map_err(|e| e.to_string())?;
         let ui = own_control.zip(result.ui.take());
         let changes = fx.changes(stage, effect, own, at, &previous, result, true)?;
@@ -749,12 +683,70 @@ pub fn run<'r>(
     }
     let mut runner = (fx.plugin.start_runner_for_user()).map_err(|e| e.to_string())?;
     foreground(runner.pid());
+    let mut renderer = std::cell::LazyCell::new(make_renderer);
+    let mut preview_error = None;
+    let mut unavailable = |reason: String| {
+        tracing::warn!("plug-in dialog input: {reason}");
+        preview_error.get_or_insert(reason);
+        None
+    };
     let result = runner
         .dialog(
             fx.plugin.path.clone(),
             fx.plugin.effect,
             dialog,
-            input,
+            |at, scale| {
+                if at.scale == 0 {
+                    return unavailable("invalid preview time scale".into());
+                }
+                let renderer = std::cell::LazyCell::force_mut(&mut renderer);
+                let dep = bae_render::effect::LayerDependency::before_effect(
+                    l.path.clone(),
+                    Time::from_seconds(at.seconds()),
+                    effect.clone(),
+                );
+                let scale = scale.max(1);
+                let width = w.div_ceil(scale);
+                let height = h.div_ceil(scale);
+                let region = IRect::from_size(width, height);
+                let request = bae_render::RenderRequest {
+                    resolution: bae_render::Resolution::Custom(scale),
+                    ..Default::default()
+                };
+                let mut pixels = vec![0; width as usize * height as usize * 4];
+                let frame = match renderer.render_layer(&scene, &request, &mut frames, &dep, region)
+                {
+                    Ok(frame) => frame,
+                    Err(err) => return unavailable(err.to_string()),
+                };
+                let Some(frame) = frame else {
+                    // Outside the layer's active span there are no input pixels.
+                    return Some(([width, height], pixels));
+                };
+                let image =
+                    match renderer.read_rgba8(&frame, bae_render::OutputAlpha::Premultiplied) {
+                        Ok(image) => image,
+                        Err(err) => return unavailable(err.to_string()),
+                    };
+                // The graph clips to available pixels. Return the full input canvas.
+                for (y, row) in image
+                    .data
+                    .chunks_exact(image.bytes_per_row as usize)
+                    .enumerate()
+                {
+                    let offset = ((frame.image.rect.y0 as usize + y) * width as usize
+                        + frame.image.rect.x0 as usize)
+                        * 4;
+                    let Some(dest) = pixels.get_mut(offset..offset + row.len()) else {
+                        return unavailable("preview pixels outside the layer".into());
+                    };
+                    dest.copy_from_slice(row);
+                }
+                for p in pixels.as_chunks_mut::<4>().0 {
+                    p.rotate_right(1);
+                }
+                Some(([width, height], pixels))
+            },
             &mut super::drawn::pick,
             &mut |asked| super::scripts::run(&fx.plugin.name, asked),
         )

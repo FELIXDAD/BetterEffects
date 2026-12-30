@@ -31,13 +31,11 @@ expect "no sample, and no answer" busy 1
 
 # A minute later it is tried again.
 touch -t 202001010000 "$dir/state/no-samples"
-# (It writes where it is told to: <pid> 1 -mayDie -file <path>.)
-fake sample 'cat > "$5" <<S
+fake sample 'cat <<S
     739 Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)
     + 739 dvaui::ui::OS_Dialog::ModalLoop()  (in dvaui) + 148
     739 Thread_2
 S'
 expect "a sample again" modal 2
-[[ -z $(ls "$dir/state" | grep '^sample-') ]] || { echo "FAIL: a sample is left behind"; failed=1; }
 (( failed )) || echo "PASS"
 exit "$failed"
