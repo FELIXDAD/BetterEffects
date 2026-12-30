@@ -24,8 +24,8 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_model::ColdSort;
@@ -152,6 +152,8 @@ pub enum VideoCodec {
     Jpeg(u8),
     /// Targa image sequence (24 bits, or 32 with alpha), run-length coded or not.
     Targa { rle: bool },
+    /// Movie written by the explicit choice in [`EncodeSettings::writer`].
+    Installed,
 }
 
 impl VideoCodec {
@@ -175,6 +177,7 @@ impl VideoCodec {
             Self::H264 | Self::Jpeg(_) => false,
             Self::Hevc => cfg!(target_vendor = "apple"),
             Self::Png
+            | Self::Installed
             | Self::Animation
             | Self::Gif { .. }
             | Self::Exr(_)
@@ -183,6 +186,15 @@ impl VideoCodec {
             Self::ProRes(profile) => profile.supports_alpha(),
         }
     }
+}
+
+/// A persistent writer choice. A suffix can be shared by multiple modules.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WriterSettings {
+    /// The full [`EncoderFormat::id`], independent of the order of discovery.
+    pub id: String,
+    /// Private, flattened options. Empty for the writer's defaults.
+    pub options: Vec<u8>,
 }
 
 /// Audio output format negotiated by the native movie encoder.
@@ -250,6 +262,9 @@ pub struct EncodeSettings {
     pub path: PathBuf,
     /// Codec (implies the container: `.mov` / `.mp4` for movies).
     pub codec: VideoCodec,
+    /// Only for [`VideoCodec::Installed`]. Absent from native output settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer: Option<Box<WriterSettings>>,
     /// Frame width.
     pub width: u32,
     /// Frame height.
@@ -333,6 +348,7 @@ impl EncodeSettings {
         let color = match codec {
             VideoCodec::Exr(_) => ColorInfo::linear_bt709(),
             VideoCodec::Png
+            | VideoCodec::Installed
             | VideoCodec::Animation
             | VideoCodec::Gif { .. }
             | VideoCodec::Tiff(_)
@@ -356,6 +372,7 @@ impl EncodeSettings {
         EncodeSettings {
             path: path.into(),
             codec,
+            writer: None,
             width,
             height,
             pixel_aspect: PixelAspect::SQUARE,
@@ -407,10 +424,14 @@ impl EncodeSettings {
         if self.has_alpha() && !self.codec.supports_alpha() {
             return bad(format!("{:?} cannot carry alpha", self.codec));
         }
+        if self.writer.is_some() != (self.codec == VideoCodec::Installed) {
+            return bad("Mismatched movie writer and codec".into());
+        }
         let depth_ok = match self.codec {
             VideoCodec::Png => matches!(self.bit_depth, 8 | 16),
             VideoCodec::Tiff(_) => matches!(self.bit_depth, 8 | 16 | 32),
             VideoCodec::Animation
+            | VideoCodec::Installed
             | VideoCodec::Gif { .. }
             | VideoCodec::Jpeg(_)
             | VideoCodec::Targa { .. } => self.bit_depth == 8,
@@ -605,10 +626,21 @@ impl fmt::Debug for dyn EncoderFormat {
     }
 }
 
+/// A movie format offered by a module discovered after application startup.
+pub trait MovieWriter: EncoderFormat {
+    /// Display name supplied by the module.
+    fn name(&self) -> &str;
+    /// Suggested file extension without a dot.
+    fn extension(&self) -> &str;
+}
+
+static WRITERS: OnceLock<Vec<Arc<dyn MovieWriter>>> = OnceLock::new();
+
 /// A set of encoder formats.
 #[derive(Clone, Default)]
 pub struct MediaEncoders {
     formats: Vec<Arc<dyn EncoderFormat>>,
+    installed: bool,
 }
 
 impl fmt::Debug for MediaEncoders {
@@ -622,19 +654,46 @@ impl fmt::Debug for MediaEncoders {
 impl MediaEncoders {
     /// The encoders compiled into this crate for the current platform.
     pub fn builtin() -> Self {
-        Self::from_formats(crate::builtin_encoders())
+        let mut set = Self::from_formats(crate::builtin_encoders());
+        set.installed = true;
+        set
     }
 
     /// A set from explicit formats.
     pub fn from_formats(formats: impl IntoIterator<Item = Arc<dyn EncoderFormat>>) -> Self {
         let mut formats: Vec<_> = formats.into_iter().collect();
         formats.cold_sort_by_key(|format| std::cmp::Reverse(format.priority()));
-        MediaEncoders { formats }
+        MediaEncoders {
+            formats,
+            installed: false,
+        }
     }
 
     /// A snapshot of the app's encoder registry (built-ins plus plugins).
     pub fn from_registry(registry: &bae_app::Registry<dyn EncoderFormat>) -> Self {
-        Self::from_formats(registry.snapshot().iter().map(|entry| entry.item().clone()))
+        let mut set =
+            Self::from_formats(registry.snapshot().iter().map(|entry| entry.item().clone()));
+        set.installed = true;
+        set
+    }
+
+    /// Publish once when the background scan finishes. Omit ambiguous IDs
+    /// instead of redirecting a saved job to the first match.
+    pub fn install_writers(mut writers: Vec<Arc<dyn MovieWriter>>) {
+        writers.cold_sort_by(|a, b| a.id().cmp(b.id()));
+        let writers: Vec<_> = writers
+            .chunk_by(|a, b| a.id() == b.id())
+            .filter(|group| group.len() == 1 && !group[0].id().is_empty())
+            .map(|group| group[0].clone())
+            .collect();
+        if !writers.is_empty() {
+            let _ = WRITERS.set(writers);
+        }
+    }
+
+    /// The same list for output menus and existing application encoder sets.
+    pub fn writers() -> &'static [Arc<dyn MovieWriter>] {
+        WRITERS.get().map_or(&[], Vec::as_slice)
     }
 
     /// The formats, highest priority first.
@@ -645,6 +704,15 @@ impl MediaEncoders {
     /// Validates `settings` and creates an encoder for them.
     pub fn create(&self, settings: &EncodeSettings) -> Result<Box<dyn Encoder>, MediaError> {
         settings.validate()?;
+        if let Some(choice) = &settings.writer {
+            let writer = Self::writers()
+                .iter()
+                .find(|writer| {
+                    self.installed && writer.id() == choice.id && writer.supports(settings)
+                })
+                .ok_or_else(|| MediaError::Unsupported(format!("movie writer {}", choice.id)))?;
+            return crate::movie_file::encoder(settings, |s| writer.create(s));
+        }
         let format = self
             .formats
             .iter()

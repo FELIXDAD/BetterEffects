@@ -156,6 +156,7 @@ fn movie_codec(settings: &EncodeSettings) -> bool {
         // ProRes lives in QuickTime files only.
         VideoCodec::ProRes(_) => !mp4,
         VideoCodec::Png
+        | VideoCodec::Installed
         | VideoCodec::Animation
         | VideoCodec::Gif { .. }
         | VideoCodec::Exr(_)
@@ -901,6 +902,7 @@ fn video_settings(
             VideoCodec::Hevc => AVVideoCodecTypeHEVC,
             VideoCodec::ProRes(profile) => prores_codec(profile),
             VideoCodec::Png
+            | VideoCodec::Installed
             | VideoCodec::Animation
             | VideoCodec::Gif { .. }
             | VideoCodec::Exr(_)
