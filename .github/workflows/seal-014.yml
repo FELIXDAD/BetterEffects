@@ -1,0 +1,58 @@
+name: Release walk win trial 3
+on:
+  push:
+    branches: [tmp/feedback-seal-014-win-3]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 115
+    env:
+      SEAL_REV: 6951a03db9e23384d0c50fe30a2f554c3219f290
+      BAE_BUILD_SHA: 6951a03db9e23384d0c50fe30a2f554c3219f290
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1550
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare desktop
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow comtypes
+      - name: Build unmodified release package
+        shell: bash
+        run: |
+          git diff --exit-code "$SEAL_REV" HEAD -- . ':!tools/windows' ':!.github/workflows/seal-014.yml'
+          mkdir -p "$RUNNER_TEMP/seal/home" "$RUNNER_TEMP/seal/bae"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export HOME="$RUNNER_TEMP/seal/home" BAE_HOME="$RUNNER_TEMP/seal/bae"
+          cargo xtask dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-build-win
+          path: target/dist/BAE-*-x86_64-windows.zip
+          retention-days: 1
+          if-no-files-found: error
+      - name: Walk real desktop
+        shell: bash
+        timeout-minutes: 40
+        run: python -u tools/windows/seal_package.py target/dist/BAE-*-x86_64-windows.zip results/win --trial --only gif
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk-win
+          path: |
+            results/win/result.md
+            results/win/*/*.png
+            results/win/*/step.json
+            results/win/*/*readback.json
+            results/win/*/walk.log
+          retention-days: 3
+          if-no-files-found: error
