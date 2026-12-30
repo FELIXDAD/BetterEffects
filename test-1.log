@@ -1,0 +1,54 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 37s
+     Running unittests src/lib.rs (target/debug/build/bae-update/b64ae7a584c7ff4a/out/bae_update-b64ae7a584c7ff4a)
+
+running 10 tests
+test fetch::tests::a_page_on_the_net ... ignored, asks the net
+test fetch::tests::a_file_that_is_not_there_is_an_answer ... ok
+test fetch::tests::a_silent_first_place_is_the_problem ... ok
+test fetch::tests::the_systems_proxy_is_found ... ok
+test patience::tests::a_file_in_use_is_waited_for ... ok
+test keys::tests::every_key_is_one ... ok
+test unpack::tests::a_package_stays_in_its_folder ... ok
+test version::tests::only_releases_are_versions ... ok
+test state::tests::only_a_state_that_was_read_says_that_a_version_works ... ok
+test unpack::tests::a_package_is_not_larger_than_it_may_be ... ok
+
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/update-probe.rs (target/debug/build/bae-update/cd344a8ba1da1bcb/out/update_probe-cd344a8ba1da1bcb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/updating.rs (target/debug/build/bae-update/2ff1814aa6fb0f8b/out/updating-2ff1814aa6fb0f8b)
+
+running 19 tests
+test a_file_that_cannot_be_put_back_does_not_keep_bae_from_starting ... ok
+test a_download_goes_on_where_it_stopped ... ok
+test a_new_version_takes_the_place_of_the_old_one ... ok
+test a_place_with_another_name_now_is_found ... ok
+test a_power_cut_leaves_the_old_version ... ok
+test a_start_in_the_middle_waits ... ok
+test a_step_that_cannot_begin_leaves_nobody_without_bae ... ok
+test a_version_is_put_in_place_when_bae_is_closed ... ok
+test a_version_that_crashes_makes_room_for_the_old_one ... ok
+test a_place_that_says_nothing_is_left_soon ... ok
+test another_place_goes_on_where_one_stopped ... ok
+test another_place_is_asked_when_one_does_not_have_it ... ok
+test another_program_is_never_updated_to_bae ... ok
+test only_what_bae_signed_is_installed ... ok
+test it_makes_room_while_bae_is_busy ... ok
+test what_is_in_the_way_is_said ... ok
+test what_is_changed_while_a_version_waits_is_not_replaced ... ok
+test a_changed_copy_is_kept_when_its_user_wants_the_new_version ... ok
+test a_small_package_is_enough_where_it_fits ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.46s
+
+   Doc-tests bae_update
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
