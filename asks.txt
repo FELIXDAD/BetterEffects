@@ -1,0 +1,58 @@
+prepared after 38 s
+window -8 -8 1928 1040 in front: True
+RESULT ok  Ctrl+O (opens a project) on the welcome page
+comps: ['/Eyes_1', '/Eyes_2']
+window -8 -8 1928 1040 in front: True
+scene: {"changed":["/assets","/assets/picture_png","/Folder","/comps","/comps/MOUSE","/comps/MOUSE/layers","/comps/MOUSE/layers/Green","/assets/solids","/assets/solids/Green","/comps/MOUSE/layers/Green/masks","/comps/MOUSE/layers/Green/masks/Mask_1","/comps/MOUSE/layers/Red","/assets/solids/Red","/comps/MO
+layers: Blue, Words, Red + Brightness & Contrast + Fill, Green
+RESULT ok  Cancel: the effect's dialog comes when it is added
+RESULT ok  Cancel: it is in front and has the keys
+RESULT ok  Cancel: it is gone
+RESULT ok  Cancel: BAE has the keys again
+RESULT ok  Cancel: and its menu bar does not
+RESULT ok  Cancel: the layer is as it was: 'Blue, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  OK: the effect's dialog comes when it is added
+RESULT ok  OK: it is in front and has the keys
+RESULT ok  OK: it is gone
+RESULT ok  OK: BAE has the keys again
+RESULT ok  OK: and its menu bar does not
+RESULT ok  OK: the layer has it: 'Blue + Asks First 10, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  OK: one Ctrl+Z takes it back: 'Blue, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  redo: it is there again: 'Blue + Asks First 10, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  redo: the dialog does not come again
+RESULT ok  Ctrl+D: the copy of the layer has it too: 'Blue + Asks First 10, Blue + Asks First 10, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  Ctrl+D: the dialog does not come again
+RESULT ok  Ctrl+D: one Ctrl+Z takes the copy back: 'Blue + Asks First 10, Words, Red + Brightness & Contrast + Fill, Green'
+D:\a\BetterEffects\BetterEffects\tools\windows\plugin_asks.py:60: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  places = [i for i, (r, g, b) in enumerate(seen.getdata()) if r > 249 and abs(g - 128) < 6 and b < 6]
+RESULT ok  control: the plug-in draws it: (48, 163, 58, 203)
+RESULT ok  A: the plug-in takes it, 11: 'Blue + Asks First 11, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  A: the plug-in takes it, 12: 'Blue + Asks First 12, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  A: the plug-in draws it anew: (48, 163, 58, 203) to (48, 163, 59, 203)
+RESULT ok  A: one Ctrl+Z takes one of them back: 'Blue + Asks First 11, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  Delete: the plug-in does not want it, BAE does what it does: 'Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  Delete: one Ctrl+Z takes it back: 'Blue + Asks First 11, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  Ctrl+Z: the dialog does not come again
+RESULT ok  A in the Timeline: it is BAE's: 'Blue + Asks First 11, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  editor: the control is there: (48, 163, 59, 203)
+RESULT ok  editor: it does not come before a click
+RESULT ok  editor: it comes, after 2.4 s
+RESULT ok  editor: it is in front
+RESULT ok  editor: the plug-in had the whole press: [['1448', 'press'], ['1448', 'opens'], ['6464', 'press'], ['6464', 'opens']]
+RESULT ok  editor: another click on the control brings it to the front: 1
+RESULT ok  editor: Cancel closes it
+RESULT ok  editor: BAE has the keys again
+RESULT ok  editor: Cancel leaves all as it was: 'Blue + Asks First 11, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  editor: the dialog does not come again
+RESULT ok  editor again: it comes, after 1.7 s
+RESULT ok  editor again: it is in front
+RESULT ok  editor again: the plug-in had the whole press: [['6464', 'press'], ['6464', 'opens']]
+RESULT ok  editor again: the plug-in was not started another time
+RESULT ok  editor again: OK closes it
+RESULT ok  editor again: BAE has the keys again
+RESULT ok  editor again: OK changes the layer: 'Blue + Asks First 16, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  editor again: one Ctrl+Z takes it back: 'Blue + Asks First 11, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  editor again: redo: 'Blue + Asks First 16, Words, Red + Brightness & Contrast + Fill, Green'
+RESULT ok  BAE is there
+RESULT failed: 0
+walked: 0

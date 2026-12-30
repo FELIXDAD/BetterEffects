@@ -1,0 +1,13 @@
+program C:\Program Files\Adobe\Adobe After Effects 2026\Support Files\AfterFX.exe
+pixels of its own true
+command
+window
+key 'f'
+key 'i'
+key 'l'
+key 'l'
+key '\r'
+applied ADBE PSL Solid Fill 0
+closed
+command
+window

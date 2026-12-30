@@ -1,0 +1,9 @@
+starts 3132
+starts 1880
+answered 6
+starts 1252
+draws
+draws
+idles
+draws
+idles

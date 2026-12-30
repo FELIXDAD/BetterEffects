@@ -1,0 +1,26 @@
+2026-12-30T17:23:37.760348Z  INFO main bae_shell::startup: BAE 0.2.13 (x86_64-windows, release)
+2026-12-30T17:23:37.769912Z  INFO main bae_shell::cep: CEP extension folders ["D:\\a\\_temp\\out\\windows2\\form\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-30T17:23:37.770868Z  INFO bae-ui-fonts bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (6.7 ms)
+2026-12-30T17:23:37.771439Z  INFO         main bae_agent::http: MCP endpoint on http://127.0.0.1:62503/mcp
+2026-12-30T17:23:37.771477Z  INFO         main bae_shell::agent_host: MCP endpoint on http://127.0.0.1:62503/mcp
+2026-12-30T17:23:37.804070Z  INFO         main bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T17:23:37.804296Z  WARN         main bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T17:23:37.839025Z  INFO         main bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T17:23:37.842227Z  INFO         main bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-30T17:23:37.843410Z  WARN bae-audio-device bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T17:23:37.853087Z  WARN      bae-warm-up bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-30T17:23:37.856350Z  INFO       font names bae_shell: the names of 262 fonts read in 2µs
+2026-12-30T17:23:43.505073Z  INFO     bae-aex-scan bae_aex_host::windows: D:\a\_temp\out\windows2\form\Plug-ins\opens_windows.aex waits for the user: BAE Registration: Your name:
+2026-12-30T17:23:58.268921Z  INFO     bae-aex-scan bae_aex: AE plug-ins: 1 effects
+2026-12-30T17:24:05.108956Z  INFO    mcp-http-conn bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-30T17:24:09.762887Z  WARN     bae-aex-idle bae_aex::effect::idle: Opens Windows: its idle hooks took 325 ms, 0 of them for its scripts; BAE went on meanwhile
+2026-12-30T17:24:21.762926Z  WARN             main bae_shell::shell::dialogs: a plug-in ended and left BAE's window without input: given back
+2026-12-30T17:24:21.763011Z  WARN             main bae_shell::shell::aex_dialog: an AE plug-in did not answer a change: the plug-in crashed (exit code 9)
+2026-12-30T17:24:38.000585Z  INFO             main bae_shell::shell: the window was drawn 338 times in 60 s without input: bae-ui-motion/src/viewer/mod.rs:1992 188×, bae/src/shell/mod.rs:1558 83×, once more 67×, bae/src/ui/workspace.rs:1742 52×, bae/src/shell/mod.rs:6291 39×
+2026-12-30T17:24:42.426374Z  WARN    bae-aex-stuck bae_shell::shell::win_stuck: the window of the plug-in Opens Windows does not answer
+2026-12-30T17:24:43.604708Z  WARN    bae-aex-stuck bae_shell::shell::win_stuck: the user ends the plug-in Opens Windows
+2026-12-30T17:24:43.618803Z  WARN             main bae_shell::shell::aex_dialog: an AE plug-in did not answer a change: the plug-in crashed (exit code 1)
+2026-12-30T17:24:47.572586Z  INFO bae-aex-questions bae_aex_host::windows: D:\a\_temp\out\windows2\form\Plug-ins\opens_windows.aex waits for the user: BAE asks: Is it all right?
+2026-12-30T17:24:48.844212Z  INFO       bae-warm-up bae_gpu::warm_up: warm-up done in 71s (audio output 1ms, fonts 11ms, font names 39µs, vector renderer 500ns, built-in script panels 59ms, compositor (text and shapes) 2s, vertical text 537µs, compositor 35s, expressions 6ms, Photoshop decoder 64µs, Windows movie decoders 201ms, render queue templates 76µs, Lumetri Scopes 3s, media browser thumbnails 114µs, footage focus watcher 46µs, import format registry 14µs, script prelude 2µs, animation preset directory 31µs, AE plug-in frames 2µs, conformed audio and media index 56µs, disk preview cache 367µs, compositor (blend modes) 3µs, motion tracker 28s, vision sequence renderer 2µs, content-aware fill target 22µs, agent frames 2s)
+2026-12-30T17:25:01.268550Z  INFO      bae-aex-idle bae_aex_host::windows: D:\a\_temp\out\windows2\form\Plug-ins\opens_windows.aex waits for the user: BAE asks: Is it all right?
+2026-12-30T17:25:08.341778Z  WARN      bae-aex-idle bae_aex::effect::idle: Opens Windows: its idle hooks took 7847 ms, 0 of them for its scripts; BAE went on meanwhile

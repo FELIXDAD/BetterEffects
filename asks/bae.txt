@@ -1,0 +1,59 @@
+2026-12-30T17:17:35.999849Z  INFO bae_shell::startup: BAE 0.2.13 (x86_64-windows, release)
+2026-12-30T17:17:36.192560Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T17:17:36.196353Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\_temp\\out\\asks\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-30T17:17:36.197651Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:62154/mcp
+2026-12-30T17:17:36.197701Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:62154/mcp
+2026-12-30T17:17:36.278877Z  INFO bae_aex: AE plug-ins: 1 effects
+2026-12-30T17:17:36.773339Z  INFO bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T17:17:36.773634Z  WARN bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T17:17:37.262021Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T17:17:37.276807Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-30T17:17:37.501122Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (1310.2 ms)
+2026-12-30T17:17:42.785026Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-30T17:17:43.608783Z  INFO bae_shell: the names of 262 fonts read in 3µs
+2026-12-30T17:18:15.603705Z  INFO bae_gpu::warm_up: warm-up done in 38s (audio output 57µs, fonts 6s, font names 78µs, vector renderer 1µs, built-in script panels 47ms, compositor (text and shapes) 2s, vertical text 1ms, compositor 17s, expressions 6ms, Photoshop decoder 126µs, Windows movie decoders 323ms, render queue templates 91µs, Lumetri Scopes 1s, media browser thumbnails 108µs, footage focus watcher 45µs, import format registry 4µs, script prelude 18µs, animation preset directory 194µs, AE plug-in frames 2s, conformed audio and media index 90µs, disk preview cache 236µs, compositor (blend modes) 2µs, motion tracker 9s, vision sequence renderer 4µs, content-aware fill target 49µs, agent frames 850ms)
+2026-12-30T17:18:23.930712Z  INFO bae_shell::view_state: opened D:\a\_temp\eyes.aep
+2026-12-30T17:18:23.931063Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T17:18:23.931097Z  INFO loro_internal::oplog::change_store::block_encode:   header 16 bytes
+2026-12-30T17:18:23.931102Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 74 bytes
+2026-12-30T17:18:23.931107Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 2333 bytes
+2026-12-30T17:18:23.931111Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 12605 bytes
+2026-12-30T17:18:23.931115Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 60 bytes
+2026-12-30T17:18:23.931120Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2070 bytes
+2026-12-30T17:18:23.931124Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T17:18:23.931128Z  INFO loro_internal::oplog::change_store::block_encode:   values: 16911 bytes
+2026-12-30T17:18:24.167279Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-30T17:18:32.957490Z  INFO bae_ui_motion::footage_status: looked at 1 files for whether a decoder is missing in 25.4µs
+2026-12-30T17:18:37.669144Z  INFO bae_shell::shell: the window was drawn 159 times in 60 s without input: once more 83×, bae/src/ui/workspace.rs:1742 47×, bae/src/shell/mod.rs:1558 33×, bae/src/shell/mod.rs:6291 28×, bae-ui-motion/src/footage_status.rs:481 24×
+2026-12-30T17:18:39.210326Z  WARN bae_render::exec::submitter: part 1 waited 2.0413498s for the GPU to do 4 nodes, 1 parts left
+2026-12-30T17:18:45.379589Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T17:18:45.379641Z  INFO loro_internal::oplog::change_store::block_encode:   header 24 bytes
+2026-12-30T17:18:45.379718Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 241 bytes
+2026-12-30T17:18:45.379727Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3173 bytes
+2026-12-30T17:18:45.379731Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 17170 bytes
+2026-12-30T17:18:45.379736Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 69 bytes
+2026-12-30T17:18:45.379739Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2828 bytes
+2026-12-30T17:18:45.379743Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T17:18:45.379747Z  INFO loro_internal::oplog::change_store::block_encode:   values: 23277 bytes
+2026-12-30T17:19:03.778338Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T17:19:03.778406Z  INFO loro_internal::oplog::change_store::block_encode:   header 38 bytes
+2026-12-30T17:19:03.778412Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 412 bytes
+2026-12-30T17:19:03.778416Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3221 bytes
+2026-12-30T17:19:03.778419Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 17396 bytes
+2026-12-30T17:19:03.778424Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 69 bytes
+2026-12-30T17:19:03.778428Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2897 bytes
+2026-12-30T17:19:03.778432Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T17:19:03.778436Z  INFO loro_internal::oplog::change_store::block_encode:   values: 23618 bytes
+2026-12-30T17:19:05.723626Z  WARN bae_render::exec::submitter: part 10 waited 2.0007703s for the GPU to do 1 nodes, 4 parts left
+2026-12-30T17:19:17.293521Z  WARN bae_render::exec::submitter: part 20 waited 2.0007958s for the GPU to do 2 nodes, 1 parts left
+2026-12-30T17:19:20.532352Z  WARN bae_render::exec::submitter: part 22 waited 2.0009884s for the GPU to do 1 nodes, 4 parts left
+2026-12-30T17:19:23.716407Z  WARN bae_render::exec::submitter: part 24 waited 2.0116363s for the GPU to do 1 nodes, 2 parts left
+2026-12-30T17:19:39.626963Z  WARN bae_render::exec::submitter: part 33 waited 2.0016885s for the GPU to do 7 nodes, 1 parts left
+2026-12-30T17:19:43.828297Z  WARN bae_render::exec::submitter: part 36 waited 2.007001s for the GPU to do 3 nodes, 2 parts left
+2026-12-30T17:19:47.011592Z  WARN bae_render::exec::submitter: part 38 waited 2.0002249s for the GPU to do 1 nodes, 4 parts left
+2026-12-30T17:19:51.166141Z  WARN bae_render::exec::submitter: part 41 waited 2.0008154s for the GPU to do 1 nodes, 1 parts left
+2026-12-30T17:19:53.250104Z  WARN bae_render::exec::submitter: part 43 waited 2.0083446s for the GPU to do 1 nodes, 4 parts left
+2026-12-30T17:19:56.376935Z  WARN bae_render::exec::submitter: part 45 waited 2.0025275s for the GPU to do 1 nodes, 2 parts left
+2026-12-30T17:20:00.715490Z  WARN bae_render::exec::submitter: part 48 waited 2.0041946s for the GPU to do 1 nodes, 2 parts left
+2026-12-30T17:20:27.206142Z  WARN bae_render::exec::submitter: part 52 waited 2.0000236s for the GPU to do 1 nodes, 1 parts left
+2026-12-30T17:20:31.446018Z  WARN bae_render::exec::submitter: part 55 waited 2.0250618s for the GPU to do 1 nodes, 1 parts left

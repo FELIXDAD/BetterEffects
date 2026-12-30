@@ -1,0 +1,16 @@
+2026-12-30T17:22:37.745484Z  INFO main bae_shell::startup: BAE 0.2.13 (x86_64-windows, release)
+2026-12-30T17:22:37.755156Z  INFO main bae_shell::cep: CEP extension folders ["D:\\a\\_temp\\out\\windows\\box\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-30T17:22:37.755245Z  INFO bae-ui-fonts bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (5.8 ms)
+2026-12-30T17:22:37.756560Z  INFO         main bae_agent::http: MCP endpoint on http://127.0.0.1:62460/mcp
+2026-12-30T17:22:37.756598Z  INFO         main bae_shell::agent_host: MCP endpoint on http://127.0.0.1:62460/mcp
+2026-12-30T17:22:37.790092Z  INFO         main bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T17:22:37.790252Z  WARN         main bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T17:22:37.828858Z  INFO         main bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T17:22:37.831964Z  INFO         main bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-30T17:22:37.832902Z  WARN bae-audio-device bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T17:22:37.859109Z  WARN      bae-warm-up bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-30T17:22:37.861503Z  INFO       font names bae_shell: the names of 262 fonts read in 1µs
+2026-12-30T17:22:39.881733Z  INFO     bae-aex-scan bae_aex_host::windows: D:\a\_temp\out\windows\box\Plug-ins\opens_windows.aex waits for the user: BAE asks: Is it all right?
+2026-12-30T17:22:55.583250Z  INFO     bae-aex-scan bae_aex: AE plug-ins: 1 effects
+2026-12-30T17:23:01.912136Z  INFO    mcp-http-conn bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-30T17:23:06.096238Z  WARN     bae-aex-idle bae_aex::effect::idle: Opens Windows: its idle hooks took 314 ms, 0 of them for its scripts; BAE went on meanwhile

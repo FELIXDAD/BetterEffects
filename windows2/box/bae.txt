@@ -1,0 +1,16 @@
+2026-12-30T17:25:32.452191Z  INFO bae_shell::startup: BAE 0.2.13 (x86_64-windows, release)
+2026-12-30T17:25:32.461821Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\_temp\\out\\windows2\\box\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-30T17:25:32.463306Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (7.0 ms)
+2026-12-30T17:25:32.463488Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:62564/mcp
+2026-12-30T17:25:32.463535Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:62564/mcp
+2026-12-30T17:25:32.495373Z  INFO bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T17:25:32.495762Z  WARN bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T17:25:32.530387Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T17:25:32.533254Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-30T17:25:32.534219Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T17:25:32.549896Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-30T17:25:32.552545Z  INFO bae_shell: the names of 262 fonts read in 1µs
+2026-12-30T17:25:34.060200Z  INFO bae_aex_host::windows: D:\a\_temp\out\windows2\box\Plug-ins\opens_windows.aex waits for the user: BAE asks: Is it all right?
+2026-12-30T17:25:49.749227Z  INFO bae_aex: AE plug-ins: 1 effects
+2026-12-30T17:25:56.136742Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-30T17:26:00.219128Z  WARN bae_aex::effect::idle: Opens Windows: its idle hooks took 336 ms, 0 of them for its scripts; BAE went on meanwhile

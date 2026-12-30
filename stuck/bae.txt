@@ -1,0 +1,32 @@
+2026-12-30T17:26:31.600730Z  INFO bae_shell::startup: BAE 0.2.13 (x86_64-windows, release)
+2026-12-30T17:26:31.603796Z  INFO bae_aex: AE plug-ins: 0 effects
+2026-12-30T17:26:31.608288Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\_temp\\out\\stuck\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-30T17:26:31.608341Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (5.8 ms)
+2026-12-30T17:26:31.609602Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:62604/mcp
+2026-12-30T17:26:31.609647Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:62604/mcp
+2026-12-30T17:26:31.640108Z  INFO bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T17:26:31.640511Z  WARN bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T17:26:31.671213Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T17:26:31.674430Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-30T17:26:31.675465Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T17:26:31.681700Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-30T17:26:31.688819Z  INFO bae_shell: the names of 262 fonts read in 1µs
+2026-12-30T17:26:31.790682Z  INFO bae_aex_runner: starting D:\a\_temp\out\stuck\Plug-ins\stays.aex pid=712
+2026-12-30T17:26:31.872429Z  INFO bae_aex_runner: starting D:\a\_temp\out\stuck\Plug-ins\stays.aex pid=8308
+2026-12-30T17:26:31.873610Z  INFO bae_aex::stay: AE plug-in stays started in 113.4887ms: idle time true, commands ["BAE Stays"]
+2026-12-30T17:26:40.989133Z  INFO bae_shell::view_state: opened D:\a\_temp\eyes.aep
+2026-12-30T17:26:40.989540Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T17:26:40.989565Z  INFO loro_internal::oplog::change_store::block_encode:   header 16 bytes
+2026-12-30T17:26:40.989570Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 74 bytes
+2026-12-30T17:26:40.989574Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 2333 bytes
+2026-12-30T17:26:40.989578Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 12279 bytes
+2026-12-30T17:26:40.989582Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 60 bytes
+2026-12-30T17:26:40.989586Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2070 bytes
+2026-12-30T17:26:40.989590Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T17:26:40.989594Z  INFO loro_internal::oplog::change_store::block_encode:   values: 16911 bytes
+2026-12-30T17:26:41.599466Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-30T17:27:25.552831Z  INFO bae_gpu::warm_up: warm-up done in 54s (audio output 124µs, fonts 9ms, font names 36µs, vector renderer 700ns, built-in script panels 56ms, compositor (text and shapes) 2s, vertical text 505µs, compositor 32s, expressions 26ms, Photoshop decoder 64µs, Windows movie decoders 378ms, render queue templates 38µs, Lumetri Scopes 2s, media browser thumbnails 79µs, footage focus watcher 54µs, import format registry 15µs, script prelude 2µs, animation preset directory 40µs, AE plug-in frames 1s, conformed audio and media index 77µs, disk preview cache 243µs, compositor (blend modes) 2µs, motion tracker 15s, vision sequence renderer 1µs, content-aware fill target 24µs, agent frames 2s)
+2026-12-30T17:27:27.197617Z  WARN bae_shell::shell::win_stuck: the window of the plug-in stays does not answer
+2026-12-30T17:27:28.863270Z  WARN bae_shell::shell::win_stuck: the user ends the plug-in stays
+2026-12-30T17:27:28.873917Z  WARN bae_plugin::native: Plugin stays stopped working and was disabled for this session: the plug-in crashed (exit code 1)
+2026-12-30T17:27:31.808632Z  INFO bae_shell::shell: the window was drawn 248 times in 60 s without input: bae/src/ui/workspace.rs:1742 116×, once more 80×, bae/src/shell/mod.rs:1558 54×, bae/src/shell/mod.rs:6291 50×, egui-0.36.2/src/context.rs:538 19×

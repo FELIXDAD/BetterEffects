@@ -1,0 +1,31 @@
+2026-12-30T17:29:53.171304Z  INFO bae_shell::startup: BAE 0.2.13 (x86_64-windows, release)
+2026-12-30T17:29:53.171461Z  WARN bae_shell::session: the last session did not end normally; system crash reports kept: none
+2026-12-30T17:29:53.175564Z  INFO bae_aex: AE plug-ins: 0 effects
+2026-12-30T17:29:53.178027Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\_temp\\out\\menus\\command\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-30T17:29:53.179446Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (6.0 ms)
+2026-12-30T17:29:53.179527Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:62773/mcp
+2026-12-30T17:29:53.179559Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:62773/mcp
+2026-12-30T17:29:53.209324Z  INFO bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T17:29:53.209499Z  WARN bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T17:29:53.215043Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T17:29:53.217983Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-30T17:29:53.219159Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T17:29:53.269919Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-30T17:29:53.274132Z  INFO bae_shell: the names of 262 fonts read in 2µs
+2026-12-30T17:29:57.442549Z  INFO bae_gpu::warm_up: warm-up done in 4s (audio output 1ms, fonts 54ms, font names 246µs, vector renderer 700ns, built-in script panels 63ms, compositor (text and shapes) 34ms, vertical text 512µs, compositor 1s, expressions 6ms, Photoshop decoder 70µs, Windows movie decoders 170ms, render queue templates 77µs, Lumetri Scopes 13ms, media browser thumbnails 236µs, footage focus watcher 64µs, import format registry 2µs, script prelude 9µs, animation preset directory 2ms, AE plug-in frames 868ms, conformed audio and media index 248µs, disk preview cache 491µs, compositor (blend modes) 2µs, motion tracker 152ms, vision sequence renderer 2µs, content-aware fill target 32µs, agent frames 2s)
+2026-12-30T17:30:06.599474Z  INFO bae_shell::view_state: opened D:\a\_temp\eyes.aep
+2026-12-30T17:30:06.599746Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T17:30:06.599774Z  INFO loro_internal::oplog::change_store::block_encode:   header 16 bytes
+2026-12-30T17:30:06.599780Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 74 bytes
+2026-12-30T17:30:06.599784Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 2333 bytes
+2026-12-30T17:30:06.599789Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 12605 bytes
+2026-12-30T17:30:06.599793Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 60 bytes
+2026-12-30T17:30:06.599798Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2070 bytes
+2026-12-30T17:30:06.599802Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T17:30:06.599806Z  INFO loro_internal::oplog::change_store::block_encode:   values: 16911 bytes
+2026-12-30T17:30:06.608387Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-30T17:30:15.331767Z  INFO bae_ui_motion::footage_status: looked at 1 files for whether a decoder is missing in 9.8µs
+2026-12-30T17:30:21.524294Z  WARN bae_render::exec::submitter: part 1 waited 2.0003787s for the GPU to do 4 nodes, 1 parts left
+2026-12-30T17:30:23.202999Z  INFO bae_aex_runner: starting D:\a\_temp\out\menus\Plug-ins\stays.aex pid=1544
+2026-12-30T17:30:23.204422Z  INFO bae_aex::stay: AE plug-in stays started in 22.719ms: idle time false, commands ["BAE Stays"]
+2026-12-30T17:30:30.404055Z  WARN bae_render::exec::submitter: part 5 waited 2.0180378s for the GPU to do 2 nodes, 1 parts left

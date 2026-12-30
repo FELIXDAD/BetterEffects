@@ -1,0 +1,44 @@
+starts 872
+starts 3572
+registered Ann 安
+starts 8396
+draws
+draws
+draws
+draws
+idles
+starts 7972
+asks for change in AE's window
+starts 9052
+asks for change in AE's window
+draws
+change answered 6
+draws
+idles
+asks for change in AE's window
+draws
+draws
+idles
+starts 4952
+is stuck
+starts 1048
+draws
+is stuck
+draws
+idles
+draws
+starts 2032
+draws
+idles
+asks for update in AE's window
+draws
+starts 4436
+asks for update in AE's window
+update answered 6
+draws
+asks for idle in AE's window
+starts 2384
+asks for idle in AE's window
+idle answered 6
+idles
+draws

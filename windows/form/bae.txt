@@ -1,0 +1,26 @@
+2026-12-30T17:20:42.845824Z  INFO bae_shell::startup: BAE 0.2.13 (x86_64-windows, release)
+2026-12-30T17:20:42.856162Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\_temp\\out\\windows\\form\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-30T17:20:42.857754Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:62399/mcp
+2026-12-30T17:20:42.857808Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:62399/mcp
+2026-12-30T17:20:42.857794Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (6.4 ms)
+2026-12-30T17:20:42.892978Z  INFO bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T17:20:42.893412Z  WARN bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T17:20:42.937812Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T17:20:42.941555Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-30T17:20:42.942841Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T17:20:42.947116Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-30T17:20:42.956548Z  INFO bae_shell: the names of 262 fonts read in 2µs
+2026-12-30T17:20:48.475608Z  INFO bae_aex_host::windows: D:\a\_temp\out\windows\form\Plug-ins\opens_windows.aex waits for the user: BAE Registration: Your name:
+2026-12-30T17:21:03.328464Z  INFO bae_aex: AE plug-ins: 1 effects
+2026-12-30T17:21:10.218351Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-30T17:21:14.907150Z  WARN bae_aex::effect::idle: Opens Windows: its idle hooks took 313 ms, 0 of them for its scripts; BAE went on meanwhile
+2026-12-30T17:21:26.863370Z  WARN bae_shell::shell::dialogs: a plug-in ended and left BAE's window without input: given back
+2026-12-30T17:21:26.863439Z  WARN bae_shell::shell::aex_dialog: an AE plug-in did not answer a change: the plug-in crashed (exit code 9)
+2026-12-30T17:21:43.055932Z  INFO bae_shell::shell: the window was drawn 325 times in 60 s without input: bae-ui-motion/src/viewer/mod.rs:1992 185×, bae/src/shell/mod.rs:1558 78×, once more 68×, bae/src/ui/workspace.rs:1742 50×, bae/src/shell/mod.rs:6291 37×
+2026-12-30T17:21:47.800599Z  WARN bae_shell::shell::win_stuck: the window of the plug-in Opens Windows does not answer
+2026-12-30T17:21:48.948829Z  WARN bae_shell::shell::win_stuck: the user ends the plug-in Opens Windows
+2026-12-30T17:21:48.960372Z  WARN bae_shell::shell::aex_dialog: an AE plug-in did not answer a change: the plug-in crashed (exit code 1)
+2026-12-30T17:21:52.917801Z  INFO bae_aex_host::windows: D:\a\_temp\out\windows\form\Plug-ins\opens_windows.aex waits for the user: BAE asks: Is it all right?
+2026-12-30T17:21:54.183704Z  INFO bae_gpu::warm_up: warm-up done in 71s (audio output 2ms, fonts 6ms, font names 50µs, vector renderer 500ns, built-in script panels 58ms, compositor (text and shapes) 2s, vertical text 509µs, compositor 35s, expressions 26ms, Photoshop decoder 74µs, Windows movie decoders 39ms, render queue templates 27µs, Lumetri Scopes 3s, media browser thumbnails 74µs, footage focus watcher 27µs, import format registry 14µs, script prelude 2µs, animation preset directory 26µs, AE plug-in frames 2µs, conformed audio and media index 27µs, disk preview cache 160µs, compositor (blend modes) 4µs, motion tracker 28s, vision sequence renderer 1µs, content-aware fill target 24µs, agent frames 2s)
+2026-12-30T17:22:06.606364Z  INFO bae_aex_host::windows: D:\a\_temp\out\windows\form\Plug-ins\opens_windows.aex waits for the user: BAE asks: Is it all right?
+2026-12-30T17:22:13.204107Z  WARN bae_aex::effect::idle: Opens Windows: its idle hooks took 7402 ms, 0 of them for its scripts; BAE went on meanwhile

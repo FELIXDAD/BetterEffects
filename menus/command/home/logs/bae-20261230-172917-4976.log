@@ -1,0 +1,16 @@
+2026-12-30T17:29:17.325209Z  INFO main bae_shell::startup: BAE 0.2.13 (x86_64-windows, release)
+2026-12-30T17:29:17.330191Z  INFO bae-aex-scan bae_aex: AE plug-ins: 0 effects
+2026-12-30T17:29:17.332508Z  INFO         main bae_shell::cep: CEP extension folders ["D:\\a\\_temp\\out\\menus\\command\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-30T17:29:17.333427Z  INFO bae-ui-fonts bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (5.0 ms)
+2026-12-30T17:29:17.334075Z  INFO         main bae_agent::http: MCP endpoint on http://127.0.0.1:62757/mcp
+2026-12-30T17:29:17.334111Z  INFO         main bae_shell::agent_host: MCP endpoint on http://127.0.0.1:62757/mcp
+2026-12-30T17:29:17.363722Z  INFO         main bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T17:29:17.363871Z  WARN         main bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T17:29:17.400366Z  INFO         main bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T17:29:17.404120Z  INFO         main bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-30T17:29:17.405225Z  WARN bae-audio-device bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T17:29:17.414181Z  WARN      bae-warm-up bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-30T17:29:17.417035Z  INFO       font names bae_shell: the names of 262 fonts read in 2µs
+2026-12-30T17:29:17.515887Z  INFO bae-aex-runner-log bae_aex_runner: starting D:\a\_temp\out\menus\Plug-ins\stays.aex pid=508
+2026-12-30T17:29:17.517299Z  INFO       bae-aex-scan bae_aex::stay: AE plug-in stays started in 31.6288ms: idle time false, commands ["BAE Stays"]
+2026-12-30T17:29:50.020124Z  INFO        bae-warm-up bae_gpu::warm_up: warm-up done in 33s (audio output 215µs, fonts 12ms, font names 86µs, vector renderer 600ns, built-in script panels 58ms, compositor (text and shapes) 2s, vertical text 497µs, compositor 18s, expressions 6ms, Photoshop decoder 73µs, Windows movie decoders 10ms, render queue templates 60µs, Lumetri Scopes 1s, media browser thumbnails 88µs, footage focus watcher 62µs, import format registry 3µs, script prelude 10µs, animation preset directory 173µs, AE plug-in frames 1s, conformed audio and media index 77µs, disk preview cache 203µs, compositor (blend modes) 2µs, motion tracker 9s, vision sequence renderer 3µs, content-aware fill target 34µs, agent frames 1s)
