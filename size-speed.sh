@@ -24,9 +24,10 @@ function native_paste() {
 function measure() {
   for version in old new new old old new; do
     echo "$1 $version"
-    HOME="$BAE_HOME" ROUNDS=1 "$P/$1-$version"
+    HOME="$BAE_HOME" ROUNDS=1 "$P/$1-$version" || { echo "timing failed $1"; failed=1; return 0; }
   done
 }
+failed=0
 cargo test --locked --release -p bae-platform --lib both_logging_apis
 pick_revision dd73784fadaa4508c087ed3e3d10f63868659aec
 cp "$P/size_snapshot.rs" crates/bae-effects/examples/
@@ -71,3 +72,12 @@ for level in 3 s; do
   cp target/release/examples/models_probe "$P/models-$tag"
 done
 measure models
+mkdir -p crates/bae-sync/examples
+sed -n '1,218p' crates/bae-sync/tests/conflicts.rs | sed 's|^mod common;|#[path = "../tests/common/mod.rs"] mod common;|' > crates/bae-sync/examples/sync_probe.rs
+cat "$P/sync_probe.rs" >> crates/bae-sync/examples/sync_probe.rs
+cargo build --locked --release -p bae-sync --example sync_probe
+cp target/release/examples/sync_probe "$P/sync-old"
+cargo --config 'profile.release.package.bae-sync.opt-level="z"' build --locked --release -p bae-sync --example sync_probe
+cp target/release/examples/sync_probe "$P/sync-new"
+measure sync
+exit "$failed"
