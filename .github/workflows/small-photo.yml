@@ -1,0 +1,41 @@
+name: Standalone photo reader
+on:
+  push:
+    branches: [tmp/small-1231-photo]
+permissions: {contents: read}
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+  CARGO_PROFILE_RELEASE_DEBUG: 0
+  PYTHONUTF8: 1
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Build standalone test
+        shell: pwsh
+        run: |
+          Copy-Item probe/photo_directions.rs crates/bae-media/tests/
+          cargo test --release --locked -p bae-media --test photo_directions --no-run
+          if ($LASTEXITCODE) {throw "build failed"}
+          $app=@(Get-ChildItem target/release/deps/photo_directions-*.exe)
+          if ($app.Count -ne 1) {throw "test count"}
+          Copy-Item $app[0].FullName probe/photo.exe
+          Remove-Item probe/photo_directions.rs
+      - name: Verify the test entry point and system codec response
+        shell: pwsh
+        run: |
+          $env:PHOTO_DIR=(Resolve-Path probe).Path
+          $env:BAE_HOME="$env:RUNNER_TEMP\isolated"
+          $env:HOME=$env:BAE_HOME
+          $names=& probe/photo.exe --list
+          if ($LASTEXITCODE -or "$names" -notmatch 'photo_directions: test') {throw "entry point"}
+          python -c "import subprocess as s; p=s.run(['probe/photo.exe','--test-threads=1','--nocapture'],capture_output=True); print(p.stdout,p.stderr); assert p.returncode==0 or (p.returncode==101 and (b'Cannot read HEIC' in p.stderr or b'No Mac reference' in p.stderr))"
+          if ($LASTEXITCODE) {throw "unexpected reader failure"}
+          if (Test-Path probe/win) {Remove-Item probe/win -Recurse}
+      - uses: actions/upload-artifact@v4
+        with: {name: photo, path: probe/, retention-days: 2, if-no-files-found: error}
