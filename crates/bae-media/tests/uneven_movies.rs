@@ -73,6 +73,11 @@ fn every_way(formats: &MediaFormats) {
                 eprintln!("SKIP {name}: {reason}");
                 None
             }
+            // (The system's reader on a Mac takes no fragments that begin without an edit.)
+            Err(MediaError::DecoderComponentRequired) if cfg!(target_os = "macos") => {
+                eprintln!("SKIP {name}: for the decoder component");
+                None
+            }
             Err(error) => panic!("{name}: {error}"),
         };
         let Some(mut source) = open() else { continue };
@@ -116,7 +121,6 @@ fn every_way(formats: &MediaFormats) {
 
 /// The system's own decoder.
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "not looked at on a Mac yet")]
 fn each_frame_shows_its_picture_or_the_one_before() {
     every_way(&MediaFormats::builtin());
 }
