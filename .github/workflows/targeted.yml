@@ -1,0 +1,47 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  temporal:
+    runs-on: macos-15
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - run: |
+          mkdir -p results
+          sed -i.bak '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+          cargo test --locked -p bae-aex-runner --lib -- smart_render_replans_missing_times a_layer_parameters_layer_at_the_steps_before a_layer_at_another_time_asked_for_when_rendering the_layer_before_it_starts_has_no_pixels a_frame_is_not_drawn_again_for_ever --test-threads=1 --nocapture 2>&1 | tee results/after.txt
+          cargo test --locked -p bae-plugin --lib repeated_render_errors_are_announced_once_per_plugin 2>&1 | tee results/notices.txt
+      - run: |
+          set -o pipefail
+          cargo clippy --locked -p bae-aex-runner -p bae-plugin --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+        if: always()
+      - run: |
+          set -o pipefail
+          git fetch --depth 1 origin 03d5d079d65a59dcd36a9248553934faab2bf2bb
+          git checkout FETCH_HEAD -- crates/bae-render/src/graph.rs
+          cargo test --locked -p bae-render --test effect_inputs -- an_adjustment_reads_the_backdrop_past_its_out_point --test-threads=1 --nocapture 2>&1 | tee results/before-graph.txt || true
+          git checkout HEAD -- crates/bae-render/src/graph.rs
+          cargo test --locked -p bae-render --test effect_inputs -- an_adjustment_reads_the_backdrop_past_its_out_point a_stack_that_reads_other_times_is_planned_once a_layer_is_read_outside_its_time --test-threads=1 --nocapture 2>&1 | tee results/after-graph.txt
+        if: always()
+      - run: |
+          set -o pipefail
+          cargo clippy --locked -p bae-render --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy-graph.txt
+        if: always()
+      - run: |
+          set -o pipefail
+          git diff --exit-code HEAD -- crates
+          cargo build --locked --release -p bae -p bae-aex-runner --bins 2>&1 | tee results/build.txt
+          cp target/release/bae target/release/bae-aex-runner results/
+          shasum -a 256 results/bae* > results/sha256.txt
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: temporal-green, path: results, retention-days: 2 }
