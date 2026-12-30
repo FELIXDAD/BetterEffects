@@ -349,6 +349,12 @@ pub trait MediaFormat: Send + Sync {
     /// Opens `path` as a single file (the caller handles sequences).
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError>;
 
+    /// Open an independent sound stream for a registered movie reader.
+    /// Return `None` if this reader has no sound for this file.
+    fn open_audio(&self, _path: &Path) -> Result<Option<crate::audio::AudioReader>, MediaError> {
+        Ok(None)
+    }
+
     /// Opens a source for metadata. Movie formats defer allocating decoder
     /// surfaces until the first frame request, after budget admission.
     fn open_for_library(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
@@ -381,6 +387,36 @@ pub struct MediaFormats {
 }
 
 static INSTALLED: OnceLock<Vec<Arc<dyn MediaFormat>>> = OnceLock::new();
+
+/// Called only after the native, system and optional audio readers declined.
+pub(crate) fn installed_audio(
+    path: &Path,
+) -> Result<Option<crate::audio::AudioReader>, MediaError> {
+    let Some(readers) = INSTALLED.get() else {
+        return Ok(None);
+    };
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return Ok(None);
+    };
+    let mut failure = None;
+    for reader in readers {
+        if reader
+            .extensions()
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
+            && reader.accepts(path)
+        {
+            match reader.open_audio(path) {
+                Ok(Some(stream)) => return Ok(Some(stream)),
+                Ok(None) => {}
+                Err(e) => {
+                    failure.get_or_insert(e);
+                }
+            }
+        }
+    }
+    failure.map_or(Ok(None), Err)
+}
 
 impl fmt::Debug for MediaFormats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
