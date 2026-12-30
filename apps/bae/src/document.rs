@@ -117,6 +117,7 @@ pub struct Document {
     /// embedded in it (`bae-package`).
     assets: AssetLocator,
     commands: CommandRegistry,
+    panel_plugins: Option<bae_plugin::PluginRuntime>,
     module_commands: Option<Arc<bae_app::Registry<dyn bae_model::DynCommand>>>,
     author: AuthorId,
     /// Each line's sublayer versions when the project was last opened or
@@ -697,6 +698,7 @@ impl Document {
                 commands
             },
             author: local_author(),
+            panel_plugins: None,
             module_commands: None,
             history,
             variants: None,
@@ -740,6 +742,7 @@ impl Document {
     /// command crates such as `bae-motion`). Built-in ids are kept.
     pub fn add_module_commands(&mut self, app: &bae_app::App) {
         self.variants = app.get_registry::<bae_ui::CommandVariant>();
+        self.panel_plugins = app.resource::<bae_plugin::PluginRuntime>().cloned();
         self.module_commands = app.get_registry::<dyn bae_model::DynCommand>();
     }
 

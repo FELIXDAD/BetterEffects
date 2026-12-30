@@ -48,7 +48,8 @@ pub fn update_auto_values(
     out
 }
 
-fn comps(v: &Value) -> Option<Vec<f64>> {
+/// Numeric components used by temporal ease speeds.
+pub fn components(v: &Value) -> Option<Vec<f64>> {
     Some(match v {
         Value::Float(x) => vec![*x],
         Value::Vec2(x) => x.to_vec(),
@@ -66,7 +67,7 @@ pub fn auto_bezier_temporal(keys: &mut BTreeMap<Time, Keyframe>) {
     }
     let list: Vec<(f64, Vec<f64>)> = keys
         .iter()
-        .filter_map(|(t, k)| Some((t.as_seconds(), comps(&k.value)?)))
+        .filter_map(|(t, k)| Some((t.as_seconds(), components(&k.value)?)))
         .collect();
     if list.len() != keys.len() || list.len() < 2 {
         return;

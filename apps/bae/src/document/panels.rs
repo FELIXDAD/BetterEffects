@@ -8,6 +8,23 @@ use serde_json::Value;
 use std::sync::Arc;
 
 impl Host for Document {
+    fn effect(&self, name: &str) -> Option<Arc<bae_model::EffectDef>> {
+        let runtime = self.panel_plugins.as_ref()?;
+        if bae_model::effect::is_pseudo(name) || bae_model::effect::registered_name(name) != name {
+            return None;
+        }
+        runtime.with_host(|host| {
+            let defs = runtime.registries().definitions.snapshot();
+            let entry = defs.iter().find(|e| e.item().match_name == name)?;
+            if let bae_app::Owner::Plugin(id) = entry.owner()
+                && host.get(id)?.scope == bae_plugin::Scope::Project
+            {
+                return None;
+            }
+            Some(entry.item().clone())
+        })
+    }
+
     fn command(&self, id: &str) -> Option<Arc<dyn DynCommand>> {
         Document::command(self, id)
     }

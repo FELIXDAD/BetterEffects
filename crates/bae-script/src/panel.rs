@@ -15,6 +15,15 @@ mod tests;
 pub fn classify(id: &str) -> Option<Result<(), &'static str>> {
     Some(match id {
         "attr.set"
+        | "attr.set_animated"
+        | "effect.apply"
+        | "key.delete"
+        | "key.ease"
+        | "key.move"
+        | "key.reverse"
+        | "key.set_interpolation"
+        | "key.ease_curve"
+        | "text.set_text"
         | "attr.set_at"
         | "attr.set_many"
         | "camera.create_orbit_null"
@@ -132,8 +141,7 @@ pub fn classify(id: &str) -> Option<Result<(), &'static str>> {
         | "text.remove_animators"
         | "text.set_box"
         | "text.set_path"
-        | "text.set_style"
-        | "text.set_text" => Err("May supply fonts, text documents or other resources"),
+        | "text.set_style" => Err("May supply fonts, text documents or other resources"),
         "content.duplicate"
         | "content.paste"
         | "effect.paste"
@@ -161,9 +169,7 @@ pub fn classify(id: &str) -> Option<Result<(), &'static str>> {
         | "version.revert" => Err("Changes edit authority, versions or the layer stack"),
         "attr.clear"
         | "attr.constrain"
-        | "attr.set_animated"
         | "camera.create_stereo_rig"
-        | "effect.apply"
         | "effect.renumber_params"
         | "effect.reset"
         | "essential.add"
@@ -172,13 +178,8 @@ pub fn classify(id: &str) -> Option<Result<(), &'static str>> {
         | "essential.move"
         | "essential.remove"
         | "essential.rename"
-        | "key.delete"
-        | "key.ease"
         | "key.exponential_scale"
-        | "key.move"
         | "key.remove"
-        | "key.reverse"
-        | "key.set_interpolation"
         | "layer.create_3d_instance"
         | "layer.null_controllers"
         | "light.create_environment_background"
@@ -223,23 +224,72 @@ fn numeric(edit: &Json, value: &Json) -> bool {
     let Some(attr) = edit["attr"].as_str() else {
         return false;
     };
-    let allowed = matches!(
-        attr,
-        "transform:anchor"
-            | "transform:position"
-            | "transform:rotation"
-            | "transform:scale"
-            | "transform:opacity"
-            | "transform:orientation"
-    ) || bae_model::effect::param_id(attr).is_some();
-    allowed
+    (transform(attr) || bae_model::effect::param_id(attr).is_some())
         && matches!(
             value["type"].as_str(),
             Some("float" | "int" | "bool" | "vec2" | "vec3" | "color")
         )
 }
+fn transform(attr: &str) -> bool {
+    matches!(
+        attr,
+        "transform:anchor_point"
+            | "transform:position"
+            | "transform:rotation"
+            | "transform:scale"
+            | "transform:opacity"
+            | "transform:orientation"
+    )
+}
 
-fn check(id: &str, cmd: &dyn DynCommand, params: &Json) -> Result<(), String> {
+fn only(params: &Json, fields: &[&str]) -> bool {
+    params
+        .as_object()
+        .is_some_and(|m| m.keys().all(|k| fields.contains(&k.as_str())))
+}
+
+fn animation(host: &impl Host, key: &Json) -> bool {
+    use bae_model::{ParamKind, PrimPath, PrimType, effect};
+    let (Some(path), Some(attr)) = (key["path"].as_str(), key["attr"].as_str()) else {
+        return false;
+    };
+    let Ok(path) = PrimPath::new(path) else {
+        return false;
+    };
+    let Some(prim) = host.stage().prim(&path) else {
+        return false;
+    };
+    if prim.attr(attr).is_some_and(|s| s.expression.is_some()) {
+        return false;
+    }
+    if transform(attr) {
+        return prim.is_a(&PrimType::LAYER);
+    }
+    let Some(id) = effect::param_id(attr) else {
+        return false;
+    };
+    if attr != effect::param_attr(id) || !prim.is_a(&PrimType::EFFECT) {
+        return false;
+    }
+    let Some(name) = prim.value("match_name").and_then(|v| v.as_str()) else {
+        return false;
+    };
+    host.effect(name).is_some_and(|d| {
+        d.param(id).is_some_and(|p| {
+            !p.flags.cannot_animate
+                && matches!(
+                    p.kind,
+                    ParamKind::Slider { .. }
+                        | ParamKind::Angle
+                        | ParamKind::Color
+                        | ParamKind::Point
+                        | ParamKind::Point3d
+                )
+        })
+    })
+}
+
+fn check(host: &impl Host, id: &str, cmd: &dyn DynCommand, params: &Json) -> Result<(), String> {
     crate::host::check_command(id, cmd, params)?;
     classify(id).ok_or("command unavailable to panels")??;
     if cmd.info().owner.is_some() || cmd.info().id != id {
@@ -259,7 +309,42 @@ fn check(id: &str, cmd: &dyn DynCommand, params: &Json) -> Result<(), String> {
     {
         return Err("expected command parameters without host controls".into());
     }
+    let fields = |names: &[&str]| only(params, names);
+    let keys = || {
+        params["keys"].as_array().is_some_and(|v| {
+            !v.is_empty()
+                && v.iter()
+                    .all(|k| only(k, &["path", "attr", "time"]) && animation(host, k))
+        })
+    };
     let valid = match id {
+        "attr.set_animated" => {
+            fields(&["attr", "path", "time", "animated"]) && animation(host, params)
+        }
+        "key.ease" => {
+            fields(&["keys", "mode", "influence"])
+                && params
+                    .get("influence")
+                    .is_none_or(|v| v.as_f64().is_some_and(|n| (0.1..=100.).contains(&n)))
+                && keys()
+        }
+        "key.ease_curve" => fields(&["keys", "curve"]) && keys(),
+        "key.move" => fields(&["keys", "delta"]) && keys(),
+        "key.delete" | "key.reverse" => fields(&["keys"]) && keys(),
+        "key.set_interpolation" => {
+            fields(&["keys", "interp_in", "interp_out", "keep_curve"])
+                && (params["interp_in"].is_string() || params["interp_out"].is_string())
+                && keys()
+        }
+        "text.set_text" => fields(&["layer", "text", "time"]) && params["text"].is_string(),
+        "effect.apply" => {
+            fields(&["layers", "match_name", "index"])
+                && params["layers"].as_array().is_some_and(|ls| !ls.is_empty())
+                && params["match_name"]
+                    .as_str()
+                    .and_then(|n| host.effect(n))
+                    .is_some()
+        }
         "attr.set" | "attr.set_at" => numeric(params, &params["value"]),
         "key.set" => numeric(params, &params["keyframe"]["value"]),
         "attr.set_many" => params["edits"]
@@ -305,6 +390,10 @@ impl Batch {
 
 /// Access to the open document, never to the shell's menu or file handlers.
 pub trait Host {
+    /// An exact match from built-ins or an active installed package.
+    fn effect(&self, _name: &str) -> Option<Arc<bae_model::EffectDef>> {
+        None
+    }
     /// Resolve an id in the document registry.
     fn command(&self, id: &str) -> Option<Arc<dyn DynCommand>>;
     /// What is currently visible, including when viewing a saved version.
@@ -359,7 +448,7 @@ pub fn dispatch(
             let mut batch = Vec::with_capacity(steps.len());
             for Step { id, params } in steps {
                 let cmd = host.command(&id).ok_or("unknown command")?;
-                check(&id, &*cmd, &params)?;
+                check(host, &id, &*cmd, &params)?;
                 batch.push((cmd, params));
             }
             host.apply(label, Batch(batch))

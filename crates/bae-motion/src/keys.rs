@@ -689,6 +689,107 @@ impl Command for EaseKeys {
 
 // ---------------------------------------------------------------------------
 
+pub struct EaseCurve;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EaseCurveParams {
+    pub keys: Vec<KeyRef>,
+    /// Normalized cubic handles [x1, y1, x2, y2]. X in 0..=1, Y in -10..=10.
+    pub curve: [f64; 4],
+}
+
+impl Command for EaseCurve {
+    type Params = EaseCurveParams;
+    type Output = ();
+    const ID: &'static str = "key.ease_curve";
+    const TITLE: &'static str = "Apply Ease Curve";
+    const DESCRIPTION: &'static str = "Apply cubic Bezier handles between adjacent selected keys of each property. Equal values are left alone.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
+        use bae_anim::{Curve, CurveKind, edit::components};
+        let [x1, y1, x2, y2] = p.curve;
+        if ![x1, x2].iter().all(|x| (0.0..=1.).contains(x))
+            || ![y1, y2].iter().all(|y| (-10.0..=10.).contains(y))
+        {
+            return Err(fail("curve handles are outside their range"));
+        }
+        ensure_unlocked(tx.stage(), p.keys.iter().map(|k| &k.path))?;
+        for ((path, attr), mut times) in group(&p.keys) {
+            let mut spec = animated_spec(tx, &path, &attr, &times)?;
+            let kind = bae_anim::schema::curve_kind(&attr, &spec);
+            let shared = kind == CurveKind::Spatial
+                || spec
+                    .keyframes
+                    .values()
+                    .any(|k| matches!(k.value, Value::Color(_)));
+            let ways = shared.then(|| Curve::new(&spec.keyframes, kind).unwrap().ways());
+            times.sort_unstable();
+            let all: Vec<_> = spec.keyframes.keys().copied().collect();
+            let mut changed = false;
+            for (i, pair) in all.windows(2).enumerate() {
+                let (a, b) = (pair[0], pair[1]);
+                if !pair.iter().all(|t| times.binary_search(t).is_ok()) {
+                    continue;
+                }
+                let (first, last) = (&spec.keyframes[&a], &spec.keyframes[&b]);
+                if first.value == last.value {
+                    continue;
+                }
+                if first.flags.roving || last.flags.roving {
+                    return Err(fail("fix roving keyframe times before easing"));
+                }
+                let dt = b.0.abs_diff(a.0) as f64 / Time::FLICKS_PER_SECOND as f64;
+                let rates = if kind == CurveKind::Turn {
+                    vec![1.]
+                } else if let Some(ways) = &ways {
+                    vec![ways[i] / dt]
+                } else {
+                    let values = |k: &Keyframe| match &k.value {
+                        Value::Int(n) => Ok(vec![*n as f64]),
+                        v => components(v).ok_or_else(|| fail("expected numeric keyframes")),
+                    };
+                    let (u, v) = (values(first)?, values(last)?);
+                    if u.len() != v.len() {
+                        return Err(fail("inconsistent keyframe dimensions"));
+                    }
+                    u.iter().zip(v).map(|(a, b)| (b - a) / dt).collect()
+                };
+                for (time, x, y, out) in [(a, x1, y1, true), (b, 1. - x2, 1. - y2, false)] {
+                    // A vertical handle needs nonzero influence for a finite AE speed.
+                    let width = if y == 0. { x } else { x.max(f64::EPSILON) };
+                    let slope = if width == 0. { 0. } else { y / width };
+                    let ease: Vec<_> = rates
+                        .iter()
+                        .map(|r| Ease {
+                            speed: r * slope,
+                            influence: width * 100.,
+                        })
+                        .collect();
+                    if ease.iter().any(|e| !e.speed.is_finite()) {
+                        return Err(fail("keyframe speed out of range"));
+                    }
+                    let k = spec.keyframes.get_mut(&time).unwrap();
+                    if out {
+                        k.interp_out = Interpolation::Bezier;
+                        k.ease_out = ease;
+                    } else {
+                        k.interp_in = Interpolation::Bezier;
+                        k.ease_in = ease;
+                    }
+                    k.flags.temporal_auto_bezier = false;
+                    k.flags.temporal_continuous = false;
+                }
+                changed = true;
+            }
+            if changed {
+                write_attr(tx, &path, &attr, spec)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct SetInterpolation;
 
 #[derive(Deserialize, JsonSchema)]

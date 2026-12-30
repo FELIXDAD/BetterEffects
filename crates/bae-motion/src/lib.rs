@@ -291,6 +291,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(SetMany),
         r.register(Constrain),
         r.register(EaseKeys),
+        r.register(keys::EaseCurve),
         r.register(SetInterpolation),
         r.register(MoveKeys),
         r.register(DeleteKeys),

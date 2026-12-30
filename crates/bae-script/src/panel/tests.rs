@@ -104,7 +104,10 @@ fn rejected(id: &str, params: Json) {
     let doc = Document::new();
     let command = doc.command(id).unwrap();
     // Check admission only. A regression must never actually touch a file or run a script.
-    assert!(check(id, &*command, &params).is_err(), "{id}: {params}");
+    assert!(
+        check(&doc, id, &*command, &params).is_err(),
+        "{id}: {params}"
+    );
 }
 
 #[test]
@@ -184,6 +187,73 @@ fn read_only_queries_are_not_commands() {
     let run = json!({"op":"run","steps":[{"id":"comp.create","params":{}}]});
     assert!(doc.call(Read, run).is_err());
     rejected("comp.create", json!({"by_itself":true}));
+}
+
+#[test]
+fn panel_tools_accept_only_reviewed_fields_and_keep_text_styles() {
+    let mut doc = Document::new();
+    let author = AuthorId::new("user:test").unwrap();
+    let mut make = |id: &str, params| {
+        doc.registry
+            .execute(&mut doc.stage, &author, id, params)
+            .unwrap()
+            .output
+    };
+    let comp = make("comp.create", json!({}))["path"].clone();
+    let layer = make(
+        "text.create",
+        json!({"comp":comp,"text":"a-b","font_size":30.0}),
+    )["path"]
+        .clone();
+    make(
+        "text.set_style",
+        json!({"layers":[layer],"range":{"start":1,"end":2},"style":{"font_size":50.0}}),
+    );
+    let path: bae_model::PrimPath = serde_json::from_value(layer.clone()).unwrap();
+    let source = |doc: &Document| match doc.stage.prim(&path).unwrap().value("text:source").unwrap()
+    {
+        bae_model::Value::TextDocument(d) => d.clone(),
+        _ => panic!(),
+    };
+    let before = source(&doc);
+    doc.call(Write,json!({"op":"run","steps":[{"id":"text.set_text","params":{"layer":layer,"text":"a新字b"}}]})).unwrap();
+    let after = source(&doc);
+    assert_eq!(after.style_at(0), before.style_at(0));
+    assert_eq!(after.style_at(2), before.style_at(1));
+    assert_eq!(after.style_at(3), before.style_at(2));
+    assert_eq!(after.style_at(2).font_size, 50.);
+    let key = json!({"path":layer,"attr":"transform:scale","time":0});
+    for id in [
+        "key.move",
+        "key.delete",
+        "key.reverse",
+        "key.ease",
+        "key.ease_curve",
+        "key.set_interpolation",
+    ] {
+        let c = doc.command(id).unwrap();
+        let mut p = json!({"keys":[key]});
+        if id == "key.set_interpolation" {
+            p["interp_in"] = json!("linear");
+        }
+        assert!(check(&doc, id, &*c, &p).is_ok(), "{id}");
+        p["keys"][0]["script"] = json!("1");
+        assert!(check(&doc, id, &*c, &p).is_err());
+        p["keys"][0] = json!({"path":layer,"attr":"file:original","time":0});
+        assert!(check(&doc, id, &*c, &p).is_err());
+    }
+    rejected(
+        "text.set_text",
+        json!({"layer":layer,"text":"hi","edits":[]}),
+    );
+    rejected(
+        "attr.set_animated",
+        json!({"path":layer,"attr":"param:0001","animated":true,"time":0}),
+    );
+    rejected(
+        "effect.apply",
+        json!({"layers":[layer],"match_name":"unknown"}),
+    );
 }
 
 #[test]

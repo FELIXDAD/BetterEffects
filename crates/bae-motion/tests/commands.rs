@@ -185,6 +185,74 @@ fn key(path: &PrimPath, attr: &str, t: i64) -> Json {
 }
 
 #[test]
+fn ease_curve_preserves_signed_speeds_and_overshoot_in_an_aep() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let layer = fx.layer(&comp, "solid", json!({}));
+    let attr = "transform:scale";
+    let mut keys = vec![];
+    for (t, x) in [(0, 100.), (2, 200.), (3, 200.), (4, 300.), (5, 400.)] {
+        let mut k = key(&layer, attr, t * SEC);
+        k["keyframe"] = json!(bae_model::Keyframe::linear(Value::Vec3([
+            x,
+            300. - x,
+            100.
+        ])));
+        fx.run("key.set", k);
+        if t != 4 {
+            keys.push(key(&layer, attr, t * SEC));
+        }
+    }
+    keys.reverse();
+    for bad in [[-0.1, 0., 0.5, 1.], [0., 0., 1., 10.1]] {
+        assert!(
+            fx.try_run("key.ease_curve", json!({"keys":keys,"curve":bad}))
+                .is_err()
+        );
+    }
+    fx.run(
+        "key.ease_curve",
+        json!({"keys":keys,"curve":[0.25,0.25,0.75,1.5]}),
+    );
+    let check = |stage: &Stage, layer: &PrimPath| {
+        let spec = query::attr_spec(stage, layer, attr).unwrap();
+        let a = &spec.keyframes[&Time::ZERO];
+        let b = &spec.keyframes[&Time(2 * SEC)];
+        assert_eq!((a.ease_out[0].speed, a.ease_out[1].speed), (50., -50.));
+        assert_eq!((b.ease_in[0].speed, b.ease_in[1].speed), (-100., 100.));
+        assert_eq!(
+            (a.ease_out[0].influence, b.ease_in[1].influence),
+            (25., 25.)
+        );
+        for t in [2, 3, 4] {
+            assert_eq!(
+                spec.keyframes[&Time(t * SEC)].interp_out,
+                Interpolation::Linear
+            );
+        }
+        let Some(Value::Vec3(v)) = query::sample_attr(stage, layer, attr, Time(7 * SEC / 4)) else {
+            panic!()
+        };
+        assert!(v[0] > 200. && v[1] < 100.);
+    };
+    check(&fx.stage, &layer);
+    let doc = bae_interop_ae::export::export(&fx.stage, &Default::default());
+    let bytes = bae_interop_ae::aep::encode(&doc, &|_: &str| None).unwrap();
+    let doc = bae_interop_ae::aep::read_aep(&bytes, "curve.aep").unwrap();
+    let mut back = Stage::new();
+    bae_interop_ae::open_document_into(&doc, "curve.aep".as_ref(), &mut back, &|_| None).unwrap();
+    check(
+        &back,
+        &query::comp_layers(&back, &query::comps(&back)[0])[0],
+    );
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(
+        query::attr_spec(&fx.stage, &layer, attr).unwrap().keyframes[&Time::ZERO].interp_out,
+        Interpolation::Linear
+    );
+}
+
+#[test]
 fn create_comp_defaults_and_names() {
     let mut fx = Fx::new();
     let a = fx.comp();
