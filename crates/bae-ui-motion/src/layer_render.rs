@@ -20,31 +20,17 @@ pub(crate) struct LayerRenderer {
     project: Option<PathBuf>,
 }
 
-/// The movie format with transparency this system writes.
-pub(crate) fn movie_format() -> ExportFormat {
-    if crate::render_queue::format_available(ExportFormat::ProRes4444) {
-        ExportFormat::ProRes4444
-    } else {
-        ExportFormat::QuickTimeAnimation
-    }
-}
-
 /// About how many bytes `frames` frames take.
 pub(crate) fn bytes_of(format: ExportFormat, size: [u32; 2], frames: usize) -> u64 {
     let pixels = u64::from(size[0]) * u64::from(size[1]);
-    // ProRes 4444 with alpha: about 330 Mbit/s for 1080p30, 422 not half of
-    // that. Animation packs flat pictures well and movies hardly at all.
-    let tenths = match format {
-        ExportFormat::ProRes4444 => 7,
-        ExportFormat::ProRes422 => 3,
-        ExportFormat::QuickTimeH264 => H264_BITS / 8 + 1,
-        _ => 20,
+    // ProRes 4444 with alpha: about 330 Mbit/s for 1080p30, 422 not half of that.
+    let tenths = if format == ExportFormat::ProRes422 {
+        3
+    } else {
+        7
     };
     pixels * frames as u64 * tenths / 10
 }
-
-/// Tenths of a bit for each pixel: enough that nobody sees it.
-const H264_BITS: u64 = 12;
 
 /// An error when the disk of `dir` has no room for `bytes`.
 pub(crate) fn room_for(dir: &Path, bytes: u64) -> Result<(), String> {
@@ -141,10 +127,6 @@ impl LayerRenderer {
             true => AudioOutput::Auto,
             false => AudioOutput::Off,
         };
-        if format == ExportFormat::QuickTimeH264 {
-            let pixels = u64::from(info.width) * u64::from(info.height);
-            settings.bit_rate = Some((pixels * H264_BITS / 10) * rate.as_f64().ceil() as u64);
-        }
         let mut evaluator = self.evaluator();
         let job = ExportJob {
             stage,

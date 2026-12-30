@@ -273,14 +273,20 @@ mod tests {
     };
 
     fn movie(path: &Path, reds: &[u8], size: (u32, u32), sound: bool) {
-        let mut settings = EncodeSettings::new(
-            path,
-            VideoCodec::Animation,
-            size.0,
-            size.1,
+        coded(path, VideoCodec::Animation, reds, size, sound);
+    }
+
+    fn coded(path: &Path, codec: VideoCodec, reds: &[u8], size: (u32, u32), sound: bool) {
+        let mut settings = EncodeSettings::new(path, codec, size.0, size.1, FrameRate::FPS_25);
+        if codec.supports_alpha() {
+            settings = settings.with_alpha(AlphaMode::Straight);
+        }
+        // (As every export has one: a track more.)
+        settings.start_timecode = Some(crate::Timecode::from_frame_number(
+            90_000,
             FrameRate::FPS_25,
-        )
-        .with_alpha(AlphaMode::Straight);
+            false,
+        ));
         settings.audio = sound.then(|| AudioEncodeSettings {
             codec: "pcm_s24le".into(),
             ..AudioEncodeSettings::aac_stereo()
@@ -341,6 +347,52 @@ mod tests {
         movie(&at("third.mov"), &[7], (16, 8), false);
         assert!(splice(&at("out.mov"), &at("third.mov"), &[5], &at("last.mov")).unwrap());
         assert_eq!(reds(&at("last.mov")), [10, 222, 30, 40, 111, 7]);
+    }
+
+    /// ProRes, as the movies for Premiere are: with sound and the start's timecode, which stay as
+    /// they are. (On macOS the system writes it.)
+    #[cfg(not(target_vendor = "apple"))]
+    #[test]
+    fn frames_of_prores_with_sound_and_timecode() {
+        use crate::ProResProfile;
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let frame = |name: &str, f: i64| {
+            let mut source = AnimationSource::open(&at(name)).unwrap();
+            source.decode_cpu(&FrameRequest::new(f)).unwrap().data
+        };
+        let size = (64, 32);
+        for profile in [ProResProfile::Standard, ProResProfile::P4444] {
+            let codec = VideoCodec::ProRes(profile);
+            coded(&at("old.mov"), codec, &[10, 60, 110, 160, 210], size, true);
+            coded(&at("new.mov"), codec, &[250, 0], size, false);
+            assert!(splice(&at("old.mov"), &at("new.mov"), &[0, 3], &at("out.mov")).unwrap());
+            for (f, (from, of)) in [("new", 0), ("old", 1), ("old", 2), ("new", 1), ("old", 4)]
+                .into_iter()
+                .enumerate()
+            {
+                let same = frame("out.mov", f as i64) == frame(&format!("{from}.mov"), of);
+                assert!(same, "{codec:?}, frame {f}");
+            }
+            let sound = |name: &str| {
+                let mut file = crate::FileAudio::open(&at(name)).unwrap();
+                crate::AudioSource::read(&mut file, 0, 5 * 1920).unwrap()
+            };
+            assert_eq!(sound("out.mov").samples, sound("old.mov").samples);
+            let timecode = |name: &str| {
+                let bytes = std::fs::read(at(name)).unwrap();
+                let moov = mp4::read_moov(&at(name)).unwrap();
+                let of = |trak, kind| mp4::find_path(trak, &[b"mdia", b"minf", b"stbl", kind]);
+                let own = |t: &&[u8]| of(t, b"stsd").is_some_and(|d| &d[12..16] == b"tmcd");
+                let mut all = mp4::children(&moov).filter(|(k, _)| k == b"trak");
+                let trak = all
+                    .find_map(|(_, t)| Some(t).filter(own))
+                    .expect("a timecode");
+                let place = mp4::be_u32(of(trak, b"stco").unwrap(), 8).unwrap() as usize;
+                mp4::be_u32(&bytes, place).unwrap()
+            };
+            assert_eq!([timecode("old.mov"), timecode("out.mov")], [90_000; 2]);
+        }
     }
 
     #[test]

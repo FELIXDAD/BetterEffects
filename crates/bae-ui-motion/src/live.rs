@@ -22,7 +22,7 @@ use bae_render::{BlendMode, CompEvaluator as _, LayerContent, RenderComp, Render
 use bae_ui::tr;
 use serde::{Deserialize, Serialize};
 
-use crate::layer_render::{LayerRenderer, bytes_of, movie_format, room_for};
+use crate::layer_render::{LayerRenderer, bytes_of, room_for};
 
 /// Nobody edits for this long before anything is rendered.
 const PAUSE: Duration = Duration::from_millis(500);
@@ -494,7 +494,7 @@ impl Job {
         let Some((frames, opaque)) = self.look(layers, &mut renderer, stage, comp, &info)? else {
             return Ok(Made::Stopped);
         };
-        let format = format_for(opaque, [info.width, info.height]);
+        let format = format_for(opaque);
         let (size, rate) = ([info.width, info.height], info.frame_rate);
         let mut next = Placed {
             id,
@@ -649,22 +649,14 @@ fn sound_of(stage: &Stage, comp: &PrimPath, evaluator: &bae_render::AnimEvaluato
     }
 }
 
-/// The smallest format that has all of the picture.
-fn format_for(opaque: bool, size: [u32; 2]) -> ExportFormat {
-    let with_alpha = movie_format();
-    if !opaque {
-        return with_alpha;
+/// Both are movies whose every frame stands alone ([`bae_media::splice`]); without transparency
+/// the file is not half as large.
+fn format_for(opaque: bool) -> ExportFormat {
+    if opaque {
+        ExportFormat::ProRes422
+    } else {
+        ExportFormat::ProRes4444
     }
-    // (Windows' encoders take nothing very small, some graphics cards' not even
-    // 128 pixels.)
-    let even = size.iter().all(|s| s % 2 == 0 && (256..=4096).contains(s));
-    [
-        (ExportFormat::ProRes422, true),
-        (ExportFormat::QuickTimeH264, even),
-    ]
-    .into_iter()
-    .find(|(f, fits)| *fits && crate::render_queue::format_available(*f))
-    .map_or(with_alpha, |f| f.0)
 }
 
 /// A key of all that is said about a frame, for one with 3D in it, whose
@@ -838,6 +830,11 @@ mod tests {
     /// Ten frames: a red solid to the left all the time and a green one in
     /// front of it from frame 6 on; the right half is empty.
     fn scene() -> Option<Scene> {
+        scene_with(None)
+    }
+
+    /// `sound`: how loud a tone is that lasts as long (1: as loud as can be).
+    fn scene_with(sound: Option<f32>) -> Option<Scene> {
         let gpu = bae_gpu::testing::shared_context()?;
         let mut b = bae_render::fixture::SceneBuilder::new();
         let project = b.prim("/project", "Project").unwrap();
@@ -855,8 +852,22 @@ mod tests {
         solid("red", [1.0, 0.0, 0.0, 1.0]);
         b.set(&green, "in_point", Value::Time(rate.frame_to_time(6)))
             .unwrap();
-        let stage = Project::from_stage(b.into_stage()).stage;
         let dir = tempfile::tempdir().unwrap();
+        if let Some(loud) = sound {
+            let file = dir.path().join("tone.wav");
+            let mut wav = bae_media::wav::WavWriter::create(&file, 48_000).unwrap();
+            let tone = |i: u32| [loud * (i as f32 * 0.05).sin(); 2];
+            wav.write(&(0..48_000).map(tone).collect::<Vec<_>>())
+                .unwrap();
+            wav.finish().unwrap();
+            let tone = b.footage_asset("tone", &file, None, None).unwrap();
+            b.set(&tone, "has_audio", Value::Bool(true)).unwrap();
+            b.set(&tone, "has_video", Value::Bool(false)).unwrap();
+            b.set(&tone, "duration", Value::Time(Time::ONE_SECOND))
+                .unwrap();
+            b.layer(&comp, "tone", "audio", Some(&tone)).unwrap();
+        }
+        let stage = Project::from_stage(b.into_stage()).stage;
         let live = LiveComps::default();
         let file = dir.path().join("Film.bae");
         live.state().project = Some(file.clone());
@@ -922,20 +933,54 @@ mod tests {
         assert_eq!(s.one().file, now.file);
     }
 
+    /// The comp's sound is in its movie, also when only some frames are
+    /// rendered again; what is empty is transparent there.
+    #[test]
+    fn sound_and_transparency_are_in_the_movie() {
+        use bae_media::AudioSource as _;
+        let Some(mut s) = scene_with(Some(0.5)) else {
+            return;
+        };
+        let loudest = |s: &Scene| {
+            let mut file = bae_media::FileAudio::open(&s.one().file.unwrap()).unwrap();
+            let all = file.read(0, 19_200).unwrap().samples;
+            assert_eq!(all.len(), 2 * 19_200);
+            all.iter().fold(0.0_f32, |a, b| a.max(b.abs()))
+        };
+        assert_eq!(s.render(), 10);
+        assert!(s.one().sound);
+        assert!((loudest(&s) - 0.5).abs() < 0.01, "{}", loudest(&s));
+        s.set("green", "solid_color", Value::Color([0.0, 0.0, 1.0, 1.0]));
+        assert_eq!(s.render(), 4);
+        assert!((loudest(&s) - 0.5).abs() < 0.01, "{}", loudest(&s));
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            use bae_media::MediaSource as _;
+            let file = s.one().file.unwrap();
+            let mut movie = bae_media::mov_animation::AnimationSource::open(&file).unwrap();
+            let picture = movie.decode_cpu(&bae_media::FrameRequest::new(8)).unwrap();
+            let picture = bae_media::export::convert_frame(
+                &picture,
+                bae_media::PixelFormat::Rgba8,
+                bae_media::AlphaMode::Straight,
+            );
+            let at = |x: usize| &picture.data[4 * (16 * 64 + x)..][..4];
+            assert!(at(8)[2] > 230 && at(8)[3] == 255, "{:?}", at(8));
+            assert_eq!(at(56)[3], 0);
+        }
+    }
+
     /// A comp that is covered has a movie without an alpha channel, which is
     /// much smaller.
     #[test]
     fn a_covered_comp_needs_no_alpha() {
         let Some(mut s) = scene() else { return };
         s.render();
-        assert_eq!(
-            s.live.state().written.comps[0].format,
-            movie_format().name()
-        );
+        let format = |s: &Scene| s.live.state().written.comps[0].format.clone();
+        assert_eq!(format(&s), format_for(false).name());
         s.set("red", "width", Value::Int(128));
         assert_eq!(s.render(), 10);
-        let opaque = format_for(true, [64, 32]);
-        assert_eq!(s.live.state().written.comps[0].format, opaque.name());
+        assert_eq!(format(&s), format_for(true).name());
     }
 
     /// A project somebody sent, with names in `placed.json` that lead out of
