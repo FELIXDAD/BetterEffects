@@ -17,6 +17,8 @@
 
 先不收的，欢迎先在自己的 fork 里做出来、给大家用，再到讨论区的 [Ideas](https://github.com/FELIXDAD/BetterEffects/discussions/categories/ideas) 说一声。等正式版做完善、社区起来以后，我们会开放更多功能，到时很想请你一起接回来。
 
+**提交插件**不走这里的规矩，照[插件市场提交指南](docs/plugins/market.md)做。
+
 ## 动手之前
 
 - 先搜一下 [Issues](https://github.com/FELIXDAD/BetterEffects/issues) 和 PR，看有没有人在做。大一点的改动，先开个 issue 商量好再写。
@@ -63,6 +65,8 @@ Thank you for giving BAE your time. Please read the next section first, so that 
 | Tests, documentation, translations | Large refactors, unless we agreed on them first |
 
 If your idea is on the right-hand side, please build it in your own fork, share it, and tell us in [Ideas](https://github.com/FELIXDAD/BetterEffects/discussions/categories/ideas). Once the stable release is solid and the community has grown, we'll open up to more features, and we'd love to bring yours back in with you.
+
+**To submit a plug-in**, follow the [plug-in market submission guide](docs/plugins/market.en.md) instead of this page.
 
 ## Before you start
 

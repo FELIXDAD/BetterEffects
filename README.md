@@ -248,6 +248,8 @@ Windows 上如果出现“Windows 已保护你的电脑”，点“更多信息�
 
 ## 给开发者
 
+**[提交插件](docs/plugins/market.md)**：把你做的效果、预设、模板、脚本放进 BAE 的插件市场。
+
 [编译和运行](docs/BUILDING.md) · [产品愿景](docs/VISION.md) · [技术架构](docs/ARCHITECTURE.md) · [工作流](docs/WORKSTREAMS.md) · [给开发 Agent 的规则](AGENTS.md) · [用户文档](docs/user/README.md)
 
 ## 许可证

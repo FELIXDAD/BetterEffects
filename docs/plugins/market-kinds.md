@@ -5,7 +5,7 @@
 [插件市场提交指南](market.md) · [Plug-in market submission guide](market.en.md)
 
 - **种类**决定插件装到哪里、怎么用。**分类**只用来找。两样都只能从这张表里选。
-- **编号**固定不变。填表、写登记文件都用它。中英文名字以后可以改，编号不改。
+- **编号**固定不变。填表、写目录文件都用它。中英文名字以后可以改，编号不改。
 - 每个插件写一个主要的种类。它还可以含别的种类。
 - A **kind** decides where a plug-in goes and how it is used. A **category** only helps people find it. Choose both from this table.
 - An **ID** never changes. The form and the entry use it. The names may change later, the IDs do not.
@@ -149,6 +149,6 @@
 
 ## 3 清单里写什么 / What goes into the manifest
 
-BAE 0.2.11 的清单还不认这些分类。清单的 `[market]` 里仍然写[指南 2.5.1](market.md#25-分类) 的 11 个词。这张表里的分类填在表单里，由我们登记。
+BAE 0.2.11 的清单还不认这些分类。清单的 `[market]` 里仍然写[指南 2.5.1](market.md#25-分类) 的 11 个词。这张表里的分类填在表单里，由我们记下来。
 
 The manifest of BAE 0.2.11 does not know these categories yet. In `[market]`, still use one of the 11 words of [rule 2.5.1](market.en.md#25-categories). Put the category of this table into the form. We enter it.
