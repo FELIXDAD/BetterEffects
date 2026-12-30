@@ -1,0 +1,10 @@
+linux: of b213a32ec4697c7c398a53356f9ae4c17887f889 (tmp: train 374 of 7a4d7e5d7af15bbfa61bfc8545e002d00a91138d), 16:13 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.088s
+ok tools/git: Ran 8 tests in 1.621s
+ok tools/merge-train: Ran 70 tests in 10.362s
+ok tools/progress-web: Ran 15 tests in 7.591s
+ok 222s clippy
+ok 121s  -p bae-agent --test command_schemas: 1 passed, 0 failed, 0 ignored
+ok 181s   -p bae-plugin  --features bae-gpu/vulkan: 91 passed, 0 failed, 2 ignored
+linux: done, 9 minutes, 16:22 UTC
