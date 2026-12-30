@@ -117,6 +117,13 @@ body:
         - label: "检查命令只说 ok，我自己装过、用过（3.2）。只登记的不用勾。/ The check says only ok, and I installed and used it (3.2). Not for a registration."
         - label: 两个文件都在 Release 里，从我的仓库能装上（3.3）。只登记的不用勾。/ The two files are in the release, and it installs from my repository (3.3). Not for a registration.
   - type: textarea
+    id: check
+    attributes:
+      label: 检查命令的原样输出 / Unchanged output of the check
+      description: AI 做的插件必须贴（指南 0.5.6）。只登记的不用贴。/ Necessary if an AI made the plug-in (rule 0.5.6). Not for a registration.
+      placeholder: "soft-tint: ok — com.example.soft-tint 1.0.0 (API 1.0), effects: com.example.soft-tint/soft-tint"
+      render: text
+  - type: textarea
     id: more
     attributes:
       label: 别的要说的 / Anything else

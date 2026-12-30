@@ -9,6 +9,7 @@
 | 你要做什么 | 看哪里 |
 |---|---|
 | 第一次提交插件 | 从[第 1 节](#1-准备什么)开始，做完[第 3 节](#3-步骤) |
+| 让你的 AI（agent）来做 | [0.5](#05-让-ai-来做)，把那段话复制给它 |
 | 查一条规定 | [第 2 节](#2-规定) |
 | 命令报错，或者审核没过 | [第 7 节](#7-出错对照) |
 | 发新版本，或者撤下插件 | [第 5 节](#5-更新和撤下) |
@@ -93,6 +94,69 @@
 | `com.example.soft-tint` | 你的插件编号 |
 | `example/soft-tint` | 你的 GitHub 用户名和仓库名 |
 | `1.0.0` | 你的版本号 |
+
+### 0.5 让 AI 来做
+
+0.5.1 你可以让自己的 AI（下面叫 agent）做插件。它的电脑上必须装有 BAE，见 1.1。
+
+0.5.2 把下面这段话整段复制给它。先填第一行。
+
+```text
+我要的效果：（写清楚画面变成什么样、要哪些参数）
+
+请照《插件市场提交指南》做一个 BAE 的效果插件。先把这一页从头到尾读完：
+https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/market.md
+写效果以前，再读这两页：
+https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/wgsl.md
+https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/manifest.md
+样例在第 3.1 段的 samples.zip 里，照 soft-tint 那一个做。
+
+动手以前先问我四样，我回答以后再开始：插件编号、插件名字、许可证、作者写谁。
+然后做第 3.1 段和第 3.2 段。每一步都要看到指南写的结果，看不到就查第 7 节。
+第 3.2 段的第 7 步不用打开窗口，照指南 0.5.4 画出前后两张图，自己看过。
+
+做完停下来，给我看这些：检查命令的原样输出、前后两张图、每个参数管什么。
+没有我同意，不建仓库，不传文件，不按 Publish release，不提交表单。
+一次只做一个效果。
+```
+
+0.5.3 下面这些事分开做。
+
+| 做什么 | 谁做 |
+|---|---|
+| 写效果、写译文、做封面（3.1） | agent |
+| 检查、打包、试装、看画面、卸载（3.2） | agent |
+| 定插件编号、名字、许可证、作者（3.1 第 5 步和第 6 步） | 人 |
+| 选 GitHub 账号，建仓库（3.3 第 1 步） | 人 |
+| 按 **Publish release**（3.3 第 6 步） | 人看过，自己按 |
+| 填表的文字（3.4） | agent 写好，人看过 |
+| 提交表单（3.4 第 4 步） | 人看过，自己按 |
+
+0.5.4 agent 不用打开窗口，就能看到画面。先做 3.2 的第 6 步，再下载 [look.py](https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/look.py)，运行：
+
+```sh
+python3 look.py "/Applications/BAE.app/Contents/MacOS/bae" com.example.soft-tint/soft-tint pictures
+```
+
+Windows：
+
+```powershell
+python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
+```
+
+→ 你应该看到文件夹 `pictures` 里有 `before.png` 和 `after.png`。两张图不一样。
+
+0.5.5 agent 做的插件和人做的一样，必须符合第 2 节和第 6 节。
+
+0.5.6 必须真的做过 3.2。必须把 `bae plugin check` 的原样输出贴进表单。
+
+0.5.7 没有装 BAE，或者电脑没有显卡时，做不完 3.2。这时不可以提交。把插件文件夹交给有 BAE 的人，由他做完 3.2。
+
+0.5.8 不可以仿照收费插件或 Adobe 效果的名字和界面。
+
+0.5.9 不可以抄别人的着色器。许可证允许转发的可以用，但必须写明出处和许可证，照 2.8.5 写。
+
+0.5.10 做好一个，再提交下一个。不可以成批提交没有人看过的插件。
 
 ## 1 准备什么
 

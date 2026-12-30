@@ -11,6 +11,7 @@ If you do not understand a step, or you do not see what the guide says, tell us 
 | Submit a plug-in for the first time | Start at [section 1](#1-what-you-need), then complete [section 3](#3-steps) |
 | Submit a font, a skin, an AE plug-in, an AE script or another kind | [0.1](#01-kinds-that-we-accept), then [3.4](#34-submit-method-a-the-form) |
 | Add a panel to BAE, or replace one of its tools | [Section 8](#8-bae-extensions) |
+| Let your AI (agent) do the work | [0.5](#05-let-an-ai-do-it). Copy the text there and give it to the agent |
 | Find a rule | [Section 2](#2-rules) |
 | Correct an error, or a failed review | [Section 7](#7-errors) |
 | Release a new version, or remove a plug-in | [Section 5](#5-updates-and-removal) |
@@ -93,6 +94,69 @@ All examples use one plug-in, “Soft Tint”. When you do the steps, replace th
 | `com.example.soft-tint` | Your plug-in ID |
 | `example/soft-tint` | Your GitHub user name and the name of your repository |
 | `1.0.0` | Your version number |
+
+### 0.5 Let an AI do it
+
+0.5.1 Your own AI can make the plug-in. This guide calls it the agent. BAE must be on its computer, see 1.1.
+
+0.5.2 Copy all of this text and give it to the agent. First complete the first line.
+
+```text
+The effect that I want: (tell what the picture looks like, and which parameters there are)
+
+Make an effect plug-in for BAE. Obey the plug-in market submission guide. First read this page from start to end:
+https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/market.en.md
+Before you write the effect, also read these two pages (in Chinese):
+https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/wgsl.md
+https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/manifest.md
+The samples are in samples.zip, see part 3.1. Start from soft-tint.
+
+First ask me four things, and start only after my answer: the plug-in ID, the name, the license, the author.
+Then do parts 3.1 and 3.2. After each step, see what the guide says. If you do not see it, go to section 7.
+For step 7 of 3.2, do not open a window. Make the two pictures as in 0.5.4 and look at them yourself.
+
+Then stop and show me: the unchanged output of the check, the two pictures, and what each parameter does.
+Without my agreement, do not make a repository, upload files, click Publish release or submit the form.
+Make only one effect at a time.
+```
+
+0.5.3 The work is divided in this way.
+
+| Work | Who does it |
+|---|---|
+| Write the effect and the translation, make the cover (3.1) | The agent |
+| Check, pack, install, look at the picture, remove (3.2) | The agent |
+| Select the plug-in ID, the name, the license and the author (steps 5 and 6 of 3.1) | You |
+| Select the GitHub account and make the repository (step 1 of 3.3) | You |
+| Click **Publish release** (step 6 of 3.3) | You, after you looked at it |
+| Write the text for the form (3.4) | The agent, then you look at it |
+| Submit the form (step 4 of 3.4) | You, after you looked at it |
+
+0.5.4 The agent can see the picture without a window. First do step 6 of 3.2. Then download [look.py](https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/look.py) and run it:
+
+```sh
+python3 look.py "/Applications/BAE.app/Contents/MacOS/bae" com.example.soft-tint/soft-tint pictures
+```
+
+Windows:
+
+```powershell
+python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
+```
+
+→ You see `before.png` and `after.png` in the folder `pictures`. The two pictures are different.
+
+0.5.5 A plug-in from an agent must obey section 2 and section 6, the same as a plug-in from a person.
+
+0.5.6 The agent must really do 3.2. The form must contain the unchanged output of `bae plugin check`.
+
+0.5.7 Without BAE or without a graphics card, the agent cannot complete 3.2. You must not submit the plug-in then. Give the plug-in folder to a person who has BAE. This person does 3.2.
+
+0.5.8 The name and the interface must not imitate a plug-in that costs money, or an effect of Adobe.
+
+0.5.9 The agent must not copy the shader of somebody else. If a license lets you share it, you can use it, but you must name the source and the license as in 2.8.5.
+
+0.5.10 Complete one plug-in before you submit the next one. You must not submit many plug-ins that nobody looked at.
 
 ## 1 What you need
 
