@@ -851,6 +851,10 @@ fn enlarge(@builtin(global_invocation_id) id: vec3u) {
     if flags[square(vec2u(clamp(c, vec2i(0), vec2i(u.size) - 1)))] != 0u {
         var rgb = clamp(fx_sample(source, u.image, p, true).rgb, vec3f(0.0), vec3f(1.0));
         if u.flags.x != 0u { rgb = pow(rgb, vec3f(1.0 / 2.2)); }
+        // On a reduced grid a single cell can contain both colours. Gather
+        // the two local endpoints independently from the distance filter.
+        var fg = vec4f(0.0);
+        var bg = vec4f(0.0);
         var sum = vec3f(0.0);
         var weight = 0.0;
         for (var j = -2; j <= 2; j++) {
@@ -859,11 +863,28 @@ fn enlarge(@builtin(global_invocation_id) id: vec3u) {
                 let away = vec2f(c + vec2i(i, j)) - q;
                 let delta = unpack4x8unorm(picture[cell]).rgb - rgb;
                 let w = exp(-0.5 * dot(away, away) * u.votes.w - dot(delta, delta) * u.gain.x) + 1e-6;
-                sum += w * kept(cell);
+                let sample = kept(cell);
+                if u.gain.z > 0.0 {
+                    let side = vec4f(unpack4x8unorm(picture[cell]).rgb, 1.0);
+                    if sample.x > 0.0 { fg += side; }
+                    if sample.x < -1.0 { bg += side; }
+                }
+                sum += w * sample;
                 weight += w;
             }
         }
         v = sum / weight;
+        if fg.w > 0.0 && bg.w > 0.0 && abs(v.x) < 2.0 {
+            let back = bg.rgb / bg.w;
+            let axis = fg.rgb / fg.w - back;
+            let power = dot(axis, axis);
+            let fraction = dot(rgb - back, axis) / max(power, 0.0001);
+            let residual = rgb - back - fraction * axis;
+            // Trust a mixture only if these colours explain the pixel.
+            if power > 0.04 && dot(residual,residual) < 0.0025 && fraction > 0.05 && fraction < 0.95 {
+                v.x = fraction - 0.5;
+            }
+        }
     }
     // Cells to layer pixels.
     let scale = u.gain.y / RANGE;

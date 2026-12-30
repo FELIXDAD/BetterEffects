@@ -1179,6 +1179,7 @@ dependencies = [
  "bae-model",
  "bae-package",
  "bae-platform",
+ "bae-vision",
  "bytemuck",
  "clap",
  "flate2",
@@ -1495,6 +1496,7 @@ name = "bae-vision"
 version = "0.2.12"
 dependencies = [
  "bae-model",
+ "flate2",
 ]
 
 [[package]]

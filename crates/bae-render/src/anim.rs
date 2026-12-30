@@ -152,6 +152,7 @@ pub struct AnimEvaluator {
     frame_reads: Option<bae_anim::FrameReads>,
     scalar_tracks: crate::parameter_track::TrackCache,
     attributes: AttributeCache,
+    brushes: RotoBrushes,
     assets: AssetFiles,
     purpose: RenderPurpose,
     proxies: ProxyUse,
@@ -242,6 +243,7 @@ impl AnimEvaluator {
             frame_reads: None,
             scalar_tracks: Default::default(),
             attributes: AttributeCache::default(),
+            brushes: RotoBrushes::default(),
             assets: AssetFiles::new(base_dir),
             purpose: RenderPurpose::Final,
             proxies: ProxyUse::None,
@@ -1093,6 +1095,44 @@ impl AnimEvaluator {
                         .iter()
                         .filter_map(|(id, v)| Some((id.parse().ok()?, v.clone())))
                         .collect();
+                    // AE's native Roto Brush data belongs to the source project.
+                    // Only the render instance receives derived layer-space seeds.
+                    if e.match_name == bae_vision::ROTO
+                        && let Some(size) = out.content.known_size()
+                        && let Some(prim) = stage.prim(&e.path)
+                        && (prim.value("ae:rotoStrokes").is_some()
+                            || prim.value("ae:rotoText").is_some())
+                    {
+                        let rate = match &l.source {
+                            LayerSource::Asset { info, .. } => {
+                                info.frame_rate.unwrap_or(ec.frame_rate)
+                            }
+                            LayerSource::Comp {
+                                nested: Some(c), ..
+                            } => c.frame_rate,
+                            _ => ec.frame_rate,
+                        };
+                        if self.brushes.revision != stage.revision() {
+                            self.brushes.entries.clear();
+                            self.brushes.revision = stage.revision();
+                        }
+                        let text = prim
+                            .value("ae:rotoText")
+                            .and_then(bae_model::Value::as_str)
+                            .unwrap_or_default();
+                        let brush = self
+                            .brushes
+                            .entries
+                            .entry((e.path.clone(), size, rate))
+                            .or_insert_with(|| {
+                                let raw = match prim.value("ae:rotoStrokes") {
+                                    Some(bae_model::Value::Bytes(bytes)) => Some(bytes),
+                                    _ => None,
+                                };
+                                bae_vision::ae::Brush::read(text, raw, size, rate)
+                            });
+                        brush.apply(&mut params, text, l.layer_time);
+                    }
                     // The Paint effect's strokes visible at this frame.
                     if e.match_name == crate::paint::PAINT_EFFECT {
                         let strokes = crate::paint::strokes(&e.children, l.layer_time);
@@ -1648,6 +1688,15 @@ struct AttributeCache {
         PrimPath,
         rustc_hash::FxHashMap<String, rustc_hash::FxHashMap<Time, Option<bae_model::Value>>>,
     >,
+}
+
+/// Index AE's kept Roto Brush data once for each source interpretation.
+/// The stage revision also distinguishes project replacements and undo.
+#[derive(Debug, Default)]
+struct RotoBrushes {
+    revision: u64,
+    entries:
+        rustc_hash::FxHashMap<(PrimPath, [u32; 2], bae_model::FrameRate), bae_vision::ae::Brush>,
 }
 
 /// Entries before the cache starts over (a long scrub).

@@ -1272,7 +1272,7 @@ fn imported_ae_dabs_follow_the_connected_region_and_feather_its_edge() {
         common::builtin(bae_vision::ROTO),
         vec![
             (bae_vision::STROKES, Value::FloatList(points)),
-            (50_011, Value::Bool(true)),
+            (bae_vision::ae::IMPORTED, Value::Bool(true)),
             (1, Value::Int(1)),
             (13, Value::Bool(true)),
             (15, Value::Float(5.)),

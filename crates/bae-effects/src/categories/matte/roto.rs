@@ -1,7 +1,7 @@
 use std::{hash::BuildHasher, sync::Arc};
 
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, Time};
+use bae_model::{EffectDef, Time, Value};
 use bae_render::{
     Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError, effect::LayerDependency,
 };
@@ -116,6 +116,9 @@ impl Effect for Roto {
         roi.union(&image_grid::layer_rect(p))
     }
     fn layer_dependencies(&self, p: &EffectParams<'_>) -> Vec<LayerDependency> {
+        if matches!(p.value(bae_vision::FROZEN), Some(Value::Bytes(_))) {
+            return Vec::new();
+        }
         let Some(span) = active(p) else {
             return Vec::new();
         };
@@ -169,6 +172,13 @@ fn dispatch(
     Ok(out)
 }
 
+/// True only for selection samples derived from AE's original stroke group.
+fn imported(p: &EffectParams<'_>) -> bool {
+    p.value(bae_vision::ae::IMPORTED)
+        .and_then(bae_model::Value::as_bool)
+        == Some(true)
+}
+
 /// Whether there is nothing to select with.
 fn spanless(p: &EffectParams<'_>) -> bool {
     bae_vision::segments(p.value(STROKES)).is_empty()
@@ -201,6 +211,7 @@ fn key(p: &EffectParams<'_>, grid: &Grid, span: Span, follow: Follow) -> u64 {
         p.linear,
         follow.search.to_bits(),
         follow.pull.to_bits(),
+        imported(p),
     ))
 }
 
@@ -210,9 +221,13 @@ fn unfinished() -> RenderError {
     RenderError::Unfinished("Object Matte is following the subject".into())
 }
 
-/// A baked matte where nothing is masked out: full confidence, no refine
-/// region (the layer shows as it is, as without strokes).
-fn unmatted(target: &mut dyn EffectTarget, roi: IRect, grid: f64) -> Result<GpuImage, RenderError> {
+/// An empty brush bakes full confidence. A missing AE frame has no coverage.
+fn constant(
+    target: &mut dyn EffectTarget,
+    roi: IRect,
+    grid: f64,
+    full: bool,
+) -> Result<GpuImage, RenderError> {
     let out = target.allocate(image_grid::pixel_rect(roi, grid), grid)?;
     target
         .encoder()
@@ -223,11 +238,15 @@ fn unmatted(target: &mut dyn EffectTarget, roi: IRect, grid: f64) -> Result<GpuI
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 1.,
-                        g: 0.,
-                        b: 1.,
-                        a: 1.,
+                    load: wgpu::LoadOp::Clear(if full {
+                        wgpu::Color {
+                            r: 1.,
+                            g: 0.,
+                            b: 1.,
+                            a: 1.,
+                        }
+                    } else {
+                        wgpu::Color::TRANSPARENT
                     }),
                     store: wgpu::StoreOp::Store,
                 },
@@ -238,6 +257,50 @@ fn unmatted(target: &mut dyn EffectTarget, roi: IRect, grid: f64) -> Result<GpuI
             multiview_mask: None,
         });
     Ok(out)
+}
+
+/// AE freezes the segmentation, before the matte controls. Filter it at
+/// its own resolution, then sample it in layer space in the resolve pass.
+fn embedded(
+    target: &mut dyn EffectTarget,
+    data: &[u8],
+    bounds: IRect,
+    feather: f64,
+) -> Result<Option<GpuImage>, RenderError> {
+    let Some(matte) = bae_vision::ae::frame(data) else {
+        return Ok(None);
+    };
+    let gpu = target.gpu();
+    let limit = gpu.device().limits().max_texture_dimension_2d;
+    if matte.width.max(matte.height) > limit || bounds.is_empty() {
+        return Ok(None);
+    }
+    let texture = bae_gpu::transfer::create_texture_with_data(
+        gpu,
+        &wgpu::TextureDescriptor {
+            label: Some(LABEL),
+            size: wgpu::Extent3d {
+                width: matte.width,
+                height: matte.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        &matte.pixels,
+    )?;
+    let image = GpuImage::from_texture(texture, bae_render::ImageAlpha::Opaque);
+    let reach = feather * f64::from(matte.width) / f64::from(bounds.width());
+    if reach <= 1. {
+        return Ok(Some(image));
+    }
+    crate::blur::plan_smooth(image.rect, reach, image.rect)
+        .encode(target, &image)
+        .map(Some)
 }
 
 impl Roto {
@@ -333,7 +396,7 @@ impl Roto {
                     }
                 } else {
                     cutter.look(&image, 2)?;
-                    cutter.select(&seeds, &strokes)?;
+                    cutter.select(&seeds, &strokes, imported(p))?;
                 }
                 let matte = cutter.finish()?;
                 // A step is a submission of its own ([`EffectTarget::flush`]).
@@ -358,7 +421,14 @@ impl Roto {
                 seeds.clear();
             }
             let strokes = cutter.seeds(&seeds);
-            out = Some(cutter.enlarge(input, matte, &strokes, seeds.len() as u32, roi)?);
+            out = Some(cutter.enlarge(
+                input,
+                matte,
+                &strokes,
+                seeds.len() as u32,
+                roi,
+                imported(p) && grid > 1.,
+            )?);
             cutter.target.flush();
         }
         // (A frame without a picture of its own has been looked at instead of
@@ -389,21 +459,38 @@ impl TargetEffect for Roto {
             .value(bae_vision::BAKE)
             .and_then(bae_model::Value::as_bool)
             == Some(true);
-        let Some(span) = active(p).filter(|_| !spanless(p)) else {
+        let grid = image_grid::grid_scale(p, input);
+        let v = Params::new(&self.def, p);
+        let bounds = if p.layer_bounds.is_empty() {
+            input.rect
+        } else {
+            p.layer_bounds
+        };
+        let embedded_matte = if let Some(Value::Bytes(data)) = p.value(bae_vision::FROZEN) {
+            let feather = if v.b(13) { v.f(15) } else { 0. };
+            let Some(image) = embedded(target, data, bounds, feather)? else {
+                return constant(target, roi, grid, false);
+            };
+            Some(image)
+        } else {
+            None
+        };
+        let span = active(p).filter(|_| !spanless(p));
+        if embedded_matte.is_none() && span.is_none() {
             return if bake {
-                unmatted(target, roi, image_grid::grid_scale(p, input))
+                constant(target, roi, grid, true)
             } else {
                 Ok(input.clone())
             };
         };
-        let v = Params::new(&self.def, p);
-        let grid = image_grid::grid_scale(p, input);
         let mut u = UniformWriter::with_size(BYTES as usize);
         image_grid::image_coords(&mut u, 0, input, grid);
         u.i32s(64, &image_grid::rect4(roi));
         // A frozen matte that does not render (its layer was deleted, the
         // footage is missing) is computed from the strokes instead.
-        let frozen = frozen_input(p).and_then(|dep| target.effect_layer(&dep).cloned());
+        let ae = embedded_matte.is_some();
+        let frozen = embedded_matte
+            .or_else(|| frozen_input(p).and_then(|dep| target.effect_layer(&dep).cloned()));
         let edge_tuning = v.b(22);
         let chatter = if edge_tuning && v.popup(28) >= 3 {
             let intensity = if v.popup(28) == 4 { 0.025 } else { 0.012 };
@@ -443,14 +530,15 @@ impl TargetEffect for Roto {
                 f32::from(u8::from(v.b(42))),
             ],
         );
-        let scores = match &frozen {
-            Some(image) => Some(image.clone()),
-            None => self.matte(target, p, input, roi, span)?,
+        let scores = match (&frozen, span) {
+            (Some(image), _) => Some(image.clone()),
+            (_, Some(span)) => self.matte(target, p, input, roi, span)?,
+            _ => None,
         };
         // Nothing could be selected: the layer as it is.
         let Some(scores) = scores else {
             return if bake {
-                unmatted(target, roi, grid)
+                constant(target, roi, grid, true)
             } else {
                 Ok(input.clone())
             };
@@ -463,10 +551,10 @@ impl TargetEffect for Roto {
         if frozen.is_some() {
             let mut aligned = scores.clone();
             aligned.rect = IRect::new(
-                p.layer_bounds.x0,
-                p.layer_bounds.y0,
-                p.layer_bounds.x0 + scores.rect.width() as i32,
-                p.layer_bounds.y0 + scores.rect.height() as i32,
+                bounds.x0,
+                bounds.y0,
+                bounds.x0 + scores.rect.width() as i32,
+                bounds.y0 + scores.rect.height() as i32,
             );
             image_grid::image_coords(&mut u, 32, &aligned, grid);
         } else {
@@ -482,6 +570,25 @@ impl TargetEffect for Roto {
             .u32(88, u32::from(v.b(12)))
             .f32(96, width as f32)
             .f32(100, if v.b(13) { v.f(17) as f32 * 0.003 } else { 0. });
+        if ae {
+            let [w, h] = scores.texel_size();
+            let contrast = if v.b(13) { v.f(16) as f32 } else { 0. };
+            u.u32(80, 4)
+                .f32(96, (0.5 - contrast * 0.005).max(0.01))
+                .f32(
+                    104,
+                    (grid * f64::from(w) / f64::from(bounds.width())) as f32,
+                )
+                .f32(
+                    108,
+                    (grid * f64::from(h) / f64::from(bounds.height())) as f32,
+                );
+        } else if imported(p) && frozen.is_none() && v.popup(1) == 1 {
+            let feather = if v.b(13) { v.f(15).clamp(0., 10.) } else { 0. };
+            u.u32(92, 1)
+                .f32(104, (feather * 0.37 / grid) as f32)
+                .f32(108, (v.f(16) * 0.01).clamp(0., 1.) as f32);
+        }
         // The Layer panel's Alpha Boundary / Overlay and X-ray (preview only).
         let mode = match p.value(bae_vision::VIEW) {
             Some(bae_model::Value::Int(m)) => *m as f32,
@@ -497,8 +604,11 @@ impl TargetEffect for Roto {
         };
         // (The outline's distance in `scores` goes over 32 layer pixels.)
         let refined = if edge_tuning { v.f(24) / 32. } else { 0. };
-        u.f32s(160, &[mode, f32::from(u8::from(xray)), refined as f32, 0.])
-            .f32s(176, &color);
+        u.f32s(
+            160,
+            &[mode, f32::from(u8::from(xray)), refined as f32, grid as f32],
+        )
+        .f32s(176, &color);
         dispatch(target, &u, [input, &scores], roi, grid)
     }
 }
