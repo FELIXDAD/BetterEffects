@@ -835,6 +835,10 @@ impl EncoderThread {
                     .and_then(|()| mapped.write_to(&mut *encoder))
                     .map(|elapsed| copy += elapsed);
                     if let Err(error) = pushed {
+                        if matches!(error, RenderError::RetryH264(_)) {
+                            encoder.abort();
+                            return Err(error);
+                        }
                         // Wait for the frames before this one; keep them.
                         let _ = encoder.finish();
                         return Err(error);
@@ -1632,6 +1636,7 @@ pub type Encoders = ();
 #[cfg(feature = "media")]
 fn media_error(error: bae_media::MediaError) -> RenderError {
     match error {
+        bae_media::MediaError::RetryH264(reason) => RenderError::RetryH264(reason),
         bae_media::MediaError::Write { path, source } => RenderError::Write { path, source },
         bae_media::MediaError::Unanswered { path } => RenderError::Unanswered { path },
         bae_media::MediaError::EncodeSize {

@@ -155,6 +155,8 @@ pub fn builtin_encoders() -> Vec<Arc<dyn EncoderFormat>> {
     #[cfg(target_vendor = "apple")]
     encoders.push(Arc::new(apple::AvWriterFormat));
     #[cfg(windows)]
+    encoders.push(Arc::new(media_foundation::SoftwareH264));
+    #[cfg(windows)]
     encoders.push(Arc::new(media_foundation::MfWriterFormat));
     encoders
 }

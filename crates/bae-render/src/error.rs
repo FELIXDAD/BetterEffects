@@ -132,6 +132,9 @@ pub enum RenderError {
     /// Writing output failed.
     #[error("{0}")]
     Io(#[from] std::io::Error),
+    /// The direct H.264 encoder failed after the first packet.
+    #[error("the H.264 encoder failed: {0}")]
+    RetryH264(String),
     /// Writing an output file (or creating its folder) failed. Keeps the I/O
     /// error so callers can tell a full disk or a missing permission from other
     /// failures (the Render Queue says so in the UI language).

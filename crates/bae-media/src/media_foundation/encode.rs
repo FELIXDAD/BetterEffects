@@ -12,6 +12,8 @@ use crate::{
     PixelFormat, VideoCodec,
 };
 
+pub(crate) mod software;
+
 fn subtype(codec: VideoCodec) -> Option<GUID> {
     match codec {
         VideoCodec::H264 => Some(MFVideoFormat_H264),
@@ -20,6 +22,7 @@ fn subtype(codec: VideoCodec) -> Option<GUID> {
     }
 }
 
+static SOFTWARE_H264_ONLY: OnceLock<bool> = OnceLock::new();
 static SOFTWARE_HEVC_ONLY: OnceLock<bool> = OnceLock::new();
 
 fn has_encoder(codec: VideoCodec) -> Result<bool, MediaError> {
@@ -46,13 +49,18 @@ fn has_encoder(codec: VideoCodec) -> Result<bool, MediaError> {
         )
         .ok()?;
         if !list.is_null() {
-            if codec == VideoCodec::Hevc && count != 0 {
+            if count != 0 {
                 let items = std::slice::from_raw_parts(list, count as usize);
                 let hardware = items
                     .iter()
                     .flatten()
                     .any(|m| m.GetItemType(&MFT_ENUM_HARDWARE_URL_Attribute).is_ok());
-                let _ = SOFTWARE_HEVC_ONLY.set(!hardware);
+                let software = if codec == VideoCodec::Hevc {
+                    &SOFTWARE_HEVC_ONLY
+                } else {
+                    &SOFTWARE_H264_ONLY
+                };
+                let _ = software.set(!hardware);
             }
             ptr::drop_in_place(ptr::slice_from_raw_parts_mut(list, count as usize));
             CoTaskMemFree(Some(list.cast()));
@@ -515,6 +523,25 @@ fn add_audio(
     }
 }
 
+fn nv12(frame: &CpuFrame, settings: &EncodeSettings, data: &mut Vec<u8>) {
+    let stride = frame.width as usize;
+    let pixels = stride * frame.height as usize;
+    data.resize(pixels * 3 / 2, 0);
+    let (luma, chroma) = data.split_at_mut(pixels);
+    crate::yuv::nv12_from_bgra(
+        &frame.data,
+        stride * 4,
+        [frame.width, frame.height],
+        settings.color.movie_matrix(),
+        crate::yuv::Nv12 {
+            luma,
+            chroma,
+            luma_stride: stride,
+            chroma_stride: stride,
+        },
+    );
+}
+
 impl Encoder for Writer {
     fn settings(&self) -> &EncodeSettings {
         &self.settings
@@ -545,23 +572,8 @@ impl Encoder for Writer {
         }
         let frame = convert_frame_cow(frame, PixelFormat::Bgra8, AlphaMode::Opaque);
         if self.video_input == VideoInput::LimitedNv12 {
-            let stride = frame.width as usize;
-            let pixels = stride * frame.height as usize;
             let mut data = std::mem::take(&mut self.nv12);
-            data.resize(pixels * 3 / 2, 0);
-            let (luma, chroma) = data.split_at_mut(pixels);
-            crate::yuv::nv12_from_bgra(
-                &frame.data,
-                stride * 4,
-                [frame.width, frame.height],
-                self.settings.color.movie_matrix(),
-                crate::yuv::Nv12 {
-                    luma,
-                    chroma,
-                    luma_stride: stride,
-                    chroma_stride: stride,
-                },
-            );
+            nv12(&frame, &self.settings, &mut data);
             let result = self.write_video(&data);
             self.nv12 = data;
             return result;
@@ -651,30 +663,42 @@ impl Writer {
         pts: i64,
         duration: i64,
     ) -> Result<(), MediaError> {
-        let len = u32::try_from(data.len())
-            .map_err(|_| MediaError::Unsupported("sample exceeds UINT32".into()))?;
-        // SAFETY: the allocated and locked buffer has exactly len writable bytes;
-        // the sample owns it while the asynchronous encoder consumes the frame.
+        let sample = input_sample(&self.platform, data, pts, duration)?;
+        // SAFETY: the writer retains the submitted sample.
         unsafe {
-            let mut buffer = None;
-            (self.platform.buffer)(len, &mut buffer).ok()?;
-            let buffer = buffer.unwrap();
-            let mut dest = ptr::null_mut();
-            buffer.Lock(&mut dest, None, None)?;
-            ptr::copy_nonoverlapping(data.as_ptr(), dest, len as usize);
-            buffer.Unlock()?;
-            buffer.SetCurrentLength(len)?;
-            let mut sample = None;
-            (self.platform.sample)(&mut sample).ok()?;
-            let sample = sample.unwrap();
-            sample.AddBuffer(&buffer)?;
-            sample.SetSampleTime(pts)?;
-            sample.SetSampleDuration(duration)?;
             self.writer
                 .WriteSample(stream, &sample)
-                .map_err(|e| write_error(&self.settings.path, e))?;
+                .map_err(|e| write_error(&self.settings.path, e))
         }
-        Ok(())
+    }
+}
+
+fn input_sample(
+    platform: &Platform,
+    data: &[u8],
+    pts: i64,
+    duration: i64,
+) -> Result<IMFSample, MediaError> {
+    let len = u32::try_from(data.len())
+        .map_err(|_| MediaError::Unsupported("sample exceeds UINT32".into()))?;
+    // SAFETY: the allocated and locked buffer has exactly len writable bytes;
+    // the sample owns it while the asynchronous encoder consumes the frame.
+    unsafe {
+        let mut buffer = None;
+        (platform.buffer)(len, &mut buffer).ok()?;
+        let buffer = buffer.unwrap();
+        let mut dest = ptr::null_mut();
+        buffer.Lock(&mut dest, None, None)?;
+        ptr::copy_nonoverlapping(data.as_ptr(), dest, len as usize);
+        buffer.Unlock()?;
+        buffer.SetCurrentLength(len)?;
+        let mut sample = None;
+        (platform.sample)(&mut sample).ok()?;
+        let sample = sample.unwrap();
+        sample.AddBuffer(&buffer)?;
+        sample.SetSampleTime(pts)?;
+        sample.SetSampleDuration(duration)?;
+        Ok(sample)
     }
 }
 

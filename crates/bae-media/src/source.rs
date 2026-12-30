@@ -37,6 +37,9 @@ pub enum MediaError {
         /// The underlying error.
         source: std::io::Error,
     },
+    /// Retry this output from its first frame with the system Sink Writer.
+    #[error("the H.264 encoder failed: {0}")]
+    RetryH264(String),
     /// The system's encoder does not answer any more. What it wrote stays.
     #[error("the system's encoder stopped answering; what was written is in {path}")]
     Unanswered {
