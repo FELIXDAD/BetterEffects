@@ -26,6 +26,7 @@ bae-media = { workspace = true, optional = true }
 bae-model.workspace = true
 bae-package.workspace = true
 bae-platform.workspace = true
+bae-vision.workspace = true
 bytemuck.workspace = true
 clap.workspace = true
 glam.workspace = true

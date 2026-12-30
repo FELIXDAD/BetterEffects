@@ -47,7 +47,7 @@ const BLOCK: u32 = 16;
 const TILE: [u32; 3] = [8, 8, 1];
 /// Every pass: entry point, slots besides the uniform (even: read, odd:
 /// written), workgroup.
-const PASSES: [(&str, &[u32], [u32; 3]); 39] = [
+const PASSES: [(&str, &[u32], [u32; 3]); 40] = [
     ("load", &[1, 3, 27], TILE),
     ("pair", &[20, 30, 32], TILE),
     ("halve_picture", &[2, 3], TILE),
@@ -79,6 +79,7 @@ const PASSES: [(&str, &[u32], [u32; 3]); 39] = [
     ("column_distance", &[6, 16, 19, 22, 28], [64, 1, 1]),
     ("vary", &[17, 18], TILE),
     ("enlarge", &[1, 2, 4, 18, 20, 28], TILE),
+    ("enlarge_ae", &[1, 2, 4, 18, 20, 28], TILE),
     ("fringe", &[18, 20], TILE),
     ("recall", &[15, 18], TILE),
     ("separate", &[1, 15, 18, 29], TILE),
@@ -344,7 +345,9 @@ impl Space {
 
 pub(super) fn prewarm(rt: &gpu::Runtime, format: wgpu::TextureFormat) -> Result<(), RenderError> {
     for (entry, ..) in PASSES {
-        kernel(rt, format, entry)?;
+        if entry != "enlarge_ae" {
+            kernel(rt, format, entry)?;
+        }
     }
     Ok(())
 }
@@ -764,7 +767,12 @@ impl<'a> Cutter<'a> {
     }
 
     /// The matte of the image last looked at from strokes on it alone.
-    pub fn select(&mut self, strokes: &[Seed], seeds: &wgpu::Buffer) -> Result<(), RenderError> {
+    pub fn select(
+        &mut self,
+        strokes: &[Seed],
+        seeds: &wgpu::Buffer,
+        imported: bool,
+    ) -> Result<(), RenderError> {
         self.carried = false;
         let count = strokes.len() as u32;
         let mut low = [f32::MAX; 2];
@@ -782,8 +790,13 @@ impl<'a> Cutter<'a> {
         let across = extent[0].hypot(extent[1]) / longer;
         let near = (0.023 - 0.05 * across).max(0.0125) * longer;
         let extent = extent[0].max(extent[1]);
-        // Quick Selection stays close to its stroke.
-        let (margin, least) = if strokes.iter().any(|s| s.quick) {
+        // AE may encode a whole selection as a few dabs near one edge.
+        // Let the colour cut grow past their bounds. The component pass
+        // below still removes disconnected regions with no positive seed.
+        let (margin, least) = if imported {
+            (longer, longer.max(1.))
+        } else if strokes.iter().any(|s| s.quick) {
+            // Native Quick Selection stays close to its stroke.
             (0.125 * longer, 0.02 * longer)
         } else {
             ((0.3 * extent).max(0.1 * longer), extent.max(0.12 * longer))
@@ -1207,6 +1220,7 @@ impl<'a> Cutter<'a> {
         seeds: &wgpu::Buffer,
         count: u32,
         roi: IRect,
+        mixed_pixels: bool,
     ) -> Result<GpuImage, RenderError> {
         let out = self.target.allocate(
             image_grid::pixel_rect(roi, self.grid.scale),
@@ -1229,7 +1243,11 @@ impl<'a> Cutter<'a> {
             1,
         )?;
         self.run(
-            "enlarge",
+            if mixed_pixels {
+                "enlarge_ae"
+            } else {
+                "enlarge"
+            },
             &u,
             [&[
                 Resource::View(&image.view),

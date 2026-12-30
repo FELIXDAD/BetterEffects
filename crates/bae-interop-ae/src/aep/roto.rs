@@ -1,8 +1,8 @@
 //! Roto Brush (`ADBE Samurai`). Its parameters have names, not numbers: here is which of them
 //! each one is, in the order of After Effects' own list (AE 26.2.1; the same in every project
 //! looked at). The strokes drawn in After Effects are in a group of their own, and there is a
-//! text of After Effects' between the effect's name and the effect: BAE uses neither, and keeps
-//! both with the effect for the next `.aep`.
+//! text of After Effects' between the effect's name and the effect: the renderer reads
+//! both from the effect, leaving them intact for the next `.aep`.
 
 pub(super) const EFFECT: &str = "ADBE Samurai";
 /// (Until 0.2.11 also what [`super::UNREAD`] says of a layer with a brush that has strokes.)
@@ -11,8 +11,8 @@ pub const STROKES: &str = "ADBE Samurai Strokes Group";
 pub(super) const TEXT: &str = "ae:rotoText";
 pub(super) const KEPT: &str = "ae:rotoStrokes";
 /// Said of a brush with strokes when its project is opened.
-pub(super) const NOT_USED: &str =
-    "strokes drawn in After Effects: kept for its file, BAE does not use them";
+pub(super) const KEPT_NOTE: &str =
+    "After Effects Roto Brush data kept for export; the rendered edges may differ";
 
 pub(super) const PARAMS: [(&str, i32); 43] = [
     ("/propagation_method", 1),
