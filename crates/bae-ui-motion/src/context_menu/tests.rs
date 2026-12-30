@@ -356,6 +356,14 @@ fn system_menu_lines_are_the_drawn_ones() {
         let native = native_items(&cx, menu, &[], &[], ANY, true);
         // Layer Styles is filled from the styles, not the catalog.
         let mut drawn = line_shape(&lines(menu));
+        if name == "viewer layer" {
+            // This BetterEffects-only command follows Pre-compose in both versions.
+            let i = drawn
+                .iter()
+                .position(|label| label == "Pre-compose...")
+                .unwrap();
+            drawn.insert(i + 1, crate::unprecompose::TITLE.to_owned());
+        }
         let mut ours = shape(&native);
         for s in drawn.iter_mut().chain(ours.iter_mut()) {
             if s.starts_with("Layer Styles > ") {

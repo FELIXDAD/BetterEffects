@@ -79,6 +79,7 @@ pub mod ids {
     pub const LAYER_SETTINGS: &str = "motion.layer.layer_settings";
     /// Layer > Pre-compose (Cmd/Ctrl+Shift+C): the selected layers.
     pub const PRE_COMPOSE: &str = "motion.layer.pre_compose";
+    pub const UNPRECOMPOSE: &str = "motion.layer.unprecompose";
     pub const INTERPRET_FOOTAGE: &str = "motion.file.interpret_footage_main";
     /// File > Interpret Footage > Proxy...: the dialog for the selected items' proxies.
     pub const INTERPRET_FOOTAGE_PROXY: &str = "motion.file.interpret_footage_proxy";
@@ -921,6 +922,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (ids::TEXT_ORIENTATION, "Text Orientation"),
     (ids::LAYER_SETTINGS, "Layer Settings"),
     (ids::PRE_COMPOSE, "Pre-compose"),
+    (ids::UNPRECOMPOSE, crate::unprecompose::TITLE),
     (ids::IMPORT_FILE, "Import File"),
     (ids::IMPORT_SOLID, "Solid..."),
     (ids::IMPORT_PLACEHOLDER, "Placeholder..."),
@@ -3798,6 +3800,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         ids::PROJECT_SETTINGS => {
             crate::dialogs::project_settings(cx);
+            return true;
+        }
+        ids::UNPRECOMPOSE => {
+            crate::unprecompose::run(cx, session);
             return true;
         }
         ids::PRE_COMPOSE => {
