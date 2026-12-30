@@ -949,7 +949,7 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
                             control(id)
                                 .filter(|u| !u.name.trim().is_empty())
                                 .map(|u| {
-                                    crate::effects::plugin_caption(&match_name, &u.name)
+                                    crate::effects::plugin_caption(&match_name, id, &u.name)
                                         .unwrap_or_else(|| u.name.clone())
                                 })
                                 .or_else(|| crate::effects::param_label_of(&match_name, id))

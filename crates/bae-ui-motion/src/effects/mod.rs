@@ -87,17 +87,15 @@ pub use bae_effects::registries::{
 };
 
 /// A translated caption never changes the name used by the project or expressions.
-pub(crate) fn plugin_caption(match_name: &str, name: &str) -> Option<String> {
+pub(crate) fn plugin_caption(match_name: &str, id: u32, name: &str) -> Option<String> {
     if !chinese() {
         return None;
     }
-    let label = dictionary::lookup(name)?;
-    let plugin = definition(match_name)?.plugin.as_ref()?.id == bae_aex::catalog::OWNER;
-    plugin.then_some(label)
+    dictionary::lookup(match_name, id, name)
 }
 
 pub fn param_label(match_name: &str, param: &EffectParamDef) -> String {
-    plugin_caption(match_name, &param.name)
+    plugin_caption(match_name, param.id, &param.name)
         .unwrap_or_else(|| bae_effects::registries::param_label(match_name, param))
 }
 

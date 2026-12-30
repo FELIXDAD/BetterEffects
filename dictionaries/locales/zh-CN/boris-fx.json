@@ -1,0 +1,426 @@
+{
+  "$schema": "../../schema/dictionary.v1.schema.json",
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "revision": 1,
+  "vendor": {
+    "id": "boris-fx",
+    "name": "Boris FX"
+  },
+  "effects": {
+    "S_Glow": {
+      "version": "3.0.0-dev+1",
+      "paramCount": 54,
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Background",
+            "value": "背景",
+            "note": "选择承接发光的背景图层。未指定时，发光与源图像合成。"
+          }
+        },
+        "2": {
+          "type": "Layer",
+          "label": {
+            "source": "Matte from Layer",
+            "value": "遮罩图层",
+            "note": "选取一个图层作为遮罩，限定哪些区域产生发光。"
+          }
+        },
+        "50": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Brightness",
+            "value": "亮度",
+            "note": "控制光晕的亮度，设为零可去掉发光。"
+          }
+        },
+        "51": {
+          "type": "Color",
+          "label": {
+            "source": "Color",
+            "value": "颜色",
+            "note": "给光晕着色，白色保留光源本身的颜色。"
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Threshold",
+            "value": "发光阈值",
+            "note": "只让亮度超过此值的区域发光。提高阈值可以排除较暗的部分。"
+          }
+        },
+        "53": {
+          "type": "Color",
+          "label": {
+            "source": "Threshold Add Color",
+            "value": "阈值附加颜色",
+            "note": "提高所选颜色通道的发光门槛，减少这类颜色产生的光晕。"
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Glow Width",
+            "value": "发光宽度",
+            "note": "调整光晕从亮部向外扩散的距离。"
+          }
+        },
+        "55": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Width X",
+            "value": "水平宽度",
+            "note": "缩放光晕的水平范围。设为零时，光晕只沿垂直方向扩散。"
+          }
+        },
+        "56": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Width Y",
+            "value": "垂直宽度",
+            "note": "缩放光晕的垂直范围。设为零时，光晕只沿水平方向扩散。"
+          }
+        },
+        "57": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Width Red",
+            "value": "红色通道宽度",
+            "note": "调整红光扩散的距离，改变光晕边缘的颜色。"
+          }
+        },
+        "58": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Width Green",
+            "value": "绿色通道宽度",
+            "note": "调整绿光扩散的距离，改变光晕边缘的颜色。"
+          }
+        },
+        "59": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Width Blue",
+            "value": "蓝色通道宽度",
+            "note": "调整蓝光扩散的距离，改变光晕边缘的颜色。"
+          }
+        },
+        "60": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Subpixel",
+            "value": "亚像素",
+            "note": "以小于一个像素的精度计算光晕宽度，使细微的宽度变化更平滑。"
+          }
+        },
+        "61": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Affect Alpha",
+            "value": "影响 Alpha",
+            "note": "调整光晕对输出不透明度的贡献，透明区域更容易看出差别。"
+          }
+        },
+        "62": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Glow From Alpha",
+            "value": "从 Alpha 发光",
+            "note": "调高后，发光依据逐渐从源图像的颜色转向其不透明度。"
+          }
+        },
+        "63": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Glow Under Source",
+            "value": "在源图像下方发光",
+            "note": "增大数值可让源图像遮住更多光晕。"
+          }
+        },
+        "64": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Light Background",
+            "value": "照亮背景",
+            "note": "调整光晕投射在背景上的照明效果。"
+          }
+        },
+        "65": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Source Opacity",
+            "value": "源不透明度",
+            "note": "降低源图像本身的可见度，同时保留它产生的光晕。"
+          }
+        },
+        "66": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Bg Brightness",
+            "value": "背景亮度",
+            "note": "调整背景图层的明暗，源图像半透明时更容易看出效果。"
+          }
+        },
+        "67": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Matte",
+            "value": "反转遮罩",
+            "note": "将输入遮罩的明暗作用对调，改由原来被排除的区域发光。"
+          }
+        },
+        "68": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Expand Borders",
+            "value": "扩展边界",
+            "note": "给原图四周留出透明空间，让光晕可以延伸到原来的边界以外。"
+          }
+        },
+        "69": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          }
+        },
+        "100": {
+          "type": "Popup",
+          "label": {
+            "source": "Show",
+            "value": "显示",
+            "note": "切换最终画面与通过阈值筛选的发光区域。"
+          }
+        },
+        "101": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine",
+            "value": "混合模式",
+            "note": "选择光晕与源图像或背景的混合方式。"
+          }
+        },
+        "102": {
+          "type": "Popup",
+          "label": {
+            "source": "Edge Mode",
+            "value": "边缘模式",
+            "note": "选择将画面外的区域视为透明，或用边缘的镜像补齐。"
+          }
+        },
+        "103": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Atmosphere Amp",
+            "value": "大气强度",
+            "note": "调节尘雾纹理的强弱，设为零时光晕平滑。"
+          }
+        },
+        "104": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Atmosphere Freq",
+            "value": "大气频率",
+            "note": "调高后，大片明暗变化会变为更细密的纹理。"
+          }
+        },
+        "105": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Atmosphere Detail",
+            "value": "大气细节",
+            "note": "调高后，尘雾中会出现更多细小颗粒。"
+          }
+        },
+        "106": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Atmosphere Seed",
+            "value": "随机种子",
+            "note": "改变尘雾纹理的随机分布。其他设置相同时，相同的种子会得到相同的纹理。"
+          }
+        },
+        "107": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Atmosphere Speed",
+            "value": "大气变化速度",
+            "note": "调整尘雾纹理随时间变化的快慢，设为零可固定纹理。"
+          }
+        },
+        "200": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Glow Width",
+            "value": "显示发光宽度控件",
+            "note": "控制是否在画面上显示用于调整光晕宽度的手柄。"
+          }
+        },
+        "235": {
+          "type": "Path",
+          "label": {
+            "source": "Matte from Path",
+            "value": "遮罩路径",
+            "note": "用当前图层上的蒙版路径限定发光区域。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "从预设浏览器选取一套发光设置。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪用于限制发光区域的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "252": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Atmosphere",
+            "value": "大气效果",
+            "note": "让光晕呈现穿过尘雾时不均匀的明暗纹理。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          }
+        }
+      }
+    }
+  }
+}
