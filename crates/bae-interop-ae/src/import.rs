@@ -68,11 +68,11 @@ pub type EffectLookup<'a> = &'a dyn Fn(&str) -> Option<EffectDef>;
 
 /// What [`plan_import`] decided: one folder tree to create at `folder`.
 #[derive(Clone, Debug)]
-pub struct ImportPlan {
+pub struct ImportPlan<T = PrimTree> {
     /// The new top-level project folder; the root with
     /// [`ImportOptions::at_root`] (then `tree`'s children go under the root).
     pub folder: PrimPath,
-    pub tree: PrimTree,
+    pub tree: T,
     pub report: ImportReport,
     /// AE's project settings (`/project` attributes) to take, with
     /// [`ImportOptions::at_root`] or into an empty project
@@ -81,6 +81,18 @@ pub struct ImportPlan {
     /// How the AE project defines the plug-ins' effects it has, `/project`
     /// attributes ([`set_project`]).
     pub definitions: Vec<(String, Value)>,
+}
+
+impl<U> ImportPlan<U> {
+    pub(crate) fn map_tree<T>(self, make: impl FnOnce(U) -> T) -> ImportPlan<T> {
+        ImportPlan {
+            tree: make(self.tree),
+            folder: self.folder,
+            report: self.report,
+            settings: self.settings,
+            definitions: self.definitions,
+        }
+    }
 }
 
 /// Plans the import of `doc` (read from `file`) into `stage`. Read only.

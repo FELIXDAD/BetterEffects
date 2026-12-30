@@ -81,7 +81,7 @@ pub use stage::{
     AE_ID, DEFAULT_UNDO_LIMIT, Stage, SubscriptionId, Transaction, UndoGroup,
     editable_on_locked_layer,
 };
-pub use sublayer::{Sublayer, SublayerMirror, copy_in_steps, export_in_steps};
+pub use sublayer::{PreparedTree, Sublayer, SublayerMirror, copy_in_steps, export_in_steps};
 pub use text::{
     AnchorGrouping, AutoKern, BaselineDirection, BaselineOption, BoxAlign, DigitSet, FONT_KINDS,
     FillAndStroke, FirstBaseline, FontKind, LineOrientation, ParagraphStyle, StyleRun, TextBox,

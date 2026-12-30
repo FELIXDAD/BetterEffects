@@ -195,6 +195,10 @@ fn prepared_import_survives_other_authors_edits() {
         let report = report.try_recv().unwrap();
         assert_eq!(report.counts.layers, 9);
         assert_eq!(report.folder == requested, path != "/input");
+        let layer = stage.sublayer(stage.edit_target()).unwrap();
+        let blob = layer.export_snapshot().unwrap();
+        let cold = bae_model::Sublayer::from_snapshot(stage.edit_target().clone(), &blob).unwrap();
+        assert_eq!(cold.to_trees(), layer.to_trees());
         assert!(stage.has_prim(&report.folder));
         assert!(stage.undo(&author).is_some());
         assert!(!stage.has_prim(&report.folder));
