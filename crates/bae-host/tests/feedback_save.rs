@@ -37,7 +37,7 @@ fn feedback_save() {
             fs::write(&file, &bmp).unwrap();
             json!({"path": file, "attrs": {
                 "width": Value::Int(2), "height": Value::Int(2), "has_video": Value::Bool(true),
-                "kind": Value::String("footage".to_owned())
+                "kind": Value::Enum("footage".to_owned())
             }})
         })
         .collect();
