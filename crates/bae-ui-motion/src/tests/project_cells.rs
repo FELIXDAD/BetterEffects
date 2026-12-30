@@ -7,13 +7,15 @@ use crate::project::ItemKind;
 use crate::thumbnails::cells::CellPictures;
 use crate::thumbnails::{Shown, Thumbnails};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Cells of all items, `width` pixels wide, and what they show: the size of the picture and its
 /// texture.
 struct Cells {
     pictures: CellPictures,
     width: f32,
+    range: std::ops::Range<usize>,
+    paths: Vec<PrimPath>,
     shown: Vec<Option<([usize; 2], egui::TextureId)>>,
 }
 
@@ -22,6 +24,8 @@ impl Cells {
         Self {
             pictures: CellPictures::default(),
             width,
+            range: 0..usize::MAX,
+            paths: Vec::new(),
             shown: Vec::new(),
         }
     }
@@ -34,8 +38,11 @@ impl Panel for Cells {
         let files = status.latest();
         self.pictures.begin(ui.ctx(), cx, self.width);
         self.shown.clear();
-        for item in bae_motion::items::items(cx.stage) {
-            let view = cx.stage.prim(&item).unwrap();
+        if self.paths.is_empty() {
+            self.paths = bae_motion::items::items(cx.stage);
+        }
+        for item in &self.paths[self.range.start..self.range.end.min(self.paths.len())] {
+            let view = cx.stage.prim(item).unwrap();
             let shown = self.pictures.picture(cx, &view, ItemKind::Footage, &files);
             self.shown.push(match shown {
                 Some(Shown::Image(texture)) => Some((texture.size(), texture.id())),
@@ -51,7 +58,7 @@ fn settle(h: &Harness, cells: &mut Cells, done: impl Fn(&Cells) -> bool) {
     loop {
         h.frame("project", cells, Vec::new());
         let there = cells.shown.iter().flatten().count();
-        if done(cells) {
+        if done(cells) && !cells.pictures.is_waiting() {
             return;
         }
         patience.check(there, "the pictures of the cells");
@@ -119,4 +126,44 @@ fn the_cells_have_their_pictures_and_keep_them_on_the_disk() {
     let mut cells = Cells::new(480.0);
     settle(&h, &mut cells, all);
     assert!(large(&cells));
+}
+
+#[test]
+#[ignore = "timing visible previews independently of layout"]
+fn visible_preview_sample() {
+    const VISIBLE: usize = 24;
+    for count in [500, 5000] {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut h = pictures(dir.path(), count, [960, 540]);
+        let dirs = bae_platform::AppDirs::under_root(cache.path());
+        let kept = dirs.cache.join("thumbnails");
+        h.resources.insert(dirs);
+        for pass in 0..if count == 500 { 2 } else { 1 } {
+            h.resources.insert(Arc::new(Thumbnails::default()));
+            let mut cells = Cells::new(160.);
+            cells.range = 0..VISIBLE;
+            let start = Instant::now();
+            h.frame("project", &mut cells, vec![]);
+            let first = start.elapsed();
+            settle(&h, &mut cells, |c| {
+                c.shown.iter().flatten().count() == VISIBLE
+            });
+            let ready = start.elapsed();
+            assert_eq!(std::fs::read_dir(&kept).unwrap().count(), VISIBLE);
+            let mut times = Vec::new();
+            for frame in 0..240 {
+                let top = frame * (count - VISIBLE) / 239;
+                cells.range = top..top + VISIBLE;
+                let start = Instant::now();
+                h.frame("project", &mut cells, vec![]);
+                times.push(start.elapsed());
+            }
+            times.sort_unstable();
+            println!(
+                "preview {count}, pass {pass}: first={first:?}, ready={ready:?}, visible={VISIBLE}, scroll p50={:?} p99={:?}",
+                times[120], times[237]
+            );
+        }
+    }
 }

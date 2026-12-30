@@ -1853,7 +1853,7 @@ fn held_layers_and_missing_members_read_as_before() {
         "In n3 2 n3 n2",
         ["/comps/Film/layers/Null_1_4 GONE","/comps/Film/layers/Null_1_4 GONE","/comps/Film/layers/Null_1_4 GONE"],
         ["/comps/Film/layers/Null_1 GONE","/comps/Film/layers/Null_1 GONE","/comps/Film/layers/Null_1 GONE"],
-        2.0,"n5","Other","Other",8.0,"/G/Folder/Film",4.0,"/G/Folder/Film/layers/In",
+        2.0,"n5","Other","In",8.0,"/G/Folder/Film",4.0,"/G/Folder/Film/layers/In",
         ["n3 2",2.0,"Other"],1.0,1.0,3.0,"undefined","undefined",
         ["/G/Folder/Film/layers/n3_2 GONE","/G/Folder/Film/layers/n3_2 GONE","/G/Folder/Film/layers/n3_2 GONE"],
         "/G/Folder/Film GONE","/G/Folder/Film GONE","/G/Folder/Film GONE","/G/Folder/Film GONE",
@@ -5947,4 +5947,19 @@ fn markers_of_stretched_layers_are_as_long_as_in_the_comp() {
             20.0
         ])
     );
+}
+
+#[test]
+fn unprecompose_by_index_returns_the_new_layers_and_preserves_the_source() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var p=app.project, c=p.items.addComp("Film",64,64,1,2,24);
+        var source=p.items.addComp("Source",64,64,1,2,24);
+        source.layers.addSolid([1,0,0],"Red",32,32,1,2);
+        c.layers.add(source);
+        c.layers.add(source);
+        var added=c.layers.unprecompose([1]);
+        [added.length,added[0].name,c.numLayers,c.layer(2).source.name,source.numLayers]
+    "#);
+    assert_eq!(out, json!([1, "Red", 2, "Source", 1]));
 }

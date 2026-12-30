@@ -46,16 +46,8 @@ impl Small {
         Small { size, rgba }
     }
 
-    /// Writes it to `path`, whole or not at all: as a JPEG, or where something of it is
-    /// transparent as a PNG (of the premultiplied pixels: for [`Small::read`]).
-    pub fn write(&self, path: &Path) -> std::io::Result<()> {
-        let bytes = self.packed().ok_or(std::io::ErrorKind::InvalidData)?;
-        let part = path.with_extension(format!("{}.part", std::process::id()));
-        std::fs::write(&part, bytes)?;
-        std::fs::rename(&part, path).inspect_err(|_| _ = std::fs::remove_file(&part))
-    }
-
-    fn packed(&self) -> Option<Vec<u8>> {
+    /// JPEG for opaque thumbnails, PNG for premultiplied thumbnails with alpha.
+    pub fn packed(&self) -> Option<Vec<u8>> {
         let ([width, height], mut out) = (self.size, Vec::new());
         let pixels = self.rgba.as_chunks::<4>().0;
         if pixels.iter().all(|[.., alpha]| *alpha == 255) {
@@ -77,21 +69,26 @@ impl Small {
         Some(out)
     }
 
-    /// What [`Small::write`] wrote.
-    pub fn read(path: &Path) -> Option<Small> {
-        let bytes = std::fs::read(path).ok()?;
+    /// Decode a cached thumbnail with a strict pixel budget, including video strips.
+    pub fn unpack(bytes: Vec<u8>, limit: usize) -> Option<Small> {
         if bytes.starts_with(&[0xff, 0xd8]) {
-            let format = image::ImageFormat::Jpeg;
-            let picture = image::load_from_memory_with_format(&bytes, format).ok()?;
-            let picture = picture.into_rgba8();
-            let size = [picture.width(), picture.height()];
-            let rgba = picture.into_raw();
-            return Some(Small { size, rgba });
+            let frame =
+                crate::still::decode_jpeg_bounded(Path::new("thumbnail"), bytes, limit).ok()?;
+            return Some(Small {
+                size: [frame.width, frame.height],
+                rgba: frame.data,
+            });
         }
         let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
             .read_info()
             .ok()?;
-        let mut rgba = vec![0; reader.output_buffer_size()?];
+        let length = reader.output_buffer_size()?;
+        if length > limit.saturating_mul(4)
+            || reader.output_color_type() != (png::ColorType::Rgba, png::BitDepth::Eight)
+        {
+            return None;
+        }
+        let mut rgba = vec![0; length];
         let info = reader.next_frame(&mut rgba).ok()?;
         rgba.truncate(info.buffer_size());
         let size = [info.width, info.height];
@@ -616,7 +613,6 @@ mod tests {
     /// where something is transparent, else as good as a JPEG is.
     #[test]
     fn small_pictures_are_scaled_and_kept() {
-        let dir = tempfile::tempdir().unwrap();
         let ramp = |alpha: u8| {
             let pixel = |i: u32| [(i % 90) as u8 * 2, (i / 90) as u8 * 3, 90, alpha];
             Small {
@@ -630,16 +626,15 @@ mod tests {
         assert_eq!(ramp(200).inside([200, 200]), ramp(200));
         assert_eq!(ramp(255).inside([7, 60]).size, [7, 5]);
 
-        let file = dir.path().join("a");
-        ramp(200).write(&file).unwrap();
-        assert_eq!(Small::read(&file), Some(ramp(200)));
-        ramp(255).write(&file).unwrap();
-        let read = Small::read(&file).unwrap();
+        let read = |s: Small| Small::unpack(s.packed().unwrap(), 90 * 60);
+        assert_eq!(read(ramp(200)), Some(ramp(200)));
+        let read = read(ramp(255)).unwrap();
         assert_eq!(read.size, [90, 60]);
         let pairs = read.rgba.iter().zip(ramp(255).rgba);
         assert!(pairs.clone().all(|(a, b)| a.abs_diff(b) < 24));
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-        std::fs::write(&file, [0xff, 0xd8, 1, 2]).unwrap();
-        assert_eq!(Small::read(&file), None);
+        assert_eq!(Small::unpack(vec![0xff, 0xd8, 1, 2], 100), None);
+        for alpha in [200, 255] {
+            assert_eq!(Small::unpack(ramp(alpha).packed().unwrap(), 10), None);
+        }
     }
 }

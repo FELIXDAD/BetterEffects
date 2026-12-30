@@ -1,7 +1,7 @@
 //! The pictures of the Project panel's icon view: of the cells that are seen, made one by one when
 //! the view stands still, never while something plays, is rendered or dragged. A file has its first
 //! picture, a composition its own at its poster time, a sound what it looks like; a video has some
-//! more, from its beginning to its end, once the pointer is on it. All but the sounds are kept on
+//! more, from its beginning to its end, once the pointer is on it. These previews are kept on
 //! the disk ([`super::store`]).
 
 use std::collections::{HashMap, HashSet};
@@ -39,6 +39,8 @@ const UNCHANGED: Duration = Duration::from_millis(1500);
 const AGAIN: Duration = Duration::from_secs(4);
 /// Pictures that go to the graphics card in one frame of the panel.
 const AT_ONCE: usize = 4;
+const MAX_PENDING: usize = 16;
+const MAX_ENTRIES: usize = 2048;
 
 /// What the worker is to do, the most wanted last, and what came of it.
 #[derive(Default)]
@@ -49,6 +51,7 @@ pub(super) struct Cells {
     turn: AtomicU64,
     /// The video under the pointer.
     pub(super) under: Latest<Video, ()>,
+    cache: OnceLock<PathBuf>,
     store: OnceLock<Option<Store>>,
 }
 
@@ -56,6 +59,7 @@ struct Job {
     item: PrimPath,
     key: u64,
     revision: u64,
+    large: bool,
     of: Of,
     ctx: Context,
 }
@@ -74,6 +78,7 @@ pub(super) struct Video {
 }
 
 struct Made {
+    large: bool,
     item: PrimPath,
     key: u64,
     revision: u64,
@@ -91,57 +96,103 @@ enum What {
 impl Cells {
     fn forget(&self) {
         self.wanted.lock().unwrap().clear();
+        let mut made = self.made.lock().unwrap();
         self.turn.fetch_add(1, Ordering::AcqRel);
+        made.clear();
     }
 
     fn store(&self) -> Option<&Store> {
-        self.store.get()?.as_ref()
+        self.store
+            .get_or_init(|| Store::in_cache(self.cache.get()?))
+            .as_ref()
     }
 
     /// Makes the most wanted one; whether there was any.
     pub(super) fn work(&self) -> bool {
-        self.under
-            .work(|video, wanted| self.moments(&video, wanted));
+        // Stop producing while the UI catches up. Draining the queue wakes us again.
+        if self.made.lock().unwrap().len() <= MAX_PENDING - MOMENTS {
+            self.under
+                .work(|video, wanted| self.moments(&video, wanted));
+        }
         let turn = self.turn.load(Ordering::Acquire);
+        if self.made.lock().unwrap().len() >= MAX_PENDING {
+            return false;
+        }
         let Some(job) = self.wanted.lock().unwrap().pop() else {
             return false;
         };
         let wanted = || self.turn.load(Ordering::Acquire) == turn;
+        if !wanted() {
+            return true;
+        }
         let what = match job.of {
             // (It is not fetched for this. [`CellPictures::end`] asks again.)
             Of::File(file, _) | Of::Sound(file) if is_away(&file) => None,
             Of::File(file, layer) => {
                 let kept = self.store().and_then(|store| store.get(job.key));
                 let small = kept.or_else(|| {
+                    if !wanted() {
+                        return None;
+                    }
                     let whole = layer.is_none();
                     let small = whole.then(|| bae_media::small::of(&file, LARGE)).flatten();
                     let small = small.or_else(|| super::decoded(&file, layer, LARGE))?;
-                    if let Some(store) = self.store() {
+                    if wanted()
+                        && let Some(store) = self.store()
+                    {
                         store.put(job.key, &small);
                     }
                     Some(small)
                 });
                 Some(What::Picture(small, HashSet::new()))
             }
-            Of::Sound(file) => Some(What::Sound(items::sound(&file, PARTS, &wanted))),
+            Of::Sound(file) => {
+                let peaks = self
+                    .store()
+                    .and_then(|store| store.peaks(job.key, PARTS))
+                    .or_else(|| {
+                        let peaks = items::sound(&file, PARTS, &wanted)?;
+                        if let Some(store) = self.store() {
+                            store.save_peaks(job.key, &peaks);
+                        }
+                        Some(peaks)
+                    });
+                Some(What::Sound(peaks))
+            }
             Of::Comp(comp, files) => items::comp(*comp, &files.stamps, self.store(), &wanted)
                 .map(|(small, of)| What::Picture(small, of)),
         };
-        if let Some(what) = what.filter(|_| wanted()) {
-            self.tell(job.item, job.key, job.revision, what, &job.ctx);
+        if let Some(mut what) = what.filter(|_| wanted()) {
+            let mut large = true;
+            if !job.large
+                && let What::Picture(Some(small), _) = &mut what
+                && (small.size[0] > HALF[0] || small.size[1] > HALF[1])
+            {
+                *small = small.inside(HALF);
+                large = false;
+            }
+            self.tell(
+                Made {
+                    item: job.item,
+                    key: job.key,
+                    revision: job.revision,
+                    large,
+                    what,
+                },
+                &job.ctx,
+                &wanted,
+            );
         }
         true
     }
 
-    fn tell(&self, item: PrimPath, key: u64, revision: u64, what: What, ctx: &Context) {
-        let made = Made {
-            item,
-            key,
-            revision,
-            what,
-        };
-        self.made.lock().unwrap().push(made);
-        ctx.request_repaint();
+    fn tell(&self, made: Made, ctx: &Context, wanted: &dyn Fn() -> bool) {
+        let mut queue = self.made.lock().unwrap();
+        if wanted() && queue.len() < MAX_PENDING {
+            queue.push(made);
+            drop(queue);
+            ctx.request_repaint();
+        }
     }
 
     /// The pictures of a video from its beginning to its end; each is told as soon as it is there.
@@ -151,10 +202,23 @@ impl Cells {
         }
         let tell = |n: usize, small: Small| {
             let (item, key) = (video.item.clone(), video.key);
-            self.tell(item, key, 0, What::Moment(n, small), &video.ctx);
+            self.tell(
+                Made {
+                    item,
+                    key,
+                    revision: 0,
+                    large: false,
+                    what: What::Moment(n, small),
+                },
+                &video.ctx,
+                wanted,
+            );
         };
         let key = moments_key(video.key);
-        if let Some(all) = self.store().and_then(|store| store.get(key)) {
+        if let Some(all) = self.store().and_then(|store| store.get(key))
+            && all.size[0].is_multiple_of(MOMENTS as u32)
+            && all.size[1] <= HALF[1]
+        {
             for (n, small) in cut(&all).into_iter().enumerate() {
                 tell(n, small);
             }
@@ -265,7 +329,22 @@ pub(crate) struct CellPictures {
     asked_under: Option<(PrimPath, u64)>,
 }
 
+fn busy(ctx: &Context, cx: &PanelContext<'_>) -> bool {
+    crate::common::session(cx.resources).lock().is_playing()
+        || crate::render_queue::rendering(cx.resources)
+        || ctx.input(|i| i.pointer.any_down())
+}
+
 impl CellPictures {
+    pub(crate) fn cancel(&mut self, thumbnails: &Thumbnails) {
+        if self.asked_under.take().is_some() {
+            thumbnails.cells.under.forget();
+        }
+        thumbnails.cells.forget();
+        self.asked = false;
+        self.since = None;
+    }
+
     /// Before the cells of a frame, which are `width` pixels wide.
     pub(crate) fn begin(&mut self, ctx: &Context, cx: &PanelContext<'_>, width: f32) {
         self.frame += 1;
@@ -275,14 +354,13 @@ impl CellPictures {
             return;
         };
         let cells = &thumbnails.cells;
-        cells.store.get_or_init(|| {
-            let dirs = cx.resources.get::<bae_platform::AppDirs>()?;
-            Store::in_cache(&dirs.cache)
-        });
+        if let Some(dirs) = cx.resources.get::<bae_platform::AppDirs>() {
+            cells.cache.get_or_init(|| dirs.cache.clone());
+        }
         let project = crate::common::session(cx.resources).lock().project;
         if project != self.project {
-            cells.forget();
             cells.under.forget();
+            cells.forget();
             let (frame, large) = (self.frame, self.large);
             *self = Self {
                 project,
@@ -290,6 +368,10 @@ impl CellPictures {
                 large,
                 ..Self::default()
             };
+        }
+        if busy(ctx, cx) {
+            self.cancel(thumbnails);
+            return;
         }
         let mut made = cells.made.lock().unwrap();
         let now = made.len().min(AT_ONCE);
@@ -300,6 +382,9 @@ impl CellPictures {
             self.put(ctx, made);
         }
         if more {
+            if let Some(worker) = thumbnails.worker() {
+                let _ = worker.try_send(Request::Wanted);
+            }
             ctx.request_repaint();
         }
     }
@@ -334,8 +419,13 @@ impl CellPictures {
             holds = kept.generation == files.generation && (kept.large || !self.large);
             if kind == ItemKind::Comp && holds {
                 let seen = |change: &Change| {
-                    let path = change.path();
-                    path.is_root() || kept.of.iter().any(|o| o == path || o.is_ancestor_of(path))
+                    let touches = |path: &PrimPath| {
+                        kept.of
+                            .iter()
+                            .any(|o| o.is_prefix_of(path) || path.is_prefix_of(o))
+                    };
+                    touches(change.path())
+                        || matches!(change,Change::PrimMoved{from,..} if touches(from))
                 };
                 holds = cx.stage.holds_since(kept.revision, seen);
                 if holds {
@@ -351,7 +441,11 @@ impl CellPictures {
                 came: came.map_or(self.frame, |before| before.came),
             });
         }
-        self.kept.get(path)?.shown.as_ref()
+        let kept = self.kept.get(path)?;
+        if kind == ItemKind::Footage && kept.generation != files.generation {
+            return None;
+        }
+        kept.shown.as_ref()
     }
 
     /// The picture of the video `item`, which is seen, `at` a part of its length (0 to 1), or the
@@ -384,10 +478,17 @@ impl CellPictures {
         let Some(thumbnails) = cx.resources.get::<Arc<Thumbnails>>() else {
             return;
         };
-        let busy = crate::common::session(cx.resources).lock().is_playing()
-            || crate::render_queue::rendering(cx.resources)
-            || ctx.input(|i| i.pointer.any_down());
+        let busy = busy(ctx, cx);
         self.ask_under(ctx, cx, thumbnails, files, busy);
+        if fewer && self.asked {
+            let wanted: HashSet<_> = self.before.iter().map(|m| &m.item).collect();
+            thumbnails
+                .cells
+                .wanted
+                .lock()
+                .unwrap()
+                .retain(|j| wanted.contains(&j.item));
+        }
         let revision = cx.stage.revision();
         let still = match self.still {
             Some((at, since)) if at == revision => since,
@@ -415,6 +516,7 @@ impl CellPictures {
         let since = *self.since.get_or_insert_with(Instant::now);
         let nothing = || thumbnails.cells.wanted.lock().unwrap().is_empty();
         if self.asked && (since.elapsed() < AGAIN || !nothing()) {
+            ctx.request_repaint_after(AGAIN.saturating_sub(since.elapsed()).max(STILL));
             return;
         }
         if let Some(left) = STILL.checked_sub(since.elapsed()).filter(|d| !d.is_zero()) {
@@ -466,9 +568,6 @@ impl CellPictures {
             let key = key_of(files, file, layer.as_ref());
             match Media::of(&view) {
                 Media::Sound => (key, Of::Sound(file.clone())),
-                Media::Video | Media::Picture | Media::Sequence => {
-                    (key, Of::File(file.clone(), layer))
-                }
                 // (A document of Illustrator's has one in it.)
                 _ => (key, Of::File(file.clone(), layer)),
             }
@@ -477,6 +576,7 @@ impl CellPictures {
             item: item.clone(),
             key,
             revision: cx.stage.revision(),
+            large: self.large,
             of,
             ctx: ctx.clone(),
         })
@@ -494,6 +594,9 @@ impl CellPictures {
         let under = self.under.take().filter(|_| !busy);
         let video = under.and_then(|item| {
             let kept = self.kept.get(&item)?;
+            if kept.generation != files.generation {
+                return None;
+            }
             let video = Media::of(&cx.stage.prim(&item)?) == Media::Video;
             let whole = kept.moments.iter().filter(|m| m.is_some()).count() == MOMENTS;
             (video && !whole).then_some((item, kept.key))
@@ -530,32 +633,30 @@ impl CellPictures {
             let kept = self.kept.get_mut(&made.item);
             if let Some(kept) = kept.filter(|kept| kept.key == made.key) {
                 kept.moments.resize(MOMENTS, None);
+                let previous = kept.moments[*n]
+                    .as_ref()
+                    .map_or(0, |t| t.size()[0] * t.size()[1] * 4);
                 kept.moments[*n] = Some(texture("project moment", small));
-                kept.bytes += small.rgba.len();
+                kept.bytes = kept.bytes - previous + small.rgba.len();
                 self.make_room();
             }
             return;
         }
         let before = self.kept.remove(&made.item).filter(|b| b.key == made.key);
         let moments = before.map(|before| before.moments).unwrap_or_default();
-        let (mut large, mut of, mut bytes) = (true, HashSet::new(), moment_bytes(&moments));
+        let (mut of, mut bytes) = (HashSet::new(), moment_bytes(&moments));
         let shown = match made.what {
             What::Picture(small, all) => {
                 of = all;
                 small.map(|small| {
-                    let half = match self.large {
-                        true => small,
-                        false => {
-                            let half = small.inside(HALF);
-                            large = half.size == small.size;
-                            half
-                        }
-                    };
-                    bytes += half.rgba.len();
-                    Shown::Image(texture("project cell", &half))
+                    bytes += small.rgba.len();
+                    Shown::Image(texture("project cell", &small))
                 })
             }
-            What::Sound(peaks) => peaks.map(Shown::Sound),
+            What::Sound(peaks) => peaks.map(|peaks| {
+                bytes += std::mem::size_of_val(peaks.as_slice());
+                Shown::Sound(peaks)
+            }),
             What::Moment(..) => None,
         };
         let kept = Kept {
@@ -568,7 +669,7 @@ impl CellPictures {
             revision: made.revision,
             of,
             shown,
-            large,
+            large: made.large,
             moments,
             bytes,
             seen: self.frame,
@@ -580,9 +681,8 @@ impl CellPictures {
     /// Those not seen for the longest time go.
     fn make_room(&mut self) {
         let mut all: usize = self.kept.values().map(|k| k.bytes).sum();
-        while all > BYTES {
+        while all > BYTES || self.kept.len() > MAX_ENTRIES {
             let gone = (self.kept.iter())
-                .filter(|(_, k)| k.seen + 1 < self.frame && k.bytes > 0)
                 .min_by_key(|(_, k)| k.seen)
                 .map(|(item, _)| item.clone());
             let Some(gone) = gone.and_then(|item| self.kept.remove(&item)) else {
@@ -590,6 +690,11 @@ impl CellPictures {
             };
             all -= gone.bytes;
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.kept.values().filter(|p| p.shown.is_some()).count()
     }
 
     #[cfg(test)]
@@ -612,6 +717,56 @@ mod tests {
             size: [240, 135],
             rgba: vec![n; 240 * 135 * 4],
         }
+    }
+
+    #[test]
+    fn hovering_samples_ten_different_frames_and_reuses_the_strip() {
+        use bae_media::{
+            AlphaMode, CpuFrame, EncodeSettings, FrameRate, MediaEncoders, PixelFormat, VideoCodec,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("colors.mov");
+        let settings = EncodeSettings::new(&file, VideoCodec::Animation, 96, 54, FrameRate::FPS_30)
+            .with_alpha(AlphaMode::Straight);
+        let mut writer = MediaEncoders::builtin().create(&settings).unwrap();
+        for n in 0..30 {
+            writer
+                .push_frame(&CpuFrame {
+                    width: 96,
+                    height: 54,
+                    format: PixelFormat::Rgba8,
+                    data: [n * 8, 64, 200, 255].repeat(96 * 54),
+                    alpha: AlphaMode::Straight,
+                    pixel_aspect: settings.pixel_aspect,
+                    color: settings.color.clone(),
+                })
+                .unwrap();
+        }
+        writer.finish().unwrap();
+        let cells = Cells::default();
+        cells.cache.set(dir.path().to_path_buf()).unwrap();
+        let video = Video {
+            item: PrimPath::new("/assets/colors").unwrap(),
+            file: file.clone(),
+            key: 5,
+            ctx: Context::default(),
+        };
+        let sample = || {
+            cells.moments(&video, &|| true);
+            let mut reds = [0; MOMENTS];
+            let mut ready = cells.made.lock().unwrap();
+            assert_eq!(ready.len(), MOMENTS);
+            for made in ready.drain(..) {
+                let What::Moment(index, image) = made.what else {
+                    panic!("expected a video frame")
+                };
+                reds[index] = image.rgba[0];
+            }
+            assert!(reds.windows(2).all(|pair| pair[0] < pair[1]), "{reds:?}");
+        };
+        sample();
+        std::fs::write(&file, b"invalid movie").unwrap();
+        sample();
     }
 
     #[test]
@@ -639,6 +794,7 @@ mod tests {
                 first.seen = cells.frame;
             }
             let made = Made {
+                large: true,
                 item: item(i),
                 key: 1,
                 revision: 0,
@@ -654,6 +810,7 @@ mod tests {
         for (n, key) in [(2, 1), (7, 1), (4, 9)] {
             let what = What::Moment(n, small(n as u8));
             let made = Made {
+                large: true,
                 item: last.clone(),
                 key,
                 revision: 0,
@@ -672,6 +829,28 @@ mod tests {
     }
 
     #[test]
+    fn pending_thumbnails_stop_at_the_upload_limit() {
+        let ctx = Context::default();
+        let cells = Cells::default();
+        for n in 0..MAX_PENDING + 1 {
+            let item = PrimPath::new(&format!("/assets/a{n}")).unwrap();
+            cells.tell(
+                Made {
+                    item,
+                    key: 0,
+                    revision: 0,
+                    large: false,
+                    what: What::Sound(None),
+                },
+                &ctx,
+                &|| true,
+            );
+        }
+        assert_eq!(cells.made.lock().unwrap().len(), MAX_PENDING);
+        assert!(!cells.work());
+    }
+
+    #[test]
     fn icon_cache_counts_each_video_sample_once() {
         let ctx = Context::default();
         let mut cells = CellPictures::default();
@@ -681,6 +860,7 @@ mod tests {
             cells.put(
                 &ctx,
                 Made {
+                    large: true,
                     item: item.clone(),
                     key: 1,
                     revision: 0,
@@ -696,7 +876,17 @@ mod tests {
         let cells = Cells::default();
         let item = PrimPath::new("/comps/one").unwrap();
         let picture = What::Picture(Some(small(0)), HashSet::new());
-        cells.tell(item, 0, 0, picture, &Context::default());
+        cells.tell(
+            Made {
+                item,
+                key: 0,
+                revision: 0,
+                large: true,
+                what: picture,
+            },
+            &Context::default(),
+            &|| true,
+        );
         cells.forget();
         assert!(cells.made.lock().unwrap().is_empty());
     }

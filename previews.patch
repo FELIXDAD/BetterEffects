@@ -1,0 +1,1919 @@
+diff --git a/crates/bae-media/src/small.rs b/crates/bae-media/src/small.rs
+index 23e1d5f0926..b759298d168 100644
+--- a/crates/bae-media/src/small.rs
++++ b/crates/bae-media/src/small.rs
+@@ -16,6 +16,87 @@ pub struct Small {
+     pub rgba: Vec<u8>,
+ }
+ 
++impl Small {
++    /// It inside `room`: each pixel is the mean of what it covers. As it is where there is room.
++    pub fn inside(&self, room: [u32; 2]) -> Small {
++        let size = fit(self.size, room);
++        if size == self.size {
++            return self.clone();
++        }
++        let [width, height] = self.size.map(|side| side as usize);
++        let [w, h] = size.map(|side| side as usize);
++        let mut rgba = Vec::with_capacity(w * h * 4);
++        for y in 0..h {
++            let rows = y * height / h..((y + 1) * height).div_ceil(h);
++            for x in 0..w {
++                let columns = x * width / w..((x + 1) * width).div_ceil(w);
++                let count = (rows.len() * columns.len()) as u32;
++                let mut sum = [0_u32; 4];
++                for row in rows.clone() {
++                    let row = &self.rgba[(row * width + columns.start) * 4..];
++                    for pixel in row.as_chunks::<4>().0.iter().take(columns.len()) {
++                        for (sum, value) in sum.iter_mut().zip(pixel) {
++                            *sum += u32::from(*value);
++                        }
++                    }
++                }
++                rgba.extend(sum.map(|v| ((v + count / 2) / count) as u8));
++            }
++        }
++        Small { size, rgba }
++    }
++
++    /// JPEG for opaque thumbnails, PNG for premultiplied thumbnails with alpha.
++    pub fn packed(&self) -> Option<Vec<u8>> {
++        let ([width, height], mut out) = (self.size, Vec::new());
++        let pixels = self.rgba.as_chunks::<4>().0;
++        if pixels.iter().all(|[.., alpha]| *alpha == 255) {
++            let rgb: Vec<u8> = pixels
++                .iter()
++                .flat_map(|[r, g, b, _]| [*r, *g, *b])
++                .collect();
++            let mut jpeg = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
++            let color = image::ExtendedColorType::Rgb8;
++            jpeg.encode(&rgb, width, height, color).ok()?;
++        } else {
++            let mut png = png::Encoder::new(&mut out, width, height);
++            png.set_color(png::ColorType::Rgba);
++            png.set_compression(png::Compression::Fast);
++            let mut writer = png.write_header().ok()?;
++            writer.write_image_data(&self.rgba).ok()?;
++            writer.finish().ok()?;
++        }
++        Some(out)
++    }
++
++    /// Decode a cached thumbnail with a strict pixel budget, including video strips.
++    pub fn unpack(bytes: Vec<u8>, limit: usize) -> Option<Small> {
++        if bytes.starts_with(&[0xff, 0xd8]) {
++            let frame =
++                crate::still::decode_jpeg_bounded(Path::new("thumbnail"), bytes, limit).ok()?;
++            return Some(Small {
++                size: [frame.width, frame.height],
++                rgba: frame.data,
++            });
++        }
++        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
++            .read_info()
++            .ok()?;
++        let length = reader.output_buffer_size()?;
++        if length > limit.saturating_mul(4)
++            || reader.output_color_type() != (png::ColorType::Rgba, png::BitDepth::Eight)
++        {
++            return None;
++        }
++        let mut rgba = vec![0; length];
++        let info = reader.next_frame(&mut rgba).ok()?;
++        rgba.truncate(info.buffer_size());
++        let size = [info.width, info.height];
++        let whole = rgba.len() == size[0] as usize * size[1] as usize * 4;
++        whole.then_some(Small { size, rgba })
++    }
++}
++
+ /// The picture of the file `path` inside `room`. `None`: it has none that is there without
+ /// decoding it whole.
+ pub fn of(path: &Path, room: [u32; 2]) -> Option<Small> {
+@@ -527,4 +608,33 @@ mod tests {
+         let last = &small.rgba[small.rgba.len() - 4..];
+         assert!(last[2].abs_diff(220) < 6 && last[3] == 255, "{last:?}");
+     }
++
++    /// Smaller by the mean of what a pixel covers, never larger; written and read again: exactly
++    /// where something is transparent, else as good as a JPEG is.
++    #[test]
++    fn small_pictures_are_scaled_and_kept() {
++        let ramp = |alpha: u8| {
++            let pixel = |i: u32| [(i % 90) as u8 * 2, (i / 90) as u8 * 3, 90, alpha];
++            Small {
++                size: [90, 60],
++                rgba: (0..90 * 60).flat_map(pixel).collect(),
++            }
++        };
++        let half = ramp(200).inside([45, 45]);
++        assert_eq!(half.size, [45, 30]);
++        assert_eq!(half.rgba[..4], [1, 2, 90, 200]);
++        assert_eq!(ramp(200).inside([200, 200]), ramp(200));
++        assert_eq!(ramp(255).inside([7, 60]).size, [7, 5]);
++
++        let read = |s: Small| Small::unpack(s.packed().unwrap(), 90 * 60);
++        assert_eq!(read(ramp(200)), Some(ramp(200)));
++        let read = read(ramp(255)).unwrap();
++        assert_eq!(read.size, [90, 60]);
++        let pairs = read.rgba.iter().zip(ramp(255).rgba);
++        assert!(pairs.clone().all(|(a, b)| a.abs_diff(b) < 24));
++        assert_eq!(Small::unpack(vec![0xff, 0xd8, 1, 2], 100), None);
++        for alpha in [200, 255] {
++            assert_eq!(Small::unpack(ramp(alpha).packed().unwrap(), 10), None);
++        }
++    }
+ }
+diff --git a/crates/bae-media/src/still.rs b/crates/bae-media/src/still.rs
+index 70dca8fc667..86ae7f0bb6c 100644
+--- a/crates/bae-media/src/still.rs
++++ b/crates/bae-media/src/still.rs
+@@ -683,6 +683,14 @@ pub(crate) fn decode_jpeg(path: &Path) -> Result<CpuFrame, MediaError> {
+ }
+ 
+ pub(crate) fn decode_jpeg_from(path: &Path, bytes: Vec<u8>) -> Result<CpuFrame, MediaError> {
++    decode_jpeg_bounded(path, bytes, usize::MAX)
++}
++
++pub(crate) fn decode_jpeg_bounded(
++    path: &Path,
++    bytes: Vec<u8>,
++    limit: usize,
++) -> Result<CpuFrame, MediaError> {
+     // zune can synthesize pixels from an empty scan even in strict mode.
+     // Within the entropy stream a literal FF must be stuffed as FF 00.
+     let scan = jpeg_scan(&bytes).and_then(|at| bytes.get(at..at + 2));
+@@ -696,6 +704,12 @@ pub(crate) fn decode_jpeg_from(path: &Path, bytes: Vec<u8>) -> Result<CpuFrame,
+         .ok_or_else(|| MediaError::decode(path, "no JPEG header"))?;
+     let (width, height) = (u32::from(info.width), u32::from(info.height));
+     check_dimensions(path, width.into(), height.into())?;
++    if width as usize * height as usize > limit {
++        return Err(MediaError::decode(
++            path,
++            "thumbnail exceeds its pixel budget",
++        ));
++    }
+     let video = jpeg_video(info, decoder.icc_profile());
+     if empty {
+         return Err(MediaError::decode(path, "missing JPEG scan data"));
+diff --git a/crates/bae-ui-motion/src/tests.rs b/crates/bae-ui-motion/src/tests.rs
+index 01cbf7f7efb..4a140c6671c 100644
+--- a/crates/bae-ui-motion/src/tests.rs
++++ b/crates/bae-ui-motion/src/tests.rs
+@@ -31,6 +31,7 @@ mod playback_sequence;
+ mod playback_survey;
+ mod playback_views;
+ mod playback_worker;
++mod project_cells;
+ mod project_columns;
+ mod project_drops;
+ mod project_list;
+diff --git a/crates/bae-ui-motion/src/tests/project_cells.rs b/crates/bae-ui-motion/src/tests/project_cells.rs
+new file mode 100644
+index 00000000000..4a066a84d18
+--- /dev/null
++++ b/crates/bae-ui-motion/src/tests/project_cells.rs
+@@ -0,0 +1,169 @@
++//! The pictures of the Project panel's icon view.
++
++use super::project_rows::pictures;
++use super::*;
++use crate::footage_status::FootageStatus;
++use crate::project::ItemKind;
++use crate::thumbnails::cells::CellPictures;
++use crate::thumbnails::{Shown, Thumbnails};
++use std::sync::Arc;
++use std::time::{Duration, Instant};
++
++/// Cells of all items, `width` pixels wide, and what they show: the size of the picture and its
++/// texture.
++struct Cells {
++    pictures: CellPictures,
++    width: f32,
++    range: std::ops::Range<usize>,
++    paths: Vec<PrimPath>,
++    shown: Vec<Option<([usize; 2], egui::TextureId)>>,
++}
++
++impl Cells {
++    fn new(width: f32) -> Self {
++        Self {
++            pictures: CellPictures::default(),
++            width,
++            range: 0..usize::MAX,
++            paths: Vec::new(),
++            shown: Vec::new(),
++        }
++    }
++}
++
++impl Panel for Cells {
++    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
++        let status = FootageStatus::shared(ui.ctx());
++        status.items(cx.stage, cx.resources, ui.ctx());
++        let files = status.latest();
++        self.pictures.begin(ui.ctx(), cx, self.width);
++        self.shown.clear();
++        if self.paths.is_empty() {
++            self.paths = bae_motion::items::items(cx.stage);
++        }
++        for item in &self.paths[self.range.start..self.range.end.min(self.paths.len())] {
++            let view = cx.stage.prim(item).unwrap();
++            let shown = self.pictures.picture(cx, &view, ItemKind::Footage, &files);
++            self.shown.push(match shown {
++                Some(Shown::Image(texture)) => Some((texture.size(), texture.id())),
++                _ => None,
++            });
++        }
++        self.pictures.end(ui.ctx(), cx, &files);
++    }
++}
++
++fn settle(h: &Harness, cells: &mut Cells, done: impl Fn(&Cells) -> bool) {
++    let mut patience = Patience::new(0);
++    loop {
++        h.frame("project", cells, Vec::new());
++        let there = cells.shown.iter().flatten().count();
++        if done(cells) && !cells.pictures.is_waiting() {
++            return;
++        }
++        patience.check(there, "the pictures of the cells");
++        std::thread::sleep(Duration::from_millis(5));
++    }
++}
++
++/// Each file has its picture, half as large for small cells; nothing is made while a button is
++/// down; the next time they come from the disk, also when the files could not be read any more.
++#[test]
++fn the_cells_have_their_pictures_and_keep_them_on_the_disk() {
++    let dir = tempfile::tempdir().unwrap();
++    let cache = tempfile::tempdir().unwrap();
++    let mut h = pictures(dir.path(), 5, [960, 540]);
++    let dirs = bae_platform::AppDirs::under_root(cache.path());
++    let kept = dirs.cache.join("thumbnails");
++    h.resources.insert(dirs);
++    let all = |cells: &Cells| cells.shown.len() == 5 && cells.shown.iter().all(Option::is_some);
++
++    let mut cells = Cells::new(160.0);
++    let button = |pressed| Event::PointerButton {
++        pos: pos2(5.0, 5.0),
++        button: PointerButton::Primary,
++        pressed,
++        modifiers: egui::Modifiers::NONE,
++    };
++    h.frame("project", &mut cells, vec![button(true)]);
++    for _ in 0..60 {
++        h.frame("project", &mut cells, Vec::new());
++        std::thread::sleep(Duration::from_millis(5));
++    }
++    assert!(cells.shown.iter().all(Option::is_none), "it is dragged");
++    h.frame("project", &mut cells, vec![button(false)]);
++    settle(&h, &mut cells, all);
++    let small: Vec<_> = cells.shown.iter().flatten().copied().collect();
++    assert!(
++        small.iter().all(|(size, _)| *size == [240, 135]),
++        "{small:?}"
++    );
++    assert_eq!(std::fs::read_dir(&kept).unwrap().count(), 5);
++
++    // Larger cells: the small ones stay until the others are there.
++    cells.width = 480.0;
++    h.frame("project", &mut cells, Vec::new());
++    assert!(all(&cells));
++    let large = |cells: &Cells| {
++        cells
++            .shown
++            .iter()
++            .flatten()
++            .all(|(size, _)| *size == [480, 270])
++    };
++    settle(&h, &mut cells, large);
++
++    // Another start: the files are as long and as old as they were, but no pictures any more.
++    for entry in std::fs::read_dir(dir.path()).unwrap().flatten() {
++        let meta = entry.metadata().unwrap();
++        std::fs::write(entry.path(), vec![0; meta.len() as usize]).unwrap();
++        let file = std::fs::File::options().append(true).open(entry.path());
++        file.unwrap()
++            .set_modified(meta.modified().unwrap())
++            .unwrap();
++    }
++    h.resources.insert(Arc::new(Thumbnails::default()));
++    let mut cells = Cells::new(480.0);
++    settle(&h, &mut cells, all);
++    assert!(large(&cells));
++}
++
++#[test]
++#[ignore = "timing visible previews independently of layout"]
++fn visible_preview_sample() {
++    const VISIBLE: usize = 24;
++    for count in [500, 5000] {
++        let dir = tempfile::tempdir().unwrap();
++        let cache = tempfile::tempdir().unwrap();
++        let mut h = pictures(dir.path(), count, [960, 540]);
++        let dirs = bae_platform::AppDirs::under_root(cache.path());
++        let kept = dirs.cache.join("thumbnails");
++        h.resources.insert(dirs);
++        for pass in 0..if count == 500 { 2 } else { 1 } {
++            h.resources.insert(Arc::new(Thumbnails::default()));
++            let mut cells = Cells::new(160.);
++            cells.range = 0..VISIBLE;
++            let start = Instant::now();
++            h.frame("project", &mut cells, vec![]);
++            let first = start.elapsed();
++            settle(&h, &mut cells, |c| {
++                c.shown.iter().flatten().count() == VISIBLE
++            });
++            let ready = start.elapsed();
++            assert_eq!(std::fs::read_dir(&kept).unwrap().count(), VISIBLE);
++            let mut times = Vec::new();
++            for frame in 0..240 {
++                let top = frame * (count - VISIBLE) / 239;
++                cells.range = top..top + VISIBLE;
++                let start = Instant::now();
++                h.frame("project", &mut cells, vec![]);
++                times.push(start.elapsed());
++            }
++            times.sort_unstable();
++            println!(
++                "preview {count}, pass {pass}: first={first:?}, ready={ready:?}, visible={VISIBLE}, scroll p50={:?} p99={:?}",
++                times[120], times[237]
++            );
++        }
++    }
++}
+diff --git a/crates/bae-ui-motion/src/tests/project_rows.rs b/crates/bae-ui-motion/src/tests/project_rows.rs
+index acf9ee4203e..76b44906578 100644
+--- a/crates/bae-ui-motion/src/tests/project_rows.rs
++++ b/crates/bae-ui-motion/src/tests/project_rows.rs
+@@ -7,7 +7,7 @@ use std::sync::Arc;
+ use std::time::{Duration, Instant};
+ 
+ /// A project with `count` pictures of `size` in `dir`.
+-fn pictures(dir: &Path, count: usize, size: [u32; 2]) -> Harness {
++pub(super) fn pictures(dir: &Path, count: usize, size: [u32; 2]) -> Harness {
+     let first = dir.join("picture 0 of them.png");
+     let mut file = png::Encoder::new(std::fs::File::create(&first).unwrap(), size[0], size[1]);
+     file.set_color(png::ColorType::Rgb);
+@@ -215,3 +215,41 @@ fn a_thousand_rows_go_by() {
+         println!("stops {stops}: {more:.3?} ms more a frame");
+     }
+ }
++
++#[test]
++#[ignore = "timing the project panel with synthesized media"]
++fn project_scroll_sample() {
++    for count in [500, 5000] {
++        let dir = tempfile::tempdir().unwrap();
++        let cache = tempfile::tempdir().unwrap();
++        let mut h = pictures(dir.path(), count, [960, 540]);
++        h.resources
++            .insert(bae_platform::AppDirs::under_root(cache.path()));
++        for pass in 0..if count == 500 { 2 } else { 1 } {
++            h.resources.insert(Arc::new(Thumbnails::default()));
++            let mut panel = ProjectPanel::default();
++            let start = Instant::now();
++            h.frame("project", &mut panel, vec![]);
++            let first = start.elapsed();
++            settle(&h, &mut panel);
++            let ready = start.elapsed();
++            let visible = panel.row_pictures.count();
++            assert!(visible > 0 && visible < count);
++            let mut times = Vec::new();
++            for frame in 0..240 {
++                let t = Instant::now();
++                scroll(
++                    &h,
++                    &mut panel,
++                    if frame % 120 < 60 { -100.0 } else { 100.0 },
++                );
++                times.push(t.elapsed());
++            }
++            times.sort_unstable();
++            println!(
++                "list {count}, pass {pass}: first={first:?}, ready={ready:?}, visible={visible}, scroll p50={:?} p99={:?}",
++                times[120], times[237]
++            );
++        }
++    }
++}
+diff --git a/crates/bae-ui-motion/src/thumbnails.rs b/crates/bae-ui-motion/src/thumbnails.rs
+index 5566b903ecc..7067f15a1aa 100644
+--- a/crates/bae-ui-motion/src/thumbnails.rs
++++ b/crates/bae-ui-motion/src/thumbnails.rs
+@@ -1,13 +1,19 @@
+ //! Small pictures, made by one thread with a low priority: of the files the Media Browser lists,
+-//! of the item selected in the Project panel ([`Pictures`]) and of the rows of its list
+-//! ([`RowPictures`]).
++//! of the item selected in the Project panel ([`Pictures`]), of the rows of its list
++//! ([`RowPictures`]) and of the cells of its icon view ([`cells`]).
+ 
+ use egui::{ColorImage, Context};
+ use std::path::{Path, PathBuf};
+ use std::sync::{Arc, OnceLock, mpsc};
+ 
++#[cfg_attr(
++    not(test),
++    expect(dead_code, reason = "used by the icon view in the next change")
++)]
++pub(crate) mod cells;
+ mod items;
+ mod rows;
++mod store;
+ pub(crate) use items::{Facts, Pictures, Shown};
+ pub(crate) use rows::{ROOM, RowPictures};
+ 
+@@ -19,7 +25,7 @@ enum Request {
+         reply: mpsc::Sender<ResultImage>,
+         ctx: Context,
+     },
+-    /// Something is in [`Thumbnails::item`] or [`Thumbnails::rows`].
++    /// Something is in [`Thumbnails::item`], [`Thumbnails::rows`] or [`Thumbnails::cells`].
+     Wanted,
+ }
+ 
+@@ -28,6 +34,7 @@ pub(crate) struct Thumbnails {
+     worker: OnceLock<Option<mpsc::SyncSender<Request>>>,
+     item: Arc<items::Wanted>,
+     rows: Arc<rows::Rows>,
++    cells: Arc<cells::Cells>,
+ }
+ 
+ impl Thumbnails {
+@@ -36,6 +43,7 @@ impl Thumbnails {
+             .get_or_init(|| {
+                 let (tx, rx) = mpsc::sync_channel::<Request>(2);
+                 let (item, rows) = (self.item.clone(), self.rows.clone());
++                let cells = self.cells.clone();
+                 std::thread::Builder::new()
+                     .name("bae-media-thumbnails".into())
+                     .spawn(move || {
+@@ -53,7 +61,7 @@ impl Thumbnails {
+                                 }
+                                 item.work(items::make);
+                                 job = rx.try_recv().ok();
+-                                if job.is_none() && !rows.work() {
++                                if job.is_none() && !rows.work() && !cells.work() {
+                                     break;
+                                 }
+                             }
+@@ -115,19 +123,50 @@ fn decoded(
+     layer: Option<bae_model::psd::LayerImage>,
+     room: [u32; 2],
+ ) -> Option<bae_media::small::Small> {
+-    let options = bae_media::OpenOptions {
+-        psd_layer: layer,
+-        ..Default::default()
+-    };
+-    let mut source = crate::import::formats().open(path, &options).ok()?;
+-    let frame = source
+-        .decode_cpu(&bae_media::FrameRequest::new(0).straight())
+-        .ok()?;
+-    if frame.width == 0 || frame.height == 0 {
+-        return None;
++    Movie::of(path, layer)?.picture(0, room)
++}
++
++/// A file whose pictures are looked at one after the other.
++struct Movie {
++    source: Box<dyn bae_media::MediaSource>,
++    frames: u64,
++}
++
++impl Movie {
++    fn open(path: &Path) -> Option<Self> {
++        Self::of(path, None)
++    }
++
++    fn of(path: &Path, layer: Option<bae_model::psd::LayerImage>) -> Option<Self> {
++        let options = bae_media::OpenOptions {
++            psd_layer: layer,
++            ..Default::default()
++        };
++        let source = crate::import::formats().open(path, &options).ok()?;
++        let frames = source.info().video.as_ref().and_then(|v| v.frame_count);
++        Some(Self {
++            source,
++            frames: frames.unwrap_or(1).max(1),
++        })
++    }
++
++    fn picture(&mut self, index: i64, room: [u32; 2]) -> Option<bae_media::small::Small> {
++        let request = bae_media::FrameRequest::new(index).straight();
++        let frame = self.source.decode_cpu(&request).ok()?;
++        if frame.width == 0 || frame.height == 0 {
++            return None;
++        }
++        Some(in_color(self.source.info(), &frame, room))
+     }
++}
++
++/// `frame` of a file inside `room`.
++fn in_color(
++    info: &bae_media::MediaInfo,
++    frame: &bae_media::CpuFrame,
++    room: [u32; 2],
++) -> bae_media::small::Small {
+     // EXR and float TIFF hold linear light: shown as a new project draws them.
+-    let info = source.info();
+     let float = (info.video.as_ref()).is_some_and(|v| v.sample_type != bae_media::SampleType::UInt);
+     let samples = bae_color::interpret::Samples::of(&info.format, float);
+     let color = bae_color::interpret::input_transform(
+@@ -139,7 +178,7 @@ fn decoded(
+     )
+     .unwrap_or_default();
+     let seen = |rgb| color.apply(rgb);
+-    Some(bae_media::small::shrink(&frame, room, seen))
++    bae_media::small::shrink(frame, room, seen)
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/bae-ui-motion/src/thumbnails/cells.rs b/crates/bae-ui-motion/src/thumbnails/cells.rs
+new file mode 100644
+index 00000000000..cf64e3b0415
+--- /dev/null
++++ b/crates/bae-ui-motion/src/thumbnails/cells.rs
+@@ -0,0 +1,888 @@
++//! The pictures of the Project panel's icon view: of the cells that are seen, made one by one when
++//! the view stands still, never while something plays, is rendered or dragged. A file has its first
++//! picture, a composition its own at its poster time, a sound what it looks like; a video has some
++//! more, from its beginning to its end, once the pointer is on it. These previews are kept on
++//! the disk ([`super::store`]).
++
++use std::collections::{HashMap, HashSet};
++use std::hash::{Hash as _, Hasher as _};
++use std::path::PathBuf;
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::{Arc, Mutex, OnceLock};
++use std::time::{Duration, Instant};
++
++use bae_media::small::Small;
++use bae_model::{Change, PrimPath, PrimView, psd::LayerImage};
++use bae_ui::PanelContext;
++use egui::{ColorImage, Context, TextureHandle, TextureOptions};
++
++use super::items::{self, Latest, Shown};
++use super::store::Store;
++use super::{Request, Thumbnails, is_away, rows::key_of};
++use crate::footage_status::Snapshot;
++use crate::item_icon::Media;
++use crate::project::ItemKind;
++
++/// Pixels of a picture on the disk, for the largest cells; smaller ones have half as many.
++const LARGE: [u32; 2] = [480, 270];
++const HALF: [u32; 2] = [LARGE[0] / 2, LARGE[1] / 2];
++/// How many pictures a video has for the pointer, side by side in one on the disk.
++pub(crate) const MOMENTS: usize = 10;
++/// Parts of a sound.
++const PARTS: u32 = 240;
++/// What the pictures take on the graphics card at most.
++const BYTES: usize = 96 << 20;
++/// How long the view stands still, and the project stays as it is, before any is made.
++const STILL: Duration = Duration::from_millis(100);
++const UNCHANGED: Duration = Duration::from_millis(1500);
++/// When what did not come is asked for again.
++const AGAIN: Duration = Duration::from_secs(4);
++/// Pictures that go to the graphics card in one frame of the panel.
++const AT_ONCE: usize = 4;
++const MAX_PENDING: usize = 16;
++const MAX_ENTRIES: usize = 2048;
++
++/// What the worker is to do, the most wanted last, and what came of it.
++#[derive(Default)]
++pub(super) struct Cells {
++    wanted: Mutex<Vec<Job>>,
++    made: Mutex<Vec<Made>>,
++    /// Goes up when nothing is wanted any more: what is being made is thrown away.
++    turn: AtomicU64,
++    /// The video under the pointer.
++    pub(super) under: Latest<Video, ()>,
++    cache: OnceLock<PathBuf>,
++    store: OnceLock<Option<Store>>,
++}
++
++struct Job {
++    item: PrimPath,
++    key: u64,
++    revision: u64,
++    large: bool,
++    of: Of,
++    ctx: Context,
++}
++
++enum Of {
++    File(PathBuf, Option<LayerImage>),
++    Sound(PathBuf),
++    Comp(Box<items::Job>, Arc<Snapshot>),
++}
++
++pub(super) struct Video {
++    item: PrimPath,
++    key: u64,
++    file: PathBuf,
++    ctx: Context,
++}
++
++struct Made {
++    large: bool,
++    item: PrimPath,
++    key: u64,
++    revision: u64,
++    what: What,
++}
++
++enum What {
++    /// And all that is seen in it.
++    Picture(Option<Small>, HashSet<PrimPath>),
++    Sound(Option<Vec<[f32; 2]>>),
++    /// The `n`th of a video.
++    Moment(usize, Small),
++}
++
++impl Cells {
++    fn forget(&self) {
++        self.wanted.lock().unwrap().clear();
++        let mut made = self.made.lock().unwrap();
++        self.turn.fetch_add(1, Ordering::AcqRel);
++        made.clear();
++    }
++
++    fn store(&self) -> Option<&Store> {
++        self.store
++            .get_or_init(|| Store::in_cache(self.cache.get()?))
++            .as_ref()
++    }
++
++    /// Makes the most wanted one; whether there was any.
++    pub(super) fn work(&self) -> bool {
++        // Stop producing while the UI catches up. Draining the queue wakes us again.
++        if self.made.lock().unwrap().len() <= MAX_PENDING - MOMENTS {
++            self.under
++                .work(|video, wanted| self.moments(&video, wanted));
++        }
++        let turn = self.turn.load(Ordering::Acquire);
++        if self.made.lock().unwrap().len() >= MAX_PENDING {
++            return false;
++        }
++        let Some(job) = self.wanted.lock().unwrap().pop() else {
++            return false;
++        };
++        let wanted = || self.turn.load(Ordering::Acquire) == turn;
++        if !wanted() {
++            return true;
++        }
++        let what = match job.of {
++            // (It is not fetched for this. [`CellPictures::end`] asks again.)
++            Of::File(file, _) | Of::Sound(file) if is_away(&file) => None,
++            Of::File(file, layer) => {
++                let kept = self.store().and_then(|store| store.get(job.key));
++                let small = kept.or_else(|| {
++                    if !wanted() {
++                        return None;
++                    }
++                    let whole = layer.is_none();
++                    let small = whole.then(|| bae_media::small::of(&file, LARGE)).flatten();
++                    let small = small.or_else(|| super::decoded(&file, layer, LARGE))?;
++                    if wanted()
++                        && let Some(store) = self.store()
++                    {
++                        store.put(job.key, &small);
++                    }
++                    Some(small)
++                });
++                Some(What::Picture(small, HashSet::new()))
++            }
++            Of::Sound(file) => {
++                let peaks = self
++                    .store()
++                    .and_then(|store| store.peaks(job.key, PARTS))
++                    .or_else(|| {
++                        let peaks = items::sound(&file, PARTS, &wanted)?;
++                        if let Some(store) = self.store() {
++                            store.save_peaks(job.key, &peaks);
++                        }
++                        Some(peaks)
++                    });
++                Some(What::Sound(peaks))
++            }
++            Of::Comp(comp, files) => items::comp(*comp, &files.stamps, self.store(), &wanted)
++                .map(|(small, of)| What::Picture(small, of)),
++        };
++        if let Some(mut what) = what.filter(|_| wanted()) {
++            let mut large = true;
++            if !job.large
++                && let What::Picture(Some(small), _) = &mut what
++                && (small.size[0] > HALF[0] || small.size[1] > HALF[1])
++            {
++                *small = small.inside(HALF);
++                large = false;
++            }
++            self.tell(
++                Made {
++                    item: job.item,
++                    key: job.key,
++                    revision: job.revision,
++                    large,
++                    what,
++                },
++                &job.ctx,
++                &wanted,
++            );
++        }
++        true
++    }
++
++    fn tell(&self, made: Made, ctx: &Context, wanted: &dyn Fn() -> bool) {
++        let mut queue = self.made.lock().unwrap();
++        if wanted() && queue.len() < MAX_PENDING {
++            queue.push(made);
++            drop(queue);
++            ctx.request_repaint();
++        }
++    }
++
++    /// The pictures of a video from its beginning to its end; each is told as soon as it is there.
++    fn moments(&self, video: &Video, wanted: &dyn Fn() -> bool) {
++        if is_away(&video.file) {
++            return;
++        }
++        let tell = |n: usize, small: Small| {
++            let (item, key) = (video.item.clone(), video.key);
++            self.tell(
++                Made {
++                    item,
++                    key,
++                    revision: 0,
++                    large: false,
++                    what: What::Moment(n, small),
++                },
++                &video.ctx,
++                wanted,
++            );
++        };
++        let key = moments_key(video.key);
++        if let Some(all) = self.store().and_then(|store| store.get(key))
++            && all.size[0].is_multiple_of(MOMENTS as u32)
++            && all.size[1] <= HALF[1]
++        {
++            for (n, small) in cut(&all).into_iter().enumerate() {
++                tell(n, small);
++            }
++            return;
++        }
++        let Some(mut movie) = super::Movie::open(&video.file) else {
++            return;
++        };
++        let mut all = vec![None; MOMENTS];
++        for n in in_turn() {
++            if !wanted() {
++                return;
++            }
++            // (The middle of its part: the very last picture is often a black one.)
++            let at = (2 * n as u64 + 1) * movie.frames / (2 * MOMENTS as u64);
++            if let Some(small) = movie.picture(at as i64, HALF) {
++                tell(n, small.clone());
++                all[n] = Some(small);
++            }
++        }
++        let all: Option<Vec<Small>> = all.into_iter().collect();
++        if let (Some(store), Some(all)) = (self.store(), all.and_then(|all| join(&all))) {
++            store.put(key, &all);
++        }
++    }
++}
++
++fn moments_key(key: u64) -> u64 {
++    let mut hasher = std::hash::DefaultHasher::new();
++    ("moments", MOMENTS, key).hash(&mut hasher);
++    hasher.finish()
++}
++
++/// In which order they are made: wherever the pointer is, one is soon near.
++fn in_turn() -> impl Iterator<Item = usize> {
++    (0..4).flat_map(|first| ([1, 3, 0, 2][first]..MOMENTS).step_by(4))
++}
++
++/// Pictures of one size side by side.
++fn join(all: &[Small]) -> Option<Small> {
++    let [width, height] = all.first()?.size;
++    if all.iter().any(|small| small.size != [width, height]) {
++        return None;
++    }
++    let row = width as usize * 4;
++    let rows =
++        (0..height as usize).flat_map(|y| all.iter().map(move |s| &s.rgba[y * row..][..row]));
++    Some(Small {
++        size: [width * all.len() as u32, height],
++        rgba: rows.flatten().copied().collect(),
++    })
++}
++
++fn cut(all: &Small) -> Vec<Small> {
++    let width = all.size[0] as usize / MOMENTS;
++    let row = all.size[0] as usize * 4;
++    let one = |n: usize| {
++        let rows = all.rgba.chunks_exact(row);
++        let rgba = rows.flat_map(|r| &r[n * width * 4..][..width * 4]);
++        Small {
++            size: [width as u32, all.size[1]],
++            rgba: rgba.copied().collect(),
++        }
++    };
++    (0..MOMENTS).map(one).collect()
++}
++
++struct Kept {
++    key: u64,
++    /// The [`Snapshot::generation`] the key was looked at in.
++    generation: u64,
++    /// Of a composition: when it was made, and what is seen in it.
++    revision: u64,
++    of: HashSet<PrimPath>,
++    shown: Option<Shown>,
++    /// It is [`LARGE`], or there is no larger one.
++    large: bool,
++    moments: Vec<Option<TextureHandle>>,
++    bytes: usize,
++    /// The frame of the panel it was seen in last.
++    seen: u64,
++}
++
++struct Missing {
++    item: PrimPath,
++    kind: ItemKind,
++    /// The frame it came into sight in.
++    came: u64,
++}
++
++#[derive(Default)]
++pub(crate) struct CellPictures {
++    kept: HashMap<PrimPath, Kept>,
++    frame: u64,
++    /// [`crate::session::Session::project`]
++    project: u64,
++    /// Whether the cells are so large that they need all pixels.
++    large: bool,
++    missing: Vec<Missing>,
++    before: Vec<Missing>,
++    since: Option<Instant>,
++    asked: bool,
++    asked_in: u64,
++    /// The revision of the project, and since when it is that.
++    still: Option<(u64, Instant)>,
++    /// The video the pointer is on in this frame, and the one that was asked for.
++    under: Option<PrimPath>,
++    asked_under: Option<(PrimPath, u64)>,
++}
++
++fn busy(ctx: &Context, cx: &PanelContext<'_>) -> bool {
++    crate::common::session(cx.resources).lock().is_playing()
++        || crate::render_queue::rendering(cx.resources)
++        || ctx.input(|i| i.pointer.any_down())
++}
++
++impl CellPictures {
++    pub(crate) fn cancel(&mut self, thumbnails: &Thumbnails) {
++        if self.asked_under.take().is_some() {
++            thumbnails.cells.under.forget();
++        }
++        thumbnails.cells.forget();
++        self.asked = false;
++        self.since = None;
++    }
++
++    /// Before the cells of a frame, which are `width` pixels wide.
++    pub(crate) fn begin(&mut self, ctx: &Context, cx: &PanelContext<'_>, width: f32) {
++        self.frame += 1;
++        self.under = None;
++        self.large = width > HALF[0] as f32 * 1.2;
++        let Some(thumbnails) = cx.resources.get::<Arc<Thumbnails>>() else {
++            return;
++        };
++        let cells = &thumbnails.cells;
++        if let Some(dirs) = cx.resources.get::<bae_platform::AppDirs>() {
++            cells.cache.get_or_init(|| dirs.cache.clone());
++        }
++        let project = crate::common::session(cx.resources).lock().project;
++        if project != self.project {
++            cells.under.forget();
++            cells.forget();
++            let (frame, large) = (self.frame, self.large);
++            *self = Self {
++                project,
++                frame,
++                large,
++                ..Self::default()
++            };
++        }
++        if busy(ctx, cx) {
++            self.cancel(thumbnails);
++            return;
++        }
++        let mut made = cells.made.lock().unwrap();
++        let now = made.len().min(AT_ONCE);
++        let now: Vec<Made> = made.drain(..now).collect();
++        let more = !made.is_empty();
++        drop(made);
++        for made in now {
++            self.put(ctx, made);
++        }
++        if more {
++            if let Some(worker) = thumbnails.worker() {
++                let _ = worker.try_send(Request::Wanted);
++            }
++            ctx.request_repaint();
++        }
++    }
++
++    /// The picture of `item`, whose cell is seen. One that does not hold any more is shown until
++    /// the next is there.
++    pub(crate) fn picture(
++        &mut self,
++        cx: &PanelContext<'_>,
++        item: &PrimView<'_>,
++        kind: ItemKind,
++        files: &Snapshot,
++    ) -> Option<&Shown> {
++        let path = item.path();
++        let has_one = match kind {
++            ItemKind::Comp => true,
++            ItemKind::Footage => files.files.contains_key(path),
++            ItemKind::Folder | ItemKind::Solid => false,
++        };
++        if !has_one {
++            return None;
++        }
++        let mut holds = false;
++        if let Some(kept) = self.kept.get_mut(path) {
++            kept.seen = self.frame;
++            if kept.generation != files.generation && kind == ItemKind::Footage {
++                let file = files.files.get(path)?;
++                if key_of(files, file, LayerImage::from_asset(item).as_ref()) == kept.key {
++                    kept.generation = files.generation;
++                }
++            }
++            holds = kept.generation == files.generation && (kept.large || !self.large);
++            if kind == ItemKind::Comp && holds {
++                let seen = |change: &Change| {
++                    let touches = |path: &PrimPath| {
++                        kept.of
++                            .iter()
++                            .any(|o| o.is_prefix_of(path) || path.is_prefix_of(o))
++                    };
++                    touches(change.path())
++                        || matches!(change,Change::PrimMoved{from,..} if touches(from))
++                };
++                holds = cx.stage.holds_since(kept.revision, seen);
++                if holds {
++                    kept.revision = cx.stage.revision();
++                }
++            }
++        }
++        if !holds {
++            let came = self.before.iter().find(|before| before.item == *path);
++            self.missing.push(Missing {
++                item: path.clone(),
++                kind,
++                came: came.map_or(self.frame, |before| before.came),
++            });
++        }
++        let kept = self.kept.get(path)?;
++        if kind == ItemKind::Footage && kept.generation != files.generation {
++            return None;
++        }
++        kept.shown.as_ref()
++    }
++
++    /// The picture of the video `item`, which is seen, `at` a part of its length (0 to 1), or the
++    /// nearest that is there yet.
++    pub(crate) fn moment(&mut self, item: &PrimPath, at: f32) -> Option<&TextureHandle> {
++        self.under = Some(item.clone());
++        let moments = &self.kept.get(item)?.moments;
++        let at = at.clamp(0.0, 1.0) * MOMENTS as f32 - 0.5;
++        let there = moments.iter().enumerate();
++        let there = there.filter_map(|(n, moment)| Some((n, moment.as_ref()?)));
++        let near = there.min_by(|(a, _), (b, _)| {
++            let far = |n: usize| (n as f32 - at).abs();
++            far(*a).total_cmp(&far(*b))
++        });
++        near.map(|(_, moment)| moment)
++    }
++
++    /// After the cells of a frame: what is missing is asked for, once the view stands still and
++    /// nobody needs the computer for something else.
++    pub(crate) fn end(&mut self, ctx: &Context, cx: &PanelContext<'_>, files: &Arc<Snapshot>) {
++        let missing = std::mem::take(&mut self.missing);
++        let before = std::mem::replace(&mut self.before, missing);
++        let same = self.before.len() == before.len()
++            && (self.before.iter().zip(&before)).all(|(a, b)| a.item == b.item);
++        // (Those that came since are no reason to begin again.)
++        let fewer = !same && {
++            let before: HashSet<&PrimPath> = before.iter().map(|m| &m.item).collect();
++            self.before.iter().all(|m| before.contains(&m.item))
++        };
++        let Some(thumbnails) = cx.resources.get::<Arc<Thumbnails>>() else {
++            return;
++        };
++        let busy = busy(ctx, cx);
++        self.ask_under(ctx, cx, thumbnails, files, busy);
++        if fewer && self.asked {
++            let wanted: HashSet<_> = self.before.iter().map(|m| &m.item).collect();
++            thumbnails
++                .cells
++                .wanted
++                .lock()
++                .unwrap()
++                .retain(|j| wanted.contains(&j.item));
++        }
++        let revision = cx.stage.revision();
++        let still = match self.still {
++            Some((at, since)) if at == revision => since,
++            _ => self.still.insert((revision, Instant::now())).1,
++        };
++        if self.before.is_empty() {
++            if self.asked {
++                thumbnails.cells.forget();
++            }
++            (self.since, self.asked) = (None, false);
++            return;
++        }
++        // (Of a file that was another one then, the picture that comes is not taken.)
++        let old = self.asked && self.asked_in != files.generation;
++        if busy || old || !(same || fewer && self.asked) {
++            if self.asked {
++                thumbnails.cells.forget();
++            }
++            (self.since, self.asked) = (Some(Instant::now()), false);
++            if !busy {
++                ctx.request_repaint_after(STILL);
++            }
++            return;
++        }
++        let since = *self.since.get_or_insert_with(Instant::now);
++        let nothing = || thumbnails.cells.wanted.lock().unwrap().is_empty();
++        if self.asked && (since.elapsed() < AGAIN || !nothing()) {
++            ctx.request_repaint_after(AGAIN.saturating_sub(since.elapsed()).max(STILL));
++            return;
++        }
++        if let Some(left) = STILL.checked_sub(since.elapsed()).filter(|d| !d.is_zero()) {
++            return ctx.request_repaint_after(left);
++        }
++        // Compositions that have one wait until the project was left alone for a while.
++        let left = UNCHANGED.saturating_sub(still.elapsed());
++        let waits = |m: &&Missing| {
++            m.kind == ItemKind::Comp && self.kept.contains_key(&m.item) && !left.is_zero()
++        };
++        if self.before.iter().any(|m| waits(&m)) {
++            ctx.request_repaint_after(left);
++        }
++        let mut now: Vec<&Missing> = self.before.iter().filter(|m| !waits(m)).collect();
++        if now.is_empty() {
++            return;
++        }
++        // The most wanted last: files before compositions, those that came into sight last, from
++        // the top down among them.
++        now.reverse();
++        now.sort_by_key(|m| (m.kind != ItemKind::Comp, m.came));
++        let jobs: Vec<Job> = (now.iter())
++            .filter_map(|m| self.job(ctx, cx, files, m))
++            .collect();
++        *thumbnails.cells.wanted.lock().unwrap() = jobs;
++        (self.asked, self.asked_in) = (true, files.generation);
++        self.since = Some(Instant::now());
++        ctx.request_repaint_after(AGAIN);
++        if let Some(worker) = thumbnails.worker() {
++            // (No room: it looks for them after what it is at.)
++            let _ = worker.try_send(Request::Wanted);
++        }
++    }
++
++    fn job(
++        &self,
++        ctx: &Context,
++        cx: &PanelContext<'_>,
++        files: &Arc<Snapshot>,
++        missing: &Missing,
++    ) -> Option<Job> {
++        let item = &missing.item;
++        let (key, of) = if missing.kind == ItemKind::Comp {
++            let comp = items::Job::new(ctx, cx, item, files, LARGE, true)?;
++            (0, Of::Comp(Box::new(comp), files.clone()))
++        } else {
++            let (view, file) = (cx.stage.prim(item)?, files.files.get(item)?);
++            let layer = LayerImage::from_asset(&view);
++            let key = key_of(files, file, layer.as_ref());
++            match Media::of(&view) {
++                Media::Sound => (key, Of::Sound(file.clone())),
++                // (A document of Illustrator's has one in it.)
++                _ => (key, Of::File(file.clone(), layer)),
++            }
++        };
++        Some(Job {
++            item: item.clone(),
++            key,
++            revision: cx.stage.revision(),
++            large: self.large,
++            of,
++            ctx: ctx.clone(),
++        })
++    }
++
++    /// The other pictures of the video under the pointer.
++    fn ask_under(
++        &mut self,
++        ctx: &Context,
++        cx: &PanelContext<'_>,
++        thumbnails: &Thumbnails,
++        files: &Snapshot,
++        busy: bool,
++    ) {
++        let under = self.under.take().filter(|_| !busy);
++        let video = under.and_then(|item| {
++            let kept = self.kept.get(&item)?;
++            if kept.generation != files.generation {
++                return None;
++            }
++            let video = Media::of(&cx.stage.prim(&item)?) == Media::Video;
++            let whole = kept.moments.iter().filter(|m| m.is_some()).count() == MOMENTS;
++            (video && !whole).then_some((item, kept.key))
++        });
++        if video == self.asked_under {
++            return;
++        }
++        if self.asked_under.is_some() {
++            thumbnails.cells.under.forget();
++        }
++        if let Some((item, key)) = &video
++            && let Some(file) = files.files.get(item)
++            && let Some(worker) = thumbnails.worker()
++        {
++            thumbnails.cells.under.ask(Video {
++                item: item.clone(),
++                key: *key,
++                file: file.clone(),
++                ctx: ctx.clone(),
++            });
++            let _ = worker.try_send(Request::Wanted);
++        }
++        self.asked_under = video;
++    }
++
++    /// Keeps what was made.
++    fn put(&mut self, ctx: &Context, made: Made) {
++        let texture = |name: &str, small: &Small| {
++            let size = small.size.map(|side| side as usize);
++            let image = ColorImage::from_rgba_premultiplied(size, &small.rgba);
++            ctx.load_texture(name, image, TextureOptions::LINEAR)
++        };
++        if let What::Moment(n, small) = &made.what {
++            let kept = self.kept.get_mut(&made.item);
++            if let Some(kept) = kept.filter(|kept| kept.key == made.key) {
++                kept.moments.resize(MOMENTS, None);
++                let previous = kept.moments[*n]
++                    .as_ref()
++                    .map_or(0, |t| t.size()[0] * t.size()[1] * 4);
++                kept.moments[*n] = Some(texture("project moment", small));
++                kept.bytes = kept.bytes - previous + small.rgba.len();
++                self.make_room();
++            }
++            return;
++        }
++        let before = self.kept.remove(&made.item).filter(|b| b.key == made.key);
++        let moments = before.map(|before| before.moments).unwrap_or_default();
++        let (mut of, mut bytes) = (HashSet::new(), moment_bytes(&moments));
++        let shown = match made.what {
++            What::Picture(small, all) => {
++                of = all;
++                small.map(|small| {
++                    bytes += small.rgba.len();
++                    Shown::Image(texture("project cell", &small))
++                })
++            }
++            What::Sound(peaks) => peaks.map(|peaks| {
++                bytes += std::mem::size_of_val(peaks.as_slice());
++                Shown::Sound(peaks)
++            }),
++            What::Moment(..) => None,
++        };
++        let kept = Kept {
++            key: made.key,
++            // (Looked at when it is seen: the file may be another one since.)
++            generation: match of.is_empty() {
++                true => u64::MAX,
++                false => self.asked_in,
++            },
++            revision: made.revision,
++            of,
++            shown,
++            large: made.large,
++            moments,
++            bytes,
++            seen: self.frame,
++        };
++        self.kept.insert(made.item, kept);
++        self.make_room();
++    }
++
++    /// Those not seen for the longest time go.
++    fn make_room(&mut self) {
++        let mut all: usize = self.kept.values().map(|k| k.bytes).sum();
++        while all > BYTES || self.kept.len() > MAX_ENTRIES {
++            let gone = (self.kept.iter())
++                .min_by_key(|(_, k)| k.seen)
++                .map(|(item, _)| item.clone());
++            let Some(gone) = gone.and_then(|item| self.kept.remove(&item)) else {
++                return;
++            };
++            all -= gone.bytes;
++        }
++    }
++
++    #[cfg(test)]
++    pub(crate) fn is_waiting(&self) -> bool {
++        !self.before.is_empty()
++    }
++}
++
++fn moment_bytes(moments: &[Option<TextureHandle>]) -> usize {
++    let bytes = |t: &TextureHandle| t.size()[0] * t.size()[1] * 4;
++    moments.iter().flatten().map(bytes).sum()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn small(n: u8) -> Small {
++        Small {
++            size: [240, 135],
++            rgba: vec![n; 240 * 135 * 4],
++        }
++    }
++
++    #[test]
++    fn hovering_samples_ten_different_frames_and_reuses_the_strip() {
++        use bae_media::{
++            AlphaMode, CpuFrame, EncodeSettings, FrameRate, MediaEncoders, PixelFormat, VideoCodec,
++        };
++        let dir = tempfile::tempdir().unwrap();
++        let file = dir.path().join("colors.mov");
++        let settings = EncodeSettings::new(&file, VideoCodec::Animation, 96, 54, FrameRate::FPS_30)
++            .with_alpha(AlphaMode::Straight);
++        let mut writer = MediaEncoders::builtin().create(&settings).unwrap();
++        for n in 0..30 {
++            writer
++                .push_frame(&CpuFrame {
++                    width: 96,
++                    height: 54,
++                    format: PixelFormat::Rgba8,
++                    data: [n * 8, 64, 200, 255].repeat(96 * 54),
++                    alpha: AlphaMode::Straight,
++                    pixel_aspect: settings.pixel_aspect,
++                    color: settings.color.clone(),
++                })
++                .unwrap();
++        }
++        writer.finish().unwrap();
++        let cells = Cells::default();
++        cells.cache.set(dir.path().to_path_buf()).unwrap();
++        let video = Video {
++            item: PrimPath::new("/assets/colors").unwrap(),
++            file: file.clone(),
++            key: 5,
++            ctx: Context::default(),
++        };
++        let sample = || {
++            cells.moments(&video, &|| true);
++            let mut reds = [0; MOMENTS];
++            let mut ready = cells.made.lock().unwrap();
++            assert_eq!(ready.len(), MOMENTS);
++            for made in ready.drain(..) {
++                let What::Moment(index, image) = made.what else {
++                    panic!("expected a video frame")
++                };
++                reds[index] = image.rgba[0];
++            }
++            assert!(reds.windows(2).all(|pair| pair[0] < pair[1]), "{reds:?}");
++        };
++        sample();
++        std::fs::write(&file, b"invalid movie").unwrap();
++        sample();
++    }
++
++    #[test]
++    fn the_pictures_of_a_video_are_one_on_the_disk() {
++        let all: Vec<Small> = (0..MOMENTS as u8).map(small).collect();
++        let joined = join(&all).unwrap();
++        assert_eq!(joined.size, [2400, 135]);
++        assert_eq!(cut(&joined), all);
++        let mut order: Vec<usize> = in_turn().collect();
++        assert_eq!(order[..3], [1, 5, 9]);
++        order.sort_unstable();
++        assert_eq!(order, (0..MOMENTS).collect::<Vec<_>>());
++    }
++
++    /// A cell is seen while the pictures of others come: what was not seen for the longest time
++    /// goes, and no more is kept than there is room for.
++    #[test]
++    fn those_not_seen_for_the_longest_time_make_room() {
++        let (ctx, mut cells) = (Context::default(), CellPictures::default());
++        let item = |i: usize| PrimPath::new(&format!("/assets/i{i}")).unwrap();
++        let most = BYTES / small(0).rgba.len();
++        for i in 0..most + 20 {
++            cells.frame += 1;
++            if let Some(first) = cells.kept.get_mut(&item(0)) {
++                first.seen = cells.frame;
++            }
++            let made = Made {
++                large: true,
++                item: item(i),
++                key: 1,
++                revision: 0,
++                what: What::Picture(Some(small(1)), HashSet::new()),
++            };
++            cells.put(&ctx, made);
++        }
++        assert_eq!(cells.kept.len(), most);
++        assert!(cells.kept.contains_key(&item(0)) && !cells.kept.contains_key(&item(1)));
++
++        // The nearest that is there; one of another file is not taken.
++        let last = item(most + 19);
++        for (n, key) in [(2, 1), (7, 1), (4, 9)] {
++            let what = What::Moment(n, small(n as u8));
++            let made = Made {
++                large: true,
++                item: last.clone(),
++                key,
++                revision: 0,
++                what,
++            };
++            cells.put(&ctx, made);
++        }
++        let there = |cells: &CellPictures, n: usize| {
++            cells.kept[&last].moments[n].as_ref().map(TextureHandle::id)
++        };
++        let (two, seven) = (there(&cells, 2), there(&cells, 7));
++        assert!(two.is_some() && seven.is_some() && there(&cells, 4).is_none());
++        for (at, near) in [(0.0, two), (0.4, two), (0.6, seven), (1.0, seven)] {
++            assert_eq!(cells.moment(&last, at).map(TextureHandle::id), near, "{at}");
++        }
++    }
++
++    #[test]
++    fn pending_thumbnails_stop_at_the_upload_limit() {
++        let ctx = Context::default();
++        let cells = Cells::default();
++        for n in 0..MAX_PENDING + 1 {
++            let item = PrimPath::new(&format!("/assets/a{n}")).unwrap();
++            cells.tell(
++                Made {
++                    item,
++                    key: 0,
++                    revision: 0,
++                    large: false,
++                    what: What::Sound(None),
++                },
++                &ctx,
++                &|| true,
++            );
++        }
++        assert_eq!(cells.made.lock().unwrap().len(), MAX_PENDING);
++        assert!(!cells.work());
++    }
++
++    #[test]
++    fn icon_cache_counts_each_video_sample_once() {
++        let ctx = Context::default();
++        let mut cells = CellPictures::default();
++        let item = PrimPath::new("/assets/sample").unwrap();
++        let still = What::Picture(Some(small(0)), HashSet::new());
++        for what in [still, What::Moment(1, small(1)), What::Moment(1, small(2))] {
++            cells.put(
++                &ctx,
++                Made {
++                    large: true,
++                    item: item.clone(),
++                    key: 1,
++                    revision: 0,
++                    what,
++                },
++            );
++        }
++        assert_eq!(cells.kept[&item].bytes, 2 * small(0).rgba.len());
++    }
++
++    #[test]
++    fn icon_cache_drops_results_from_the_previous_project() {
++        let cells = Cells::default();
++        let item = PrimPath::new("/comps/one").unwrap();
++        let picture = What::Picture(Some(small(0)), HashSet::new());
++        cells.tell(
++            Made {
++                item,
++                key: 0,
++                revision: 0,
++                large: true,
++                what: picture,
++            },
++            &Context::default(),
++            &|| true,
++        );
++        cells.forget();
++        assert!(cells.made.lock().unwrap().is_empty());
++    }
++}
+diff --git a/crates/bae-ui-motion/src/thumbnails/items.rs b/crates/bae-ui-motion/src/thumbnails/items.rs
+index 0206f706680..ca95ebca2d3 100644
+--- a/crates/bae-ui-motion/src/thumbnails/items.rs
++++ b/crates/bae-ui-motion/src/thumbnails/items.rs
+@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::{Arc, Mutex};
+ use std::time::{Duration, Instant};
+ 
++use bae_media::small::Small;
+ use bae_media::{AlphaMode, MediaLibrary, OpenOptions, SampleType};
+ use bae_model::{Change, PrimPath, Stage, Time, Value};
+ use bae_motion::query;
+@@ -56,14 +57,14 @@ impl<J, R> Default for Latest<J, R> {
+ 
+ impl<J, R> Latest<J, R> {
+     /// Wants `job` and nothing that was asked for before; its number.
+-    fn ask(&self, job: J) -> u64 {
++    pub(super) fn ask(&self, job: J) -> u64 {
+         let number = self.forget();
+         *self.next.lock().unwrap() = Some((number, job));
+         number
+     }
+ 
+     /// Wants nothing any more.
+-    fn forget(&self) -> u64 {
++    pub(super) fn forget(&self) -> u64 {
+         *self.next.lock().unwrap() = None;
+         self.newest.fetch_add(1, Ordering::AcqRel) + 1
+     }
+@@ -108,6 +109,135 @@ pub(crate) struct Job {
+     ctx: Context,
+ }
+ 
++impl Job {
++    /// `None`: what it is made with is not there yet.
++    pub(super) fn new(
++        ctx: &Context,
++        cx: &PanelContext<'_>,
++        item: &PrimPath,
++        files: &crate::footage_status::Snapshot,
++        size: [u32; 2],
++        drawn: bool,
++    ) -> Option<Self> {
++        Some(Self {
++            item: item.clone(),
++            stage: cx.stage.snapshot_reader(),
++            files: files.files.clone(),
++            library: crate::media_library::shared(cx.resources)?,
++            renderer: match drawn {
++                true => Some(crate::vision_bake::renderer(cx).ok()?),
++                false => None,
++            },
++            sources: cx.resources.get::<PreviewSources>().cloned(),
++            effects: cx.resources.get::<PreviewEffects>().cloned(),
++            size,
++            ctx: ctx.clone(),
++        })
++    }
++}
++
++/// The picture of a composition for the icon view: one of `store` where nothing in it is another
++/// since, else drawn. `None`: not now. What it shows comes with it.
++pub(super) fn comp(
++    job: Job,
++    stamps: &HashMap<PathBuf, crate::footage_status::Stamp>,
++    store: Option<&super::store::Store>,
++    wanted: &dyn Fn() -> bool,
++) -> Option<(Option<Small>, HashSet<PrimPath>)> {
++    if !wanted() {
++        return None;
++    }
++    let stage = (job.stage)().ok()?;
++    if !wanted() {
++        return None;
++    }
++    let of = shown_in(&stage, &job.item);
++    if of
++        .iter()
++        .filter_map(|i| job.files.get(i))
++        .any(|f| super::is_away(f))
++    {
++        return Some((None, of));
++    }
++    let key = contents(&stage, &of, &job.files, stamps);
++    if let Some(small) = store.and_then(|store| store.get(key)) {
++        return Some((Some(small), of));
++    }
++    if !wanted() {
++        return None;
++    }
++    let renderer = job.renderer?;
++    let mut renderer = renderer.try_lock().ok()?;
++    if let Some(sources) = &job.sources {
++        for source in sources.0.snapshot().iter() {
++            renderer.providers_mut().register(source.item().clone());
++        }
++    }
++    if let Some(effects) = &job.effects {
++        renderer.sync_effects(&effects.0);
++    }
++    let mut evaluator = AnimEvaluator::new(None).with_purpose(RenderPurpose::Preview);
++    evaluator.set_preview_files(job.files.clone());
++    let drawn = frame(
++        &mut renderer,
++        &mut evaluator,
++        &stage,
++        &job.item,
++        job.size,
++        wanted,
++    );
++    drop(renderer);
++    let small = match drawn {
++        Ok(image) => {
++            let small = Small {
++                size: image.size.map(|side| side as u32),
++                rgba: image.pixels.iter().flat_map(|p| p.to_array()).collect(),
++            };
++            small.inside(job.size)
++        }
++        Err(None) => return None,
++        Err(Some(error)) => {
++            tracing::debug!("no picture of {}: {error}", job.item);
++            return Some((None, of));
++        }
++    };
++    if wanted()
++        && let Some(store) = store
++    {
++        store.put(key, &small);
++    }
++    Some((Some(small), of))
++}
++
++/// A number for all that a picture of `of` can depend on: what the project has of them and its
++/// settings, the files as they are, and this version of the program.
++fn contents(
++    stage: &Stage,
++    of: &HashSet<PrimPath>,
++    files: &HashMap<PrimPath, PathBuf>,
++    stamps: &HashMap<PathBuf, crate::footage_status::Stamp>,
++) -> u64 {
++    use std::hash::{Hash as _, Hasher as _};
++    let mut hasher = std::hash::DefaultHasher::new();
++    env!("CARGO_PKG_VERSION").hash(&mut hasher);
++    if let Some(root) = stage.prim(&PrimPath::root()) {
++        for name in root.attr_names() {
++            format!("{name} {:?}", root.attr(name)).hash(&mut hasher);
++        }
++    }
++    let mut of: Vec<&PrimPath> = of.iter().collect();
++    of.sort_unstable();
++    for item in of {
++        let all = bae_motion::items::copy_items(stage, std::slice::from_ref(item));
++        serde_json::to_vec(&all)
++            .unwrap_or_default()
++            .hash(&mut hasher);
++        let file = files.get(item);
++        (file, file.and_then(|file| stamps.get(file))).hash(&mut hasher);
++    }
++    hasher.finish()
++}
++
+ /// What came of a [`Job`].
+ pub(crate) struct Made {
+     picture: Option<Picture>,
+@@ -258,28 +388,14 @@ impl Pictures {
+             // (Something is drawn again when that is over.)
+             return;
+         }
+-        let renderer = match drawn {
+-            true => crate::vision_bake::renderer(cx).map(Some),
+-            false => Ok(None),
+-        };
+-        let library = crate::media_library::shared(cx.resources);
+-        let (Ok(renderer), Some(library), Some(worker)) = (renderer, library, thumbnails.worker())
+-        else {
++        let scale = ctx.pixels_per_point().clamp(1.0, 2.0);
++        let size = SIZE.map(|s| (s as f32 * scale).ceil() as u32);
++        let job = Job::new(ctx, cx, item, files, size, drawn);
++        let (Some(job), Some(worker)) = (job, thumbnails.worker()) else {
+             // It is being warmed up.
+             return ctx.request_repaint_after(LATER);
+         };
+-        let scale = ctx.pixels_per_point().clamp(1.0, 2.0);
+-        let number = thumbnails.item.ask(Job {
+-            item: item.clone(),
+-            stage: cx.stage.snapshot_reader(),
+-            files: files.files.clone(),
+-            library,
+-            renderer,
+-            sources: cx.resources.get::<PreviewSources>().cloned(),
+-            effects: cx.resources.get::<PreviewEffects>().cloned(),
+-            size: SIZE.map(|s| (s as f32 * scale).ceil() as u32),
+-            ctx: ctx.clone(),
+-        });
++        let number = thumbnails.item.ask(job);
+         // (No room: it looks for this after what it is at.)
+         let _ = worker.try_send(super::Request::Wanted);
+         self.asked = Some((number, asked));
+@@ -554,7 +670,7 @@ fn frame(
+ 
+ /// What the sound `file` looks like in `columns` parts. Of a long one only a bit of each part is
+ /// read: an hour is there as soon as a minute.
+-fn sound(file: &Path, columns: u32, wanted: &dyn Fn() -> bool) -> Option<Vec<[f32; 2]>> {
++pub(super) fn sound(file: &Path, columns: u32, wanted: &dyn Fn() -> bool) -> Option<Vec<[f32; 2]>> {
+     use bae_media::AudioSource as _;
+     const MOST: u64 = 4096;
+     let mut source = bae_media::FileAudio::open(file).ok()?;
+@@ -577,6 +693,74 @@ fn sound(file: &Path, columns: u32, wanted: &dyn Fn() -> bool) -> Option<Vec<[f3
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_composition_preview_uses_its_poster_and_survives_without_a_renderer() {
++        let Some(gpu) = bae_gpu::testing::shared_context() else {
++            return;
++        };
++        let mut registry = bae_model::CommandRegistry::with_builtins();
++        bae_motion::register_commands(&mut registry);
++        let mut stage = Stage::new();
++        let author = bae_model::AuthorId::new("user:test").unwrap();
++        let mut run = |id: &str, params| {
++            registry
++                .execute(&mut stage, &author, id, params)
++                .unwrap()
++                .output
++        };
++        let item = run("comp.create", json!({"width":160,"height":96,"fps":30}))["path"].clone();
++        let layer = run(
++            "layer.create",
++            json!({"comp":item,"kind":"solid","color":[1.,0.,0.,1.]}),
++        )["path"]
++            .clone();
++        let at = Value::Time(Time(Time::FLICKS_PER_SECOND));
++        run(
++            "attr.set",
++            json!({"path":layer,"attr":"in_point","value":at}),
++        );
++        run(
++            "attr.set",
++            json!({"path":item,"attr":"poster_time","value":at}),
++        );
++        let item = PrimPath::new(item.as_str().unwrap()).unwrap();
++        let dir = tempfile::tempdir().unwrap();
++        let store = super::super::store::Store::in_cache(dir.path()).unwrap();
++        let job = |stage: &Stage, renderer| Job {
++            item: item.clone(),
++            stage: stage.snapshot_reader(),
++            files: Arc::default(),
++            library: bae_import::own_library(),
++            renderer,
++            sources: None,
++            effects: None,
++            size: [160, 96],
++            ctx: Context::default(),
++        };
++        let render = Arc::new(Mutex::new(Renderer::new(gpu)));
++        for renderer in [Some(render), None] {
++            let (image, deps) = comp(
++                job(&stage, renderer),
++                &HashMap::new(),
++                Some(&store),
++                &|| true,
++            )
++            .unwrap();
++            assert!(deps.contains(&item));
++            let image = image.unwrap();
++            assert!(image.rgba[0] > 245 && image.rgba[1] < 10 && image.rgba[3] == 255);
++        }
++        registry
++            .execute(
++                &mut stage,
++                &author,
++                "attr.set",
++                json!({"path":item,"attr":"poster_time","value":Value::Time(Time::ZERO)}),
++            )
++            .unwrap();
++        assert!(comp(job(&stage, None), &HashMap::new(), Some(&store), &|| true).is_none());
++    }
++
+     /// What is said of a sound comes from the sound, and nobody takes it, a 3D model or a
+     /// drawing for a picture that cannot be read (their rows had colour bars once they were
+     /// selected).
+diff --git a/crates/bae-ui-motion/src/thumbnails/rows.rs b/crates/bae-ui-motion/src/thumbnails/rows.rs
+index d4056e7f7a4..e123a68f2df 100644
+--- a/crates/bae-ui-motion/src/thumbnails/rows.rs
++++ b/crates/bae-ui-motion/src/thumbnails/rows.rs
+@@ -75,7 +75,7 @@ fn make(job: &Job) -> Option<Small> {
+ }
+ 
+ /// What a picture is of: a file as it is now, or a layer in it.
+-fn key_of(files: &Snapshot, file: &Path, layer: Option<&LayerImage>) -> u64 {
++pub(super) fn key_of(files: &Snapshot, file: &Path, layer: Option<&LayerImage>) -> u64 {
+     let mut hasher = std::hash::DefaultHasher::new();
+     file.hash(&mut hasher);
+     files.stamps.get(file).hash(&mut hasher);
+diff --git a/crates/bae-ui-motion/src/thumbnails/store.rs b/crates/bae-ui-motion/src/thumbnails/store.rs
+new file mode 100644
+index 00000000000..2fbe1b4fd12
+--- /dev/null
++++ b/crates/bae-ui-motion/src/thumbnails/store.rs
+@@ -0,0 +1,192 @@
++//! Project previews. All filesystem access, including scanning and eviction, runs off the UI thread.
++use bae_media::small::Small;
++use std::io::{Read, Write};
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::time::SystemTime;
++
++const MOST: u64 = 256 << 20;
++const AFTER: u64 = 192 << 20;
++const MAX_FILE: u64 = 2 << 20;
++
++pub(super) struct Store {
++    folder: PathBuf,
++    most: u64,
++    after: u64,
++    bytes: AtomicU64,
++}
++
++impl Store {
++    pub(super) fn in_cache(cache: &Path) -> Option<Self> {
++        let folder = cache.join("thumbnails");
++        std::fs::create_dir_all(&folder).ok()?;
++        let store = Self {
++            folder,
++            most: MOST,
++            after: AFTER,
++            bytes: AtomicU64::default(),
++        };
++        store.make_room();
++        Some(store)
++    }
++
++    fn path(&self, key: u64) -> PathBuf {
++        self.folder.join(format!("{key:016x}.thumb"))
++    }
++
++    fn read(&self, key: u64) -> Option<Vec<u8>> {
++        let path = self.path(key);
++        let mut bytes = Vec::new();
++        let file = std::fs::File::open(&path).ok()?;
++        file.take(MAX_FILE + 1).read_to_end(&mut bytes).ok()?;
++        if bytes.len() as u64 > MAX_FILE {
++            return None;
++        }
++        if let Ok(file) = std::fs::File::options().append(true).open(path) {
++            let _ = file.set_modified(SystemTime::now());
++        }
++        Some(bytes)
++    }
++
++    pub(super) fn get(&self, key: u64) -> Option<Small> {
++        let small = Small::unpack(self.read(key)?, 2400 * 135)?;
++        (small.size[0] <= 2400 && small.size[1] <= 270).then_some(small)
++    }
++
++    pub(super) fn put(&self, key: u64, small: &Small) {
++        if let Some(bytes) = small.packed() {
++            self.write(key, &bytes);
++        }
++    }
++
++    pub(super) fn peaks(&self, key: u64, columns: u32) -> Option<Vec<[f32; 2]>> {
++        let bytes = self.read(key)?;
++        let (rows, extra) = bytes.as_chunks::<8>();
++        if rows.is_empty() || !extra.is_empty() || rows.len() > columns as usize {
++            return None;
++        }
++        rows.iter()
++            .map(|row| {
++                let pair = row.as_chunks::<4>().0;
++                let peak = [f32::from_le_bytes(pair[0]), f32::from_le_bytes(pair[1])];
++                peak.iter().all(|v| v.is_finite()).then_some(peak)
++            })
++            .collect()
++    }
++
++    pub(super) fn save_peaks(&self, key: u64, peaks: &[[f32; 2]]) {
++        let bytes: Vec<_> = peaks
++            .iter()
++            .flatten()
++            .flat_map(|v| v.to_le_bytes())
++            .collect();
++        self.write(key, &bytes);
++    }
++
++    fn write(&self, key: u64, bytes: &[u8]) {
++        let save = || -> std::io::Result<()> {
++            let mut part = tempfile::NamedTempFile::new_in(&self.folder)?;
++            part.write_all(bytes)?;
++            part.persist(self.path(key))?;
++            Ok(())
++        };
++        if let Err(error) = save() {
++            tracing::debug!("could not cache thumbnail: {error}");
++            return;
++        }
++        // Replacements can only overestimate the total, corrected on the next sweep.
++        let n = bytes.len() as u64;
++        if self.bytes.fetch_add(n, Ordering::Relaxed) + n > self.most {
++            self.make_room();
++        }
++    }
++
++    fn make_room(&self) {
++        let entries = std::fs::read_dir(&self.folder).into_iter().flatten();
++        let mut files: Vec<(SystemTime, u64, PathBuf)> = (entries.flatten())
++            .filter_map(|e| {
++                let path = e.path();
++                let name = path.file_name()?.to_str()?.strip_suffix(".thumb")?;
++                if name.len() != 16 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
++                    return None;
++                }
++                let meta = e.metadata().ok().filter(std::fs::Metadata::is_file)?;
++                let at = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
++                Some((at, meta.len(), path))
++            })
++            .collect();
++        let mut all: u64 = files.iter().map(|(_, size, _)| size).sum();
++        if all > self.most {
++            files.sort_unstable();
++            for (_, size, path) in files {
++                if all <= self.after {
++                    break;
++                }
++                if std::fs::remove_file(path).is_ok() {
++                    all -= size;
++                }
++            }
++        }
++        self.bytes.store(all, Ordering::Relaxed);
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn what_was_not_looked_at_for_the_longest_time_makes_room() {
++        let dir = tempfile::tempdir().unwrap();
++        let mut store = Store::in_cache(dir.path()).unwrap();
++        // (Half transparent: they are kept as they are.)
++        let small = |n: u8| Small {
++            size: [16, 9],
++            rgba: (0..16 * 9).flat_map(|i| [n, i as u8, 7, 128]).collect(),
++        };
++        assert_eq!(store.get(1), None);
++        for key in 1..=6 {
++            store.put(key, &small(key as u8));
++            let old = SystemTime::now() - std::time::Duration::from_secs(1000 - key);
++            let path = store.path(key);
++            let file = std::fs::File::options().append(true).open(path);
++            file.unwrap().set_modified(old).unwrap();
++        }
++        assert_eq!(store.get(1), Some(small(1)));
++        let one = std::fs::metadata(store.path(1)).unwrap().len();
++        (store.most, store.after) = (one * 5, one * 3 + one / 2);
++        store.make_room();
++        let left: Vec<u64> = (1..=6).filter(|key| store.get(*key).is_some()).collect();
++        assert_eq!(left, [1, 5, 6]);
++    }
++
++    #[test]
++    fn waveform_cache_rejects_bad_sample_counts_and_invalid_values() {
++        let dir = tempfile::tempdir().unwrap();
++        let store = Store::in_cache(dir.path()).unwrap();
++        let peaks = [[-0.8, 0.6], [-0.5, 0.2]];
++        store.save_peaks(7, &peaks);
++        assert_eq!(store.peaks(7, 2).unwrap(), peaks);
++        assert!(store.peaks(7, 1).is_none());
++        store.save_peaks(7, &[[f32::NAN, 1.]]);
++        assert!(store.peaks(7, 2).is_none());
++    }
++
++    #[test]
++    fn icon_cache_respects_the_limit_even_after_one_write() {
++        let dir = tempfile::tempdir().unwrap();
++        let mut store = Store::in_cache(dir.path()).unwrap();
++        (store.most, store.after) = (10, 0);
++        let other = store.folder.join("unrelated");
++        std::fs::write(&other, b"other").unwrap();
++        store.put(
++            5,
++            &Small {
++                size: [10, 10],
++                rgba: vec![20; 400],
++            },
++        );
++        assert!(!store.path(5).exists());
++        assert_eq!(std::fs::read(other).unwrap(), b"other");
++    }
++}

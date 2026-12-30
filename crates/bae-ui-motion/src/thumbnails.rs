@@ -6,7 +6,6 @@ use egui::{ColorImage, Context};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 
-#[expect(dead_code, reason = "the icon view is next")]
 pub(crate) mod cells;
 mod items;
 mod rows;

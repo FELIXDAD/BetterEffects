@@ -144,7 +144,13 @@ pub(super) fn comp(
     store: Option<&super::store::Store>,
     wanted: &dyn Fn() -> bool,
 ) -> Option<(Option<Small>, HashSet<PrimPath>)> {
+    if !wanted() {
+        return None;
+    }
     let stage = (job.stage)().ok()?;
+    if !wanted() {
+        return None;
+    }
     let of = shown_in(&stage, &job.item);
     if of
         .iter()
@@ -156,6 +162,9 @@ pub(super) fn comp(
     let key = contents(&stage, &of, &job.files, stamps);
     if let Some(small) = store.and_then(|store| store.get(key)) {
         return Some((Some(small), of));
+    }
+    if !wanted() {
+        return None;
     }
     let renderer = job.renderer?;
     let mut renderer = renderer.try_lock().ok()?;
@@ -192,7 +201,9 @@ pub(super) fn comp(
             return Some((None, of));
         }
     };
-    if let Some(store) = store {
+    if wanted()
+        && let Some(store) = store
+    {
         store.put(key, &small);
     }
     Some((Some(small), of))
@@ -681,6 +692,74 @@ pub(super) fn sound(file: &Path, columns: u32, wanted: &dyn Fn() -> bool) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_composition_preview_uses_its_poster_and_survives_without_a_renderer() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let mut registry = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut registry);
+        let mut stage = Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let mut run = |id: &str, params| {
+            registry
+                .execute(&mut stage, &author, id, params)
+                .unwrap()
+                .output
+        };
+        let item = run("comp.create", json!({"width":160,"height":96,"fps":30}))["path"].clone();
+        let layer = run(
+            "layer.create",
+            json!({"comp":item,"kind":"solid","color":[1.,0.,0.,1.]}),
+        )["path"]
+            .clone();
+        let at = Value::Time(Time(Time::FLICKS_PER_SECOND));
+        run(
+            "attr.set",
+            json!({"path":layer,"attr":"in_point","value":at}),
+        );
+        run(
+            "attr.set",
+            json!({"path":item,"attr":"poster_time","value":at}),
+        );
+        let item = PrimPath::new(item.as_str().unwrap()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::super::store::Store::in_cache(dir.path()).unwrap();
+        let job = |stage: &Stage, renderer| Job {
+            item: item.clone(),
+            stage: stage.snapshot_reader(),
+            files: Arc::default(),
+            library: bae_import::own_library(),
+            renderer,
+            sources: None,
+            effects: None,
+            size: [160, 96],
+            ctx: Context::default(),
+        };
+        let render = Arc::new(Mutex::new(Renderer::new(gpu)));
+        for renderer in [Some(render), None] {
+            let (image, deps) = comp(
+                job(&stage, renderer),
+                &HashMap::new(),
+                Some(&store),
+                &|| true,
+            )
+            .unwrap();
+            assert!(deps.contains(&item));
+            let image = image.unwrap();
+            assert!(image.rgba[0] > 245 && image.rgba[1] < 10 && image.rgba[3] == 255);
+        }
+        registry
+            .execute(
+                &mut stage,
+                &author,
+                "attr.set",
+                json!({"path":item,"attr":"poster_time","value":Value::Time(Time::ZERO)}),
+            )
+            .unwrap();
+        assert!(comp(job(&stage, None), &HashMap::new(), Some(&store), &|| true).is_none());
+    }
 
     /// What is said of a sound comes from the sound, and nobody takes it, a 3D model or a
     /// drawing for a picture that cannot be read (their rows had colour bars once they were

@@ -245,6 +245,10 @@ pub(crate) fn handle(id: &str, cx: &mut PanelContext<'_>) -> bool {
         }
         UNGROUP => {
             let g = groups(stage, &session);
+            if g.is_empty() && crate::unprecompose::enabled(stage, cx.resources) {
+                crate::unprecompose::run(cx, &session);
+                return true;
+            }
             (!g.is_empty()).then(|| ("shape.ungroup", json!({ "groups": g })))
         }
         SET_FIRST_VERTEX => single_vertex(&session).map(|(p, i)| {
