@@ -1691,9 +1691,6 @@ mod tests {
         assert!(recent_invocation(&paths, "bae.menu:x").is_none());
     }
 
-    /// The File menu is AE's (New ▸, Open Project…, Open Recent ▸ …) with AE's
-    /// shortcuts; BAE's own panels follow AE's in Window, the Agent workspace is
-    /// sorted among AE's workspaces.
     #[test]
     fn both_disabled_media_encoder_entries_explain_local_rendering() {
         let tree = app_menu_tree();
@@ -1720,6 +1717,9 @@ mod tests {
         assert!(encoder_tip(tr("Add to Render Queue")).is_none());
     }
 
+    /// The File menu is AE's (New ▸, Open Project…, Open Recent ▸ …) with AE's
+    /// shortcuts; BAE's own panels follow AE's in Window, the Agent workspace is
+    /// sorted among AE's workspaces.
     #[test]
     fn menu_bar_is_ae_with_bae_extras() {
         let tree = app_menu_tree();
