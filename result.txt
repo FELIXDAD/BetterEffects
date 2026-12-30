@@ -1,0 +1,6 @@
+win-a: of a0d9a3bf1c87e21fb60d871a6439341293d4c6e7 (Merge fix/roto-tests-apart into try/0211b (#3140: try)), 23:57 UTC
+ok 493s  -p bae-host --lib: 32 passed, 0 failed, 0 ignored
+ok 181s  -p bae-aex-runner --examples: 0 passed, 0 failed, 0 ignored
+ok 35s  -p bae-aex-runner --test asleep: 1 passed, 0 failed, 0 ignored
+ok 63s  -p bae-market: 36 passed, 0 failed, 1 ignored
+win-a: done, 12 minutes, 00:10 UTC
