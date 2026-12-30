@@ -7,12 +7,41 @@ use std::io::BufRead;
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HdrFormat;
 
-fn decoder(path: &Path) -> Result<HdrDecoder<BufReader<File>>, MediaError> {
+type Radiance = HdrDecoder<BufReader<std::io::Chain<Cursor<Vec<u8>>, BufReader<File>>>>;
+
+fn decoder(path: &Path) -> Result<(Radiance, bool), MediaError> {
     let mut file = open_file(path)?;
-    let header = file.fill_buf().map_err(|e| MediaError::io(path, e))?;
-    let legacy = header.starts_with(b"#?RGBE");
+    // XYZE uses the same shared exponent and RLE as RGBE. Adapt only
+    // the header, then convert the decoded XYZ triples to linear RGB.
+    let mut prefix = Vec::new();
+    let mut xyz = false;
+    loop {
+        let start = prefix.len();
+        let limit = 65536 - start;
+        if limit == 0
+            || file
+                .by_ref()
+                .take(limit as u64)
+                .read_until(b'\n', &mut prefix)
+                .map_err(|e| MediaError::io(path, e))?
+                == 0
+        {
+            return Err(MediaError::decode(path, "invalid Radiance header"));
+        }
+        let line = &mut prefix[start..];
+        if line.trim_ascii().is_empty() {
+            break;
+        }
+        if line.trim_ascii() == b"FORMAT=32-bit_rle_xyze" {
+            let at = line.len() - line.trim_ascii_start().len() + b"FORMAT=32-bit_rle_".len();
+            line[at..at + 4].copy_from_slice(b"rgbe");
+            xyz = true;
+        }
+    }
+    let legacy = prefix.starts_with(b"#?RGBE");
+    let stream = BufReader::new(Cursor::new(prefix).chain(file));
     let image =
-        HdrDecoder::with_strictness(file, !legacy).map_err(|e| MediaError::decode(path, e))?;
+        HdrDecoder::with_strictness(stream, !legacy).map_err(|e| MediaError::decode(path, e))?;
     let (width, height) = image.dimensions();
     if width == 0 || height == 0 || image.total_bytes() > 2 << 30 {
         return Err(MediaError::decode(
@@ -20,7 +49,7 @@ fn decoder(path: &Path) -> Result<HdrDecoder<BufReader<File>>, MediaError> {
             "invalid or oversized Radiance image",
         ));
     }
-    Ok(image)
+    Ok((image, xyz))
 }
 
 impl MediaFormat for HdrFormat {
@@ -28,7 +57,7 @@ impl MediaFormat for HdrFormat {
         "hdr"
     }
     fn extensions(&self) -> &[&str] {
-        &["hdr"]
+        &["hdr", "rgbe", "xyze"]
     }
     fn sniff(&self, header: &[u8]) -> bool {
         header.starts_with(b"#?RADIANCE") || header.starts_with(b"#?RGBE")
@@ -37,7 +66,7 @@ impl MediaFormat for HdrFormat {
         true
     }
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
-        let (width, height) = decoder(path)?.dimensions();
+        let (width, height) = decoder(path)?.0.dimensions();
         let mut video = still_video(width, height, 32, SampleType::Float, "hdr/rgbe");
         video.color = ColorInfo::linear_bt709();
         Ok(Box::new(StillSource::new(
@@ -50,12 +79,23 @@ impl MediaFormat for HdrFormat {
 }
 
 pub(super) fn decode(path: &Path, full: bool) -> Result<Decoded, MediaError> {
-    let image = decoder(path)?;
+    let (image, xyz) = decoder(path)?;
     let (w, h) = image.dimensions();
     let mut bytes = vec![0u8; image.total_bytes() as usize];
     image
         .read_image(&mut bytes)
         .map_err(|e| MediaError::decode(path, e))?;
+    if xyz {
+        for pixel in bytes.chunks_exact_mut(12) {
+            let [x, y, z] = bytemuck::pod_read_unaligned::<[f32; 3]>(pixel);
+            let rgb = [
+                3.240_454_2 * x - 1.537_138_5 * y - 0.498_531_4 * z,
+                -0.969_266 * x + 1.876_010_8 * y + 0.041_556 * z,
+                0.055_643_4 * x - 0.204_025_9 * y + 1.057_225_2 * z,
+            ];
+            pixel.copy_from_slice(bytemuck::bytes_of(&rgb));
+        }
+    }
     if full {
         let pixels = bytes.as_chunks::<12>().0;
         let rgba = pixels.iter().flat_map(|rgb| {

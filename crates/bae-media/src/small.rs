@@ -29,9 +29,14 @@ pub fn of(path: &Path, room: [u32; 2]) -> Option<Small> {
         | [b'G', b'I', b'F', b'8', ..]
         | [b'B', b'M', ..]
         | [b'I', b'I', b'*', 0, ..]
-        | [b'M', b'M', 0, b'*', ..] => system::decoded(path, room),
+        | [b'M', b'M', 0, b'*', ..] => system::decoded(path, Some(room)),
         _ => None,
     }
+}
+
+/// The primary photo at its own size, including its display orientation.
+pub(crate) fn photo(path: &Path) -> Option<Small> {
+    system::decoded(path, None)
 }
 
 /// The largest size of the proportions of `size` inside `room`; never larger than it is.
@@ -165,9 +170,9 @@ mod system {
 
     use windows::Win32::Foundation::GENERIC_READ;
     use windows::Win32::Graphics::Imaging::{
-        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPRGBA, IWICImagingFactory, IWICPalette,
-        WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
-        WICDecodeMetadataCacheOnDemand,
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPRGBA, IWICBitmapSource,
+        IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant,
+        WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
     };
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
@@ -177,7 +182,7 @@ mod system {
 
     use super::{Small, fit};
 
-    pub(super) fn decoded(path: &Path, room: [u32; 2]) -> Option<Small> {
+    pub(super) fn decoded(path: &Path, room: Option<[u32; 2]>) -> Option<Small> {
         // SAFETY: COM is there on this thread for as long as the objects made in `scaled` live.
         unsafe {
             let began = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
@@ -191,7 +196,7 @@ mod system {
 
     /// # Safety
     /// COM has to be there on this thread.
-    unsafe fn scaled(path: &Path, room: [u32; 2]) -> windows::core::Result<Small> {
+    unsafe fn scaled(path: &Path, room: Option<[u32; 2]>) -> windows::core::Result<Small> {
         let name = HSTRING::from(path.as_os_str());
         // SAFETY: what is written to has the size that is given.
         unsafe {
@@ -206,19 +211,30 @@ mod system {
             let picture = file.GetFrame(0)?;
             let (mut width, mut height) = (0, 0);
             picture.GetSize(&mut width, &mut height)?;
-            let size = fit([width, height], room);
-            // (It asks the codec for the next larger size it can give.)
-            let scaler = codecs.CreateBitmapScaler()?;
-            scaler.Initialize(&picture, size[0], size[1], WICBitmapInterpolationModeFant)?;
+            let scaler;
+            let source: &IWICBitmapSource = if let Some(room) = room {
+                [width, height] = fit([width, height], room);
+                scaler = codecs.CreateBitmapScaler()?;
+                scaler.Initialize(&picture, width, height, WICBitmapInterpolationModeFant)?;
+                &scaler
+            } else {
+                &picture
+            };
+            let size = [width, height];
             let converter = codecs.CreateFormatConverter()?;
             converter.Initialize(
-                &scaler,
+                source,
                 &GUID_WICPixelFormat32bppPRGBA,
                 WICBitmapDitherTypeNone,
                 None::<&IWICPalette>,
                 0.0,
                 WICBitmapPaletteTypeCustom,
             )?;
+            if crate::still::check_dimensions(path, width.into(), height.into()).is_err() {
+                return Err(windows::core::Error::from(
+                    windows::Win32::Foundation::E_INVALIDARG,
+                ));
+            }
             let mut rgba = vec![0; (size[0] * size[1] * 4) as usize];
             converter.CopyPixels(std::ptr::null(), size[0] * 4, &mut rgba)?;
             Ok(Small { size, rgba })
@@ -273,6 +289,9 @@ mod system {
         static kCGImageSourceCreateThumbnailFromImageAlways: Ref;
         static kCGImageSourceThumbnailMaxPixelSize: Ref;
         static kCGImageSourceShouldCache: Ref;
+        static kCGImageSourceCreateThumbnailWithTransform: Ref;
+        fn CGImageSourceGetPrimaryImageIndex(source: Ref) -> usize;
+        fn CGImageSourceCreateImageAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
         fn CGImageSourceCreateWithURL(url: Ref, options: Ref) -> Ref;
         fn CGImageSourceCreateThumbnailAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
     }
@@ -316,7 +335,7 @@ mod system {
     /// `kCGImageAlphaPremultipliedLast`
     const RGBA: u32 = 1;
 
-    pub(super) fn decoded(path: &Path, room: [u32; 2]) -> Option<Small> {
+    pub(super) fn decoded(path: &Path, room: Option<[u32; 2]>) -> Option<Small> {
         let name = path.as_os_str().as_bytes();
         // SAFETY: the objects live until the end of this function; what is drawn into has the
         // size that is given.
@@ -329,14 +348,30 @@ mod system {
             ))?;
             let file = Owned::new(CGImageSourceCreateWithURL(url.0, null()))?;
             // (The longer side, whichever that is.)
-            let side = room[0].max(room[1]) as i32;
+            let (index, side) = if let Some([w, h]) = room {
+                (0, w.max(h) as i32)
+            } else {
+                let index = CGImageSourceGetPrimaryImageIndex(file.0);
+                // Read the dimensions before requesting pixels. A thumbnail with
+                // the original long edge lets ImageIO apply rotation and mirroring.
+                let full = Owned::new(CGImageSourceCreateImageAtIndex(file.0, index, null()))?;
+                let (w, h) = (CGImageGetWidth(full.0), CGImageGetHeight(full.0));
+                crate::still::check_dimensions(path, w as u64, h as u64).ok()?;
+                (index, w.max(h) as i32)
+            };
             let side = Owned::new(CFNumberCreate(null(), INT, (&raw const side).cast()))?;
             let keys = [
                 kCGImageSourceCreateThumbnailFromImageAlways,
                 kCGImageSourceThumbnailMaxPixelSize,
                 kCGImageSourceShouldCache,
+                kCGImageSourceCreateThumbnailWithTransform,
             ];
-            let values = [kCFBooleanTrue, side.0, kCFBooleanFalse];
+            let transform = if room.is_none() {
+                kCFBooleanTrue
+            } else {
+                kCFBooleanFalse
+            };
+            let values = [kCFBooleanTrue, side.0, kCFBooleanFalse, transform];
             let options = Owned::new(CFDictionaryCreate(
                 null(),
                 keys.as_ptr(),
@@ -345,9 +380,14 @@ mod system {
                 &raw const kCFTypeDictionaryKeyCallBacks,
                 &raw const kCFTypeDictionaryValueCallBacks,
             ))?;
-            let picture = Owned::new(CGImageSourceCreateThumbnailAtIndex(file.0, 0, options.0))?;
+            let picture = Owned::new(CGImageSourceCreateThumbnailAtIndex(
+                file.0, index, options.0,
+            ))?;
             let whole = [CGImageGetWidth(picture.0), CGImageGetHeight(picture.0)];
-            let size = fit(whole.map(|side| side as u32), room);
+            let size = whole.map(|side| u32::try_from(side).ok());
+            let size = [size[0]?, size[1]?];
+            let size = room.map_or(size, |room| fit(size, room));
+            crate::still::check_dimensions(path, size[0].into(), size[1].into()).ok()?;
             let mut rgba = vec![0_u8; (size[0] * size[1] * 4) as usize];
             let space = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
             let context = CGBitmapContextCreate(
@@ -377,7 +417,7 @@ mod system {
 
 #[cfg(not(any(windows, target_vendor = "apple")))]
 mod system {
-    pub(super) fn decoded(_: &std::path::Path, _: [u32; 2]) -> Option<super::Small> {
+    pub(super) fn decoded(_: &std::path::Path, _: Option<[u32; 2]>) -> Option<super::Small> {
         None
     }
 }

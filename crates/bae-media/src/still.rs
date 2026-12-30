@@ -1,7 +1,7 @@
 //! Still-image formats: PNG (`png`), JPEG (`zune-jpeg`), WebP (`image`'s
 //! `image-webp`), TIFF (`tiff`), Radiance HDR, DPX, BMP, Targa and OpenEXR (`exr`), all pure Rust.
 //!
-//! Opening reads only the header (size, bit depth, color tags, alpha,
+//! Except for system photos, opening reads only the header (size, bit depth, color tags, alpha,
 //! timecode); pixels are decoded on each [`MediaSource::decode_cpu`] call into
 //! RGBA ([`PixelFormat::Rgba8`] / [`PixelFormat::Rgba16`] for integer samples;
 //! [`PixelFormat::Rgba16Float`] for EXR). Callers cache decoded frames with
@@ -22,6 +22,7 @@ mod dpx;
 pub(crate) mod finite;
 mod hdr;
 mod openexr;
+mod photo;
 pub mod tga;
 
 pub use bmp::BmpFormat;
@@ -1083,7 +1084,7 @@ impl MediaFormat for ExrFormat {
     }
 
     fn extensions(&self) -> &[&str] {
-        &["exr"]
+        &["exr", "mxr", "sxr"]
     }
 
     fn sniff(&self, header: &[u8]) -> bool {
@@ -1199,6 +1200,8 @@ pub(crate) fn formats() -> Vec<Arc<dyn MediaFormat>> {
         Arc::new(PngFormat),
         Arc::new(JpegFormat),
         Arc::new(WebpFormat),
+        Arc::new(photo::Photo::Avif),
+        Arc::new(photo::Photo::Heif),
         Arc::new(TiffFormat),
         Arc::new(DpxFormat),
         Arc::new(ExrFormat),
