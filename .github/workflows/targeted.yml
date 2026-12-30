@@ -1,0 +1,41 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null'
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+
+          src=crates/bae-aex-host/src/ipc.rs
+          git show HEAD^1:$src > "$src"
+          python3 - <<'PYX'
+          from pathlib import Path
+          p=Path('crates/bae-aex-host/src/ipc.rs')
+          marker="    /// What a frame's sound costs"
+          p.write_text(p.read_text().replace(marker,Path('scene-test.rs').read_text()+marker))
+          PYX
+          if cargo test --locked -p bae-aex-host --lib large_scene_is_shared_only_when_changed 2>&1 | tee results/red.txt; then exit 1; fi
+          grep -q 'large_scene_is_shared_only_when_changed .* FAILED' results/red.txt
+          git checkout HEAD -- "$src"
+          cargo test --locked -p bae-aex-host --lib large_scene_is_shared_only_when_changed 2>&1 | tee results/green.txt
+          cargo test --locked -p bae-aex-runner --lib -- the_editor_finishes_before_its_sequence_is_packed what_a_plugin_keeps_comes_back_when_it_changes a_new_effect_gets_the_dialog_it_asks_for --test-threads=1 2>&1 | tee results/runner.txt
+      - if: always()
+        run: |
+          set -o pipefail
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-ipc -p bae-aex --no-deps --all-targets -- -D warnings 2>&1 | tee results/check.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: scene, path: results/*.txt, retention-days: 2 }

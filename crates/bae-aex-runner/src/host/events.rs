@@ -199,7 +199,7 @@ impl Module {
                 let saved = Kept::new(now.0);
                 editor.instance.kept = saved.id;
                 if ui.drag {
-                    editor.before = Some(saved.data.as_ref().map(|d| d.0.clone()));
+                    editor.before = Some(saved.data.as_ref().map(|d| d.0.to_vec()));
                 }
                 *kept = saved.data;
             }
