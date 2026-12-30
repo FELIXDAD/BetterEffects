@@ -16,7 +16,7 @@ const MOST: usize = 10_000;
 /// Runs `read`, which reads `source` or frees what was read of it, where
 /// there is room for it. `None`: more
 /// than [`MOST`] levels.
-pub(crate) fn with_room<R: Send>(source: &str, read: impl FnOnce() -> R + Send) -> Option<R> {
+pub fn with_room<R: Send>(source: &str, read: impl FnOnce() -> R + Send) -> Option<R> {
     let levels = levels(source);
     if levels <= FEW {
         return Some(read());

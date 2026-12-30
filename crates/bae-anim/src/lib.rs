@@ -87,6 +87,14 @@ pub fn expression_syntax_error(source: &str) -> Option<String> {
     expr::rewrite::rewrite(source).err().map(|e| e.to_string())
 }
 
+#[test]
+fn editor_reports_the_source_line_from_the_shared_rewriter() {
+    let source = "value + [10, 0];\nb = (2";
+    let error = bae_expr_rewrite::rewrite::rewrite(source).unwrap_err();
+    assert_eq!(error.line, 2);
+    assert_eq!(expression_syntax_error(source), Some(error.to_string()));
+}
+
 /// Evaluate `comp` at comp time `time`.
 ///
 /// Compiles the comp from scratch; use an [`Evaluator`] to reuse the compiled form

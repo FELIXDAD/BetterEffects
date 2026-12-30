@@ -82,6 +82,7 @@ bae-gpu = { path = "crates/bae-gpu" }
 bae-interop-ai = { path = "crates/bae-interop-ai" }
 bae-model = { path = "crates/bae-model" }
 bae-anim = { path = "crates/bae-anim" }
+bae-expr-rewrite = { path = "crates/bae-expr-rewrite" }
 bae-agent = { path = "crates/bae-agent" }
 bae-market = { path = "crates/bae-market" }
 bae-media = { path = "crates/bae-media" }
@@ -392,6 +393,9 @@ opt-level = 3
 opt-level = "s"
 # Effects: the CPU side only plans passes and writes uniforms (the GPU runs them).
 [profile.release.package.bae-effects]
+opt-level = "s"
+# Parsing and source rewriting run at compilation. Keep evaluation at level 3.
+[profile.release.package.bae-expr-rewrite]
 opt-level = "s"
 [profile.release.package.bae-platform]
 opt-level = "z"
