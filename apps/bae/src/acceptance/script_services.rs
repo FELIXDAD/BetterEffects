@@ -12,15 +12,14 @@ fn menu_commands_include_current_plugin_actions_in_scripts_and_sessions() {
     let owner = bae_app::Owner::plugin("test.menu");
     let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let check = enabled.clone();
-    let item = bae_ui::MenuItemSpec::new(&["Window"], "Example Command", "test.action")
-        .params(json!({"n": 7}))
-        .enabled_when(move |_| check.load(std::sync::atomic::Ordering::Relaxed));
+    let item =
+        bae_ui::MenuItemSpec::new(&["Window"], "Example Command", "motion.layer.fit_to_comp")
+            .enabled_when(move |_| check.load(std::sync::atomic::Ordering::Relaxed));
     menus.register(owner, "test.menu.example", item).unwrap();
-    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let log = calls.clone();
+    let actions = app.resource::<bae_ui::Actions>().unwrap().clone();
     app.resource::<bae_ui_motion::script_services::Desktop>()
         .unwrap()
-        .use_actions(move |inv| log.lock().unwrap().push(inv.id));
+        .use_actions(move |inv| actions.send(inv));
     let check = r#"
         var rows = bae.menuCommands(), add, copy, plugin;
         for (var i = 0; i < rows.length; i++) {
@@ -35,11 +34,21 @@ fn menu_commands_include_current_plugin_actions_in_scripts_and_sessions() {
             plugin.id !== app.findMenuCommandId(plugin.name)) throw Error("plugin");
     "#;
     run(&mut h, check);
-    run_with(
+    run_with(&mut h, json!({"session":"main", "source":check}));
+    run(
         &mut h,
-        json!({"session":"main", "source": format!("{check} app.executeCommand(plugin.id);")}),
+        r#"var c = app.project.items.addComp("S",200,100,1,2,25);
+        c.layers.addSolid([1,0,0],"Solid",50,50,1); c.openInViewer();"#,
     );
-    assert_eq!(*calls.lock().unwrap(), ["test.action"]);
+    let execute = r#"
+        var layer = app.project.activeItem.layer(1);
+        layer.selected = true;
+        layer.property("Scale").setValue([100,100]);
+        app.executeCommand(app.findMenuCommandId("Example Command"));
+        if (layer.property("Scale").value[0] !== 400) throw Error("command did not run immediately");
+    "#;
+    run(&mut h, execute);
+    run_with(&mut h, json!({"session":"main","source":execute}));
     enabled.store(false, std::sync::atomic::Ordering::Relaxed);
     run(
         &mut h,
@@ -48,14 +57,15 @@ fn menu_commands_include_current_plugin_actions_in_scripts_and_sessions() {
     );
     run_with(
         &mut h,
-        json!({"session":"main","source":"app.executeCommand(plugin.id);"}),
+        json!({"session":"main","source":r#"layer.property("Scale").setValue([100,100]);
+          app.executeCommand(plugin.id);
+          if (layer.property("Scale").value[0] !== 100) throw Error("disabled action");"#}),
     );
     menus.unregister("test.menu.example");
     run_with(
         &mut h,
         json!({"session":"main","source":"if(app.findMenuCommandId('Example Command')) throw Error('stale'); app.executeCommand(plugin.id);"}),
     );
-    assert_eq!(*calls.lock().unwrap(), ["test.action"]);
 }
 
 #[test]
