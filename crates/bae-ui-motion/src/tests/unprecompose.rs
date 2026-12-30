@@ -231,3 +231,45 @@ fn expand_change_enter_and_escape_cancel_visual_changes() {
         assert!(h.stage.has_prim(&instance));
     }
 }
+
+#[test]
+fn unprecompose_shutter_follows_the_carrier_and_warns_only_for_new_motion() {
+    let (mut h, comp, instance) = scene();
+    let source = query::precomp_source(&h.stage, &instance).unwrap();
+    let cards = query::comp_layers(&h.stage, &source);
+    h.run("layer.delete", json!({"layers":[cards[0]]}));
+    let Some(mut render) = render_film(&comp) else {
+        return;
+    };
+    let sharp = render(&h);
+    for path in [&comp, &instance] {
+        h.run(
+            "attr.set",
+            json!({"path":path,"attr":"motion_blur","value":Value::Bool(true)}),
+        );
+    }
+    let before = render(&h);
+    assert!(
+        sharp[4].data != before[4].data,
+        "the shutter must actually blur"
+    );
+    h.run("layer.unprecompose", json!({"layers":[instance]}));
+    for (i, (a, b)) in before.iter().zip(render(&h)).enumerate() {
+        let changed = a.data.iter().zip(&b.data).filter(|(x, y)| x != y).count();
+        assert_eq!(changed, 0, "frame {i}");
+    }
+    h.stage.undo(&h.author).unwrap();
+    let path = &cards[1];
+    let attr = "transform:position";
+    h.run(
+        "attr.set_animated",
+        json!({"path":path,"attr":attr,"animated":true,"time":0}),
+    );
+    h.run("attr.set_at",json!({"path":path,"attr":attr,"time":Time::FLICKS_PER_SECOND/3,"value":Value::Vec3([70.,40.,0.])}));
+    let issues = bae_motion::unprecompose::problems(&h.stage, &[instance]);
+    assert!(
+        issues
+            .iter()
+            .any(|p| &p.layer == path && !p.blocking && p.reason.contains("motion blur"))
+    );
+}

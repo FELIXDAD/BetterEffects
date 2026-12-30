@@ -212,6 +212,10 @@ fn check_layer(stage: &Stage, path: &PrimPath, source: &PrimPath, report: &mut R
     {
         report.warn(path, "The source composition preserves its own frame rate.");
     }
+    let blur = on(&v, "motion_blur")
+        && query::owning_comp(stage, path)
+            .and_then(|c| stage.prim(&c))
+            .is_some_and(|c| on(&c, "motion_blur"));
     let inner = query::comp_layers(stage, source);
     if inner.is_empty() {
         report.block(path, "The source composition is empty.");
@@ -234,6 +238,28 @@ fn check_layer(stage: &Stage, path: &PrimPath, source: &PrimPath, report: &mut R
                 l,
                 "This layer depends on the source composition's rendering context.",
             );
+        }
+        if blur
+            && !matches!(
+                query::layer_kind(stage, l).as_deref(),
+                Some("null" | "audio" | "camera" | "light")
+            )
+            && v.value("enabled") != Some(&Value::Bool(false))
+            && child.value("enabled") != Some(&Value::Bool(false))
+            && !on(&child, "motion_blur")
+            && child.attr_names().into_iter().any(|name| {
+                name.starts_with("transform:")
+                    && name != "transform:opacity"
+                    && child.attr(name).is_some_and(|a| {
+                        a.expression.as_ref().is_some_and(|e| e.enabled)
+                            || a.keyframes
+                                .values()
+                                .zip(a.keyframes.values().skip(1))
+                                .any(|(x, y)| x.value != y.value)
+                    })
+            })
+        {
+            report.warn(l, "This moving layer will gain motion blur.");
         }
         if on(&child, "solo") {
             report.warn(l, "Solo would change which layers are visible.");

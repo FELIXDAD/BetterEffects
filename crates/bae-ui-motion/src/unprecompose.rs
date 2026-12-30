@@ -248,6 +248,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Solo would change which layers are visible.",
         "独奏会改变可见图层。",
     ),
+    (
+        "This moving layer will gain motion blur.",
+        "这一层自己也在动，解开后会多出运动模糊。",
+    ),
     ("The source composition is empty.", "源合成为空。"),
     (
         "This layer depends on the source composition's rendering context.",
