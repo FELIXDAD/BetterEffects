@@ -12,6 +12,7 @@ pub mod effect;
 pub mod gpu_frame;
 mod input_reuse;
 pub mod learned;
+mod reader;
 mod several;
 mod sound;
 pub mod stay;
@@ -380,6 +381,8 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
         }
         if in_window {
             stay::start(done.general, &runner, &stays, &notices);
+        } else {
+            stay::cached_readers(&done.general, &runner, &stays);
         }
     };
     if in_window {
