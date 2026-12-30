@@ -12,7 +12,7 @@ class TestSeal(unittest.TestCase):
     def test_one_failure_does_not_skip_the_next_case(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
-            command = ["seal", __file__, str(folder), "--group", "1"]
+            command = ["seal", __file__, str(folder), "--only", "icons", "expand", "svg", "gif", "webp"]
             with mock.patch.object(walk.sys, "argv", command), mock.patch.object(walk.sys, "platform", "win32"), \
                     mock.patch.dict(walk.os.environ, GITHUB_ACTIONS="true"), \
                     mock.patch.object(walk, "run_step", side_effect=[RuntimeError("test fault")] + [("通过", "ok")] * 4):
@@ -32,7 +32,7 @@ class TestSeal(unittest.TestCase):
                     mock.patch.object(walk, "run_step", return_value=("通过", "read")) as run:
                 self.assertFalse(walk.main())
                 self.assertEqual(run.call_count, 1)
-            self.assertEqual((folder / "result.md").read_text(encoding="utf-8").count("待收"), 4)
+            self.assertEqual((folder / "result.md").read_text(encoding="utf-8").count("待收"), 9)
 
     def test_synthetic_queue_must_reference_the_surviving_compositions(self):
         with tempfile.TemporaryDirectory() as work:
@@ -68,7 +68,7 @@ class TestSeal(unittest.TestCase):
         import ast
         tree = ast.parse(Path(__file__).with_name("seal_cases.py").read_text(encoding="utf-8"))
         methods = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
-        self.assertEqual(len(walk.STEPS), 19)
+        self.assertEqual(len(walk.STEPS), 24)
         self.assertTrue({row[0] for row in walk.STEPS} <= methods)
         self.assertEqual(sorted(set(row[1] for row in walk.STEPS)), [1, 2, 3])
 

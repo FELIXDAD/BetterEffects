@@ -317,7 +317,7 @@ end tell""", "AppleScript")
     def key(self, chord):
         if MAC:
             apple.ours()
-            codes = {"Esc": 53, "Enter": 36, "Delete": 51, "M": 46, "O": 31, "I": 34,
+            codes = {"Esc": 53, "Enter": 36, "Delete": 117, "Backspace": 51, "M": 46, "O": 31, "I": 34,
                      "S": 1, "Z": 6, "D": 2, "F4": 118, "A": 0, "V": 9, "G": 5, "U": 32, "Right": 124, "W": 13}
             mods = (0x100000 if "Ctrl+" in chord else 0) | (0x20000 if "Shift+" in chord else 0)
             apple.osa(apple.EVENTS + f'key({codes[chord.split("+")[-1]]},{mods});')

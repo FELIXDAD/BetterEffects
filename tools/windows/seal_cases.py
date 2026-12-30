@@ -9,6 +9,7 @@ import time
 from PIL import Image, ImageGrab, ImageStat
 
 from seal_ui import Desktop, MAC, check, mid, wait
+import seal_timeline
 if not MAC:
     from bae_window import U, W
     from press_keys import Panels
@@ -520,6 +521,21 @@ class Walk(Desktop):
         self.tap("^Remove Stagger$")
         wait(lambda: not installed(), "plugin removed")
         return f"installed, {initial} → {moved} → {restored}, removed"
+
+    def clear(self):
+        return seal_timeline.clear(self)
+
+    def marker_dark(self):
+        return seal_timeline.markers(self, "darkest")
+
+    def marker_light(self):
+        return seal_timeline.markers(self, "light")
+
+    def blend1080(self):
+        return seal_timeline.blend(self, 1080)
+
+    def blend768(self):
+        return seal_timeline.blend(self, 768)
 
     def upgrade(self):
         # Both packages are unmodified. Keep the profile and a saved project
