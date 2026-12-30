@@ -1,0 +1,10 @@
+linux: of c6930a6c51d740aa574d4fc30f91ce5dbb892266 (tmp: train 364 of e953f70787a6ddf92c7d4d8197001d8282806c3e), 13:58 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.056s
+ok tools/git: Ran 8 tests in 1.125s
+ok tools/merge-train: Ran 70 tests in 10.277s
+ok tools/progress-web: Ran 15 tests in 5.844s
+ok 200s clippy
+ok 177s  -p bae-script: 165 passed, 0 failed, 1 ignored
+ok 94s  -p bae-agent --test command_schemas: 1 passed, 0 failed, 0 ignored
+linux: done, 8 minutes, 14:07 UTC
