@@ -153,7 +153,7 @@ wgpu v30.0.2
 | crate | 版本 | features | 使用方 | 版本原因 |
 |---|---|---|---|---|
 | serde | 1.0.229 | `derive` | bae、bae-gpu、bae-platform、xtask；全部 | 最新 |
-| serde_json | 1.0.157 | 默认 | bae、bae-gpu、bae-platform、xtask；全部 | 最新 |
+| serde_json | 1.0.154 | 默认 | bae、bae-gpu、bae-platform、xtask；全部 | 最新 |
 | schemars | 1.2.3 | 默认 | 02、17（JSON Schema） | 最新 |
 | toml | 1.2.1 | 默认 | xtask；19（`bae-plugin.toml`） | 最新（索引里的版本号是 `1.2.1+spec-1.1.0`） |
 | thiserror | 2.0.21 | 默认 | bae-app、bae-gpu、bae-platform；库 crate | 最新 |
