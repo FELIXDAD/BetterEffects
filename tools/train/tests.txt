@@ -1,0 +1,17 @@
+# limit 2400
+# 0.2.13, sealed: what draws, plug-ins, media
+a m | -p bae-gpu
+a m | -p bae-render --lib
+a m | -p bae-render --test render --test effect_inputs --test effect_failures --test masks --test ae_golden --test three_d --test small_card
+a m | -p bae-render --test unseen --test motion_blur --test eval --test collapse --test layer_cache --test pictures --test layer_quality
+a m | -p bae-effects --test blur_sharpen --test blur --test distort --test perspective --test spatial --test deep_glow
+a m | -p bae-effects --test effect_names --test registries --test pseudo_names --test adjustment_edges --test adjustment_modes --test grown_pictures --test too_large --test endless_values --test huge_controls
+a m | -p bae-effects --test generate --test matte --test cc --test cc_exact --test stylize --test text
+a m | -p bae-effects --test whole_layers
+b n | build -p bae-aex-runner --examples
+b n | -p bae-aex-runner --lib
+b n | -p bae-aex-runner --test asleep --test hears --test sees_layer --test stays --test memory --test idle --test suites
+b n | -p bae-aex
+b n | -p bae-aex-host
+b n | -p bae-media --lib
+a m | -p bae-effects --test ae_golden
