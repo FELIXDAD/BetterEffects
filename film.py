@@ -29,6 +29,15 @@ for i in range(4):
     for j in range(dur):
         chunk=base+u32(pos+32+j*8)-8
         assert data[chunk:chunk+4]==b"00db" and u32(chunk+4)==288
+with av.open("pcm.avi") as c:
+    frames=list(c.decode(video=0))
+    assert len(frames)==7
+    for i,f in enumerate(frames):compare(f"PCM AVI {i}",f.to_ndarray(format="rgb24"),reference(i))
+with av.open("pcm.avi") as c:
+    pcm=np.concatenate([f.to_ndarray().reshape(-1,2) for f in c.decode(audio=0)])
+    compare("stereo PCM",pcm,np.tile([16384,-16384],(7*2002,1)))
+data=Path("pcm.avi").read_bytes()
+assert data.count(b"AVIX")==3 and data.count(b"ix01")==4
 for ext in ["dpx","cin"]:
     codes=(reference(3)*1023+127)//255
     words=np.fromfile(f"frame.{ext}",dtype=">u4",offset=2048).reshape((8,11))

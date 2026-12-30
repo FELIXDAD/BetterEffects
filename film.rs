@@ -21,6 +21,14 @@ fn independent_film_samples() {
             bae_media::export::write_image_file(&settings,&path,&frames[3]).unwrap();
         }
     }
+    let mut s=EncodeSettings::new(dir.join("pcm.avi"),VideoCodec::Avi,11,8,FrameRate::FPS_23_976);
+    s.audio=Some(bae_media::export::AudioEncodeSettings { sample_rate:48000,channels:2,codec:"pcm_s16le".into() });
+    let mut enc=bae_media::MediaEncoders::builtin().create(&s).unwrap();
+    for frame in &frames {
+        enc.push_audio(&bae_media::AudioBuffer {sample_rate:48000,channels:2,samples:[0.5,-0.5].repeat(2002)}).unwrap();
+        enc.push_frame(frame).unwrap();
+    }
+    enc.finish().unwrap();
     let path=dir.join("frame.cin");
     let mut data = std::fs::read(&path).unwrap();
     data.truncate(data.len()-1);
