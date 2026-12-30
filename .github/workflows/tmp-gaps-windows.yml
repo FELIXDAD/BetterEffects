@@ -1,0 +1,91 @@
+name: tmp gaps windows
+on:
+  push:
+    branches: ['tmp/gaps-windows-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  RUST_BACKTRACE: '1'
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 195
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 85
+          persist-credentials: false
+      - run: |
+          mkdir -p out/gaps-work/home out/gaps-work/bae
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Test native history
+        run: |
+          set -o pipefail
+          failures=0
+          git switch --detach 207168570b4
+          if cargo test --locked -p bae-shell --lib -- history_jumps_preserve_each_undo --test-threads=1 2>&1 |tee out/red.log|tail -20; then failures=1; fi
+          grep -q 'test result: FAILED' out/red.log || failures=1
+          git switch --detach "$GITHUB_SHA"
+          cargo test --locked -p bae-shell --lib -- history_jumps_preserve_each_undo history_menu_lists_redo commands_and_undo_go_through_the_model clear_undo_forgets_the_steps --test-threads=1 2>&1 |tee out/history-test.log|tail -30 || failures=1
+          exit "$failures"
+      - name: Compare release sizes with one base
+        if: always()
+        run: |
+          set -o pipefail
+          failures=0
+          measure() {
+            git switch --detach "$2" || exit 1
+            cargo xtask size --no-breakdown --json "out/$1.json" 2>&1 | tee "out/$1.log" | tail -15 || test -s "out/$1.json" || failures=1
+          }
+          measure base 03d5d079d65
+          measure time a5e895e64be
+          measure history c2a3377b947
+          git switch --detach "$GITHUB_SHA"
+          exit "$failures"
+      - name: Exercise the menus in a real window
+        if: always() && hashFiles('out/history.json') != ''
+        run: |
+          set -o pipefail
+          python -m pip install pillow comtypes --quiet
+          pwsh -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          export HOME="$PWD/out/gaps-work/home"
+          failures=0
+          for name in history_jump; do
+            mkdir -p "out/$name"
+            script="${name%-*}"
+            lang="${name#*-}"
+            timeout 900 python -u "tools/windows/$script.py" target/release/bae.exe "out/$name" 2>&1 | tee "out/$name/test.log" || failures=1
+            tail -40 "out/$name/bae.txt" || true
+            taskkill //F //IM bae.exe >/dev/null 2>&1 || true
+          done
+          exit "$failures"
+      - name: Keep BAE errors from Windows Event Reporting
+        if: always()
+        shell: pwsh
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ID=1000,1001; StartTime=(Get-Date).AddHours(-1)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'bae[.]exe' } | Select-Object -ExpandProperty Message | Out-File out/wer.log
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-pictures
+          path: |
+            out/*.log
+            out/*.json
+            out/*/bae.txt
+            out/*/home/logs/crashes/crash-*.txt
+            out/*/test.log
+            out/*/*.png
+            out/*/*/*.png
+            out/*/*/bae.txt
+          retention-days: 5
