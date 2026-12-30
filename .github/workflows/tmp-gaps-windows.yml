@@ -1,0 +1,90 @@
+name: tmp gaps windows
+on:
+  push:
+    branches: ['tmp/gaps-windows-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  RUST_BACKTRACE: '1'
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 195
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 25
+          persist-credentials: false
+      - run: |
+          mkdir -p out/gaps-work/home out/gaps-work/bae
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Check that the recent footage submenu follows File
+        run: |
+          set -o pipefail
+          export BAE_HOME="$PWD/out/gaps-work/bae"
+          file=apps/bae/src/shell/menu.rs
+          focused() {
+            cargo test --locked -p bae-shell --lib -- "$@" --test-threads=1 --nocapture
+          }
+          git restore --source ca4d8f3ef77 --worktree -- "$file"
+          focused recent_footage_follows_the_file_menu_after_a_rebuild 2>&1 | tee out/old.log | tail -35 || true
+          git restore --source HEAD --worktree -- "$file"
+          focused recent_footage_follows_the_file_menu_after_a_rebuild plugin_updates_keep_the_menu_bar_and_other_dropdowns 2>&1 | tee out/new.log | tail -35
+          grep -q 'test result: FAILED' out/old.log
+          grep -q '2 passed' out/new.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-menu
+          path: out/*.log
+          retention-days: 3
+      - name: Build the integrated window
+        if: always()
+        id: build
+        run: |
+          set -o pipefail
+          cargo build --locked -p bae -p bae-aex-runner 2>&1 | tee out/build.log | tail -50
+      - name: Exercise the menus in a real window
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -o pipefail
+          python -m pip install pillow comtypes --quiet
+          pwsh -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          export HOME="$PWD/out/gaps-work/home"
+          failures=0
+          for name in motion_menus footage_menu; do
+            mkdir -p "out/$name"
+            script="${name%-*}"
+            lang="${name#*-}"
+            timeout 900 python -u "tools/windows/$script.py" target/debug/bae.exe "out/$name" "$lang" 2>&1 | tee "out/$name/test.log" || failures=1
+            tail -40 "out/$name/bae.txt" || true
+            taskkill //F //IM bae.exe >/dev/null 2>&1 || true
+          done
+          exit "$failures"
+      - name: Keep BAE errors from Windows Event Reporting
+        if: always()
+        shell: pwsh
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ID=1000,1001; StartTime=(Get-Date).AddHours(-1)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'bae[.]exe' } | Select-Object -ExpandProperty Message | Out-File out/wer.log
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-pictures
+          path: |
+            out/*.log
+            out/*/bae.txt
+            out/*/home/logs/crashes/crash-*.txt
+            out/*/test.log
+            out/*/*.png
+          retention-days: 5
