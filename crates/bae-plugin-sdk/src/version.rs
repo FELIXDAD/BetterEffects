@@ -41,7 +41,7 @@ pub struct ApiVersion {
 
 impl ApiVersion {
     /// The API version this SDK was built against (`BAE_ABI_VERSION_MAJOR/MINOR`).
-    pub const CURRENT: ApiVersion = ApiVersion::new(1, 0);
+    pub const CURRENT: ApiVersion = ApiVersion::new(1, 1);
 
     /// Creates a version.
     pub const fn new(major: u16, minor: u16) -> Self {
@@ -315,7 +315,8 @@ mod tests {
     #[test]
     fn stable_host_serves_listed_pre_releases_as_themselves() {
         let host = HostApiSupport::SDK_DEFAULT;
-        assert_eq!(ApiVersion::CURRENT, v(1, 0));
+        assert_eq!(ApiVersion::CURRENT, v(1, 1));
+        assert_eq!(host.check(v(1, 0)), Ok(v(1, 1)));
         assert_eq!(host.check(v(0, 1)), Ok(v(0, 1)));
         assert!(plugin_accepts_host(v(0, 1), host.check(v(0, 1)).unwrap()));
         assert!(matches!(
@@ -323,7 +324,7 @@ mod tests {
             Err(ApiMismatch::MajorUnsupported { .. })
         ));
         assert!(matches!(
-            host.check(v(1, 1)),
+            host.check(v(1, 2)),
             Err(ApiMismatch::HostTooOld { .. })
         ));
     }

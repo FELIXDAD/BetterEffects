@@ -71,7 +71,7 @@ pub struct PluginManifest {
     pub codecs: Vec<OtherDecl>,
     /// `[[panel]]`.
     #[serde(default, rename = "panel")]
-    pub panels: Vec<OtherDecl>,
+    pub panels: Vec<PanelDecl>,
     /// `[[workspace]]`.
     #[serde(default, rename = "workspace")]
     pub workspaces: Vec<OtherDecl>,
@@ -993,6 +993,45 @@ pub const TEMPLATE_EXTENSIONS: &[&str] = &["bae", "baez"];
 /// What the pictures of `[market]` can be.
 pub const PICTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
+/// A web page served from the package, in its own dockable panel.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelDecl {
+    /// Contribution id.
+    pub id: String,
+    /// Title in Window > Extensions.
+    pub name: String,
+    /// The HTML file relative to the package root.
+    pub page: String,
+}
+
+// Each site is also a single source expression in a Content-Security-Policy
+// header. Only ASCII DNS names (including punycode) and optional ports.
+fn panel_origin(site: &str) -> bool {
+    let Some(address) = site.strip_prefix("https://") else {
+        return false;
+    };
+    let host = match address.split_once(':') {
+        Some((host, port))
+            if port.bytes().all(|b| b.is_ascii_digit())
+                && port.parse::<u16>().is_ok_and(|p| p > 0) =>
+        {
+            host
+        }
+        Some(_) => return false,
+        None => address,
+    };
+    host.len() <= 253
+        && host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
 /// A contribution of a kind this host version parses but does not load yet.
 #[derive(Clone, Debug, Deserialize)]
 pub struct OtherDecl {
@@ -1155,6 +1194,7 @@ impl PluginManifest {
             );
         }
         files.extend(self.commands.iter().map(|c| c.schema.as_str()));
+        files.extend(self.panels.iter().map(|p| p.page.as_str()));
         let own = self.presets.iter().chain(&self.templates);
         files.extend(own.map(|f| f.file.as_str()));
         if let Some(market) = &self.market {
@@ -1261,13 +1301,36 @@ impl Validator {
                 self.err("automation scripts need a [script] table with the entry module");
             }
         }
-        let others: [(&'static str, &Vec<OtherDecl>); 9] = [
+        if !m.panels.is_empty() {
+            self.context = "[plugin]".into();
+            if m.plugin.api < ApiVersion::new(1, 1) {
+                self.err("[[panel]] needs plugin API 1.1");
+            }
+            for site in &m.permissions.network {
+                if !panel_origin(site) {
+                    self.err("network entries must be exact HTTPS origins");
+                }
+            }
+        }
+        for panel in &m.panels {
+            unique(self, "panel", &panel.id);
+            if panel.name.trim().is_empty() {
+                self.err("a panel needs a name");
+            }
+            if id::check_package_path(&panel.page).is_err()
+                || !panel.page.ends_with(".html")
+                || panel.page.contains(['?', '#', '%'])
+                || panel.page.chars().any(char::is_control)
+            {
+                self.err("page must be a package-relative .html file");
+            }
+        }
+        let others: [(&'static str, &Vec<OtherDecl>); 8] = [
             ("shape_operator", &m.shape_operators),
             ("text_selector", &m.text_selectors),
             ("importer", &m.importers),
             ("exporter", &m.exporters),
             ("codec", &m.codecs),
-            ("panel", &m.panels),
             ("workspace", &m.workspaces),
             ("keymap", &m.keymaps),
             ("expression_library", &m.expression_libraries),

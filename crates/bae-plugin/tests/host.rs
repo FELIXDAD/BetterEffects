@@ -46,6 +46,23 @@ fn write_package(root: &Path, version: &str) -> PathBuf {
 }
 
 #[test]
+fn a_project_does_not_install_its_own_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = write_package(tmp.path(), "1.0.0");
+    let text = manifest("1.0.0").replace("api = \"0.1\"", "api = \"1.1\"")
+        + "[[panel]]\nid='graph'\nname='Graph'\npage='index.html'\n";
+    std::fs::write(root.join("bae-plugin.toml"), text).unwrap();
+    std::fs::write(root.join("index.html"), "<body>").unwrap();
+    let mut regs = EffectRegistries::default();
+    let mut host = PluginHost::new();
+    let source = DirSource::new(root);
+    for (scope, count) in [(Scope::User, 1), (Scope::Project, 0)] {
+        let plugin = host.load_from(&source, scope, &mut regs).unwrap();
+        assert_eq!(plugin.panels().len(), count);
+    }
+}
+
+#[test]
 fn project_shader_is_checked_before_registration() {
     let tmp = tempfile::tempdir().unwrap();
     let root = write_package(tmp.path(), "1.0.0");

@@ -1,4 +1,4 @@
-//! Rust mirror of the C ABI in `sdk/c/bae_plugin.h` (ABI 1.0).
+//! Rust mirror of the C ABI in `sdk/c/bae_plugin.h` (ABI 1.1).
 //!
 //! The header is authoritative; this module mirrors the parts a host and a
 //! Rust effect plugin need: versioning and status codes, the entry point and
@@ -19,7 +19,7 @@ use core::ffi::{c_char, c_void};
 // ---------------------------------------------------------------------------
 
 pub const BAE_ABI_VERSION_MAJOR: u32 = 1;
-pub const BAE_ABI_VERSION_MINOR: u32 = 0;
+pub const BAE_ABI_VERSION_MINOR: u32 = 1;
 
 /// `BAE_MAKE_VERSION(major, minor)`.
 pub const fn bae_make_version(major: u32, minor: u32) -> u32 {
@@ -999,7 +999,7 @@ mod tests {
 
     #[test]
     fn constants_match_the_header() {
-        assert_eq!(BAE_ABI_VERSION, 0x0001_0000);
+        assert_eq!(BAE_ABI_VERSION, 0x0001_0001);
         assert_eq!(BAE_PIXEL_FORMAT_RGBA_F32_PREMUL, 0x0001_0501);
         assert_eq!(BAE_PIXEL_FORMAT_RGBA_U8_PREMUL, 0x0001_0101);
         assert_eq!(BAE_COORD_MAX, 1 << 30);

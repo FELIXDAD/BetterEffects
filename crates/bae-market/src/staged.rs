@@ -59,8 +59,8 @@ impl Staged {
 
     fn unpack(from: &Path, root: &Path, source: bool) -> Result<Self, Problem> {
         let is_folder = fs::metadata(from)?.is_dir();
-        let inside = match is_folder {
-            true => None,
+        let (inside, panel_text) = match is_folder {
+            true => (None, false),
             false => files::inside(from)?,
         };
         let folder = passing(root, COMING);
@@ -83,6 +83,9 @@ impl Staged {
                 })?;
         }
         files::sweep(&folder.0, source)?;
+        if panel_text {
+            files::restore_text(&folder.0)?;
+        }
         Self::look(folder)
     }
 

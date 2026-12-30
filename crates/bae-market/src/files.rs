@@ -24,6 +24,8 @@ const EXTENSIONS: &[&str] = &[
     "wgsl",
     "js",
     "mjs",
+    "html",
+    "css",
     "jsx", // what BAE reads
     "baepreset",
     "ffx",
@@ -66,7 +68,7 @@ fn has_a_use(path: &str) -> bool {
 }
 
 /// Whether every system can have a file of this name.
-fn is_plain(path: &str) -> bool {
+pub(crate) fn is_plain(path: &str) -> bool {
     let device = |name: &str| {
         let stem = name.split('.').next().unwrap_or(name).to_ascii_lowercase();
         let port = |s: &str| {
@@ -147,9 +149,34 @@ pub fn sweep(folder: &Path, source: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// The names in a zip, before anything of it is written: whether it is a package and in which
-/// folder of it that is.
-pub fn inside(zip: &Path) -> Result<Option<String>, Problem> {
+// Through 0.2.12 the market checks file extensions before it reads the
+// minimum host version. In a distributed panel package these text files
+// have one extra .txt suffix (including literal .txt files for uniqueness).
+pub const PANEL_TEXT: &str = "BAE panel text 1";
+
+pub fn panel_text(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| matches!(ext.to_ascii_lowercase().as_str(), "html" | "css" | "txt"))
+}
+
+/// Restore the author's names in the private staging area before validation
+/// and fingerprinting. List first, so no links or unsafe paths are followed.
+pub fn restore_text(folder: &Path) -> Result<(), Problem> {
+    // Sorted: a.css.txt moves out of the way before a.css.txt.txt.
+    for (name, path) in list(folder)? {
+        if let Some(original) = name.strip_suffix(".txt").filter(|s| panel_text(s)) {
+            let to = path.with_extension("");
+            if !is_plain(original) || to.try_exists()? {
+                return Err(Problem::Name(name));
+            }
+            fs::rename(path, to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Package root in a zip and whether its panel text files have an extra suffix.
+pub fn inside(zip: &Path) -> Result<(Option<String>, bool), Problem> {
     let unreadable = |e: &dyn std::fmt::Display| Problem::Unreadable(e.to_string());
     let archive = bae_model::project::open_zip(fs::File::open(zip)?).map_err(|e| unreadable(&e))?;
     if archive.len() > MOST_FILES {
@@ -161,14 +188,14 @@ pub fn inside(zip: &Path) -> Result<Option<String>, Problem> {
     }
     let manifest = bae_plugin::manifest::MANIFEST_FILE;
     if names.iter().any(|n| n == manifest) {
-        return Ok(None);
+        return Ok((None, archive.comment() == PANEL_TEXT.as_bytes()));
     }
     let mut folders = names.iter().filter_map(|name| {
         let (folder, file) = name.split_once('/')?;
         (file == manifest && !is_litter(folder)).then(|| folder.to_owned())
     });
     match (folders.next(), folders.next()) {
-        (Some(folder), None) => Ok(Some(folder)),
+        (Some(folder), None) => Ok((Some(folder), false)),
         _ => Err(Problem::NotAPackage),
     }
 }
@@ -223,6 +250,8 @@ mod tests {
             "bae-plugin.toml",
             "LICENSE",
             "docs/README.md",
+            "panel/index.html",
+            "panel/style.css",
             "a/B.PNG",
             "x.baepreset",
         ] {
@@ -239,7 +268,7 @@ mod tests {
             "a.jsxbin",
             "a.png.exe",
             "program",
-            "a.html",
+            "a.hta",
         ] {
             assert!(!has_a_use(bad), "{bad}");
         }

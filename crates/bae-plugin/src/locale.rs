@@ -58,6 +58,9 @@ impl Locale {
         };
         say(&manifest.plugin.name, &["plugin", "name"]);
         say(&manifest.plugin.description, &["plugin", "description"]);
+        for panel in &manifest.panels {
+            say(&panel.name, &["panel", &panel.id, "name"]);
+        }
         for e in &manifest.effects {
             say(&e.name, &["effect", &e.id, "name"]);
             say(&e.description, &["effect", &e.id, "description"]);
