@@ -84,7 +84,7 @@ pub use crate::mask::{Expansion, MaskEdge, MaskNode, MaskRaster};
 use crate::request::RenderRequest;
 use crate::source::{Ink, LayerSource, SourceRequest};
 pub use crate::three_d::Homography;
-use crate::three_d::{Plate, Segment, draw_order, points_bounds};
+use crate::three_d::{Plate, Segment, View, draw_order, points_bounds};
 
 /// Maximum nesting of comps (and of mattes of mattes).
 pub const MAX_DEPTH: usize = 64;
@@ -3491,7 +3491,8 @@ impl Builder<'_, '_> {
                 (plate, op.bounds)
             })
             .unzip();
-        let order = draw_order(&plates, &bounds, camera.eye(), camera.direction());
+        let advanced = (planned.iter()).any(|(i, _)| comp.layers[*i].material.advanced);
+        let order = draw_order(&plates, &bounds, &View::of(&camera, advanced));
         let clips = |fragment: &crate::three_d::Fragment| {
             let mut clips = fragment.clips.clone();
             if !clips.is_empty()

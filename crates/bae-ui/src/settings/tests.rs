@@ -15,10 +15,14 @@ fn harness(page: &str, prefs: &Preferences) -> Harness<'static, State> {
 
 /// In a window `high` points high.
 fn harness_in(high: f32, page: &str, prefs: &Preferences) -> Harness<'static, State> {
+    harness_sized(page, prefs, vec2(1000.0, high))
+}
+
+fn harness_sized(page: &str, prefs: &Preferences, size: egui::Vec2) -> Harness<'static, State> {
     let mut dialog = SettingsDialog::default();
     dialog.open(Some(page), prefs);
     let mut h = Harness::builder()
-        .with_size(vec2(1000.0, high))
+        .with_size(size)
         .with_step_dt(1.0 / 60.0)
         .build_ui_state(
             |ui, s: &mut State| {
@@ -337,6 +341,39 @@ fn grid_and_safe_margins_follow_preferences() {
     assert_eq!(title.height(), 1080.0 * 0.8);
     // Center-cut action-safe: the 4:3 action-safe width (1440 x 0.9 = 1296).
     assert!((cc_action[1] - cc_action[0] - 1296.0).abs() < 0.5);
+    // The lines (AE 26.2.1): a cross, four ticks, and in a wide picture four from the top of
+    // the title-safe rectangle to its bottom.
+    let upright = |size: egui::Vec2| {
+        let comp = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), size);
+        let lines = g.safe_lines(comp);
+        assert!(lines.iter().flatten().all(|p| comp.contains(*p)));
+        let long = lines[6..].iter().map(|[a, b]| (a.x == b.x, a.x, a.y, b.y));
+        (lines[..6].len(), long.collect::<Vec<_>>())
+    };
+    let near = |(up, x, top, bottom): (bool, f32, f32, f32), at: f32| {
+        up && (x - at).abs() < 0.5 && (top - 108.0).abs() < 0.5 && (bottom - 972.0).abs() < 0.5
+    };
+    let (_, long) = upright(vec2(1920.0, 1080.0));
+    assert_eq!(long.len(), 4);
+    for (line, at) in long.into_iter().zip([312.0, 1608.0, 384.0, 1536.0]) {
+        assert!(near(line, at), "{line:?}, not {at}");
+    }
+    for narrow in [
+        vec2(1440.0, 1080.0),
+        vec2(787.6, 576.0),
+        vec2(1080.0, 1080.0),
+        vec2(1080.0, 1920.0),
+    ] {
+        assert_eq!(upright(narrow), (6, Vec::new()), "{narrow:?}");
+    }
+    let lines = g.safe_lines(comp);
+    let long = |[a, b]: [egui::Pos2; 2]| (a - b).length().round();
+    assert_eq!(
+        [0, 1, 2, 4].map(|i| long(lines[i])),
+        [52.0, 52.0, 52.0, 29.0]
+    );
+    assert_eq!(lines[2][0], egui::pos2(action.left(), 540.0));
+    assert_eq!(lines[5][1], egui::pos2(960.0, action.bottom()));
     prefs.set(bae_prefs::keys::ACTION_SAFE, 20.0);
     prefs.set(bae_prefs::keys::GRID_COLOR, "#ff0000");
     prefs.set(bae_prefs::keys::GRID_STYLE, "dots");
@@ -389,4 +426,34 @@ fn skins_duplicate_export_import_and_delete() {
     );
     assert!(draft.custom_skin(&second).is_none());
     assert!(draft.custom_skin(&id).is_some());
+}
+
+/// UI Text Size ▸ Extra Large in a window of 1280 × 720: every page is inside
+/// it, and OK and Cancel are in sight, so the size can be set back.
+#[test]
+fn every_page_fits_a_small_window_with_the_largest_text() {
+    let mut prefs = Preferences::default();
+    prefs.set(keys::UI_TEXT_SIZE, "extra_large");
+    let size = vec2(1280.0, 720.0) / prefs.ui_scale();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    for page in PAGES {
+        let h = harness_sized(page.id, &prefs, size);
+        for label in ["OK", "Cancel", "Previous", "Next"] {
+            let r = h.get_by_label(label).rect();
+            assert!(screen.contains_rect(r), "{}: {label} at {r:?}", page.id);
+        }
+    }
+    // The size is on the page that opens with it, without scrolling.
+    let mut h = harness_sized("appearance", &prefs, size);
+    let chosen = "Extra Large (150%)";
+    for label in ["UI Text Size", chosen] {
+        let r = h.get_by_label(label).rect();
+        assert!(screen.contains_rect(r), "{label} at {r:?}");
+    }
+    h.get_by_label(chosen).click();
+    h.run();
+    h.get_by_label("Standard (100%)").click();
+    h.run();
+    let shown = h.state_mut().dialog.take_display_preview();
+    assert_eq!(shown.map(Preferences::ui_scale), Some(1.0), "at once");
 }

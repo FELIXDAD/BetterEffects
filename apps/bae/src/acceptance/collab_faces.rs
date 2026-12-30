@@ -181,19 +181,28 @@ fn the_others_show_as_faces_in_the_toolbar() {
 
 /// Narrower windows: with room for a face next to "Online", the status
 /// leaves the count to the faces (fewer of them, the rest in "+N"); without
-/// room for one, no face and the status keeps the count. The tools keep
-/// their place either way.
+/// room for one, no face and the status keeps the count. The tools and the
+/// workspaces keep their place either way; the options they leave no room
+/// for are in the » menu (`bae_ui::strip`).
 #[test]
 fn faces_give_way_in_a_narrow_window() {
+    const AXES: [&str; 3] = ["Local Axis Mode", "World Axis Mode", "View Axis Mode"];
     for (width, faces) in [(1440.0, true), (1300.0, false)] {
         let mut h = gui_sized(Gui::new(), egui::vec2(width, 900.0));
         new_comp(&mut h);
         let comp = h.state().active_comp().expect("a comp");
-        let tools = |h: &Ui| {
+        // Each with its place.
+        let tools = |h: &Ui| -> Vec<(String, egui::Rect)> {
             h.query_all_by_role(egui::accesskit::Role::RadioButton)
-                .count()
+                .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
+                .filter(|(name, _)| !AXES.contains(&name.as_str()))
+                .collect()
         };
         let tools_before = tools(&h);
+        for name in ["Default", "Review"] {
+            let there = tools_before.iter().any(|(n, _)| n == name);
+            assert!(there, "no {name} at {width} pt");
+        }
         let six: Vec<Collaborator> = (1..=6)
             .map(|i| {
                 person(
@@ -227,6 +236,14 @@ fn faces_give_way_in_a_narrow_window() {
             );
         }
         assert_eq!(tools(&h), tools_before, "the faces took the tools' place");
+        let in_the_row = AXES.iter().all(|a| h.query_by_label(a).is_some());
+        // (The composition has a » of its own, below.)
+        let mut menus = h.query_all_by_label("More Controls");
+        let in_a_menu = menus.any(|n| n.rect().top() < 90.0);
+        assert!(
+            in_the_row || in_a_menu,
+            "options out of reach at {width} pt"
+        );
     }
 }
 

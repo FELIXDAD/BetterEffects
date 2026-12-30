@@ -525,6 +525,7 @@ pub(crate) fn precompose(cx: &PanelContext<'_>, layers: Vec<PrimPath>) {
     if d.open.is_some() || layers.is_empty() {
         return;
     }
+    remember(cx.resources, &mut d);
     if let Some(p) = PrecomposeDialog::new(cx.stage, layers, &d.precompose) {
         d.open = Some(Dialog::Precompose(Box::new(p)));
     }

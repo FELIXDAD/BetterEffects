@@ -21,7 +21,7 @@ mod native_drag;
 mod zones;
 
 use bae_model::ColdSort as _;
-pub use native_drag::{ScreenPointer, dragging, set_pointer, translucent_window};
+pub use native_drag::{ScreenPointer, dragging, set_desktop_unit, set_pointer, translucent_window};
 
 use egui::{
     Color32, CursorIcon, Id, Key, LayerId, Order, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
@@ -477,6 +477,18 @@ pub struct Layout {
     pub root: Node,
     #[serde(default)]
     pub floating: Vec<FloatingFrame>,
+    /// The floating windows of closed panels: they open there again, also after a restart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed: Vec<ClosedWindow>,
+}
+
+/// The floating window a closed panel was in ([`Layout::closed`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClosedWindow {
+    pub panel: PanelId,
+    /// As [`FloatingFrame`]'s.
+    pub pos: Option<[f32; 2]>,
+    pub size: [f32; 2],
 }
 
 // Compared through JSON (the tree holds floats); used for change detection.
@@ -742,7 +754,7 @@ struct TabDrag {
 #[derive(Clone, Copy, Debug)]
 struct WindowDrag {
     window: u32,
-    /// The pointer's offset from the window's corner.
+    /// The pointer's offset from the window's corner, in the window's points.
     grab: Vec2,
     /// Where the window was (a cancelled drag puts it back).
     start: Option<[f32; 2]>,
@@ -880,6 +892,8 @@ pub struct Dock {
     /// Native floating windows placed already (a saved place off every
     /// screen is moved once, when the window opens).
     placed: std::collections::HashSet<u32>,
+    /// egui's zoom in the last pass (Preferences ▸ Appearance ▸ UI Text Size).
+    scale: Option<f32>,
     /// The panel groups drawn this frame (drop targets).
     targets: Vec<Target>,
     /// The floating windows drawn this frame.
@@ -897,6 +911,7 @@ impl Dock {
         Self::from_layout(Layout {
             root,
             floating: Vec::new(),
+            closed: Vec::new(),
         })
     }
 
@@ -917,6 +932,16 @@ impl Dock {
         }
         layout.floating.retain(|f| !f.root.is_empty());
         layout.root.normalize();
+        let closed = layout.closed.iter().map(|c| {
+            let at = ClosedAt {
+                frame: FrameId(u32::MAX),
+                index: 0,
+                beside: Vec::new(),
+                window: Some((c.pos, c.size)),
+            };
+            (c.panel.clone(), at)
+        });
+        let closed = closed.collect();
         Dock {
             layout,
             focused: None,
@@ -925,11 +950,12 @@ impl Dock {
             actions: Vec::new(),
             next_id: next,
             id: Id::new("bae-dock"),
-            closed: std::collections::HashMap::new(),
+            closed,
             last_frames: Vec::new(),
             pointer: None,
             grow: Vec::new(),
             placed: std::collections::HashSet::new(),
+            scale: None,
             targets: Vec::new(),
             windows: Vec::new(),
             area: Rect::NOTHING,
@@ -966,6 +992,31 @@ impl Dock {
     /// The active panel of the focused frame, used to route shortcuts.
     pub fn focused_panel(&self) -> Option<&PanelId> {
         self.frame(self.focused?)?.active_panel()
+    }
+
+    /// The floating window drawn in the app's own at `at`, as last drawn. (AE's are windows of the
+    /// system's: what closes one of those closes this one, not the app.)
+    pub fn floating_at(&self, ctx: &egui::Context, at: Pos2) -> Option<u32> {
+        let layer = ctx.layer_id_at(at)?;
+        let drawn = |d: &&DrawnWindow| d.embedded && d.layer == layer;
+        self.windows.iter().find(drawn).map(|d| d.window)
+    }
+
+    /// The floating window `panel` is in; without a panel the one worked in last.
+    pub fn floating_with(&self, panel: Option<&PanelId>) -> Option<u32> {
+        let frame = match panel {
+            Some(panel) => self.frame_of(panel),
+            None => self.focused,
+        };
+        match self.tree_of(frame?)? {
+            Tree::Main => None,
+            Tree::Floating(window) => Some(window),
+        }
+    }
+
+    /// Closes a floating window and its panels, in the next pass.
+    pub fn close_floating(&mut self, window: u32) {
+        self.actions.push(Action::CloseWindow(window));
     }
 
     pub fn frame(&self, id: FrameId) -> Option<&Frame> {
@@ -1114,6 +1165,7 @@ impl Dock {
     pub fn open_near(&mut self, panel: PanelId, near: &[PanelId]) {
         if self.frame_of(&panel).is_none() {
             let closed = self.closed.remove(&panel);
+            self.layout.closed.retain(|c| c.panel != panel);
             let (frame, index) = match &closed {
                 Some(c) => (
                     self.frame(c.frame)
@@ -1195,6 +1247,13 @@ impl Dock {
     }
 
     pub fn close(&mut self, panel: &PanelId) {
+        self.remember(panel);
+        self.take_panel(panel);
+        self.tidy();
+    }
+
+    /// Where `panel` is, for opening it there again once it is closed.
+    fn remember(&mut self, panel: &PanelId) {
         if let Some(f) = self.frame_of(panel).and_then(|f| self.frame(f)) {
             let window = self
                 .layout
@@ -1209,9 +1268,15 @@ impl Dock {
                 window,
             };
             self.closed.insert(panel.clone(), closed);
+            self.layout.closed.retain(|c| c.panel != *panel);
+            if let Some((pos, size)) = window {
+                self.layout.closed.push(ClosedWindow {
+                    panel: panel.clone(),
+                    pos,
+                    size,
+                });
+            }
         }
-        self.take_panel(panel);
-        self.tidy();
     }
 
     /// Removes `panel` from whichever tree holds it, leaving empty groups in
@@ -2283,8 +2348,6 @@ impl Dock {
             color::TAB_INACTIVE
         };
         let baseline_off = if is_open { geom::BASELINE } else { 18.0 } - compact * 0.5;
-        let galley = painter.layout_no_wrap(tr(&info.title).to_owned(), theme::body(), tc);
-        let top = y + baseline_off - theme::baseline_offset(&galley);
         let mut title_x = header.left() + 13.0;
         if let Some(label) = info.label {
             painter.rect_filled(
@@ -2297,15 +2360,24 @@ impl Dock {
             );
             title_x += geom::SWATCH + geom::SWATCH_GAP;
         }
+        let mr = Rect::from_center_size(
+            pos2(
+                header.right() - geom::STACK_SEP_MARGIN - 9.0,
+                y + 12.5 - compact * 0.5,
+            ),
+            Vec2::splat(16.0),
+        );
+        // Up to the menu; shortened, the pointer over it shows it whole.
+        let title = tr(&info.title);
+        let end = if is_open { mr.left() } else { header.right() } - 4.0;
+        let room = (end - title_x).max(0.0);
+        let galley = crate::widgets::name_galley(&painter, title, theme::body(), tc, room);
+        if galley.text() != title {
+            resp.on_hover_text(title);
+        }
+        let top = y + baseline_off - theme::baseline_offset(&galley);
         painter.galley(pos2(title_x, top), galley, tc);
         if is_open {
-            let mr = Rect::from_center_size(
-                pos2(
-                    header.right() - geom::STACK_SEP_MARGIN - 9.0,
-                    y + 12.5 - compact * 0.5,
-                ),
-                Vec2::splat(16.0),
-            );
             let menu_resp = ui.interact(mr, id.with("menu"), Sense::click()).labeled(
                 egui::WidgetType::Button,
                 &crate::a11y::context(&[tr(info.spoken()), tr("Panel Menu")]),
@@ -2353,14 +2425,17 @@ impl Dock {
                     });
                     let mut origin = ctx.input(|i| i.pointer.press_origin()).unwrap_or(corner);
                     // An OS window's place is on the screen.
+                    let mut unit = 1.0;
                     if !embedded {
-                        origin += ctx
-                            .input(|i| i.viewport().inner_rect)
-                            .map_or(Vec2::ZERO, |r| r.min.to_vec2());
+                        unit = native_drag::point_on_desktop(ctx, ctx.viewport_id());
+                        origin = origin * unit
+                            + ctx
+                                .input(|i| i.viewport().inner_rect)
+                                .map_or(Vec2::ZERO, |r| r.min.to_vec2());
                     }
                     WindowDrag {
                         window: w,
-                        grab: origin - corner,
+                        grab: (origin - corner) / unit,
                         start,
                     }
                 })
@@ -2705,6 +2780,18 @@ impl Dock {
 
     fn floating_windows(&mut self, ui: &Ui, host: &mut impl PanelHost) {
         let ctx = ui.ctx().clone();
+        // Another UI Text Size: those drawn in the app window stay where they
+        // are in it (the system says where the others are).
+        let scale = ctx.zoom_factor();
+        let before = self.scale.replace(scale).unwrap_or(scale);
+        if before != scale && ctx.embed_viewports() {
+            for fl in &mut self.layout.floating {
+                fl.pos = fl.pos.map(|pos| {
+                    let at = crate::theme::place_at_scale(&ctx, Pos2::from(pos), before);
+                    [at.x, at.y]
+                });
+            }
+        }
         let windows: Vec<u32> = self.layout.floating.iter().map(|f| f.window).collect();
         for (n, window) in windows.into_iter().enumerate() {
             if ctx.embed_viewports() {
@@ -2729,9 +2816,13 @@ impl Dock {
             return;
         };
         let title_h = metrics::FLOATING_TITLE_H;
-        let size = vec2(fl.size[0], fl.size[1] + title_h);
         let area_id = self.window_id(window);
         let screen = ctx.content_rect();
+        let mut size = vec2(fl.size[0], fl.size[1] + title_h);
+        if fl.pos.is_none() {
+            // A new one is not larger than the app window.
+            size = size.min(screen.size() - Vec2::splat(16.0));
+        }
         let pos = fl.pos.map(Pos2::from).unwrap_or_else(|| {
             // New windows cascade from the middle of the app window.
             (screen.center() - size / 2.0 + Vec2::splat(24.0 * (n % 8) as f32)).max(screen.min)
@@ -2988,10 +3079,15 @@ impl Dock {
                 Action::Drop(what, drop) => self.drop_dragged(what, drop),
                 Action::CloseWindow(w) => {
                     if let Some(i) = self.layout.floating.iter().position(|f| f.window == w) {
-                        let fl = self.layout.floating.remove(i);
                         let mut frames = Vec::new();
-                        fl.root.collect_frames(&mut frames);
-                        for p in frames.iter().flat_map(|f| &f.tabs) {
+                        self.layout.floating[i].root.collect_frames(&mut frames);
+                        let panels: Vec<PanelId> =
+                            frames.iter().flat_map(|f| f.tabs.clone()).collect();
+                        for p in &panels {
+                            self.remember(p);
+                        }
+                        self.layout.floating.remove(i);
+                        for p in &panels {
                             host.on_close(p);
                         }
                     }
@@ -3232,6 +3328,12 @@ fn fit_tabs(titles: &[f32], extras: &[f32], active: usize, avail: f32) -> TabFit
             excess -= title + extras[i] + spacing;
         }
     }
+    // A frame too narrow for the active one alone: what there is room for.
+    if excess > 0.5
+        && let Some(title) = &mut out[active]
+    {
+        *title = (*title - excess).max(MIN_TITLE.min(*title));
+    }
     TabFit {
         spacing,
         titles: out,
@@ -3306,7 +3408,8 @@ fn set_fitted_height(ctx: &egui::Context, dock: Id, panel: &PanelId, h: f32) {
 
 /// A fit-height panel laid out in `measure` but shown in `shown`; returns
 /// the height its contents used. Contents taller than `shown` (the stack is
-/// too short) scroll from the next frame on, until they fit again.
+/// too short) or wider (AE's Animation workspace leaves Properties 141 points)
+/// scroll from the next frame on, until they fit again.
 fn panel_contents_clipped(
     ui: &mut Ui,
     measure: Rect,
@@ -3334,10 +3437,10 @@ fn panel_contents_clipped(
     let scroll_id = child.id().with("fit-scroll");
     let scrolling = child
         .ctx()
-        .data(|d| d.get_temp::<bool>(scroll_id))
-        .unwrap_or(false);
-    let used = if scrolling {
-        let out = egui::ScrollArea::vertical()
+        .data(|d| d.get_temp::<[bool; 2]>(scroll_id))
+        .unwrap_or_default();
+    let mut content = if scrolling != [false, false] {
+        let out = egui::ScrollArea::new(scrolling)
             .id_salt(scroll_id)
             .max_height(shown.height())
             .auto_shrink([false, true])
@@ -3348,12 +3451,16 @@ fn panel_contents_clipped(
                 });
                 contents(ui, panel, host)
             });
-        out.content_size.y.ceil()
+        out.content_size
     } else {
         contents(&mut child, panel, host);
-        (child.min_rect().bottom() - measure.top()).max(0.0).ceil()
+        (child.min_rect().max - measure.min).max(Vec2::ZERO)
     };
-    let overflows = used > shown.height() + 0.5;
+    content.y = content.y.ceil();
+    // (A bar below the contents takes room of its own.)
+    let bar = scrolling[0].then(|| child.spacing().scroll.allocated_width());
+    let used = content.y + bar.unwrap_or(0.0).ceil();
+    let overflows = [content.x > shown.width() + 0.5, used > shown.height() + 0.5];
     if overflows != scrolling {
         child
             .ctx()
@@ -3365,7 +3472,7 @@ fn panel_contents_clipped(
         PanelArea {
             panel: panel.clone(),
             rect: shown,
-            content: vec2(measure.width(), used),
+            content,
         },
     );
     used
@@ -3553,26 +3660,29 @@ fn viewer_frames(root: &Node, host: &mut impl PanelHost) -> Vec<FrameId> {
 /// proportion and the others keep their size; without viewers a stacked frame
 /// (the utility panels) takes it. Measured in AE 26 at 1920 × 960 and
 /// 1520 × 760: Project stays 320 wide, the right column 316, Preview 52 high;
-/// Composition and Timeline scale together.
-fn resize_weights(weights: &[f32], children: &[Node], avail: f32, viewers: &[FrameId]) -> Vec<f32> {
-    fn holds(node: &Node, f: &dyn Fn(&Frame) -> bool) -> bool {
-        match node {
-            Node::Frame(frame) => f(frame),
-            Node::Split { children, .. } => children.iter().any(|c| holds(c, f)),
-        }
-    }
+/// Composition and Timeline scale together. A window so small that the
+/// viewers would be left with less than [`VIEWER_LEAST`] (or a large UI Text
+/// Size in a small one) takes the rest from the others, in proportion: AE
+/// goes on until the viewer is a strip of 36 points.
+fn resize_weights(
+    weights: &[f32],
+    children: &[Node],
+    axis: Axis,
+    avail: f32,
+    viewers: &[FrameId],
+) -> Vec<f32> {
     let total: f32 = weights.iter().sum();
     // Ratios such as [1, 1] (a new split) stay proportional.
-    if total <= 0.0 || total < avail * 0.5 || total > avail * 2.0 {
+    if total <= 0.0 || total < avail * 0.5 || total > avail * 4.0 {
         return weights.to_vec();
     }
-    let mut grow: Vec<bool> = children
-        .iter()
-        .map(|c| holds(c, &|f| viewers.contains(&f.id)))
-        .collect();
-    if !grow.contains(&true) {
-        grow = children.iter().map(|c| holds(c, &|f| f.stacked)).collect();
-    }
+    let viewer = |f: &Frame| viewers.contains(&f.id);
+    let stacked = |f: &Frame| f.stacked;
+    let gives: &dyn Fn(&Frame) -> bool = match children.iter().any(|c| holds(c, &viewer)) {
+        true => &viewer,
+        false => &stacked,
+    };
+    let grow: Vec<bool> = children.iter().map(|c| holds(c, gives)).collect();
     if !grow.contains(&true) || !grow.contains(&false) {
         return weights.to_vec();
     }
@@ -3594,11 +3704,70 @@ fn resize_weights(weights: &[f32], children: &[Node], avail: f32, viewers: &[Fra
             }
         })
         .collect();
-    // Too small for the viewers to absorb: plain proportions.
-    if out.iter().zip(&grow).any(|(w, g)| *g && *w < 40.0) {
+    // Too small for the viewers to absorb.
+    let growing = children.iter().zip(&grow).filter(|(_, g)| **g);
+    let least: f32 = growing.map(|(c, _)| viewer_least(c, axis, gives)).sum();
+    let least = least.min(share);
+    if share + delta >= least {
+        return out;
+    }
+    let others = total - share;
+    let rest = avail - least;
+    // (Not even room for both: plain proportions.)
+    if rest < others * 0.5 {
         return weights.to_vec();
     }
-    out
+    weights
+        .iter()
+        .zip(&grow)
+        .map(|(w, g)| match *g {
+            true => w * least / share.max(1e-6),
+            false => w * rest / others.max(1e-6),
+        })
+        .collect()
+}
+
+/// What a viewer is left with before the panels beside it get smaller.
+const VIEWER_LEAST: Vec2 = vec2(330.0, 160.0);
+
+/// The same for a part of the window whose frames `gives` picks: along `axis` also
+/// half of the panels beside them in it. (Project and Composition above the
+/// Timeline: with the room of one viewer, a Timeline without layer names.)
+fn viewer_least(node: &Node, axis: Axis, gives: &dyn Fn(&Frame) -> bool) -> f32 {
+    let (along, children, sizes) = match node {
+        Node::Split {
+            axis: along,
+            children,
+            sizes,
+        } => (*along, children, sizes),
+        Node::Frame(_) => {
+            return match axis {
+                Axis::Row => VIEWER_LEAST.x,
+                Axis::Column => VIEWER_LEAST.y,
+            };
+        }
+    };
+    let each = children.iter().zip(sizes).map(|(child, size)| {
+        if holds(child, gives) {
+            viewer_least(child, axis, gives)
+        } else if along == axis {
+            size * 0.5
+        } else {
+            0.0
+        }
+    });
+    match along == axis {
+        true => each.sum(),
+        false => each.fold(0.0, f32::max),
+    }
+}
+
+/// Whether a frame of `node` is one `f` asks for.
+fn holds(node: &Node, f: &dyn Fn(&Frame) -> bool) -> bool {
+    match node {
+        Node::Frame(frame) => f(frame),
+        Node::Split { children, .. } => children.iter().any(|c| holds(c, f)),
+    }
 }
 
 /// Splits `avail` by `weights`, raising children to their minimum and taking
@@ -3668,7 +3837,7 @@ fn layout_node(node: &Node, rect: Rect, path: &mut Vec<usize>, out: &mut LayoutO
             let weights: Vec<f32> = (0..n)
                 .map(|i| sizes.get(i).copied().unwrap_or(1.0))
                 .collect();
-            let weights = resize_weights(&weights, children, avail, out.viewers);
+            let weights = resize_weights(&weights, children, *axis, avail, out.viewers);
             let mins: Vec<f32> = children
                 .iter()
                 .map(|c| {
@@ -3909,6 +4078,9 @@ mod tests {
         let fit = fit_tabs(&titles, &extras, 0, 80.0);
         assert!(fit.titles[0].is_some());
         assert!(fit.titles[2].is_none());
+        // Alone in a frame of 100 points (Learn, 1280 wide with extra large text).
+        let fit = fit_tabs(&[118.0], &[46.0], 0, 100.0);
+        assert_eq!(fit.titles[0], Some(54.0));
     }
 
     #[test]
@@ -3982,6 +4154,38 @@ mod tests {
                 rect("timeline")
             );
         }
+        // UI Text Size ▸ Extra Large in a window of 1280 × 720: the viewer
+        // gives way first, then Project; the right column can be read.
+        let screen = Rect::from_min_max(pos2(1.0, 66.0), pos2(852.0, 480.0));
+        let mut frames = Vec::new();
+        let mut out = LayoutOut {
+            mins: &[],
+            viewers: &viewers,
+            frames: &mut frames,
+            splitters: &mut Vec::new(),
+        };
+        layout_node(&dock.layout.root, screen, &mut Vec::new(), &mut out);
+        let width = |p: &str| {
+            let id = dock.frame_of(&p.into()).unwrap();
+            frames.iter().find(|(f, _)| *f == id).unwrap().1.width()
+        };
+        assert_eq!(width("composition"), VIEWER_LEAST.x);
+        assert_eq!(width("properties"), 316.0);
+        assert!(width("project") >= 190.0, "{}", width("project"));
+        // 640 points: the Timeline is under both Project and Composition, and
+        // keeps the width its layer names need.
+        let screen = Rect::from_min_max(pos2(1.0, 41.0), pos2(639.0, 360.0));
+        let mut frames = Vec::new();
+        let mut out = LayoutOut {
+            mins: &[],
+            viewers: &viewers,
+            frames: &mut frames,
+            splitters: &mut Vec::new(),
+        };
+        layout_node(&dock.layout.root, screen, &mut Vec::new(), &mut out);
+        let id = dock.frame_of(&"timeline".into()).unwrap();
+        let (_, timeline) = frames.iter().find(|(f, _)| *f == id).unwrap();
+        assert!(timeline.width() >= 490.0, "{}", timeline.width());
     }
 
     #[test]
@@ -4039,6 +4243,32 @@ mod tests {
         assert_eq!(window(&dock), before);
         assert!(dock.layout.root.frame_of(&"align".into()).is_none());
         assert_eq!(dock.focused_panel(), Some(&PanelId::from("align")));
+    }
+
+    /// Closed by its window's own button it is as well, and also after a restart: an extension's
+    /// panel is not opened at its first size again.
+    #[test]
+    fn a_floating_window_closed_by_its_button_is_remembered() {
+        let mut dock = Dock::new(ae_default());
+        dock.open_floating("cep.a".into(), vec2(300.0, 200.0));
+        dock.layout.floating[0].pos = Some([500.0, 300.0]);
+        dock.layout.floating[0].size = [420.0, 260.0];
+        let before = (dock.layout.floating[0].pos, dock.layout.floating[0].size);
+        let window = dock.layout.floating[0].window;
+        dock.actions.push(Action::CloseWindow(window));
+        let ctx = egui::Context::default();
+        run(&ctx, &mut dock, Vec::new());
+        assert!(dock.layout.floating.is_empty());
+        let kept = Layout::from_json(&dock.layout.to_json()).unwrap();
+        for mut dock in [dock, Dock::from_layout(kept)] {
+            dock.open_floating("cep.a".into(), vec2(300.0, 200.0));
+            let f = &dock.layout.floating[0];
+            assert_eq!((f.pos, f.size), before);
+            assert!(dock.layout.closed.is_empty());
+        }
+        // A layout without any is written, and read, as before.
+        let json = Dock::new(ae_default()).layout.to_json();
+        assert!(!json.contains("closed") && Layout::from_json(&json).is_ok());
     }
 
     /// A panel closed in a floating window that stays open goes back into its
@@ -4518,6 +4748,31 @@ mod drag_tests {
         assert_eq!(is(&mut dock, &mut host), touched, "and back");
     }
 
+    /// What closes a window of the system's (Alt+F4, a mouse gesture) finds a floating window that
+    /// is drawn in the app's own: under the pointer, or the one worked in.
+    #[test]
+    fn a_floating_window_in_the_apps_own_is_found_and_closed() {
+        let mut rig = Rig::new();
+        rig.float("audio", pos2(600.0, 300.0));
+        rig.pass(Vec::new());
+        let window = rig.dock.layout.floating[0].window;
+        let at = |rig: &Rig, x: f32, y: f32| rig.dock.floating_at(&rig.ctx, pos2(x, y));
+        assert_eq!(at(&rig, 620.0, 310.0), Some(window), "its title bar");
+        assert_eq!(at(&rig, 620.0, 350.0), Some(window), "its panel");
+        assert_eq!(at(&rig, 580.0, 310.0), None, "beside it");
+        let audio = PanelId::new("audio");
+        assert_eq!(rig.dock.floating_with(Some(&audio)), Some(window));
+        rig.dock.focus_panel(&audio);
+        assert_eq!(rig.dock.floating_with(None), Some(window));
+        let docked = first_tab(&rig.dock.layout.root).unwrap();
+        rig.dock.focus_panel(&docked);
+        assert_eq!(rig.dock.floating_with(None), None, "a docked panel");
+        assert_eq!(rig.dock.floating_with(Some(&docked)), None);
+        rig.dock.close_floating(window);
+        rig.pass(Vec::new());
+        assert!(rig.dock.layout.floating.is_empty());
+    }
+
     /// (The panels of both are equally dark.)
     #[test]
     fn a_floating_window_stands_out_from_what_is_below() {
@@ -4609,6 +4864,20 @@ mod drag_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_new_floating_window_is_not_larger_than_the_apps() {
+        let mut rig = Rig::new();
+        rig.pass(Vec::new());
+        let screen = rig.ctx.content_rect();
+        rig.dock.open_floating("cep.a".into(), vec2(4000.0, 3000.0));
+        for _ in 0..3 {
+            rig.pass(Vec::new());
+        }
+        let f = &rig.dock.layout.floating[0];
+        let at = Rect::from_min_size(f.pos.unwrap().into(), f.size.into());
+        assert!(screen.contains_rect(at), "{at:?} in {screen:?}");
     }
 
     /// While a floating window's only panel is dragged, the window follows
@@ -4884,6 +5153,8 @@ mod native_tests {
         static WINDOWS: RefCell<HashMap<ViewportId, (Rect, bool)>> = RefCell::default();
         /// The builders the dock gave each window last.
         static BUILT: RefCell<HashMap<ViewportId, ViewportBuilder>> = RefCell::default();
+        /// Pixels per point of the windows on a screen of another scale.
+        static SCALE: RefCell<HashMap<ViewportId, f32>> = RefCell::default();
         /// Pointer events for a window's next pass.
         static EVENTS: RefCell<HashMap<ViewportId, Vec<Event>>> = RefCell::default();
     }
@@ -4951,15 +5222,20 @@ mod native_tests {
                 *window
             });
             let events = EVENTS.with(|e| e.borrow_mut().remove(&ids.this).unwrap_or_default());
+            let mut own = info(inner, close);
+            if let Some(scale) = SCALE.with(|s| s.borrow().get(&ids.this).copied()) {
+                // Its place on the desktop in the main window's points.
+                own.native_pixels_per_point = Some(scale);
+                own.outer_rect = own
+                    .outer_rect
+                    .map(|r| Rect::from_min_size(r.min, r.size() * scale));
+            }
             let input = RawInput {
                 viewport_id: ids.this,
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, inner.size())),
-                viewports: [
-                    (ViewportId::ROOT, info(MAIN, false)),
-                    (ids.this, info(inner, close)),
-                ]
-                .into_iter()
-                .collect(),
+                viewports: [(ViewportId::ROOT, info(MAIN, false)), (ids.this, own)]
+                    .into_iter()
+                    .collect(),
                 events,
                 ..Default::default()
             };
@@ -5397,6 +5673,7 @@ mod native_tests {
                 Some([-900.0, -200.0]),
                 [240.0, 160.0],
             )],
+            closed: Vec::new(),
         };
         let json = layout.to_json();
         let mut dock = Dock::from_layout(Layout::from_json(&json).unwrap());
@@ -5462,6 +5739,70 @@ mod native_tests {
             "{corner:?}"
         );
         assert!(LEFT.contains(corner));
+    }
+
+    /// Windows: a screen of 150 % right of the main one of 100 %, places in the
+    /// main window's points. A docked panel dropped on a floating window there
+    /// docks in it, where its zones show; a floating window dragged by its tab
+    /// stays under the pointer.
+    #[test]
+    fn dragging_on_a_screen_of_another_scale() {
+        let ctx = context();
+        let second = Rect::from_min_size(pos2(1920.0, 0.0), vec2(1920.0, 1080.0));
+        crate::dock::set_screens(&ctx, vec![SCREEN, second]);
+        crate::dock::set_desktop_unit(&ctx, Some(1.0));
+        let mut host = Host(Vec::new());
+        let mut dock = Dock::new(layout());
+        dock.undock(&["info".into()], Some(pos2(2400.0, 300.0)));
+        dock.layout.floating[0].size = [380.0, 300.0];
+        let vid = dock.viewport_id(window_of(&dock, "info"));
+        SCALE.with(|s| s.borrow_mut().insert(vid, 1.5));
+        for _ in 0..3 {
+            pass(&ctx, &mut dock, &mut host, Vec::new());
+        }
+        assert_eq!(dock.layout.floating[0].size, [380.0, 300.0]);
+
+        // The window by its tab, from 150 % to elsewhere on that screen.
+        let from = tab_of(&ctx, &dock, "info");
+        let to = pos2(3000.0, 200.0);
+        let before = Pos2::from(dock.layout.floating[0].pos.unwrap());
+        let (_, origin) = zones_of(&dock, "info");
+        let grab = from.to_vec2() * 1.5 + origin - before.to_vec2();
+        drag_across(&ctx, &mut dock, &mut host, vid, origin, from, to, |_, _| {});
+        let corner = Pos2::from(dock.layout.floating[0].pos.unwrap());
+        assert!((corner - (to - grab)).length() < 1.0, "{corner:?} {grab:?}");
+
+        // Right of its panel: past the middle of the window only when its scale counts.
+        let (info, origin) = zones_of(&dock, "info");
+        let there = pos2(info.content.right() - 30.0, info.content.center().y);
+        let from = tab_of(&ctx, &dock, "effect_controls");
+        drag_across(
+            &ctx,
+            &mut dock,
+            &mut host,
+            ViewportId::ROOT,
+            MAIN.min.to_vec2(),
+            from,
+            (there.to_vec2() * 1.5 + origin).to_pos2(),
+            |ctx, dock| {
+                assert_eq!(
+                    dock.native.over,
+                    Some(Tree::Floating(dock.layout.floating[0].window))
+                );
+                assert_eq!(
+                    dock.native.landing,
+                    Some(Landing::Frame(
+                        dock.frame_of(&"info".into()).unwrap(),
+                        DropZone::Right,
+                        None
+                    )),
+                    "{:?}",
+                    ctx.input(|i| i.pointer.latest_pos())
+                );
+            },
+        );
+        assert_eq!(dock.layout.floating.len(), 1);
+        SCALE.with(|s| s.borrow_mut().clear());
     }
 
     /// A tab dragged out of the main window becomes a floating window at

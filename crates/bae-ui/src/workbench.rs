@@ -49,6 +49,11 @@ pub const STATUS_H: f32 = 0.0;
 /// its divider at x 1353, Default … Libraries and » fit).
 const WORKSPACE_BAR_W: f32 = 567.0;
 
+/// What the workspace bar takes of `toolbar` where it gives nothing up.
+fn own_workspace_bar_width(toolbar: Rect) -> f32 {
+    WORKSPACE_BAR_W.min(toolbar.width() * 0.5)
+}
+
 /// What the workbench remembers between sessions.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -174,6 +179,9 @@ pub struct Workbench {
     toolbars: Arc<Registry<dyn Toolbar>>,
     /// Keymaps whose toolbar got its saved state back.
     toolbars_loaded: Vec<String>,
+    /// How far right the tools and their options reached in the last pass
+    /// ([`crate::toolbar::reaches`]).
+    tools_reach: f32,
     /// A dialog the host draws (Preferences) is open: shortcuts wait.
     external_modal: bool,
     /// The host's floating notice has something to click ([`Workbench::set_notice_clickable`]).
@@ -373,6 +381,7 @@ impl Workbench {
             focus_before: KeyFocus::None,
             toolbars: Arc::new(Registry::new()),
             toolbars_loaded: Vec::new(),
+            tools_reach: 0.0,
             external_modal: false,
             notice_clickable: false,
             menus: Arc::new(Registry::new()),
@@ -528,6 +537,7 @@ impl Workbench {
             .unwrap_or_else(|| Layout {
                 root: crate::dock::Node::tabs(&[]),
                 floating: Vec::new(),
+                closed: Vec::new(),
             })
     }
 
@@ -774,7 +784,7 @@ impl Workbench {
             pos2(full.right(), top + metrics::TOOLBAR_H),
         );
         ui.painter().rect_filled(toolbar, 0.0, color::PANEL);
-        let bar_w = WORKSPACE_BAR_W.min(toolbar.width() * 0.5);
+        let bar_w = self.workspace_bar_width(ui, toolbar);
         let ws_rect = Rect::from_min_max(pos2(full.right() - bar_w, toolbar.top()), toolbar.max);
         ui.painter().vline(
             ws_rect.left() - 0.5,
@@ -783,8 +793,11 @@ impl Workbench {
         );
         let mut tools_right = ws_rect.left();
         if let Some(badge) = cx.resources.get::<Arc<dyn ToolbarBadge>>().cloned() {
+            // The room it has beside a whole workspace bar: what that one gave
+            // up is for the options, and nobody's joining moves the workspaces.
+            let least = toolbar.center().x + own_workspace_bar_width(toolbar) - bar_w;
             let area = Rect::from_min_max(
-                pos2(toolbar.center().x, toolbar.top()),
+                pos2(least, toolbar.top()),
                 pos2(ws_rect.left() - 8.0, toolbar.bottom()),
             );
             let mut child = ui.new_child(
@@ -802,8 +815,14 @@ impl Workbench {
         let keymap_id = self.keymap_id();
         if let Some(tb) = self.toolbars.get(&keymap_id) {
             self.module_toolbar(ui, cx, &*tb, &keymap_id, toolbar, tools_right);
-        } else if keymap_id == "ae" {
-            self.tools(ui, toolbar, tools_right);
+        } else {
+            self.tools_reach = 0.0;
+            if keymap_id == "ae" {
+                self.tools(ui, toolbar, tools_right);
+            }
+        }
+        if self.workspace_bar_width(ui, toolbar) != bar_w {
+            ui.ctx().request_discard("the workspace bar gives way");
         }
         self.workspace_bar(ui, ws_rect);
 
@@ -944,7 +963,23 @@ impl Workbench {
             cx.resources,
             &mut self.requests,
         );
+        let _ = crate::toolbar::take_reach(ui.ctx());
         tb.ui(&mut row, &mut pcx, &self.keymap);
+        self.tools_reach = crate::toolbar::take_reach(ui.ctx()).unwrap_or(0.0);
+    }
+
+    /// The workspace bar's: its own, or less where the tool options need the
+    /// room (AE 26.2.1 leaves the options whole and the bar one name and »;
+    /// where even that does not fit it drops the bar and cuts the options off
+    /// at the window's edge, BAE has them in a menu, [`crate::strip`]).
+    fn workspace_bar_width(&self, ui: &Ui, toolbar: Rect) -> f32 {
+        let own = own_workspace_bar_width(toolbar);
+        let active = self.workspaces.iter().find(|(id, _)| *id == self.active);
+        let least = active.map_or(own, |(_, p)| {
+            widgets::least_workspace_bar(ui, p.title.as_str())
+        });
+        let room = toolbar.right() - self.tools_reach - 8.0;
+        room.floor().clamp(least.ceil().min(own), own)
     }
 
     fn tools(&mut self, ui: &mut Ui, toolbar: Rect, right: f32) {
@@ -983,7 +1018,8 @@ impl Workbench {
             .iter()
             .position(|(id, _)| *id == self.active)
             .unwrap_or(0);
-        let Some(event) = widgets::workspace_bar(ui, rect, &names, active) else {
+        let gave_way = rect.width() < WORKSPACE_BAR_W;
+        let Some(event) = widgets::workspace_bar(ui, rect, &names, active, gave_way) else {
             return;
         };
         let inv = match event {

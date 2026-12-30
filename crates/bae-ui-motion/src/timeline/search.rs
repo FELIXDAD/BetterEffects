@@ -34,7 +34,13 @@ pub(super) fn matching(nodes: &[Node], needle: &str) -> Vec<Node> {
 
 impl TimelinePanel {
     /// The field in the header row.
-    pub(super) fn search_ui(&mut self, ui: &mut Ui, rect: Rect) {
+    pub(super) fn search_ui(&mut self, ui: &mut Ui, head: Rect, cols: &Cols) {
+        let left = head.left() + 100.0;
+        let right = (head.left() + 374.0).min(head.left() + cols.viewport - 6.5 * 24.0);
+        if right - left <= 60.0 {
+            return;
+        }
+        let rect = Rect::from_min_max(pos2(left, head.top() + 4.0), pos2(right, head.top() + 22.0));
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect)

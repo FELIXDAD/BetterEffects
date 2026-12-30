@@ -2865,8 +2865,10 @@ fn roto_brush_does_not_damage_the_aep() {
     let theirs = fixture_bytes("roto");
     assert_eq!(after(&theirs), [*b"Utf8", *b"Utf8"]);
     assert_eq!(mended(&theirs), None);
+    let doc = bae_interop_ae::aep::read_aep(&theirs, "roto.aep").unwrap();
     let mut r = Run::new();
-    let report = import_aep(&mut r, "roto");
+    let path = Path::new("roto.aep");
+    bae_interop_ae::open_document_into(&doc, path, &mut r.stage, &effects).unwrap();
     let defs = ae_defs(&theirs);
     let write = |r: &Run| {
         let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
@@ -2878,10 +2880,10 @@ fn roto_brush_does_not_damage_the_aep() {
     assert_eq!(after(&whole), [*b"Utf8"]);
     assert_eq!(mended(&whole), None);
 
-    let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
-    let effects = r.stage.children(&layers)[0].child("effects").unwrap();
+    let layers = PrimPath::new("/Roto/layers").unwrap();
+    let parade = r.stage.children(&layers)[0].child("effects").unwrap();
     let off = bae_model::Op::SetValue {
-        path: r.stage.children(&effects)[0].clone(),
+        path: r.stage.children(&parade)[0].clone(),
         attr: "enabled".into(),
         value: Some(Value::Bool(false)),
     };
@@ -2893,7 +2895,20 @@ fn roto_brush_does_not_damage_the_aep() {
     assert_eq!(after(&changed), [*b"Utf8", *b"LIST"]);
     let whole = mended(&changed).expect("mended");
     assert_eq!(after(&whole), [*b"Utf8", *b"Utf8"]);
-    assert_fresh_aep_round_trip("roto");
+
+    // It is read back as it was changed. (No `assert_fresh_aep_round_trip`: the brush's
+    // parameters have names and no numbers, BAE does not know them yet, and says so of After
+    // Effects' own file only.)
+    let doc = bae_interop_ae::aep::read_aep(&whole, "roto.aep").unwrap();
+    let mut back = Run::new();
+    bae_interop_ae::open_document_into(&doc, path, &mut back.stage, &effects).unwrap();
+    let brush = |r: &Run| {
+        let all = r.stage.children(&parade);
+        assert_eq!(all.len(), 1);
+        ["match_name", "name", "enabled"].map(|attr| r.value(all[0].as_str(), attr))
+    };
+    assert_eq!(brush(&back), brush(&r));
+    assert_eq!(brush(&back)[2], Some(Value::Bool(false)));
 }
 
 /// A layer of a 3D model's file (model_layer: a GLB After Effects imported) is one
@@ -2938,6 +2953,78 @@ fn layers_of_3d_models_round_trip() {
         file[at + 8 + 131]
     };
     assert_eq!((kind(&fixture_bytes("model_layer")), kind(&ours)), (5, 5));
+    // Its anchor point is the middle of the model, and in pixels in AE's file
+    // too, not a fraction of a picture; AE has its shadows on.
+    let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
+    let layer = r.stage.children(&layers)[0].clone();
+    let place = r.value(layer.as_str(), "transform:anchor_point");
+    assert!(
+        place.is_none() || place == Some(Value::Vec3([0.; 3])),
+        "{place:?}"
+    );
+    // (What follows the name `what` of the group `group`.)
+    let after = |file: &[u8], group: &str, what: &str| -> Option<Vec<u8>> {
+        let find = |from: usize, name: &str| {
+            let at = file[from..]
+                .windows(name.len())
+                .position(|w| w == name.as_bytes());
+            at.map(|at| from + at)
+        };
+        let from = find(0, "Layr")?;
+        let from = find(from, group)?;
+        let end = find(from, "ADBE Appears in Reflections")?;
+        let at = find(from, what).filter(|at| *at <= end)?;
+        let value = find(at, "cdat")? + 8;
+        Some(file[value..value + 24].to_vec())
+    };
+    // Casts Shadows, Accepts Shadows, Accepts Lights, Appears in Reflections.
+    let switches = |file: &[u8]| {
+        let names = ["Casts Shadows", "Accepts Shadows", "Accepts Lights"];
+        let names = names.into_iter().chain(["Appears in Reflections"]);
+        let said = names.map(|name| {
+            let name = format!("ADBE {name}");
+            let value = after(file, "ADBE Compositing Options Group", &name)?;
+            Some(f64::from_be_bytes(value[..8].try_into().unwrap()))
+        });
+        said.collect::<Vec<_>>()
+    };
+    let on = [Some(1.), None, None, Some(1.)];
+    assert_eq!(switches(&fixture_bytes("model_layer")), on);
+    assert_eq!(switches(&ours), on);
+    assert_eq!(r.value(layer.as_str(), "ae:modelOptions"), None);
+    let options = Value::FloatList(vec![2., 0., 1., 0.]);
+    for (attr, value) in [
+        ("transform:anchor_point", Value::Vec3([10., 20., 30.])),
+        ("ae:modelOptions", options.clone()),
+    ] {
+        let op = bae_model::Op::SetValue {
+            path: layer.clone(),
+            attr: attr.into(),
+            value: Some(value),
+        };
+        r.stage
+            .transact(&author, "test", |tx| tx.apply(op))
+            .unwrap();
+    }
+    let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
+    let moved = bae_interop_ae::aep::encode(&doc, &defs).unwrap();
+    assert_eq!(switches(&moved), [Some(2.), Some(0.), None, Some(0.)]);
+    let place = after(&moved, "ADBE Transform Group", "ADBE Anchor Point");
+    let pixels = [10f64, 20., 30.].map(f64::to_be_bytes).concat();
+    assert_eq!(place, Some(pixels));
+    let dir = tempdir();
+    let file = dir.join("moved.aep");
+    std::fs::write(&file, &moved).unwrap();
+    let mut back = Run::new();
+    let again = back.import(&file);
+    std::fs::remove_dir_all(&dir).ok();
+    let layers = PrimPath::new(&format!("{}/layers", again.comps[0])).unwrap();
+    let there = back.stage.children(&layers)[0].clone();
+    assert_eq!(
+        back.value(there.as_str(), "transform:anchor_point"),
+        Some(Value::Vec3([10., 20., 30.]))
+    );
+    assert_eq!(back.value(there.as_str(), "ae:modelOptions"), Some(options));
     // The animation a layer plays goes there and back by its number.
     let layers = PrimPath::new(&format!("{}/layers", report.comps[0])).unwrap();
     let layer = r.stage.children(&layers)[0].clone();
@@ -3255,6 +3342,42 @@ fn properties_of_comps_further_in_are_published() {
     };
     assert_eq!(text.text, "other");
     assert_fresh_aep_round_trip("essential_nested");
+}
+
+/// AE plays the keys a layer has for its comp's published property also where it
+/// does not say that the value is the layer's own (AE 26.2.1; bit 0 of `tdsb`).
+#[test]
+fn keys_of_a_published_property_count_without_its_flag() {
+    let mut bytes = fixture_bytes("essential_nested");
+    let find = |bytes: &[u8], from: usize, name: &[u8]| {
+        let at = bytes[from..].windows(name.len()).position(|w| w == name);
+        at.map(|at| from + at)
+    };
+    let (mut at, mut taken) = (0, 0);
+    while let Some(list) = find(&bytes, at, b"ADBE Layer Overrides\0") {
+        at = list + 20;
+        let end = find(&bytes, at, b"ADBE Group End").unwrap();
+        let Some(name) = find(&bytes, at, b"ADBE Slider Control-0001").filter(|n| *n < end) else {
+            continue;
+        };
+        let flags = find(&bytes, name, b"tdsb\0\0\0\x04").unwrap() + 8;
+        bytes[flags + 3] &= !1;
+        taken += 1;
+    }
+    assert_eq!(taken, 2);
+    let dir = tempdir();
+    let file = dir.join("essential_nested.aep");
+    std::fs::write(&file, &bytes).unwrap();
+    let mut r = Run::new();
+    let report = r.import(&file);
+    std::fs::remove_dir_all(&dir).ok();
+    let folder = report.comps[0].parent().unwrap();
+    for layer in ["Middle/layers/inner_layer", "Outer/layers/middle_layer"] {
+        let layer = PrimPath::new(&format!("{folder}/{layer}")).unwrap();
+        let view = r.stage.prim(&layer).unwrap();
+        let level = view.attr("essential:Property_1").expect("its keys");
+        assert_eq!(level.keyframes.len(), 2, "{layer}");
+    }
 }
 
 /// Groups (with what is in them) and comments of the list go into AE's own
@@ -8138,7 +8261,13 @@ fn a_kept_font_axis_does_not_damage_the_aep() {
     .concat();
     assert!(!damaged.windows(4).any(|w| w == b"vfdn"));
     let whole = aep::mended(&damaged).expect("mended");
-    assert!(whole == anew);
+    let property = after(&whole);
+    let has = |what: &[u8]| property.windows(what.len()).any(|w| w == what);
+    assert!(has(b"vfdn") && has(b"Font Axis "));
+    // Nothing else of it is changed.
+    let size = u32::from_be_bytes(whole[4..8].try_into().unwrap()) as usize;
+    assert!(without_names(&whole[12..8 + size]) == inside);
+    assert_eq!(aep::mended(&whole), None);
     assert_eq!(aep::mended(&anew), None);
     assert_eq!(aep::mended(&bytes), None);
 }

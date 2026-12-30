@@ -68,6 +68,8 @@ struct View {
     loaded: Arc<Loaded>,
     /// What was last given to the WebView.
     shown: Option<Shown>,
+    /// How much the page is enlarged: with BAE's own UI (UI Text Size).
+    zoom: f32,
     /// Whether the panel is drawn (its tab shown, also while something BAE
     /// draws covers it); the page hears `WindowVisibilityChanged` when this
     /// changes.
@@ -127,7 +129,7 @@ impl CepViews {
     /// the first time, told `pages`, moved into another window with its
     /// panel), the pages of panels not drawn hidden, those of closed panels
     /// (not in `open`) dropped. `zoom` turns egui points into the window's
-    /// logical pixels; `wake` wakes the event loop when a page posts. Returns
+    /// logical pixels, and enlarges the pages; `wake` wakes the event loop when a page posts. Returns
     /// the panels whose pages were dropped.
     #[expect(clippy::too_many_arguments)]
     pub fn sync(
@@ -174,6 +176,7 @@ impl CepViews {
                             webview,
                             loaded,
                             shown: None,
+                            zoom: 1.0,
                             drawn: false,
                             background: true,
                             parent: egui::ViewportId::ROOT,
@@ -272,6 +275,7 @@ impl CepViews {
                                     inert: false,
                                     ..shown.clone()
                                 }),
+                                zoom: 1.0,
                                 drawn: true,
                                 background: false,
                                 parent: placement.viewport,
@@ -297,10 +301,47 @@ impl CepViews {
                     view.drawn = true;
                     evaluate(view, &bridge::visibility_changed(true));
                 }
+                enlarge(view, zoom);
                 show(view, Some(shown));
             }
         }
         closed
+    }
+
+    /// The pages of panels that are closed (not in `open`) and still seen.
+    fn closed(&mut self, open: &[PanelId]) -> impl Iterator<Item = &mut View> {
+        let views = self.views.iter_mut();
+        let closed = views.filter(|(p, view)| !view.background && !open.contains(p));
+        let views = closed.map(|(_, view)| view);
+        views.filter(|view| view.shown.as_ref().is_some_and(|s| s.visible))
+    }
+
+    /// Whether [`Self::hide_closed`] has something to do.
+    pub fn any_closed(&mut self, open: &[PanelId]) -> bool {
+        self.closed(open).next().is_some()
+    }
+
+    /// Takes the pages of closed panels out of sight, to be called right before the frame without
+    /// those panels is presented: Windows shows white where a page was until the next one is, and
+    /// the page itself over that frame until it is gone. They are dropped later ([`Self::sync`]).
+    pub fn hide_closed(&mut self, open: &[PanelId]) {
+        for view in self.closed(open) {
+            // (Only its window: to tell the page as well takes a while, and it ends anyway.)
+            #[cfg(windows)]
+            {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+                use wry::WebViewExtWindows as _;
+                // SAFETY: the page's window is alive as long as its view.
+                let _ = unsafe { ShowWindow(HWND(view.webview.hwnd().0), SW_HIDE) };
+                view.shown = view.shown.take().map(|s| Shown {
+                    visible: false,
+                    ..s
+                });
+            }
+            #[cfg(not(windows))]
+            show(view, None);
+        }
     }
 
     /// Pages whose processes ended go, and are opened again where their panels are. Left
@@ -348,6 +389,21 @@ impl CepViews {
         {
             tracing::debug!("the keyboard stays with a CEP page: {error}");
         }
+    }
+
+    /// The panel whose page has the keyboard.
+    #[cfg(windows)]
+    pub fn with_keyboard(&self) -> Option<&PanelId> {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+        use windows::Win32::UI::WindowsAndMessaging::IsChild;
+        use wry::WebViewExtWindows as _;
+        // SAFETY: plain queries; the pages' windows are alive.
+        let has = |view: &View| unsafe {
+            let (page, focus) = (HWND(view.webview.hwnd().0), GetFocus());
+            page == focus || IsChild(page, focus).as_bool()
+        };
+        self.views.iter().find(|(_, v)| has(v)).map(|(p, _)| p)
     }
 
     /// The window `panel`'s page is in.
@@ -420,9 +476,14 @@ impl CepViews {
         if stored {
             // Then the page ([`Self::open_page`]).
             let url = format!("{}{}", crate::cep::PAGE_ORIGIN, crate::cep::STORED_PATH);
-            return builder.with_url(url).build_as_child(window);
+            let webview = builder.with_url(url).build_as_child(window)?;
+            #[cfg(windows)]
+            pass_on_alt_f4(&webview);
+            return Ok(webview);
         }
         let webview = builder.build_as_child(window)?;
+        #[cfg(windows)]
+        pass_on_alt_f4(&webview);
         open_page(&webview, loaded)?;
         Ok(webview)
     }
@@ -735,6 +796,51 @@ fn watch(webview: &wry::WebView, wake: &Rc<dyn Fn()>) -> Rc<std::cell::Cell<bool
     ended
 }
 
+/// Alt+F4 pressed in the page of `webview` closes what it closes elsewhere in the same window:
+/// WebView2 keeps the key to itself and does nothing with it.
+#[cfg(windows)]
+fn pass_on_alt_f4(webview: &wry::WebView) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+    };
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_F4;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GA_ROOT, GetAncestor, PostMessageW, SC_CLOSE, WM_SYSCOMMAND,
+    };
+    use wry::WebViewExtWindows as _;
+    let handler = webview2_com::AcceleratorKeyPressedEventHandler::create(Box::new(|page, key| {
+        let (Some(page), Some(key)) = (page, key) else {
+            return Ok(());
+        };
+        let (mut kind, mut code) = (COREWEBVIEW2_KEY_EVENT_KIND::default(), 0);
+        let mut inside = HWND::default();
+        // SAFETY: each writes what it is asked for; the page's window is alive while it is called.
+        unsafe {
+            key.KeyEventKind(&mut kind)?;
+            key.VirtualKey(&mut code)?;
+            if kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN && code == u32::from(VK_F4.0) {
+                page.ParentWindow(&mut inside)?;
+                key.SetHandled(true)?;
+                let window = GetAncestor(inside, GA_ROOT);
+                PostMessageW(
+                    Some(window),
+                    WM_SYSCOMMAND,
+                    WPARAM(SC_CLOSE as usize),
+                    LPARAM(0),
+                )?;
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: a live WebView of this thread, which is where the handler is called.
+    let added = unsafe { (webview.controller()).add_AcceleratorKeyPressed(&handler, &mut token) };
+    if let Err(error) = added {
+        tracing::warn!("Alt+F4 stays with a CEP page: {error}");
+    }
+}
+
 /// Runs `script` in the view's page.
 fn evaluate(view: &View, script: &str) {
     if let Err(error) = view.webview.evaluate_script(script) {
@@ -745,8 +851,6 @@ fn evaluate(view: &View, script: &str) {
     }
 }
 
-/// Moves and shows (`Some((bounds, true))`) or hides the WebView, when that
-/// changed.
 /// Moves a page's WebView into `window`.
 fn reparent(view: &View, window: &winit::window::Window) -> bool {
     #[cfg(target_os = "macos")]
@@ -783,6 +887,21 @@ fn reparent(view: &View, window: &winit::window::Window) -> bool {
             );
             false
         }
+    }
+}
+
+/// Draws the page as much bigger as BAE's own UI is: it has as many CSS
+/// pixels as the panel has points.
+fn enlarge(view: &mut View, zoom: f32) {
+    if view.zoom == zoom {
+        return;
+    }
+    view.zoom = zoom;
+    if let Err(error) = view.webview.zoom(f64::from(zoom)) {
+        tracing::warn!(
+            "CEP panel {}: enlarging the page failed: {error}",
+            view.loaded.extension.id
+        );
     }
 }
 

@@ -1261,6 +1261,7 @@ impl<'a> Index<'a> {
                 |root| root.text_layer(t, timing, id),
             )?;
         }
+        let model = self.shows_model(t);
         for &mn in TRANSFORM {
             let key = names::encode_names(&["ADBE Transform Group", mn]);
             let Some(a) = t.spec.attrs.get(&key) else {
@@ -1289,7 +1290,7 @@ impl<'a> Index<'a> {
                 a
             };
             let units = match mn {
-                "ADBE Anchor Point" => [f64::from(w), f64::from(h), f64::from(h)],
+                "ADBE Anchor Point" if !model => [f64::from(w), f64::from(h), f64::from(h)],
                 "ADBE Scale" | "ADBE Opacity" => [100.; 3],
                 _ => [1.; 3],
             };
@@ -1344,6 +1345,28 @@ impl<'a> Index<'a> {
                 root.subgroup(mn, group);
             }
         }
+        if model {
+            // (AE has its shadows off where nothing is said of them.)
+            let switches = match value(t, super::MODEL_OPTIONS) {
+                Some(Value::FloatList(own)) if own.len() == 4 => own.clone(),
+                _ => vec![1.; 4],
+            };
+            let material = ["ADBE Material Options Group", "ADBE Casts Shadows"];
+            let material = names::encode_names(&material);
+            let ours = |a: &&AttrSpec| number(t, &material, 0.) != 0. || !a.keyframes.is_empty();
+            let ours = t.spec.attrs.get(&material).filter(ours);
+            let mut group = Chunks::group("-_0_/-");
+            for ((mn, unsaid), on) in super::MODEL_SWITCHES.into_iter().zip(switches) {
+                let own = AttrSpec::with_value(Value::Float(on));
+                let casts = ours.filter(|_| mn == "ADBE Casts Shadows");
+                // (Of the reflections AE always says something.)
+                let said = on != unsaid || mn == "ADBE Appears in Reflections";
+                if casts.is_some() || said {
+                    group.property(mn, casts.unwrap_or(&own), timing, [1.; 3])?;
+                }
+            }
+            root.subgroup(mesh::COMPOSITING, group);
+        }
         self.or_mark(
             &mut root,
             "ADBE Layer Overrides",
@@ -1353,7 +1376,7 @@ impl<'a> Index<'a> {
         root.0.extend(unknown.0);
         out.list(b"tdgp", root.end());
         out.list(b"Gide", guides(value(t, "ae:guides")));
-        if self.shows_model(t) {
+        if model {
             // Which of the file's animations plays (0: none), and whether the
             // file is an FBX.
             let mut animation = [0; 256];

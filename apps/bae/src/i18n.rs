@@ -670,6 +670,10 @@ const ZH: &[(&str, &str)] = &[
         "BAE 每次读取它的效果时它都崩溃，所以不再载入。更新这个插件或更新 BAE 后会再试；也可以到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
     ),
     (
+        crate::plugin_failures::SILENT,
+        "BAE 读取它的效果时它一直没有回应，可能在等自己的授权，或者在等系统里卡住的部分。下次启动时会再试，排在别的插件后面。",
+    ),
+    (
         crate::plugin_failures::LACKS,
         "它没能启动。它要用 After Effects 的这些接口，BAE 还没有：{suites}。更新这个插件或更新 BAE 后会再试。",
     ),
@@ -1035,6 +1039,7 @@ mod tests {
                 p::BLOCKED,
                 p::CRASHED,
                 p::GAVE_UP,
+                p::SILENT,
                 p::LACKS,
                 p::RUNNER,
                 p::RUNTIME,

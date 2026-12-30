@@ -306,12 +306,13 @@ impl eframe::App for App {
             icons::button(&mut tools, icon, 24.0, i == 1);
         }
         let names = ["Default", "Review", "Learn", "Small Screen", "Standard"];
-        if let Some(ev) = widgets::workspace_bar(ui, ws_rect, &names, self.workspace) {
+        if let Some(ev) = widgets::workspace_bar(ui, ws_rect, &names, self.workspace, false) {
             match ev {
                 widgets::WorkspaceEvent::Switch(i) => self.workspace = i,
                 widgets::WorkspaceEvent::Reset => self.dock.set_layout(Layout {
                     root: default_layout(),
                     floating: Vec::new(),
+                    closed: Vec::new(),
                 }),
                 _ => {}
             }
@@ -362,6 +363,7 @@ fn main() -> eframe::Result {
         .unwrap_or(Layout {
             root: default_layout(),
             floating: Vec::new(),
+            closed: Vec::new(),
         });
     let options = eframe::NativeOptions {
         viewport: titlebar::viewport_builder("BAE").with_inner_size([1728.0, 1000.0]),

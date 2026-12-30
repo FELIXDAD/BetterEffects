@@ -141,18 +141,13 @@ impl TimelinePanel {
                 }
                 _ => color::PANEL,
             };
-            p.rect_filled(outline, 0.0, bg);
-            // AE: the time graph is #262626 for layers and properties; a
-            // selected layer's row is highlighted across it.
-            p.rect_filled(
-                graph,
-                0.0,
-                if matches!(row.kind, RowKind::Layer) && layer_selected {
-                    color::ROW_SELECTED
-                } else {
-                    color::TIMELINE_BG
-                },
-            );
+            p.rect_filled(rect, 0.0, bg);
+            // AE: the time graph is #262626 for layers and properties, from the comp's first
+            // frame to its last; a selected layer's row is highlighted across it.
+            if !matches!(row.kind, RowKind::Layer) || !layer_selected {
+                let [first, last] = [Time::ZERO, info.duration].map(|t| axis.x(t));
+                super::no_comp::ground(p, graph, first, last);
+            }
             if !matches!(row.kind, RowKind::Waveform { line } if line + 1 < WAVEFORM_ROWS) {
                 p.hline(
                     rect.x_range(),

@@ -51,6 +51,8 @@ mod seen;
 pub(crate) mod system_color;
 mod upkeep;
 #[cfg(windows)]
+mod win_close;
+#[cfg(windows)]
 mod win_dpi;
 #[cfg(windows)]
 mod win_import;
@@ -1368,7 +1370,8 @@ impl Shell {
         pointer_size::read();
         // Floating panels: OS windows of their own (`floating`), or drawn in
         // the main window.
-        let native_floating = floating::enabled() && self.smoke.is_none();
+        let native_floating = self.smoke.is_none()
+            && floating::enabled(&self.prefs.current(), window.available_monitors().count());
         egui_ctx.set_embed_viewports(!native_floating);
         if native_floating {
             floating::Floats::install(&self.floats);
@@ -3396,6 +3399,42 @@ impl Shell {
         }
     }
 
+    /// The main window was asked to close: a floating panel drawn in it goes instead, where that
+    /// one is meant ([`win_close`]); whether one was.
+    #[cfg(windows)]
+    fn close_floating_panel(&mut self) -> bool {
+        let Some(view) = &self.view else {
+            return false;
+        };
+        if view.native || self.workspace.modal_open(self.app.resources()) {
+            return false;
+        }
+        let Some(by) = dialogs::hwnd(&view.window).and_then(win_close::meant) else {
+            return false;
+        };
+        let at = pointer_over(&view.window).map(|at| at / view.egui_ctx.zoom_factor());
+        let dock = self.workspace.dock_mut();
+        let under = at.and_then(|at| dock.floating_at(&view.egui_ctx, at));
+        // (A click in an extension's page is not heard by the dock.)
+        let worked_in = dock.floating_with(self.cep.with_keyboard());
+        let floating = match by {
+            win_close::By::Key => worked_in.or(under),
+            win_close::By::Pointer => under.or(worked_in),
+        };
+        tracing::info!(
+            ?by,
+            ?under,
+            ?worked_in,
+            "the main window was asked to close"
+        );
+        let Some(floating) = floating else {
+            return false;
+        };
+        dock.close_floating(floating);
+        view.window.request_redraw();
+        true
+    }
+
     /// Runs the invocations collected since the last call: edits first, file
     /// commands and Quit after them — and, while a value is being typed, only
     /// after the frame in which ending the edit commits it ([`CommitGate`]).
@@ -4254,6 +4293,23 @@ impl Shell {
         Some(self.passed? + seen::PACE)
     }
 
+    /// Preferences ▸ Appearance ▸ UI Text Size (the open dialog's choice
+    /// too), before this frame's input is made: every window's is in points.
+    fn sync_ui_scale(&mut self) {
+        let scale = self.prefs.display().ui_scale();
+        let Some(view) = self.view.as_mut() else {
+            return;
+        };
+        if !bae_ui::theme::set_ui_scale(&view.egui_ctx, scale) {
+            return;
+        }
+        window_state::limit(&view.window, scale);
+        // egui-winit keeps the pointer in the old points until it moves: the
+        // next click would land beside it.
+        point_again(&mut view.egui_state, &view.window);
+        self.floats.borrow_mut().point_again();
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         // Floating windows on: every window asking draws one frame (it draws
         // them all).
@@ -4281,6 +4337,7 @@ impl Shell {
         if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
             session.lock().set_window_seen(!hidden);
         }
+        self.sync_ui_scale();
         if let Some(locks) = self.app.resource::<bae_ui::keylocks::KeyLocks>() {
             locks.set_caps_lock(caps_lock::on());
         }
@@ -4328,7 +4385,7 @@ impl Shell {
         if native_floating {
             carry_drag(view, &self.floats, self.pressed_in, &mut input);
             let mut floats = self.floats.borrow_mut();
-            floats.begin(&view.viewport_info, input.time);
+            floats.begin(&view.egui_ctx, &view.viewport_info, input.time);
             input.viewports.extend(floats.infos());
             drop(floats);
             // A panel being dragged between windows: where the pointer is on
@@ -4339,7 +4396,11 @@ impl Shell {
             bae_ui::dock::set_pointer(&view.egui_ctx, pointer);
             bae_ui::dock::set_screens(
                 &view.egui_ctx,
-                screens(event_loop, view.egui_ctx.zoom_factor()),
+                screens(
+                    event_loop,
+                    view.window.scale_factor(),
+                    view.egui_ctx.zoom_factor(),
+                ),
             );
         }
         #[cfg(target_os = "macos")]
@@ -4397,6 +4458,9 @@ impl Shell {
             }
             if let Some(path) = opening {
                 project_read::progress(ui.ctx(), path);
+            }
+            if native_floating {
+                bae_ui::color_picker::aim_in_window(ui.ctx());
             }
         });
         self.ui_passes += 1;
@@ -4489,19 +4553,7 @@ impl Shell {
         let mut close_requested = false;
         // Screenshots the UI asked for (the color picker's eyedropper): the
         // frame is drawn a second time offscreen and read back below.
-        let screenshots: Vec<egui::UserData> = output
-            .viewport_output
-            .get(&egui::ViewportId::ROOT)
-            .map(|root| {
-                root.commands
-                    .iter()
-                    .filter_map(|c| match c {
-                        egui::ViewportCommand::Screenshot(u) => Some(u.clone()),
-                        _ => None,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let screenshots = screenshots_asked(&output.viewport_output, egui::ViewportId::ROOT);
         let screenshot_shapes = (!screenshots.is_empty()).then(|| output.shapes.clone());
         if let Some(root) = output.viewport_output.get(&egui::ViewportId::ROOT) {
             let cancel = root
@@ -4567,6 +4619,15 @@ impl Shell {
             );
         }
 
+        // The same of floating windows: what each shows and who asked.
+        let float_screenshots: Vec<_> = float_frames
+            .iter()
+            .filter_map(|(id, shapes, ppp)| {
+                let asked = screenshots_asked(&output.viewport_output, *id);
+                (!asked.is_empty()).then(|| (*id, shapes.clone(), *ppp, asked))
+            })
+            .collect();
+
         // (A new one may be on another display.)
         follow_displays(view, &self.floats.borrow());
         if let Some(registry) = registry.as_deref() {
@@ -4587,6 +4648,17 @@ impl Shell {
             shapes: output.shapes,
             textures_delta: main_textures,
             pixels_per_point: output.pixels_per_point,
+        };
+        // Set: the panels that are open, where the page of a closed one is still seen.
+        #[cfg(any(target_os = "macos", windows))]
+        let page_closed = if self.cep.is_idle() {
+            None
+        } else {
+            let mut open = self.workspace.open_panels();
+            if let Some(frame) = self.app.resource::<Arc<crate::cep::Frame>>() {
+                open.extend(frame.modal_panel());
+            }
+            self.cep.any_closed(&open).then_some(open)
         };
         let session = self.app.resource::<bae_ui_motion::SharedSession>();
         let (width, height) = view.surface.size();
@@ -4620,6 +4692,12 @@ impl Shell {
                 );
                 view.window.pre_present_notify();
                 let suboptimal = frame.is_suboptimal();
+                // The page goes as the frame comes: that one is ready first.
+                #[cfg(any(target_os = "macos", windows))]
+                if let Some(open) = page_closed {
+                    let _ = view.gpu.wait_idle_at_most(Duration::from_millis(250));
+                    self.cep.hide_closed(&open);
+                }
                 frame.present();
                 drew = before.elapsed();
                 if let Some(session) = session {
@@ -4703,15 +4781,16 @@ impl Shell {
         {
             let ppp = output.pixels_per_point;
             if let Some(image) = screenshot(view, shapes, [width, height], ppp, background) {
-                let image = Arc::new(image);
-                for user_data in screenshots {
-                    view.screenshots.push(egui::Event::Screenshot {
-                        viewport_id: egui::ViewportId::ROOT,
-                        user_data,
-                        image: image.clone(),
-                    });
-                }
-                view.window.request_redraw();
+                answer_screenshots(view, egui::ViewportId::ROOT, screenshots, image);
+            }
+        }
+        for (id, shapes, ppp, asked) in float_screenshots {
+            let size = (self.floats.borrow_mut().get_mut(id)).map(|f| f.surface.size());
+            if let Some((width, height)) = size
+                && !device_lost
+                && let Some(image) = screenshot(view, shapes, [width, height], ppp, background)
+            {
+                answer_screenshots(view, id, asked, image);
             }
         }
 
@@ -5046,6 +5125,20 @@ fn pointer_over(window: &Window) -> Option<egui::Pos2> {
     }
 }
 
+/// Tells `state` again where the pointer is over `window`, in today's points.
+fn point_again(state: &mut egui_winit::State, window: &Window) {
+    if state.is_pointer_in_window()
+        && let Some(at) = pointer_over(window)
+    {
+        let at = at * window.scale_factor() as f32;
+        let moved = WindowEvent::CursorMoved {
+            device_id: winit::event::DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(at.x.into(), at.y.into()),
+        };
+        let _ = state.on_window_event(window, &moved);
+    }
+}
+
 /// Gives `event` to a window's egui state, with the shell's key fixes
 /// (Shift+numpad keys, numpad keys of their own); returns egui-winit's
 /// response and where the event's egui events start in the state's input.
@@ -5170,11 +5263,13 @@ fn feed_event(
 }
 
 /// The screens' areas in points, on the global desktop
-/// (`bae_ui::dock::set_screens`).
-fn screens(event_loop: &ActiveEventLoop, zoom: f32) -> Vec<egui::Rect> {
+/// (`bae_ui::dock::set_screens`); on Windows in those of the main window, whose
+/// scale is `main` (`floating::desktop_unit`).
+fn screens(event_loop: &ActiveEventLoop, main: f64, zoom: f32) -> Vec<egui::Rect> {
+    let scale = |own| if cfg!(windows) { main } else { own };
     event_loop
         .available_monitors()
-        .map(|m| screen_rect(m.position(), m.size(), m.scale_factor(), zoom))
+        .map(|m| screen_rect(m.position(), m.size(), scale(m.scale_factor()), zoom))
         .collect()
 }
 
@@ -5222,6 +5317,38 @@ fn control_click_as_secondary(events: &mut [egui::Event], down: &mut bool) {
 /// Shows `path` in Finder / Explorer (Reveal Preferences).
 fn reveal(path: &std::path::Path) {
     bae_platform::reveal(path);
+}
+
+/// Who asked for a picture of the window `id` in this frame.
+fn screenshots_asked(
+    outputs: &egui::OrderedViewportIdMap<egui::ViewportOutput>,
+    id: egui::ViewportId,
+) -> Vec<egui::UserData> {
+    let commands = outputs.get(&id).into_iter().flat_map(|v| &v.commands);
+    commands
+        .filter_map(|c| match c {
+            egui::ViewportCommand::Screenshot(u) => Some(u.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Gives the picture of the window `id` to those who asked, with the main window's next input.
+fn answer_screenshots(
+    view: &mut WindowView,
+    id: egui::ViewportId,
+    asked: Vec<egui::UserData>,
+    image: egui::ColorImage,
+) {
+    let image = Arc::new(image);
+    for user_data in asked {
+        view.screenshots.push(egui::Event::Screenshot {
+            viewport_id: id,
+            user_data,
+            image: image.clone(),
+        });
+    }
+    view.window.request_redraw();
 }
 
 /// Draws `shapes` (this frame's UI, textures already uploaded) offscreen and
@@ -5549,6 +5676,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 view.window.request_redraw();
             }
             WindowEvent::CloseRequested => {
+                #[cfg(windows)]
+                if self.close_floating_panel() {
+                    return;
+                }
                 // Through the dispatch: unsaved changes are asked about first.
                 self.pending.push(Invocation::new(ids::QUIT));
             }

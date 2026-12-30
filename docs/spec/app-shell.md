@@ -67,6 +67,7 @@ bae render | mcp …          其他工作流实现
 - 呈现：默认 `PresentModePreference::Vsync`（FifoRelaxed / Fifo），帧延迟 2；表面格式默认 8 位非 sRGB（egui 在 gamma 空间混合）。最小化时暂停呈现；`Outdated` 自动重配；`Lost` 从窗口重建表面。
 - **鼠标指针（`bae_ui::cursor`）：**工具的指针做成图交给系统，由系统移动，画面再慢也跟手。形状用 `bae_ui::cursor::set` 设，和 `set_cursor_icon` 一样，一帧里最后设的算数；`cursor::fits` 说太大的（画笔直径超过 256 像素）才在窗口里画。大小跟显示缩放和系统里设的指针大小走，不跟界面字号；画笔的圆圈和它画的范围一样大。macOS 上 winit 的指针图没有 Retina 版，由 `shell::mac_cursor` 直接交给系统。
 - DPI：由 egui-winit 跟随窗口缩放；表面按物理像素配置。
+- 界面字号（首选项 ▸ 外观，`Preferences::ui_scale`）：整个界面乘一个系数，只在 `bae_ui::theme::set_ui_scale` 设一次（egui 的缩放系数），外壳每帧在取输入之前设。界面里的长度都写成点，照标准字号写就行，**不要自己乘系数**。只有交给系统的坐标和按像素画的东西要换算：点乘 `ctx.pixels_per_point()`（屏幕缩放 × 字号）才是像素，不能只乘 `window.scale_factor()`。跨帧记住的位置用 `theme::place_at_scale` 换算，换字号时才留在原处。
 - 窗口位置、大小、最大化、全屏保存在 `<state>/window.json`（版本化设置文件），只有仍在某个显示器上的位置才会恢复；`--smoke-test` 不写入。
 - 单实例：界面模式在 `<state>/bae-gui.lock` 上加锁，第二个实例提示后退出（以后改为把参数转给已运行的实例）。`--smoke-test` 和 `--headless` 不加锁。
 - 原生菜单栏：muda。菜单项 id 就是命令 id（`file.open_project`、`app.quit` …）。"文件"菜单的项和各模块的菜单一样注册在 `Registry<MenuItemSpec>`（`shell::menu::file_items`），菜单上显示当前键位表绑定的快捷键；编辑菜单不设置原生快捷键，避免在 macOS 上抢走 egui 的 Cmd+Z / Cmd+C，快捷键由 11 的快捷键系统处理。

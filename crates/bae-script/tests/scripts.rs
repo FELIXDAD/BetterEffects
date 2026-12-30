@@ -1851,6 +1851,47 @@ fn layer_controls_take_layer_indices() {
     assert_eq!(out, norm(json!([0, 1, 1, true, 40, 0])));
 }
 
+/// The layer an effect is on is deleted: the parameter is at its default again, the
+/// effect's own layer or none (AE 26.2.1, Displacement Map and CC Vector Blur).
+#[test]
+fn an_effect_whose_layer_is_deleted_is_at_its_default() {
+    let mut fx = Fx::new();
+    let param = |id: u32, name: &str, default_ref| bae_model::EffectParamDef {
+        id,
+        name: name.into(),
+        match_name: Some(format!("Two Maps-{id:04}")),
+        kind: ParamKind::Layer,
+        default: None,
+        flags: bae_model::effect::ParamFlags {
+            default_ref,
+            ..Default::default()
+        },
+    };
+    let maps = EffectDef {
+        match_name: "Two Maps".into(),
+        name: "Two Maps".into(),
+        category: "Test".into(),
+        plugin: None,
+        params: vec![param(1, "Own Map", OWN_LAYER), param(2, "No Map", 0)],
+        thread_safe: true,
+        gpu: false,
+    };
+    fx.defs.register(Owner::Core, "Two%20Maps", maps).unwrap();
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp("C", 200, 100, 1, 2, 25);
+        var map = c.layers.addSolid([1, 0, 0], "map", 200, 100, 1);
+        var s = c.layers.addSolid([1, 1, 1], "s", 200, 100, 1);
+        c.layers.addNull(2);
+        var e = s.property("ADBE Effect Parade").addProperty("Two Maps");
+        e.property(1).setValue(map.index);
+        e.property(2).setValue(map.index);
+        var read = [e.property(1).value, e.property(2).value];
+        map.remove();
+        read.concat([s.index, e.property(1).value, e.property(2).value])
+    "#);
+    assert_eq!(out, norm(json!([3, 3, 2, 2, 0])));
+}
+
 /// AE 26.2.1: a layer parameter that starts on the effect's own layer says so
 /// (Deep Glow 2's Iris Layer), a path parameter is a mask by its index, 0 for
 /// none (Sapphire's Mask from Path), and both take 0.

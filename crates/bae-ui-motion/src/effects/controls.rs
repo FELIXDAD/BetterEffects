@@ -1377,6 +1377,11 @@ fn param_row(
                 .map(|(.., values, k)| Value::Float(values[k]))
         })
         .or_else(|| common::current_value(eval.get(cx.stage), stage, effect, &attr, now))
+        // (A layer that is gone is not chosen any more, as it is drawn.)
+        .filter(|value| {
+            !matches!(param.kind, ParamKind::Layer)
+                || value.as_prim_ref().is_none_or(|layer| stage.has_prim(layer))
+        })
         .or_else(|| {
             let layer = super::layer_of(effect)?;
             // Never set, a layer parameter that starts on the effect's own
