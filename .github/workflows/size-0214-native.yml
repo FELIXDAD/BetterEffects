@@ -1,0 +1,143 @@
+name: Native signed release sizes
+on: { push: { branches: ['tmp/size-0214-native'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, BAE_BUILD_SHA: d739b8b1f94cf56a6e38d6728291174eb8ead903 }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 345
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          cp size-native.sh "$RUNNER_TEMP"
+          echo "BAE_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/home"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: base
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" base d739b8b1f94cf56a6e38d6728291174eb8ead903
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: windows-base, path: '${{ runner.temp }}/sizes/base', retention-days: 10 }
+      - name: effects
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" effects 5ed08a19f5a625e3a30ae14d3e54f327830b69d2
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: windows-effects, path: '${{ runner.temp }}/sizes/effects', retention-days: 10 }
+      - name: reader
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" reader e6d6356676c47628c0b51238606eddcc4286953a
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: windows-reader, path: '${{ runner.temp }}/sizes/reader', retention-days: 10 }
+      - name: expr
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" expr f1736b1d464006297c4726cb58fccaf2977a95de
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: windows-expr, path: '${{ runner.temp }}/sizes/expr', retention-days: 10 }
+      - name: lists
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" lists 0df7acd03bac25e327d3d20fdd302e7aeed9a9c1
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: windows-lists, path: '${{ runner.temp }}/sizes/lists', retention-days: 10 }
+      - name: scripts
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" scripts fcd8c111d8854437085a14300646e6780d2700d1
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: windows-scripts, path: '${{ runner.temp }}/sizes/scripts', retention-days: 10 }
+      - name: log
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" log 645802668d80ff2e3c79ad4dc9de8764fa18846e
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: windows-log, path: '${{ runner.temp }}/sizes/log', retention-days: 10 }
+      - name: motion
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" motion ac8a27b415083566f9fe9f27d491e472910751e4
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: windows-motion, path: '${{ runner.temp }}/sizes/motion', retention-days: 10 }
+      - name: ai
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" ai 2d97dd4fe3b5c3c92fcca050cb1bba97d5f4655a
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: windows-ai, path: '${{ runner.temp }}/sizes/ai', retention-days: 10 }
+  macos:
+    needs: windows
+    if: ${{ !cancelled() }}
+    runs-on: macos-latest
+    timeout-minutes: 345
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          cp size-native.sh "$RUNNER_TEMP"
+          echo "BAE_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/home"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - name: base
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" base d739b8b1f94cf56a6e38d6728291174eb8ead903
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos-base, path: '${{ runner.temp }}/sizes/base', retention-days: 10 }
+      - name: effects
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" effects 5ed08a19f5a625e3a30ae14d3e54f327830b69d2
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos-effects, path: '${{ runner.temp }}/sizes/effects', retention-days: 10 }
+      - name: reader
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" reader e6d6356676c47628c0b51238606eddcc4286953a
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos-reader, path: '${{ runner.temp }}/sizes/reader', retention-days: 10 }
+      - name: expr
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" expr f1736b1d464006297c4726cb58fccaf2977a95de
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos-expr, path: '${{ runner.temp }}/sizes/expr', retention-days: 10 }
+      - name: lists
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" lists 0df7acd03bac25e327d3d20fdd302e7aeed9a9c1
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos-lists, path: '${{ runner.temp }}/sizes/lists', retention-days: 10 }
+      - name: scripts
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" scripts fcd8c111d8854437085a14300646e6780d2700d1
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos-scripts, path: '${{ runner.temp }}/sizes/scripts', retention-days: 10 }
+      - name: log
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" log 645802668d80ff2e3c79ad4dc9de8764fa18846e
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos-log, path: '${{ runner.temp }}/sizes/log', retention-days: 10 }
+      - name: motion
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" motion ac8a27b415083566f9fe9f27d491e472910751e4
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos-motion, path: '${{ runner.temp }}/sizes/motion', retention-days: 10 }
+      - name: ai
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" ai 2d97dd4fe3b5c3c92fcca050cb1bba97d5f4655a
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos-ai, path: '${{ runner.temp }}/sizes/ai', retention-days: 10 }
