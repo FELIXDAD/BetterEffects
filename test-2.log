@@ -1,0 +1,18 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 34s
+     Running tests/effect_names.rs (target/debug/build/bae-effects/cbe3972705e4bed4/out/effect_names-cbe3972705e4bed4)
+
+running 4 tests
+test a_preset_without_names_is_recognized ... ok
+test names_are_numbered_in_both_languages_at_once ... ok
+test both_names_of_an_effect_find_it ... ok
+test a_preset_brings_the_names_of_its_effects ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+     Running tests/registries.rs (target/debug/build/bae-effects/f82cada67f35d621/out/registries-f82cada67f35d621)
+
+running 1 test
+test effects_are_found_by_name_without_an_interface ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
