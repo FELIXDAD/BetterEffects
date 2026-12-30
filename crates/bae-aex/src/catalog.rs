@@ -1204,6 +1204,12 @@ pub const REPLACEMENTS: &[Replacement] = &[
         by: bae_render::effect::S_HUESATBRIGHT_ID,
         setting: "previews.sapphire_by_bae",
     },
+    Replacement {
+        name: "Sapphire S_Sharpen",
+        is: |effect| effect.match_name == "S_Sharpen",
+        by: bae_render::effect::S_SHARPEN_ID,
+        setting: "previews.sapphire_by_bae",
+    },
 ];
 
 /// One of [`REPLACEMENTS`].

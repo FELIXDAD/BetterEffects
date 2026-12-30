@@ -23,8 +23,8 @@ use bae_app::{AppBuilder, AppModule};
 use bae_model::EffectDef;
 use bae_render::Effect;
 use bae_render::effect::{
-    DEEP_GLOW_ID, FRAME_INTERPOLATOR_ID, LONG_SHADOW_ID, S_HUESATBRIGHT_ID, TEXTURE_CELLS_ID,
-    TEXTURE_FLUX_ID, registry_id,
+    DEEP_GLOW_ID, FRAME_INTERPOLATOR_ID, LONG_SHADOW_ID, S_HUESATBRIGHT_ID, S_SHARPEN_ID,
+    TEXTURE_CELLS_ID, TEXTURE_FLUX_ID, registry_id,
 };
 
 use crate::catalog::EffectInfo;
@@ -120,6 +120,10 @@ impl AppModule for EffectsModule {
             if let Err(e) = tx.register_arc(owner.clone(), S_HUESATBRIGHT_ID, s_huesatbright) {
                 tracing::warn!("S_HueSatBright is not registered: {e}");
             }
+            let s_sharpen = Arc::new(crate::effects::s_sharpen::SSharpen::default());
+            if let Err(e) = tx.register_arc(owner.clone(), S_SHARPEN_ID, s_sharpen) {
+                tracing::warn!("S_Sharpen is not registered: {e}");
+            }
             for b in crate::builtins() {
                 if let Err(e) =
                     tx.register_arc(owner.clone(), registry_id(&b.info.match_name), b.effect())
@@ -164,14 +168,14 @@ mod tests {
         let effects = app.get_registry::<dyn Effect>().expect("effects");
         let infos = app.get_registry::<EffectInfo>().expect("infos");
         assert_eq!(defs.len(), n);
-        // (And the interpolator, and what stands in for Deep Glow, Long Shadow, S_TextureFlux, S_TextureCells and S_HueSatBright.)
-        assert_eq!(effects.len(), n + 6);
+        // (And the interpolator, and what stands in for Deep Glow, Long Shadow, S_TextureFlux, S_TextureCells, S_HueSatBright and S_Sharpen.)
+        assert_eq!(effects.len(), n + 7);
         assert_eq!(infos.len(), n);
         let mut library = bae_render::EffectLibrary::new();
         assert!(library.sync(&effects));
         assert!(!library.sync(&effects));
         assert!(library.frame_interpolator().is_some());
-        assert_eq!(library.len(), n + 5);
+        assert_eq!(library.len(), n + 6);
         assert!(library.get("ADBE Gaussian Blur 2").is_some());
         for b in crate::builtins() {
             let name = b.info.match_name.as_str();

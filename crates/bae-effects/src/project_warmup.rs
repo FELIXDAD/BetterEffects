@@ -114,6 +114,7 @@ fn prepare_projects(rx: mpsc::Receiver<Project>) {
                 Some("S_TextureFlux") => add(crate::effects::texture_flux::prewarm),
                 Some("S_TextureCells") => add(crate::effects::texture_cells::prewarm),
                 Some("S_HueSatBright") => add(crate::effects::s_huesatbright::prewarm),
+                Some("S_Sharpen") => add(crate::effects::s_sharpen::prewarm),
                 _ => {}
             }
             let Some(fx) = name.and_then(crate::get) else {
