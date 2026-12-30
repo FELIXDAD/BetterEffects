@@ -1,0 +1,32 @@
+name: Focused Metal comparison programs
+on: { push: { branches: ['tmp/ae-complete-mac-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+  CARGO_PROFILE_RELEASE_DEBUG: 0
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+jobs:
+  compare:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          set -eo pipefail
+          python3 .github/dynamic.py
+          mkdir -p output/updated
+          cargo test --release --no-run --locked -p bae-effects --test ae_cost --test generate --test matrix --test simulation --message-format=json-render-diagnostics | jq -r 'select(.reason=="compiler-artifact" and .executable!=null and .profile.test==true) | [.target.name,.executable] | @tsv' > output/list.tsv
+          while read -r name path; do cp "$path" "output/updated/$name"; done < output/list.tsv
+          test -s output/updated/ae_cost
+          tar -C output -czf output/updated.tgz updated
+      - uses: actions/upload-artifact@v4
+        with:
+          name: effects
+          path: output/*.tgz
+          retention-days: 1
+          compression-level: 0
