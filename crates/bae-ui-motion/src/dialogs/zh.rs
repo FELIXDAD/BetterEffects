@@ -297,6 +297,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Image Options", "图像选项"),
     ("LZW Compression", "LZW 压缩"),
     ("IBM PC Byte Order", "IBM 公司电脑字节顺序"),
+    ("No system encoder is available.", "系统没有可用的编码器。"),
+    (
+        "This format is not supported yet.",
+        "当前版本还不能导出这种格式。",
+    ),
     ("H.264 Options", "H.264 选项"),
     ("H.265 (HEVC) Options", "H.265 (HEVC) 选项"),
     (

@@ -607,6 +607,8 @@ impl CustomSpan {
 }
 
 const HEVC: &str = "H.265 (HEVC)";
+const NO_ENCODER: &str = "No system encoder is available.";
+const MISSING: &str = "This format is not supported yet.";
 const NO_HEVC: &str = "No H.265 encoder is available. The graphics card may not support it.";
 
 fn format_choice(label: &'static str, available: bool) -> Choice<'static> {
@@ -615,7 +617,11 @@ fn format_choice(label: &'static str, available: bool) -> Choice<'static> {
     } else if label == HEVC {
         Choice::Unavailable(HEVC, tr(NO_HEVC))
     } else {
-        Choice::Disabled(tr(label))
+        let why = match label {
+            "MP3" | "AAC (M4A)" | "H.264" => NO_ENCODER,
+            _ => MISSING,
+        };
+        Choice::Unavailable(tr(label), tr(why))
     }
 }
 
@@ -646,7 +652,8 @@ enum AeFormat {
 
 /// AE 26's Format menu (macOS; Windows adds AVI after AIFF).
 const AE_FORMATS: &[(&str, AeFormat)] = &[
-    ("AIFF", AeFormat::Missing),
+    ("AIFF", AeFormat::Is(ExportFormat::Aiff)),
+    ("AAC (M4A)", AeFormat::Is(ExportFormat::M4a)),
     #[cfg(windows)]
     ("AVI", AeFormat::Missing),
     ("DPX/Cineon Sequence", AeFormat::Missing),
@@ -654,7 +661,7 @@ const AE_FORMATS: &[(&str, AeFormat)] = &[
     (HEVC, AeFormat::Is(ExportFormat::Hevc)),
     ("IFF Sequence", AeFormat::Missing),
     ("JPEG Sequence", AeFormat::Is(ExportFormat::Jpeg)),
-    ("MP3", AeFormat::Missing),
+    ("MP3", AeFormat::Is(ExportFormat::Mp3)),
     ("OpenEXR Sequence", AeFormat::Is(ExportFormat::Exr)),
     ("PNG Sequence", AeFormat::Is(ExportFormat::Png)),
     ("Photoshop Sequence", AeFormat::Missing),
@@ -675,6 +682,9 @@ fn ae_format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Targa => "Targa Sequence",
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::Wav => "WAV",
+        ExportFormat::Aiff => "AIFF",
+        ExportFormat::Mp3 => "MP3",
+        ExportFormat::M4a => "AAC (M4A)",
         ExportFormat::H264 => "H.264",
         ExportFormat::Hevc => HEVC,
         _ => "QuickTime",
@@ -741,7 +751,7 @@ fn depth_choices(format: ExportFormat, channels: Channels) -> Vec<(usize, u8)> {
 
 /// Whether the output is sound only (its Video Output is off).
 fn audio_only(format: ExportFormat) -> bool {
-    format == ExportFormat::Wav
+    format.is_audio()
 }
 
 /// Whether the output can carry sound.
@@ -923,9 +933,12 @@ impl Opts {
     /// A new format: its default depth and compression; a sound file always
     /// writes sound.
     fn set_format(&mut self, format: ExportFormat) {
-        if format == ExportFormat::Wav {
+        if format.is_audio() {
+            if format != ExportFormat::Wav {
+                self.audio.bits = 16;
+            }
             self.audio.output = render_queue::OutputAudio::On;
-        } else if self.format == ExportFormat::Wav {
+        } else if self.format.is_audio() {
             self.audio.output = render_queue::OutputAudio::Auto;
         }
         self.format = format;
@@ -1538,7 +1551,15 @@ impl OutputModule {
                                 let mut i = bits.iter().position(|b| *b == a.bits).unwrap_or(1);
                                 let choices =
                                     [tr("8 Bit"), tr("16 Bit"), tr("32 Bit")].map(Choice::Item);
-                                if dialog::dropdown(ui, "om-bits", &mut i, &choices, 90.0).changed()
+                                let choices = if format == ExportFormat::Aiff {
+                                    &choices[..2]
+                                } else {
+                                    &choices[..]
+                                };
+                                if matches!(format, ExportFormat::M4a | ExportFormat::Mp3) {
+                                    dialog::fixed_dropdown(ui, "om-bits", "", 90.0);
+                                } else if dialog::dropdown(ui, "om-bits", &mut i, choices, 90.0)
+                                    .changed()
                                 {
                                     a.bits = bits[i];
                                 }
@@ -2368,6 +2389,8 @@ pub(crate) const STRINGS: &[&str] = &[
     "H.264 Options",
     "H.265 (HEVC) Options",
     NO_HEVC,
+    NO_ENCODER,
+    MISSING,
     "This encoder only supports 8-bit HEVC.",
     "QuickTime Options",
     "Export Settings",

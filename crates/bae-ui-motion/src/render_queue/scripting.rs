@@ -153,14 +153,16 @@ fn format_number(format: ExportFormat) -> i64 {
         ExportFormat::Png => 7,
         ExportFormat::Tiff => 12,
         ExportFormat::Targa => 13,
-        ExportFormat::Wav => 14,
+        ExportFormat::Aiff => 0,
+        ExportFormat::Mp3 => 5,
+        ExportFormat::M4a | ExportFormat::Wav => 14,
         _ => 9,
     }
 }
 
 /// `OutputModule.getSettings(GetSettingsFormat.NUMBER)`.
 fn output_settings(item: &QueueItem, o: &QueueOutput, comp: Option<&CompInfo>) -> Value {
-    let sound = o.format == ExportFormat::Wav;
+    let sound = o.format.is_audio();
     let depth = i64::from(o.bits)
         * match o.channels {
             Channels::RgbAlpha => 4,
@@ -519,7 +521,7 @@ fn set_output(
                 }
             }
         }
-        "Video Output" if on == (output.format != ExportFormat::Wav) => {}
+        "Video Output" if on == (!output.format.is_audio()) => {}
         _ => return Err(not_yet(name, value)),
     }
     Ok(())

@@ -65,6 +65,9 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::ProRes4444,
     ExportFormat::ProRes4444Xq,
     ExportFormat::QuickTimeAnimation,
+    ExportFormat::Aiff,
+    ExportFormat::M4a,
+    ExportFormat::Mp3,
     ExportFormat::Wav,
 ];
 
@@ -153,7 +156,10 @@ const OM_TEMPLATES: [(&str, Option<OmSettings>); 12] = [
             DEFAULT_BIT_RATE_MBPS,
         )),
     ),
-    ("AIFF 48kHz", None),
+    (
+        "AIFF 48kHz",
+        Some((ExportFormat::Aiff, Channels::Rgb, DEFAULT_BIT_RATE_MBPS)),
+    ),
     (
         "H.264 - Match Render Settings - 40 Mbps",
         Some((ExportFormat::H264, Channels::Rgb, 40.0)),
@@ -390,6 +396,12 @@ fn mf_codec(format: ExportFormat) -> Option<bae_media::VideoCodec> {
 
 /// Formats the host can encode.
 pub fn format_available(format: ExportFormat) -> bool {
+    if matches!(format, ExportFormat::M4a | ExportFormat::Mp3) {
+        #[cfg(windows)]
+        return bae_media::media_foundation::audio_available(format == ExportFormat::Mp3, false);
+        #[cfg(not(windows))]
+        return cfg!(target_os = "macos") && format == ExportFormat::M4a;
+    }
     #[cfg(target_os = "macos")]
     if matches!(format, ExportFormat::Hevc | ExportFormat::QuickTimeHevc) {
         return !bae_media::apple::AvWriterFormat::hevc_encoder_missing();
@@ -400,7 +412,7 @@ pub fn format_available(format: ExportFormat) -> bool {
     }
     // Animation movies are written by BAE itself on every platform, ProRes where the system
     // has no encoder.
-    format == ExportFormat::Wav
+    format.is_audio()
         || format == ExportFormat::QuickTimeAnimation
         || format.is_prores()
         || format.is_image()
@@ -414,7 +426,12 @@ fn probe_movie_formats() {
         if let Err(err) = std::thread::Builder::new()
             .name("bae-output-formats".into())
             .spawn(|| {
-                for format in [ExportFormat::H264, ExportFormat::Hevc] {
+                for format in [
+                    ExportFormat::H264,
+                    ExportFormat::Hevc,
+                    ExportFormat::M4a,
+                    ExportFormat::Mp3,
+                ] {
                     format_available(format);
                     bae_gpu::warm_up::request_redraw();
                 }
@@ -427,6 +444,10 @@ fn probe_movie_formats() {
 
 /// The menu never waits for Media Foundation enumeration on the UI thread.
 pub(crate) fn ui_format_available(format: ExportFormat) -> bool {
+    #[cfg(windows)]
+    if matches!(format, ExportFormat::M4a | ExportFormat::Mp3) {
+        return bae_media::media_foundation::audio_available(format == ExportFormat::Mp3, true);
+    }
     #[cfg(windows)]
     if let Some(codec) = mf_codec(format) {
         return bae_media::media_foundation::cached_encoder_availability(codec) == Some(true);
@@ -462,7 +483,7 @@ pub fn depths(format: ExportFormat) -> &'static [u8] {
         ExportFormat::Tiff => &[8, 16, 32],
         ExportFormat::Exr => &[16, 32],
         ExportFormat::Hevc | ExportFormat::QuickTimeHevc => &[8, 10],
-        ExportFormat::Wav => &[],
+        f if f.is_audio() => &[],
         _ => &[8],
     }
 }
@@ -895,7 +916,7 @@ impl QueueAudio {
     /// AE's: 48 kHz, 16 Bit, Stereo; Output On for a sound file, else Auto.
     pub fn for_format(format: ExportFormat) -> Self {
         Self {
-            output: if format == ExportFormat::Wav {
+            output: if format.is_audio() {
                 OutputAudio::On
             } else {
                 OutputAudio::Auto
@@ -927,6 +948,9 @@ pub const AUDIO_BITS: [u16; 3] = [8, 16, 32];
 /// The sample rates AE offers for `format`'s sound: AAC (H.264, QuickTime
 /// without PCM) takes fewer (Windows' encoder only 44.1 and 48 kHz).
 pub fn audio_rates(format: ExportFormat, pcm_audio: bool) -> &'static [u32] {
+    if matches!(format, ExportFormat::Mp3 | ExportFormat::M4a) {
+        return &[44100, 48000];
+    }
     let aac = matches!(format, ExportFormat::H264 | ExportFormat::Hevc)
         || (format.is_quicktime() && !format.only_pcm() && !pcm_audio);
     if aac && cfg!(windows) {
@@ -1041,9 +1065,12 @@ impl QueueOutput {
         self.bits = default_bits(format);
         self.compression = None;
         // A sound file always writes sound; leaving one, back to Auto.
-        if format == ExportFormat::Wav {
+        if format.is_audio() {
+            if format != ExportFormat::Wav {
+                self.audio.bits = 16;
+            }
             self.audio.output = OutputAudio::On;
-        } else if from == ExportFormat::Wav {
+        } else if from.is_audio() {
             self.audio.output = OutputAudio::Auto;
         }
         if !audio_rates(format, self.pcm_audio).contains(&self.audio.rate) {
@@ -1864,7 +1891,7 @@ fn export_settings(
     settings.pcm_audio = job.pcm_audio && job.format.is_quicktime();
     if !job.format.is_image() {
         settings.audio = job.audio.export();
-        if job.format == ExportFormat::Wav {
+        if job.format.is_audio() {
             settings.audio.output = bae_render::export::AudioOutput::On;
         }
     }
@@ -4240,6 +4267,9 @@ pub(crate) fn format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
         ExportFormat::Targa => "Targa Sequence",
+        ExportFormat::Aiff => "AIFF",
+        ExportFormat::Mp3 => "MP3",
+        ExportFormat::M4a => "AAC (M4A)",
         ExportFormat::Wav => "Waveform Audio (WAV)",
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::H264 => "H.264",
@@ -5826,6 +5856,11 @@ mod tests {
     #[test]
     fn movie_formats_channels_and_names() {
         for &f in FORMATS {
+            if matches!(f, ExportFormat::M4a | ExportFormat::Mp3) {
+                let available = format_available(f);
+                assert_eq!(available, ui_format_available(f));
+                continue;
+            }
             #[cfg(windows)]
             if let Some(codec) = mf_codec(f) {
                 assert_eq!(
@@ -5837,7 +5872,7 @@ mod tests {
             }
             assert_eq!(
                 format_available(f),
-                f == ExportFormat::Wav
+                f.is_audio()
                     || f == ExportFormat::QuickTimeAnimation
                     || f.is_prores()
                     || f.is_image()
