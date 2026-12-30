@@ -1,0 +1,27 @@
+name: tmp for 0.2.12, short walks
+on: { push: { branches: ['tmp/hl-walk2'] } }
+permissions: { contents: write, actions: read }
+env: { PYTHONIOENCODING: utf-8, PYTHONUTF8: '1' }
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh run download 52653895386 -R "$GITHUB_REPOSITORY" -n 12-windows-program -D program; ls -la program
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; pip install pillow comtypes --quiet
+      - run: |
+          python -c "import gzip;open('eyes.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+          python -c "import gzip;open('roto.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/roto.aep.gz').read())"
+          cp tools/hl/*.py tools/windows/; bad=0
+          timeout 300 python -u tools/windows/ink.py program/bae.exe out/ink 2>&1 | tee ink.txt; grep -q BAD ink.txt && bad=1 || true
+          timeout 700 python -u tools/windows/roto_strokes.py program/bae.exe out/roto roto.aep 2>&1 | tail -60 | tee roto.txt || true; grep -q "RESULT failed: 0" roto.txt || bad=1
+          taskkill //F //IM bae.exe > /dev/null 2>&1 || true
+          timeout 600 python -u tools/windows/lag.py program/bae.exe out/lag eyes.aep 2>&1 | tail -30 || true
+          exit $bad
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: walk2, path: 'out/*/*.png', retention-days: 2 }
