@@ -23,6 +23,7 @@ pub(crate) mod finite;
 mod hdr;
 mod openexr;
 pub mod tga;
+mod webp;
 
 pub use bmp::BmpFormat;
 pub use dpx::DpxFormat;
@@ -719,7 +720,7 @@ pub(crate) fn decode_jpeg_from(path: &Path, bytes: Vec<u8>) -> Result<CpuFrame, 
 
 // ---- WebP ------------------------------------------------------------------
 
-/// Lossy and lossless WebP with alpha (animated files show their first frame).
+/// Lossy and lossless WebP with alpha and animation.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WebpFormat;
 
@@ -741,20 +742,21 @@ impl MediaFormat for WebpFormat {
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
-        use image::ImageDecoder as _;
-
-        let mut decoder = image::codecs::webp::WebPDecoder::new(Input::open(path)?)
+        let mut decoder = image_webp::WebPDecoder::new(Input::open(path)?)
             .map_err(|e| MediaError::decode(path, e))?;
         let (width, height) = decoder.dimensions();
         check_dimensions(path, width.into(), height.into())?;
         let mut video = still_video(width, height, 8, SampleType::UInt, "webp");
-        video.alpha = if decoder.color_type().has_alpha() {
+        video.alpha = if decoder.has_alpha() {
             AlphaMode::Straight
         } else {
             AlphaMode::Opaque
         };
         video.color.matrix = MatrixCoefficients::Identity;
         video.color.icc_profile = decoder.icc_profile().ok().flatten().map(Arc::from);
+        if decoder.is_animated() && decoder.num_frames() > 1 {
+            return webp::open(path, decoder, video);
+        }
         Ok(Box::new(StillSource::new(
             path,
             "webp",

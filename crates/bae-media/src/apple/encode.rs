@@ -160,6 +160,7 @@ fn movie_codec(settings: &EncodeSettings) -> bool {
         | VideoCodec::Avi
         | VideoCodec::Png
         | VideoCodec::Animation
+        | VideoCodec::Gif { .. }
         | VideoCodec::Exr(_)
         | VideoCodec::Tiff(_)
         | VideoCodec::Jpeg(_)
@@ -907,6 +908,7 @@ fn video_settings(
             | VideoCodec::Avi
             | VideoCodec::Png
             | VideoCodec::Animation
+            | VideoCodec::Gif { .. }
             | VideoCodec::Exr(_)
             | VideoCodec::Tiff(_)
             | VideoCodec::Jpeg(_)

@@ -152,6 +152,7 @@ pub fn builtin_encoders() -> Vec<Arc<dyn EncoderFormat>> {
     let mut encoders: Vec<Arc<dyn EncoderFormat>> = vec![
         Arc::new(export::ImageSequenceFormat),
         Arc::new(mov_animation::AnimationFormat),
+        Arc::new(gif::write::Format),
     ];
     #[cfg(target_vendor = "apple")]
     encoders.push(Arc::new(apple::AvWriterFormat));
