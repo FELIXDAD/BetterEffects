@@ -3,6 +3,23 @@
 use super::*;
 
 #[test]
+fn measure_feedback_selection() {
+    let mut h = H::new();
+    for i in 0..200 {
+        h.solid([40.0, 40.0], [60.0 + f64::from(i % 20) * 25.0, 50.0 + f64::from(i / 20) * 25.0]);
+    }
+    let shown = h.solid([40.0, 40.0], [320.0, 180.0]);
+    h.run("attr.set", json!({"path": shown, "attr": "solo", "value": Value::Bool(true)}));
+    h.tools().lock().set(Tool::Selection);
+    h.drag_to((10.0, 10.0), (400.0, 250.0), Modifiers::NONE);
+    let start = std::time::Instant::now();
+    for i in 0..100 {
+        h.move_to(h.screen(400.0 + f64::from(i), 250.0), Modifiers::NONE, Vec::new());
+    }
+    eprintln!("100 marquee frames {:?}", start.elapsed());
+}
+
+#[test]
 fn moving_layers_snaps_to_other_layers_and_the_comp() {
     let mut h = H::new();
     // B's right edge midpoint is at (150, 180).
