@@ -394,9 +394,6 @@ opt-level = "s"
 # Effects: the CPU side only plans passes and writes uniforms (the GPU runs them).
 [profile.release.package.bae-effects]
 opt-level = "s"
-# Parsing and source rewriting run at compilation. Keep evaluation at level 3.
-[profile.release.package.bae-expr-rewrite]
-opt-level = "s"
 [profile.release.package.bae-platform]
 opt-level = "z"
 [profile.release.package.bae-update]
