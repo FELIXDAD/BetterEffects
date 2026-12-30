@@ -1,0 +1,61 @@
+name: Feedback focused Linux checks
+on:
+  push:
+    branches: [tmp/feedback-0214-linux]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+          echo "FEEDBACK_DIR=$RUNNER_TEMP/feedback/scene" >> "$GITHUB_ENV"
+      - name: Check folder state and layer hit testing
+        run: |
+          set -o pipefail
+          cargo test --locked -p bae-ui-motion --lib -- click_and_marquee_skip_hidden_layers closed_folders_follow_the_project marquee_selects_the_layers_it_touches panel_arrow_keys_move_and_twirl_the_selection names_deep_in_folders --test-threads=1 2>&1 | tee "$RUNNER_TEMP/results/selection.log" | tail -35
+      - name: Check both desktops
+        if: always()
+        run: |
+          set -o pipefail
+          for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do
+            for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done
+          done
+          mkdir -p /tmp/no-sdk
+          export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
+          for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
+            cargo clippy --locked --keep-going --target "$target" -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/$target.log" | tail -100
+          done
+      - name: Save and copy a project, keep the 26 baseline, protect files and report errors
+        if: always()
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/results"
+          cargo test --locked -p bae-host --lib -- desktop_ae_copy_does_not_replace save_25_only_asks_about_new_omissions a_copy_for_an_older_ae_says_what_is_not_in_it 2>&1 | tee "$out/copies.log" | tail -50
+          cargo clippy --locked -p bae-ui-motion -p bae-host -p bae-interop-ae --all-targets --no-deps -- -D warnings 2>&1 | tee "$out/host.log" | tail -45
+          cargo test --locked -p bae-interop-ae --test update_aep -- an_aep_saves_on_a_share_without_a_full_sync 2>&1 | tee "$out/protect.log" | tail -25
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: feedback-0214-linux
+          path: ${{ runner.temp }}/results
+          retention-days: 3
