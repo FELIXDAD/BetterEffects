@@ -357,7 +357,7 @@ fn a_later_manifest_says_where_it_is_listed() {
             "schema_version = 1\n[plugin]\nid = \"com.example.t\"\nversion = \"1.0.0\"\napi = \"{api}\"\nname = \"T\"\n{host}"
         )
     };
-    // (Nobody can say 0.2.13 before this is it.)
+    // (Nobody can say 0.2.14 before this is it.)
     let host = format!("host = \">={}\"\n", bae_platform::VERSION);
     let effect = |id: &str, category: &str| {
         format!(
