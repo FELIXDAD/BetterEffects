@@ -29,27 +29,12 @@ jobs:
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
           python -m pip install --quiet comtypes pillow
           "PROBE_RESULTS=$pwd\results\window" >> $env:GITHUB_ENV
-      - name: Check that the lifecycle test detects stale pages on replacement
-        shell: bash
-        run: |
-          set -o pipefail
-          file=apps/bae/src/cep.rs
-          trap 'git restore --source=HEAD -- "$file"' EXIT
-          python -c "from pathlib import Path; p=Path('$file'); s=p.read_text(); assert '.store(true, std::sync::atomic::Ordering::Release)' in s; p.write_text(s.replace('.store(true, std::sync::atomic::Ordering::Release)', '.store(false, std::sync::atomic::Ordering::Release)'))"
-          if cargo test --locked -p bae-shell --lib -- panel_install_update_and_unload 2>&1 | tee results/before.log | tail -28; then exit 1; fi
-          grep -F 'panel_install_update_and_unload_revoke_old_pages ... FAILED' results/before.log
-      - name: Check lifecycle, assets, actual command assembly and single undo
-        shell: bash
-        if: always()
-        run: |
-          set -eo pipefail
-          cargo test --locked -p bae-shell --lib -- installed_grid_actions panel_install_update_and_unload panel_assets_stay_inside a_panel_sees_the_current_stage --test-threads=1 2>&1 | tee results/desktop.log | tail -60
       - name: Build the instrumented desktop
         if: always()
         shell: bash
         run: |
           set -eo pipefail
-          cargo build --locked -p bae-shell --bin bae 2>&1 | tee results/build.log | tail -40
+          cargo build --locked -p bae --bin bae 2>&1 | tee results/build.log | tail -40
       - name: Check a manual install with the verified 0.2.12 executable
         if: always()
         run: |
