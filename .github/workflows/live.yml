@@ -1,0 +1,32 @@
+name: tmp package walk live
+on: { push: { branches: ['tmp/sf-live'] } }
+permissions: { contents: write, actions: read }
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { m: [c] } }
+    defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: '${{ github.token }}', TOKEN: '${{ github.token }}', PYTHONUTF8: '1', M: '${{ matrix.m }}' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: tmp/sf-livesrc, fetch-depth: 1 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: |
+          pwsh -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force' | tr -d '\0'; pip install --quiet pillow comtypes
+          mkdir -p "$RUNNER_TEMP/prog"; for i in $(seq 1 3); do n=bae-x86_64-pc-windows-msvc-cb5ce61477-3; [ -n "$n" ] && { gh run download 52700225592 -R "$GITHUB_REPOSITORY" -n "$n" -D "$RUNNER_TEMP/prog"; break; }; echo "not yet"; sleep 100; done; cat "$RUNNER_TEMP/prog/commit.txt" || true; cd "$RUNNER_TEMP/prog"; find . -name "*.zip" -exec /c/Windows/System32/tar.exe -xf {} \; ; find . -iname bae.exe
+      - run: |
+          EXE=$(find "$RUNNER_TEMP/prog" -iname bae.exe | head -1); last=; begun=$SECONDS; changed=$SECONDS; O="$RUNNER_TEMP/out"
+          while [ $((SECONDS-begun)) -lt 6600 ] && [ $((SECONDS-changed)) -lt 240 ]; do
+            now=$(git ls-remote origin refs/heads/tmp/sf-livesrc | cut -f1)
+            if [ -n "$now" ] && [ "$now" != "$last" ]; then
+              last=$now; git fetch -q --depth 1 origin "$now" && git reset -q --hard "$now"
+              while read -r part; do [ -z "$part" ] && continue; echo "#### $part"; D="$O/$part-$SECONDS"; mkdir -p "$D"
+                timeout 900 python .github/rcwalk.py "$EXE" "$D" "$part" > "$D/said.txt" 2>&1 < /dev/null || true; taskkill //im bae.exe //f > /dev/null 2>&1 || true; sleep 1; cat "$D/said.txt"; set +e
+                P="$RUNNER_TEMP/push"; rm -rf "$P"; mkdir -p "$P"; echo "$now" > "$P/of"; cp "$D/said.txt" "$P/"; find "$D" -name '*.png' -size +1k | while read -r f; do n=${f#"$D"/}; cp "$f" "$P/$(echo "$n" | tr '/ ' '__')"; done; find "$D" -maxdepth 1 \( -name 'comp_only.aep' -o -name 'prores.mov' -o -name 'tabs.aep' \) -size -4000k -exec cp {} "$P/" \;; for f in "$D"/bae.txt "$D"/*/bae.txt; do [ -f "$f" ] && tail -c 60000 "$f" > "$P/log_$(basename "$(dirname "$f")" | tr ' ' '_').txt"; done
+                (cd "$P" && git init -q -b out && git config user.name 'github-actions[bot]' && git config user.email '41898282+github-actions[bot]@users.noreply.github.com' && git add -A . && git commit -q -m "$part" && git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" push -q -f "https://github.com/$GITHUB_REPOSITORY" "out:refs/heads/tmp/sf-rcout-$part"); changed=$SECONDS
+              done < <(tr -d '\r' < .github/rc-$M)
+            fi
+            sleep 8
+          done
