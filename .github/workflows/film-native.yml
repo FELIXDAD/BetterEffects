@@ -101,10 +101,16 @@ jobs:
         if: always() && runner.os == 'macOS'
         run: |
           git restore --source=236f6a963f8 -- crates Cargo.lock
+          git restore --source=c6c8e0215bc -- crates/bae-media/src/small.rs
           cp native/photo_directions.rs crates/bae-media/tests/
           mkdir -p evidence/photos
           (cd evidence/photos && python ../../native/samples.py)
           cargo test --release --locked -p bae-media --test photo_directions -- --nocapture
+      - name: Mac probe cost by ImageIO call
+        if: always() && runner.os == 'macOS'
+        run: |
+          (cd evidence/photos && swift ../../native/photo-speed.swift)
+          cargo clippy --release --locked -p bae-media --lib --no-deps -- -D warnings
       - name: Windows MP3 and AAC final matrix
         if: always() && runner.os == 'Windows'
         run: |
