@@ -1,0 +1,43 @@
+name: Check size candidates and compare editing and import latency
+on: { push: { branches: ['tmp/size-0214-checks'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 10 }
+      - run: |
+          echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bae" "$RUNNER_TEMP/report"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev > /dev/null
+          rustup show
+      - name: Focused checks on Linux
+        run: |
+          echo "R=$RUNNER_TEMP/report" >> "$GITHUB_ENV"
+          cp *_probe.rs "$RUNNER_TEMP/"
+          mkdir -p "$RUNNER_TEMP/speed"
+          bash size-check.sh 2>&1 | tee "$RUNNER_TEMP/report/focused.log"
+      - name: Lints
+        if: ${{ !cancelled() }}
+        run: |
+          cargo --config "$RUNNER_TEMP/fast.toml" clippy -p bae-anim -p bae-expr-rewrite -p bae-interop-ae -p bae-interop-ai -p bae-aex -p bae-aex-host -p bae-motion -p bae-cep -p bae-script -p bae-platform --all-targets --locked -- -D warnings 2>&1 | tee "$R/lint.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: checks, path: '${{ runner.temp }}/report', retention-days: 7 }
+      - name: Alternate old and new binaries
+        if: ${{ !cancelled() }}
+        run: |
+          cp size-speed.sh "$RUNNER_TEMP"
+          bash "$RUNNER_TEMP/size-speed.sh" 2>&1 | tee "$RUNNER_TEMP/speed/speed.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: timings, path: '${{ runner.temp }}/speed', retention-days: 7 }

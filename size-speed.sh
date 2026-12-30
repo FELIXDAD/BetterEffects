@@ -1,0 +1,49 @@
+set -euo pipefail
+export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_DEBUG=0
+P="$RUNNER_TEMP"
+function pick_revision() {
+  git checkout --detach "$1"
+  mkdir -p crates/bae-{motion,script,interop-ai,interop-ae}/examples
+}
+function probe() {
+  local where="crates/bae-$1/examples/$2_probe.rs"
+  case "$2" in
+    commands) head -100 crates/bae-motion/tests/commands.rs > "$where" ;;
+    script) head -124 crates/bae-script/tests/scripts.rs > "$where" ;;
+    ai) sed -n '23,67p' crates/bae-interop-ai/tests/paste.rs > "$where" ;;
+    ae) head -127 crates/bae-interop-ae/tests/write_aep.rs > "$where" ;;
+  esac
+  cat "$P/$2_probe.rs" >> "$where"
+  cargo build --locked --release -p "bae-$1" --example "$2_probe"
+  cp "target/release/examples/$2_probe" "$P/$2-$3"
+}
+function native_paste() {
+  cargo build --locked --release -p bae-motion --example ai_time
+  cp target/release/examples/ai_time "$P/paste-$1"
+}
+function measure() {
+  for version in old new new old old new; do
+    echo "$1 $version"
+    HOME="$BAE_HOME" ROUNDS=1 "$P/$1-$version"
+  done
+}
+cargo test --locked --release -p bae-platform --lib both_logging_apis
+pick_revision d739b8b1f94cf56a6e38d6728291174eb8ead903
+probe interop-ae ae old
+probe interop-ai ai old
+native_paste old
+probe motion commands old
+probe script script old
+pick_revision ac8a27b415083566f9fe9f27d491e472910751e4
+probe motion commands new
+probe script script new
+measure commands
+measure script
+pick_revision 2d97dd4fe3b5c3c92fcca050cb1bba97d5f4655a
+probe interop-ai ai new
+native_paste new
+measure ai
+measure paste
+pick_revision f1736b1d464006297c4726cb58fccaf2977a95de
+probe interop-ae ae new
+measure ae
