@@ -1,0 +1,39 @@
+name: size exr
+on: { push: { branches: ['tmp/linux-exr'] } }
+concurrency: { group: size-exr, cancel-in-progress: true }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0' }
+jobs:
+  exr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: tmp/src-exr }
+      - uses: actions/checkout@v4
+        with: { path: tmp-tools }
+      - run: cp rust-toolchain.toml ../; mv tmp-tools ../tmp-tools; rustup toolchain install || rustup show; rustup target add aarch64-apple-darwin
+      - name: the library's own tests
+        run: cp -r vendor/exr ../exr-new && git clone -q --depth 1 https://github.com/johannesvollmer/exrs ../up1 && cp -r ../up1/tests ../exr-new/ && cd ../exr-new && cargo test --lib 2>&1 | grep -v 'Compiling' | tail -90
+      - name: old and new, the same pictures
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail; cd ..; pip install -q --break-system-packages ziglang cargo-zigbuild
+          for k in old new; do
+            mkdir -p cmp-$k/src out; cp tmp-tools/main.rs cmp-$k/src/
+            [ $k = old ] && from='version = "=1.74.3"' || from='path = "../exr-new"'
+            printf '[package]\nname = "cmp-%s"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\nsmallvec = "1"\nexr = { %s, default-features = false }\n[profile.release]\nstrip = true\n[workspace]\n' $k "$from" > cmp-$k/Cargo.toml
+            (cd cmp-$k && cargo build --release -q && cargo tree | grep 'exr ' && RUSTFLAGS="-Clink-arg=-undefined -Clink-arg=dynamic_lookup" cargo-zigbuild build --release -q --target aarch64-apple-darwin) || exit 1
+            cp cmp-$k/target/release/cmp-$k out/lin-$k; cp cmp-$k/target/aarch64-apple-darwin/release/cmp-$k out/mac-$k
+          done; ls -l out
+          for k in old new; do ./out/lin-$k write w-$k > write-$k.txt; ./out/lin-$k read w-old > made-$k.txt; done
+          diff write-old.txt write-new.txt && diff made-old.txt made-new.txt && echo "SAME made here" && cat write-new.txt made-new.txt
+          git clone -q --depth 1 https://github.com/AcademySoftwareFoundation/openexr-images up2 || true
+          mkdir -p real; mv up1/tests/images/valid real/exrs; rm -rf up2/.git; mv up2 real/openexr; du -sh real/*
+          for k in old new; do ./out/lin-$k read real > real-$k.txt; done; diff real-old.txt real-new.txt && echo "SAME real files" && tail -1 real-new.txt; grep -oE '\[(Uncompressed|RLE|ZIP1|ZIP16|PIZ|PXR24|B44A?|DWA[AB])' real-new.txt | sort | uniq -c; grep -c ' error ' real-new.txt; grep -c 'linear' real-new.txt
+          for r in 1 2 3; do for f in b44 dwaa piz; do for k in old new; do echo "$f $k $(./out/lin-$k time w-old/$f.exr 60)"; done; done; done
+          cp -r w-old out/made; cp made-old.txt out/; tar -czf out/real.tgz -C real exrs; cp real-old.txt out/; cp -r out "$RUNNER_TEMP/o"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: exr, path: '${{ runner.temp }}/o', retention-days: 3 }
