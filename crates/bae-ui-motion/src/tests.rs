@@ -9273,9 +9273,16 @@ fn font_picker_clicking_a_family_accepts_text_and_escape_releases_focus() {
 #[test]
 fn project_image_dropped_on_empty_viewer_opens_a_matching_comp() {
     let mut h = Harness::new();
+    let folder = tempfile::tempdir().unwrap();
+    let plate = folder.path().join("plate.png");
+    let file = std::fs::File::create(&plate).unwrap();
+    let encoder = png::Encoder::new(file, 640, 360);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&vec![128; 640 * 360]).unwrap();
+    writer.finish().unwrap();
     h.run(
         "item.import",
-        json!({"files":[{"path":"plate.png","name":"plate.png","attrs":{
+        json!({"files":[{"path":plate,"name":"plate.png","attrs":{
             "width":{"type":"int","value":640},"height":{"type":"int","value":360}
         }}]}),
     );
