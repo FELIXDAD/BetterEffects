@@ -1,0 +1,83 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.21s
+     Running unittests src\lib.rs (target\debug\build\bae-extendscript/5c39f0c9e523aa70\out\bae_extendscript-5c39f0c9e523aa70.exe)
+
+running 28 tests
+test date::tests::calendar_arithmetic ... ok
+test date::tests::local_time_round_trips ... ok
+test jsxbin::tests::bytes_numbers_and_strings_round_trip ... ok
+test jsxbin::tests::a_member_named_by_an_index_is_an_element ... ok
+test jsxbin::tests::local_corpus_reads ... ok
+test lexer::tests::directives_are_collected_not_tokens ... ok
+test jsxbin::tests::damaged_data_is_an_error_not_a_panic ... ok
+test lexer::tests::lines_and_breaks ... ok
+test jsxbin::tests::jsxbin_and_its_source_read_into_the_same_tree ... ok
+test lexer::tests::numbers_strings_and_punctuators ... ok
+test lexer::tests::unterminated_strings_name_their_line ... ok
+test number::tests::numbers_print_as_ae ... ok
+test number::tests::strings_read_as_es3 ... ok
+test parser::tests::directives_stay_with_the_script ... ok
+test jsxbin::tests::jsxbin_errors_show_as_in_ae_and_log_without_code ... ok
+test parser::tests::automatic_semicolons ... ok
+test parser::tests::extendscript_additions ... ok
+test parser::tests::literals ... ok
+test parser::tests::new_member_and_call_chains ... ok
+test parser::tests::precedence_and_associativity ... ok
+test parser::tests::errors_name_their_line ... ok
+test parser::tests::statements_and_labels ... ok
+test parser::tests::regular_expressions_versus_division ... ok
+test regexp::tests::compiles_and_matches_utf16 ... ok
+test regexp::tests::after_a_time_out_matching_goes_on ... ok
+test regexp::tests::runaway_matches_stop ... ok
+test parser::tests::what_the_standard_reads_otherwise_is_told_by_its_line ... ok
+test parser::tests::compat_scripts_parse ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests\engine.rs (target\debug\build\bae-extendscript/543e67c9b584f285\out\engine-543e67c9b584f285.exe)
+
+running 36 tests
+test a_function_is_in_its_file ... ok
+test control_flow ... ok
+test a_script_of_our_own_is_read_by_the_standard ... ok
+test arithmetic_strings_and_conversions ... ok
+test conditions_and_logic_go_from_left_to_right ... ok
+test eval_with_and_globals ... ok
+test dates ... ok
+test dollar_object ... ok
+test exceptions ... ok
+test global_functions ... ok
+test host_code ... ok
+test host_code_is_as_the_standard_says ... ok
+test includes_and_eval_file ... ok
+test list_arithmetic ... ok
+test garbage_is_collected ... ok
+test garbage_is_collected_while_a_script_runs ... ok
+test lists_in_themselves_become_text ... ok
+test mozilla_extensions ... ok
+test functions_closures_and_this ... ok
+test objects_arrays_and_for_in ... ok
+test objects_that_are_called ... ok
+test operator_overloading ... ok
+test our_own_scripts_read_the_same_either_way ... ok
+test output_is_limited ... ok
+test regular_expressions ... ok
+test long_chains_and_deep_nesting ... ok
+test runaway_scripts_stop ... ok
+test speed_against_ae ... ignored, benchmark: run in release
+test stopping_is_not_caught ... ok
+test strings_numbers_and_math ... ok
+test to_source_and_uneval ... ok
+test unit_values ... ok
+test what_after_effects_reads_too ... ok
+test native_code_is_stopped ... ok
+test scripts_say_what_they_say_in_after_effects ... ok
+test memory_is_limited ... ok
+
+test result: ok. 35 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 23.27s
+
+   Doc-tests bae_extendscript
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,121 @@
+win-a: of 3ead6ae41c01795ea75c26374d6f13238c91ae25 (Merge fix/drop-folder-on-the-script-chain into try/0211b (#3047 and #3126, try: ), 23:31 UTC
+ok 302s  -p bae-model: 241 passed, 0 failed, 1 ignored
+ok 93s  -p bae-sync: 392 passed, 0 failed, 4 ignored
+RED 101 334s  -p bae-agent: 92 passed, 1 failed, 0 ignored
+test the_text_says_what_the_types_say ... FAILED
+
+failures:
+
+thread 'the_text_says_what_the_types_say' (9188) panicked at crates\bae-agent\tests\command_schemas.rs:102:5:
+crates/bae-model/command-schemas.txt is not what the commands take: ["layer.create", "layer.create_many"].
+Run this and commit the file:
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+error: test failed, to rerun pass `-p bae-agent --test command_schemas`
+     Running tests\half_said.rs (target\debug\build\bae-agent/143a3bd6c4131bb6\out\half_said-143a3bd6c4131bb6.exe)
+
+running 4 tests
+error: 1 target failed:
+    `-p bae-agent --test command_schemas`
+ok 255s  -p bae-motion: 279 passed, 0 failed, 1 ignored
+RED 101 117s  -p bae-script: 142 passed, 4 failed, 1 ignored
+test a_text_animator_takes_each_rotation ... FAILED
+test active_comp_selection_alerts_and_commands ... ok
+test an_effect_whose_layer_is_deleted_is_at_its_default ... ok
+test an_effects_checkbox_is_a_number_and_a_switch_is_not ... ok
+test global_functions_answer_as_in_after_effects ... FAILED
+test held_layers_and_missing_members_read_as_before ... ok
+test ids_are_given_when_made ... ok
+test hidden_properties_selection_and_a_comps_length_are_as_in_after_effects ... ok
+test puppet_pins_are_properties ... FAILED
+test renamed_effects_ids_dropdowns_3d_selector_amount_orient_and_line_join ... ok
+test properties_are_named_and_ordered_as_in_after_effects ... FAILED
+test run_api_labels_the_step_with_the_undo_group ... ok
+test scripts_add_columns_and_cue_points_and_clean_up ... ok
+test runaway_scripts_stop_at_the_time_limit ... ok
+thread 'a_text_animator_takes_each_rotation' (8244) panicked at crates\bae-script\tests\scripts.rs:880:5:
+assertion `left == right` failed
+  left: Array [Bool(true), String("ADBE Text Rotation X"), String("X Rotation=30"), String("X Rotation=30,Y Rotation=0,Z Rotation=0"), Number(30.0), String("X Rotation=30,Y Rotation=0,Z Rotation=0"), String("Rotation=0"), String("Rotation=0"), String("X Rotation=0,Y Rotation=0,Z Rotation=0")]
+ right: Array [Bool(true), String("ADBE Text Rotation X"), String("X Rotation=30"), String("X Rotation=30,Y Rotation=0,Rotation=0"), Number(30.0), String("X Rotation=30,Y Rotation=0,Rotation=0"), String("Rotation=0"), String("Rotation=0"), String("X Rotation=0,Y Rotation=0,Rotation=0")]
+thread 'global_functions_answer_as_in_after_effects' (6736) panicked at crates\bae-script\tests\scripts.rs:2568:5:
+assertion `left == right` failed
+  left: ["Project.framesCountType: BAE has no such setting; the value is only kept for the script to read, the result is the same.", "Project.framesUseFeetFrames: BAE has no such setting; the value is only kept for the script to read, the result is the same.", "a", "b", "c", "d"]
+ right: ["a", "b", "c", "d"]
+thread 'puppet_pins_are_properties' (7256) panicked at crates\bae-script\tests\scripts.rs:3034:5:
+assertion `left == right` failed
+  left: Array [String("Puppet Engine,Auto Rotate Pins,On Transparent,ARAP Group,ADBE Effect Built In Params"), String("Outlines,Mesh Group"), Number(0.0), Bool(false), Number(1.0), String("Mesh 1"), String("Mesh,Mesh Tri Count,Mesh Tri Density,Mesh Expansion,PosPins,HghtPins,StarchPins"), Array [Num
+ right: Array [String("Puppet Engine,Auto Rotate Pins,On Transparent,ARAP Group"), String("Outlines,Mesh Group"), Number(0.0), Bool(false), Number(1.0), String("Mesh 1"), String("Mesh,Mesh Tri Count,Mesh Tri Density,Mesh Expansion,PosPins,HghtPins,StarchPins"), Array [Number(350.0), Number(10.0), Nu
+thread 'properties_are_named_and_ordered_as_in_after_effects' (8408) panicked at crates\bae-script\tests\scripts.rs:2500:9:
+assertion `left == right` failed: line 255, after ["   ADBE Text Scale 3D = Scale", "   ADBE Text Skew = Skew", "   ADBE Text Skew Axis = Skew Axis"]
+  left: "   ADBE Text Rotation = Rotation"
+ right: "   ADBE Text Rotation X = X Rotation"
+test result: FAILED. 109 passed; 4 failed; 1 ignored; 0 measured; 0 filtered out; finished in 20.72s
+
+error: test failed, to rerun pass `-p bae-script --test scripts`
+   Doc-tests bae_script
+
+running 0 tests
+error: 1 target failed:
+    `-p bae-script --test scripts`
+ok 29s  -p bae-extendscript: 63 passed, 0 failed, 1 ignored
+RED 101 100s  -p bae-interop-ae: 0 passed, 0 failed, 0 ignored
+error[E0502]: cannot borrow `*comp` as immutable because it is also borrowed as mutable
+   --> crates\bae-interop-ae\tests\write_aep.rs:307:46
+    |
+307 |         let list = &mut comp.children[layers(comp).unwrap()].children;
+error: could not compile `bae-interop-ae` (test "write_aep") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+ok 63s  -p bae-anim: 225 passed, 0 failed, 1 ignored
+ok 58s  -p bae-platform: 55 passed, 0 failed, 1 ignored
+ok 82s  -p bae-aex-host --lib: 90 passed, 0 failed, 0 ignored
+ok 305s  -p bae-aex --lib: 85 passed, 0 failed, 4 ignored
+ok 58s  -p bae-plugin: 83 passed, 0 failed, 2 ignored
+RED 101 410s  -p bae-media: 314 passed, 2 failed, 23 ignored
+test a_click_stays_with_its_picture ... FAILED
+
+failures:
+
+thread 'a_click_stays_with_its_picture' (6684) panicked at crates\bae-media\tests\edited_movies.rs:126:5:
+[
+    "0-Passthrough-clicks.mp4: clicks at [1024, 19200], pictures at [0, 19200]",
+    "0-Reencode-clicks.mp4: clicks at [19200], pictures at [0, 19200]",
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.91s
+
+error: test failed, to rerun pass `-p bae-media --test edited_movies`
+     Running tests\encode.rs (target\debug\build\bae-media/7f6220c558b068c5\out\encode-7f6220c558b068c5.exe)
+
+running 0 tests
+test each_frame_shows_its_picture_or_the_one_before ... FAILED
+
+failures:
+
+thread 'each_frame_shows_its_picture_or_the_one_before' (2592) panicked at crates\bae-media\tests\uneven_movies.rs:114:5:
+
+cut-far.mp4, from the start: 1 of 30 are wrong: 0: 38 for 70 ... 0: 38 for 70
+cut-far.mp4, jumps: 9 of 200 are wrong: 0: 6 for 70, 0: 6 for 70, 0: 6 for 70, 1: 30 for 71 ... 1: 30 for 71
+test result: FAILED. 0 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 48.49s
+
+error: test failed, to rerun pass `-p bae-media --test uneven_movies`
+     Running tests\video.rs (target\debug\build\bae-media/2bc259b8071b308f\out\video-2bc259b8071b308f.exe)
+
+running 0 tests
+error: 2 targets failed:
+    `-p bae-media --test edited_movies`
+    `-p bae-media --test uneven_movies`
+ok 127s  -p bae-aex-runner --lib: 191 passed, 0 failed, 3 ignored
+RED 101 12s  -p bae-aex-runner --test asleep: 0 passed, 1 failed, 0 ignored
+test plug_ins_that_do_not_answer_hold_up_nobody ... FAILED
+
+failures:
+
+thread 'plug_ins_that_do_not_answer_hold_up_nobody' (1260) panicked at crates\bae-aex-runner\tests\install\mod.rs:27:9:
+target\debug\examples\sleeps.dll: The system cannot find the file specified. (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: std::panicking::panic_handler
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+error: test failed, to rerun pass `-p bae-aex-runner --test asleep`
+error: 1 target failed:
+    `-p bae-aex-runner --test asleep`
+win-a: done, 39 minutes, 00:11 UTC

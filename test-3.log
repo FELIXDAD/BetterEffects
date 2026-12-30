@@ -1,0 +1,198 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 31s
+     Running unittests src\lib.rs (target\debug\build\bae-agent/2c50a9d2954ddee7\out\bae_agent-2c50a9d2954ddee7.exe)
+
+running 58 tests
+test audit::tests::clips_large_params ... ok
+test audit::tests::records_and_writes_jsonl ... ok
+test attrs::tests::writes_need_an_existing_attribute ... ok
+test describe::tests::find_by_type_kind_and_glob ... ok
+test describe::tests::prim_get_identifies_effect_point_space ... ok
+test describe::tests::describe_summarizes_tree_and_animation ... ok
+test footage::tests::a_file_that_cannot_be_read_is_an_error ... ok
+test footage::tests::a_file_that_is_only_named_is_read ... ok
+test footage::tests::other_calls_are_left_alone ... ok
+test footage::tests::what_the_agent_says_stays ... ok
+test http::tests::loopback_hosts_only ... ok
+test describe::tests::prim_get_reports_sources_and_frames ... ok
+test identity::tests::a_name_with_capitals_keeps_them_but_its_proposal_layer_is_lower_case ... ok
+test identity::tests::names ... ok
+test identity::tests::ownership ... ok
+test identity::tests::permission_parse ... ok
+test describe::tests::prim_get_tells_how_much_of_a_layer_an_effect_reads ... ok
+test proposal::tests::a_proposal_without_fingerprints_keeps_what_is_there ... ok
+test limits::tests::the_nearest_is_used_however_it_is_set ... ok
+test limits::tests::whole_numbers_and_what_has_no_limit ... ok
+test proposal::tests::a_taken_over_value_survives_accept_and_reject ... ok
+test proposal::tests::accept_everything ... ok
+test proposal::tests::a_proposal_follows_what_is_moved ... ok
+test proposal::tests::a_value_changed_after_the_proposal_is_kept ... ok
+test proposal::tests::accept_one_attribute_then_reject_the_rest ... ok
+test proposal::tests::accepting_one_changed_attribute_keeps_it ... ok
+test proposal::tests::an_untouched_value_is_accepted_and_the_fingerprints_go ... ok
+test proposal::tests::fingerprints_are_not_part_of_the_project_people_see ... ok
+test proposal::tests::rejecting_clears_the_proposals_metadata ... ok
+test proposal::tests::rejects_non_proposal_layers ... ok
+test proposal::tests::summary_lists_created_and_overridden_prims ... ok
+test protocol::tests::negotiates_known_versions ... ok
+test protocol::tests::handshake_and_errors ... ok
+test proposal::tests::rejecting_leaves_a_made_layer_the_user_edited ... ok
+test render::tests::base64_matches_rfc4648 ... ok
+test proposal::tests::taking_over_drops_the_fingerprint ... ok
+test render::tests::resizing_averages_without_darkening_transparent_edges ... ok
+test server::tests::fit_caps_the_longer_side ... ok
+test render::tests::placeholder_png_round_trips ... ok
+test render::tests::contact_sheet_grid ... ok
+test session::tests::any_layer_may_accept_its_proposal ... ok
+test session::tests::failed_command_leaves_no_trace ... ok
+test session::tests::an_agent_writes_its_layer_as_an_earlier_version_spelled_it ... ok
+test session::tests::read_only_cannot_change_anything ... ok
+test session::tests::own_layer_cannot_touch_other_sublayers ... ok
+test session::tests::writes_go_to_the_proposal_layer ... ok
+test timeargs::tests::drop_frame_timecode ... ok
+test server::tests::guide_instructions_fit_and_name_real_tools ... ok
+test timeargs::tests::rate_from_fps_argument_or_its_default ... ok
+test timeargs::tests::errors_and_untouched_params ... ok
+test timeargs::tests::frames_and_timecode_become_flicks ... ok
+test timeargs::tests::schema_rewrite ... ok
+test tools::tests::names_are_api_safe_and_unique ... ok
+test tools::tests::read_only_sees_only_queries ... ok
+test unknown::tests::what_there_is_passes ... ok
+test unknown::tests::what_there_is_not_is_named_with_the_one_like_it ... ok
+test protocol::tests::tools_list_and_call ... ok
+test tools::tests::resolves_names_and_ids ... ok
+
+test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests\autosave_package.rs (target\debug\build\bae-agent/da60c4dac7219a0f\out\autosave_package-da60c4dac7219a0f.exe)
+
+running 1 test
+test autosave_keeps_the_files_a_package_embeds ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests\command_schemas.rs (target\debug\build\bae-agent/ef4b488e34405f37\out\command_schemas-ef4b488e34405f37.exe)
+
+running 1 test
+test the_text_says_what_the_types_say ... FAILED
+
+failures:
+
+---- the_text_says_what_the_types_say stdout ----
+
+thread 'the_text_says_what_the_types_say' (9188) panicked at crates\bae-agent\tests\command_schemas.rs:102:5:
+crates/bae-model/command-schemas.txt is not what the commands take: ["layer.create", "layer.create_many"].
+Run this and commit the file:
+
+    cargo xtask schemas
+
+stack backtrace:
+   0: std::panicking::panic_handler
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std\src\panicking.rs:676
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\panicking.rs:80
+   2: command_schemas::the_text_says_what_the_types_say
+             at .\tests\command_schemas.rs:102
+   3: command_schemas::the_text_says_what_the_types_say::closure$0
+             at .\tests\command_schemas.rs:85
+   4: core::ops::function::FnOnce::call_once<command_schemas::the_text_says_what_the_types_say::closure_env$0,tuple$<> >
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+   5: core::ops::function::FnOnce::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    the_text_says_what_the_types_say
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+error: test failed, to rerun pass `-p bae-agent --test command_schemas`
+     Running tests\half_said.rs (target\debug\build\bae-agent/143a3bd6c4131bb6\out\half_said-143a3bd6c4131bb6.exe)
+
+running 4 tests
+test a_value_changed_since_an_old_proposal_goes_with_its_expression ... ok
+test an_old_proposal_is_edited ... ok
+test accepting_an_old_proposal_keeps_the_value_and_the_keyframes ... ok
+test an_old_proposal_is_whole_once_the_project_is_open ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\history_read_failure.rs (target\debug\build\bae-agent/1bd0404e4ac785fb\out\history_read_failure-1bd0404e4ac785fb.exe)
+
+running 2 tests
+test a_missing_history_is_empty ... ok
+test an_unreadable_history_is_not_saved_over_and_comes_back ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests\mcp_e2e.rs (target\debug\build\bae-agent/91361e6d4dbd0012\out\mcp_e2e-91361e6d4dbd0012.exe)
+
+running 4 tests
+test read_only_agent_cannot_modify_anything ... ok
+test agents_cannot_edit_locked_layers ... ok
+test hand_written_json_rpc ... ok
+test agent_builds_animates_renders_and_proposes ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running tests\mcp_http.rs (target\debug\build\bae-agent/5bb3eaf35ad1186a\out\mcp_http-5bb3eaf35ad1186a.exe)
+
+running 5 tests
+test agents_act_as_the_user_in_the_app ... ok
+test endpoint_sessions_auth_and_relay ... ok
+test the_app_tells_the_selection_and_evaluated_values ... ok
+test connections_are_capped ... ok
+test frames_are_drawn_after_the_host_job ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\proposal_order.rs (target\debug\build\bae-agent/06b171cd7453b33e\out\proposal_order-06b171cd7453b33e.exe)
+
+running 10 tests
+test explicit_moves_rename_and_rejection_retire_the_interleaving ... ok
+test older_trees_without_order_metadata_keep_their_weakest_occurrence ... ok
+test order_only_changes_notify_remote_and_playback_readers ... ok
+test peers_accept_different_children_concurrently ... ok
+test interleaved_agents_accept_reject_and_sync ... ok
+test removing_the_weakest_occurrence_keeps_the_original_slot ... ok
+test a_layer_accepted_while_somebody_changes_it_stays_one ... ok
+test what_an_agent_proposes_while_somebody_decides_stays ... ok
+test arbitrary_insertions_then_arbitrary_subsets_preserve_the_order ... ok
+test whole_subtree_attribute_and_takeover_keep_every_kind_in_place ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests\reject_keeps.rs (target\debug\build\bae-agent/79bffbbbe48d14b9\out\reject_keeps-79bffbbbe48d14b9.exe)
+
+running 6 tests
+test an_agent_is_told_that_keyframes_are_still_there ... ok
+test a_layer_somebody_changed_or_uses_stays_as_it_is ... ok
+test a_comp_somebody_uses_stays_whole ... ok
+test rejecting_keeps_what_a_person_made ... ok
+test rejecting_one_comp_keeps_it_for_the_layer_in_it ... ok
+test what_nobody_touched_is_rejected ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\restore_one_layer.rs (target\debug\build\bae-agent/d647137729941832\out\restore_one_layer-d647137729941832.exe)
+
+running 1 test
+test a_layer_put_back_takes_the_expressions_of_the_others_along ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\revert_off_host.rs (target\debug\build\bae-agent/c7035038e3072c15\out\revert_off_host-c7035038e3072c15.exe)
+
+running 1 test
+test rollbacks_replay_nothing_on_the_host_thread ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests bae_agent
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 1 target failed:
+    `-p bae-agent --test command_schemas`

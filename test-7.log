@@ -1,0 +1,13 @@
+error[E0502]: cannot borrow `*comp` as immutable because it is also borrowed as mutable
+   --> crates\bae-interop-ae\tests\write_aep.rs:307:46
+    |
+307 |         let list = &mut comp.children[layers(comp).unwrap()].children;
+    |                         ---------------------^^^^-----------
+    |                         |            |       |
+    |                         |            |       immutable borrow occurs here
+    |                         |            mutable borrow later used here
+    |                         mutable borrow occurs here
+
+For more information about this error, try `rustc --explain E0502`.
+error: could not compile `bae-interop-ae` (test "write_aep") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
