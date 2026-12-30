@@ -1,0 +1,37 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 85
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+      - if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          pip install -q psutil
+          git fetch --depth 1 origin db6b25361ab52cdb365772aba94f809581b6859c
+          git checkout FETCH_HEAD -- crates/bae-aex-runner/src/aegp/script.rs crates/bae-aex-runner/src/host.rs crates/bae-aex-runner/src/host/dialog.rs crates/bae-aex-runner/src/host/events.rs crates/bae-aex-runner/src/host/kept.rs crates/bae-aex-runner/src/main.rs
+          python instrument.py
+          BAE_AEX_STAGED=1 python perf.py base
+      - if: ${{ !cancelled() }}
+        run: |
+          git checkout HEAD -- crates/bae-aex-runner/src/aegp/script.rs crates/bae-aex-runner/src/host.rs crates/bae-aex-runner/src/host/dialog.rs crates/bae-aex-runner/src/host/events.rs crates/bae-aex-runner/src/host/kept.rs crates/bae-aex-runner/src/main.rs crates/bae-aex/src/lib.rs crates/bae-aex/src/effect.rs crates/bae-aex-runner/examples/takes_memory.rs
+          python instrument.py
+          BAE_AEX_STAGED=1 python perf.py fixed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance
+          path: results/*.txt
+          retention-days: 2
