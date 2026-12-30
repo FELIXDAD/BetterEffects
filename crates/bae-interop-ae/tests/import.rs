@@ -1175,7 +1175,7 @@ fn aep_essential_graphics_of_text_animators() {
         .iter()
         .filter(|e| {
             let e = format!("{e:?}");
-            ["Offset", "Slide", "Essential", "not read from .aep"]
+            ["Offset", "Slide", "Essential", "cannot read this from .aep"]
                 .iter()
                 .any(|w| e.contains(w))
         })

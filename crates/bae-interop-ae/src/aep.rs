@@ -185,7 +185,7 @@ pub(crate) const LAYER_STYLES: &str = "ADBE Layer Styles";
 
 /// The report's words for what is not read yet (translated by the UI).
 const NOT_READ_YET: &str =
-    "not read from .aep files yet: export the project with the BAE script to bring it over";
+    "BAE cannot read this from .aep files yet; it may look different from After Effects";
 
 // ---------------------------------------------------------------- RIFX
 
