@@ -1,0 +1,7 @@
+# limit 2400
+m | build -p bae-aex-runner --examples
+m | -p bae-aex-runner --lib -- dialog_checks_out_the_current_item_without_an_idle_script
+m | -p bae-aex-runner --test wants_scene
+m | -p bae-aex --lib -- the_ramp_is_not_for_those_that_want_a_scene a_long_edit_is_not_idle_time a_press_is_known_from_its_beginning editor_bytes_survive_undo_redo_and_reopening slow_plugin_ overlapping_times_survive_a_change_of_main_input sliding_times_stay_in_place_and_are_checked_for_writes
+m | -p bae-ui-motion --lib -- a_slow_click_keeps_the_artwork a_slow_draw_keeps_one_press the_console_remains_clickable_after_reopening svg_physical_pixels
+m | -p bae-script --test scripts -- es5_panel_ resource_ blend_mode_numbers_round_trip_without_changing_the_project_schema
