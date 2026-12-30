@@ -1230,6 +1230,13 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Vec<Invocation> {
+        // Preferences ▸ Previews ▸ Built-in Replacements.
+        let searches = self
+            .prefs
+            .current()
+            .bool(bae_prefs::keys::QUICK_SEARCH_BY_BAE);
+        let off = (!searches).then(bae_ui_motion::quick_apply_console);
+        self.workbench.without_keys(off.into_iter().collect());
         // Preferences ▸ Appearance ▸ Use System Color Picker.
         bae_ui::color_picker::set_system_picker(
             ui.ctx(),
@@ -1513,6 +1520,16 @@ impl Workspace {
     /// What actions asked for since the last frame ([`bae_ui::Workbench::take_invocations`]).
     pub fn take_invocations(&mut self) -> Vec<Invocation> {
         self.workbench.take_invocations()
+    }
+
+    /// [`bae_ui::Workbench::step_back`].
+    pub fn step_back(&mut self, id: &str) -> Option<bae_ui::dock::FrameId> {
+        self.workbench.step_back(id)
+    }
+
+    /// [`bae_ui::Workbench::step_forward`].
+    pub fn step_forward(&mut self, frame: bae_ui::dock::FrameId) {
+        self.workbench.step_forward(frame);
     }
 
     /// Lets the focused panel and the workbench handle `inv`; returns it back if the

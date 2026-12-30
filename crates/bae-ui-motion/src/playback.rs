@@ -2473,7 +2473,14 @@ fn render_worker(
                     Err(RecvTimeoutError::Timeout) => {
                         engine.renderer.set_continuous_preview(false);
                         last = None;
-                        let Ok(job) = rx.recv() else {
+                        let job = match rx.recv_timeout(bae_render::Renderer::RESTS) {
+                            Err(RecvTimeoutError::Timeout) => {
+                                engine.renderer.rest();
+                                rx.recv().ok()
+                            }
+                            job => job.ok(),
+                        };
+                        let Some(job) = job else {
                             return;
                         };
                         engine.renderer.set_continuous_preview(true);
@@ -2866,8 +2873,10 @@ fn render_worker(
                         Some(publish_frame)
                     };
                     gpu.queue().on_submitted_work_done(move || {
-                        // Without GPU timestamps: from the later of the
-                        // render's start and the previous completion.
+                        // Without a clock on the GPU (on Apple's there is
+                        // none, [`bae_gpu::timer::FrameClock::start`]): from
+                        // the later of the render's start and the previous
+                        // completion.
                         let now = Instant::now();
                         let mut last = last_done.lock().unwrap();
                         let took = now - started.max(*last);

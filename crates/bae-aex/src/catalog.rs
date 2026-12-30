@@ -18,7 +18,6 @@ use bae_aex_host::scan::{
     Found, Installed, LEADS_NOWHERE, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan,
 };
 use bae_app::Owner;
-use bae_model::ColdCollect;
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
 use bae_render::effect::registry_id;
 use parking_lot::{Mutex, MutexGuard};
@@ -296,6 +295,8 @@ pub struct Unused {
     pub path: PathBuf,
     /// As the log has it: [`NotLoaded::of`] knows the usual ones.
     pub why: String,
+    /// The match names of the effects that are not there for it, where they are known.
+    pub effects: Vec<String>,
 }
 
 impl Unused {
@@ -494,7 +495,7 @@ pub struct Changes {
 }
 
 /// [`register_installed`] once more: what is in `known` as it is now stays untouched, what is
-/// gone goes, and what did not start is tried again.
+/// gone goes, and what did not start is tried again. `installed`: the list that is to have them.
 pub(crate) fn search_again(
     registries: &AppEffectRegistries,
     notices: &Notices,
@@ -502,10 +503,14 @@ pub(crate) fn search_again(
     cache_file: &CacheFile,
     folders: &[PathBuf],
     known: &Known,
+    installed: Option<&bae_app::InstalledEffects>,
 ) -> Changes {
     // (Whoever writes a project waits for what is being read now.)
     let (pending, registering) = bae_app::PendingRegistrations::start();
     pending.publish();
+    if let Some(installed) = installed {
+        installed.read_by(pending);
+    }
     let describe = describer(runner_exe, false);
     let (done, gone) = register_known(
         registries,
@@ -654,7 +659,11 @@ fn register_known(
         skipped,
         unread,
         general,
+        fx_console,
     } = found;
+    if let Some(fx_console) = fx_console {
+        crate::stay::found_fx_console(fx_console);
+    }
     let mut done = Registered {
         problems: skipped.iter().map(ToString::to_string).collect(),
         general: general.clone(),
@@ -663,6 +672,7 @@ fn register_known(
     let unused = skipped.into_iter().map(|s| Unused {
         path: s.path,
         why: s.why,
+        effects: Vec::new(),
     });
     *known.unused.lock() = unused.collect();
     let runner = stamp(runner_exe);
@@ -717,7 +727,9 @@ fn register_known(
     let files = general
         .iter()
         .map(|(_, path, f)| (path.clone(), f.names.clone()));
-    let effects = installed_effects(registries, &found);
+    // (Those that say themselves what they are come to it below.)
+    registering.tells(found.iter().map(told));
+    let effects = installed_effects(registries, registering.pending());
     let plugins = Arc::new(General::new(files.collect(), effects));
     plugins.install();
     cache.general = general.into_iter().map(|(_, path, f)| (path, f)).collect();
@@ -726,7 +738,11 @@ fn register_known(
             Ok(effects) => found.extend(effects),
             Err((why, new)) => {
                 done.problems.push(why.clone());
-                let unused = Unused { path, why };
+                let unused = Unused {
+                    path,
+                    why,
+                    effects: Vec::new(),
+                };
                 if new {
                     notices.post(unused.notice());
                 }
@@ -753,6 +769,26 @@ fn register_known(
         None => 1,
     };
     files.sort_by_cached_key(unread);
+    // (One that is not tried again, since it did not start, is none.)
+    let fails = |path: &PathBuf, effects: &[Installed], effect: &Installed| {
+        let stamp = stamp(path);
+        let crashes = cache.crashes.get(path);
+        let gave_up = crashes.is_some_and(|c| {
+            (c.stamp, c.runner) == (stamp, cache.runner) && c.times >= CRASHES_BEFORE_GIVING_UP
+        });
+        let blocked = cache.blocked.get(path);
+        let known = cache.files.get(path).filter(|f| f.stamp == stamp);
+        let known = known.filter(|f| f.stands(effects, again));
+        let failed =
+            known.and_then(|f| f.effects.get(effect.effect as usize).or(f.effects.first()));
+        (gave_up && !again)
+            || (blocked.is_some() && blocked == blocked_quarantine(path).as_ref())
+            || failed.is_some_and(Result::is_err)
+    };
+    registering.tells(files.iter().flat_map(|(path, effects)| {
+        let starts = effects.iter().filter(|e| !fails(path, effects, e));
+        starts.map(told)
+    }));
     let read = files.partition_point(|file| unread(file) == 0);
     let sure = files.partition_point(|file| unread(file) < 3);
     let learned = Arc::new(crate::learned::Learned::load(
@@ -811,60 +847,34 @@ fn register_known(
     (std::mem::take(&mut *scan.done.lock()), gone)
 }
 
-/// BAE's own effect `own` as AE says it to plug-ins, in AE's Chinese version if `chinese`
-/// (26.2.1 says 双向模糊, 模糊和锐化). Those AE has in no menu (the old ones it keeps for old
-/// projects, Paint, Puppet) are in a category that says so; FX Console leaves them out by it.
-/// The controls that come with presets have no category.
-fn as_in_ae(own: &bae_model::EffectDef, chinese: bool) -> InstalledEffect {
-    /// Layer ▸ Camera ▸ Create Stereo 3D Rig brings it.
-    const STEREO: &str = "ADBE Stereo 3D Controls";
-    let mut aes = bae_catalog::ae_effects().iter();
-    let known = aes.find(|e| e.match_name == own.match_name);
-    let category = match own.category.as_str() {
-        category if known.is_some() || own.plugin.is_some() => category,
-        _ if own.match_name == STEREO => "",
-        "" => "",
-        _ => bae_model::effect::UNLISTED,
-    };
-    let own_chinese = || Some(bae_effects::get(&own.match_name)?.info.name_zh.as_str());
-    let chinese_name = chinese.then(|| known.map(|e| e.name_zh).or_else(own_chinese));
-    let chinese_name = chinese_name.flatten().filter(|name| !name.is_empty());
-    let chinese_category = bae_i18n::translation(category).filter(|_| chinese);
-    InstalledEffect {
-        match_name: own.match_name.clone(),
-        name: chinese_name.unwrap_or(&own.name).to_owned(),
-        category: chinese_category.unwrap_or(category).to_owned(),
-        own: own.plugin.is_none(),
-    }
-}
-
-/// Lists the effects there are for a plug-in that asks for all: BAE's own and those of the
-/// plug-ins found, which AE has all before it starts any.
+/// Answers a plug-in that asks for all effects: BAE's own and those of the plug-ins that were found,
+/// which AE has all before it starts any ([`bae_effects::installed`]).
 fn installed_effects(
     registries: &AppEffectRegistries,
-    found: &[Installed],
+    pending: bae_app::PendingRegistrations,
 ) -> Box<bae_aex_host::general::Effects> {
-    let registries = registries.clone();
-    let of_files: Vec<InstalledEffect> = found
-        .iter()
-        .map(|f| InstalledEffect {
-            match_name: f.descriptor.match_name.as_str().to_owned(),
-            name: f.descriptor.name.clone(),
-            category: category(&f.descriptor.category).to_owned(),
-            own: false,
-        })
-        .collect();
+    let definitions = registries.definitions.clone();
     Box::new(move |chinese| {
-        let own = registries.definitions.snapshot();
-        let own = own.iter().map(|entry| as_in_ae(entry.item(), chinese));
-        let mut all: BTreeMap<String, InstalledEffect> = of_files
-            .iter()
-            .cloned()
-            .map(|e| (e.match_name.clone(), e))
-            .cold_map();
-        all.extend(own.map(|e| (e.match_name.clone(), e)));
-        all.into_values().collect()
+        let all = bae_effects::installed::list(&definitions, pending.waiting(), chinese);
+        let told = |e: bae_app::InstalledEffect| InstalledEffect {
+            own: (definitions.get(&registry_id(&e.match_name)))
+                .is_some_and(|def| def.plugin.is_none()),
+            match_name: e.match_name,
+            name: e.name,
+            category: e.category,
+        };
+        all.into_iter().map(told).collect()
     })
+}
+
+/// `found` by what its file says of it.
+fn told(found: &Installed) -> bae_app::InstalledEffect {
+    let is = &found.descriptor;
+    bae_app::InstalledEffect {
+        match_name: is.match_name.as_str().to_owned(),
+        name: is.name.clone(),
+        category: category(&is.category).to_owned(),
+    }
 }
 
 /// The effects of a file without a PiPL that can be read: it is asked, in a
@@ -1077,6 +1087,7 @@ impl Scan {
         drop(cache);
         // Why one of them is not there, nor from elsewhere.
         let mut failed = None;
+        let mut lacking = Vec::new();
         for installed in effects {
             // A file that could not be described has one error for all.
             let entry = described
@@ -1088,6 +1099,7 @@ impl Scan {
                     self.done.lock().problems.push(e.clone());
                     if !self.is_elsewhere(&installed, wanted) {
                         failed.get_or_insert_with(|| e.clone());
+                        lacking.push(installed.descriptor.match_name.as_str().to_owned());
                     }
                     continue;
                 }
@@ -1119,13 +1131,18 @@ impl Scan {
                     tracing::warn!("AE plug-in effect not registered: {e}");
                     self.done.lock().problems.push(e.clone());
                     failed.get_or_insert(e);
+                    lacking.push(name.to_owned());
                 }
             }
         }
         let Some(why) = failed else {
             return true;
         };
-        let unused = Unused { path, why };
+        let unused = Unused {
+            path,
+            why,
+            effects: lacking,
+        };
         if let Some(detail) = not_loaded {
             self.notices.post(Notice {
                 detail,
@@ -1206,8 +1223,8 @@ pub struct Replacement {
 
 /// Plugin Everything's Deep Glow 2 and Deep Glow.
 fn is_deep_glow(effect: &bae_model::EffectDef) -> bool {
-    // (The first one's match name is not known here for sure; its name is.)
-    effect.match_name == "PEDG2"
+    // (By its name too, should a version have another match name.)
+    ["PEDG", "PEDG2"].contains(&effect.match_name.as_str())
         || (effect.category == "Plugin Everything" && effect.name.starts_with("Deep Glow"))
 }
 
@@ -1342,80 +1359,6 @@ mod dialog_test;
 mod tests {
     use super::*;
 
-    /// AE's own effects as its Chinese version says them, others as they are; the old ones it
-    /// hides in the category it hides them in.
-    #[test]
-    fn plug_ins_are_told_of_effects_as_in_ae() {
-        let told_of =
-            |plugin: Option<&str>, match_name: &str, name: &str, category: &str, chinese| {
-                let own = bae_model::EffectDef {
-                    match_name: match_name.into(),
-                    name: name.into(),
-                    category: category.into(),
-                    plugin: plugin.map(|id| bae_model::effect::PluginRef {
-                        id: id.into(),
-                        version: String::new(),
-                    }),
-                    params: Vec::new(),
-                    thread_safe: true,
-                    gpu: true,
-                };
-                let said = as_in_ae(&own, chinese);
-                assert_eq!(said.match_name, match_name);
-                (said.name, said.category)
-            };
-        let told = |match_name: &str, name: &str, category: &str, chinese| {
-            told_of(None, match_name, name, category, chinese)
-        };
-        let is = |name: &str, category: &str| (name.to_owned(), category.to_owned());
-        let blur = |chinese| {
-            told(
-                "ADBE Bilateral",
-                "Bilateral Blur",
-                "Blur & Sharpen",
-                chinese,
-            )
-        };
-        assert_eq!(blur(true).0, "\u{53cc}\u{5411}\u{6a21}\u{7cca}");
-        assert_eq!(blur(false), is("Bilateral Blur", "Blur & Sharpen"));
-        let old = |chinese| told("ADBE Box Blur", "Box Blur", "Obsolete", chinese);
-        assert_eq!(old(false), is("Box Blur", "_Obsolete"));
-        assert_eq!(old(true).0, "\u{65b9}\u{6846}\u{6a21}\u{7cca}");
-        // Others' are as they say themselves.
-        let other = told_of(Some("vendor"), "Vendor", "Glow", "Vendor", true);
-        assert_eq!(other, is("Glow", "Vendor"));
-        // All of BAE's own, as AE 26.2.1 lists them (Chinese version, `app.effects`): those of
-        // its menu in their categories, the presets' controls in none, the rest hidden.
-        let menu: std::collections::HashSet<&str> = bae_catalog::ae_effects()
-            .iter()
-            .map(|e| e.match_name)
-            .collect();
-        let mut controls = 0;
-        for own in bae_effects::builtins().iter().map(|own| &own.info) {
-            let said = told(&own.match_name, &own.name, &own.category, true);
-            assert!(!said.0.is_empty(), "{}", own.match_name);
-            let hidden = said.1 == bae_model::effect::UNLISTED;
-            if menu.contains(own.match_name.as_str()) {
-                assert!(!hidden && !said.1.is_empty(), "{}", own.match_name);
-            } else {
-                assert!(hidden || said.1.is_empty(), "{}", own.match_name);
-            }
-            if said.1.is_empty() {
-                controls += 1;
-                assert!(!said.0.is_ascii(), "{}: {}", own.match_name, said.0);
-            }
-        }
-        assert!(controls > 40, "{controls}");
-        assert_eq!(
-            told("ADBE FreePin3", "Puppet", "Distort", false).1,
-            "_Obsolete"
-        );
-        assert_eq!(
-            told("ADBE Paint", "Paint", "Generate", false).1,
-            "_Obsolete"
-        );
-    }
-
     /// A first search, with `describe` instead of a runner.
     fn first_with(
         registries: &AppEffectRegistries,
@@ -1439,6 +1382,94 @@ mod tests {
             false,
         )
         .0
+    }
+
+    /// While plug-ins are read, scripts, plug-ins and the windows have all effects in their lists,
+    /// and the same once they are read; one that did not start then or earlier is not among them.
+    #[test]
+    fn effects_are_listed_before_they_are_read() {
+        use bae_aex_host::caps::EffectCaps;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let names = ["Slow", "Fast", "Broken"];
+        let found: Vec<Installed> = names
+            .map(|name| {
+                let path = root.join(format!("{name}.plugin"));
+                bae_aex_host::testing::effect_bundle(&path, &format!("Vendor {name}"), name, 1);
+                let file = bae_aex_host::binary::read_plugin(&path).unwrap();
+                Installed {
+                    path,
+                    effect: 0,
+                    descriptor: file.effects[0].clone(),
+                    in_ae: false,
+                }
+            })
+            .into();
+        let runner = root.join("runner");
+        std::fs::write(&runner, "1").unwrap();
+        // What a start lists while nothing is read yet, and then.
+        let start = || {
+            let registries = AppEffectRegistries {
+                definitions: Arc::new(bae_app::Registry::default()),
+                effects: Arc::new(bae_app::Registry::default()),
+            };
+            let (pending, registering) = bae_app::PendingRegistrations::start();
+            let (go_on, wait) = mpsc::channel::<()>();
+            let wait = Mutex::new(wait);
+            let describe: Describe = Box::new(move |path, _| {
+                let _ = wait.lock().recv_timeout(Duration::from_secs(10));
+                let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+                if name == "Broken" {
+                    return Ok(vec![Err(format!("{NOT_PROVIDED}A Suite v1"))]);
+                }
+                Ok(vec![Ok(EffectInfo {
+                    match_name: format!("Vendor {name}"),
+                    name,
+                    category: "Test".into(),
+                    caps: EffectCaps::default(),
+                    params: Vec::new(),
+                    options_button: None,
+                    idle: false,
+                })])
+            });
+            let list = || -> Vec<[String; 2]> {
+                let waiting = pending.waiting();
+                let all = bae_effects::installed::list(&registries.definitions, waiting, false);
+                all.into_iter().map(|e| [e.name, e.category]).collect()
+            };
+            std::thread::scope(|scope| {
+                let scan = scope.spawn(|| {
+                    first_with(
+                        &registries,
+                        &Notices::default(),
+                        &runner,
+                        &CacheFile::new(root.join("plugins.json")),
+                        found.clone().into(),
+                        registering,
+                        describe,
+                    )
+                });
+                assert!(pending.wait_until_known(Duration::from_secs(5)));
+                let before = list();
+                drop(go_on);
+                scan.join().unwrap();
+                assert!(pending.waiting().is_empty());
+                (before, list())
+            })
+        };
+        let is = |names: &[&str]| -> Vec<[String; 2]> {
+            let own = |name: &&str| [(*name).to_owned(), "Test".to_owned()];
+            names.iter().map(own).collect()
+        };
+        assert_eq!(
+            start(),
+            (is(&["Broken", "Fast", "Slow"]), is(&["Fast", "Slow"]))
+        );
+        // All are known the next time.
+        assert_eq!(start(), (is(&["Fast", "Slow"]), is(&["Fast", "Slow"])));
     }
 
     /// Searching again registers what is new or changed, takes away what is gone, and leaves

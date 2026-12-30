@@ -9,8 +9,16 @@ use bae_gpu::transfer::ImageData;
 
 use crate::error::RenderError;
 
+/// What [`write_noted`] writes its note under.
+const NOTE: &str = "Resolution";
+
 /// Writes tightly packed 8-bit RGBA rows to `path`.
 pub fn write_rgba8(path: &Path, image: &ImageData) -> Result<(), RenderError> {
+    write_noted(path, image, None)
+}
+
+/// [`write_rgba8`] with a word on the resolution it was drawn at, for [`about`].
+pub fn write_noted(path: &Path, image: &ImageData, note: Option<&str>) -> Result<(), RenderError> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
@@ -20,6 +28,9 @@ pub fn write_rgba8(path: &Path, image: &ImageData) -> Result<(), RenderError> {
     encoder.set_depth(png::BitDepth::Eight);
     // Fast compression: render output is written once and usually large.
     encoder.set_compression(png::Compression::Fast);
+    if let Some(note) = note {
+        let _ = encoder.add_text_chunk(NOTE.to_owned(), note.to_owned());
+    }
     let mut writer = encoder
         .write_header()
         .map_err(|e| RenderError::Other(format!("{}: {e}", path.display())))?;
@@ -30,6 +41,17 @@ pub fn write_rgba8(path: &Path, image: &ImageData) -> Result<(), RenderError> {
         .finish()
         .map_err(|e| RenderError::Other(format!("{}: {e}", path.display())))?;
     Ok(())
+}
+
+/// How large the PNG at `path` is, and its note ([`write_noted`]). Its pixels are not read.
+pub fn about(path: &Path) -> Result<(u32, u32, Option<String>), RenderError> {
+    let err = |e: &dyn std::fmt::Display| RenderError::Other(format!("{}: {e}", path.display()));
+    let file = std::io::BufReader::new(File::open(path)?);
+    let reader = png::Decoder::new(file).read_info().map_err(|e| err(&e))?;
+    let info = reader.info();
+    let texts = info.uncompressed_latin1_text.iter();
+    let mut note = texts.filter(|t| t.keyword == NOTE).map(|t| t.text.clone());
+    Ok((info.width, info.height, note.next_back()))
 }
 
 /// Reads an 8-bit RGBA (or RGB) PNG into tightly packed RGBA rows (tests and

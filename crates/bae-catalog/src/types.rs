@@ -16,6 +16,8 @@ pub struct AeEffect {
     /// GPU and channel depths as After Effects' Effects & Presets panel
     /// filters them (see `effects.tsv`).
     pub capabilities: u8,
+    /// Its place among those installed ([`installed_order`](super::installed_order)).
+    pub place: u16,
 }
 
 /// Who implements the command behind an entry (the AE-parity agents, see

@@ -3,9 +3,10 @@
 
 use loro::{ContainerID, ContainerTrait as _, ID, LoroMap, TreeID, ValueOrContainer};
 
-use super::{K_ATTRS, K_EXPR, K_NAME, K_VALUE, Node, Revert, Sublayer};
-use crate::attr::Expression;
+use super::{K_ATTRS, K_EXPR, K_KEYS, K_NAME, K_VALUE, Node, Revert, Sublayer, time_key};
+use crate::attr::{AttrSpec, Expression};
 use crate::path::PrimPath;
+use crate::time::Time;
 
 impl Sublayer {
     /// The key of an expression in the map of its attribute.
@@ -76,6 +77,24 @@ impl Sublayer {
         };
         let attrs = map(self.tree.get_meta(node).ok()?.get(K_ATTRS))?;
         map(attrs.get(attr))
+    }
+
+    /// Whether the value of the attribute, or one of the keyframes `below` has, was ever said
+    /// here. (Asked of an attribute that says none of them now.)
+    pub(crate) fn has_taken_away(&self, path: &PrimPath, attr: &str, below: &AttrSpec) -> bool {
+        let map = self.node_id(path).and_then(|node| self.map_of(node, attr));
+        let Some(map) = map else {
+            return false;
+        };
+        let keys = match map.get(K_KEYS) {
+            Some(ValueOrContainer::Container(loro::Container::Map(keys))) => Some(keys),
+            _ => None,
+        };
+        let was = |time: &Time| {
+            let keys = keys.as_ref();
+            keys.is_some_and(|keys| keys.get_last_editor(&time_key(*time)).is_some())
+        };
+        map.get_last_editor(K_VALUE).is_some() || below.keyframes.keys().any(was)
     }
 
     /// Who wrote the expression of the attribute in `map` last.

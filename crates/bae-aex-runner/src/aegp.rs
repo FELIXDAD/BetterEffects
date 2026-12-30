@@ -25,7 +25,7 @@ use crate::host::{Call, OtherEffect, When, call, running, unsupported};
 /// Suites AE always has whose functions the runner does not give yet:
 /// plug-ins get them, and every function says which one was called (its
 /// slot in the suite) and fails, so a log shows what to implement next.
-const STUBBED_SUITES: [&[u8]; 41] = [
+const STUBBED_SUITES: [&[u8]; 42] = [
     b"AEGP Stream Suite\0",
     b"AEGP Keyframe Suite\0",
     b"AEGP Dynamic Stream Suite\0",
@@ -67,13 +67,14 @@ const STUBBED_SUITES: [&[u8]; 41] = [
     b"AEGP Render Queue Item Suite\0",
     b"AEGP Output Module Suite\0",
     b"AEGP File Import Manager Suite\0",
+    b"AEGP Render Asyc Manager Suite\0",
 ];
 
 /// Function slots of a stubbed suite (more than any of them has).
 pub(crate) const STUB_SLOTS: usize = 64;
 /// Tables for suites AE has that the runner does not: a plug-in gets them as
 /// in AE, and is told when it calls one of their functions.
-const SPARE_TABLES: usize = 10;
+const SPARE_TABLES: usize = 9;
 
 /// A suite function slot. Stubs read the first eight integer arguments
 /// (registers or stack slots of the call; those a caller did not pass are
@@ -791,6 +792,8 @@ fn color_settings_suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_IsRGBColorProfile", profiles::is_rgb, Of, Is),
         f!("AEGP_SetWorkingColorSpace", profiles::set_working, Id, ae::AEGP_CompH, Of),
         f!("AEGP_DoesViewHaveColorSpaceXform", pictures::view_changes_colors, ae::AEGP_ItemViewP, Is),
+        f!("AEGP_XformWorkingToViewColorSpace", pictures::to_view_colors, ae::AEGP_ItemViewP, ae::AEGP_WorldH, ae::AEGP_WorldH),
+        f!("AEGP_GetBlendingTables", pictures::blending_tables, ae::PR_RenderContextH, *mut ae::PF_EffectBlendingTables),
         f!("AEGP_IsOCIOColorManagementUsed", ocio_used, Id, Is),
         f!("AEGP_GetOCIOConfigurationFile", ocio_configuration, Id, Text),
         f!("AEGP_GetOCIOConfigurationFilePath", ocio_file, Id, Text),
@@ -1007,10 +1010,12 @@ mod footage;
 mod hash;
 mod idle;
 mod idle_effects;
+mod item_sound;
 mod items;
 mod iterate;
 mod keyframes;
 mod keys_idle;
+pub(crate) mod later;
 mod layers;
 mod library;
 mod lights;
@@ -1144,6 +1149,8 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             (&raw const *render::OPTIONS_SUITE2).cast()
         }
         n if n == ae::kAEGPRenderOptionsSuite => pictures::options_suite(version)?,
+        n if n == ae::kAEGPItemViewSuite => pictures::view_suite(version)?,
+        n if n == ae::kAEGPRenderAsyncManagerSuite => later::suite(version)?,
         n if n == ae::kAEGPRenderSuite && v(ae::kAEGPRenderSuiteVersion1) => {
             (&raw const *render::RENDER_SUITE1).cast()
         }
@@ -1798,6 +1805,11 @@ static OWN: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::
 /// [`INSTALLED`] with every effect BAE has; those that have a key keep it.
 fn every_installed() -> std::sync::MutexGuard<'static, Vec<[String; 3]>> {
     static ASKED: std::sync::Once = std::sync::Once::new();
+    let known = || INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
+    // (In here already, or on the way: a window of the plug-in's was told something.)
+    if crate::general::asks() {
+        return known();
+    }
     ASKED.call_once(|| {
         let every = crate::general::effects();
         let own = every.iter().filter(|(_, own)| *own);
@@ -1807,7 +1819,7 @@ fn every_installed() -> std::sync::MutexGuard<'static, Vec<[String; 3]>> {
         let known: std::collections::HashSet<String> = all.iter().map(|n| n[0].clone()).collect();
         all.extend(every.filter(|n| !known.contains(&n[0])));
     });
-    INSTALLED.lock().unwrap_or_else(|e| e.into_inner())
+    known()
 }
 
 /// AEGP_GetIsInternalEffect: whether it comes with After Effects.
@@ -3307,6 +3319,12 @@ unsafe extern "C" fn driver_version<const MAJOR: i16, const MINOR: i16>(
     }
 }
 
+/// AEGP_GetMainHWND where there are none: AE (26.2.1, macOS) leaves what it is given as it is.
+#[cfg(not(windows))]
+unsafe extern "C" fn no_hwnd(_: *mut c_void) -> ae::A_Err {
+    ok()
+}
+
 fn utility_suite(version: i32) -> Option<*const c_void> {
     type Version = unsafe extern "C" fn(*mut ae::A_short, *mut ae::A_short) -> ae::A_Err;
     let mut given = application::given();
@@ -3318,6 +3336,11 @@ fn utility_suite(version: i32) -> Option<*const c_void> {
                 crate::host::dialog::main_hwnd,
                 unsafe extern "C" fn(*mut c_void) -> ae::A_Err
             ),
+        ),
+        #[cfg(not(windows))]
+        (
+            "AEGP_GetMainHWND",
+            slot!(no_hwnd, unsafe extern "C" fn(*mut c_void) -> ae::A_Err),
         ),
         (
             "AEGP_StartQuietErrors",

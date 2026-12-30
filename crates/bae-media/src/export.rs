@@ -130,7 +130,7 @@ pub enum PngCompression {
 pub enum VideoCodec {
     /// H.264 / AVC (hardware encoder). No alpha.
     H264,
-    /// H.265 / HEVC (hardware encoder). Alpha on macOS ("HEVC with alpha").
+    /// H.265 / HEVC (system encoder). Alpha on macOS ("HEVC with alpha").
     Hevc,
     /// Apple ProRes.
     ProRes(ProResProfile),
@@ -293,7 +293,7 @@ pub struct EncodeSettings {
     pub threads: Option<usize>,
     /// ProRes in the media engine where there is one (AE's Preferences ▸
     /// Export ▸ Enable Hardware Accelerated Encoding for ProRes); software
-    /// otherwise. H.264 / HEVC always use the hardware encoder.
+    /// otherwise. H.264 / HEVC prefer hardware encoding.
     pub hardware_prores: bool,
 }
 

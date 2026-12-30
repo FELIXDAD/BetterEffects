@@ -338,6 +338,35 @@ fn static_value<'a>(tree: &'a PrimTree, attr: &str) -> Option<&'a Value> {
     tree.spec.attrs.get(attr)?.value.as_ref()
 }
 
+/// Whether the text animator `tree` selects every character, all of it, at all times: it has no
+/// selector, or only Range Selectors as they are when they are added.
+fn selects_all(tree: &PrimTree) -> bool {
+    let whole = |selector: &PrimTree| {
+        let is = |attr: &str, usual: Value| {
+            let spec = selector.spec.attrs.get(attr);
+            spec.is_none_or(|spec| {
+                spec.keyframes.is_empty()
+                    && spec.expression.is_none()
+                    && spec.value.as_ref().is_none_or(|value| *value == usual)
+            })
+        };
+        let word = |text: &str| Value::Enum(text.into());
+        is("selector_type", word("range"))
+            && is("enabled", Value::Bool(true))
+            && is("mode", word("add"))
+            && is("shape", word("square"))
+            && [
+                ("start", 0.0),
+                ("end", 100.0),
+                ("offset", 0.0),
+                ("amount", 100.0),
+            ]
+            .into_iter()
+            .all(|(attr, usual)| is(attr, Value::Float(usual)))
+    };
+    tree.children.iter().all(whole)
+}
+
 /// The settings both BAE and the file call the same (interchange §6).
 /// A layer's unset attributes that AE has a property or setting for, at
 /// their schema default (for the layer's kind).
@@ -988,7 +1017,7 @@ impl Exporter {
             }
         }
         for (name, spec) in offsets {
-            if !self.offset_axis(&name, spec, &ctx, &mut attrs) {
+            if !self.offset_axis(&name, spec, selects_all(tree), &ctx, &mut attrs) {
                 self.unsupported(
                     "no_ae_equivalent",
                     path,
@@ -1332,11 +1361,13 @@ impl Exporter {
 
     /// Puts the font axis `name` of BAE up to 0.2.11, an offset from where the text's font is, into
     /// `attrs` as After Effects' number; whether that is the same: all of the text's fonts are at one
-    /// place on the axis, nothing else moves it, and no number is beyond the axis' ends.
+    /// place on the axis, and nothing else moves it. What is beyond an end of the axis is drawn as
+    /// that end: of characters that are all selected (`all`) that end is the number, but not on the way there.
     fn offset_axis(
         &mut self,
         name: &str,
         spec: &AttrSpec,
+        all: bool,
         ctx: &Ctx,
         attrs: &mut bae_model::AttrMap,
     ) -> bool {
@@ -1353,14 +1384,23 @@ impl Exporter {
             return false;
         }
         let mut out = self.property(spec, Conv::Same, ctx);
-        let mut within = true;
-        let values = out.value.iter_mut();
-        for value in values.chain(out.keyframes.values_mut().map(|key| &mut key.value)) {
+        // (Where the key before is on its way to, and where that ends up.)
+        let mut before: Option<(f64, f64)> = None;
+        let mut put = |value: &mut Value, stays: bool| {
             let to = own + value.as_f64().unwrap_or_default();
-            within &= (axis.min..=axis.max).contains(&to);
-            *value = Value::Float(to);
+            let end = to.clamp(axis.min, axis.max);
+            let same =
+                before.is_none_or(|(was, was_end)| (was, to) == (was_end, end) || was_end == end);
+            before = (!stays).then_some((to, end));
+            *value = Value::Float(end);
+            same && (all || to == end)
+        };
+        let mut same = out.value.iter_mut().all(|value| put(value, true));
+        for key in out.keyframes.values_mut() {
+            let stays = key.interp_out == bae_model::Interpolation::Hold;
+            same &= put(&mut key.value, stays);
         }
-        if !within {
+        if !same {
             return false;
         }
         let there = attrs
@@ -1611,6 +1651,43 @@ mod tests {
                 .unwrap_or_else(|| panic!("{p} in {path}"));
         }
         t
+    }
+
+    /// As it is added a selector takes all characters; with anything else set, not all or not wholly.
+    #[test]
+    fn only_a_selector_as_it_was_added_selects_all() {
+        let tree = |children| PrimTree {
+            name: "a".into(),
+            spec: Default::default(),
+            children,
+        };
+        let animator = |selector: &[(&str, AttrSpec)]| {
+            let mut child = tree(Vec::new());
+            for (name, spec) in selector {
+                child.spec.attrs.insert((*name).into(), spec.clone());
+            }
+            tree(vec![child])
+        };
+        let is = |value: Value| AttrSpec::with_value(value);
+        let mut keyed = is(Value::Float(100.0));
+        let key = bae_model::Keyframe::linear(Value::Float(0.0));
+        keyed.keyframes.insert(Time::ZERO, key);
+        assert!(selects_all(&tree(Vec::new())));
+        assert!(selects_all(&animator(&[])));
+        assert!(selects_all(&animator(&[
+            ("end", is(Value::Float(100.0))),
+            ("name", is(Value::String("Range Selector 1".into()))),
+        ])));
+        for (name, spec) in [
+            ("end", is(Value::Float(50.0))),
+            ("amount", is(Value::Float(50.0))),
+            ("end", keyed),
+            ("selector_type", is(Value::Enum("wiggly".into()))),
+            ("mode", is(Value::Enum("subtract".into()))),
+            ("enabled", is(Value::Bool(false))),
+        ] {
+            assert!(!selects_all(&animator(&[(name, spec)])), "{name}");
+        }
     }
 
     /// Text selectors in AE's places: a Range Selector's range in Index

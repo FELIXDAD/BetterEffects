@@ -26,6 +26,8 @@ TESTS = [
     ("change_scale", "eyes", 5, []),
     ("fetch_ahead", "eyes", 5, []),
     ("presets", "eyes", 20, []),
+    ("quick_apply", "eyes", 15, []),
+    ("quick_apply_keys", "eyes", 20, []),
     ("quiet_scripts", "eyes", 10, []),
     ("own_folders", "eyes", 15, []),
     ("import_from_ae", "eyes", 15, []),

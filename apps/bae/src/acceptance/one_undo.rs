@@ -256,6 +256,67 @@ fn seeds() -> std::ops::Range<u64> {
     told.map_or(1..2, |(a, b)| a.parse().unwrap()..b.parse().unwrap())
 }
 
+/// What the Animation menu adds to two texts at once is undone at once: an animator for each, or
+/// a part of the one something is selected in.
+#[test]
+fn what_two_texts_get_is_undone_once() {
+    use bae_motion::text_animators::{animators_of, selectors_of};
+    use bae_ui_motion::session::group_id;
+    let mut h = gui();
+    let text = "motion.layer.new.text";
+    comp_with(&mut h, &[text, text]);
+    let texts = h.state().layers();
+    let added = [
+        (motion::ADD_TEXT_SELECTOR, json!({"selector": "wiggly"})),
+        (motion::ANIMATE_TEXT, json!({"property": "opacity"})),
+    ];
+    let select = |h: &mut Ui, animators: bool| {
+        let stage = h.state().stage();
+        let all = texts.iter().flat_map(|l| animators_of(stage, l));
+        let groups = all.filter(|_| animators).filter_map(|a| group_id(&a));
+        let groups: Vec<String> = groups.collect();
+        let session = h.state().session();
+        let mut s = session.lock();
+        s.selected_layers = texts.clone();
+        s.selected_props.clear();
+        s.selected_keys.clear();
+        s.selected_groups = groups;
+    };
+    let choose = |h: &mut Ui, (id, params): &(&str, serde_json::Value)| {
+        h.state_mut()
+            .dispatch(Invocation::with_params(*id, params.clone()));
+    };
+    for what in &added {
+        select(&mut h, false);
+        let name = undone_once(&mut h, |h| choose(h, what)).unwrap();
+        assert!(name.is_some(), "{what:?} did nothing");
+    }
+    // Into the animators there are.
+    select(&mut h, false);
+    choose(
+        &mut h,
+        &(motion::ANIMATE_TEXT, json!({"property": "scale"})),
+    );
+    settle(&mut h);
+    for what in &added {
+        select(&mut h, true);
+        let name = undone_once(&mut h, |h| {
+            choose(h, what);
+            settle(h);
+            for text in &texts {
+                let stage = h.state().stage();
+                let animators = animators_of(stage, text);
+                assert_eq!(animators.len(), 1, "{what:?}");
+                let more = selectors_of(stage, &animators[0]).len() == 2
+                    || bae_motion::query::attr_spec(stage, &animators[0], "animator:opacity")
+                        .is_some();
+                assert!(more, "{what:?}");
+            }
+        });
+        assert!(name.unwrap().is_some());
+    }
+}
+
 #[test]
 fn what_is_done_once_to_several_layers_is_undone_once() {
     let all = std::env::var_os("BAE_ONE_UNDO_ALL").is_some();

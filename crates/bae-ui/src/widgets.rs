@@ -1121,7 +1121,7 @@ pub fn ae_slider(
     if let Some(p) = resp.interact_pointer_pos()
         && resp.is_pointer_button_down_on()
         && ui.input(|i| i.pointer.primary_down())
-        && max > min
+        && max != min
     {
         let t = f64::from(((p.x - left) / width).clamp(0.0, 1.0));
         let v = min + t * (max - min);
@@ -1130,7 +1130,8 @@ pub fn ae_slider(
             resp.mark_changed();
         }
     }
-    let t = if max > min {
+    // (The largest value may be at the left: AE's PF_ValueDisplayFlag_REVERSE.)
+    let t = if max != min {
         ((*value - min) / (max - min)).clamp(0.0, 1.0) as f32
     } else {
         0.0

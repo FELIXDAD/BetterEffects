@@ -27,8 +27,10 @@ mod dialogs;
 mod floating;
 #[cfg(any(target_os = "macos", windows))]
 mod font_changes;
+mod for_script;
 #[cfg(any(target_os = "macos", windows, test))]
 mod import_options;
+mod leaving;
 #[cfg(target_os = "macos")]
 mod mac_cursor;
 #[cfg(target_os = "macos")]
@@ -43,6 +45,8 @@ mod open_documents;
 mod play_report;
 mod pointer_size;
 mod project_read;
+#[cfg(any(target_os = "macos", windows))]
+mod quick_keys;
 mod redraws;
 #[cfg(any(windows, test))]
 mod save_guard;
@@ -65,6 +69,9 @@ mod win_save;
 #[cfg(windows)]
 mod win_stuck;
 mod window_state;
+
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) use dialogs::in_a_window;
 
 // The menu acceptance tests check the same labels as the native menu.
 #[cfg(all(test, any(target_os = "macos", windows)))]
@@ -256,9 +263,12 @@ enum UserEvent {
         dir: std::path::PathBuf,
         free: u64,
     },
-    /// A native menu item was chosen; with the modifiers of the key press when
-    /// its key equivalent fired ([`menu::key_equivalent_modifiers`]).
-    Menu(muda::MenuEvent, Option<egui::Modifiers>),
+    /// A native menu item was chosen; with the key press when its key
+    /// equivalent fired ([`menu::key_equivalent_press`]).
+    Menu(muda::MenuEvent, Option<menu::KeyPress>),
+    /// Control+Space was pressed, and the system kept it ([`quick_keys::taken`]).
+    #[cfg(target_os = "macos")]
+    ControlSpace,
     /// The GPU device was lost (not destroyed on purpose).
     DeviceLost,
     /// A screen reader or UI automation client asked for the accessibility
@@ -442,6 +452,14 @@ const MAX_DEVICE_RECOVERIES: u32 = 3;
 /// The single-instance lock and channel of the GUI.
 const INSTANCE: &str = "bae-gui";
 
+/// How long each thing that is taken down when BAE is quit may take ([`leaving`]).
+const TAKEN_DOWN_WITHIN: Duration = Duration::from_secs(5);
+/// And all that is left of it: with a large project a lot of memory.
+const ALL_WITHIN: Duration = Duration::from_secs(20);
+const ALL_IT_HAD: &str = "what BAE had open";
+const OTHER_STARTS: &str = "other starts of BAE";
+const NEW_VERSION: &str = "the new version";
+
 /// Runs the GUI until the window closes. Returns the process exit code.
 pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStore>) -> ExitCode {
     // The UI's system fonts load while the window and GPU are being set up.
@@ -505,7 +523,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     {
         let proxy = proxy.clone();
         muda::MenuEvent::set_event_handler(Some(move |event| {
-            let keys = menu::key_equivalent_modifiers();
+            let keys = menu::key_equivalent_press();
             menu::picked();
             let _ = proxy.send_event(UserEvent::Menu(event, keys));
         }));
@@ -746,6 +764,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     }
     let mut shell = Shell {
         aex_dialog: false,
+        aex_added: Default::default(),
         folders,
         folders_tried: false,
         aex_questions: None,
@@ -786,7 +805,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         gate_deadline: None,
         ui_passes: 0,
         accesskit_active: false,
-        exit_code: ExitCode::SUCCESS,
+        exit_code: 0,
         restart: false,
         restart_safe: false,
         restart_updated: false,
@@ -884,6 +903,12 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         return ExitCode::FAILURE;
     }
     muda::MenuEvent::set_event_handler(None::<fn(muda::MenuEvent)>);
+    #[cfg(windows)]
+    {
+        leaving::step("the windows", TAKEN_DOWN_WITHIN);
+        leaving::windows_end();
+    }
+    leaving::step("the list of recent files", TAKEN_DOWN_WITHIN);
     crate::recent::finish();
     let exit_code = shell.exit_code;
     let updates = shell.workspace.updates.take();
@@ -891,15 +916,15 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         && let Some(updates) = updates.as_ref().filter(|u| u.waits())
     {
         let project = shell.document.location().map(std::path::Path::to_owned);
-        let away = shell.document.take_put_away();
+        leaving::step(ALL_IT_HAD, ALL_WITHIN);
         drop(shell);
         // (It waits until this process has ended, with all it still writes.)
+        leaving::step(NEW_VERSION, leaving::STARTS_WITHIN);
+        drop(leaving::rest());
         if let Err(problem) = updates.finish(true, project.clone()) {
+            // (The BAE that opens again says why, in its box, and offers it again.)
             tracing::error!("the new version is not installed: {problem:?}");
-            rfd::MessageDialog::new()
-                .set_title(bae_platform::APP_NAME)
-                .set_description(problem.sentence())
-                .show();
+            leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
             drop(instance);
             let again = std::env::current_exe()
                 .and_then(|exe| std::process::Command::new(exe).args(project).spawn());
@@ -907,14 +932,15 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                 tracing::error!("cannot start again: {error}");
             }
         }
-        away.wait();
-        return exit_code;
+        leaving::wait_put_away();
+        return ExitCode::from(exit_code);
     }
     if shell.restart || shell.restart_safe {
         let safe = shell.restart_safe;
         let project = shell.document.location().map(std::path::Path::to_owned);
-        let away = shell.document.take_put_away();
+        leaving::step(ALL_IT_HAD, ALL_WITHIN);
         drop(shell);
+        leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
         drop(instance);
         let launched = std::env::current_exe().and_then(|exe| {
             let mut command = std::process::Command::new(exe);
@@ -925,6 +951,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         });
         // The window is gone: the system's message box says why.
         if let Err(error) = launched {
+            leaving::writes("the user reads why");
             rfd::MessageDialog::new()
                 .set_title(if safe {
                     tr("Start in Safe Mode...")
@@ -935,27 +962,31 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                 .show();
             return ExitCode::FAILURE;
         }
-        away.wait();
-        return exit_code;
+        leaving::wait_put_away();
+        return ExitCode::from(exit_code);
     }
     // The windows are gone and BAE can be started again; the edits still go
     // into the project's file, so it holds all of them wherever it is copied
     // to. (A process ended before that leaves them next to the file, for the
     // next one to open it.)
-    let away = shell.document.take_put_away();
     let last_words = shell.last_words.take();
+    leaving::step(ALL_IT_HAD, ALL_WITHIN);
     drop(shell);
+    leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
     drop(instance);
     if let Some(words) = last_words {
+        leaving::writes("the user reads why");
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
             .set_title(bae_platform::APP_NAME)
             .set_description(words)
             .show();
     }
-    away.wait();
+    leaving::wait_put_away();
+    leaving::step(NEW_VERSION, leaving::STARTS_WITHIN);
+    drop(leaving::rest());
     install_waiting(updates);
-    exit_code
+    ExitCode::from(exit_code)
 }
 
 /// BAE is closed: the new version that waits is there at the next start.
@@ -1012,6 +1043,7 @@ impl SmokeTest {
 
 struct Shell {
     aex_dialog: bool,
+    aex_added: aex_dialog::Added,
     /// Preferences ▸ Plug-in & Script Folders.
     folders: Option<crate::folders::Searcher>,
     /// A search there took folders that are not kept yet.
@@ -1141,7 +1173,7 @@ struct Shell {
     ui_passes: u64,
     /// A screen reader / automation client is reading the accesskit tree.
     accesskit_active: bool,
-    exit_code: ExitCode,
+    exit_code: u8,
     /// Start again after the window closes (Effect Manager's Restart).
     restart: bool,
     restart_safe: bool,
@@ -1235,7 +1267,7 @@ impl Shell {
         // resizing, rounded corners and shadow.
         let attributes = egui_winit::create_winit_window_attributes(
             &egui::Context::default(),
-            bae_ui::titlebar::viewport_builder(bae_platform::APP_NAME),
+            bae_ui::titlebar::viewport_builder(&self.document.title()),
         );
         // Hidden until the accesskit adapter exists (it must be created before
         // the window is first shown); `resumed` shows it.
@@ -1385,6 +1417,9 @@ impl Shell {
         if native_floating {
             floating::Floats::install(&self.floats);
         }
+        if cfg!(any(windows, target_os = "macos")) && self.smoke.is_none() {
+            bae_ui::native_menu::shown_everywhere(&egui_ctx);
+        }
         {
             // A floating window's pass runs in the main window's: any
             // viewport's repaint is a frame.
@@ -1486,7 +1521,7 @@ impl Shell {
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: &anyhow::Error) {
         tracing::error!("{error:#}");
         eprintln!("{}: {error:#}", bae_platform::BINARY_NAME);
-        self.exit_code = ExitCode::FAILURE;
+        self.exit_code = 1;
         event_loop.exit();
     }
 
@@ -1670,7 +1705,7 @@ impl Shell {
             // Edit ▸ Purge: the motion module empties the memory caches; the
             // undo steps and the disk cache belong to the shell.
             "motion.edit.purge" => self.purge(inv.params.get("what").and_then(|w| w.as_str())),
-            _ => match self.run_watched(&mut inv) {
+            _ => match self.run_to_its_end(event_loop, &mut inv) {
                 Outcome::Changed => {
                     let notes = self.document.take_edit_notes();
                     if let Some(taken) = self.app.resource::<Arc<crate::agent_feed::TakeOvers>>() {
@@ -2967,6 +3002,7 @@ impl Shell {
             } else if request == bae_ui::settings::IMPORT_SKIN {
                 self.import_skin();
             } else if request == crate::ae_import::CHOOSE_FOLDER {
+                let _away = dialogs::in_a_window();
                 let mut dialog = rfd::FileDialog::new();
                 if let Some(view) = &self.view {
                     dialog = dialog.set_parent(&*view.window);
@@ -2983,6 +3019,7 @@ impl Shell {
                         .pick_project()
                         .map(|p| crate::document::project_path(&p))
                 } else {
+                    let _away = dialogs::in_a_window();
                     let mut dialog = rfd::FileDialog::new();
                     if let Some(view) = &self.view {
                         dialog = dialog.set_parent(&*view.window);
@@ -3036,6 +3073,7 @@ impl Shell {
                 folder.map(|f| folders::without(draft, &f))
             }
             ADD => {
+                let _away = dialogs::in_a_window();
                 let mut dialog = rfd::FileDialog::new();
                 if let Some(view) = &self.view {
                     dialog = dialog.set_parent(&*view.window);
@@ -3056,6 +3094,7 @@ impl Shell {
     /// Preferences ▸ Appearance ▸ Skin ▸ Import…: a skin file becomes a
     /// custom skin (selected in the dialog, kept on OK).
     fn import_skin(&mut self) {
+        let _away = dialogs::in_a_window();
         let mut dialog = rfd::FileDialog::new().add_filter(tr("BAE Skin"), &["toml"]);
         if let Some(view) = &self.view {
             dialog = dialog.set_parent(&*view.window);
@@ -3079,6 +3118,7 @@ impl Shell {
         let Some((name, text)) = self.workspace.skin_to_export() else {
             return;
         };
+        let _away = dialogs::in_a_window();
         let mut dialog = rfd::FileDialog::new()
             .add_filter(tr("BAE Skin"), &["toml"])
             .set_file_name(format!("{name}.toml"));
@@ -3640,8 +3680,15 @@ impl Shell {
     /// the active comp and the project's revision; the scripts they run
     /// (AEGP_ExecuteScript) run in ExtendScript's main engine, as in AE.
     /// A plug-in busy rendering gets it on a later tick.
+    ///
+    /// The plug-in waits for its script meanwhile, and so for the menu commands the script
+    /// chooses ([`crate::script_commands`]). None of them waits for the plug-in: its dialogs and
+    /// what it is asked about a change have a process and a thread of their own
+    /// ([`Shell::ask_aex`], [`Shell::open_aex_dialog`]), a command of its own in the menus is only
+    /// sent to it (`bae_aex::stay::choose`), and a frame that needs it is planned again after a
+    /// moment. Its time limit begins anew after a script.
     #[cfg(any(target_os = "macos", windows))]
-    fn run_aex_idle(&mut self) {
+    fn run_aex_idle(&mut self, event_loop: &ActiveEventLoop) {
         // (Before [`Self::finish_for_plug_ins`] could see to it. Its event brings us back here.)
         if menu::on_the_way() {
             return;
@@ -3661,6 +3708,7 @@ impl Shell {
             && self.view.is_some()
             && let Some(owner) = self.owner_window()
         {
+            bae_aex::stay::keep_keys(quick_keys::kept(&self.workspace));
             let selected = || {
                 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
                 let mut hash = DefaultHasher::new();
@@ -3697,24 +3745,13 @@ impl Shell {
                 let group = bae_aex::effect::scripts::undo_group(plugin, step);
                 params[bae_model::UNDO_GROUP] = serde_json::json!(group);
             }
-            let inv = Invocation::with_params(bae_script::RUN_SCRIPT, params);
-            let (outcome, output) = self.document.run_with_output(&inv);
-            changed |= matches!(outcome, Outcome::Changed);
+            let (edited, report) = self.run_session_script(event_loop, params, false);
+            changed |= edited;
             let stamp = self.document.stage().revision();
-            let report = match serde_json::from_value::<bae_script::ScriptReport>(output) {
-                Ok(report) => report,
-                Err(e) => return (Err(e.to_string()), stamp),
-            };
-            for alert in &report.alerts {
-                self.workspace.alert(PendingAlert::new(Alert::ok(
-                    AlertKind::Warning,
-                    alert.as_str(),
-                )));
-            }
-            let result = match report.error {
+            let result = report.and_then(|report| match report.error {
                 Some(error) => Err(error),
                 None => Ok(bae_cep::bridge::eval_result(Ok(&report.result))),
-            };
+            });
             (result, stamp)
         });
         if changed {
@@ -3728,7 +3765,7 @@ impl Shell {
     /// What CEP pages asked: `evalScript` runs in ExtendScript, events go to
     /// every page, panels open and close; programs' output reaches its page.
     #[cfg(any(target_os = "macos", windows))]
-    fn run_cep_messages(&mut self) {
+    fn run_cep_messages(&mut self, event_loop: &ActiveEventLoop) {
         use bae_cep::bridge::{self, Message};
         use bae_cep::menu;
         let Some(extensions) = self.app.resource::<Arc<crate::cep::Extensions>>().cloned() else {
@@ -3743,7 +3780,7 @@ impl Shell {
         for (panel, loaded, message) in self.cep.take(posted.unwrap_or_default()) {
             match message {
                 Message::Eval { id, script } => {
-                    let result = self.cep_eval(&panel, &loaded, &script);
+                    let result = self.cep_eval(event_loop, &panel, &loaded, &script);
                     if id != 0 {
                         self.cep.run(&panel, &bridge::reply(id, &result));
                     }
@@ -3877,36 +3914,27 @@ impl Shell {
     #[cfg(any(target_os = "macos", windows))]
     fn cep_eval(
         &mut self,
+        event_loop: &ActiveEventLoop,
         panel: &bae_ui::PanelId,
         loaded: &crate::cep::Loaded,
         code: &str,
     ) -> String {
-        let session = self.cep_session(panel, loaded);
-        let inv = Invocation::with_params(
-            bae_script::RUN_SCRIPT,
-            serde_json::json!({
-                "session": session,
-                "source": code,
-                "name": loaded.extension.id,
-                "file": loaded.extension.script_path,
-                "time_limit": crate::cep::EVAL_TIME_LIMIT,
-            }),
-        );
-        let (outcome, output) = self.document.run_with_output(&inv);
-        if matches!(outcome, Outcome::Changed) {
+        let session = self.cep_session(event_loop, panel, loaded);
+        let params = serde_json::json!({
+            "session": session,
+            "source": code,
+            "name": loaded.extension.id,
+            "file": loaded.extension.script_path,
+            "time_limit": crate::cep::EVAL_TIME_LIMIT,
+        });
+        let (changed, report) = self.run_session_script(event_loop, params, true);
+        if changed {
             if let Some(menu) = &mut self.menu {
                 menu.set_undo_state(self.document.undo_state());
             }
             self.request_redraw();
         }
-        let report = serde_json::from_value::<bae_script::ScriptReport>(output).ok();
-        for alert in report.iter().flat_map(|r| &r.alerts) {
-            self.workspace.alert(PendingAlert::new(Alert::ok(
-                AlertKind::Warning,
-                alert.as_str(),
-            )));
-        }
-        match report {
+        match report.ok() {
             Some(report) if report.error.is_none() => {
                 bae_cep::bridge::eval_result(Ok(&report.result))
             }
@@ -3933,31 +3961,30 @@ impl Shell {
     /// extension. Extensions share AE's "main" engine unless the host script
     /// asks for its own with `#targetengine`.
     #[cfg(any(target_os = "macos", windows))]
-    fn cep_session(&mut self, panel: &bae_ui::PanelId, loaded: &crate::cep::Loaded) -> String {
+    fn cep_session(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        panel: &bae_ui::PanelId,
+        loaded: &crate::cep::Loaded,
+    ) -> String {
         if let Some(session) = self.cep_sessions.get(panel) {
             return session.clone();
         }
         let path = loaded.extension.script_path.as_ref();
         let session = path
-            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|p| bae_script::read_file(p).ok())
             .and_then(|source| bae_script::target_engine(&source))
             .unwrap_or_else(|| "main".to_owned());
         if let Some(path) = path {
-            let inv = Invocation::with_params(
-                bae_script::RUN_SCRIPT,
-                serde_json::json!({
-                    "session": session,
-                    "source": format!("$.evalFile({});", serde_json::json!(path)),
-                    "name": loaded.extension.id,
-                    "file": path,
-                    "time_limit": crate::cep::EVAL_TIME_LIMIT,
-                }),
-            );
-            let (_, output) = self.document.run_with_output(&inv);
-            if let Some(error) = serde_json::from_value::<bae_script::ScriptReport>(output)
-                .ok()
-                .and_then(said_where)
-            {
+            let params = serde_json::json!({
+                "session": session,
+                "source": format!("$.evalFile({});", serde_json::json!(path)),
+                "name": loaded.extension.id,
+                "file": path,
+                "time_limit": crate::cep::EVAL_TIME_LIMIT,
+            });
+            let (_, report) = self.run_session_script(event_loop, params, true);
+            if let Some(error) = report.ok().and_then(said_where) {
                 let error = bae_cep::quiet::quiet(&error);
                 tracing::warn!("CEP panel {}: host script: {error}", loaded.extension.id);
             }
@@ -4115,7 +4142,9 @@ impl Shell {
     fn quit(&mut self, event_loop: &ActiveEventLoop, inv: &Invocation) {
         let flag = |key: &str| inv.params.get(key).and_then(|v| v.as_bool()) == Some(true);
         let update = flag(crate::updates::RESTART);
-        if update && self.busy().is_some() {
+        let updates = self.workspace.updates.as_ref().filter(|_| update);
+        let is_free = updates.is_none_or(|updates| updates.may_restart());
+        if update && (self.busy().is_some() || !is_free) {
             self.request_redraw();
             return;
         }
@@ -4143,6 +4172,37 @@ impl Shell {
         if flag("restart_safe") {
             self.restart_safe = event_loop.exiting();
         }
+    }
+
+    /// BAE was quit: its windows go at once, whatever else there is to do.
+    fn take_windows_away(&self) {
+        if self.smoke.is_some() {
+            return;
+        }
+        let main = self.view.as_ref().map(|view| view.window.clone());
+        let floats: Vec<_> = self.floats.borrow().windows().cloned().collect();
+        for window in main.iter().chain(&floats) {
+            // (winit closes one only with the next message, and none is read any more.)
+            #[cfg(windows)]
+            if let Some(window) = dialogs::hwnd(window) {
+                leaving::off_the_screen(window);
+            }
+            #[cfg(not(windows))]
+            window.set_visible(false);
+        }
+    }
+
+    /// What is done for the user even where taking BAE down stands still: the version that waits
+    /// takes its place, and starts where BAE was restarted for it.
+    fn what_is_left(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        let finish = self.workspace.updates.as_ref()?.to_finish()?;
+        let restart = self.restart_updated;
+        let project = self.document.location().map(std::path::Path::to_owned);
+        Some(Box::new(move || {
+            if let Err(problem) = finish(restart, project.filter(|_| restart)) {
+                tracing::error!("the new version is not installed: {problem:?}");
+            }
+        }))
     }
 
     /// What goes on that ending BAE now would break off, for the box about a new version.
@@ -4536,10 +4596,8 @@ impl Shell {
             invocations.extend(open_files_invocation(&floats.take_dropped()));
             (floats.take_drawn(), floats.take_deltas())
         };
-        if native_floating {
-            self.native_menus
-                .extend(bae_ui::native_menu::take_requests(&view.egui_ctx));
-        }
+        self.native_menus
+            .extend(bae_ui::native_menu::take_requests(&view.egui_ctx));
         #[cfg(target_os = "macos")]
         {
             menu::sync_title_theme(&view.window);
@@ -5213,6 +5271,40 @@ fn pointer_over(window: &Window) -> Option<egui::Pos2> {
     }
 }
 
+/// Opens Quick Apply with Control+Space also where the system changes the input method with it,
+/// as FX Console does in After Effects. (A text field leaves it to that, but for the one of what it
+/// opens, `console`, which it closes.)
+#[cfg(target_os = "macos")]
+fn look_for_control_space(
+    event: &WindowEvent,
+    view: &WindowView,
+    workspace: &Workspace,
+    console: bool,
+    proxy: &Proxy,
+) {
+    use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+    match event {
+        WindowEvent::KeyboardInput { event: key, .. }
+            if key.physical_key == PhysicalKey::Code(KeyCode::Space) =>
+        {
+            quick_keys::taken::came();
+        }
+        WindowEvent::Focused(false) => quick_keys::taken::away(),
+        WindowEvent::ModifiersChanged(m) if m.state() == ModifiersState::CONTROL => {
+            let mut own = bae_ui::Chord::key(egui::Key::Space);
+            own.mac_ctrl = true;
+            let bound = quick_keys::opens(workspace).any(|c| c == own);
+            if bound && (console || !view.egui_ctx.text_edit_focused()) {
+                let proxy = proxy.clone();
+                quick_keys::taken::look(move || {
+                    let _ = proxy.send_event(UserEvent::ControlSpace);
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Gives `event` to a window's egui state, with the shell's key fixes
 /// (Shift+numpad keys, numpad keys of their own); returns egui-winit's
 /// response and where the event's egui events start in the state's input.
@@ -5721,6 +5813,11 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.cep.give_back_keyboard(viewport);
             }
         }
+        #[cfg(target_os = "macos")]
+        {
+            let console = bae_ui_motion::quick_apply_console_is_open(self.app.resources());
+            look_for_control_space(&event, view, &self.workspace, console, &self.proxy);
+        }
         if view.native && view.window.id() != id {
             self.float_event(event_loop, id, event);
             return;
@@ -5841,6 +5938,24 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.workspace.cache_free_space(&dir, free);
                 self.request_redraw();
             }
+            #[cfg(target_os = "macos")]
+            UserEvent::ControlSpace => {
+                let params = serde_json::json!({"console": true});
+                let inv = Invocation::with_params(bae_ui_motion::QUICK_APPLY, params);
+                let main = self.view.as_ref().is_some_and(|v| v.window.has_focus());
+                let front = main || self.floats.borrow().any_focused();
+                if front && bae_ui_motion::quick_apply_console_is_open(self.app.resources()) {
+                    bae_ui_motion::close_quick_apply_console(self.app.resources());
+                    self.request_redraw();
+                } else if front
+                    && self
+                        .workspace
+                        .accepts_native_menu(self.app.resources(), &inv)
+                {
+                    self.pending.push(inv);
+                    self.request_redraw();
+                }
+            }
             UserEvent::Menu(event, keys) => {
                 menu::arrived();
                 let id = event.id.as_ref();
@@ -5856,7 +5971,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 // The key equivalent fired on a chord with more modifiers than
                 // its own (⌃⌥8 on the ⌃8 item): the UI's keymap gets that press.
                 let chord = self.menu.as_ref().and_then(|m| m.contributed_chord(id));
-                if let Some(press) = menu::key_press_for_ui(chord, keys)
+                let view = self.view.as_ref();
+                let typing = view.is_some_and(|v| v.egui_ctx.text_edit_focused());
+                let asks = bae_ui_motion::quick_apply_asks_for_a_key(self.app.resources());
+                if let Some(press) = menu::key_press_for_ui(chord, keys, typing, asks)
                     && let Some(view) = self.view.as_mut()
                 {
                     view.egui_state.egui_input_mut().events.push(press);
@@ -5953,7 +6071,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::OpenFiles(paths) => {
                 if let Some(view) = &self.view {
                     view.window.set_minimized(false);
-                    view.window.focus_window();
+                    dialogs::to_front(&view.window);
                 }
                 // A file command like File > Open: `dispatch` runs it through
                 // `view_state::run_file_command`, so the project's comps are restored.
@@ -6038,9 +6156,9 @@ impl ApplicationHandler<UserEvent> for Shell {
             let drawn = self.ui_passes != self.cep_synced;
             self.sync_cep();
             self.run_panel_messages(event_loop, drawn);
-            self.run_cep_messages();
+            self.run_cep_messages(event_loop);
             self.finish_for_plug_ins(event_loop);
-            self.run_aex_idle();
+            self.run_aex_idle(event_loop);
         }
         self.run_pending(event_loop);
         self.work_on_pastes();
@@ -6095,8 +6213,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.request_redraw();
                 }
             }
+            let front = (self.view.as_ref()).is_some_and(|v| v.window.has_focus());
             let look = self.workspace.updates.as_mut();
-            let next = look.and_then(|updates| updates.tick(now));
+            let next = look.and_then(|updates| updates.tick(now, front));
             deadline = deadline.into_iter().chain(next).min();
         }
         if let Some(last) = self.last_resize {
@@ -6176,14 +6295,14 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        self.autosave.settle(&self.document);
-        if let Some(service) = &self.agents {
-            service.shutdown();
-        }
-        self.illustrator = None;
+        self.save_window_state();
+        self.take_windows_away();
+        leaving::begins(self.what_is_left());
         // What is still to send to the shared folder or hub goes out first
         // (Quit closed the link and asked already; this is every other way
         // out). Links quitting waited for are not waited for again.
+        leaving::writes("the project's edits");
+        self.autosave.settle(&self.document);
         self.document.stop_sharing();
         let deadline = Instant::now() + files::LINK_WAIT;
         self.document.wait_own_link(deadline);
@@ -6197,15 +6316,24 @@ impl ApplicationHandler<UserEvent> for Shell {
         if self.document.own_link_closing() {
             tracing::warn!("the project's edits still being written at exit");
         }
-        self.save_window_state();
-        // Drop GPU objects while the window still exists.
-        self.view = None;
+        leaving::puts_away(self.document.take_put_away());
         crate::session::end();
+        leaving::step("the agents' connections", TAKEN_DOWN_WITHIN);
+        if let Some(service) = &self.agents {
+            service.shutdown();
+        }
+        leaving::step("the connection to Illustrator", TAKEN_DOWN_WITHIN);
+        self.illustrator = None;
+        // Drop GPU objects while the window still exists.
+        leaving::step("the graphics card", TAKEN_DOWN_WITHIN);
+        self.view = None;
         // From the Dock: nothing after the event loop runs, so what is done there is done here.
         #[cfg(target_os = "macos")]
         if mac_quit::ends() {
             crate::recent::finish();
-            self.document.take_put_away().wait();
+            leaving::wait_put_away();
+            leaving::step(NEW_VERSION, leaving::STARTS_WITHIN);
+            drop(leaving::rest());
             install_waiting(self.workspace.updates.take());
         }
     }

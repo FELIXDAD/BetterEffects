@@ -938,6 +938,19 @@ impl Stage {
         self.replay(author, false)
     }
 
+    /// The group of the step [`Stage::undo`] would revert.
+    pub fn undo_group(&self, author: &AuthorId) -> Option<UndoGroup> {
+        self.undo.get(author)?.last()?.group
+    }
+
+    /// The step `author` just undid cannot be redone: it was one that was cancelled while it
+    /// was still going on (a dialog).
+    pub fn forget_undone(&mut self, author: &AuthorId) {
+        if let Some(redo) = self.redo.get_mut(author) {
+            redo.pop();
+        }
+    }
+
     /// Whether more than one has made steps here: a person and an agent.
     pub(crate) fn has_several_authors(&self) -> bool {
         self.undo.len() > 1
@@ -1403,6 +1416,11 @@ impl Transaction<'_> {
     /// both are one undo step ([`UndoGroup`]).
     pub fn join_undo_group(&mut self, group: UndoGroup) {
         self.undo_group = Some(group);
+    }
+
+    /// The group it is part of ([`Transaction::join_undo_group`]).
+    pub fn undo_group(&self) -> Option<UndoGroup> {
+        self.undo_group
     }
 
     /// Name the undo step (instead of the label the transaction started

@@ -13,7 +13,6 @@ use serde_json::json;
 
 use super::view3d::{View3d, ViewCamera};
 use crate::common;
-use crate::why;
 
 /// Catalog action ids.
 pub(crate) mod ids {
@@ -142,12 +141,24 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>) -> bool {
     };
     let size = DVec2::new(f64::from(ev.width), f64::from(ev.height));
     let only = (!all).then_some(selected.as_slice());
-    match view {
-        View3d::Active => {
-            let Some((i, layer)) = ev.camera.and_then(|i| Some((i, ev.layers.get(i)?))) else {
-                why::say(cx, &inv.id, why::NO_CAMERA);
-                return true;
-            };
+    // Without a camera layer Active Camera is the comp's default camera (AE 26.2.1).
+    let active = ev.camera.and_then(|i| Some((i, ev.layers.get(i)?)));
+    let read_only = bae_ui::ProjectReadOnly::of(cx.resources);
+    let view = match view {
+        View3d::Active if active.is_none() => {
+            if read_only {
+                let mut s = session.lock();
+                s.views3d
+                    .entry(comp.clone())
+                    .or_default()
+                    .switch(View3d::Default);
+            }
+            View3d::Default
+        }
+        view => view,
+    };
+    match (view, active) {
+        (View3d::Active, Some((i, layer))) => {
             let Some(cam) = layer.camera else {
                 return true;
             };
@@ -178,7 +189,7 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>) -> bool {
             }
             cx.invoke_with("attr.set_many", json!({ "edits": edits }));
         }
-        current => {
+        (current, _) => {
             let pts = points(&ev, only, None);
             let mut s = session.lock();
             let views = s.views3d.entry(comp).or_default();
@@ -210,8 +221,19 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>) -> bool {
                         .map(|(centre, scale)| ViewCamera::Ortho { centre, scale })
                 }
             };
-            if let Some(camera) = fitted {
-                views.set_camera(current, camera);
+            match fitted {
+                // The default camera is the comp's, in the project.
+                Some(ViewCamera::Perspective {
+                    position, target, ..
+                }) if current == View3d::Default && !read_only => {
+                    drop(s);
+                    let target = kept.is_none_or(|c| c.two_node).then_some(target);
+                    let edits =
+                        super::view3d::default_camera_edits(&ev.path, Some(position), target);
+                    cx.invoke_with("attr.set_many", json!({ "edits": edits }));
+                }
+                Some(camera) => views.set_camera(current, camera),
+                None => {}
             }
         }
     }
@@ -219,8 +241,7 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>) -> bool {
 }
 
 /// Whether Look at Selected / All Layers applies: a comp is active and, for
-/// Look at Selected, layers are selected (Active Camera without a camera
-/// layer does nothing: the default camera cannot move).
+/// Look at Selected, layers are selected.
 pub(crate) fn enabled(resources: &bae_app::Resources, all: bool) -> bool {
     let session = common::session(resources);
     let s = session.lock();

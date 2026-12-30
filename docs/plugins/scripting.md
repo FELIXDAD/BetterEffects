@@ -56,7 +56,7 @@ BAE 可以运行 After Effects 风格的脚本：用 JavaScript 写，对象模�
 |---|---|
 | `app.project` | 当前工程 |
 | `app.activeItem` | 当前活动项目 |
-| `app.findMenuCommandId(name)`、`app.executeCommand(id)` | 按菜单标题查询 AE 脚本命令编号，或用已知编号执行 BAE 对应菜单动作。老脚本常用的编号也认：2359（首选项，打开“脚本和表达式”页）、2104（帧另存为）、9000–9008（九种图层样式）、3744（移除全部图层样式）。不认得的编号什么也不做，在日志里写一行 |
+| `app.findMenuCommandId(name)`、`app.executeCommand(id)` | 按菜单标题查询 AE 脚本命令编号，或用已知编号执行 BAE 对应菜单动作。老脚本常用的编号也认：2359（首选项，打开“脚本和表达式”页）、2104（帧另存为）、9000–9008（九种图层样式）、3744（移除全部图层样式）。不认得的编号什么也不做，在日志里写一行。命令当场执行：看得到脚本刚设的选择、时间和打开的合成，下一行就能读到新图层和新的选择，撤销和重做也一样；菜单里灰着的什么也不做。换工程、保存和退出这几条等脚本跑完再做。AI 经 MCP 跑的 `script.run` 和 `bae --headless` 只有复制、剪切、粘贴、重复和图层样式，别的命令当场报错，不会留到脚本跑完再做：菜单命令按用户的选择做事，可能弹窗口，改动也不算 AI 的那一步；AI 用 `bae.commands.invoke(id, params)` |
 | `app.setTimeout(函数, 毫秒)`、`app.cancelTimeout(编号)`、`app.scheduleTask(代码, 毫秒, 重复)`、`app.cancelTask(编号)` | 过一会儿再运行：前者跑一次函数，后者跑一段代码，可以重复。脚本结束后照样运行；对话框开着、渲染队列在渲染时先等着 |
 | `app.settings.haveSetting(section, key)`、`getSetting`、`saveSetting` | 按分组读写字符串；设置随当前用户保存。单个值最多 1 MiB，全部设置合计最多 4 MiB；设置文件损坏时改名为 `jsx-settings.json.corrupt` 保留，脚本从空设置开始 |
 | `app.version`、`app.buildName` | BAE 版本 |
@@ -67,7 +67,7 @@ BAE 可以运行 After Effects 风格的脚本：用 JavaScript 写，对象模�
 
 | 成员 | 说明 |
 |---|---|
-| `items` | 全部项目（ItemCollection，`items[1]`、`items.length`） |
+| `items` | 全部项目（ItemCollection，`items[1]`、`items.length`），按名称排，文件夹里的跟在它后面 |
 | `numItems`、`item(i)` | 项目数、第 i 个项目 |
 | `activeItem` | 当前合成（CompItem），没有时为 `null` |
 | `rootFolder` | 根文件夹（FolderItem） |
@@ -131,6 +131,21 @@ BAE 可以运行 After Effects 风格的脚本：用 JavaScript 写，对象模�
 | `activeAtTime(t)` | 图层在时间 t 是否显示 |
 
 变换属性：`Anchor Point`、`Position`、`X Position`、`Y Position`、`Z Position`、`Scale`、`Orientation`、`X Rotation`、`Y Rotation`、`Rotation`（也叫 `Z Rotation`）、`Opacity`、`Point of Interest`，也可以用 AE 的 matchName（`ADBE Position`、`ADBE Opacity`……）或 `transform.position` 这种属性名。
+
+### 属性和效果的名字
+
+| 写法 | 中文版 AE | BAE（中文、英文界面一样） |
+|---|---|---|
+| `property("变换")("位置")`、`property("Transform")("Position")` | 都找得到 | 都找得到 |
+| `effect("滑块控制")("滑块")` | 找得到 | 找得到 |
+| `effect("Slider Control")("Slider")` | 返回 `null` | 找得到 |
+| `layer.property("Position")`，不经过“变换” | 找得到 | 找得到 |
+| `layer.property("位置")`，不经过“变换” | 返回 `null` | 返回 `null` |
+| `contents("填充 1")`、`("动画制作工具 1")` 这类带编号的名字 | 只认做它时界面的语言 | 一样 |
+| `Effects.addProperty("滑块控制")` | 可以 | 可以 |
+| 内容、动画制作工具、蒙版的 `addProperty("填充")` 这类中文名 | 不可以，用 match name | 不可以，用 match name |
+
+读到的 `name` 是界面的语言：中文界面里 `position.name` 是“位置”。`matchName` 不跟语言变，要给别人用的脚本请用它。
 
 ### PropertyGroup
 

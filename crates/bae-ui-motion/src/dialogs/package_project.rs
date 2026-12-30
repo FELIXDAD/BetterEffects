@@ -54,6 +54,7 @@ const SOURCES: [(Sources, &str); 4] = [
 
 const NOT_FOUND: &str = "Footage not found and not included:";
 const OTHER_PROJECTS: &str = "Other projects it refers to, not included:";
+const EFFECT_FILES: &str = "Files its effects use, not included:";
 const NOT_TRIMMED: &str = "Movies that cannot be trimmed, included whole:";
 const TRIM_FAILED: &str = "Movies whose trimming failed, included whole:";
 const NOT_SMALLER: &str = "Movies that trimming does not make smaller, included whole:";
@@ -107,6 +108,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (NOT_FOUND, "找不到、没有放进去的素材:"),
     (" and {n} more", " 等，另有 {n} 个"),
     (OTHER_PROJECTS, "引用的其他项目，没有放进去:"),
+    (EFFECT_FILES, "效果自己用到的文件，没有放进去:"),
     (NOT_TRIMMED, "这些影片不能修剪，放进去的是整个文件:"),
     (TRIM_FAILED, "这些影片修剪失败，放进去的是整个文件:"),
     (NOT_SMALLER, "这些影片修剪后不会变小，放进去的是整个文件:"),
@@ -678,6 +680,7 @@ pub(super) fn warnings(report: &PackageReport) -> Vec<String> {
                 let projects = report.external_projects.join(", ");
                 format!("{} {projects}", tr(OTHER_PROJECTS))
             }
+            WarningCode::EffectFiles => format!("{} {}", tr(EFFECT_FILES), w.message),
             WarningCode::TrimNotAvailable
             | WarningCode::TrimFailed
             | WarningCode::TrimNotSmaller => {

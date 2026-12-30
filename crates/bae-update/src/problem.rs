@@ -27,7 +27,8 @@ pub enum Problem {
     NotAPackage,
     /// The user changed this copy, and did not say that it is to be replaced.
     OwnCopy,
-    /// These programs of its folder run: another BAE, one that an agent uses, a plug-in's.
+    /// These programs of its folder run: another BAE, one that an agent uses, a plug-in's
+    /// ([`Problem::who`] says which).
     InUse(String),
     /// Another BAE of this user gets it at the moment.
     Elsewhere,
@@ -53,18 +54,6 @@ impl Problem {
         }
     }
 
-    /// [`Problem::InUse`], of those of `running` that are not the step's own.
-    pub(crate) fn in_use(running: &[(u32, PathBuf)], place: &crate::Place) -> Self {
-        let mut names: Vec<_> = running
-            .iter()
-            .filter(|(_, program)| !program.starts_with(&place.waiting))
-            .filter_map(|(_, program)| Some(program.file_name()?.to_string_lossy().into_owned()))
-            .collect();
-        names.sort();
-        names.dedup();
-        Problem::InUse(names.join(", "))
-    }
-
     /// Whether it is the new version that does not work here; everything else may go well the
     /// next time.
     pub fn of_the_version(&self) -> bool {
@@ -82,6 +71,14 @@ impl Problem {
                 | Problem::InUse(_)
                 | Problem::Elsewhere
         )
+    }
+
+    /// Whom the user has to close first.
+    pub fn who(&self) -> Option<String> {
+        match self {
+            Problem::InUse(programs) => Some(crate::others::named(programs)),
+            _ => None,
+        }
     }
 
     pub fn sentence(&self) -> String {
@@ -103,8 +100,13 @@ impl Problem {
             Problem::NotAPackage => tr("This copy of BAE did not come from a package, so it cannot update itself.").into(),
             Problem::OwnCopy => tr("This copy of BAE was changed, so it was not replaced.").into(),
             Problem::InUse(programs) => {
-                tr("{programs} is still running and uses BAE’s files. The update is installed when BAE is closed and that has ended.")
-                    .replace("{programs}", programs)
+                let named = crate::others::named(programs);
+                // (It begins the sentence.)
+                let mut rest = named.chars();
+                let first = rest.next().into_iter().flat_map(char::to_uppercase);
+                let named: String = first.chain(rest).collect();
+                tr("{programs} is open and uses BAE’s files. Close it first, then BAE can be updated.")
+                    .replace("{programs}", &named)
             }
             Problem::Elsewhere => tr("Another BAE is downloading this version right now.").into(),
             Problem::DoesNotStart(why) => {
@@ -167,8 +169,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "这一份 BAE 不是从安装包来的，不能自己更新。",
     ),
     (
-        "{programs} is still running and uses BAE’s files. The update is installed when BAE is closed and that has ended.",
-        "{programs} 还在运行，占着 BAE 的文件。等它结束，退出 BAE 时就会装上。",
+        "{programs} is open and uses BAE’s files. Close it first, then BAE can be updated.",
+        "{programs}还开着，占着 BAE 的文件。先把它关掉，就能更新了。",
     ),
     (
         "The new version does not start on this computer: {why}",

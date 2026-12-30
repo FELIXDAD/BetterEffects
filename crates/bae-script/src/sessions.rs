@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::host::{self, RunState};
+use crate::host::{self, RunState, UndoRun, Versions};
 use crate::interactive::Request;
+use crate::{ScriptReport, Waits};
 
 type Reply = Result<Value, String>;
 
@@ -26,10 +27,30 @@ struct Session {
     scope: Arc<crate::RunScope>,
 }
 
+/// A session whose script waits for a menu command ([`Waits`]).
+struct Waiting {
+    session: Session,
+    /// Tells the script to go on.
+    reply: mpsc::SyncSender<(Reply, Versions)>,
+    versions: Versions,
+    step: bae_model::UndoGroup,
+    undo: UndoRun,
+    report: ScriptReport,
+    output_bytes: usize,
+}
+
+/// How serving a run ended.
+enum Served {
+    Done(Reply),
+    /// It chose the menu command of this number.
+    Waits(u64, mpsc::SyncSender<(Reply, Versions)>),
+}
+
 /// The open sessions, by name (an app resource).
 #[derive(Clone, Default)]
 pub struct ScriptSessions {
     sessions: Arc<Mutex<HashMap<String, Session>>>,
+    waiting: Arc<Mutex<HashMap<String, Waiting>>>,
     tasks: Arc<Mutex<Tasks>>,
 }
 
@@ -69,6 +90,7 @@ impl ScriptSessions {
     /// Ends session `name`: its globals go.
     pub fn close(&self, name: &str) {
         self.sessions.lock().unwrap().remove(name);
+        self.waiting.lock().unwrap().remove(name);
         self.tasks
             .lock()
             .unwrap()
@@ -181,6 +203,10 @@ impl ScriptSessions {
         name: &str,
         source: String,
     ) -> Reply {
+        // (A menu command that runs a script in the engine of the script that chose it.)
+        if self.waiting.lock().unwrap().contains_key(name) {
+            return Err("a script of this session waits for a menu command".into());
+        }
         let limit = state.env.time_limit.unwrap_or(crate::TIME_LIMIT);
         let taken = self.sessions.lock().unwrap().remove(name);
         let session = match taken {
@@ -190,14 +216,68 @@ impl ScriptSessions {
         if session.code.send(source).is_err() {
             return Err(ENDED.into());
         }
-        let result = session.serve(state, limit);
-        if result.as_ref().err().is_none_or(|e| e != ENDED) {
-            self.sessions
-                .lock()
-                .unwrap()
-                .insert(name.to_owned(), session);
-        }
-        result
+        self.part(state, name, session, limit)
+    }
+
+    /// The menu command the script of session `name` waits for is done: goes on with it, in
+    /// the same undo step.
+    pub(crate) fn go_on(&self, state: &mut RunState<'_, '_, '_>, name: &str) -> Reply {
+        let Some(waiting) = self.waiting.lock().unwrap().remove(name) else {
+            return Err(ENDED.into());
+        };
+        state.tx.join_undo_group(waiting.step);
+        state.step = Some(waiting.step);
+        state.undo = waiting.undo;
+        state.report = waiting.report;
+        state.output_bytes = waiting.output_bytes;
+        // The host code's caches start over.
+        state.resume(waiting.versions);
+        let answer = (Ok(Value::Null), state.versions());
+        waiting.reply.send(answer).map_err(|_| ENDED)?;
+        let limit = state.env.time_limit.unwrap_or(crate::TIME_LIMIT);
+        self.part(state, name, waiting.session, limit)
+    }
+
+    /// Serves the run of `session` until it ends or waits, and keeps the session.
+    fn part(
+        &self,
+        state: &mut RunState<'_, '_, '_>,
+        name: &str,
+        session: Session,
+        limit: Duration,
+    ) -> Reply {
+        let (menu, reply) = match session.serve(state, limit)? {
+            Served::Done(result) => {
+                if result.as_ref().err().is_none_or(|e| e != ENDED) {
+                    let mut sessions = self.sessions.lock().unwrap();
+                    sessions.insert(name.to_owned(), session);
+                }
+                return result;
+            }
+            Served::Waits(menu, reply) => (menu, reply),
+        };
+        let step = state.step();
+        let so_far = ScriptReport {
+            name: state.report.name.clone(),
+            waits: Some(Waits {
+                menu,
+                window: None,
+                step,
+            }),
+            ..ScriptReport::default()
+        };
+        let waiting = Waiting {
+            session,
+            reply,
+            versions: state.versions(),
+            step,
+            undo: state.undo,
+            report: std::mem::replace(&mut state.report, so_far),
+            output_bytes: state.output_bytes,
+        };
+        let mut all = self.waiting.lock().unwrap();
+        all.insert(name.to_owned(), waiting);
+        Ok(Value::Null)
     }
 }
 
@@ -219,8 +299,8 @@ impl Session {
     }
 
     /// Serves the run's host calls against this command's transaction until
-    /// the run ends.
-    fn serve(&self, state: &mut RunState<'_, '_, '_>, limit: Duration) -> Reply {
+    /// the run ends or waits.
+    fn serve(&self, state: &mut RunState<'_, '_, '_>, limit: Duration) -> Result<Served, String> {
         state.scope = self.scope.clone();
         let start = Instant::now();
         loop {
@@ -229,8 +309,15 @@ impl Session {
                 .recv_timeout((limit + Duration::from_secs(1)).saturating_sub(start.elapsed()))
                 .map_err(|_| ENDED)?;
             match request {
-                Request::Done(result) => return result,
+                Request::Done(result) => return Ok(Served::Done(result)),
                 Request::Host(method, args, reply) => {
+                    if state.waits
+                        && method == "desktopDialog"
+                        && args["op"] == "menu"
+                        && let Some(menu) = args["args"]["id"].as_u64()
+                    {
+                        return Ok(Served::Waits(menu, reply));
+                    }
                     let result = host::call(state, &method, &args);
                     reply.send((result, state.versions())).map_err(|_| ENDED)?;
                 }

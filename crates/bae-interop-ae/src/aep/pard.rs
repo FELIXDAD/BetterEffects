@@ -348,8 +348,10 @@ fn unset_param(mn: &str, pard: &[u8]) -> Option<Unset> {
             let (value, items, default) = (f.u32(56)?, f.u16(60)?, f.u16(62)?);
             // A menu the plug-in fills while it runs (OCIO's color spaces):
             // the definition's one item and default say nothing, its value
-            // is where the plug-in starts it.
-            let chosen = if (1..=u32::from(items)).contains(&value) {
+            // is where the plug-in starts it (`value > items`). Otherwise,
+            // including `value == 0` left unset in a plug-in's `parT`, use
+            // `default`.
+            let chosen = if value <= u32::from(items) {
                 u32::from(default)
             } else {
                 value
@@ -828,6 +830,20 @@ mod tests {
                             0,
                             &[(56, &index(3)), (60, &[0, 3]), (62, &[0, 2])],
                         ),
+                        pard(
+                            POPUP,
+                            "ZeroValueMenu",
+                            0,
+                            0,
+                            &[(56, &index(0)), (60, &[0, 24]), (62, &[0, 6])],
+                        ),
+                        pard(
+                            POPUP,
+                            "DynamicMenu",
+                            0,
+                            0,
+                            &[(56, &index(42)), (60, &[0, 1]), (62, &[0, 1])],
+                        ),
                         pard(COLOR, "Color", 0, 0, &[(60, &[255, 255, 0, 51])]),
                         pard(POINT, "At", 0, 0, &[(68, &fixed(50.0)), (72, &fixed(25.0))]),
                         pard(GROUP_START, "Group", 0, 0, &[]),
@@ -848,11 +864,13 @@ mod tests {
                 ("Mixed-0003".to_owned(), number(30.0)),
                 ("Mixed-0004".to_owned(), number(1.0)),
                 ("Mixed-0005".to_owned(), number(2.0)),
+                ("Mixed-0006".to_owned(), number(6.0)),
+                ("Mixed-0007".to_owned(), number(42.0)),
                 (
-                    "Mixed-0006".to_owned(),
+                    "Mixed-0008".to_owned(),
                     Unset::Value(Value::Color([1.0, 0.0, 0.2, 1.0]))
                 ),
-                ("Mixed-0007".to_owned(), Unset::Point(vec![0.5, 0.25])),
+                ("Mixed-0009".to_owned(), Unset::Point(vec![0.5, 0.25])),
             ]
         );
     }

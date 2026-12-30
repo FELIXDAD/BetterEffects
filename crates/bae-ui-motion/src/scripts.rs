@@ -537,7 +537,7 @@ pub struct ScriptActions {
 
 impl ScriptActions {
     fn run_file(&self, cx: &mut PanelContext<'_>, path: &Path) {
-        let source = match std::fs::read_to_string(path) {
+        let source = match bae_script::read_file(path) {
             Ok(s) => s,
             Err(e) => {
                 let message = format!(

@@ -947,14 +947,15 @@ fn expression_and_wiggly_text_selectors() {
         &mut tl,
         Invocation::with_params(ids::ANIMATE_TEXT, json!({"property": "opacity"})),
     ));
-    // Expression and Wiggly from the Animation menu.
+    let animator = bae_motion::text_animators::animators_of(&h.stage, &text)[0].clone();
+    // Expression and Wiggly from the Animation menu: into the selected animator.
     for kind in ["expression", "wiggly"] {
+        h.session().lock().selected_groups = vec![crate::session::group_id(&animator).unwrap()];
         h.apply(&h.action(
             &mut tl,
             Invocation::with_params(ids::ADD_TEXT_SELECTOR, json!({"selector": kind})),
         ));
     }
-    let animator = bae_motion::text_animators::animators_of(&h.stage, &text)[0].clone();
     let selectors = bae_motion::text_animators::selectors_of(&h.stage, &animator);
     assert_eq!(selectors.len(), 3);
     let labels: Vec<String> = match crate::props::layer_tree(&h.stage, &text)
@@ -1300,4 +1301,91 @@ fn a_text_effect_point_follows_a_null_in_composition_space() {
     let mut evaluator = bae_anim::Evaluator::new();
     let point = crate::common::current_value(&mut evaluator, &h.stage, &fx, attr, Time::ZERO);
     assert_eq!(point, Some(Value::Vec2([213., 118.])));
+}
+
+/// The error that is asked for in the viewer by a click, and the Timeline in the same frame.
+struct Magnifier(bae_anim::AttrError, TimelinePanel);
+
+impl bae_ui::Panel for Magnifier {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut bae_ui::PanelContext<'_>) {
+        let session = crate::common::session(cx.resources);
+        assert!(ui.input(|i| i.pointer.any_click()));
+        crate::reveal::go_to_error(cx, &session, &self.0);
+        self.1.ui(ui, cx);
+    }
+}
+
+/// The magnifier of the error bar gets to a property wherever it is: of a shy layer while those
+/// are hidden, folded, left out by a search; the cursor is on the line of the error. The layer is
+/// hidden again with the next one that is selected.
+#[test]
+fn an_error_is_found_wherever_it_is() {
+    for locked in [false, true] {
+        let mut h = H::new();
+        let layer = h.layer.clone();
+        let other = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "null"}))["path"]);
+        let source = "var a = 1;\nnope * a;\na";
+        h.run(
+            "attr.set_expression",
+            json!({"path": layer, "attr": ROT, "source": source}),
+        );
+        let on = |h: &mut H, path: &PrimPath, attr: &str| {
+            let value = json!({"type": "bool", "value": true});
+            h.run(
+                "attr.set",
+                json!({"path": path, "attr": attr, "value": value}),
+            );
+        };
+        let comp = h.comp.clone();
+        on(&mut h, &layer, "shy");
+        on(&mut h, &comp, "hide_shy_layers");
+        if locked {
+            on(&mut h, &layer, "locked");
+        }
+        let mut tl = TimelinePanel::default();
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let shown = |tl: &TimelinePanel| {
+            let rows = &tl.rows.as_ref().unwrap().rows;
+            let mut rows_of = rows.iter().map(|r| &r.kind);
+            let text = rows_of.any(|r| matches!(r, crate::timeline::RowKind::Expression { .. }));
+            (rows.len(), text)
+        };
+        assert_eq!(shown(&tl), (1, false));
+        let only = crate::session::Reveal::Props(vec![(layer.clone(), ROT.to_owned())]);
+        tl.folded.insert(layer.clone(), only);
+        tl.search = "nothing has this name".into();
+
+        let error = bae_anim::AttrError {
+            prim: layer.clone(),
+            attr: ROT.into(),
+            message: "ReferenceError: nope is not defined".into(),
+            line: Some(2),
+        };
+        // (With a button nothing in the Timeline answers to.)
+        let button = |pressed| Event::PointerButton {
+            pos: pos2(900.0, 5.0),
+            button: egui::PointerButton::Extra1,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut both = Magnifier(error, tl);
+        h.frame(
+            &mut both,
+            vec![button(true), button(false)],
+            Modifiers::NONE,
+        );
+        let mut tl = both.1;
+        for _ in 0..3 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        assert!(shown(&tl).1, "locked: {locked}");
+        let (_, _, text, at) = tl.expr_caret.clone().expect("it is being edited");
+        assert_eq!((&text[..], at), (source, 11..11));
+        let selected = h.session().lock().selected_layers.clone();
+        assert_eq!(selected.is_empty(), locked);
+
+        h.session().lock().selected_layers = vec![other];
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        assert_eq!(shown(&tl), (1, false));
+    }
 }

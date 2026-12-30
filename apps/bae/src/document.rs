@@ -1088,7 +1088,7 @@ impl Document {
     }
 
     /// Window title: project name, with AE's `*` after it while there are unsaved
-    /// changes ("BAE - MyFilm.bae *").
+    /// changes ("BAE <version> - MyFilm.bae *").
     /// A version shown read-only follows ("… - Version 2 (Read Only)").
     pub fn title(&self) -> String {
         let mark = if self.is_dirty() { " *" } else { "" };
@@ -1105,10 +1105,21 @@ impl Document {
             format!(" - {}", tr("{name} (Read Only)").replace("{name}", &v.name))
         });
         format!(
-            "{} - {}{mark}{branch}{viewing}",
+            "{} {} - {}{mark}{branch}{viewing}",
             bae_platform::APP_NAME,
+            bae_platform::VERSION,
             self.display_name()
         )
+    }
+
+    /// The group of the user's last step ([`bae_model::Stage::undo_group`]).
+    pub fn undo_group(&self) -> Option<bae_model::UndoGroup> {
+        self.project.stage.undo_group(&self.author)
+    }
+
+    /// What was just undone was a step still going on ([`bae_model::Stage::forget_undone`]).
+    pub fn forget_undone(&mut self) {
+        self.project.stage.forget_undone(&self.author);
     }
 
     /// Labels for the Edit menu: `(can_undo, undo label, can_redo, redo label)`.
@@ -5928,6 +5939,11 @@ mod tests {
     fn dirty_follows_the_model_versions() {
         let dir = tempfile::tempdir().unwrap();
         let mut doc = Document::new(None);
+        let version = bae_platform::VERSION;
+        assert_eq!(
+            doc.title(),
+            format!("BAE {version} - {}", doc.display_name())
+        );
         assert!(!doc.is_dirty(), "a new project has no changes");
         // Reading does not count as a change; a failed command neither.
         let _ = doc.stage().prim(&"/Nothing".parse().unwrap());
@@ -5942,10 +5958,14 @@ mod tests {
         assert!(!doc.title().ends_with('*'));
         create(&mut doc, "/Comp1");
         assert!(doc.is_dirty());
-        assert!(doc.title().ends_with(" *"), "{}", doc.title());
+        assert_eq!(
+            doc.title(),
+            format!("BAE {version} - {} *", doc.display_name())
+        );
         doc.save_as(&dir.path().join("a.bae")).unwrap();
         assert!(!doc.is_dirty());
         assert_eq!(doc.display_name(), "a.bae");
+        assert_eq!(doc.title(), format!("BAE {version} - a.bae"));
         // Undo after a save is a change again (the saved file has the comp).
         doc.run(&Invocation::new(ids::UNDO));
         assert!(doc.is_dirty());

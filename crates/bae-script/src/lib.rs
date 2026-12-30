@@ -40,19 +40,21 @@ mod lists;
 mod native;
 pub mod panel;
 mod panel_program;
+mod script_file;
 mod sessions;
 mod text_ranges;
 pub use interactive::{ScriptWindow, ScriptWindows, TOO_MANY_TASKS, go_on};
 #[doc(hidden)]
 pub use native::COLLECT_ALWAYS;
 pub use panel_program::PanelProgram;
+pub use script_file::{read_file, read_files_with};
 pub use sessions::{ScriptSessions, target_engine};
 
 pub use engine::{CompiledModule, prepare_module, prewarm};
 
 use std::sync::{Arc, Mutex};
 
-use bae_app::{AppBuilder, AppModule, Registry};
+use bae_app::{AppBuilder, AppModule, InstalledEffect, InstalledEffects, Registry};
 use bae_model::{
     AuthorId, CommandError, CommandRegistry, DynCommand, EffectDef, PrimPath, Stage, StageEvent,
     Time, Transaction,
@@ -62,6 +64,11 @@ use serde::{Deserialize, Serialize};
 
 /// Id of [`RunScript`].
 pub const RUN_SCRIPT: &str = "script.run";
+
+/// The error of a menu command (`app.executeCommand`) in a script an AI runs. Such a command is
+/// the user's: it works on what they have selected and may open a dialog before them, and what it
+/// changes would not be the AI's step. Not done later instead: the script would go on without it.
+pub const NO_MENU_COMMANDS: &str = "app.executeCommand runs only Copy, Cut, Paste, Duplicate and the layer styles in a script an AI runs: use bae.commands.invoke(id, params) for the rest";
 
 /// What a script run produced.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -94,6 +101,40 @@ pub struct ScriptReport {
     /// The name passed to the first `app.beginUndoGroup`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo_group: Option<String>,
+    /// The script is not at its end: it waits for this ([`RunScriptParams::waits`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub waits: Option<Waits>,
+}
+
+/// The menu command a script chose (`app.executeCommand`), as AE does it: at once, with the
+/// selection, the time and the comp the script has just set. Whoever runs the script does it and
+/// has it go on ([`Waits::goes_on`]): the script sees what the command did.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Waits {
+    /// Its number (`app.findMenuCommandId`).
+    pub menu: u64,
+    /// The interactive run that waits; else it is a session's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
+    /// The undo step it is part of.
+    pub step: bae_model::UndoGroup,
+}
+
+impl Waits {
+    /// Turns the `script.run` parameters that ran the script into those with which it goes on.
+    pub fn goes_on(&self, params: &mut serde_json::Value) {
+        match self.window {
+            Some(id) => {
+                let done = serde_json::json!({ "value": null });
+                *params = serde_json::json!({ "window": id, "event": done, "waits": true });
+            }
+            None => {
+                params["source"] = "".into();
+                params["goes_on"] = true.into();
+            }
+        }
+    }
 }
 
 /// Looks up a command by id.
@@ -361,7 +402,7 @@ fn new_state<'a, 'e, 't>(
         selected_keys: Vec::new(),
         selected_items: Vec::new(),
         selection_changed: false,
-        effect_defs: None,
+        installed: None,
         opened: None,
         active_now: None,
         generation: 0,
@@ -378,6 +419,7 @@ fn new_state<'a, 'e, 't>(
         undo: host::UndoRun::default(),
         step: None,
         file: None,
+        waits: false,
     }
 }
 
@@ -470,12 +512,43 @@ pub fn standard_commands(defs: Arc<Registry<EffectDef>>) -> CommandRegistry {
 }
 
 /// Looks up an effect definition by match name, else by display name (AE's
-/// `addProperty` and `layer.effect()` accept both).
+/// `addProperty` and `layer.effect()` accept both), in English or as a Chinese
+/// AE has it.
 pub fn find_effect(defs: &Registry<EffectDef>, name: &str) -> Option<Arc<EffectDef>> {
     bae_motion::effect::find_def(defs, name).or_else(|| {
-        let all = defs.snapshot();
-        let mut all = all.iter().map(|e| e.item());
-        all.find(|d| d.name.eq_ignore_ascii_case(name)).cloned()
+        let snapshot = defs.snapshot();
+        let all = || snapshot.iter().map(|e| e.item());
+        let found = all().find(|d| d.name.eq_ignore_ascii_case(name));
+        let chinese = || {
+            // (One that is the same in Chinese was found.)
+            let mut all = all().filter(|_| !name.is_ascii());
+            all.find(|d| bae_anim::default_effect_names(&d.match_name).contains(&name.to_owned()))
+        };
+        found.or_else(chinese).cloned()
+    })
+}
+
+/// How long a script waits until it is known which plug-ins there are. After Effects has read all of
+/// them before it runs any; BAE looks through their folders when it starts, which is soon done.
+pub(crate) const FOUND_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether a script means `effect` with `name`: AE takes both of its names.
+pub(crate) fn is_called(effect: &InstalledEffect, name: &str) -> bool {
+    effect.match_name == bae_model::effect::registered_name(name)
+        || effect.name.to_lowercase() == name.to_lowercase()
+}
+
+/// The effects of `defs` alone, for who has no list.
+fn registered(defs: Arc<Registry<EffectDef>>) -> InstalledEffects {
+    InstalledEffects::new(move |waiting| {
+        let there = defs.snapshot();
+        let said = |def: &EffectDef| InstalledEffect {
+            match_name: def.match_name.clone(),
+            name: def.name.clone(),
+            category: def.category.clone(),
+        };
+        let there = there.iter().map(|e| said(e.item()));
+        there.chain(waiting).collect()
     })
 }
 
@@ -546,6 +619,16 @@ pub struct RunScriptParams {
     #[serde(default)]
     #[schemars(skip)]
     pub by_agent: bool,
+    /// Whoever runs this does what the script waits for before anything else
+    /// ([`ScriptReport::waits`]). Else a menu command a session chooses is done after the run,
+    /// and an interactive run waits for it in [`ScriptWindows::windows`].
+    #[serde(default)]
+    #[schemars(skip)]
+    pub waits: bool,
+    /// What the session waited for is done: its script goes on (`source` is not read).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub goes_on: bool,
 }
 
 /// What to tell somebody who writes the standard's JavaScript about `source`:
@@ -601,6 +684,8 @@ pub struct RunScript {
     sessions: ScriptSessions,
     commands: ScriptRegistry,
     defs: Arc<Registry<EffectDef>>,
+    /// All effects there are; `None`: those of `defs`.
+    installed: Option<InstalledEffects>,
     console: ScriptConsole,
     view: Option<Arc<dyn ScriptView>>,
 }
@@ -619,6 +704,7 @@ impl RunScript {
             sessions: ScriptSessions::default(),
             commands: ScriptRegistry::Standalone(standard_commands(defs.clone())),
             defs,
+            installed: None,
             console: ScriptConsole::default(),
             view: None,
         }
@@ -634,6 +720,18 @@ impl RunScript {
     pub fn with_application(mut self, application: Arc<dyn ScriptApplication>) -> Self {
         self.application = Some(application);
         self
+    }
+
+    /// The effect a script calls `name`. One of a plug-in that waits to be read is read first: the
+    /// script has it from the list.
+    fn effect(&self, name: &str) -> Option<Arc<EffectDef>> {
+        find_effect(&self.defs, name).or_else(|| {
+            let installed = self.installed.as_ref()?;
+            let all = installed.all(FOUND_WITHIN);
+            let is = all.iter().find(|e| is_called(e, name))?;
+            installed.read(&is.match_name);
+            find_effect(&self.defs, &is.match_name)
+        })
     }
 
     fn command(&self, id: &str) -> Option<Arc<dyn DynCommand>> {
@@ -657,7 +755,7 @@ impl bae_model::Command for RunScript {
         p: RunScriptParams,
     ) -> Result<ScriptReport, CommandError> {
         let commands = |id: &str| self.command(id);
-        let effects = |name: &str| find_effect(&self.defs, name);
+        let effects = |name: &str| self.effect(name);
         // (A session's are a panel's own.)
         let written_for_this = !p.by_user && p.session.is_none() && p.window.is_none();
         let warnings = match written_for_this && native::enabled() {
@@ -706,12 +804,17 @@ impl bae_model::Command for RunScript {
         state.application = self.application.as_deref();
         state.sessions = Some(&self.sessions);
         state.engine_name = p.session.as_deref();
-        state.effect_defs = Some(self.defs.clone());
+        let installed = self.installed.clone();
+        state.installed = Some(installed.unwrap_or_else(|| registered(self.defs.clone())));
         state.file = p.file;
         state.by_user = p.by_user;
         state.by_agent = p.by_agent;
+        state.waits = p.waits;
         let result = if let Some(session) = &p.session {
-            self.sessions.run(&mut state, session, p.source)
+            match p.goes_on {
+                true => self.sessions.go_on(&mut state, session),
+                false => self.sessions.run(&mut state, session, p.source),
+            }
         } else if let Some(windows) = self
             .windows
             .as_ref()
@@ -758,7 +861,10 @@ impl bae_model::Command for RunScript {
         }
         state.report.warnings = warnings;
         let report = state.report;
-        self.console.put(report.clone());
+        // (One that waits is told at its end, all of it.)
+        if report.waits.is_none() {
+            self.console.put(report.clone());
+        }
         Ok(report)
     }
 }
@@ -803,6 +909,7 @@ impl AppModule for ScriptModule {
                 .clone(),
             commands: ScriptRegistry::Application(Arc::downgrade(&commands)),
             defs,
+            installed: app.resource::<InstalledEffects>().cloned(),
             console,
             view: app.resource::<Arc<dyn ScriptView>>().cloned(),
         };
@@ -899,6 +1006,211 @@ mod tests {
             _: &serde_json::Value,
         ) -> Result<serde_json::Value, String> {
             Err(format!("no {op} here"))
+        }
+    }
+
+    /// The app in Chinese.
+    struct Chinese;
+
+    impl ScriptApplication for Chinese {
+        fn locale(&self) -> &'static str {
+            "zh_CN"
+        }
+        fn render_samples(
+            &self,
+            _: &Stage,
+            _: RunChanges<'_>,
+            _: &PrimPath,
+            _: Time,
+            _: &Arc<bae_anim::ImageSamples>,
+        ) -> Result<(), String> {
+            Err("no pictures here".into())
+        }
+        fn call(
+            &self,
+            _: &RunScope,
+            _: &Stage,
+            op: &str,
+            _: &serde_json::Value,
+        ) -> Result<serde_json::Value, String> {
+            Err(format!("no {op} here"))
+        }
+    }
+
+    /// The names of a Slider Control, as the app's effects have them.
+    struct Names;
+
+    impl bae_anim::EffectParams for Names {
+        fn default_names(&self, match_name: &str) -> Vec<String> {
+            let slider = match_name == "ADBE Slider Control";
+            let names = slider.then(|| ["Slider Control", "滑块控制"].map(String::from));
+            names.into_iter().flatten().collect()
+        }
+        fn chinese_names(&self, match_name: &str) -> Vec<(u32, String)> {
+            let slider = match_name == "ADBE Slider Control";
+            slider.then(|| (1, "滑块".into())).into_iter().collect()
+        }
+        fn id(&self, _: &str, _: &str) -> Option<u32> {
+            None
+        }
+        fn name(&self, _: &str, _: u32) -> Option<String> {
+            None
+        }
+        fn count(&self, _: &str) -> Option<usize> {
+            None
+        }
+        fn id_at(&self, _: &str, _: usize) -> Option<u32> {
+            None
+        }
+        fn position(&self, _: &str, _: u32) -> Option<usize> {
+            None
+        }
+    }
+
+    /// What `source` says in the app in Chinese, or without an app (in English).
+    fn said(chinese: bool, source: &str) -> serde_json::Value {
+        bae_anim::set_effect_params(Arc::new(Names));
+        let defs = Arc::new(Registry::<EffectDef>::new());
+        let slider = bae_model::EffectParamDef {
+            id: 1,
+            name: "Slider".into(),
+            match_name: Some("ADBE Slider Control-0001".into()),
+            kind: bae_model::ParamKind::Angle,
+            default: Some(bae_model::Value::Float(0.0)),
+            flags: Default::default(),
+        };
+        let slider = EffectDef {
+            match_name: "ADBE Slider Control".into(),
+            name: "Slider Control".into(),
+            category: String::new(),
+            plugin: None,
+            params: vec![slider],
+            thread_safe: true,
+            gpu: false,
+        };
+        let owner = bae_app::Owner::plugin("test");
+        defs.register(owner, "slider", slider).unwrap();
+        let mut reg = standard_commands(defs.clone());
+        let application = chinese.then(|| Arc::new(Chinese) as Arc<dyn ScriptApplication>);
+        reg.register(RunScript {
+            application,
+            ..RunScript::standalone(defs)
+        })
+        .unwrap();
+        let author = AuthorId::new("user:test").unwrap();
+        let params = serde_json::json!({ "source": source });
+        let out = reg.execute(&mut Stage::new(), &author, RUN_SCRIPT, params);
+        let report: ScriptReport = serde_json::from_value(out.unwrap().output).unwrap();
+        assert_eq!(report.error, None, "{:?}", report.log);
+        report.result
+    }
+
+    /// Scripts written for a Chinese After Effects ask for its names: they are found, in an app in
+    /// English too, and the English ones in a Chinese app. What a script reads is in the language
+    /// of the app. (AE 26.2.1 in Chinese: only an effect is added by its Chinese name.)
+    #[test]
+    fn properties_have_their_chinese_names_too() {
+        let source = r#"
+            var c = app.project.items.addComp("C", 100, 100, 1, 1, 24);
+            var l = c.layers.addSolid([0, 0, 0], "S", 9, 9, 1, 1), all = l.property("效果"), r = [];
+            function says(p) { r.push(p ? p.matchName + " " + p.name : String(p)); }
+            r.push(all.canAddProperty("滑块控制"), all.canAddProperty("滑块"));
+            says(all.addProperty("滑块控制")); says(all.addProperty("Slider Control"));
+            says(l.effect("滑块控制")("滑块")); says(l.effect("Slider Control 2")("Slider"));
+            says(l.effect("滑块控制 2").property(1)); says(l.effect("滑块控制 3"));
+            all.property(2).name = "速度"; says(l.effect("速度")("滑块"));
+            says(l.property("变换")("位置")); says(l("变换")("Position")); says(l.transform.property("位置"));
+            says(l["变换"]["不透明度"]); says(l.transform.opacity);
+            says(l.property("Position")); says(l.property("位置"));
+            says(l.property("变换").property("旋转")); l.threeDLayer = true;
+            says(l.property("变换").property("Z 轴旋转")); says(l.property("变换").property("X 轴旋转"));
+            var m = l.property("蒙版"); says(m); r.push(m.canAddProperty("蒙版"));
+            says(m.addProperty("Mask").property("蒙版羽化"));
+            var t = c.layers.addText("x"); says(t.property("文本").property("源文本"));
+            says(t.property("Source Text"));
+            var a = t.property("文本").property("动画制作工具").addProperty("ADBE Text Animator");
+            says(a.property("选择器").addProperty("ADBE Text Selector").property("高级"));
+            var s = c.layers.addShape().property("内容"); r.push(s.canAddProperty("填充"));
+            says(s.addProperty("ADBE Vector Graphic - Fill").property("颜色"));
+            r"#;
+        let said = |chinese| -> Vec<String> {
+            let all = said(chinese, source);
+            let all = all.as_array().unwrap().iter();
+            all.map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+                .collect()
+        };
+        let expected = |chinese: bool| -> Vec<String> {
+            let name = |match_name: &str, names: [&str; 2]| {
+                format!("{match_name} {}", names[usize::from(chinese)])
+            };
+            let slider = || name("ADBE Slider Control-0001", ["Slider", "滑块"]);
+            let effect = |n: &str| {
+                let name = name("ADBE Slider Control", ["Slider Control", "滑块控制"]);
+                format!("{name}{n}")
+            };
+            let position = || name("ADBE Position", ["Position", "位置"]);
+            let opacity = || name("ADBE Opacity", ["Opacity", "不透明度"]);
+            let text = || name("ADBE Text Document", ["Source Text", "源文本"]);
+            vec![
+                "true".into(),
+                "false".into(),
+                effect(""),
+                effect(" 2"),
+                slider(),
+                slider(),
+                slider(),
+                "null".into(),
+                slider(),
+                position(),
+                position(),
+                position(),
+                opacity(),
+                opacity(),
+                position(),
+                "null".into(),
+                name("ADBE Rotate Z", ["Rotation", "旋转"]),
+                name("ADBE Rotate Z", ["Z Rotation", "Z 轴旋转"]),
+                name("ADBE Rotate X", ["X Rotation", "X 轴旋转"]),
+                name("ADBE Mask Parade", ["Masks", "蒙版"]),
+                "false".into(),
+                name("ADBE Mask Feather", ["Mask Feather", "蒙版羽化"]),
+                text(),
+                text(),
+                name("ADBE Text Range Advanced", ["Advanced", "高级"]),
+                "false".into(),
+                name("ADBE Vector Fill Color", ["Color", "颜色"]),
+            ]
+        };
+        for chinese in [false, true] {
+            assert_eq!(said(chinese), expected(chinese));
+        }
+    }
+
+    /// Every property of every kind of layer is found by the name it shows and by its English one.
+    #[test]
+    fn a_property_is_found_by_the_name_it_shows() {
+        let source = r#"
+            var c = app.project.items.addComp("C", 100, 100, 1, 1, 24), lost = [], n = 0;
+            var solid = c.layers.addSolid([0, 0, 0], "S", 9, 9, 1, 1), text = c.layers.addText("x"), shape = c.layers.addShape();
+            solid.threeDLayer = true; solid.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+            solid.property("ADBE Effect Parade").addProperty("ADBE Slider Control");
+            var a = text.property("ADBE Text Properties").property("ADBE Text Animators").addProperty("ADBE Text Animator");
+            a.property("ADBE Text Animator Properties").addProperty("ADBE Text Position 3D");
+            a.property("ADBE Text Selectors").addProperty("ADBE Text Selector"); a.property("ADBE Text Selectors").addProperty("ADBE Text Wiggly Selector");
+            var items = ["Group", "Shape - Rect", "Shape - Ellipse", "Shape - Star", "Graphic - Fill", "Graphic - Stroke", "Filter - Trim", "Filter - Repeater"];
+            for (var i = 0; i < items.length; i++) shape.property("ADBE Root Vectors Group").addProperty("ADBE Vector " + items[i]);
+            function walk(g) {
+                for (var i = 1; i <= g.numProperties; i++) {
+                    var p = g.property(i), there = g.property(p.name); n++;
+                    if (!there || there.name !== p.name) lost.push(p.matchName + " " + p.name);
+                    if (p.propertyType !== PropertyType.PROPERTY) walk(p);
+                }
+            }
+            var layers = [solid, text, shape, c.layers.addCamera("K", [1, 1]), c.layers.addLight("L", [1, 1]), c.layers.addNull()];
+            for (i = 0; i < layers.length; i++) walk(layers[i]);
+            [n > 400, lost.join("\n")]"#;
+        for chinese in [false, true] {
+            assert_eq!(said(chinese, source), serde_json::json!([true, ""]));
         }
     }
 
@@ -1072,6 +1384,87 @@ mod tests {
         );
         let times: Vec<f64> = heard.0.lock().unwrap().iter().map(|(_, t)| *t).collect();
         assert_eq!(times, [3.0, 3.0, 1.0, 1.0, 2.0, 4.0, 3.0]);
+    }
+
+    /// `app.effects` has all effects from the beginning, as in After Effects, also those of plug-ins
+    /// that are still being read; one of them is read when a script adds it, by either name.
+    #[test]
+    fn effects_that_are_not_read_yet_are_listed_and_can_be_added() {
+        let defs = Arc::new(Registry::<EffectDef>::new());
+        let glow = |name: &str| EffectDef {
+            match_name: format!("TEST {name}"),
+            name: name.to_owned(),
+            category: "Test".into(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: false,
+        };
+        defs.register(bae_app::Owner::Core, "TEST%20First", glow("First"))
+            .unwrap();
+        let (pending, scanner) = bae_app::PendingRegistrations::start();
+        let installed = registered(defs.clone());
+        installed.read_by(pending.clone());
+        let names = ["Second", "Third", "Fourth"];
+        let (go_on, wait) = std::sync::mpsc::channel::<()>();
+        let mut wait = Some(wait);
+        let jobs = names.map(|name| {
+            let (defs, def) = (defs.clone(), glow(name));
+            // (The scanner is busy with one for as long as the script runs.)
+            let busy = wait.take_if(|_| name == "Fourth");
+            let load = move || {
+                if let Some(wait) = busy {
+                    let _ = wait.recv_timeout(std::time::Duration::from_secs(10));
+                }
+                let id = def.match_name.replace(' ', "%20");
+                defs.register(bae_app::Owner::Core, id, def).unwrap();
+            };
+            (vec![format!("TEST {name}")], load)
+        });
+        let mut jobs = Vec::from(jobs);
+        jobs.reverse();
+        let mut reg = standard_commands(defs.clone());
+        reg.register(RunScript {
+            installed: Some(installed),
+            ..RunScript::standalone(defs)
+        })
+        .unwrap();
+        // (It is not known yet which there are when the script begins.)
+        let scan = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            scanner.tells(names.map(|name| InstalledEffect {
+                match_name: format!("TEST {name}"),
+                name: name.to_owned(),
+                category: "Test".into(),
+            }));
+            scanner.run(jobs);
+        });
+        let source = r#"var names = [];
+            for (var i = 0; i < app.effects.length; i++) names.push(app.effects[i].displayName);
+            var c = app.project.items.addComp("C", 9, 9, 1, 9, 24);
+            var e = c.layers.addSolid([0, 0, 0], "S", 9, 9, 1).effect;
+            var can = [e.canAddProperty("TEST Fourth"), e.canAddProperty("Nobody's")];
+            e.addProperty("TEST Second"); e.addProperty("third");
+            [names.sort().join(" "), can, e.numProperties, e.property(2).matchName]"#;
+        let mut stage = Stage::new();
+        let author = AuthorId::new("user:test").unwrap();
+        let mut run = |source: &str| -> ScriptReport {
+            let params = serde_json::json!({"source": source});
+            let out = reg.execute(&mut stage, &author, RUN_SCRIPT, params);
+            serde_json::from_value(out.unwrap().output).unwrap()
+        };
+        let report = run(source);
+        assert_eq!(report.error, None);
+        let all = "First Fourth Second Third";
+        let is = serde_json::json!([all, [true, false], 2, "TEST Third"]);
+        assert_eq!(report.result, is);
+        assert_eq!(pending.waiting().len(), 1);
+        drop(go_on);
+        scan.join().unwrap();
+        let names = r#"var names = [];
+            for (var i = 0; i < app.effects.length; i++) names.push(app.effects[i].displayName);
+            names.sort().join(" ")"#;
+        assert_eq!(run(names).result, serde_json::json!(all));
     }
 
     #[test]

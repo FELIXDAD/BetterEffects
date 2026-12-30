@@ -96,7 +96,8 @@ const ZH: &[(&str, &str)] = &[
     ("Twist", "扭转"),
     ("Wiggle Paths", "摆动路径"),
     ("Wiggle Transform", "摆动变换"),
-    ("Zig Zag", "Z 字形"),
+    ("Zig Zag", "锯齿"),
+    ("Animator", "动画制作工具"),
     // Pen-drawn shapes and masks.
     ("Shape", "形状"),
     ("Path", "路径"),

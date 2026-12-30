@@ -861,6 +861,12 @@ pub(super) fn gpu_limit() -> u64 {
     gpu_memory()[0]
 }
 
+/// Bytes of textures a renderer keeps that draws nothing: some of a card's memory each, as
+/// several of them rest at the same time, and what a 4K frame of a few layers uses.
+pub(crate) fn at_rest() -> u64 {
+    (gpu_limit() / 16).clamp(256 << 20, 1 << 30)
+}
+
 /// The memory of a machine whose GPU has none of its own; `None`: it has.
 pub(super) fn shared_memory(gpu: &bae_gpu::GpuContext) -> Option<u64> {
     let own = gpu.adapter_info().device_type == wgpu::DeviceType::DiscreteGpu;
