@@ -61,7 +61,7 @@ pub fn ae_folders() -> Vec<PathBuf> {
         let disks = bae_platform::disk::fixed().into_iter();
         let usual = disks.flat_map(|disk| USUAL.map(|folder| disk.join(folder)));
         found.extend(usual.flat_map(|folder| ae_in(&folder)));
-        found.sort();
+        found.cold_sort();
         found.dedup();
     }
     let own = found.into_iter().rev().map(|ae| ae.plug_ins());
@@ -390,7 +390,7 @@ pub struct PresetFolder {
 pub fn ae_preset_folders() -> Vec<PresetFolder> {
     let own = documents().into_iter().map(|d| d.join("Adobe"));
     let mut own: Vec<_> = own.flat_map(|d| user_presets_in(&d)).collect();
-    own.sort();
+    own.cold_sort();
     let own = own.into_iter().rev().map(|(_, folder)| folder);
     own.chain(presets_of(installed_ae())).collect()
 }
@@ -807,7 +807,9 @@ pub fn scan(folders: &[PathBuf]) -> Found {
     let (mut effects, mut others) = (Vec::new(), Vec::new());
     for mut copies in by_name.into_values() {
         // (Of the same version they stay as they were found.)
-        copies.sort_by_key(|copy| std::cmp::Reverse(copy.descriptor.version));
+        if copies.len() > 1 {
+            copies.cold_sort_by_key(|copy| std::cmp::Reverse(copy.descriptor.version));
+        }
         let mut copies = copies.into_iter();
         effects.extend(copies.next());
         others.extend(copies);
@@ -911,7 +913,7 @@ mod preset_tests {
             ae(year_of(26), "/d/ae"),
             ae(2025, "/z/Adobe After Effects 2025"),
         ];
-        all.sort();
+        all.cold_sort();
         assert_eq!(all[1].app, Path::new("/d/ae"));
         assert_eq!([17, 18, 22, 25].map(year_of), [2020, 2021, 2022, 2025]);
     }
