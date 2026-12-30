@@ -132,7 +132,7 @@ impl InterpretFootage {
             drop_frame: get("timecode:drop_frame")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
-            timed: !bae_model::asset::is_still(&view),
+            timed: bae_motion::interpret::can_set_start(&view),
             name: bae_motion::query::display_name_of(stage, first),
             items,
             tab: 0,
