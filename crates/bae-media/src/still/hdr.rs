@@ -86,7 +86,7 @@ pub(super) fn decode(path: &Path, full: bool) -> Result<Decoded, MediaError> {
         .read_image(&mut bytes)
         .map_err(|e| MediaError::decode(path, e))?;
     if xyz {
-        for pixel in bytes.chunks_exact_mut(12) {
+        for pixel in bytes.as_chunks_mut::<12>().0 {
             let [x, y, z] = bytemuck::pod_read_unaligned::<[f32; 3]>(pixel);
             let rgb = [
                 3.240_454_2 * x - 1.537_138_5 * y - 0.498_531_4 * z,
