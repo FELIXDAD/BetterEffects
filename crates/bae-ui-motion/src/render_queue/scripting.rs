@@ -153,7 +153,7 @@ fn format_number(format: ExportFormat) -> i64 {
         ExportFormat::Png => 7,
         ExportFormat::Tiff => 12,
         ExportFormat::Targa => 13,
-        ExportFormat::Gif => -1,
+        ExportFormat::Gif | ExportFormat::Installed(_) => -1,
         ExportFormat::Wav => 14,
         _ => 9,
     }
@@ -196,7 +196,7 @@ fn output_settings(item: &QueueItem, o: &QueueOutput, comp: Option<&CompInfo>) -
         "Include Source XMP Metadata": false,
         "Lock Aspect Ratio": o.geometry.lock_aspect,
         "Output Audio": match o.audio.output {
-            _ if o.format.is_image() || o.format==ExportFormat::Gif => 1,
+            _ if !o.format.carries_audio() => 1,
             OutputAudio::Off => 1,
             OutputAudio::On => 2,
             OutputAudio::Auto => 3,
@@ -532,7 +532,7 @@ fn write_to(output: &mut QueueOutput, path: &str) {
     let path = Path::new(path);
     let known = path
         .extension()
-        .is_none_or(|e| ExportFormat::parse(&e.to_string_lossy().to_ascii_lowercase()).is_some());
+        .is_none_or(|e| super::known_extension(e).is_some());
     let path = if let (true, Some(stem)) = (known, path.file_stem()) {
         let mut stem = stem.to_string_lossy().into_owned();
         if !output.format.is_image() {

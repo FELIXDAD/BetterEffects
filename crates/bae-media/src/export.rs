@@ -632,6 +632,10 @@ pub trait MovieWriter: EncoderFormat {
     fn name(&self) -> &str;
     /// Suggested file extension without a dot.
     fn extension(&self) -> &str;
+    /// True when the module accepts 8-bit RGB with an alpha channel.
+    fn carries_alpha(&self) -> bool {
+        false
+    }
 }
 
 static WRITERS: OnceLock<Vec<Arc<dyn MovieWriter>>> = OnceLock::new();
@@ -683,7 +687,15 @@ impl MediaEncoders {
         writers.cold_sort_by(|a, b| a.id().cmp(b.id()));
         let writers: Vec<_> = writers
             .chunk_by(|a, b| a.id() == b.id())
-            .filter(|group| group.len() == 1 && !group[0].id().is_empty())
+            .filter(|group| {
+                let writer = &group[0];
+                let ext = writer.extension();
+                group.len() == 1
+                    && !writer.id().is_empty()
+                    && !writer.name().is_empty()
+                    && !ext.is_empty()
+                    && ext.bytes().all(|c| c.is_ascii_alphanumeric())
+            })
             .map(|group| group[0].clone())
             .collect();
         if !writers.is_empty() {
