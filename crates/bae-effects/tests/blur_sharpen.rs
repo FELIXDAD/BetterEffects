@@ -87,7 +87,7 @@ fn lens_map_at_the_focal_distance_keeps_detail() {
 }
 
 #[test]
-fn wide_optics_preserve_focus_foreground_scatter_and_repeated_edges() {
+fn a_lens_blur_map_gives_every_pixel_an_iris_of_its_own() {
     let Some(gpu) = context() else { return };
     let rect = IRect::new(-5, -3, 60, 40);
     let tile = IRect::new(13, 7, 41, 32);
@@ -143,11 +143,12 @@ fn wide_optics_preserve_focus_foreground_scatter_and_repeated_edges() {
         0.001,
         "focused line",
     );
-    let spill = full.get(29, 18);
-    assert!(
-        spill[0] > 0.05 && spill[3] > 0.51,
-        "foreground scatter {spill:?}"
-    );
+    // (AE 26.2.1: what is in focus gets nothing from what is not beside it; that gets the
+    // colours of both.)
+    let sharp = full.get(29, 18);
+    assert!(sharp[0] < 0.01 && sharp[3] < 0.51, "in focus {sharp:?}");
+    let spill = full.get(30, 18);
+    assert!((spill[0] - 0.62).abs() < 0.04, "out of focus {spill:?}");
     assert_close(&render(tile), &full, tile, 0.001, "depth tile");
 
     let flat = Pixels::new(rect, |_, _| [0.75, 0.375, 0., 0.75]);
@@ -380,4 +381,87 @@ fn a_picture_without_room_leaves_the_effect_out() {
         .map(|f| f.effect.as_str())
         .collect();
     assert_eq!(left_out, ["Gaussian Blur"]);
+}
+
+/// What one pixel's light becomes (AE 26.2.1, 32 bits, "Use Linear Working Space" off):
+/// millionths of it, so many pixels across and down from it.
+#[test]
+fn a_point_of_light_becomes_the_iris_as_in_after_effects() {
+    let Some(gpu) = context() else { return };
+    let set = |radius: f64, shape: i64, round: f64, fringe: f64| {
+        vec![
+            (1, Value::Float(radius)),
+            (3, Value::Int(shape)),
+            (4, Value::Float(round)),
+            (7, Value::Float(fringe)),
+            (21, Value::Bool(false)),
+            (22, Value::Bool(false)),
+        ]
+    };
+    let draw = |size: i32, params: &[(u32, Value)]| {
+        let rect = IRect::new(-size, -size, size + 1, size + 1);
+        let input = Pixels::new(rect, |x, y| [f32::from(x == 0 && y == 0), 0., 0., 1.]);
+        let lens = builtin("ADBE Camera Lens Blur");
+        run(&gpu, F32, lens, params.to_vec(), &input, rect, 1.)
+    };
+    // Small ones, pixel by pixel. The edge pixels are the iris' own part of each, to the
+    // quarter of one that After Effects itself goes by.
+    #[rustfmt::skip]
+    let small: [(_, i32, [f32; 6]); 11] = [
+        (set(5., 4, 0., 0.), 0, [12479., 12479., 12479., 12479., 12479., 3915.]),
+        (set(5., 4, 0., 0.), 3, [12479., 12479., 12479., 12479., 9298., 1419.]),
+        (set(5., 4, 0., 0.), 4, [12479., 12479., 10864., 3964., 0., 0.]),
+        (set(5., 4, 0., 0.), 5, [11255., 5921., 343., 0., 0., 0.]),
+        (set(5., 4, 100., 0.), 0, [10451., 10451., 10451., 10451., 10451., 10451.]),
+        (set(5., 4, 100., 0.), 3, [10451., 10451., 10451., 10451., 10164., 1721.]),
+        (set(5., 4, 100., 0.), 5, [10451., 9550., 6599., 1680., 0., 0.]),
+        (set(5., 4, 100., 500.), 0, [7689., 7689., 7689., 7689., 7689., 14815.]),
+        (set(2.5, 4, 0., 0.), 0, [41531., 41531., 41531., 5212., 0., 0.]),
+        (set(1., 4, 100., 0.), 0, [136583., 134976., 0., 0., 0., 0.]),
+        (set(1., 4, 100., 0.), 1, [134976., 80878., 0., 0., 0., 0.]),
+    ];
+    for (params, y, row) in small {
+        let out = draw(12, &params);
+        let most = 0.25 * row.into_iter().fold(0., f32::max);
+        for (x, ae) in (0..).zip(row) {
+            for (x, y) in [(x, y), (-x, y), (x, -y)] {
+                let ours = out.get(x, y)[0] * 1e6;
+                assert!(
+                    (ours - ae).abs() < most,
+                    "{params:?} at {x}, {y}: {ours}, AE {ae}"
+                );
+            }
+        }
+    }
+    // Wide ones: as even as After Effects', without a grain, and as wide.
+    let turned = [(5, Value::Float(2.)), (6, Value::Float(20.))];
+    let with = |mut params: Vec<(u32, Value)>| {
+        params.extend(turned.clone());
+        params
+    };
+    #[rustfmt::skip]
+    let wide = [
+        (set(144., 1, 0., 0.), 36.814, vec![[0, 0], [70, 0], [-105, -50], [48, 50], [0, 130], [0, -68]], vec![[92, 0], [62, 50], [0, -78], [0, 150]]),
+        (set(144., 6, 0., 0.), 16.922, vec![[0, 0], [130, 0], [118, 50], [0, -138]], vec![[150, 0], [130, 50]]),
+        (set(144., 4, 50., 0.), 16.915, vec![[0, 0], [128, 0], [122, 50], [84, -100]], vec![[141, 0], [135, 50], [97, 100]]),
+        (set(144., 4, 100., 500.), 13.140, vec![[0, 0], [128, 0], [-118, 50], [0, 128]], vec![[150, 0], [0, 150]]),
+        (set(144., 4, 100., 500.), 27.701, vec![[139, 0], [-130, 50], [0, -139]], vec![]),
+        (set(144., 1, 0., 500.), -14.123, vec![[0, 0], [65, 0], [-94, -50], [0, 110]], vec![[92, 0]]),
+        (with(set(144., 4, 0., 0.)), 9.212, vec![[0, 0], [229, 0], [160, -50], [242, 50], [-92, 100]], vec![[242, 0], [174, -50], [-105, 100]]),
+    ];
+    for (params, ae, inside, outside) in wide {
+        let out = draw(300, &params);
+        for [x, y] in inside {
+            let ours = out.get(x, y)[0] * 1e6;
+            let what = format!("{params:?} at {x}, {y}: {ours}, AE {ae}");
+            assert!((ours / ae - 1.).abs() < 0.02, "{what}");
+        }
+        for [x, y] in outside {
+            let ours = out.get(x, y)[0] * 1e6;
+            assert!(
+                ours.abs() < 0.01,
+                "{params:?} at {x}, {y}: {ours}, AE nothing"
+            );
+        }
+    }
 }
