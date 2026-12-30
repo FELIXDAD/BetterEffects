@@ -97,6 +97,8 @@ pub(crate) fn register_panel(
     windows.register_panel(key.clone(), program.clone());
     let item = bae_ui::MenuItemSpec::new(&["Window"], &name, bae_ui::action::ids::OPEN_PANEL)
         .params(json!({"id": key}))
+        // Installed ScriptUI panels go last, after both the catalog and shell panels.
+        .group(i32::MAX)
         .workspace(crate::menus::WORKSPACE);
     let _ = menu.replace(owner.clone(), format!("menu.window.{key}"), Arc::new(item));
     let windows = windows.clone();

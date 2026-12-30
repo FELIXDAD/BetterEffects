@@ -1168,6 +1168,42 @@ fn menu_lines(tree: &bae_ui::MenuTree) -> Vec<String> {
     out
 }
 
+#[test]
+fn installed_script_panels_end_the_window_menu() {
+    let mut b = AppBuilder::new();
+    b.add_module(bae_ui::UiModule)
+        .add_module(crate::MotionUiModule);
+    let mut app = b.build();
+    let menu = app.registry::<bae_ui::MenuItemSpec>();
+    let panels = app.registry::<PanelKind>();
+    let windows = bae_script::ScriptWindows::default();
+    for name in ["First.jsx", "Second.jsx"] {
+        crate::scriptui::register_panel(
+            &panels,
+            &menu,
+            &bae_app::Owner::Core,
+            &windows,
+            std::path::Path::new(name),
+        );
+    }
+    // The shell contributes additional panels after the motion catalog.
+    menu.register(
+        bae_app::Owner::Core,
+        "shell.window.history",
+        bae_ui::MenuItemSpec::new(&["Window"], "History", bae_ui::action::ids::OPEN_PANEL)
+            .group(10),
+    )
+    .unwrap();
+    let tree = bae_ui::menu::build_menus_localized(&menu.snapshot(), "motion", &str::to_owned);
+    let lines = menu_lines(&tree);
+    let window: Vec<_> = lines
+        .iter()
+        .filter_map(|line| line.strip_prefix("Window > "))
+        .collect();
+    assert!(window.starts_with(&["Workspace ▸"]));
+    assert!(window.ends_with(&["History", "---", "First.jsx", "Second.jsx"]));
+}
+
 /// The same lines from the catalog for this platform: run-time list
 /// placeholders are not shown, so separators around them fold away; the
 /// entries AE sorts by name are in English alphabetical order (the catalog
