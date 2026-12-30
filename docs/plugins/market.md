@@ -199,6 +199,10 @@
 
 2.4.6 `description` 建议不超过 70 个英文字母，中文不超过 30 个字。
 
+清单里写的，在市场里这样显示：
+
+<img src="images/card.webp" width="720" alt="市场里的一张卡片。从上到下：封面是 [market] 的 cover，名字是 [plugin] 的 name，说明是 description，作者是 authors，最下面的位置由 BAE 自己写">
+
 ### 2.5 分类
 
 2.5.1 市场的分类写在 `[market]` 的 `category`。必须用下面的一个词。
@@ -525,6 +529,10 @@ soft-tint/
    → 你应该看到 `已安装 柔和染色 1.0.0。`
 8. 再卸载一次，命令和 3.2 的第 8 步一样。
 
+第 4 步到第 6 步是这样（示意图，不是截图）：
+
+<img src="images/release-files.webp" width="720" alt="示意图：标签写 v1.0.0；附件里有 com.example.soft-tint-1.0.0.baeplugin 和 bae-plugin.json 两个文件；最后点 Publish release">
+
 **说明**：做到这里，别人已经能用你的仓库地址安装了。要在市场里搜得到，接着做 3.4 或 3.5。
 
 ### 3.4 提交，办法 A：填表
@@ -536,6 +544,10 @@ soft-tint/
 4. 点最下面的 **Create**。
    → 你应该看到一个新的 issue，上面有你填的内容。
 5. 等我们回复。目录文件由我们来写，你不用再做什么。
+
+表的前半部分是这样：
+
+<img src="images/form.webp" width="720" alt="提交插件的表：种类、分类、仓库地址、版本号、许可证、源码">
 
 ### 3.5 提交，办法 B：自己开 PR
 

@@ -114,7 +114,7 @@ body:
           required: true
         - label: 图和文件里没有我的用户名和路径（2.6.5）。/ The pictures and files do not contain my user name or my paths (2.6.5).
           required: true
-        - label: "`bae plugin check` 只说 `ok`，我自己装过、用过（3.2）。只登记的不用勾。/ `bae plugin check` says only `ok`, and I installed and used it (3.2). Not for a registration."
+        - label: "检查命令只说 ok，我自己装过、用过（3.2）。只登记的不用勾。/ The check says only ok, and I installed and used it (3.2). Not for a registration."
         - label: 两个文件都在 Release 里，从我的仓库能装上（3.3）。只登记的不用勾。/ The two files are in the release, and it installs from my repository (3.3). Not for a registration.
   - type: textarea
     id: more

@@ -199,6 +199,10 @@ The two incorrect effects are the same in the `.aep` file. To correct this, make
 
 2.4.6 We recommend a maximum of 70 letters for `description`.
 
+The market shows the text of the manifest in this way:
+
+<img src="images/card.en.webp" width="720" alt="A card in the market. From top to bottom: the cover is cover in [market], the name is name in [plugin], then description and authors. BAE writes the location itself">
+
 ### 2.5 Categories
 
 2.5.1 The `category` in `[market]` is the category in the market. It must be one of these words.
@@ -522,6 +526,10 @@ soft-tint/
    → You see `Soft Tint 1.0.0 is installed.`
 8. Remove it again. Use the command of step 8 in 3.2.
 
+Steps 4 to 6 look like this (an illustration, not a screenshot):
+
+<img src="images/release-files.webp" width="720" alt="Illustration: the tag is v1.0.0; the two files com.example.soft-tint-1.0.0.baeplugin and bae-plugin.json are attached; then Publish release">
+
 **Note**: People can now install the plug-in with the address of your repository. To let them find it in the market, continue with 3.4 or 3.5.
 
 ### 3.4 Submit, method A: the form
@@ -533,6 +541,10 @@ soft-tint/
 4. Click **Create** at the bottom.
    → You see a new issue with your text.
 5. Wait for our answer. We write the entry. No other action is necessary.
+
+The first half of the form looks like this:
+
+<img src="images/form.webp" width="720" alt="The form to submit a plug-in: kind, category, address of the repository, version number, license, source code">
 
 ### 3.5 Submit, method B: a pull request
 
