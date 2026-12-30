@@ -224,6 +224,10 @@ pub trait ScriptView: std::fmt::Debug + Send + Sync {
     /// `app.executeCommand` copies and pastes through it, as the menu does.
     fn clipboard(&self) -> ScriptClipboard;
     fn set_clipboard(&self, clipboard: ScriptClipboard);
+    /// The Timeline owns copied keyframes and maps them to paste targets.
+    fn has_key_clipboard(&self) -> bool {
+        false
+    }
     /// What the Info panel says, until the selection changes (`writeLn()`; empty: nothing).
     fn set_info(&self, _lines: &str) {}
 }

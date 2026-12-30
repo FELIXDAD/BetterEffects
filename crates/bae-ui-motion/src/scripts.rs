@@ -72,6 +72,10 @@ impl bae_script::ScriptView for crate::SharedSession {
         }
     }
 
+    fn has_key_clipboard(&self) -> bool {
+        self.lock().clipboard.is_some()
+    }
+
     fn clipboard(&self) -> bae_script::ScriptClipboard {
         let session = self.lock();
         if !session.content_clipboard.is_empty() {
@@ -134,6 +138,11 @@ impl bae_script::ScriptView for crate::session::WeakSession {
         if let Some(s) = self.upgrade() {
             bae_script::ScriptView::set_selection(&s, selection);
         }
+    }
+
+    fn has_key_clipboard(&self) -> bool {
+        self.upgrade()
+            .is_some_and(|s| bae_script::ScriptView::has_key_clipboard(&s))
     }
 
     fn clipboard(&self) -> bae_script::ScriptClipboard {
