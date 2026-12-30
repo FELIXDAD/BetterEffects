@@ -95,7 +95,7 @@ def really(bae, d, results, project, out, choose):
     bae.shot("saved as")
     # (The first Enter goes into the folder, the second one takes it.)
     answered(choose, folder, "choose folder", 2)
-    results.add(until(lambda: d.rects("a folder$"), 15, None), "choose folder: Preferences have it")
+    results.add(until(lambda: d.rects(r"\\a folder\\BAE Preview Frames$"), 15, None), "choose folder: Preferences have it")
     bae.shot("chosen")
     press("Esc")
 
