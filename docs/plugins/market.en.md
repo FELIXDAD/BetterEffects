@@ -1,6 +1,6 @@
 # Plug-in market submission guide
 
-Guide version 1.1 · 2026-12-30 · For BAE 0.2.11 and later. Fonts, skins and the AE kinds need 0.2.13 · [中文](market.md)
+Guide version 1.1 · 2026-12-30 · For BAE 0.2.11 and later. Fonts, skins and the AE kinds need 0.2.14 · [中文](market.md)
 
 This guide tells you how to submit a plug-in to the plug-in market of BAE. Do the steps in section 3 in sequence. Each step is one action. After it, the guide tells you what you see.
 
@@ -25,7 +25,7 @@ If you do not understand a step, or you do not see what the guide says, tell us 
 
 0.1.1 The kind of a plug-in sets its location in BAE. You must not set the location yourself.
 
-0.1.2 You can submit these ten kinds now, and people can install them. The last five need BAE 0.2.13 or later.
+0.1.2 You can submit these ten kinds now, and people can install them. The last five need BAE 0.2.14 or later.
 
 | Kind | In the manifest | Location in BAE |
 |---|---|---|
@@ -208,7 +208,7 @@ The numbers do not change. Check results and reviews refer to them.
 | `[plugin]` | `id` | The plug-in ID, see 2.3 |
 | `[plugin]` | `version` | The version number, see 2.9 |
 | `[plugin]` | `api` | `"1.0"`. With one of the last five kinds in 0.1.2: `"1.1"` |
-| `[plugin]` | `host` | Must be `">=0.2.13"` if `api` is `"1.1"`. Not necessary for the others |
+| `[plugin]` | `host` | Must be `">=0.2.14"` if `api` is `"1.1"`. Not necessary for the others |
 | `[plugin]` | `name` | The English name, see 2.4 |
 | `[plugin]` | `description` | One English sentence for the list |
 | `[plugin]` | `authors` | The author. The name is public |
@@ -1102,11 +1102,11 @@ These three samples are real plug-ins from the market. Only their IDs changed to
 - `night-harbor`: one skin file, and `[[skin]]` in the manifest.
 - `quick-rename`: one script panel, and `[[ae_script]]` in the manifest.
 
-Each manifest has `api = "1.1"` and `host = ">=0.2.13"`.
+Each manifest has `api = "1.1"` and `host = ">=0.2.14"`.
 
 ## Appendix C Changes to this guide
 
 | Guide version | Date | What changed |
 |---|---|---|
-| 1.1 | 2026-12-30 | You can submit fonts, skins, AE plug-ins, AE scripts and AE extension panels, and people can install them with BAE 0.2.13. New: 2.14 to 2.17, and four rules in 2.13. |
+| 1.1 | 2026-12-30 | You can submit fonts, skins, AE plug-ins, AE scripts and AE extension panels, and people can install them with BAE 0.2.14. New: 2.14 to 2.17, and four rules in 2.13. |
 | 1.0 | 2026-12-30 | First version. You can submit effects, transitions, animation presets, project templates and script tools. You can register the other kinds. |

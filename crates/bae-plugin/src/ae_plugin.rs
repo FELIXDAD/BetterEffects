@@ -85,7 +85,7 @@ mod tests {
 
     fn manifest(plugin: &str, more: &str) -> PluginManifest {
         let text = format!(
-            "schema_version = 1\n[plugin]\nid = \"com.example.t\"\nversion = \"1.0.0\"\napi = \"1.1\"\nhost = \">=0.2.13\"\nname = \"T\"\n{plugin}\n[[ae_plugin]]\nid = \"t\"\nname = \"T\"\n{more}"
+            "schema_version = 1\n[plugin]\nid = \"com.example.t\"\nversion = \"1.0.0\"\napi = \"1.1\"\nhost = \">=0.2.14\"\nname = \"T\"\n{plugin}\n[[ae_plugin]]\nid = \"t\"\nname = \"T\"\n{more}"
         );
         PluginManifest::parse(&text).unwrap()
     }

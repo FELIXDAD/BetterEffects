@@ -13,7 +13,7 @@
 
 | 状态 / Status | 意思 | Meaning |
 |---|---|---|
-| ● | 现在能提交，能安装。字体、皮肤和 AE 的几种要 BAE 0.2.13 | You can submit it, and people can install it. Fonts, skins and the AE kinds need BAE 0.2.13 |
+| ● | 现在能提交，能安装。字体、皮肤和 AE 的几种要 BAE 0.2.14 | You can submit it, and people can install it. Fonts, skins and the AE kinds need BAE 0.2.14 |
 | ◐ | 现在能登记，我们正在做 | You can register it, we are working on it |
 | ○ | 现在能登记，以后做 | You can register it, it comes later |
 
