@@ -94,6 +94,7 @@ pub(super) struct Outlines {
 /// What all outlines depend on.
 #[derive(PartialEq)]
 struct Of {
+    fonts: usize,
     view: View,
     /// The comp on screen.
     comp_rect: Rect,
@@ -128,7 +129,7 @@ impl Look {
         Some(Self {
             null: layer.kind == LayerKind::Null,
             three_d: render::is_3d(layer),
-            bounds: render::layer_bounds(layer)?,
+            bounds: render::outline_bounds(layer)?,
             world: layer.world_matrix,
         })
     }
@@ -165,6 +166,7 @@ impl Outlines {
         let texture = dots_texture(painter);
         let label = |i| prefs.handle_color(theme::label_color(i));
         let of = Of {
+            fonts: bae_text::fonts_version(),
             view: *view,
             comp_rect,
             colors: std::array::from_fn(label),
@@ -270,6 +272,7 @@ impl Outlines {
     #[cfg(test)]
     fn compare_with_all_anew(&self, stage: &Stage, comp: &Arc<EvaluatedComp>) {
         let of = self.of.as_ref().map(|of| Of {
+            fonts: of.fonts,
             view: of.view,
             comp_rect: of.comp_rect,
             colors: of.colors,
