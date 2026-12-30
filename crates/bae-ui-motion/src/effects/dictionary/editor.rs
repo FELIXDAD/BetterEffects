@@ -8,6 +8,7 @@ use bae_ui::{
     PanelContext,
     dialog::{self, Outcome},
     files::{OpenRequest, SaveRequest, SharedFilePicker},
+    theme::color,
     tr,
 };
 
@@ -283,7 +284,7 @@ impl Editor {
                 tr("Cancel"),
             );
         }
-        // Use the same label edge for read-only values, fields and preview.
+        // Size the label column to fit Restore and align the preview with the fields.
         // The text inside a dialog text edit starts 8 pt after the frame.
         const INSET: f32 = 8.0;
         const HEIGHT: f32 = 26.0;
@@ -292,10 +293,10 @@ impl Editor {
             "Default translation",
             "Personal translation",
             "Hover note",
-            "Preview",
         ]
         .map(tr);
-        let label_end = dialog::widest(ui, &labels);
+        let restore = tr("Restore default");
+        let label_end = dialog::widest(ui, &labels).max(dialog::widest(ui, &[restore]) + 24.0);
         let field_x = label_end + dialog::LABEL_GAP;
         let start = |ui: &mut egui::Ui, label: &str, inset: f32| {
             dialog::label_to(ui, label_end, label);
@@ -327,28 +328,33 @@ impl Editor {
             });
         }
         dialog::line(ui, HEIGHT, |ui| {
-            start(ui, labels[4], INSET);
-            let preview = if self.reset || self.draft.value.is_empty() {
-                &self.default
-            } else {
-                &self.draft.value
-            };
-            let restore = tr("Restore default");
-            let button_width = dialog::widest(ui, &[restore]) + 24.0;
-            let button_x = ui.max_rect().width() - button_width;
-            let width = (ui.available_width() - button_width - dialog::LABEL_GAP).max(0.0);
-            ui.allocate_ui(egui::vec2(width, HEIGHT), |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(preview).strong()).truncate())
-                    .on_hover_text(preview);
-            });
-            dialog::at_x(ui, button_x);
-            if dialog::enabled_ui(ui, has, |ui| dialog::button(ui, restore, button_width)).clicked()
-            {
+            if dialog::enabled_ui(ui, has, |ui| dialog::button(ui, restore, label_end)).clicked() {
                 self.reset = true;
                 self.draft.value = self.default.clone();
                 self.draft.note = self.default_note.clone();
                 self.message.clear();
             }
+            let preview = if self.reset || self.draft.value.is_empty() {
+                &self.default
+            } else {
+                &self.draft.value
+            };
+            dialog::at_x(ui, field_x);
+            let right = ui.max_rect().width() - INSET;
+            let caption = tr("Preview");
+            let width =
+                (ui.available_width() - dialog::widest(ui, &[caption]) - 3.0 * INSET).max(0.0);
+            let mut rect = ui
+                .max_rect()
+                .shrink2(egui::vec2(0.0, (HEIGHT - dialog::CONTROL_H) / 2.0));
+            rect.min.x = ui.cursor().left();
+            ui.painter().rect_filled(rect, 3.0, color::ROW);
+            ui.add_space(INSET);
+            ui.allocate_ui(egui::vec2(width, HEIGHT), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(preview).strong()).truncate())
+                    .on_hover_text(preview);
+            });
+            dialog::label_to(ui, right, caption);
         });
         if !self.reset {
             if self.draft != self.initial && !self.draft.valid() {
