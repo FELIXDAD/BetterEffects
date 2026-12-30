@@ -367,3 +367,6 @@ fn automated_level_ticks_every_32_samples_across_producer_buffers() {
         }
     }
 }
+
+#[cfg(test)] mod bench_inputs;
+#[cfg(test)] mod bench_cost;
