@@ -1,0 +1,62 @@
+mac: of 2fc24acf28ab26bff0e2c75a8379883bc52e581d (Merge fix/drop-folder-on-the-script-chain into try/0211b (#3126, try: Save Frame), 00:33 UTC
+ok 427s clippy
+ok 337s  -p bae-script: 146 passed, 0 failed, 1 ignored
+ok 47s  -p bae-platform: 56 passed, 0 failed, 1 ignored
+ok 124s  -p bae-aex-host --lib: 102 passed, 0 failed, 1 ignored
+ok 267s  -p bae-aex --lib: 89 passed, 0 failed, 4 ignored
+RED 101 364s  -p bae-media: 344 passed, 1 failed, 29 ignored
+test a_click_stays_with_its_picture ... FAILED
+
+failures:
+
+thread 'a_click_stays_with_its_picture' (106808) panicked at crates/bae-media/tests/edited_movies.rs:123:46:
+called `Result::unwrap()` on an `Err` value: Unsupported("ProRes(Hq) in /var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/.tmp70nANX/0-Reencode-clicks.mp4")
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+
+error: test failed, to rerun pass `-p bae-media --test edited_movies`
+     Running tests/encode.rs (target/debug/build/bae-media/91ceafb04a3adbef/out/encode-91ceafb04a3adbef)
+
+running 12 tests
+error: 1 target failed:
+    `-p bae-media --test edited_movies`
+ok 35s  -p bae-aex-runner --lib: 188 passed, 0 failed, 3 ignored
+RED 101 21s  -p bae-aex-runner --test asleep: 0 passed, 1 failed, 0 ignored
+test plug_ins_that_do_not_answer_hold_up_nobody ... FAILED
+
+failures:
+
+thread 'plug_ins_that_do_not_answer_hold_up_nobody' (123202) panicked at crates/bae-aex-runner/tests/install/mod.rs:27:9:
+target/debug/examples/libsleeps.dylib: No such file or directory (os error 2) (`cargo test -p bae-aex-runner` builds it, `--test` does not)
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+error: test failed, to rerun pass `-p bae-aex-runner --test asleep`
+error: 1 target failed:
+    `-p bae-aex-runner --test asleep`
+RED 101 390s  -p bae-ui-motion --lib: 1175 passed, 2 failed, 21 ignored
+test timeline::tests::reveal_keys::a_listed_group_opened_with_its_arrow_lists_all_that_is_in_it ... FAILED
+test timeline::tests::reveal_keys::a_new_expression_is_scrolled_to ... ok
+test timeline::tests::reveal_keys::an_effect_e_lists_opens_with_its_arrow ... ok
+test timeline::tests::reveal_keys::an_expression_from_a_script_opens_nothing ... ok
+test viewer::tests::type_tool::the_axes_of_a_variable_font_are_set_in_the_character_panel ... FAILED
+test viewer::tests::type_tool::paragraph_box_handles_resize_the_box ... ok
+test viewer::tests::type_tool::the_box_follows_the_edited_text ... ok
+test viewer::tests::type_tool::the_text_menu_converts_point_and_paragraph_text ... ok
+thread 'timeline::tests::reveal_keys::a_listed_group_opened_with_its_arrow_lists_all_that_is_in_it' (150879) panicked at crates/bae-ui-motion/src/timeline/tests/reveal_keys.rs:153:5:
+U ^Gaussian_Blur ^Gaussian_Blur Shift+U
+  AE:  Gaussian Blur/|Blur Dimensions|Repeat Edge Pixels|Compositing Options>
+  BAE: Gaussian Blur/|Blur Dimensions|Repeat Edge Pixels|Compositing Options/|Effect Opacity
+thread 'viewer::tests::type_tool::the_axes_of_a_variable_font_are_set_in_the_character_panel' (151896) panicked at crates/bae-ui-motion/src/viewer/tests/type_tool.rs:1386:5:
+assertion `left == right` failed: []
+  left: 0
+ right: 1
+test result: FAILED. 1175 passed; 2 failed; 21 ignored; 0 measured; 0 filtered out; finished in 107.46s
+
+error: test failed, to rerun pass `-p bae-ui-motion --lib`
+error: 1 target failed:
+    `-p bae-ui-motion --lib`
+ok 1003s  -p bae-shell --lib: 739 passed, 0 failed, 20 ignored
+mac: done, 50 minutes, 01:23 UTC
