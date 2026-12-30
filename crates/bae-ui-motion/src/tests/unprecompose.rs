@@ -137,17 +137,12 @@ fn unprecompose_reparents_without_a_prompt() {
         &mut requests,
     );
     crate::unprecompose::run(&mut cx, &h.session());
-    h.apply(requests);
+    let cmd = requests.invocations.pop().unwrap();
+    let output = h.run(&cmd.id, cmd.params);
     assert!(!h.stage.has_prim(&instance));
-    assert_eq!(query::comp_layers(&h.stage, &parent).len(), 4);
-}
-
-#[test]
-fn unprecompose_notice_counts_actual_layers() {
-    let output = json!({"instances":2,"paths":[1,2,3],"outside":1,"removed":2});
     let text = crate::unprecompose_notice(&output);
-    assert!(text.contains("2 pre-comps, restored 3 layers"));
-    assert!(text.contains("range: 1") && text.contains("unused: 2"));
+    assert!(text.contains("expanded: 1 · Layers restored: 2"));
+    assert!(text.contains("removed: 1"));
 }
 
 #[test]

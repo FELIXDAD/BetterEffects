@@ -5950,10 +5950,8 @@ fn unprecompose_only_replaces_the_selected_instance() {
     let inner = fx.layer(&source, "solid", json!({"name":"Blue"}));
     let other = fx.layer(&parent, "pre_comp", json!({"source":source}));
     let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
-    fx.run(
-        "layer.unprecompose",
-        json!({"layers":[instance],"cleanup":[source]}),
-    );
+    let params = json!({"layers":[instance],"cleanup":[source]});
+    fx.run("layer.unprecompose", params);
     let after = query::comp_layers(&fx.stage, &parent);
     assert_eq!(after.len(), 2);
     assert_eq!(after[1], other);

@@ -125,6 +125,7 @@ fn needs_transform(v: &PrimView<'_>) -> bool {
         || val("transform:scale") != Some(Value::Vec3([100.; 3]))
         || on(v, "transform:separate_dimensions")
         || on(v, "three_d")
+        || different(v, "auto_orient", "off")
         || v.value("parent").is_some()
         || v.attr_names()
             .into_iter()
@@ -359,10 +360,11 @@ struct Expressions {
     parents: HashSet<PrimPath>,
     names: HashSet<String>,
     indices: HashSet<usize>,
+    dynamic_comp: bool,
 }
 
 impl Expressions {
-    fn check(&self, stage: &Stage, path: &PrimPath, attr: &str, text: &str, report: &mut Report) {
+    fn check(&mut self, stage: &Stage, path: &PrimPath, attr: &str, text: &str, out: &mut Report) {
         use bae_anim::ExpressionToken;
         let Some(comp) = query::owning_comp(stage, path) else {
             return;
@@ -402,7 +404,10 @@ impl Expressions {
                         _ => numbered = true,
                     }
                 }
-                "comp" => other_comp = true,
+                "comp" => {
+                    other_comp = true;
+                    self.dynamic_comp |= !matches!(&tokens[i + 1..], ["(", name, ")", ..] if name.starts_with(['\'', '"']) && !name.contains('\\'));
+                }
                 "index" | "parent" | "hasParent" | "thisComp" | "numLayers" | "marker"
                 | "activeCamera" => context = true,
                 "time" => time = true,
@@ -428,7 +433,7 @@ impl Expressions {
         } else {
             "An expression depends on another layer, a composition, an index or a marker."
         };
-        report.push(&layer, Some((path.clone(), attr.to_owned())), why, blocking);
+        out.push(&layer, Some((path.clone(), attr.to_owned())), why, blocking);
     }
 }
 
@@ -551,6 +556,9 @@ fn inspect(stage: &Stage, layers: &[PrimPath], cleanup: &mut BTreeSet<PrimPath>)
             }
         }
     }
+    if expressions.dynamic_comp {
+        cleanup.clear();
+    }
     report.0
 }
 
@@ -597,11 +605,8 @@ fn carrier(
         .filter(|l| parent(stage, l).as_ref() == Some(path))
         .cloned()
         .collect();
-    if children.is_empty()
-        && !needs_transform(&layer)
-        && !different(&layer, "auto_orient", "off")
-        && crate::markers::markers_of(stage, path).is_empty()
-    {
+    let marked = !crate::markers::markers_of(stage, path).is_empty();
+    if children.is_empty() && !needs_transform(&layer) && !marked {
         return Ok(None);
     }
     let mut params = CreateLayerParams::with_source(comp, LayerKind::Null, path, Time::ZERO);

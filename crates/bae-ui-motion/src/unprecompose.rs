@@ -147,12 +147,12 @@ impl Confirmation {
 
 pub fn notice(out: &serde_json::Value) -> String {
     let count = out["paths"].as_array().map_or(0, Vec::len);
-    let mut text = tr("Expanded {n} pre-comps, restored {m} layers")
+    let mut text = tr("Pre-comps expanded: {n} · Layers restored: {m}")
         .replace("{n}", &out["instances"].to_string())
         .replace("{m}", &count.to_string());
     for (field, message) in [
         ("outside", " · Hidden outside range: {n}"),
-        ("removed", " · Removed unused: {n}"),
+        ("removed", " · Unused comps removed: {n}"),
     ] {
         if out[field].as_u64().unwrap_or_default() > 0 {
             text.push_str(&tr(message).replace("{n}", &out[field].to_string()));
@@ -171,11 +171,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "音频电平作用于整个预合成。",
     ),
     (
-        "Expanded {n} pre-comps, restored {m} layers",
+        "Pre-comps expanded: {n} · Layers restored: {m}",
         "已解开 {n} 个预合成，放回 {m} 层",
     ),
     (" · Hidden outside range: {n}", " · 已隐藏范围外的 {n} 层"),
-    (" · Removed unused: {n}", " · 已移除 {n} 个闲置源合成"),
+    (" · Unused comps removed: {n}", " · 移除 {n} 个源合成"),
     ("These layers cannot be expanded.", "以下图层无法解开。"),
     (
         "The following settings or clipping may be lost. Picture or sound may change.",
