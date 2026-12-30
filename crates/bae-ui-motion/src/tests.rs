@@ -9172,3 +9172,23 @@ fn gaps_effects_and_presets_have_accessible_row_icons() {
         assert!(labels.iter().any(|l| l == label), "{labels:?}");
     }
 }
+
+#[test]
+fn font_picker_clicking_a_family_accepts_text_and_escape_releases_focus() {
+    let h = Harness::new();
+    let mut panel = crate::ae_panels::character::CharacterPanel::default();
+    let frame = |panel: &mut dyn Panel, events| h.frame("character", panel, events);
+    frame(&mut panel, vec![]);
+    let at = pos2(45.0, 15.0);
+    for pressed in [None, Some(true), Some(false), None, None] {
+        let mut events = Vec::new();
+        pointer(&mut events, at, pressed);
+        frame(&mut panel, events);
+    }
+    assert!(h.ctx.text_edit_focused());
+    frame(&mut panel, vec![Event::Text("sans".into())]);
+    assert!(h.ctx.text_edit_focused());
+    frame(&mut panel, vec![key(egui::Key::Escape)]);
+    frame(&mut panel, vec![]);
+    assert!(!h.ctx.text_edit_focused());
+}
