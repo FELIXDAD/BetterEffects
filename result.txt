@@ -1,0 +1,16 @@
+win-b: of fbd6264157b9fa66ac1be41652636eb5170c8996 (tmp: train 356 of 52048d08c484d86710f5814df975634510f1e1bb), 13:00 UTC
+RED 101 340s clippy
+error: allocating a local array larger than 16384 bytes
+   --> crates\bae-aex-runner\src\gpu\directx.rs:326:34
+    |
+326 |         assert!(card.write(two, &[0; 80_001]).is_err());
+    |                                  ^^^^^^^^^^^
+    |
+    = help: consider allocating on the heap with `vec![0; 80_001].into_boxed_slice()`
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#large_stack_arrays
+    = note: `-D clippy::large-stack-arrays` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::large_stack_arrays)]`
+--
+error: could not compile `bae-aex-runner` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+win-b: done, 7 minutes, 13:08 UTC
