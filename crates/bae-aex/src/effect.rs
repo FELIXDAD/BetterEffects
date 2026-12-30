@@ -599,7 +599,14 @@ fn warm_up_queued() {
 /// costs 40–90 ms in the background (#1084).
 const AHEAD_IDLE: Duration = Duration::from_secs(30);
 
-/// [`AHEAD_IDLE`] while the system has less than [`WARM_UP_ROOM`] free.
+/// [`AHEAD_IDLE`] during a batch export or render-queue run while memory and
+/// graphics memory allow: long exports often alternate between templates or
+/// effects every 20–40 s, so keeping warm ahead-runners across those gaps
+/// avoids repeated cold starts without weakening pressure reclamation.
+const AHEAD_IDLE_EXPORT: Duration = Duration::from_secs(5 * 60);
+
+/// [`AHEAD_IDLE`] while the system has less than [`WARM_UP_ROOM`] free or
+/// the graphics card has less than [`CARD_ROOM`] free.
 const AHEAD_IDLE_SHORT: Duration = Duration::from_secs(5);
 
 /// The effect's own runner unused for this long is stopped, unless its
@@ -879,6 +886,7 @@ fn reclaim_idle(now: Instant) {
     let left = card_left();
     let full = left.is_some_and(|left| left < CARD_ROOM);
     CARD_FULL.store(full, std::sync::atomic::Ordering::Relaxed);
+    let exporting = bae_render::effect::export_active();
     // Dropped here, off the plug-ins' locks.
     drop(idle_runners(
         &plugins_open(),
@@ -887,6 +895,7 @@ fn reclaim_idle(now: Instant) {
         room,
         left,
         cfg!(windows),
+        exporting,
     ));
 }
 
@@ -899,8 +908,24 @@ fn plugins_open() -> Vec<Arc<Plugin>> {
         .collect()
 }
 
+/// Memory and mode snapshot for one idle-runner reclamation pass.
+#[derive(Clone, Copy)]
+struct Reclaim {
+    /// System memory has at least [`WARM_UP_ROOM`] free.
+    room: bool,
+    /// Graphics card free memory is below [`CARD_ROOM`].
+    card_full: bool,
+    /// Own runners last used before this time are crowded out (`Some(now)` when
+    /// `card_full`, or the [`FEW_OWN`] cutoff when card memory is unknown).
+    crowded: Option<Instant>,
+    /// A batch export or render-queue run is currently in progress.
+    exporting: bool,
+}
+
 /// The runners of `plugins` that are to stop, with `left` of the graphics card's memory;
 /// where that is not known, those beyond the [`FEW_OWN`] if they `count`.
+/// While `exporting` is true and both system memory (`room`) and graphics memory
+/// allow, ahead-runners stay alive up to [`AHEAD_IDLE_EXPORT`] instead of [`AHEAD_IDLE`].
 fn idle_runners(
     plugins: &[Arc<Plugin>],
     now: Instant,
@@ -908,15 +933,24 @@ fn idle_runners(
     room: bool,
     left: Option<u64>,
     count: bool,
+    exporting: bool,
 ) -> Vec<Runner> {
+    let card_full = left.is_some_and(|left| left < CARD_ROOM);
     let crowded = match left {
-        Some(left) => (left < CARD_ROOM).then_some(now),
+        Some(_) if card_full => Some(now),
+        Some(_) => None,
         None if count => used_before(plugins.iter().filter_map(|p| p.last_used()).collect()),
         None => None,
     };
+    let policy = Reclaim {
+        room,
+        card_full,
+        crowded,
+        exporting,
+    };
     plugins
         .iter()
-        .flat_map(|p| p.reclaim(now, slots, room, crowded))
+        .flat_map(|p| p.reclaim(now, slots, policy))
         .collect()
 }
 
@@ -1667,30 +1701,32 @@ impl Plugin {
     }
 
     /// Stops the runners left idle too long ([`AHEAD_IDLE`] for those
-    /// rendering ahead; for the effect's own one [`OWN_IDLE`], or
-    /// [`OWN_IDLE_SHORT`] without `room` in memory, unless its plug-in
-    /// asked for idle time), giving their slots back to `slots`.
+    /// rendering ahead, or [`AHEAD_IDLE_EXPORT`] during an export while
+    /// memory and graphics memory allow; [`AHEAD_IDLE_SHORT`] under pressure;
+    /// for the effect's own one [`OWN_IDLE`], or [`OWN_IDLE_SHORT`] without
+    /// `room` in memory, unless its plug-in asked for idle time), giving
+    /// their slots back to `slots`.
     /// A plug-in rendering at the time is left alone. The runners come
     /// back to be dropped off the locks (setting a plug-in down takes up
     /// to 2 s); the next frame that needs one starts it again.
-    /// One used before `crowded` goes after [`OWN_IDLE_CROWDED`].
-    fn reclaim(
-        &self,
-        now: Instant,
-        slots: &Slots,
-        room: bool,
-        crowded: Option<Instant>,
-    ) -> Vec<Runner> {
-        let in_the_way = |t| crowded.is_some_and(|c| t < c);
-        let own_idle = match (self.last_used().is_some_and(in_the_way), room) {
+    /// One used before `policy.crowded` goes after [`OWN_IDLE_CROWDED`].
+    fn reclaim(&self, now: Instant, slots: &Slots, policy: Reclaim) -> Vec<Runner> {
+        let in_the_way = |t| policy.crowded.is_some_and(|c| t < c);
+        let own_crowded = self.last_used().is_some_and(in_the_way);
+        let own_idle = match (own_crowded, policy.room) {
             (true, _) => OWN_IDLE_CROWDED,
             (_, true) => OWN_IDLE,
             _ => OWN_IDLE_SHORT,
         };
-        let card = self.card_is_too_full();
-        let ahead_idle = match room && !card {
-            true => AHEAD_IDLE,
-            false => AHEAD_IDLE_SHORT,
+        let card_full =
+            policy.card_full && !self.off_card.load(std::sync::atomic::Ordering::Relaxed);
+        let ahead_crowded = own_crowded && (!policy.card_full || card_full);
+        let ahead_idle = if !policy.room || card_full || ahead_crowded {
+            AHEAD_IDLE_SHORT
+        } else if policy.exporting {
+            AHEAD_IDLE_EXPORT
+        } else {
+            AHEAD_IDLE
         };
         self.stop_idle(now, slots, own_idle, ahead_idle)
     }
@@ -1712,12 +1748,15 @@ impl Plugin {
     ) -> Vec<Runner> {
         let mut stopped = Vec::new();
         if let Some(mut ahead) = self.ahead.try_lock() {
-            // Frames rendered ahead that nothing asked for (the preview
-            // stopped): their runners count as idle since then.
+            // Frames rendered ahead that nothing asked for: return their warm
+            // runners to `idle` after at most `AHEAD_IDLE` (so another layer
+            // of the same plug-in can reuse them during an export) and stop
+            // them once idle for `ahead_idle`.
+            let stale_frame = ahead_idle.min(AHEAD_IDLE);
             let (stale, frames): (Vec<_>, Vec<_>) = std::mem::take(&mut ahead.frames)
                 .into_iter()
                 .partition(|f| {
-                    f.job.is_finished() && now.saturating_duration_since(f.started) >= ahead_idle
+                    f.job.is_finished() && now.saturating_duration_since(f.started) >= stale_frame
                 });
             ahead.frames = frames;
             for f in stale {
@@ -5217,7 +5256,8 @@ mod tests {
         let slots = Slots::default();
         let plugins = opened(6, t0);
         plugins[0].state.lock().note_use(at(15));
-        let stop = |now, left| idle_runners(&plugins, now, &slots, true, Some(left), true).len();
+        let stop =
+            |now, left| idle_runners(&plugins, now, &slots, true, Some(left), true, false).len();
         assert_eq!(stop(at(30), CARD_ROOM), 0);
         assert_eq!(stop(at(13), CARD_ROOM - 1), 3);
         assert_eq!(running(&plugins), [true, false, false, false, true, true]);
@@ -5236,7 +5276,7 @@ mod tests {
         let few = FEW_OWN as u64;
         let plugins = opened(few + 4, t0);
         let now = t0 + Duration::from_secs(few + 60);
-        let stop = |count| idle_runners(&plugins, now, &slots, true, None, count).len();
+        let stop = |count| idle_runners(&plugins, now, &slots, true, None, count, false).len();
         assert_eq!(stop(false), 0);
         assert_eq!(stop(true), 4);
         assert_eq!(stop(true), 0);
@@ -5270,7 +5310,7 @@ mod tests {
                         let call = now + Duration::from_millis(call);
                         plugin.state.lock().note_use(call);
                     }
-                    drop(idle_runners(&plugins, now, &slots, true, left, true));
+                    drop(idle_runners(&plugins, now, &slots, true, left, true, false));
                 }
             }
             assert_eq!(starts[0], plugins.len());
@@ -5333,15 +5373,21 @@ mod tests {
                 started: t0,
             });
         }
+        let preview = |room| Reclaim {
+            room,
+            card_full: false,
+            crowded: None,
+            exporting: false,
+        };
         // 10 s later: nothing is idle long enough.
         assert!(
             plugin
-                .reclaim(t0 + Duration::from_secs(10), &slots, true, None)
+                .reclaim(t0 + Duration::from_secs(10), &slots, preview(true))
                 .is_empty()
         );
         // 31 s: the first runner rendering ahead and the one whose frame
         // nothing took.
-        let stopped = plugin.reclaim(t0 + Duration::from_secs(31), &slots, true, None);
+        let stopped = plugin.reclaim(t0 + Duration::from_secs(31), &slots, preview(true));
         assert_eq!(stopped.len(), 2);
         {
             let ahead = plugin.ahead.lock();
@@ -5355,12 +5401,12 @@ mod tests {
         // 6 minutes: the other one; the own runner stays while memory
         // allows, and goes when it is short.
         let lost = bae_render::effect::readiness_generation();
-        let stopped = plugin.reclaim(t0 + Duration::from_secs(360), &slots, true, None);
+        let stopped = plugin.reclaim(t0 + Duration::from_secs(360), &slots, preview(true));
         assert_eq!(stopped.len(), 1);
         assert_eq!(slots.taken(), 0);
         assert!(plugin.state.lock().runner.is_some());
         assert_eq!(bae_render::effect::readiness_generation(), lost);
-        let stopped = plugin.reclaim(t0 + Duration::from_secs(360), &slots, false, None);
+        let stopped = plugin.reclaim(t0 + Duration::from_secs(360), &slots, preview(false));
         assert_eq!(stopped.len(), 1);
         assert!(plugin.state.lock().runner.is_none());
         assert!(bae_render::effect::readiness_generation() > lost);
@@ -5370,12 +5416,12 @@ mod tests {
         roomy.state.lock().used = Some(t0);
         assert!(
             roomy
-                .reclaim(t0 + Duration::from_secs(29 * 60), &slots, true, None)
+                .reclaim(t0 + Duration::from_secs(29 * 60), &slots, preview(true))
                 .is_empty()
         );
         assert_eq!(
             roomy
-                .reclaim(t0 + Duration::from_secs(30 * 60), &slots, true, None)
+                .reclaim(t0 + Duration::from_secs(30 * 60), &slots, preview(true))
                 .len(),
             1
         );
@@ -5397,7 +5443,7 @@ mod tests {
         }
         assert!(
             hooked
-                .reclaim(t0 + Duration::from_secs(3600), &slots, true, None)
+                .reclaim(t0 + Duration::from_secs(3600), &slots, preview(true))
                 .is_empty()
         );
         let busy = unstartable("Busy");
@@ -5405,15 +5451,296 @@ mod tests {
         busy.state.lock().used = Some(t0);
         let rendering = busy.state.lock();
         assert!(
-            busy.reclaim(t0 + Duration::from_secs(3600), &slots, true, None)
+            busy.reclaim(t0 + Duration::from_secs(3600), &slots, preview(true))
                 .is_empty()
         );
         drop(rendering);
         assert_eq!(
-            busy.reclaim(t0 + Duration::from_secs(3600), &slots, true, None)
+            busy.reclaim(t0 + Duration::from_secs(3600), &slots, preview(true))
                 .len(),
             1
         );
+    }
+
+    /// Helper creating a plug-in with `n` idle ahead-runners at `t0`, an optional
+    /// finished unclaimed ahead-frame started at `t0`, and an own runner used at `t0`.
+    fn with_ahead_pool(
+        name: &str,
+        slots: &Slots,
+        t0: Instant,
+        idle_count: usize,
+        with_finished_frame: bool,
+    ) -> Arc<Plugin> {
+        let mb = 1u64 << 20;
+        let total = idle_count + usize::from(with_finished_frame);
+        let plugin = unstartable(name);
+        {
+            let mut ahead = plugin.ahead.lock();
+            assert_eq!(
+                Plugin::take_ahead_slots(&mut ahead, total, slots, u64::MAX, 100 * mb),
+                total
+            );
+            for _ in 0..idle_count {
+                ahead.idle.push(((stand_in(), None), t0));
+            }
+            if with_finished_frame {
+                let job = std::thread::spawn(|| -> Rendered {
+                    (Some((stand_in(), None)), Ok(Default::default()), None)
+                });
+                while !job.is_finished() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                ahead.frames.push(AheadFrame {
+                    effect: PrimPath::new("/comp/layers/solid/effects/fx").unwrap(),
+                    time: Time::ZERO,
+                    values: Vec::new(),
+                    kept: 0,
+                    masks: Vec::new(),
+                    document: None,
+                    frame: default_warm_up(0).frame,
+                    output: IRect::new(0, 0, 1, 1),
+                    at: 0,
+                    job,
+                    started: t0,
+                });
+            }
+            ahead.runners = total;
+            let mut state = plugin.state.lock();
+            state.runner = Some(stand_in());
+            state.used = Some(t0);
+        }
+        plugin
+    }
+
+    /// During a batch export or render-queue run, idle ahead-runners stay warm
+    /// across alternating 20-40 s template gaps (up to [`AHEAD_IDLE_EXPORT`])
+    /// while system memory and GPU VRAM have headroom, and revert to the normal
+    /// 30 s [`AHEAD_IDLE`] cutoff as soon as export mode ends.
+    #[test]
+    fn export_mode_keeps_ahead_runners_alive_across_alternating_gaps() {
+        let mb = 1u64 << 20;
+        let t0 = Instant::now();
+        let slots = Slots::default();
+        let plugin = with_ahead_pool("ExportKeepalive", &slots, t0, 2, true);
+        let plugins = [plugin.clone()];
+
+        let guard = bae_render::effect::enter_export();
+        assert!(bae_render::effect::export_active());
+
+        // Past the normal 30 s preview timeout: no runners are killed, and the
+        // unclaimed finished ahead-frame returns its warm runner to `idle` so
+        // another layer of the same plug-in can reuse it immediately.
+        let stopped = idle_runners(
+            &plugins,
+            t0 + Duration::from_secs(31),
+            &slots,
+            true,
+            Some(CARD_ROOM),
+            true,
+            bae_render::effect::export_active(),
+        );
+        assert!(stopped.is_empty());
+        {
+            let ahead = plugin.ahead.lock();
+            assert_eq!(
+                (
+                    ahead.runners,
+                    ahead.idle.len(),
+                    ahead.frames.len(),
+                    ahead.discarded
+                ),
+                (3, 3, 0, 1)
+            );
+        }
+        assert_eq!(slots.taken(), 300 * mb);
+
+        // Still warm after 4 minutes of alternating templates.
+        let stopped = idle_runners(
+            &plugins,
+            t0 + Duration::from_secs(4 * 60),
+            &slots,
+            true,
+            Some(CARD_ROOM),
+            true,
+            bae_render::effect::export_active(),
+        );
+        assert!(stopped.is_empty());
+        assert_eq!(slots.taken(), 300 * mb);
+
+        // Reclaimed cleanly once idle for AHEAD_IDLE_EXPORT (5 minutes).
+        let stopped = idle_runners(
+            &plugins,
+            t0 + AHEAD_IDLE_EXPORT,
+            &slots,
+            true,
+            Some(CARD_ROOM),
+            true,
+            bae_render::effect::export_active(),
+        );
+        assert_eq!(stopped.len(), 3);
+        assert_eq!(slots.taken(), 0);
+        assert!(plugin.state.lock().runner.is_some());
+
+        // Ending export mode immediately restores the normal 30 s preview cutoff.
+        let after = with_ahead_pool("AfterExport", &slots, t0, 2, false);
+        let after_plugins = [after.clone()];
+        assert!(
+            idle_runners(
+                &after_plugins,
+                t0 + Duration::from_secs(45),
+                &slots,
+                true,
+                Some(CARD_ROOM),
+                true,
+                bae_render::effect::export_active(),
+            )
+            .is_empty()
+        );
+        drop(guard);
+        assert!(!bae_render::effect::export_active());
+        let stopped = idle_runners(
+            &after_plugins,
+            t0 + Duration::from_secs(45),
+            &slots,
+            true,
+            Some(CARD_ROOM),
+            true,
+            bae_render::effect::export_active(),
+        );
+        assert_eq!(stopped.len(), 2);
+        assert_eq!(slots.taken(), 0);
+    }
+
+    /// Even during export mode, active RAM pressure, GPU VRAM pressure, the
+    /// unknown-VRAM runner cap, and emergency [`in_the_way`] reclamation still
+    /// stop idle runners on their short pressure timelines.
+    #[test]
+    fn export_mode_preserves_memory_and_vram_pressure_reclamation() {
+        let mb = 1u64 << 20;
+        let t0 = Instant::now();
+        let slots = Slots::default();
+
+        // 1. System RAM pressure (`room = false`): ahead-runners and finished
+        //    unclaimed frames go after AHEAD_IDLE_SHORT (5 s), not 5 minutes.
+        let ram = with_ahead_pool("RamPressure", &slots, t0, 2, true);
+        assert!(
+            idle_runners(
+                std::slice::from_ref(&ram),
+                t0 + Duration::from_secs(4),
+                &slots,
+                false,
+                Some(CARD_ROOM),
+                true,
+                true,
+            )
+            .is_empty()
+        );
+        let stopped = idle_runners(
+            std::slice::from_ref(&ram),
+            t0 + AHEAD_IDLE_SHORT,
+            &slots,
+            false,
+            Some(CARD_ROOM),
+            true,
+            true,
+        );
+        assert_eq!(stopped.len(), 3);
+        assert_eq!(slots.taken(), 0);
+        assert!(ram.state.lock().runner.is_some());
+
+        // 2. GPU VRAM pressure (`left < CARD_ROOM`): ahead-runners go after
+        //    AHEAD_IDLE_SHORT (5 s) even while system RAM has room and even if
+        //    the plug-in's own runner is currently locked/rendering; own runner
+        //    goes after OWN_IDLE_CROWDED (10 s).
+        let vram = with_ahead_pool("VramPressure", &slots, t0, 2, false);
+        let busy_own = vram.state.lock();
+        let stopped = idle_runners(
+            std::slice::from_ref(&vram),
+            t0 + AHEAD_IDLE_SHORT,
+            &slots,
+            true,
+            Some(CARD_ROOM - 1),
+            true,
+            true,
+        );
+        assert_eq!(stopped.len(), 2);
+        assert_eq!(slots.taken(), 0);
+        drop(busy_own);
+        assert!(vram.state.lock().runner.is_some());
+        let stopped = idle_runners(
+            std::slice::from_ref(&vram),
+            t0 + OWN_IDLE_CROWDED,
+            &slots,
+            true,
+            Some(CARD_ROOM - 1),
+            true,
+            true,
+        );
+        assert_eq!(stopped.len(), 1);
+        assert!(vram.state.lock().runner.is_none());
+
+        // 2b. CPU-only plug-ins (`off_card = true`) keep their export keepalive
+        //     even under GPU VRAM pressure when system RAM still has room.
+        let cpu_only = with_ahead_pool("CpuOnlyExport", &slots, t0, 1, false);
+        cpu_only
+            .off_card
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            idle_runners(
+                std::slice::from_ref(&cpu_only),
+                t0 + AHEAD_IDLE_SHORT,
+                &slots,
+                true,
+                Some(CARD_ROOM - 1),
+                true,
+                true,
+            )
+            .is_empty()
+        );
+        assert_eq!(cpu_only.ahead.lock().runners, 1);
+        drop(in_the_way(
+            std::slice::from_ref(&cpu_only),
+            &unstartable("Cleanup"),
+            t0 + OWN_IDLE_NEEDED,
+            &slots,
+        ));
+        assert_eq!(slots.taken(), 0);
+
+        // 3. Unknown-VRAM fallback (`left = None`, `count = true`): plug-ins
+        //    beyond the FEW_OWN most recently used lose both own and ahead
+        //    runners, while the FEW_OWN recent ones keep their export keepalive.
+        let few = FEW_OWN as u64;
+        let mut plugins = opened(few + 1, t0);
+        let oldest = with_ahead_pool("OldestOverflow", &slots, t0, 1, false);
+        plugins[0] = oldest.clone();
+        let newest = with_ahead_pool(
+            "NewestExport",
+            &slots,
+            t0 + Duration::from_secs(few),
+            1,
+            false,
+        );
+        plugins[FEW_OWN] = newest.clone();
+        let now = t0 + Duration::from_secs(few + 60);
+        let stopped = idle_runners(&plugins, now, &slots, true, None, true, true);
+        assert_eq!(stopped.len(), 2);
+        assert!(oldest.state.lock().runner.is_none());
+        assert_eq!(oldest.ahead.lock().runners, 0);
+        assert!(newest.state.lock().runner.is_some());
+        assert_eq!(newest.ahead.lock().runners, 1);
+        assert_eq!(slots.taken(), 100 * mb);
+
+        // 4. Emergency `in_the_way` reclamation ignores export mode and stops
+        //    other plug-ins' idle own + ahead runners after OWN_IDLE_NEEDED (2 s).
+        let other = unstartable("NeedingRoom");
+        let stopped = in_the_way(
+            std::slice::from_ref(&newest),
+            &other,
+            t0 + Duration::from_secs(few) + OWN_IDLE_NEEDED,
+            &slots,
+        );
+        assert_eq!(stopped.len(), 2);
+        assert_eq!(slots.taken(), 0);
     }
 
     /// A frame the plug-in could not render shows the layer without it and
