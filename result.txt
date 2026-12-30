@@ -1,0 +1,6 @@
+win-b: of 248afc7659dc76f83bd2af5bf706f0e9ef0a9cb6 (Merge size/as-signed into next/0.2.12 (#3158: the size check measures the progra), 07:05 UTC
+ok 526s clippy
+ok 298s  -p bae-ui --lib: 224 passed, 0 failed, 0 ignored
+ok 531s  -p bae-ui-motion --lib: 1203 passed, 0 failed, 21 ignored
+ok 654s  -p bae-shell --lib: 605 passed, 0 failed, 15 ignored
+win-b: done, 36 minutes, 07:41 UTC
