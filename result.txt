@@ -1,0 +1,18 @@
+win-a: of c5db158c01421176d6c2743e9d70156e907a32f3 (Merge aex/frames into next/0.2.12 (#3013: a plug-in is given the frames it asks ), 07:05 UTC
+ok 301s  -p bae-model: 243 passed, 0 failed, 1 ignored
+ok 137s  -p bae-anim: 232 passed, 0 failed, 1 ignored
+ok 284s  -p bae-motion: 281 passed, 0 failed, 1 ignored
+ok 123s  -p bae-script: 157 passed, 0 failed, 1 ignored
+ok 32s  -p bae-extendscript: 65 passed, 0 failed, 1 ignored
+ok 101s  -p bae-interop-ae: 346 passed, 0 failed, 0 ignored
+ok 27s  -p bae-cep: 40 passed, 0 failed, 0 ignored
+ok 6s  -p bae-catalog: 2 passed, 0 failed, 0 ignored
+ok 105s  -p bae-update -p bae-delta: 36 passed, 0 failed, 1 ignored
+ok 372s  -p bae-host: 32 passed, 0 failed, 0 ignored
+ok 270s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 54s  -p bae-platform: 57 passed, 0 failed, 1 ignored
+ok 159s  -p bae-text: 112 passed, 0 failed, 1 ignored
+ok 49s  -p xtask: 47 passed, 0 failed, 0 ignored
+ok 85s  -p bae-aex --lib: 86 passed, 0 failed, 4 ignored
+ok 8s  -p bae-aex-host --lib: 90 passed, 0 failed, 0 ignored
+win-a: done, 35 minutes, 07:40 UTC
