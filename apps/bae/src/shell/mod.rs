@@ -1366,7 +1366,7 @@ impl Shell {
         bae_ui::theme::apply(&egui_ctx);
         // Double-clicks follow the system setting, as in AE (egui's 0.3 s,
         // measured between frames, missed ordinary double-clicks, #735).
-        egui_ctx.options_mut(|o| o.input_options.max_double_click_delay = double_click_time());
+        bae_ui::pressed::set_twice(&egui_ctx, double_click_time());
         // Clicks are counted as the system counts them, across the whole app
         // (egui called select-then-double-click a triple-click).
         bae_ui::clicks::configure(&egui_ctx, double_click_distance());
@@ -3382,6 +3382,7 @@ impl Shell {
                 .filter(|e| matches!(e, egui::Event::Key { .. }))
                 .cloned()
                 .collect();
+            bae_ui::pressed::came(&view.egui_ctx, egui::ViewportId::ROOT, &keys, happened());
             view.egui_state.egui_input_mut().events.extend(keys);
         }
         let window = f.window.clone();
@@ -4437,7 +4438,7 @@ impl Shell {
         }
         let heard = self.heard.take();
         let before_ui = Instant::now();
-        bae_ui::keymap::note_presses(&view.egui_ctx, &input.events);
+        bae_ui::keymap::note_presses(&view.egui_ctx, &input);
         let output = view.egui_ctx.run_ui(input, |ui| {
             invocations = workspace.ui(ui, status, document, resources);
             // A project dropped where no panel took it opens (#866).
@@ -5215,7 +5216,22 @@ fn feed_event(
             }
         }
     }
+    if matches!(
+        event,
+        WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::Touch(_)
+    ) {
+        let input = state.egui_input();
+        let new = input.events.get(before..).unwrap_or_default();
+        bae_ui::pressed::came(state.egui_ctx(), input.viewport_id, new, happened());
+    }
     (response, before)
+}
+
+/// When what the window hears of now was done: the frame before may have taken long.
+fn happened() -> Instant {
+    let now = Instant::now();
+    now.checked_sub(bae_platform::input_time::waited())
+        .unwrap_or(now)
 }
 
 /// The screens' areas in points, on the global desktop

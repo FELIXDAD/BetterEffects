@@ -54,6 +54,13 @@ pub(crate) struct LayerNumber {
     pub before: Vec<PrimPath>,
 }
 
+impl LayerNumber {
+    /// Whether a digit pressed `at` this time follows soon enough to extend the number.
+    pub fn goes_on(&self, at: Instant) -> bool {
+        at.saturating_duration_since(self.at) < Duration::from_millis(600)
+    }
+}
+
 /// Window > Motion Sketch, armed by Start Capture.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchArm {

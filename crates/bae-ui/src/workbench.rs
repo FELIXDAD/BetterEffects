@@ -1121,8 +1121,12 @@ impl Workbench {
                     // Held down, a key comes again and again.
                     let repeat = match &mut new {
                         Some(new) => {
-                            let at = new.iter().position(|k| k == key);
-                            at.map(|at| new.swap_remove(at)).is_none()
+                            let found = new.iter().position(|(k, _)| k == key);
+                            let press = found.map(|at| new.remove(at));
+                            if let Some((_, at)) = press {
+                                crate::pressed::runs(&binding.action, at);
+                            }
+                            press.is_none()
                         }
                         None => *repeat,
                     };
@@ -1896,7 +1900,7 @@ mod tests {
             time,
             ..Default::default()
         };
-        crate::keymap::note_presses(ctx, &input.events);
+        crate::keymap::note_presses(ctx, &input);
         let mut out = Vec::new();
         let mut full = ctx.run_ui(input, |ui| out = wb.ui(ui, &cx, |_| {}));
         full.textures_delta.clear();
@@ -2343,6 +2347,30 @@ mod tests {
         // Panels of the old workspace were dropped but kept their view state.
         assert!(!wb.has_instance(&"a".into()));
         assert_eq!(wb.state().panels.get("a"), Some(&serde_json::json!("kept")));
+    }
+
+    /// Two presses wait for one slow frame: the command runs twice and knows of each when it was.
+    #[test]
+    fn a_command_knows_when_its_key_was_pressed() {
+        use std::time::{Duration, Instant};
+        let (kinds, presets, keymaps, actions) = registries();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        let ctx = crate::testing::ctx_with_fonts();
+        let u = key(Key::U, Modifiers::NONE);
+        let now = Instant::now();
+        let [first, second] = [900, 700].map(|ms| now.checked_sub(Duration::from_millis(ms)));
+        for at in [first, second] {
+            let root = egui::ViewportId::ROOT;
+            crate::pressed::came(&ctx, root, std::slice::from_ref(&u), at.unwrap());
+        }
+        let id = "layer.reveal_keyframes";
+        let rest = frame_in(&ctx, &mut wb, vec![u.clone(), u]);
+        assert_eq!(rest, [Invocation::new(id), Invocation::new(id)]);
+        assert_eq!(Some(crate::pressed::run_at(id)), first);
+        assert_eq!(Some(crate::pressed::run_at(id)), second);
+        // Run by something else than a key: now.
+        assert!(crate::pressed::run_at(id) >= now);
     }
 
     #[test]

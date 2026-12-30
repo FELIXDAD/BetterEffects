@@ -39,6 +39,7 @@ pub mod panel;
 pub mod pointers;
 pub mod presence;
 pub mod presets;
+pub mod pressed;
 pub mod read_only;
 pub mod settings;
 pub mod skin;

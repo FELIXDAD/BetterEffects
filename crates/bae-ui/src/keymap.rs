@@ -12,6 +12,7 @@
 
 use bae_model::ColdSort as _;
 use std::fmt;
+use std::time::Instant;
 
 use egui::{Key, Modifiers};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -348,25 +349,24 @@ fn pressed_id() -> egui::Id {
     egui::Id::new("bae.keys_pressed")
 }
 
-/// Before a frame with `events`: which of its keys go down now, as the system says; the others
+/// Before a frame with `input`: which of its keys go down now, as the system says; the others
 /// are held and come again. egui looks which are down already, and takes one for held that went
 /// up unseen: with Shift let go first (it has another name then), or in a window of the system.
-pub fn note_presses(ctx: &egui::Context, events: &[egui::Event]) {
-    let new = events.iter().filter_map(|event| match event {
-        egui::Event::Key {
-            key,
-            pressed: true,
-            repeat: false,
-            ..
-        } => Some(*key),
-        _ => None,
-    });
-    let new: Vec<Key> = new.collect();
+pub fn note_presses(ctx: &egui::Context, input: &egui::RawInput) {
+    // (The commands of every window's keys run with the main one.)
+    if input.viewport_id == egui::ViewportId::ROOT {
+        crate::pressed::begin();
+    }
+    // (Where nobody says when, it is as the program hears of it.)
+    let new = crate::pressed::keys(ctx, input).into_iter();
+    let new: Vec<(Key, Instant)> = new
+        .map(|(key, at)| (key, at.unwrap_or_else(Instant::now)))
+        .collect();
     ctx.data_mut(|d| d.insert_temp(pressed_id(), new));
 }
 
-/// The keys of [`note_presses`]; `None` where nobody said.
-pub(crate) fn presses(ctx: &egui::Context) -> Option<Vec<Key>> {
+/// The keys of [`note_presses`] and when each was pressed; `None` where nobody said.
+pub(crate) fn presses(ctx: &egui::Context) -> Option<Vec<(Key, Instant)>> {
     ctx.data(|d| d.get_temp(pressed_id()))
 }
 
