@@ -71,7 +71,9 @@ pub fn with_layers_drawn_twice<R>(f: impl FnOnce() -> R) -> R {
 }
 
 pub(crate) fn shown_as_read() -> bool {
-    SHOWN_AS_READ.with(std::cell::Cell::get)
+    static TWICE: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("BAE_MEASURE_TWICE").is_some());
+    !*TWICE && SHOWN_AS_READ.with(std::cell::Cell::get)
 }
 
 thread_local! {
