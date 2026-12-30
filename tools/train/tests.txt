@@ -1,0 +1,3 @@
+# 0.2.11: #3090 with #3140, and the rest that draws, on the code as it is now
+a | -p bae-effects --test matte
+a | -p bae-effects --test generate --test cc --test channel_3d --test color_3 --test adjustment_edges --test adjustment_modes
