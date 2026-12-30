@@ -1,0 +1,42 @@
+name: Check Unmult white backgrounds
+on: { push: { branches: ['tmp/ae-unmult-white-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+      - name: Verify the two failures on the old implementation
+        run: |
+          set -eo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          git restore --source HEAD^ --worktree -- crates/bae-model/src/project.rs crates/bae-model/src/effect.rs crates/bae-ui-motion/src/common.rs
+          for args in '-p bae-effects --test stack' '-p bae-ui-motion --lib'; do
+            if cargo test --locked $args --features bae-gpu/vulkan unmult_white_background_ -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/old.log"; then exit 1; fi
+            grep -q '0 passed; 1 failed' "$RUNNER_TEMP/old.log"
+          done
+      - name: Check opening and changing the background
+        run: |
+          set -eo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          git restore --source HEAD --worktree -- crates/bae-model/src/project.rs crates/bae-model/src/effect.rs crates/bae-ui-motion/src/common.rs
+          for args in '-p bae-effects --test stack' '-p bae-ui-motion --lib'; do
+            cargo test --locked $args --features bae-gpu/vulkan unmult_white_background_ -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/new.log"
+            grep -q '1 passed; 0 failed' "$RUNNER_TEMP/new.log"
+          done
+      - name: Format and lint
+        run: |
+          cargo fmt -p bae-model -p bae-effects -p bae-ui-motion -- --check
+          cargo clippy --locked -p bae-model -p bae-effects -p bae-ui-motion --all-targets -- -D warnings
