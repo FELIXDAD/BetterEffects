@@ -1,0 +1,22 @@
+# limit 2400
+# 0.2.13, sealed: the logic and the windows
+l a n | -p bae-model
+l a n | -p bae-anim
+l a n | -p bae-motion
+l a n | -p bae-script
+l a n | -p bae-extendscript
+l a n | -p bae-interop-ae
+l a n | -p bae-cep
+l a n | -p bae-catalog
+l a n | -p bae-update -p bae-delta
+l a n | -p bae-host
+l a n | -p bae-agent
+l a n | -p bae-package
+l a n | -p bae-prefs -p bae-i18n -p bae-actions -p bae-app
+a n | -p bae-platform
+a n | -p bae-text
+l a n | -p bae-plugin
+a n | -p xtask
+b m | -p bae-ui --lib
+b m | -p bae-ui-motion --lib
+b m | -p bae-shell --lib
