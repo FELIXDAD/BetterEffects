@@ -36,7 +36,7 @@ pub struct PreparedImport {
     inputs: Inputs,
     file: String,
     project_dir: Option<String>,
-    plan: ImportPlan,
+    plan: ImportPlan<bae_model::PreparedTree>,
 }
 
 struct Queued {
@@ -79,7 +79,7 @@ impl ImportAe {
                 inputs,
                 file,
                 project_dir: options.project_dir,
-                plan,
+                plan: plan.map_tree(bae_model::PreparedTree::new),
             })
         }
     }
@@ -145,6 +145,10 @@ impl Command for ImportAe {
     const DESCRIPTION: &'static str = "Import an After Effects project exported with the BAE export script (bridges/ae/bae-export.jsx): comps, layers, keyframes with their eases, expressions, masks, shapes, text and animators, effects, markers and footage (relinked from the file's manifest), all in a new project folder named after the AE project. Into a project with nothing in it yet the AE project's settings come too (color depth, working space and gamma, expression engine, time display); one that has something keeps its own, and those that differ are listed. Returns what was imported and everything that did not map (effects BAE does not have stay as placeholders).";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<ImportReport, CommandError> {
+        enum Tree {
+            Prepared(bae_model::PreparedTree),
+            Direct(bae_model::PrimTree),
+        }
         let (plan, report) = if let Some(ticket) = p.prepared_ticket {
             let queued = self.queued.lock().unwrap().take_if(|q| {
                 q.ticket == ticket
@@ -168,7 +172,7 @@ impl Command for ImportAe {
             // No intervening edit is possible between this comparison and
             // RestorePrim: both are inside the same model transaction.
             let plan = if !moved && target == import.target {
-                import.plan
+                import.plan.map_tree(Tree::Prepared)
             } else {
                 drop(import.plan);
                 plan_for(
@@ -179,21 +183,26 @@ impl Command for ImportAe {
                     &p.options,
                     &mut import.inputs,
                 )?
+                .map_tree(Tree::Direct)
             };
             (plan, Some((report, import.doc)))
         } else {
             let path = Path::new(&p.file);
             let doc = crate::read_project(path)?;
             (
-                plan_import(&doc, path, tx.stage(), &*self.effects, &p.options)?,
+                plan_import(&doc, path, tx.stage(), &*self.effects, &p.options)?
+                    .map_tree(Tree::Direct),
                 None,
             )
         };
-        tx.apply(Op::RestorePrim {
-            path: plan.folder.clone(),
-            tree: plan.tree,
-            index: None,
-        })?;
+        match plan.tree {
+            Tree::Prepared(tree) => tx.restore_prepared(plan.folder, tree)?,
+            Tree::Direct(tree) => tx.apply(Op::RestorePrim {
+                path: plan.folder,
+                tree,
+                index: None,
+            })?,
+        }
         crate::import::set_project(tx, plan.settings, plan.definitions)?;
         if let Some((report, _doc)) = report {
             let _ = report.send(plan.report.clone());
