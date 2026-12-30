@@ -1,0 +1,58 @@
+name: Compare one frame on the same Windows software device
+on: { push: { branches: ['tmp/effects-cost-windows-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+  CARGO_PROFILE_RELEASE_DEBUG: 0
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  paired:
+    runs-on: windows-latest
+    timeout-minutes: 175
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, path: candidate }
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, path: previous, ref: v0.2.13 }
+      - run: cd candidate && (rustup toolchain install || rustup show)
+      - name: Build identical probes
+        run: |
+          set -eo pipefail
+          mkdir output
+          cp candidate/.github/{profiles.json,paired.py,sound.json} .
+          cp candidate/crates/bae-effects/tests/survey.rs previous/crates/bae-effects/tests/
+          for ref in previous candidate; do
+            (
+              cd "$ref"
+              cp ../candidate/.github/{bench_inputs,bench_cost}.rs crates/bae-media/src/audio_fx/
+              if [ "$ref" = candidate ]; then
+                sed -i 's/Step::Theirs/Step::Block/g' crates/bae-media/src/audio_fx/bench_inputs.rs
+              fi
+              printf '\n#[cfg(test)] mod bench_inputs;\n#[cfg(test)] mod bench_cost;\n' >> crates/bae-media/src/audio_fx/mod.rs
+              opts=(--locked --release --no-run --message-format=json-render-diagnostics)
+              cargo test "${opts[@]}" -p bae-effects --test survey | jq -r 'select(.reason=="compiler-artifact" and .executable!=null and .target.name=="survey") | .executable' > program.txt
+              cp "$(cygpath -u "$(tr -d '\r' < program.txt)")" "../$ref.exe"
+              cargo test "${opts[@]}" -p bae-media --lib | jq -r 'select(.reason=="compiler-artifact" and .executable!=null and .target.name=="bae_media") | .executable' > program.txt
+              cp "$(cygpath -u "$(tr -d '\r' < program.txt)")" "../audio-$ref.exe"
+            )
+          done
+      - run: |
+          set -eo pipefail
+          export AUDIO="$(cygpath -am "$PWD/sound.json")"
+          for ref in previous candidate;do
+            "./audio-$ref.exe" bench_cost::sound_cost --nocapture --test-threads=1 > "output/audio-$ref.log"
+            grep -q '1 passed' "output/audio-$ref.log"
+          done
+      - if: always() && !cancelled()
+        run: python paired.py previous.exe candidate.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing-paired
+          path: output/
+          retention-days: 1

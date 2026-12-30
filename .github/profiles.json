@@ -1,0 +1,6778 @@
+[
+ [
+  "ADBE AUX CHANNEL EXTRACT",
+  "default",
+  []
+ ],
+ [
+  "ADBE AUX CHANNEL EXTRACT",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "Cryptomatte",
+  "default",
+  []
+ ],
+ [
+  "Cryptomatte",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 2
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE DEPTH MATTE",
+  "default",
+  []
+ ],
+ [
+  "ADBE DEPTH MATTE",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 35
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE DEPTH FIELD",
+  "default",
+  []
+ ],
+ [
+  "ADBE DEPTH FIELD",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 24
+    }
+   ]
+  ]
+ ],
+ [
+  "EXtractoR",
+  "default",
+  []
+ ],
+ [
+  "EXtractoR",
+  "heavy",
+  [
+   [
+    7,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE FOG_3D",
+  "default",
+  []
+ ],
+ [
+  "ADBE FOG_3D",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 4000
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE ID MATTE",
+  "default",
+  []
+ ],
+ [
+  "ADBE ID MATTE",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 6
+    }
+   ]
+  ]
+ ],
+ [
+  "IDentifier",
+  "default",
+  []
+ ],
+ [
+  "IDentifier",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "int",
+     "value": 8
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Bilateral",
+  "default",
+  []
+ ],
+ [
+  "ADBE Bilateral",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ]
+  ]
+ ],
+ [
+  "CS CrossBlur",
+  "default",
+  []
+ ],
+ [
+  "CS CrossBlur",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 40
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 40
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Radial Blur",
+  "default",
+  []
+ ],
+ [
+  "CC Radial Blur",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 30
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 85
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Radial Fast Blur",
+  "default",
+  []
+ ],
+ [
+  "CC Radial Fast Blur",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 80
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Vector Blur",
+  "default",
+  []
+ ],
+ [
+  "CC Vector Blur",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ],
+   [
+    7,
+    {
+     "type": "float",
+     "value": 32
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Camera Lens Blur",
+  "default",
+  []
+ ],
+ [
+  "ADBE Camera Lens Blur",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Channel Blur",
+  "default",
+  []
+ ],
+ [
+  "ADBE Channel Blur",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 55
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 60
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 30
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Compound Blur",
+  "default",
+  []
+ ],
+ [
+  "ADBE Compound Blur",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Motion Blur",
+  "default",
+  []
+ ],
+ [
+  "ADBE Motion Blur",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 35
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 80
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Box Blur2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Box Blur2",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ],
+   [
+    2,
+    {
+     "type": "int",
+     "value": 4
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Gaussian Blur 2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Gaussian Blur 2",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 60
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Radial Blur",
+  "default",
+  []
+ ],
+ [
+  "ADBE Radial Blur",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 35
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Sharpen",
+  "default",
+  []
+ ],
+ [
+  "ADBE Sharpen",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 65
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Smart Blur",
+  "default",
+  []
+ ],
+ [
+  "ADBE Smart Blur",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Unsharp Mask2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Unsharp Mask2",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 120
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 16
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Arithmetic",
+  "default",
+  []
+ ],
+ [
+  "ADBE Arithmetic",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 48
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 72
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 24
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Blend",
+  "default",
+  []
+ ],
+ [
+  "ADBE Blend",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "prim_ref",
+     "value": "/comps/main/layers/ref"
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 0.5
+    }
+   ]
+  ]
+ ],
+ [
+  "CS Composite",
+  "default",
+  []
+ ],
+ [
+  "CS Composite",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 65
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Calculations",
+  "default",
+  []
+ ],
+ [
+  "ADBE Calculations",
+  "heavy",
+  [
+   [
+    8,
+    {
+     "type": "float",
+     "value": 0.75
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Channel Combiner",
+  "default",
+  []
+ ],
+ [
+  "ADBE Channel Combiner",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ],
+   [
+    3,
+    {
+     "type": "prim_ref",
+     "value": "/comps/main/layers/ref"
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Compound Arithmetic",
+  "default",
+  []
+ ],
+ [
+  "ADBE Compound Arithmetic",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 3
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Invert",
+  "default",
+  []
+ ],
+ [
+  "ADBE Invert",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 2
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Minimax",
+  "default",
+  []
+ ],
+ [
+  "ADBE Minimax",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Remove Color Matting",
+  "default",
+  []
+ ],
+ [
+  "ADBE Remove Color Matting",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "bool",
+     "value": false
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Set Channels",
+  "default",
+  []
+ ],
+ [
+  "ADBE Set Channels",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "prim_ref",
+     "value": "/comps/main/layers/ref"
+    }
+   ],
+   [
+    2,
+    {
+     "type": "int",
+     "value": 3
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Set Matte3",
+  "default",
+  []
+ ],
+ [
+  "ADBE Set Matte3",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 2
+    }
+   ],
+   [
+    3,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Shift Channels",
+  "default",
+  []
+ ],
+ [
+  "ADBE Shift Channels",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 3
+    }
+   ],
+   [
+    3,
+    {
+     "type": "int",
+     "value": 4
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Solid Composite",
+  "default",
+  []
+ ],
+ [
+  "ADBE Solid Composite",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 70
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE AutoColor",
+  "default",
+  []
+ ],
+ [
+  "ADBE AutoColor",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.2
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE AutoContrast",
+  "default",
+  []
+ ],
+ [
+  "ADBE AutoContrast",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.2
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE AutoLevels",
+  "default",
+  []
+ ],
+ [
+  "ADBE AutoLevels",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.2
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Black&White",
+  "default",
+  []
+ ],
+ [
+  "ADBE Black&White",
+  "heavy",
+  [
+   [
+    7,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Brightness & Contrast 2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Brightness & Contrast 2",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 35
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 40
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Broadcast Colors",
+  "default",
+  []
+ ],
+ [
+  "ADBE Broadcast Colors",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 100
+    }
+   ]
+  ]
+ ],
+ [
+  "CS Color Neutralizer",
+  "default",
+  []
+ ],
+ [
+  "CS Color Neutralizer",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ],
+   [
+    9,
+    {
+     "type": "float",
+     "value": -20
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Color Offset",
+  "default",
+  []
+ ],
+ [
+  "CC Color Offset",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": -30
+    }
+   ]
+  ]
+ ],
+ [
+  "CS Kernel",
+  "default",
+  []
+ ],
+ [
+  "CS Kernel",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": -1
+    }
+   ],
+   [
+    7,
+    {
+     "type": "float",
+     "value": -1
+    }
+   ],
+   [
+    8,
+    {
+     "type": "float",
+     "value": 5
+    }
+   ],
+   [
+    9,
+    {
+     "type": "float",
+     "value": -1
+    }
+   ],
+   [
+    13,
+    {
+     "type": "float",
+     "value": -1
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Toner",
+  "default",
+  []
+ ],
+ [
+  "CC Toner",
+  "heavy",
+  [
+   [
+    5,
+    {
+     "type": "int",
+     "value": 3
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Change Color",
+  "default",
+  []
+ ],
+ [
+  "ADBE Change Color",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 75
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Change To Color",
+  "default",
+  []
+ ],
+ [
+  "ADBE Change To Color",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "int",
+     "value": 2
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE CHANNEL MIXER",
+  "default",
+  []
+ ],
+ [
+  "ADBE CHANNEL MIXER",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 80
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Color Balance 2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Color Balance 2",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": -10
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Color Balance (HLS)",
+  "default",
+  []
+ ],
+ [
+  "ADBE Color Balance (HLS)",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 30
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Color Link",
+  "default",
+  []
+ ],
+ [
+  "ADBE Color Link",
+  "heavy",
+  [
+   [
+    6,
+    {
+     "type": "float",
+     "value": 10
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Deflicker",
+  "default",
+  []
+ ],
+ [
+  "ADBE Deflicker",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 3
+    }
+   ]
+  ]
+ ],
+ [
+  "APC Colorama",
+  "default",
+  []
+ ],
+ [
+  "APC Colorama",
+  "heavy",
+  [
+   [
+    8,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE CurvesCustom",
+  "default",
+  []
+ ],
+ [
+  "ADBE CurvesCustom",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float_list",
+     "value": [
+      0,
+      0.0,
+      0.0,
+      0,
+      0.18,
+      0.1,
+      0,
+      0.7,
+      0.85,
+      0,
+      1.0,
+      1.0
+     ]
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Equalize",
+  "default",
+  []
+ ],
+ [
+  "ADBE Equalize",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 75
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Exposure2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Exposure2",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 1.2
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 1.25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Gamma/Pedestal/Gain2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Gamma/Pedestal/Gain2",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 1.5
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE HUE SATURATION",
+  "default",
+  []
+ ],
+ [
+  "ADBE HUE SATURATION",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 40
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 35
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Leave Color",
+  "default",
+  []
+ ],
+ [
+  "ADBE Leave Color",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 80
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Easy Levels2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Easy Levels2",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 0.1
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 0.9
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 1.25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Pro Levels2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Pro Levels2",
+  "heavy",
+  [
+   [
+    6,
+    {
+     "type": "float",
+     "value": 1.15
+    }
+   ],
+   [
+    13,
+    {
+     "type": "float",
+     "value": 1.25
+    }
+   ],
+   [
+    20,
+    {
+     "type": "float",
+     "value": 1.2
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Lumetri",
+  "default",
+  []
+ ],
+ [
+  "ADBE Lumetri",
+  "heavy",
+  [
+   [
+    7,
+    {
+     "type": "float",
+     "value": 15
+    }
+   ],
+   [
+    11,
+    {
+     "type": "float",
+     "value": 0.75
+    }
+   ],
+   [
+    12,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ],
+   [
+    20,
+    {
+     "type": "float",
+     "value": 125
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE OCIO CDL Transform",
+  "default",
+  []
+ ],
+ [
+  "ADBE OCIO CDL Transform",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE OCIO Color Space Transform",
+  "default",
+  []
+ ],
+ [
+  "ADBE OCIO Color Space Transform",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 4
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE OCIO Display Transform",
+  "default",
+  []
+ ],
+ [
+  "ADBE OCIO Display Transform",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE OCIO FILE Transform",
+  "default",
+  []
+ ],
+ [
+  "ADBE OCIO FILE Transform",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE OCIO Look Transform",
+  "default",
+  []
+ ],
+ [
+  "ADBE OCIO Look Transform",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE PS Arbitrary Map",
+  "default",
+  []
+ ],
+ [
+  "ADBE PS Arbitrary Map",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE PhotoFilterPS",
+  "default",
+  []
+ ],
+ [
+  "ADBE PhotoFilterPS",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 55
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE SelectiveColor",
+  "default",
+  []
+ ],
+ [
+  "ADBE SelectiveColor",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": -20
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE ShadowHighlight",
+  "default",
+  []
+ ],
+ [
+  "ADBE ShadowHighlight",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "bool",
+     "value": false
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 75
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ],
+   [
+    8,
+    {
+     "type": "float",
+     "value": 65
+    }
+   ],
+   [
+    10,
+    {
+     "type": "float",
+     "value": 65
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Tint",
+  "default",
+  []
+ ],
+ [
+  "ADBE Tint",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 75
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Tritone",
+  "default",
+  []
+ ],
+ [
+  "ADBE Tritone",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Vibrance",
+  "default",
+  []
+ ],
+ [
+  "ADBE Vibrance",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 70
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 30
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE DigitalVideoLimiter",
+  "default",
+  []
+ ],
+ [
+  "ADBE DigitalVideoLimiter",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 3
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE BEZMESH",
+  "default",
+  []
+ ],
+ [
+  "ADBE BEZMESH",
+  "heavy",
+  [
+   [
+    7,
+    {
+     "type": "vec2",
+     "value": [
+      3350,
+      1800
+     ]
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Bulge",
+  "default",
+  []
+ ],
+ [
+  "ADBE Bulge",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 960
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 720
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 1.4
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Bend It",
+  "default",
+  []
+ ],
+ [
+  "CC Bend It",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 40
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Bender",
+  "default",
+  []
+ ],
+ [
+  "CC Bender",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 35
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Blobbylize",
+  "default",
+  []
+ ],
+ [
+  "CC Blobbylize",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 48
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Flo Motion",
+  "default",
+  []
+ ],
+ [
+  "CC Flo Motion",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Griddler",
+  "default",
+  []
+ ],
+ [
+  "CC Griddler",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 24
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Lens",
+  "default",
+  []
+ ],
+ [
+  "CC Lens",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 85
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Page Turn",
+  "default",
+  []
+ ],
+ [
+  "CC Page Turn",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "vec2",
+     "value": [
+      1920,
+      1080
+     ]
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Power Pin",
+  "default",
+  []
+ ],
+ [
+  "CC Power Pin",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "vec2",
+     "value": [
+      480,
+      180
+     ]
+    }
+   ],
+   [
+    5,
+    {
+     "type": "vec2",
+     "value": [
+      3650,
+      1900
+     ]
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Ripple Pulse",
+  "default",
+  []
+ ],
+ [
+  "CC Ripple Pulse",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 175
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Slant",
+  "default",
+  []
+ ],
+ [
+  "CC Slant",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Smear",
+  "default",
+  []
+ ],
+ [
+  "CC Smear",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 175
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Split",
+  "default",
+  []
+ ],
+ [
+  "CC Split",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Split 2",
+  "default",
+  []
+ ],
+ [
+  "CC Split 2",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 40
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Tiler",
+  "default",
+  []
+ ],
+ [
+  "CC Tiler",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.4
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Corner Pin",
+  "default",
+  []
+ ],
+ [
+  "ADBE Corner Pin",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "vec2",
+     "value": [
+      450,
+      220
+     ]
+    }
+   ],
+   [
+    4,
+    {
+     "type": "vec2",
+     "value": [
+      3600,
+      1970
+     ]
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Upscale",
+  "default",
+  []
+ ],
+ [
+  "ADBE Upscale",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 140
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 35
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Displacement Map",
+  "default",
+  []
+ ],
+ [
+  "ADBE Displacement Map",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 60
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 60
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE LIQUIFY",
+  "default",
+  []
+ ],
+ [
+  "ADBE LIQUIFY",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 180
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Magnify",
+  "default",
+  []
+ ],
+ [
+  "ADBE Magnify",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 700
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 80
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE MESH WARP",
+  "default",
+  []
+ ],
+ [
+  "ADBE MESH WARP",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 15
+    }
+   ],
+   [
+    2,
+    {
+     "type": "int",
+     "value": 15
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Mirror",
+  "default",
+  []
+ ],
+ [
+  "ADBE Mirror",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "vec2",
+     "value": [
+      1920,
+      1080
+     ]
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 30
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Offset",
+  "default",
+  []
+ ],
+ [
+  "ADBE Offset",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "vec2",
+     "value": [
+      1400,
+      800
+     ]
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Optics Compensation",
+  "default",
+  []
+ ],
+ [
+  "ADBE Optics Compensation",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 80
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Polar Coordinates",
+  "default",
+  []
+ ],
+ [
+  "ADBE Polar Coordinates",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 1
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE FreePin3",
+  "default",
+  []
+ ],
+ [
+  "ADBE FreePin3",
+  "heavy",
+  [
+   [
+    5,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE RESHAPE",
+  "default",
+  []
+ ],
+ [
+  "ADBE RESHAPE",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Ripple",
+  "default",
+  []
+ ],
+ [
+  "ADBE Ripple",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 90
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Rolling Shutter",
+  "default",
+  []
+ ],
+ [
+  "ADBE Rolling Shutter",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 75
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE SCHMEAR",
+  "default",
+  []
+ ],
+ [
+  "ADBE SCHMEAR",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Spherize",
+  "default",
+  []
+ ],
+ [
+  "ADBE Spherize",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 800
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Geometry2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Geometry2",
+  "heavy",
+  [
+   [
+    7,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 120
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Turbulent Displace",
+  "default",
+  []
+ ],
+ [
+  "ADBE Turbulent Displace",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 85
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 5
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Twirl",
+  "default",
+  []
+ ],
+ [
+  "ADBE Twirl",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 180
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 90
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE WRPMESH",
+  "default",
+  []
+ ],
+ [
+  "ADBE WRPMESH",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 70
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE SubspaceStabilizer",
+  "default",
+  []
+ ],
+ [
+  "ADBE SubspaceStabilizer",
+  "heavy",
+  [
+   [
+    20,
+    {
+     "type": "float",
+     "value": 80
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Wave Warp",
+  "default",
+  []
+ ],
+ [
+  "ADBE Wave Warp",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 40
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ],
+   [
+    8,
+    {
+     "type": "int",
+     "value": 3
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE 4ColorGradient",
+  "default",
+  []
+ ],
+ [
+  "ADBE 4ColorGradient",
+  "heavy",
+  [
+   [
+    9,
+    {
+     "type": "float",
+     "value": 200
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Lightning 2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Lightning 2",
+  "heavy",
+  [
+   [
+    16,
+    {
+     "type": "float",
+     "value": 2
+    }
+   ],
+   [
+    17,
+    {
+     "type": "float",
+     "value": 0.6
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE AudSpect",
+  "default",
+  []
+ ],
+ [
+  "ADBE AudSpect",
+  "heavy",
+  [
+   [
+    8,
+    {
+     "type": "int",
+     "value": 256
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE AudWave",
+  "default",
+  []
+ ],
+ [
+  "ADBE AudWave",
+  "heavy",
+  [
+   [
+    5,
+    {
+     "type": "int",
+     "value": 512
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Laser",
+  "default",
+  []
+ ],
+ [
+  "ADBE Laser",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 0.85
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Glue Gun",
+  "default",
+  []
+ ],
+ [
+  "CC Glue Gun",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 24
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Light Burst 2.5",
+  "default",
+  []
+ ],
+ [
+  "CC Light Burst 2.5",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 100
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Light Rays",
+  "default",
+  []
+ ],
+ [
+  "CC Light Rays",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 100
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Light Sweep",
+  "default",
+  []
+ ],
+ [
+  "CC Light Sweep",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 180
+    }
+   ]
+  ]
+ ],
+ [
+  "CS Threads",
+  "default",
+  []
+ ],
+ [
+  "CS Threads",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "int",
+     "value": 6
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Cell Pattern",
+  "default",
+  []
+ ],
+ [
+  "ADBE Cell Pattern",
+  "heavy",
+  [
+   [
+    6,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Checkerboard",
+  "default",
+  []
+ ],
+ [
+  "ADBE Checkerboard",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 1
+    }
+   ],
+   [
+    3,
+    {
+     "type": "vec2",
+     "value": [
+      2020,
+      1180
+     ]
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Circle",
+  "default",
+  []
+ ],
+ [
+  "ADBE Circle",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 760
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE ELLIPSE",
+  "default",
+  []
+ ],
+ [
+  "ADBE ELLIPSE",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 1800
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 1080
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Eyedropper Fill",
+  "default",
+  []
+ ],
+ [
+  "ADBE Eyedropper Fill",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Fill",
+  "default",
+  []
+ ],
+ [
+  "ADBE Fill",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Fractal",
+  "default",
+  []
+ ],
+ [
+  "ADBE Fractal",
+  "heavy",
+  [
+   [
+    7,
+    {
+     "type": "int",
+     "value": 600
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Ramp",
+  "default",
+  []
+ ],
+ [
+  "ADBE Ramp",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "vec2",
+     "value": [
+      500,
+      280
+     ]
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Grid",
+  "default",
+  []
+ ],
+ [
+  "ADBE Grid",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "vec2",
+     "value": [
+      2020,
+      1180
+     ]
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Lens Flare",
+  "default",
+  []
+ ],
+ [
+  "ADBE Lens Flare",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 160
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Paint",
+  "default",
+  []
+ ],
+ [
+  "ADBE Paint",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Paint Bucket",
+  "default",
+  []
+ ],
+ [
+  "ADBE Paint Bucket",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 85
+    }
+   ],
+   [
+    8,
+    {
+     "type": "int",
+     "value": 2
+    }
+   ]
+  ]
+ ],
+ [
+  "APC Radio Waves",
+  "default",
+  []
+ ],
+ [
+  "APC Radio Waves",
+  "heavy",
+  [
+   [
+    8,
+    {
+     "type": "float",
+     "value": 128
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Scribble Fill",
+  "default",
+  []
+ ],
+ [
+  "ADBE Scribble Fill",
+  "heavy",
+  [
+   [
+    52,
+    {
+     "type": "float",
+     "value": 8
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Stroke",
+  "default",
+  []
+ ],
+ [
+  "ADBE Stroke",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 28
+    }
+   ]
+  ]
+ ],
+ [
+  "APC Vegas",
+  "default",
+  []
+ ],
+ [
+  "APC Vegas",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Write-on",
+  "default",
+  []
+ ],
+ [
+  "ADBE Write-on",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 26
+    }
+   ]
+  ]
+ ],
+ [
+  "Mettle SkyBox Blur",
+  "default",
+  []
+ ],
+ [
+  "Mettle SkyBox Blur",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ]
+  ]
+ ],
+ [
+  "Mettle SkyBox Chromatic Aberrat",
+  "default",
+  []
+ ],
+ [
+  "Mettle SkyBox Chromatic Aberrat",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": -28
+    }
+   ],
+   [
+    6,
+    {
+     "type": "float",
+     "value": 24
+    }
+   ]
+  ]
+ ],
+ [
+  "Mettle SkyBox Color Gradients",
+  "default",
+  []
+ ],
+ [
+  "Mettle SkyBox Color Gradients",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 75
+    }
+   ]
+  ]
+ ],
+ [
+  "Mettle SkyBox Converter",
+  "default",
+  []
+ ],
+ [
+  "Mettle SkyBox Converter",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "int",
+     "value": 3840
+    }
+   ],
+   [
+    7,
+    {
+     "type": "float",
+     "value": 40
+    }
+   ]
+  ]
+ ],
+ [
+  "Mettle SkyBox Denoise",
+  "default",
+  []
+ ],
+ [
+  "Mettle SkyBox Denoise",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 0.45
+    }
+   ]
+  ]
+ ],
+ [
+  "Mettle SkyBox Digital Glitch",
+  "default",
+  []
+ ],
+ [
+  "Mettle SkyBox Digital Glitch",
+  "heavy",
+  [
+   [
+    39,
+    {
+     "type": "float",
+     "value": 75
+    }
+   ]
+  ]
+ ],
+ [
+  "Mettle SkyBox Fractal Noise",
+  "default",
+  []
+ ],
+ [
+  "Mettle SkyBox Fractal Noise",
+  "heavy",
+  [
+   [
+    7,
+    {
+     "type": "float",
+     "value": 9
+    }
+   ]
+  ]
+ ],
+ [
+  "Mettle SkyBox Glow",
+  "default",
+  []
+ ],
+ [
+  "Mettle SkyBox Glow",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 200
+    }
+   ]
+  ]
+ ],
+ [
+  "Mettle SkyBox Project 2D",
+  "default",
+  []
+ ],
+ [
+  "Mettle SkyBox Project 2D",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 115
+    }
+   ],
+   [
+    15,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ]
+  ]
+ ],
+ [
+  "Mettle SkyBox Rotate Sphere",
+  "default",
+  []
+ ],
+ [
+  "Mettle SkyBox Rotate Sphere",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 60
+    }
+   ]
+  ]
+ ],
+ [
+  "Mettle SkyBox Sharpen",
+  "default",
+  []
+ ],
+ [
+  "Mettle SkyBox Sharpen",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "Mettle SkyBox Viewer",
+  "default",
+  []
+ ],
+ [
+  "Mettle SkyBox Viewer",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "int",
+     "value": 3840
+    }
+   ],
+   [
+    7,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Spill2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Spill2",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 2
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Simple Wire Removal",
+  "default",
+  []
+ ],
+ [
+  "CC Simple Wire Removal",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 16
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Color Difference Key",
+  "default",
+  []
+ ],
+ [
+  "ADBE Color Difference Key",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "int",
+     "value": 2
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Color Range",
+  "default",
+  []
+ ],
+ [
+  "ADBE Color Range",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 60
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Difference Matte2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Difference Matte2",
+  "heavy",
+  [
+   [
+    6,
+    {
+     "type": "float",
+     "value": 12
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Extract",
+  "default",
+  []
+ ],
+ [
+  "ADBE Extract",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 48
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 205
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE ATG Extract",
+  "default",
+  []
+ ],
+ [
+  "ADBE ATG Extract",
+  "heavy",
+  [
+   [
+    29,
+    {
+     "type": "float",
+     "value": 30
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE KeyCleaner",
+  "default",
+  []
+ ],
+ [
+  "ADBE KeyCleaner",
+  "heavy",
+  [
+   [
+    6,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ],
+   [
+    2,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "Keylight 906",
+  "default",
+  []
+ ],
+ [
+  "Keylight 906",
+  "heavy",
+  [
+   [
+    10,
+    {
+     "type": "float",
+     "value": 4
+    }
+   ],
+   [
+    15,
+    {
+     "type": "float",
+     "value": -2
+    }
+   ],
+   [
+    16,
+    {
+     "type": "float",
+     "value": 6
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Linear Color Key2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Linear Color Key2",
+  "heavy",
+  [
+   [
+    5,
+    {
+     "type": "float",
+     "value": 30
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Unmult",
+  "default",
+  []
+ ],
+ [
+  "ADBE Unmult",
+  "heavy",
+  [
+   [
+    32,
+    {
+     "type": "float",
+     "value": 0.25
+    }
+   ]
+  ]
+ ],
+ [
+  "bae.effects/layer-styles",
+  "default",
+  []
+ ],
+ [
+  "bae.effects/layer-styles",
+  "heavy",
+  [
+   [
+    100,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ],
+   [
+    700,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ],
+   [
+    900,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Matte Choker",
+  "default",
+  []
+ ],
+ [
+  "ADBE Matte Choker",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 10
+    }
+   ],
+   [
+    7,
+    {
+     "type": "int",
+     "value": 3
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE RefineRBMatte",
+  "default",
+  []
+ ],
+ [
+  "ADBE RefineRBMatte",
+  "heavy",
+  [
+   [
+    24,
+    {
+     "type": "float",
+     "value": 12
+    }
+   ],
+   [
+    14,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE RefineMatte2",
+  "default",
+  []
+ ],
+ [
+  "ADBE RefineMatte2",
+  "heavy",
+  [
+   [
+    25,
+    {
+     "type": "float",
+     "value": 30
+    }
+   ],
+   [
+    27,
+    {
+     "type": "float",
+     "value": 5
+    }
+   ],
+   [
+    36,
+    {
+     "type": "float",
+     "value": 8
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Simple Choker",
+  "default",
+  []
+ ],
+ [
+  "ADBE Simple Choker",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 12
+    }
+   ]
+  ]
+ ],
+ [
+  "VISINF Grain Implant",
+  "default",
+  []
+ ],
+ [
+  "VISINF Grain Implant",
+  "heavy",
+  [
+   [
+    21,
+    {
+     "type": "int",
+     "value": 3
+    }
+   ],
+   [
+    8,
+    {
+     "type": "float",
+     "value": 1.5
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Dust & Scratches",
+  "default",
+  []
+ ],
+ [
+  "ADBE Dust & Scratches",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 5
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 0.05
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Fractal Noise",
+  "default",
+  []
+ ],
+ [
+  "ADBE Fractal Noise",
+  "heavy",
+  [
+   [
+    15,
+    {
+     "type": "float",
+     "value": 9
+    }
+   ],
+   [
+    10,
+    {
+     "type": "float",
+     "value": 70
+    }
+   ]
+  ]
+ ],
+ [
+  "VISINF Grain Duplication",
+  "default",
+  []
+ ],
+ [
+  "VISINF Grain Duplication",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 4
+    }
+   ],
+   [
+    13,
+    {
+     "type": "prim_ref",
+     "value": "/comps/main/layers/ref"
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE PS Median",
+  "default",
+  []
+ ],
+ [
+  "ADBE PS Median",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 5
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Median",
+  "default",
+  []
+ ],
+ [
+  "ADBE Median",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 5
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Noise2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Noise2",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Noise Alpha2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Noise Alpha2",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Noise HLS2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Noise HLS2",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 15
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Noise HLS Auto2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Noise HLS Auto2",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 15
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ]
+  ]
+ ],
+ [
+  "VISINF Grain Removal",
+  "default",
+  []
+ ],
+ [
+  "VISINF Grain Removal",
+  "heavy",
+  [
+   [
+    15,
+    {
+     "type": "int",
+     "value": 4
+    }
+   ],
+   [
+    20,
+    {
+     "type": "float",
+     "value": 5
+    }
+   ],
+   [
+    1,
+    {
+     "type": "float",
+     "value": 2
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE AIF Perlin Noise 3D",
+  "default",
+  []
+ ],
+ [
+  "ADBE AIF Perlin Noise 3D",
+  "heavy",
+  [
+   [
+    15,
+    {
+     "type": "float",
+     "value": 9
+    }
+   ],
+   [
+    10,
+    {
+     "type": "float",
+     "value": 70
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Alpha Levels2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Alpha Levels2",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 24
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 225
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Alpha Levels3",
+  "default",
+  []
+ ],
+ [
+  "ADBE Alpha Levels3",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.1
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 0.9
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Apply Color LUT",
+  "default",
+  []
+ ],
+ [
+  "ADBE Apply Color LUT",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "bytes",
+     "value": "c2hhcGVyM2QuY3ViZQBMVVRfMURfU0laRSAxNwpMVVRfM0RfU0laRSA1CkxVVF8xRF9JTlBVVF9SQU5HRSAwIDIKMC4wMDAwMDAwIDAuMDAwMDAwMCAwLjAwMDAwMDAKMC4yNTAwMDAwIDAuMjUwMDAwMCAwLjI1MDAwMDAKMC4zNTM1NTM0IDAuMzUzNTUzNCAwLjM1MzU1MzQKMC40MzMwMTI3IDAuNDMzMDEyNyAwLjQzMzAxMjcKMC41MDAwMDAwIDAuNTAwMDAwMCAwLjUwMDAwMDAKMC41NTkwMTcwIDAuNTU5MDE3MCAwLjU1OTAxNzAKMC42MTIzNzI0IDAuNjEyMzcyNCAwLjYxMjM3MjQKMC42NjE0Mzc4IDAuNjYxNDM3OCAwLjY2MTQzNzgKMC43MDcxMDY4IDAuNzA3MTA2OCAwLjcwNzEwNjgKMC43NTAwMDAwIDAuNzUwMDAwMCAwLjc1MDAwMDAKMC43OTA1Njk0IDAuNzkwNTY5NCAwLjc5MDU2OTQKMC44MjkxNTYyIDAuODI5MTU2MiAwLjgyOTE1NjIKMC44NjYwMjU0IDAuODY2MDI1NCAwLjg2NjAyNTQKMC45MDEzODc4IDAuOTAxMzg3OCAwLjkwMTM4NzgKMC45MzU0MTQzIDAuOTM1NDE0MyAwLjkzNTQxNDMKMC45NjgyNDU4IDAuOTY4MjQ1OCAwLjk2ODI0NTgKMS4wMDAwMDAwIDEuMDAwMDAwMCAxLjAwMDAwMDAKMC4wMDAwMDAwIDAuMDAwMDAwMCAwLjAwMDAwMDAKMC4yMDAwMDAwIDAuMDI1MDAwMCAwLjAxMjUwMDAKMC40MDAwMDAwIDAuMDUwMDAwMCAwLjAyNTAwMDAKMC42MDAwMDAwIDAuMDc1MDAwMCAwLjAzNzUwMDAKMC44MDAwMDAwIDAuMTAwMDAwMCAwLjA1MDAwMDAKMC4wMzc1MDAwIDAuMDUzMTI1MCAwLjAyNTAwMDAKMC4yMzc1MDAwIDAuMDc4MTI1MCAwLjAzNzUwMDAKMC40Mzc1MDAwIDAuMTAzMTI1MCAwLjA1MDAwMDAKMC42Mzc1MDAwIDAuMTI4MTI1MCAwLjA2MjUwMDAKMC44Mzc1MDAwIDAuMTUzMTI1MCAwLjA3NTAwMDAKMC4wNzUwMDAwIDAuMjEyNTAwMCAwLjA1MDAwMDAKMC4yNzUwMDAwIDAuMjM3NTAwMCAwLjA2MjUwMDAKMC40NzUwMDAwIDAuMjYyNTAwMCAwLjA3NTAwMDAKMC42NzUwMDAwIDAuMjg3NTAwMCAwLjA4NzUwMDAKMC44NzUwMDAwIDAuMzEyNTAwMCAwLjEwMDAwMDAKMC4xMTI1MDAwIDAuNDc4MTI1MCAwLjA3NTAwMDAKMC4zMTI1MDAwIDAuNTAzMTI1MCAwLjA4NzUwMDAKMC41MTI1MDAwIDAuNTI4MTI1MCAwLjEwMDAwMDAKMC43MTI1MDAwIDAuNTUzMTI1MCAwLjExMjUwMDAKMC45MTI1MDAwIDAuNTc4MTI1MCAwLjEyNTAwMDAKMC4xNTAwMDAwIDAuODUwMDAwMCAwLjEwMDAwMDAKMC4zNTAwMDAwIDAuODc1MDAwMCAwLjExMjUwMDAKMC41NTAwMDAwIDAuOTAwMDAwMCAwLjEyNTAwMDAKMC43NTAwMDAwIDAuOTI1MDAwMCAwLjEzNzUwMDAKMC45NTAwMDAwIDAuOTUwMDAwMCAwLjE1MDAwMDAKMC4wMDMxMjUwIDAuMDEyNTAwMCAwLjE2MTA0NDkKMC4yMDMxMjUwIDAuMDM3NTAwMCAwLjE3MzU0NDkKMC40MDMxMjUwIDAuMDYyNTAwMCAwLjE4NjA0NDkKMC42MDMxMjUwIDAuMDg3NTAwMCAwLjE5ODU0NDkKMC44MDMxMjUwIDAuMTEyNTAwMCAwLjIxMTA0NDkKMC4wNDA2MjUwIDAuMDY1NjI1MCAwLjE4NjA0NDkKMC4yNDA2MjUwIDAuMDkwNjI1MCAwLjE5ODU0NDkKMC40NDA2MjUwIDAuMTE1NjI1MCAwLjIxMTA0NDkKMC42NDA2MjUwIDAuMTQwNjI1MCAwLjIyMzU0NDkKMC44NDA2MjUwIDAuMTY1NjI1MCAwLjIzNjA0NDkKMC4wNzgxMjUwIDAuMjI1MDAwMCAwLjIxMTA0NDkKMC4yNzgxMjUwIDAuMjUwMDAwMCAwLjIyMzU0NDkKMC40NzgxMjUwIDAuMjc1MDAwMCAwLjIzNjA0NDkKMC42NzgxMjUwIDAuMzAwMDAwMCAwLjI0ODU0NDkKMC44NzgxMjUwIDAuMzI1MDAwMCAwLjI2MTA0NDkKMC4xMTU2MjUwIDAuNDkwNjI1MCAwLjIzNjA0NDkKMC4zMTU2MjUwIDAuNTE1NjI1MCAwLjI0ODU0NDkKMC41MTU2MjUwIDAuNTQwNjI1MCAwLjI2MTA0NDkKMC43MTU2MjUwIDAuNTY1NjI1MCAwLjI3MzU0NDkKMC45MTU2MjUwIDAuNTkwNjI1MCAwLjI4NjA0NDkKMC4xNTMxMjUwIDAuODYyNTAwMCAwLjI2MTA0NDkKMC4zNTMxMjUwIDAuODg3NTAwMCAwLjI3MzU0NDkKMC41NTMxMjUwIDAuOTEyNTAwMCAwLjI4NjA0NDkKMC43NTMxMjUwIDAuOTM3NTAwMCAwLjI5ODU0NDkKMC45NTMxMjUwIDAuOTYyNTAwMCAwLjMxMTA0NDkKMC4wMTI1MDAwIDAuMDI1MDAwMCAwLjM2OTk4NDAKMC4yMTI1MDAwIDAuMDUwMDAwMCAwLjM4MjQ4NDAKMC40MTI1MDAwIDAuMDc1MDAwMCAwLjM5NDk4NDAKMC42MTI1MDAwIDAuMTAwMDAwMCAwLjQwNzQ4NDAKMC44MTI1MDAwIDAuMTI1MDAwMCAwLjQxOTk4NDAKMC4wNTAwMDAwIDAuMDc4MTI1MCAwLjM5NDk4NDAKMC4yNTAwMDAwIDAuMTAzMTI1MCAwLjQwNzQ4NDAKMC40NTAwMDAwIDAuMTI4MTI1MCAwLjQxOTk4NDAKMC42NTAwMDAwIDAuMTUzMTI1MCAwLjQzMjQ4NDAKMC44NTAwMDAwIDAuMTc4MTI1MCAwLjQ0NDk4NDAKMC4wODc1MDAwIDAuMjM3NTAwMCAwLjQxOTk4NDAKMC4yODc1MDAwIDAuMjYyNTAwMCAwLjQzMjQ4NDAKMC40ODc1MDAwIDAuMjg3NTAwMCAwLjQ0NDk4NDAKMC42ODc1MDAwIDAuMzEyNTAwMCAwLjQ1NzQ4NDAKMC44ODc1MDAwIDAuMzM3NTAwMCAwLjQ2OTk4NDAKMC4xMjUwMDAwIDAuNTAzMTI1MCAwLjQ0NDk4NDAKMC4zMjUwMDAwIDAuNTI4MTI1MCAwLjQ1NzQ4NDAKMC41MjUwMDAwIDAuNTUzMTI1MCAwLjQ2OTk4NDAKMC43MjUwMDAwIDAuNTc4MTI1MCAwLjQ4MjQ4NDAKMC45MjUwMDAwIDAuNjAzMTI1MCAwLjQ5NDk4NDAKMC4xNjI1MDAwIDAuODc1MDAwMCAwLjQ2OTk4NDAKMC4zNjI1MDAwIDAuOTAwMDAwMCAwLjQ4MjQ4NDAKMC41NjI1MDAwIDAuOTI1MDAwMCAwLjQ5NDk4NDAKMC43NjI1MDAwIDAuOTUwMDAwMCAwLjUwNzQ4NDAKMC45NjI1MDAwIDAuOTc1MDAwMCAwLjUxOTk4NDAKMC4wMjgxMjUwIDAuMDM3NTAwMCAwLjYwMTg1NTgKMC4yMjgxMjUwIDAuMDYyNTAwMCAwLjYxNDM1NTgKMC40MjgxMjUwIDAuMDg3NTAwMCAwLjYyNjg1NTgKMC42MjgxMjUwIDAuMTEyNTAwMCAwLjYzOTM1NTgKMC44MjgxMjUwIDAuMTM3NTAwMCAwLjY1MTg1NTgKMC4wNjU2MjUwIDAuMDkwNjI1MCAwLjYyNjg1NTgKMC4yNjU2MjUwIDAuMTE1NjI1MCAwLjYzOTM1NTgKMC40NjU2MjUwIDAuMTQwNjI1MCAwLjY1MTg1NTgKMC42NjU2MjUwIDAuMTY1NjI1MCAwLjY2NDM1NTgKMC44NjU2MjUwIDAuMTkwNjI1MCAwLjY3Njg1NTgKMC4xMDMxMjUwIDAuMjUwMDAwMCAwLjY1MTg1NTgKMC4zMDMxMjUwIDAuMjc1MDAwMCAwLjY2NDM1NTgKMC41MDMxMjUwIDAuMzAwMDAwMCAwLjY3Njg1NTgKMC43MDMxMjUwIDAuMzI1MDAwMCAwLjY4OTM1NTgKMC45MDMxMjUwIDAuMzUwMDAwMCAwLjcwMTg1NTgKMC4xNDA2MjUwIDAuNTE1NjI1MCAwLjY3Njg1NTgKMC4zNDA2MjUwIDAuNTQwNjI1MCAwLjY4OTM1NTgKMC41NDA2MjUwIDAuNTY1NjI1MCAwLjcwMTg1NTgKMC43NDA2MjUwIDAuNTkwNjI1MCAwLjcxNDM1NTgKMC45NDA2MjUwIDAuNjE1NjI1MCAwLjcyNjg1NTgKMC4xNzgxMjUwIDAuODg3NTAwMCAwLjcwMTg1NTgKMC4zNzgxMjUwIDAuOTEyNTAwMCAwLjcxNDM1NTgKMC41NzgxMjUwIDAuOTM3NTAwMCAwLjcyNjg1NTgKMC43NzgxMjUwIDAuOTYyNTAwMCAwLjczOTM1NTgKMC45NzgxMjUwIDAuOTg3NTAwMCAwLjc1MTg1NTgKMC4wNTAwMDAwIDAuMDUwMDAwMCAwLjg1MDAwMDAKMC4yNTAwMDAwIDAuMDc1MDAwMCAwLjg2MjUwMDAKMC40NTAwMDAwIDAuMTAwMDAwMCAwLjg3NTAwMDAKMC42NTAwMDAwIDAuMTI1MDAwMCAwLjg4NzUwMDAKMC44NTAwMDAwIDAuMTUwMDAwMCAwLjkwMDAwMDAKMC4wODc1MDAwIDAuMTAzMTI1MCAwLjg3NTAwMDAKMC4yODc1MDAwIDAuMTI4MTI1MCAwLjg4NzUwMDAKMC40ODc1MDAwIDAuMTUzMTI1MCAwLjkwMDAwMDAKMC42ODc1MDAwIDAuMTc4MTI1MCAwLjkxMjUwMDAKMC44ODc1MDAwIDAuMjAzMTI1MCAwLjkyNTAwMDAKMC4xMjUwMDAwIDAuMjYyNTAwMCAwLjkwMDAwMDAKMC4zMjUwMDAwIDAuMjg3NTAwMCAwLjkxMjUwMDAKMC41MjUwMDAwIDAuMzEyNTAwMCAwLjkyNTAwMDAKMC43MjUwMDAwIDAuMzM3NTAwMCAwLjkzNzUwMDAKMC45MjUwMDAwIDAuMzYyNTAwMCAwLjk1MDAwMDAKMC4xNjI1MDAwIDAuNTI4MTI1MCAwLjkyNTAwMDAKMC4zNjI1MDAwIDAuNTUzMTI1MCAwLjkzNzUwMDAKMC41NjI1MDAwIDAuNTc4MTI1MCAwLjk1MDAwMDAKMC43NjI1MDAwIDAuNjAzMTI1MCAwLjk2MjUwMDAKMC45NjI1MDAwIDAuNjI4MTI1MCAwLjk3NTAwMDAKMC4yMDAwMDAwIDAuOTAwMDAwMCAwLjk1MDAwMDAKMC40MDAwMDAwIDAuOTI1MDAwMCAwLjk2MjUwMDAKMC42MDAwMDAwIDAuOTUwMDAwMCAwLjk3NTAwMDAKMC44MDAwMDAwIDAuOTc1MDAwMCAwLjk4NzUwMDAKMS4wMDAwMDAwIDEuMDAwMDAwMCAxLjAwMDAwMDAK"
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Basic 3D",
+  "default",
+  []
+ ],
+ [
+  "ADBE Basic 3D",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 35
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 15
+    }
+   ],
+   [
+    4,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Basic Text2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Basic Text2",
+  "heavy",
+  [
+   [
+    101,
+    {
+     "type": "string",
+     "value": "Timing sample"
+    }
+   ],
+   [
+    1,
+    {
+     "type": "float",
+     "value": 220
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Box Blur",
+  "default",
+  []
+ ],
+ [
+  "ADBE Box Blur",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ],
+   [
+    2,
+    {
+     "type": "int",
+     "value": 4
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Brightness & Contrast",
+  "default",
+  []
+ ],
+ [
+  "ADBE Brightness & Contrast",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 35
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 40
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Composite",
+  "default",
+  []
+ ],
+ [
+  "CC Composite",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 65
+    }
+   ]
+  ]
+ ],
+ [
+  "CC PS Classic",
+  "default",
+  []
+ ],
+ [
+  "CC PS Classic",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 3
+    }
+   ]
+  ]
+ ],
+ [
+  "CC PS LE Classic",
+  "default",
+  []
+ ],
+ [
+  "CC PS LE Classic",
+  "heavy",
+  [
+   [
+    6,
+    {
+     "type": "float",
+     "value": 3
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Rain",
+  "default",
+  []
+ ],
+ [
+  "CC Rain",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 1000
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 4
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Snow",
+  "default",
+  []
+ ],
+ [
+  "CC Snow",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 3500
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 4
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Time Blend",
+  "default",
+  []
+ ],
+ [
+  "CC Time Blend",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 0.9
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Time Blend FX",
+  "default",
+  []
+ ],
+ [
+  "CC Time Blend FX",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 0.9
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Cineon Converter",
+  "default",
+  []
+ ],
+ [
+  "ADBE Cineon Converter",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 1
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Color Balance",
+  "default",
+  []
+ ],
+ [
+  "ADBE Color Balance",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": -10
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Color Key",
+  "default",
+  []
+ ],
+ [
+  "ADBE Color Key",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 5
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Exposure",
+  "default",
+  []
+ ],
+ [
+  "ADBE Exposure",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 1.2
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 1.25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Fast Blur",
+  "default",
+  []
+ ],
+ [
+  "ADBE Fast Blur",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 60
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Gaussian Blur",
+  "default",
+  []
+ ],
+ [
+  "ADBE Gaussian Blur",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Easy Levels",
+  "default",
+  []
+ ],
+ [
+  "ADBE Easy Levels",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 0.1
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 0.9
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 1.25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Pro Levels",
+  "default",
+  []
+ ],
+ [
+  "ADBE Pro Levels",
+  "heavy",
+  [
+   [
+    6,
+    {
+     "type": "float",
+     "value": 1.15
+    }
+   ],
+   [
+    13,
+    {
+     "type": "float",
+     "value": 1.25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Lightning",
+  "default",
+  []
+ ],
+ [
+  "ADBE Lightning",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 15
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 5
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Luma Key",
+  "default",
+  []
+ ],
+ [
+  "ADBE Luma Key",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 100
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 6
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Noise",
+  "default",
+  []
+ ],
+ [
+  "ADBE Noise",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Noise Alpha",
+  "default",
+  []
+ ],
+ [
+  "ADBE Noise Alpha",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Noise HLS",
+  "default",
+  []
+ ],
+ [
+  "ADBE Noise HLS",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 2
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 1.5
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Noise HLS Auto",
+  "default",
+  []
+ ],
+ [
+  "ADBE Noise HLS Auto",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 2
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 1.5
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Samurai",
+  "default",
+  []
+ ],
+ [
+  "ADBE Samurai",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Path Text",
+  "default",
+  []
+ ],
+ [
+  "ADBE Path Text",
+  "heavy",
+  [
+   [
+    101,
+    {
+     "type": "string",
+     "value": "Timing sample"
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Photo Filter",
+  "default",
+  []
+ ],
+ [
+  "ADBE Photo Filter",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 55
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE PSL Bevel Emboss",
+  "default",
+  []
+ ],
+ [
+  "ADBE PSL Bevel Emboss",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 36
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE PSL Drop Shadow",
+  "default",
+  []
+ ],
+ [
+  "ADBE PSL Drop Shadow",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 24
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE PSL Inner Glow",
+  "default",
+  []
+ ],
+ [
+  "ADBE PSL Inner Glow",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 48
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE PSL Inner Shadow",
+  "default",
+  []
+ ],
+ [
+  "ADBE PSL Inner Shadow",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 24
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 48
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE PSL Outer Glow",
+  "default",
+  []
+ ],
+ [
+  "ADBE PSL Outer Glow",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 48
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE PSL Solid Fill",
+  "default",
+  []
+ ],
+ [
+  "ADBE PSL Solid Fill",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "color",
+     "value": [
+      0.8,
+      0.4,
+      0.1,
+      1
+     ]
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Reduce Interlace Flicker",
+  "default",
+  []
+ ],
+ [
+  "ADBE Reduce Interlace Flicker",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 4
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE RefineMatte",
+  "default",
+  []
+ ],
+ [
+  "ADBE RefineMatte",
+  "heavy",
+  [
+   [
+    5,
+    {
+     "type": "float",
+     "value": 4
+    }
+   ],
+   [
+    6,
+    {
+     "type": "float",
+     "value": 40
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Set Matte2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Set Matte2",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 2
+    }
+   ],
+   [
+    3,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Spill Suppressor",
+  "default",
+  []
+ ],
+ [
+  "ADBE Spill Suppressor",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 70
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Three-Way Color Corrector",
+  "default",
+  []
+ ],
+ [
+  "ADBE Three-Way Color Corrector",
+  "heavy",
+  [
+   [
+    6,
+    {
+     "type": "color",
+     "value": [
+      0.65,
+      0.5,
+      0.4,
+      1
+     ]
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Threshold",
+  "default",
+  []
+ ],
+ [
+  "ADBE Threshold",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 165
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Geometry",
+  "default",
+  []
+ ],
+ [
+  "ADBE Geometry",
+  "heavy",
+  [
+   [
+    7,
+    {
+     "type": "float",
+     "value": 25
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 120
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 120
+    }
+   ]
+  ]
+ ],
+ [
+  "Universe_Utilities_Unmult_Premi",
+  "default",
+  []
+ ],
+ [
+  "Universe_Utilities_Unmult_Premi",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Unsharp Mask",
+  "default",
+  []
+ ],
+ [
+  "ADBE Unsharp Mask",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 120
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 16
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE 3D Tracker",
+  "default",
+  []
+ ],
+ [
+  "ADBE 3D Tracker",
+  "heavy",
+  [
+   [
+    414,
+    {
+     "type": "float",
+     "value": 75
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE 3D Glasses2",
+  "default",
+  []
+ ],
+ [
+  "ADBE 3D Glasses2",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "prim_ref",
+     "value": "/comps/main/layers/ref"
+    }
+   ],
+   [
+    2,
+    {
+     "type": "prim_ref",
+     "value": "/comps/main/layers/ref"
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Bevel Alpha",
+  "default",
+  []
+ ],
+ [
+  "ADBE Bevel Alpha",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 16
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Bevel Edges",
+  "default",
+  []
+ ],
+ [
+  "ADBE Bevel Edges",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.25
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Cylinder",
+  "default",
+  []
+ ],
+ [
+  "CC Cylinder",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 85
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Environment",
+  "default",
+  []
+ ],
+ [
+  "CC Environment",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 35
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Sphere",
+  "default",
+  []
+ ],
+ [
+  "CC Sphere",
+  "heavy",
+  [
+   [
+    6,
+    {
+     "type": "float",
+     "value": 880
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Spotlight",
+  "default",
+  []
+ ],
+ [
+  "CC Spotlight",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 85
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Drop Shadow",
+  "default",
+  []
+ ],
+ [
+  "ADBE Drop Shadow",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 24
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 64
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Radial Shadow",
+  "default",
+  []
+ ],
+ [
+  "ADBE Radial Shadow",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 0.85
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Stereo 3D Controls",
+  "default",
+  []
+ ],
+ [
+  "ADBE Stereo 3D Controls",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 6
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Ball Action",
+  "default",
+  []
+ ],
+ [
+  "CC Ball Action",
+  "heavy",
+  [
+   [
+    6,
+    {
+     "type": "float",
+     "value": 3
+    }
+   ],
+   [
+    7,
+    {
+     "type": "float",
+     "value": 130
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Bubbles",
+  "default",
+  []
+ ],
+ [
+  "CC Bubbles",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 600
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Drizzle",
+  "default",
+  []
+ ],
+ [
+  "CC Drizzle",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 5
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 2
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Hair",
+  "default",
+  []
+ ],
+ [
+  "CC Hair",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 48
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 400
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Mr. Mercury",
+  "default",
+  []
+ ],
+ [
+  "CC Mr. Mercury",
+  "heavy",
+  [
+   [
+    6,
+    {
+     "type": "float",
+     "value": 4
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Particle Systems II",
+  "default",
+  []
+ ],
+ [
+  "CC Particle Systems II",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 8
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 3
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Particle World",
+  "default",
+  []
+ ],
+ [
+  "CC Particle World",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 6
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 2
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Pixel Polly",
+  "default",
+  []
+ ],
+ [
+  "CC Pixel Polly",
+  "heavy",
+  [
+   [
+    7,
+    {
+     "type": "float",
+     "value": 12
+    }
+   ]
+  ]
+ ],
+ [
+  "CSRainfall",
+  "default",
+  []
+ ],
+ [
+  "CSRainfall",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 15000
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 5
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Scatterize",
+  "default",
+  []
+ ],
+ [
+  "CC Scatterize",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 75
+    }
+   ]
+  ]
+ ],
+ [
+  "CSSnowfall",
+  "default",
+  []
+ ],
+ [
+  "CSSnowfall",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 25000
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 5
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Star Burst",
+  "default",
+  []
+ ],
+ [
+  "CC Star Burst",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 3
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 150
+    }
+   ]
+  ]
+ ],
+ [
+  "APC CardDanceCam",
+  "default",
+  []
+ ],
+ [
+  "APC CardDanceCam",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 24
+    }
+   ],
+   [
+    6,
+    {
+     "type": "float",
+     "value": 32
+    }
+   ]
+  ]
+ ],
+ [
+  "APC Caustics",
+  "default",
+  []
+ ],
+ [
+  "APC Caustics",
+  "heavy",
+  [
+   [
+    10,
+    {
+     "type": "prim_ref",
+     "value": "/comps/main/layers/ref"
+    }
+   ],
+   [
+    28,
+    {
+     "type": "float",
+     "value": 12
+    }
+   ]
+  ]
+ ],
+ [
+  "APC Foam",
+  "default",
+  []
+ ],
+ [
+  "APC Foam",
+  "heavy",
+  [
+   [
+    14,
+    {
+     "type": "float",
+     "value": 4
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Playgnd",
+  "default",
+  []
+ ],
+ [
+  "ADBE Playgnd",
+  "heavy",
+  [
+   [
+    103,
+    {
+     "type": "float",
+     "value": 600
+    }
+   ]
+  ]
+ ],
+ [
+  "APC Shatter",
+  "default",
+  []
+ ],
+ [
+  "APC Shatter",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 1
+    }
+   ],
+   [
+    10,
+    {
+     "type": "float",
+     "value": 30
+    }
+   ]
+  ]
+ ],
+ [
+  "APC Wave World",
+  "default",
+  []
+ ],
+ [
+  "APC Wave World",
+  "heavy",
+  [
+   [
+    26,
+    {
+     "type": "float",
+     "value": 100
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Brush Strokes",
+  "default",
+  []
+ ],
+ [
+  "ADBE Brush Strokes",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 5
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 20
+    }
+   ]
+  ]
+ ],
+ [
+  "CS BlockLoad",
+  "default",
+  []
+ ],
+ [
+  "CS BlockLoad",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ],
+   [
+    2,
+    {
+     "type": "int",
+     "value": 8
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Burn Film",
+  "default",
+  []
+ ],
+ [
+  "CC Burn Film",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Glass",
+  "default",
+  []
+ ],
+ [
+  "CC Glass",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 48
+    }
+   ],
+   [
+    5,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "CS HexTile",
+  "default",
+  []
+ ],
+ [
+  "CS HexTile",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 24
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Kaleida",
+  "default",
+  []
+ ],
+ [
+  "CC Kaleida",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 60
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 30
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Mr. Smoothie",
+  "default",
+  []
+ ],
+ [
+  "CC Mr. Smoothie",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 16
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Plastic",
+  "default",
+  []
+ ],
+ [
+  "CC Plastic",
+  "heavy",
+  [
+   [
+    4,
+    {
+     "type": "float",
+     "value": 48
+    }
+   ]
+  ]
+ ],
+ [
+  "CC RepeTile",
+  "default",
+  []
+ ],
+ [
+  "CC RepeTile",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 256
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 256
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Threshold",
+  "default",
+  []
+ ],
+ [
+  "CC Threshold",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.7
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Threshold RGB",
+  "default",
+  []
+ ],
+ [
+  "CC Threshold RGB",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.35
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 0.65
+    }
+   ]
+  ]
+ ],
+ [
+  "CS Vignette",
+  "default",
+  []
+ ],
+ [
+  "CS Vignette",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 160
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Cartoonify",
+  "default",
+  []
+ ],
+ [
+  "ADBE Cartoonify",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 16
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Color Emboss",
+  "default",
+  []
+ ],
+ [
+  "ADBE Color Emboss",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 8
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Emboss",
+  "default",
+  []
+ ],
+ [
+  "ADBE Emboss",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 8
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Find Edges",
+  "default",
+  []
+ ],
+ [
+  "ADBE Find Edges",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Glo2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Glo2",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 90
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 1.5
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Mosaic",
+  "default",
+  []
+ ],
+ [
+  "ADBE Mosaic",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 96
+    }
+   ],
+   [
+    2,
+    {
+     "type": "int",
+     "value": 54
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Tile",
+  "default",
+  []
+ ],
+ [
+  "ADBE Tile",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Posterize",
+  "default",
+  []
+ ],
+ [
+  "ADBE Posterize",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 32
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Roughen Edges",
+  "default",
+  []
+ ],
+ [
+  "ADBE Roughen Edges",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 35
+    }
+   ],
+   [
+    8,
+    {
+     "type": "float",
+     "value": 5
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Scatter",
+  "default",
+  []
+ ],
+ [
+  "ADBE Scatter",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 64
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Strobe",
+  "default",
+  []
+ ],
+ [
+  "ADBE Strobe",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 0.25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Texturize",
+  "default",
+  []
+ ],
+ [
+  "ADBE Texturize",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "prim_ref",
+     "value": "/comps/main/layers/ref"
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Threshold2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Threshold2",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.65
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Numbers2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Numbers2",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 12345
+    }
+   ],
+   [
+    4,
+    {
+     "type": "int",
+     "value": 3
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Timecode",
+  "default",
+  []
+ ],
+ [
+  "ADBE Timecode",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 2
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Force Motion Blur",
+  "default",
+  []
+ ],
+ [
+  "CC Force Motion Blur",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 16
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Wide Time",
+  "default",
+  []
+ ],
+ [
+  "CC Wide Time",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 4
+    }
+   ],
+   [
+    2,
+    {
+     "type": "int",
+     "value": 4
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Echo",
+  "default",
+  []
+ ],
+ [
+  "ADBE Echo",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "int",
+     "value": 8
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE OFMotionBlur",
+  "default",
+  []
+ ],
+ [
+  "ADBE OFMotionBlur",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "int",
+     "value": 12
+    }
+   ],
+   [
+    4,
+    {
+     "type": "float",
+     "value": 40
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Posterize Time",
+  "default",
+  []
+ ],
+ [
+  "ADBE Posterize Time",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 12
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Difference",
+  "default",
+  []
+ ],
+ [
+  "ADBE Difference",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": -0.12
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Time Displacement",
+  "default",
+  []
+ ],
+ [
+  "ADBE Time Displacement",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 1.25
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Timewarp",
+  "default",
+  []
+ ],
+ [
+  "ADBE Timewarp",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 30
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Block Dissolve",
+  "default",
+  []
+ ],
+ [
+  "ADBE Block Dissolve",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 8
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 8
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Glass Wipe",
+  "default",
+  []
+ ],
+ [
+  "CC Glass Wipe",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Grid Wipe",
+  "default",
+  []
+ ],
+ [
+  "CC Grid Wipe",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.5
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Image Wipe",
+  "default",
+  []
+ ],
+ [
+  "CC Image Wipe",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.5
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Jaws",
+  "default",
+  []
+ ],
+ [
+  "CC Jaws",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.5
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Light Wipe",
+  "default",
+  []
+ ],
+ [
+  "CC Light Wipe",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "CS LineSweep",
+  "default",
+  []
+ ],
+ [
+  "CS LineSweep",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Radial ScaleWipe",
+  "default",
+  []
+ ],
+ [
+  "CC Radial ScaleWipe",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.5
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Scale Wipe",
+  "default",
+  []
+ ],
+ [
+  "CC Scale Wipe",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Twister",
+  "default",
+  []
+ ],
+ [
+  "CC Twister",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 0.5
+    }
+   ]
+  ]
+ ],
+ [
+  "CC WarpoMatic",
+  "default",
+  []
+ ],
+ [
+  "CC WarpoMatic",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "APC CardWipeCam",
+  "default",
+  []
+ ],
+ [
+  "APC CardWipeCam",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Gradient Wipe",
+  "default",
+  []
+ ],
+ [
+  "ADBE Gradient Wipe",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 0.5
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 0.2
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE IRIS_WIPE",
+  "default",
+  []
+ ],
+ [
+  "ADBE IRIS_WIPE",
+  "heavy",
+  [
+   [
+    3,
+    {
+     "type": "float",
+     "value": 720
+    }
+   ],
+   [
+    7,
+    {
+     "type": "float",
+     "value": 48
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Linear Wipe",
+  "default",
+  []
+ ],
+ [
+  "ADBE Linear Wipe",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ],
+   [
+    3,
+    {
+     "type": "float",
+     "value": 120
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Radial Wipe",
+  "default",
+  []
+ ],
+ [
+  "ADBE Radial Wipe",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Venetian Blinds",
+  "default",
+  []
+ ],
+ [
+  "ADBE Venetian Blinds",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 50
+    }
+   ],
+   [
+    2,
+    {
+     "type": "float",
+     "value": 45
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Apply Color LUT2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Apply Color LUT2",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "bytes",
+     "value": "c2hhcGVyM2QuY3ViZQBMVVRfMURfU0laRSAxNwpMVVRfM0RfU0laRSA1CkxVVF8xRF9JTlBVVF9SQU5HRSAwIDIKMC4wMDAwMDAwIDAuMDAwMDAwMCAwLjAwMDAwMDAKMC4yNTAwMDAwIDAuMjUwMDAwMCAwLjI1MDAwMDAKMC4zNTM1NTM0IDAuMzUzNTUzNCAwLjM1MzU1MzQKMC40MzMwMTI3IDAuNDMzMDEyNyAwLjQzMzAxMjcKMC41MDAwMDAwIDAuNTAwMDAwMCAwLjUwMDAwMDAKMC41NTkwMTcwIDAuNTU5MDE3MCAwLjU1OTAxNzAKMC42MTIzNzI0IDAuNjEyMzcyNCAwLjYxMjM3MjQKMC42NjE0Mzc4IDAuNjYxNDM3OCAwLjY2MTQzNzgKMC43MDcxMDY4IDAuNzA3MTA2OCAwLjcwNzEwNjgKMC43NTAwMDAwIDAuNzUwMDAwMCAwLjc1MDAwMDAKMC43OTA1Njk0IDAuNzkwNTY5NCAwLjc5MDU2OTQKMC44MjkxNTYyIDAuODI5MTU2MiAwLjgyOTE1NjIKMC44NjYwMjU0IDAuODY2MDI1NCAwLjg2NjAyNTQKMC45MDEzODc4IDAuOTAxMzg3OCAwLjkwMTM4NzgKMC45MzU0MTQzIDAuOTM1NDE0MyAwLjkzNTQxNDMKMC45NjgyNDU4IDAuOTY4MjQ1OCAwLjk2ODI0NTgKMS4wMDAwMDAwIDEuMDAwMDAwMCAxLjAwMDAwMDAKMC4wMDAwMDAwIDAuMDAwMDAwMCAwLjAwMDAwMDAKMC4yMDAwMDAwIDAuMDI1MDAwMCAwLjAxMjUwMDAKMC40MDAwMDAwIDAuMDUwMDAwMCAwLjAyNTAwMDAKMC42MDAwMDAwIDAuMDc1MDAwMCAwLjAzNzUwMDAKMC44MDAwMDAwIDAuMTAwMDAwMCAwLjA1MDAwMDAKMC4wMzc1MDAwIDAuMDUzMTI1MCAwLjAyNTAwMDAKMC4yMzc1MDAwIDAuMDc4MTI1MCAwLjAzNzUwMDAKMC40Mzc1MDAwIDAuMTAzMTI1MCAwLjA1MDAwMDAKMC42Mzc1MDAwIDAuMTI4MTI1MCAwLjA2MjUwMDAKMC44Mzc1MDAwIDAuMTUzMTI1MCAwLjA3NTAwMDAKMC4wNzUwMDAwIDAuMjEyNTAwMCAwLjA1MDAwMDAKMC4yNzUwMDAwIDAuMjM3NTAwMCAwLjA2MjUwMDAKMC40NzUwMDAwIDAuMjYyNTAwMCAwLjA3NTAwMDAKMC42NzUwMDAwIDAuMjg3NTAwMCAwLjA4NzUwMDAKMC44NzUwMDAwIDAuMzEyNTAwMCAwLjEwMDAwMDAKMC4xMTI1MDAwIDAuNDc4MTI1MCAwLjA3NTAwMDAKMC4zMTI1MDAwIDAuNTAzMTI1MCAwLjA4NzUwMDAKMC41MTI1MDAwIDAuNTI4MTI1MCAwLjEwMDAwMDAKMC43MTI1MDAwIDAuNTUzMTI1MCAwLjExMjUwMDAKMC45MTI1MDAwIDAuNTc4MTI1MCAwLjEyNTAwMDAKMC4xNTAwMDAwIDAuODUwMDAwMCAwLjEwMDAwMDAKMC4zNTAwMDAwIDAuODc1MDAwMCAwLjExMjUwMDAKMC41NTAwMDAwIDAuOTAwMDAwMCAwLjEyNTAwMDAKMC43NTAwMDAwIDAuOTI1MDAwMCAwLjEzNzUwMDAKMC45NTAwMDAwIDAuOTUwMDAwMCAwLjE1MDAwMDAKMC4wMDMxMjUwIDAuMDEyNTAwMCAwLjE2MTA0NDkKMC4yMDMxMjUwIDAuMDM3NTAwMCAwLjE3MzU0NDkKMC40MDMxMjUwIDAuMDYyNTAwMCAwLjE4NjA0NDkKMC42MDMxMjUwIDAuMDg3NTAwMCAwLjE5ODU0NDkKMC44MDMxMjUwIDAuMTEyNTAwMCAwLjIxMTA0NDkKMC4wNDA2MjUwIDAuMDY1NjI1MCAwLjE4NjA0NDkKMC4yNDA2MjUwIDAuMDkwNjI1MCAwLjE5ODU0NDkKMC40NDA2MjUwIDAuMTE1NjI1MCAwLjIxMTA0NDkKMC42NDA2MjUwIDAuMTQwNjI1MCAwLjIyMzU0NDkKMC44NDA2MjUwIDAuMTY1NjI1MCAwLjIzNjA0NDkKMC4wNzgxMjUwIDAuMjI1MDAwMCAwLjIxMTA0NDkKMC4yNzgxMjUwIDAuMjUwMDAwMCAwLjIyMzU0NDkKMC40NzgxMjUwIDAuMjc1MDAwMCAwLjIzNjA0NDkKMC42NzgxMjUwIDAuMzAwMDAwMCAwLjI0ODU0NDkKMC44NzgxMjUwIDAuMzI1MDAwMCAwLjI2MTA0NDkKMC4xMTU2MjUwIDAuNDkwNjI1MCAwLjIzNjA0NDkKMC4zMTU2MjUwIDAuNTE1NjI1MCAwLjI0ODU0NDkKMC41MTU2MjUwIDAuNTQwNjI1MCAwLjI2MTA0NDkKMC43MTU2MjUwIDAuNTY1NjI1MCAwLjI3MzU0NDkKMC45MTU2MjUwIDAuNTkwNjI1MCAwLjI4NjA0NDkKMC4xNTMxMjUwIDAuODYyNTAwMCAwLjI2MTA0NDkKMC4zNTMxMjUwIDAuODg3NTAwMCAwLjI3MzU0NDkKMC41NTMxMjUwIDAuOTEyNTAwMCAwLjI4NjA0NDkKMC43NTMxMjUwIDAuOTM3NTAwMCAwLjI5ODU0NDkKMC45NTMxMjUwIDAuOTYyNTAwMCAwLjMxMTA0NDkKMC4wMTI1MDAwIDAuMDI1MDAwMCAwLjM2OTk4NDAKMC4yMTI1MDAwIDAuMDUwMDAwMCAwLjM4MjQ4NDAKMC40MTI1MDAwIDAuMDc1MDAwMCAwLjM5NDk4NDAKMC42MTI1MDAwIDAuMTAwMDAwMCAwLjQwNzQ4NDAKMC44MTI1MDAwIDAuMTI1MDAwMCAwLjQxOTk4NDAKMC4wNTAwMDAwIDAuMDc4MTI1MCAwLjM5NDk4NDAKMC4yNTAwMDAwIDAuMTAzMTI1MCAwLjQwNzQ4NDAKMC40NTAwMDAwIDAuMTI4MTI1MCAwLjQxOTk4NDAKMC42NTAwMDAwIDAuMTUzMTI1MCAwLjQzMjQ4NDAKMC44NTAwMDAwIDAuMTc4MTI1MCAwLjQ0NDk4NDAKMC4wODc1MDAwIDAuMjM3NTAwMCAwLjQxOTk4NDAKMC4yODc1MDAwIDAuMjYyNTAwMCAwLjQzMjQ4NDAKMC40ODc1MDAwIDAuMjg3NTAwMCAwLjQ0NDk4NDAKMC42ODc1MDAwIDAuMzEyNTAwMCAwLjQ1NzQ4NDAKMC44ODc1MDAwIDAuMzM3NTAwMCAwLjQ2OTk4NDAKMC4xMjUwMDAwIDAuNTAzMTI1MCAwLjQ0NDk4NDAKMC4zMjUwMDAwIDAuNTI4MTI1MCAwLjQ1NzQ4NDAKMC41MjUwMDAwIDAuNTUzMTI1MCAwLjQ2OTk4NDAKMC43MjUwMDAwIDAuNTc4MTI1MCAwLjQ4MjQ4NDAKMC45MjUwMDAwIDAuNjAzMTI1MCAwLjQ5NDk4NDAKMC4xNjI1MDAwIDAuODc1MDAwMCAwLjQ2OTk4NDAKMC4zNjI1MDAwIDAuOTAwMDAwMCAwLjQ4MjQ4NDAKMC41NjI1MDAwIDAuOTI1MDAwMCAwLjQ5NDk4NDAKMC43NjI1MDAwIDAuOTUwMDAwMCAwLjUwNzQ4NDAKMC45NjI1MDAwIDAuOTc1MDAwMCAwLjUxOTk4NDAKMC4wMjgxMjUwIDAuMDM3NTAwMCAwLjYwMTg1NTgKMC4yMjgxMjUwIDAuMDYyNTAwMCAwLjYxNDM1NTgKMC40MjgxMjUwIDAuMDg3NTAwMCAwLjYyNjg1NTgKMC42MjgxMjUwIDAuMTEyNTAwMCAwLjYzOTM1NTgKMC44MjgxMjUwIDAuMTM3NTAwMCAwLjY1MTg1NTgKMC4wNjU2MjUwIDAuMDkwNjI1MCAwLjYyNjg1NTgKMC4yNjU2MjUwIDAuMTE1NjI1MCAwLjYzOTM1NTgKMC40NjU2MjUwIDAuMTQwNjI1MCAwLjY1MTg1NTgKMC42NjU2MjUwIDAuMTY1NjI1MCAwLjY2NDM1NTgKMC44NjU2MjUwIDAuMTkwNjI1MCAwLjY3Njg1NTgKMC4xMDMxMjUwIDAuMjUwMDAwMCAwLjY1MTg1NTgKMC4zMDMxMjUwIDAuMjc1MDAwMCAwLjY2NDM1NTgKMC41MDMxMjUwIDAuMzAwMDAwMCAwLjY3Njg1NTgKMC43MDMxMjUwIDAuMzI1MDAwMCAwLjY4OTM1NTgKMC45MDMxMjUwIDAuMzUwMDAwMCAwLjcwMTg1NTgKMC4xNDA2MjUwIDAuNTE1NjI1MCAwLjY3Njg1NTgKMC4zNDA2MjUwIDAuNTQwNjI1MCAwLjY4OTM1NTgKMC41NDA2MjUwIDAuNTY1NjI1MCAwLjcwMTg1NTgKMC43NDA2MjUwIDAuNTkwNjI1MCAwLjcxNDM1NTgKMC45NDA2MjUwIDAuNjE1NjI1MCAwLjcyNjg1NTgKMC4xNzgxMjUwIDAuODg3NTAwMCAwLjcwMTg1NTgKMC4zNzgxMjUwIDAuOTEyNTAwMCAwLjcxNDM1NTgKMC41NzgxMjUwIDAuOTM3NTAwMCAwLjcyNjg1NTgKMC43NzgxMjUwIDAuOTYyNTAwMCAwLjczOTM1NTgKMC45NzgxMjUwIDAuOTg3NTAwMCAwLjc1MTg1NTgKMC4wNTAwMDAwIDAuMDUwMDAwMCAwLjg1MDAwMDAKMC4yNTAwMDAwIDAuMDc1MDAwMCAwLjg2MjUwMDAKMC40NTAwMDAwIDAuMTAwMDAwMCAwLjg3NTAwMDAKMC42NTAwMDAwIDAuMTI1MDAwMCAwLjg4NzUwMDAKMC44NTAwMDAwIDAuMTUwMDAwMCAwLjkwMDAwMDAKMC4wODc1MDAwIDAuMTAzMTI1MCAwLjg3NTAwMDAKMC4yODc1MDAwIDAuMTI4MTI1MCAwLjg4NzUwMDAKMC40ODc1MDAwIDAuMTUzMTI1MCAwLjkwMDAwMDAKMC42ODc1MDAwIDAuMTc4MTI1MCAwLjkxMjUwMDAKMC44ODc1MDAwIDAuMjAzMTI1MCAwLjkyNTAwMDAKMC4xMjUwMDAwIDAuMjYyNTAwMCAwLjkwMDAwMDAKMC4zMjUwMDAwIDAuMjg3NTAwMCAwLjkxMjUwMDAKMC41MjUwMDAwIDAuMzEyNTAwMCAwLjkyNTAwMDAKMC43MjUwMDAwIDAuMzM3NTAwMCAwLjkzNzUwMDAKMC45MjUwMDAwIDAuMzYyNTAwMCAwLjk1MDAwMDAKMC4xNjI1MDAwIDAuNTI4MTI1MCAwLjkyNTAwMDAKMC4zNjI1MDAwIDAuNTUzMTI1MCAwLjkzNzUwMDAKMC41NjI1MDAwIDAuNTc4MTI1MCAwLjk1MDAwMDAKMC43NjI1MDAwIDAuNjAzMTI1MCAwLjk2MjUwMDAKMC45NjI1MDAwIDAuNjI4MTI1MCAwLjk3NTAwMDAKMC4yMDAwMDAwIDAuOTAwMDAwMCAwLjk1MDAwMDAKMC40MDAwMDAwIDAuOTI1MDAwMCAwLjk2MjUwMDAKMC42MDAwMDAwIDAuOTUwMDAwMCAwLjk3NTAwMDAKMC44MDAwMDAwIDAuOTc1MDAwMCAwLjk4NzUwMDAKMS4wMDAwMDAwIDEuMDAwMDAwMCAxLjAwMDAwMDAK"
+    }
+   ]
+  ]
+ ],
+ [
+  "CC Overbrights",
+  "default",
+  []
+ ],
+ [
+  "CC Overbrights",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 1
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Cineon Converter2",
+  "default",
+  []
+ ],
+ [
+  "ADBE Cineon Converter2",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "int",
+     "value": 1
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE ProfileToProfile",
+  "default",
+  []
+ ],
+ [
+  "ADBE ProfileToProfile",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "bool",
+     "value": true
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE GROW BOUNDS",
+  "default",
+  []
+ ],
+ [
+  "ADBE GROW BOUNDS",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 120
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE Compander",
+  "default",
+  []
+ ],
+ [
+  "ADBE Compander",
+  "heavy",
+  [
+   [
+    2,
+    {
+     "type": "float",
+     "value": 2
+    }
+   ]
+  ]
+ ],
+ [
+  "ADBE HDR ToneMap",
+  "default",
+  []
+ ],
+ [
+  "ADBE HDR ToneMap",
+  "heavy",
+  [
+   [
+    1,
+    {
+     "type": "float",
+     "value": 75
+    }
+   ]
+  ]
+ ]
+]
