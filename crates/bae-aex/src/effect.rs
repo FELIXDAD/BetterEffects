@@ -2282,7 +2282,7 @@ impl AexEffect {
     /// What the plug-in keeps of the effect besides its parameters.
     fn kept(params: &EffectParams<'_>) -> Kept {
         match params.value(bae_model::effect::STATE_PARAM) {
-            Some(Value::Bytes(data)) => Kept::new(data.to_vec()),
+            Some(Value::Bytes(data)) => Kept::new(data.clone()),
             _ => Kept::default(),
         }
     }

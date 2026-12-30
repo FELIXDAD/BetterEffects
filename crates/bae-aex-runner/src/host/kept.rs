@@ -289,7 +289,7 @@ impl Module {
     ) -> Option<KeptData> {
         let first = edited && instance.kept == 0;
         match self.flattened(instance) {
-            Ok(now) if first || now != *before => now.map(KeptData),
+            Ok(now) if first || now != *before => now.map(|data| KeptData(data.into())),
             Ok(_) => None,
             Err(e) => {
                 eprintln!("bae-aex-runner: what the plug-in keeps is not saved: {e}");
@@ -774,7 +774,7 @@ mod tests {
     }
 
     fn bytes(result: &DialogResult) -> Option<&[u8]> {
-        result.kept.as_ref().map(|KeptData(b)| b.as_slice())
+        result.kept.as_ref().map(|KeptData(b)| &b[..])
     }
 
     fn a_number_is_kept<const COPIES: bool>() {
