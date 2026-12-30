@@ -149,6 +149,28 @@ fn text(raw: &[u8], out: &mut Vec<u8>, record: &mut FontRecords<'_>) -> bool {
     changed
 }
 
+/// What the text layers in `trees` say of their fonts ([`bae_model::font_kinds`]): for those that are not
+/// installed.
+pub fn known_fonts(
+    trees: &[bae_model::PrimTree],
+) -> std::collections::BTreeMap<String, bae_model::FontKind> {
+    fn look(
+        trees: &[bae_model::PrimTree],
+        known: &mut std::collections::BTreeMap<String, bae_model::FontKind>,
+    ) {
+        for tree in trees {
+            let said = tree.spec.attrs.get(bae_model::FONT_KINDS);
+            if let Some(said) = said.and_then(|a| a.value.as_ref()?.as_str()) {
+                known.extend(bae_model::font_kinds(said));
+            }
+            look(&tree.children, known);
+        }
+    }
+    let mut known = std::collections::BTreeMap::new();
+    look(trees, &mut known);
+    known
+}
+
 fn find(raw: &[u8], what: &[u8]) -> Option<usize> {
     raw.windows(what.len()).position(|w| w == what)
 }

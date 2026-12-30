@@ -61,6 +61,19 @@ pub fn new_answer(effect: &PrimPath, param: u32, panel: u64, seen: &mut u64) -> 
     (std::mem::replace(seen, *number) != *number).then(|| answer.clone())
 }
 
+/// How often a plug-in wanted everything drawn again (`PF_OutFlag_REFRESH_UI`).
+static REFRESHED: AtomicU64 = AtomicU64::new(0);
+
+/// A plug-in wants what is drawn in the panels drawn again.
+pub fn refresh() {
+    REFRESHED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Changes with each [`refresh`].
+pub fn refreshed() -> u64 {
+    REFRESHED.load(Ordering::Relaxed)
+}
+
 /// A colour a plug-in waits for.
 struct Picking {
     title: String,

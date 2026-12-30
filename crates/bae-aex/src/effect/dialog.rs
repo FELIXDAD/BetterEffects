@@ -42,18 +42,26 @@ pub struct Changes {
     parameters: Vec<Parameter>,
     controls: ParamControls,
     message: String,
+    is_error: bool,
     /// The plug-in answered a change of the user's ([`DialogAction::is_quiet`]):
     /// what the user changed since stays.
     quiet: bool,
     /// The control `DialogAction::Event` was about: its parameter's disk id and
     /// its panel.
     ui: Option<((u32, u64), UiAnswer)>,
+    asks_dialog: bool,
+    refused: bool,
+    refresh: bool,
+    /// After [`DialogAction::Sound`].
+    sound: Vec<f32>,
 }
 
 pub struct Writeback {
     pub edits: Vec<serde_json::Value>,
     pub conflict: Option<String>,
     pub message: String,
+    /// The message says that something went wrong.
+    pub is_error: bool,
 }
 
 impl Changes {
@@ -63,6 +71,21 @@ impl Changes {
         Some((self.effect.clone(), param, panel, answer))
     }
 
+    /// Everything the plug-ins draw in the panels is to be drawn again.
+    pub fn refreshes(&self) -> bool {
+        self.refresh
+    }
+
+    /// The effect, just added, needs its options dialog ([`DialogAction::First`]).
+    pub fn asks_dialog(&self) -> Option<&PrimPath> {
+        self.asks_dialog.then_some(&self.effect)
+    }
+
+    /// The dialog of a new effect was cancelled or failed: AE does not add the effect then.
+    pub fn refused(&self) -> Option<(&PrimPath, &str)> {
+        self.refused.then_some((&self.effect, &self.message))
+    }
+
     /// Merge onto the live instance, preserving other parameters and UI edits.
     /// None means the effect or its layer disappeared while the editor was open.
     pub fn prepare(self, stage: &Stage) -> Option<Writeback> {
@@ -70,6 +93,7 @@ impl Changes {
             edits: Vec::new(),
             conflict: None,
             message: self.message,
+            is_error: self.is_error,
         };
         if self.parameters.is_empty() && self.controls.is_empty() {
             return Some(write);
@@ -190,9 +214,32 @@ pub fn answer_script(
         action,
         step: None,
     };
-    let no_window = || unreachable!("a quiet question draws nothing");
+    let no_window = || None;
     let changes = run(stage, request, 0, |_| {}, no_window, base())?;
     Ok(changes.prepare(stage).map_or_else(Vec::new, |w| w.edits))
+}
+
+/// The files the plug-in of `effect` says it needs besides the project's, one to a line, for
+/// who packs the project. `None`: none, or it has none to say. Waits for the plug-in.
+pub fn files_needed(stage: &Stage, effect: &PrimPath) -> Option<String> {
+    let fx = plugin_of(stage, effect)?;
+    if !fx.caps.has_external_dependencies {
+        return None;
+    }
+    let request = Request {
+        effect: effect.clone(),
+        time: Time::ZERO,
+        action: DialogAction::Files,
+        step: None,
+    };
+    let no_window = || None;
+    match run(stage, request, 0, |_| {}, no_window, None) {
+        Ok(changes) => Some(changes.message).filter(|said| !said.is_empty()),
+        Err(e) => {
+            tracing::warn!("{}: which files it needs is not known: {e}", fx.def.name);
+            None
+        }
+    }
 }
 
 /// Whether the plug-in of `effect` says which of its controls to show.
@@ -213,10 +260,22 @@ pub fn before(stage: &Stage) -> u64 {
     revision
 }
 
-/// What AE plug-ins are asked about the changes since revision `before`; `edit`:
-/// the user changed values, so a plug-in that wants to know a parameter
-/// changed may change others.
-pub fn questions(stage: &Stage, before: u64, edit: bool) -> Vec<(PrimPath, DialogAction)> {
+/// The change whose [`questions`] are looked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// The user changed values: a plug-in that wants to know a parameter changed may change
+    /// others.
+    Edit,
+    /// The user added an effect. (Copies, presets and undone steps ask for no dialog in AE
+    /// 26.2.1, nor does a project that is opened.)
+    Adding,
+    /// Anything else.
+    Other,
+}
+
+/// What AE plug-ins are asked about the changes since revision `before`.
+pub fn questions(stage: &Stage, before: u64, by: By) -> Vec<(PrimPath, DialogAction)> {
+    let edit = by == By::Edit;
     let changes = || {
         let events = stage.changes_since(before).into_iter().flatten();
         events.flat_map(|event| &event.changes)
@@ -225,10 +284,12 @@ pub fn questions(stage: &Stage, before: u64, edit: bool) -> Vec<(PrimPath, Dialo
     for change in changes() {
         // (An edit of somebody else's effect makes it once more, in the
         // sublayer of the user: it is not new.)
-        if let bae_model::Change::PrimCreated { path } = change
-            && !edit
-            && controls_unasked(stage, path)
-        {
+        let bae_model::Change::PrimCreated { path } = change else {
+            continue;
+        };
+        if by == By::Adding && plugin_of(stage, path).is_some_and(|fx| fx.caps.has_dialog) {
+            ask.push((path.clone(), DialogAction::Added));
+        } else if !edit && controls_unasked(stage, path) {
             ask.push((path.clone(), DialogAction::Update));
         }
     }
@@ -270,13 +331,66 @@ pub fn questions(stage: &Stage, before: u64, edit: bool) -> Vec<(PrimPath, Dialo
 const QUIET_FOR: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// A runner that answers quiet questions, its plug-in loaded.
-struct QuietRunner {
+pub(super) struct QuietRunner {
     plugin: std::path::PathBuf,
+    /// There may be several of one plug-in.
+    number: usize,
     runner: Arc<Mutex<Option<Runner>>>,
     asked: Instant,
 }
 
 static QUIET: Mutex<Vec<QuietRunner>> = Mutex::new(Vec::new());
+
+/// The runner `number` of `plugin` among `these`, which stays for a while after it was asked for
+/// last.
+pub(super) fn stays(
+    these: &'static Mutex<Vec<QuietRunner>>,
+    plugin: &Plugin,
+    number: usize,
+) -> Arc<Mutex<Option<Runner>>> {
+    let mut all = these.lock();
+    let first = all.is_empty();
+    let i = all
+        .iter()
+        .position(|q| q.plugin == plugin.path && q.number == number)
+        .unwrap_or_else(|| {
+            all.push(QuietRunner {
+                plugin: plugin.path.clone(),
+                number,
+                runner: Arc::default(),
+                asked: Instant::now(),
+            });
+            all.len() - 1
+        });
+    all[i].asked = Instant::now();
+    if first {
+        // Ends with the last of them.
+        let _ = std::thread::Builder::new()
+            .name("bae-aex-quiet".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(QUIET_FOR / 4);
+                    let mut all = these.lock();
+                    let (stay, over) = std::mem::take(&mut *all)
+                        .into_iter()
+                        .partition(|q| q.asked.elapsed() < QUIET_FOR);
+                    *all = stay;
+                    let last = all.is_empty();
+                    drop(all);
+                    // Its plug-in is set down without the lock.
+                    drop::<Vec<QuietRunner>>(over);
+                    if last {
+                        break;
+                    }
+                }
+            });
+    }
+    all[i].runner.clone()
+}
+
+/// The effect's input at a time and so many times smaller ([`Runner::dialog`]): plug-ins look at
+/// it in the windows they open, in their own controls and when a parameter changes.
+type Input<'a> = &'a mut dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>;
 
 /// Asks `plugin` a quiet question in a runner of its own: not the one that
 /// renders, which may be busy with a frame.
@@ -284,63 +398,27 @@ fn ask_quietly(
     plugin: &Plugin,
     dialog: Dialog,
     foreground: impl FnOnce(u32),
+    input: Input<'_>,
 ) -> Result<DialogResult, RunnerError> {
     use std::sync::atomic::Ordering;
     if plugin.excess.controls.load(Ordering::Relaxed) {
         let why = "it took too much memory when it was asked about its controls";
         return Err(RunnerError::Failed(why.into()));
     }
-    let runner = {
-        let mut all = QUIET.lock();
-        let first = all.is_empty();
-        let i = all
-            .iter()
-            .position(|q| q.plugin == plugin.path)
-            .unwrap_or_else(|| {
-                all.push(QuietRunner {
-                    plugin: plugin.path.clone(),
-                    runner: Arc::default(),
-                    asked: Instant::now(),
-                });
-                all.len() - 1
-            });
-        all[i].asked = Instant::now();
-        if first {
-            // Ends with the last of them.
-            let _ = std::thread::Builder::new()
-                .name("bae-aex-quiet".into())
-                .spawn(|| {
-                    loop {
-                        std::thread::sleep(QUIET_FOR / 4);
-                        let mut all = QUIET.lock();
-                        let (stay, over) = std::mem::take(&mut *all)
-                            .into_iter()
-                            .partition(|q| q.asked.elapsed() < QUIET_FOR);
-                        *all = stay;
-                        let last = all.is_empty();
-                        drop(all);
-                        // Its plug-in is set down without the lock.
-                        drop::<Vec<QuietRunner>>(over);
-                        if last {
-                            break;
-                        }
-                    }
-                });
-        }
-        all[i].runner.clone()
-    };
+    let runner = stays(&QUIET, plugin, 0);
     let mut runner = runner.lock();
-    let ask = |runner: &mut Runner, mut dialog: Dialog| {
+    let clicked = dialog.action.may_take_long();
+    let mut ask = |runner: &mut Runner, mut dialog: Dialog| {
         if runner.is_unseen() {
             dialog.owner = bae_aex_host::windows::unseen_owner();
         }
         let (path, pick) = (plugin.path.clone(), &mut super::drawn::pick);
         let script = &mut |asked: &PluginScript| super::scripts::run(&plugin.name, asked);
-        runner.dialog(path, plugin.effect, dialog, |_, _| None, pick, script)
+        runner.dialog(path, plugin.effect, dialog, &mut *input, pick, script)
     };
-    let clicked = dialog.action.may_take_long();
     // One that was started for a click is no place for what the plug-in is asked without one.
-    let elsewhere = |r: &Runner| dialog.action == DialogAction::Update && r.is_for_user();
+    let unclicked = matches!(dialog.action, DialogAction::Update | DialogAction::Added);
+    let elsewhere = |r: &Runner| unclicked && r.is_for_user();
     let runner = match &mut *runner {
         Some(runner) if runner.alive() && !elsewhere(runner) => runner,
         gone => {
@@ -476,8 +554,13 @@ impl AexEffect {
             parameters,
             controls,
             message: result.message,
+            is_error: result.is_error,
             quiet,
             ui: None,
+            asks_dialog: result.asks_dialog,
+            refused: result.refused,
+            refresh: result.refresh,
+            sound: Vec::new(),
         })
     }
 }
@@ -535,15 +618,41 @@ pub fn new_state(name: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// Has the plug-in change a stretch of its layer's sound ([`DialogAction::Sound`]).
+pub(super) fn sound(
+    stage: &Stage,
+    request: Request,
+    before: bae_media::Before<'_>,
+) -> Result<Vec<f32>, String> {
+    let no_window = || None;
+    let done = run_with(stage, request, 0, |_| {}, no_window, None, before)?;
+    Ok(done.sound)
+}
+
 /// Called off the event loop on the document snapshot taken at the click.
 /// A dialog never borrows a render runner, its lock, or its watchdog.
-pub fn run(
+/// `renderer`: draws the layer once the plug-in asks for it; `None`: there is nothing to draw
+/// with.
+pub fn run<'r>(
     stage: &Stage,
     request: Request,
     owner: usize,
     foreground: impl FnOnce(u32),
-    make_renderer: impl FnOnce() -> bae_render::Renderer,
+    renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
     base: Option<std::path::PathBuf>,
+) -> Result<Changes, String> {
+    let silence = &mut |_, _| Vec::new();
+    run_with(stage, request, owner, foreground, renderer, base, silence)
+}
+
+fn run_with<'r>(
+    stage: &Stage,
+    request: Request,
+    owner: usize,
+    foreground: impl FnOnce(u32),
+    renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
+    base: Option<std::path::PathBuf>,
+    before: bae_media::Before<'_>,
 ) -> Result<Changes, String> {
     let Request {
         effect,
@@ -674,8 +783,74 @@ pub fn run(
             .collect(),
     };
     let (own, at) = (l.path.clone(), l.time);
+    if let DialogAction::Sound(_) = action {
+        let sound = fx.sound(&params, dialog, before);
+        let sound = sound.map_err(|e| e.to_string())?;
+        let nothing = DialogResult::default();
+        let done = fx.changes(stage, effect, own, at, &previous, nothing, true)?;
+        return Ok(Changes { sound, ..done });
+    }
+    let mut renderer = std::cell::LazyCell::new(renderer);
+    let mut preview_error = None;
+    let mut unavailable = |reason: String| {
+        tracing::warn!("plug-in dialog input: {reason}");
+        preview_error.get_or_insert(reason);
+        None
+    };
+    let mut input = |at: LayerTime, scale: u32| {
+        if at.scale == 0 {
+            return unavailable("invalid preview time scale".into());
+        }
+        let Some(renderer) = std::cell::LazyCell::force_mut(&mut renderer) else {
+            return unavailable("nothing to draw it with".into());
+        };
+        let dep = bae_render::effect::LayerDependency::before_effect(
+            l.path.clone(),
+            Time::from_seconds(at.seconds()),
+            effect.clone(),
+        );
+        let scale = scale.max(1);
+        let width = w.div_ceil(scale);
+        let height = h.div_ceil(scale);
+        let region = IRect::from_size(width, height);
+        let request = bae_render::RenderRequest {
+            resolution: bae_render::Resolution::Custom(scale),
+            ..Default::default()
+        };
+        let mut pixels = vec![0; width as usize * height as usize * 4];
+        let frame = match renderer.render_layer(&scene, &request, &mut frames, &dep, region) {
+            Ok(frame) => frame,
+            Err(err) => return unavailable(err.to_string()),
+        };
+        let Some(frame) = frame else {
+            // Outside the layer's active span there are no input pixels.
+            return Some(([width, height], pixels));
+        };
+        let image = match renderer.read_rgba8(&frame, bae_render::OutputAlpha::Premultiplied) {
+            Ok(image) => image,
+            Err(err) => return unavailable(err.to_string()),
+        };
+        // The graph clips to available pixels. Return the full input canvas.
+        for (y, row) in image
+            .data
+            .chunks_exact(image.bytes_per_row as usize)
+            .enumerate()
+        {
+            let offset = ((frame.image.rect.y0 as usize + y) * width as usize
+                + frame.image.rect.x0 as usize)
+                * 4;
+            let Some(dest) = pixels.get_mut(offset..offset + row.len()) else {
+                return unavailable("preview pixels outside the layer".into());
+            };
+            dest.copy_from_slice(row);
+        }
+        for p in pixels.as_chunks_mut::<4>().0 {
+            p.rotate_right(1);
+        }
+        Some(([width, height], pixels))
+    };
     if action.is_quiet() {
-        let asked = ask_quietly(&fx.plugin, dialog, foreground);
+        let asked = ask_quietly(&fx.plugin, dialog, foreground, &mut input);
         let mut result = asked.map_err(|e| e.to_string())?;
         let ui = own_control.zip(result.ui.take());
         let changes = fx.changes(stage, effect, own, at, &previous, result, true)?;
@@ -683,70 +858,12 @@ pub fn run(
     }
     let mut runner = (fx.plugin.start_runner_for_user()).map_err(|e| e.to_string())?;
     foreground(runner.pid());
-    let mut renderer = std::cell::LazyCell::new(make_renderer);
-    let mut preview_error = None;
-    let mut unavailable = |reason: String| {
-        tracing::warn!("plug-in dialog input: {reason}");
-        preview_error.get_or_insert(reason);
-        None
-    };
     let result = runner
         .dialog(
             fx.plugin.path.clone(),
             fx.plugin.effect,
             dialog,
-            |at, scale| {
-                if at.scale == 0 {
-                    return unavailable("invalid preview time scale".into());
-                }
-                let renderer = std::cell::LazyCell::force_mut(&mut renderer);
-                let dep = bae_render::effect::LayerDependency::before_effect(
-                    l.path.clone(),
-                    Time::from_seconds(at.seconds()),
-                    effect.clone(),
-                );
-                let scale = scale.max(1);
-                let width = w.div_ceil(scale);
-                let height = h.div_ceil(scale);
-                let region = IRect::from_size(width, height);
-                let request = bae_render::RenderRequest {
-                    resolution: bae_render::Resolution::Custom(scale),
-                    ..Default::default()
-                };
-                let mut pixels = vec![0; width as usize * height as usize * 4];
-                let frame = match renderer.render_layer(&scene, &request, &mut frames, &dep, region)
-                {
-                    Ok(frame) => frame,
-                    Err(err) => return unavailable(err.to_string()),
-                };
-                let Some(frame) = frame else {
-                    // Outside the layer's active span there are no input pixels.
-                    return Some(([width, height], pixels));
-                };
-                let image =
-                    match renderer.read_rgba8(&frame, bae_render::OutputAlpha::Premultiplied) {
-                        Ok(image) => image,
-                        Err(err) => return unavailable(err.to_string()),
-                    };
-                // The graph clips to available pixels. Return the full input canvas.
-                for (y, row) in image
-                    .data
-                    .chunks_exact(image.bytes_per_row as usize)
-                    .enumerate()
-                {
-                    let offset = ((frame.image.rect.y0 as usize + y) * width as usize
-                        + frame.image.rect.x0 as usize)
-                        * 4;
-                    let Some(dest) = pixels.get_mut(offset..offset + row.len()) else {
-                        return unavailable("preview pixels outside the layer".into());
-                    };
-                    dest.copy_from_slice(row);
-                }
-                for p in pixels.as_chunks_mut::<4>().0 {
-                    p.rotate_right(1);
-                }
-                Some(([width, height], pixels))
-            },
+            input,
             &mut super::drawn::pick,
             &mut |asked| super::scripts::run(&fx.plugin.name, asked),
         )
@@ -841,8 +958,13 @@ mod tests {
             }],
             controls: ParamControls::new(),
             message: String::new(),
+            is_error: false,
             quiet: false,
             ui: None,
+            asks_dialog: false,
+            refused: false,
+            refresh: false,
+            sound: Vec::new(),
         };
         (stage, commands, user, changes)
     }
@@ -999,7 +1121,7 @@ mod tests {
             ui: Default::default(),
             custom_ui_size: None,
         };
-        let plugin = |name: &str, send_update_params_ui: bool| {
+        let plugin = |name: &str, (send_update_params_ui, has_dialog): (bool, bool)| {
             let def = EffectDef {
                 match_name: name.into(),
                 name: name.into(),
@@ -1011,6 +1133,7 @@ mod tests {
             };
             let caps = EffectCaps {
                 send_update_params_ui,
+                has_dialog,
                 ..EffectCaps::default()
             };
             let params = vec![param(1, 11, true), param(2, 12, false)];
@@ -1027,8 +1150,9 @@ mod tests {
             AexEffect::track(&effect);
             effect
         };
-        let _shows = plugin("TEST Asked Shows", true);
-        let _still = plugin("TEST Asked Still", false);
+        let _shows = plugin("TEST Asked Shows", (true, false));
+        let _still = plugin("TEST Asked Still", (false, false));
+        let _dialog = plugin("TEST Asked Dialog", (false, true));
         let mut stage = Stage::new();
         let registry = CommandRegistry::with_builtins();
         let user = AuthorId::new("user:editor").unwrap();
@@ -1037,6 +1161,7 @@ mod tests {
             ("shows", "TEST Asked Shows"),
             ("still", "TEST Asked Still"),
             ("other", "TEST Asked Nobody"),
+            ("dialog", "TEST Asked Dialog"),
         ] {
             let before = before(&stage);
             let named = Value::String(match_name.into());
@@ -1063,8 +1188,17 @@ mod tests {
             });
             applied.unwrap();
             let expected = (name == "shows").then(|| (path(name), DialogAction::Update));
-            let asked = questions(&stage, before, false);
+            let asked = questions(&stage, before, By::Other);
             assert_eq!(asked, Vec::from_iter(expected), "{name}");
+            // It may want its dialog when the user adds it, not when it is copied or opened.
+            let added = questions(&stage, before, By::Adding);
+            let expected = match name {
+                "shows" => Some(DialogAction::Update),
+                "dialog" => Some(DialogAction::Added),
+                _ => None,
+            };
+            let expected = expected.map(|action| (path(name), action));
+            assert_eq!(added, Vec::from_iter(expected), "{name}");
         }
         // Somebody else's effect: the user's first edit makes it in their own
         // sublayer.
@@ -1085,7 +1219,11 @@ mod tests {
                 registry
                     .execute(&mut stage, &user, "attr.set", params)
                     .unwrap();
-                asked.extend(questions(&stage, before, edit));
+                asked.extend(questions(
+                    &stage,
+                    before,
+                    if edit { By::Edit } else { By::Other },
+                ));
             }
             Vec::from_iter(asked.into_iter().map(|(_, action)| action))
         };

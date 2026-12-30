@@ -109,7 +109,7 @@ fn prepare_projects(rx: mpsc::Receiver<Project>) {
             };
             // (Drawn here where those plug-ins are installed.)
             match name {
-                Some("PEDG2") => add(crate::effects::deep_glow::prewarm),
+                Some("PEDG" | "PEDG2") => add(crate::effects::deep_glow::prewarm),
                 Some("PC_CratesLongShadow") => add(crate::effects::long_shadow::prewarm),
                 _ => {}
             }

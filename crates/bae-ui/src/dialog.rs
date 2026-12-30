@@ -234,9 +234,11 @@ fn show_window_dyn(
     block_background(ctx, id);
     // Where the window's center is: dragging the title bar moves it.
     let center_id = id.with("center");
+    let placed = ctx.data_mut(|d| d.remove_temp::<Pos2>(id.with("place")));
     let mut center = ctx
         .data(|d| d.get_temp::<Pos2>(center_id))
         .filter(|_| !opened)
+        .or(placed)
         .unwrap_or_else(|| ctx.content_rect().center());
     let frame = egui::Frame::window(&ctx.global_style())
         .fill(DIALOG_BG)
@@ -346,6 +348,17 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
 pub fn closed_by_title_bar(ctx: &egui::Context, id: Id) -> bool {
     ctx.data(|d| d.get_temp::<bool>(id.with("closed")))
         .unwrap_or(false)
+}
+
+/// The dialog `id` opens with its middle at `center`, not in the middle of the main window: call
+/// it before the dialog is drawn for the first time.
+pub fn place(ctx: &egui::Context, id: Id, center: Pos2) {
+    ctx.data_mut(|d| d.insert_temp(id.with("place"), center));
+}
+
+/// Where the middle of the dialog `id` is, or was when it closed.
+pub fn center(ctx: &egui::Context, id: Id) -> Option<Pos2> {
+    ctx.data(|d| d.get_temp(id.with("center")))
 }
 
 /// The layer of [`block_background`] for the dialog `id`.
@@ -1086,6 +1099,8 @@ pub enum Choice<'a> {
     /// A greyed entry that cannot be picked (AE: depths an H.264 output
     /// cannot write).
     Disabled(&'a str),
+    /// A disabled entry with a reason shown on hover.
+    Unavailable(&'a str, &'a str),
     /// A line between groups of entries. Not counted in the index.
     Separator,
 }
@@ -1094,7 +1109,7 @@ impl<'a> Choice<'a> {
     /// The entry's label; `None` for a separator.
     pub fn label(&self) -> Option<&'a str> {
         match *self {
-            Choice::Item(s) | Choice::Disabled(s) => Some(s),
+            Choice::Item(s) | Choice::Disabled(s) | Choice::Unavailable(s, _) => Some(s),
             Choice::Separator => None,
         }
     }
@@ -1125,7 +1140,19 @@ pub fn dropdown_sized(
     size: Vec2,
 ) -> egui::Response {
     let id = ui.id().with(id_salt);
-    choice_dropdown(ui, id, selected, choices, size)
+    choice_dropdown(ui, id, selected, choices, size, false)
+}
+
+/// A dropdown that filters its list without changing the original indices.
+pub fn searchable_dropdown(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    selected: &mut usize,
+    choices: &[Choice<'_>],
+    width: f32,
+) -> egui::Response {
+    let id = ui.id().with(id_salt);
+    choice_dropdown(ui, id, selected, choices, vec2(width, CONTROL_H), true)
 }
 
 /// What every [`dropdown_sized`] does: one for them all.
@@ -1135,18 +1162,15 @@ fn choice_dropdown(
     selected: &mut usize,
     choices: &[Choice<'_>],
     size: Vec2,
+    searchable: bool,
 ) -> egui::Response {
     let width = size.x;
-    let entries: Vec<(&str, bool)> = choices
-        .iter()
-        .filter_map(|c| match *c {
-            Choice::Item(s) => Some((s, true)),
-            Choice::Disabled(s) => Some((s, false)),
-            Choice::Separator => None,
-        })
-        .collect();
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
-    let current = entries.get(*selected).map_or("", |e| e.0);
+    let current = choices
+        .iter()
+        .filter_map(Choice::label)
+        .nth(*selected)
+        .unwrap_or_default();
     resp = resp.labeled_value(egui::WidgetType::ComboBox, current, current);
     let open = egui::Popup::is_id_open(ui.ctx(), id);
     if ui.is_rect_visible(rect) {
@@ -1176,6 +1200,24 @@ fn choice_dropdown(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let mut filter = String::new();
+            // The search field owns Enter while the menu is open. Do not OK the dialog.
+            let enter = searchable
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+            if searchable {
+                let key = id.with("search");
+                if open {
+                    filter = ui.data(|d| d.get_temp::<String>(key)).unwrap_or_default();
+                }
+                let field = widgets::search_field(ui, &mut filter, ui.available_width());
+                if !open {
+                    field.request_focus();
+                }
+                if !open || field.changed() {
+                    ui.data_mut(|d| d.insert_temp(key, filter.clone()));
+                }
+                filter.make_ascii_lowercase();
+            }
             let mut index = 0;
             for choice in choices {
                 let Some(label) = choice.label() else {
@@ -1197,6 +1239,9 @@ fn choice_dropdown(
                 let enabled = matches!(choice, Choice::Item(_));
                 let i = index;
                 index += 1;
+                if !filter.is_empty() && !label.to_ascii_lowercase().contains(&filter) {
+                    continue;
+                }
                 let sense = if enabled {
                     Sense::click()
                 } else {
@@ -1244,8 +1289,11 @@ fn choice_dropdown(
                         MENU_DISABLED
                     },
                 );
-                if enabled && row.clicked() {
+                if enabled && (row.clicked() || (enter && !filter.is_empty() && picked.is_none())) {
                     picked = Some(i);
+                }
+                if let Choice::Unavailable(_, reason) = choice {
+                    row.on_hover_text(*reason);
                 }
             }
         });

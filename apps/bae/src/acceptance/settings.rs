@@ -116,6 +116,7 @@ fn folders_are_listed_and_buttons_are_for_the_row_chosen() {
     let unused = |why: &str| bae_aex::catalog::Unused {
         path: "/ae/Glow.aex".into(),
         why: format!("{}{why}", bae_aex::catalog::NOT_HERE),
+        effects: Vec::new(),
     };
     let unused = [unused("beside.dll"), unused("once is enough")];
     h.state_mut().workspace.set_folders(&folders, &unused);

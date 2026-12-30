@@ -31,7 +31,7 @@ use crate::action::{ActionHandler, ActionInfo, Invocation, ids};
 use crate::dock::{Dock, DocumentTab, DocumentTabAction, Layout, PanelHost, PanelId, TabInfo};
 use crate::i18n::tr;
 use crate::icons::{self, Icon};
-use crate::keymap::{Chord, Keymap, KeymapBindings, KeymapOverrides};
+use crate::keymap::{Binding, Chord, Keymap, KeymapBindings, KeymapOverrides};
 use crate::panel::{Panel, PanelContext, PanelKind, PanelRequests, PanelSpawn};
 use crate::theme::{color, metrics};
 use crate::toolbar::Toolbar;
@@ -162,6 +162,8 @@ pub struct Workbench {
     extensions_gen: u64,
     active: String,
     keymap: Keymap,
+    /// What [`Self::without_keys`] was told.
+    without_keys: Vec<Invocation>,
     state: WorkbenchState,
     requests: PanelRequests,
     tool: usize,
@@ -279,6 +281,7 @@ impl Workbench {
                 cx.resources,
                 &mut self.requests,
             );
+            pcx.keymap = Some(&self.keymap);
             h.item().ui(ctx, &mut pcx);
         }
         self.apply_panel_requests(cx);
@@ -366,6 +369,7 @@ impl Workbench {
             extensions_gen: u64::MAX,
             active: String::new(),
             keymap: Keymap::default(),
+            without_keys: Vec::new(),
             state,
             requests: PanelRequests::default(),
             tool: 1,
@@ -668,6 +672,48 @@ impl Workbench {
             Some(overrides) => base.with_overrides(overrides),
             None => base,
         };
+        let without = &self.without_keys;
+        (self.keymap.bindings).retain(|b| !without.contains(&b.invocation()));
+    }
+
+    /// These commands have no keys for now, whatever they are bound to: what is switched off leaves
+    /// its keys to others. The shortcut editor has them all the same.
+    pub fn without_keys(&mut self, commands: Vec<Invocation>) {
+        if self.without_keys != commands {
+            self.without_keys = commands;
+            self.rebuild_keymap();
+        }
+    }
+
+    /// Gives a command the one key of its own ([`ids::BIND_KEY`]).
+    fn bind_key(&mut self, params: &serde_json::Value) {
+        let Some(action) = params["action"].as_str() else {
+            return;
+        };
+        let command = Invocation::with_params(action, params["params"].clone());
+        let chord = params["key"].as_str().and_then(|k| Chord::parse(k).ok());
+        let id = self.keymap_id();
+        let mut overrides = self.keymap_overrides(&id);
+        let of_it = |b: &Binding| b.invocation() == command;
+        let had: Vec<Chord> = (overrides.add.iter().filter(|b| of_it(b)))
+            .map(|b| b.chord)
+            .collect();
+        overrides.add.retain(|b| !of_it(b));
+        // What they did in some panel is done there again.
+        (overrides.remove).retain(|r| r.when.is_none() || !had.contains(&r.chord));
+        for b in self.extended_keymap(&id).bindings {
+            // What the key did does not come back in some panel, either.
+            let is_it = of_it(&b);
+            if is_it != (Some(b.chord) == chord) && (is_it || b.when.is_some()) {
+                overrides.unbind(b.chord, b.when);
+            }
+        }
+        if let Some(chord) = chord {
+            overrides.add.retain(|b| b.chord != chord);
+            overrides.bind(Binding::of(chord, action).params(command.params));
+        }
+        self.set_keymap_overrides(&id, overrides);
+        self.save_requested = true;
     }
 
     /// Keymap `id` with the modules' extensions, without the user's changes.
@@ -1063,6 +1109,11 @@ impl Workbench {
                 .or_else(|| keymap.match_event(key, physical, mods, focused.as_deref()))
                 .filter(|b| only.is_none_or(|takes| takes(&b.invocation().id)))
         };
+        // A control of a plug-in's may want them first (not those with Ctrl or Cmd, nor when a
+        // menu is open): what they do otherwise goes along.
+        let first =
+            only.is_none() && focus == KeyFocus::None && !busy && crate::key_first::is_claimed(ctx);
+        let mut firsts = Vec::new();
         let mut hits = Vec::new();
         let mut captured_tab = false;
         let mut new = crate::keymap::presses(ctx);
@@ -1110,7 +1161,19 @@ impl Workbench {
                     modifiers,
                     repeat,
                 } => {
-                    let Some(binding) = lookup(*key, *physical_key, *modifiers) else {
+                    let binding = lookup(*key, *physical_key, *modifiers);
+                    if first && !modifiers.command && crate::key_first::ae_code(*key).is_some() {
+                        let steps = |b: &&crate::keymap::Binding| {
+                            !*repeat || crate::keymap::steps(&b.action)
+                        };
+                        firsts.push(crate::key_first::HeldKey {
+                            key: *key,
+                            modifiers: *modifiers,
+                            then: binding.filter(steps).map(|b| b.invocation()),
+                        });
+                        return false;
+                    }
+                    let Some(binding) = binding else {
                         return true;
                     };
                     let esc = *key == Key::Escape && modifiers.is_none();
@@ -1155,6 +1218,7 @@ impl Workbench {
             });
             mods
         });
+        crate::key_first::hold(ctx, firsts);
         if captured_tab {
             // egui scheduled traversal from RawInput before we consumed the shortcut.
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
@@ -1424,12 +1488,16 @@ impl Workbench {
                     let id = self.keymap_id();
                     let mut overrides = self.keymap_overrides(&id);
                     overrides.bind(
-                        crate::keymap::Binding::new(key, ids::SWITCH_WORKSPACE)
+                        Binding::new(key, ids::SWITCH_WORKSPACE)
                             .params(serde_json::json!({"id":self.active})),
                     );
                     self.set_keymap_overrides(&id, overrides);
                     self.save_requested = true;
                 }
+                true
+            }
+            ids::BIND_KEY => {
+                self.bind_key(&inv.params);
                 true
             }
             ids::KEYBOARD_SHORTCUTS => {
@@ -1583,9 +1651,11 @@ fn reserved_while_typing(chord: &Chord, has_text: bool) -> bool {
     if chord.is_typing_key() || (has_text && chord.command && chord.alt) {
         return true;
     }
+    // (Ctrl+Space: an input method, or what an expression can go on with.)
     let editing = matches!(
         chord.key,
-        ArrowLeft
+        Space
+            | ArrowLeft
             | ArrowRight
             | ArrowUp
             | ArrowDown
@@ -2230,6 +2300,63 @@ mod tests {
         );
         assert!(typed.is_empty(), "{typed:?}");
         assert_eq!(text.lock().unwrap().as_str(), "a U");
+    }
+
+    /// While a plug-in's control has the keys, they are held back for it with what they do
+    /// otherwise; shortcuts with Ctrl or Cmd are BAE's at once.
+    #[test]
+    fn keys_wait_for_a_control_that_wants_them_first() {
+        use crate::key_first::{HeldKey, claim};
+        let (kinds, presets, keymaps, actions) = registries();
+        let bindings = vec![
+            Binding::new("Space", "motion.play"),
+            Binding::new("Cmd+D", "edit.duplicate"),
+        ];
+        keymaps
+            .replace(
+                Owner::module("test"),
+                "km",
+                Arc::new(Keymap::new("KM", bindings)),
+            )
+            .unwrap();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        let ctx = crate::testing::ctx_with_fonts();
+        let who = egui::Id::new("control");
+        frame_in(&ctx, &mut wb, vec![]);
+        claim(&ctx, who);
+        let command = Modifiers {
+            command: true,
+            ..Modifiers::NONE
+        };
+        let pressed = vec![
+            key(Key::Space, Modifiers::NONE),
+            key(Key::Delete, Modifiers::NONE),
+            key(Key::D, command),
+        ];
+        assert_eq!(
+            frame_in(&ctx, &mut wb, pressed),
+            vec![Invocation::new("edit.duplicate")]
+        );
+        let held = |key, then: Option<&str>| HeldKey {
+            key,
+            modifiers: Modifiers::NONE,
+            then: then.map(Invocation::new),
+        };
+        assert_eq!(
+            claim(&ctx, who),
+            [
+                held(Key::Space, Some("motion.play")),
+                held(Key::Delete, None)
+            ]
+        );
+        // It is gone: the next one is a shortcut again.
+        frame_in(&ctx, &mut wb, vec![]);
+        frame_in(&ctx, &mut wb, vec![]);
+        assert_eq!(
+            frame_in(&ctx, &mut wb, vec![key(Key::Space, Modifiers::NONE)]),
+            vec![Invocation::new("motion.play")]
+        );
     }
 
     /// Ctrl/Cmd+D is a field's that repeats its lines with it (an expression), and Duplicate's

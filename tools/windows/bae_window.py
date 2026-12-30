@@ -127,16 +127,16 @@ def tap(at):
     U.mouse_event(4, 0, 0, 0, 0)
 
 
-def click(x, y, times=1):
+def click(x, y, times=1, right=False):
     # From somewhere else, as a hand does: where the pointer is already nothing tells a window that it is there.
     U.SetCursorPos(int(x) + 40, int(y) - 40)
     time.sleep(0.05)
     U.SetCursorPos(int(x), int(y))
     time.sleep(0.15)
     for _ in range(times):
-        U.mouse_event(2, 0, 0, 0, 0)
+        U.mouse_event(8 if right else 2, 0, 0, 0, 0)
         time.sleep(0.04)
-        U.mouse_event(4, 0, 0, 0, 0)
+        U.mouse_event(16 if right else 4, 0, 0, 0, 0)
         time.sleep(0.04)
     time.sleep(0.3)
 
@@ -163,6 +163,20 @@ def use_chinese(window):
     U.GetKeyboardLayout.restype = C.c_void_p
     thread = U.GetWindowThreadProcessId(window, None)
     return (U.GetKeyboardLayout(thread) or 0) & 0xFFFF == 0x0804
+
+
+def use_english(window):
+    U.LoadKeyboardLayoutW.restype = C.c_void_p
+    U.PostMessageW(window, 0x0050, 0, C.c_void_p(U.LoadKeyboardLayoutW("00000409", 1)))
+    time.sleep(1.5)
+
+
+def ime_state(window):
+    """Whether the input method of the window is open, and its mode (1: it makes Chinese of what is typed)."""
+    C.windll.imm32.ImmGetDefaultIMEWnd.restype = C.c_void_p
+    ime = C.c_void_p(C.windll.imm32.ImmGetDefaultIMEWnd(C.c_void_p(window)))
+    ask = lambda what: U.SendMessageW(ime, 0x0283, what, 0)  # WM_IME_CONTROL
+    return ask(0x0005), ask(0x0001) & 1  # IMC_GETOPENSTATUS, IMC_GETCONVERSIONMODE
 
 
 class Bae:

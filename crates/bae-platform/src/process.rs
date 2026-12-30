@@ -458,6 +458,104 @@ pub fn run_from(folder: &std::path::Path) -> Vec<(u32, std::path::PathBuf)> {
     found.into_iter().filter(|(pid, _)| *pid != me).collect()
 }
 
+/// What the process `pid`, one of this user's, was started with, without the program itself.
+/// `None`: it ended, or this user may not see it.
+pub fn arguments(pid: u32) -> Option<Vec<String>> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree, UNICODE_STRING};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+        #[link(name = "ntdll", kind = "raw-dylib")]
+        unsafe extern "system" {
+            fn NtQueryInformationProcess(
+                process: HANDLE,
+                what: i32,
+                to: *mut std::ffi::c_void,
+                size: u32,
+                needed: *mut u32,
+            ) -> i32;
+        }
+        /// ProcessCommandLineInformation, since Windows 8.1: a `UNICODE_STRING` and its text.
+        const COMMAND_LINE: i32 = 60;
+        // (As large as such a text can be, aligned for what stands before it.)
+        let mut buffer = vec![0_u64; (size_of::<UNICODE_STRING>() + (1 << 16)) / 8 + 1];
+        let size = size_of_val(&buffer[..]) as u32;
+        // SAFETY: a handle that is closed here, a buffer of that size; the text is in it, and
+        // ended with a zero for the call that takes it apart, whose memory is given back.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let mut needed = 0;
+            let to = buffer.as_mut_ptr().cast();
+            let done = NtQueryInformationProcess(handle, COMMAND_LINE, to, size, &mut needed);
+            CloseHandle(handle);
+            if done != 0 {
+                return None;
+            }
+            let text = &*buffer.as_ptr().cast::<UNICODE_STRING>();
+            if text.Buffer.is_null() {
+                return None;
+            }
+            let line = std::slice::from_raw_parts(text.Buffer, usize::from(text.Length) / 2);
+            let line: Vec<u16> = line.iter().copied().chain([0]).collect();
+            let mut count = 0;
+            let words = CommandLineToArgvW(line.as_ptr(), &mut count);
+            if words.is_null() {
+                return None;
+            }
+            let word = |at: usize| {
+                let from = *words.add(at);
+                let length = (0..).take_while(|n| *from.add(*n) != 0).count();
+                String::from_utf16_lossy(std::slice::from_raw_parts(from, length))
+            };
+            let all = (1..count as usize).map(word).collect();
+            LocalFree(words.cast());
+            Some(all)
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
+        let mut bytes = vec![0_u8; 1 << 20];
+        let mut length = bytes.len();
+        // SAFETY: a name of three numbers, and a buffer of that length.
+        let done = unsafe {
+            libc::sysctl(
+                name.as_mut_ptr(),
+                3,
+                bytes.as_mut_ptr().cast(),
+                &mut length,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if done != 0 {
+            return None;
+        }
+        // How many there are, the program's file, zeros, and then each with a zero at its end.
+        let count = u32::from_ne_bytes(*bytes.get(..length)?.first_chunk()?) as usize;
+        let rest = bytes.get(4..length)?;
+        let rest = &rest[rest.iter().position(|b| *b == 0)?..];
+        let rest = &rest[rest.iter().position(|b| *b != 0)?..];
+        let words = rest.split(|b| *b == 0).take(count).skip(1);
+        Some(
+            words
+                .map(|w| String::from_utf8_lossy(w).into_owned())
+                .collect(),
+        )
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// [`memory`] of the process `pid`, one of this user's; none once it ended.
 pub fn memory_of_pid(pid: u32) -> Option<u64> {
     held_by(pid).map(|(now, _)| now)
@@ -735,5 +833,27 @@ pub fn thread_cpu_time() -> Option<std::time::Duration> {
         // In units of 100 ns.
         let ticks = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
         (got != 0).then(|| std::time::Duration::from_nanos((ticks(kernel) + ticks(user)) * 100))
+    }
+}
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod arguments_tests {
+    #[test]
+    fn a_process_says_what_it_was_started_with() {
+        let (program, words) = match cfg!(windows) {
+            true => ("ping", ["-n", "20", "127.0.0.1"].as_slice()),
+            false => ("/bin/sleep", ["20"].as_slice()),
+        };
+        let mut other = std::process::Command::new(program);
+        let mut other = (other.args(words).stdout(std::process::Stdio::null()))
+            .spawn()
+            .unwrap();
+        let said = super::arguments(other.id());
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(said.unwrap(), words);
+        // This one, too.
+        let own: Vec<_> = std::env::args().skip(1).collect();
+        assert_eq!(super::arguments(std::process::id()).unwrap(), own);
     }
 }

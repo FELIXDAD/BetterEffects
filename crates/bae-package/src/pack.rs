@@ -475,6 +475,11 @@ impl Plan {
         };
         plan.plan_fonts(source.font_finder, source.location, options);
         plan.warn(options);
+        let needs = crate::effect_files::said(source.stage, &plan.inventory.comps);
+        if !needs.is_empty() {
+            plan.warnings
+                .push(Warning::new(WarningCode::EffectFiles, needs.join("; ")));
+        }
         if let Some(trim) = &options.trim {
             plan.plan_trims(source.stage, trim);
         }

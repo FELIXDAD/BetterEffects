@@ -47,12 +47,13 @@ pub use bounds::{
 };
 pub use curve::{Curve, CurveKind, progress};
 pub use effect_params::{
-    EffectParams, curve_of, default_effect_names, keyed_value, meet_effect, set_effect_params,
-    value_range,
+    EffectParams, chinese_param_names, curve_of, default_effect_names, effect_names, keyed_value,
+    meet_effect, set_effect_params, value_range,
 };
 pub use error::EvalError;
 pub use eval::{
-    AttrOverride, Evaluator, MAX_NESTING, OnlySeen, Sampled, assumed_end, layer_timing, shown_end,
+    AttrOverride, Evaluator, MAX_NESTING, OnlySeen, Sampled, assumed_end, evaluate_layers_alone,
+    layer_timing, shown_end,
 };
 pub use evaluated::{
     AssetInfo, AttrError, Attrs, CameraState, DataRef, EvaluatedComp, EvaluatedEffect,

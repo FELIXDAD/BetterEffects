@@ -20,16 +20,18 @@ fn subtype(codec: VideoCodec) -> Option<GUID> {
     }
 }
 
+static SOFTWARE_HEVC_ONLY: OnceLock<bool> = OnceLock::new();
+
 fn has_encoder(codec: VideoCodec) -> Result<bool, MediaError> {
     let platform = Platform::new()?;
     let output = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
         guidSubtype: subtype(codec).unwrap(),
     };
-    let mut flags = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
-    if codec == VideoCodec::H264 {
-        flags |= MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT;
-    }
+    let flags = MFT_ENUM_FLAG_HARDWARE
+        | MFT_ENUM_FLAG_SORTANDFILTER
+        | MFT_ENUM_FLAG_SYNCMFT
+        | MFT_ENUM_FLAG_ASYNCMFT;
     let mut list = ptr::null_mut();
     let mut count = 0;
     // SAFETY: MFTEnumEx transfers an array of count owned COM references.
@@ -44,6 +46,14 @@ fn has_encoder(codec: VideoCodec) -> Result<bool, MediaError> {
         )
         .ok()?;
         if !list.is_null() {
+            if codec == VideoCodec::Hevc && count != 0 {
+                let items = std::slice::from_raw_parts(list, count as usize);
+                let hardware = items
+                    .iter()
+                    .flatten()
+                    .any(|m| m.GetItemType(&MFT_ENUM_HARDWARE_URL_Attribute).is_ok());
+                let _ = SOFTWARE_HEVC_ONLY.set(!hardware);
+            }
             ptr::drop_in_place(ptr::slice_from_raw_parts_mut(list, count as usize));
             CoTaskMemFree(Some(list.cast()));
         }
@@ -66,7 +76,7 @@ pub fn cached_encoder_availability(codec: VideoCodec) -> Option<bool> {
     availability(codec)?.get().copied()
 }
 
-/// System H.264 encoder or hardware HEVC encoder, cached for the format menu.
+/// System H.264 or HEVC encoder, cached for the format menu.
 pub fn encoder_available(codec: VideoCodec) -> bool {
     availability(codec)
         .is_some_and(|cache| *cache.get_or_init(|| has_encoder(codec).unwrap_or(false)))
@@ -75,6 +85,13 @@ pub fn encoder_available(codec: VideoCodec) -> bool {
 /// H.264 and HEVC via the Media Foundation Sink Writer, with optional QuickTime muxing.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MfWriterFormat;
+
+impl MfWriterFormat {
+    /// Microsoft's software HEVC encoder supports the Main (8-bit) profile.
+    pub fn software_hevc_only() -> bool {
+        SOFTWARE_HEVC_ONLY.get() == Some(&true)
+    }
+}
 
 impl EncoderFormat for MfWriterFormat {
     fn id(&self) -> &str {
@@ -221,6 +238,8 @@ impl Writer {
                     &MF_MT_MPEG2_PROFILE,
                     eAVEncH265VProfile_Main_420_10.0 as u32,
                 )?;
+            } else if settings.codec == VideoCodec::Hevc && MfWriterFormat::software_hevc_only() {
+                output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8.0 as u32)?;
             }
             let bit_rate: u32 = settings
                 .bit_rate

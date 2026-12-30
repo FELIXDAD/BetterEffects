@@ -122,6 +122,10 @@ pub mod ids {
     /// (without params: open Edit Workspaces).
     pub const NEW_WORKSPACE: &str = "workspace.new";
     pub const ASSIGN_WORKSPACE_SHORTCUT: &str = "workspace.assign_shortcut";
+    /// Give a command a shortcut of its own, in place of those it has and of what the shortcut
+    /// did; params `{"key": "Cmd+Shift+1", "action": "<id>", "params": …}`. Without `key` the
+    /// command has none.
+    pub const BIND_KEY: &str = "app.bind_key";
     /// Open "Import from After Effects": its workspaces and settings.
     pub const IMPORT_FROM_AE: &str = "app.import_from_ae";
     /// Open the Edit Workspaces dialog (reorder, hide, delete).

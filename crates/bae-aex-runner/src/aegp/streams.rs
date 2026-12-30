@@ -745,6 +745,16 @@ fn missing(id: u32, which: i32) -> Cow<'static, str> {
     format!("stream {which} ({name}) of layer {id}").into()
 }
 
+/// The layer seconds of time `t` in `mode`.
+fn param_seconds(when: &When, mode: ae::AEGP_LTimeMode, t: &ae::A_Time) -> f64 {
+    let seconds = f64::from(t.value) / f64::from(t.scale.max(1));
+    let layer = ae::AEGP_LTimeMode_LayerTime as ae::AEGP_LTimeMode;
+    match mode == layer {
+        true => seconds,
+        false => layer_seconds(when, layer, seconds),
+    }
+}
+
 /// A stream's value at `t` (in `mode`), or why not.
 pub(super) fn value_at(
     frame: &mut FrameCall,
@@ -756,16 +766,7 @@ pub(super) fn value_at(
     let now = is_now(&frame.when, mode, t);
     match s {
         StreamRef::Param(i) => {
-            let seconds = f64::from(t.value) / f64::from(t.scale.max(1));
-            let layer_t = if mode == ae::AEGP_LTimeMode_LayerTime as ae::AEGP_LTimeMode {
-                seconds
-            } else {
-                layer_seconds(
-                    &frame.when,
-                    ae::AEGP_LTimeMode_LayerTime as ae::AEGP_LTimeMode,
-                    seconds,
-                )
-            };
+            let layer_t = param_seconds(&frame.when, mode, t);
             let value = if now {
                 frame
                     .defs
@@ -1666,13 +1667,23 @@ unsafe extern "C" fn new_value<const OLD: bool>(
 ) -> ae::A_Err {
     // SAFETY: called in a command or idle hook; the plug-in's handle, time
     // and out value.
-    let (frame, Some(s), Some(t), Some(out)) = (
-        unsafe { frame_at(h) },
-        unsafe { stream(h) },
-        unsafe { time.as_ref() },
-        unsafe { value.as_mut() },
-    ) else {
-        return bad();
+    let (frame, s, t, out) = unsafe { (frame_at(h), stream(h), time.as_ref(), value.as_mut()) };
+    // Without a time: what it is in this frame. (Deep Glow 1.5.2 and 1.5.5 ask so. AE 26.2.1
+    // ends with such a call, and does not load those versions; the ones before it drew them.)
+    let now = frame.as_ref().map(|f| f.when.time(f.when.comp_seconds()));
+    let (mode, t) = match (t, &now) {
+        (None, Some(now)) => (ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode, Some(now)),
+        _ => (mode, t),
+    };
+    let missing = [
+        (s.is_none(), "no such stream"),
+        (t.is_none(), "no time"),
+        (out.is_none(), "nowhere to put the value"),
+    ];
+    let (Some(s), Some(t), Some(out)) = (s, t, out) else {
+        let why = missing.iter().filter(|m| m.0).map(|m| m.1);
+        let why = why.collect::<Vec<_>>().join(", ");
+        return crate::gaps::refused_for(ae::A_Err_PARAMETER as ae::A_Err, &why);
     };
     let mut held = |marker: Result<Marker, ae::A_Err>| match marker {
         Ok(m) => {
@@ -1704,18 +1715,25 @@ unsafe extern "C" fn new_value<const OLD: bool>(
             Err(e) => e,
         };
     };
-    // Arbitrary data: AE 26.2.1 answers with an empty value (no handle), at
-    // any time, keyframed or not; disposing of it does nothing.
+    // Arbitrary data: a copy that the plug-in makes, and disposes of with the value (AE
+    // 26.2.1, while it renders and while the user changes something, by every version of the
+    // suite).
     if let StreamRef::Param(i) = s
         && frame
             .defs
             .get(i)
             .is_some_and(|d| d.param_type == ae::PF_Param_ARBITRARY_DATA)
     {
+        let then = !is_now(&frame.when, mode, t);
+        let then = then.then(|| param_seconds(&frame.when, mode, t));
+        // (None only where there is none.)
+        let copy = frame.copy_of_data(i, then).unwrap_or(std::ptr::null_mut());
+        if !copy.is_null() {
+            given().push((i, copy as usize));
+        }
         *out = ae::AEGP_StreamValue2 {
             streamH: h,
-            // SAFETY: all-zero is a valid AEGP_StreamVal2 (a null handle).
-            val: unsafe { std::mem::zeroed() },
+            val: ae::AEGP_StreamVal2 { arbH: copy.cast() },
         };
         return ok();
     }
@@ -1739,7 +1757,15 @@ unsafe extern "C" fn new_value<const OLD: bool>(
     }
 }
 
-/// AEGP_DisposeStreamValue: frees a mask outline the value owns.
+/// The copies of the plug-in's own data in stream values it has not disposed of: which
+/// parameter's, and where.
+fn given() -> std::sync::MutexGuard<'static, Vec<(usize, usize)>> {
+    static GIVEN: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
+    GIVEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// AEGP_DisposeStreamValue: frees a mask outline and a copy of the plug-in's data that the
+/// value owns.
 unsafe extern "C" fn dispose_value(value: *mut ae::AEGP_StreamValue2) -> ae::A_Err {
     // SAFETY: the plug-in's value, from `new_value`.
     let Some(v) = (unsafe { value.as_mut() }) else {
@@ -1748,15 +1774,19 @@ unsafe extern "C" fn dispose_value(value: *mut ae::AEGP_StreamValue2) -> ae::A_E
     // SAFETY: as above: its stream is still a live handle.
     let s = unsafe { stream(v.streamH) };
     // SAFETY: called while the plug-in runs a command.
-    let arbitrary = match (s, unsafe { frame() }) {
-        (Some(StreamRef::Param(i)), Some(f)) => f
-            .defs
-            .get(i)
-            .is_some_and(|d| d.param_type == ae::PF_Param_ARBITRARY_DATA),
-        _ => false,
-    };
-    if arbitrary {
-        // (Empty, as `new_value` gives it.)
+    if let (Some(StreamRef::Param(i)), Some(f)) = (s, unsafe { frame() })
+        && let Some(def) = f.defs.get(i)
+        && def.param_type == ae::PF_Param_ARBITRARY_DATA
+    {
+        // SAFETY: the value of such a parameter has a handle, or is as it was before a call
+        // that failed: only what was given goes back, once.
+        let handle = unsafe { std::mem::replace(&mut v.val.arbH, std::ptr::null_mut()) };
+        let mut given = given();
+        if let Some(at) = given.iter().position(|g| *g == (i, handle as usize)) {
+            given.swap_remove(at);
+            drop(given);
+            f.take_back(i, handle.cast());
+        }
         return ok();
     }
     let of_tree = |layer, index| {
@@ -2487,11 +2517,45 @@ pub(super) mod tests {
         })
     }
 
-    /// As AE 26.2.1 answers (the probe's arbitrary data, 8 to 32 bits, keyframed
-    /// or not): arbitrary data is an empty value of the stream, and disposing of
-    /// it does nothing. A call that fails leaves the value as it was, and a
-    /// value with a handle that was never given out is passed over (Trapcode
-    /// Particular disposes of what a failed call left).
+    /// Without a time a stream has the value of the frame, whichever way time is counted; a
+    /// call with no stream or no room for the value is refused.
+    #[test]
+    fn a_value_without_a_time_is_the_frames() {
+        with_frame(|frame| {
+            let layer = frame.when.layer.id;
+            // SAFETY: a number's value, or the first of a point's.
+            let number = |v: &ae::AEGP_StreamValue2| unsafe { v.val.one_d };
+            let modes = [ae::AEGP_LTimeMode_LayerTime, ae::AEGP_LTimeMode_CompTime];
+            for s in [StreamRef::Param(1), StreamRef::Layer { layer, which: 1 }] {
+                let h = new_stream(s);
+                let now = frame.when.time(frame.when.comp_seconds());
+                for (mode, pre) in modes.into_iter().flat_map(|m| [(m, 0), (m, 1)]) {
+                    // SAFETY: all-zero is a value; a live stream and out values.
+                    unsafe {
+                        let comp = ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode;
+                        let (mut a, mut b): (ae::AEGP_StreamValue2, ae::AEGP_StreamValue2) =
+                            std::mem::zeroed();
+                        assert_eq!(new_value::<false>(0, h, comp, &now, pre, &mut a), ok());
+                        let none = std::ptr::null();
+                        let mode = mode as ae::AEGP_LTimeMode;
+                        assert_eq!(new_value::<false>(0, h, mode, none, pre, &mut b), ok());
+                        assert_eq!(number(&a), number(&b));
+                        let nowhere = std::ptr::null_mut();
+                        assert_ne!(new_value::<false>(0, h, mode, none, pre, nowhere), ok());
+                        assert_ne!(
+                            new_value::<false>(0, nowhere.cast(), mode, &now, pre, &mut b),
+                            ok()
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    /// Without a plug-in to copy it there is no data in the value. (With one:
+    /// `a_plugin_says_what_its_data_is_between_keyframes`.) A call that fails leaves the
+    /// value as it was, and a value with a handle that was never given out is passed over
+    /// (Trapcode Particular disposes of what a failed call left).
     #[test]
     fn arbitrary_data_and_values_left_unfilled() {
         with_frame(|frame| {

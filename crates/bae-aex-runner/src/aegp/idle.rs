@@ -138,11 +138,15 @@ pub(super) fn comp(id: u32) -> Option<CompInfo> {
     if let Some(c) = idle_comp().filter(|c| c.id == id && stamp.given == stamp.now) {
         return Some(c);
     }
-    let mut cache = COMPS.lock().unwrap_or_else(|e| e.into_inner());
-    cache.retain(|(at, _)| *at == stamp.now);
-    if let Some((_, c)) = cache.iter().find(|(_, c)| c.id == id) {
-        return Some(c.clone());
+    let comps = || COMPS.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let mut cache = comps();
+        cache.retain(|(at, _)| *at == stamp.now);
+        if let Some((_, c)) = cache.iter().find(|(_, c)| c.id == id) {
+            return Some(c.clone());
+        }
     }
+    // (Without the lock: while BAE is waited for a window of the plug-in's may ask in here.)
     let source = format!(
         "(function () {{ {TO_JSON} var c = {}; if (!(c instanceof CompItem)) return ''; \
          return j([c.name, c.width, c.height, c.pixelAspect, c.frameRate, \
@@ -198,7 +202,7 @@ pub(super) fn comp(id: u32) -> Option<CompInfo> {
             .filter(|c| c.id == id)
             .and_then(|c| c.default_camera),
     };
-    cache.push((stamp.now, info.clone()));
+    comps().push((stamp.now, info.clone()));
     Some(info)
 }
 
@@ -449,15 +453,19 @@ fn read_again(layer: ae::AEGP_LayerH) -> Option<ae::AEGP_LayerH> {
     // SAFETY: layer handles are `When`s first.
     let id = unsafe { layer.cast::<When>().as_ref() }?.layer.id;
     let now = idle_stamp()?.now;
-    let mut again = AGAIN.lock().unwrap_or_else(|e| e.into_inner());
-    if again.0 != now {
-        *again = (now, Vec::new());
-    }
-    if let Some((_, at)) = again.1.iter().find(|(l, _)| *l == id) {
+    let known = || {
+        let mut again = AGAIN.lock().unwrap_or_else(|e| e.into_inner());
+        if again.0 != now {
+            *again = (now, Vec::new());
+        }
+        again
+    };
+    if let Some((_, at)) = known().1.iter().find(|(l, _)| *l == id) {
         return Some(*at as ae::AEGP_LayerH);
     }
+    // (Without the lock, as in [`comp`].)
     let read = idle_handle(None, &format!("app.project.layerByID({id})")).ok()?;
-    again.1.push((id, read as usize));
+    known().1.push((id, read as usize));
     Some(read)
 }
 

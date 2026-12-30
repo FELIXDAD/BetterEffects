@@ -11,7 +11,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use bae_model::Time;
 use parking_lot::Mutex;
 
-use super::{AudioMix, Input};
+use super::AudioMix;
+#[cfg(test)]
+use super::Input;
 use crate::conform::ConformedAudio;
 use crate::{AudioSource as _, FileAudio};
 
@@ -73,20 +75,20 @@ impl AudioMix {
                 let at = track.source_seconds(time);
                 (first.min(at), last.max(at))
             });
-            match &mut track.input {
-                Input::File(file) if file.file.is_none() && !file.asked => {
+            if let Some(file) = track.input.footage() {
+                if file.file.is_none() && !file.asked {
                     file.asked = true;
                     let path = file.path.clone();
                     out.push(Wanted { path, at });
                 }
-                Input::Comp(nested) => nested.mix.want(
+            } else if let Some(nested) = track.input.nested() {
+                nested.mix.want(
                     (
                         Time::from_seconds(inside.0),
                         Time::from_seconds(inside.1) + Time(1),
                     ),
                     out,
-                ),
-                _ => {}
+                );
             }
         }
     }

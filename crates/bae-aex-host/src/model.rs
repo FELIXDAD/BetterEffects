@@ -118,6 +118,14 @@ fn slider_display(d: ValueDisplay) -> String {
     }
 }
 
+/// The ends of a slider, the left one first.
+fn ends((least, most): (f64, f64), d: ValueDisplay) -> (f64, f64) {
+    match d.reverse {
+        true => (most, least),
+        false => (least, most),
+    }
+}
+
 /// Convert one AE param definition.
 pub fn param_def(p: &ParamDescriptor) -> ModelParam {
     let mut gaps = Vec::new();
@@ -156,8 +164,8 @@ pub fn param_def(p: &ParamDescriptor) -> ModelParam {
             ModelKind::Slider {
                 valid_min: valid.0.to_f64(),
                 valid_max: valid.1.to_f64(),
-                slider_min: slider.0.to_f64(),
-                slider_max: slider.1.to_f64(),
+                slider_min: ends((slider.0.to_f64(), slider.1.to_f64()), *display).0,
+                slider_max: ends((slider.0.to_f64(), slider.1.to_f64()), *display).1,
                 precision: (*precision).min(u8::MAX.into()) as u8,
                 integer: false,
                 // AE shows a fixed slider's percent as its share of the valid
@@ -185,8 +193,8 @@ pub fn param_def(p: &ParamDescriptor) -> ModelParam {
             ModelKind::Slider {
                 valid_min: valid.0,
                 valid_max: valid.1,
-                slider_min: slider.0,
-                slider_max: slider.1,
+                slider_min: ends(*slider, *display).0,
+                slider_max: ends(*slider, *display).1,
                 precision: (*precision).min(u8::MAX.into()) as u8,
                 integer: false,
                 display: slider_display(*display),
@@ -499,7 +507,7 @@ mod tests {
                 precision: 1,
                 display: ValueDisplay {
                     percent: true,
-                    pixel: false,
+                    ..ValueDisplay::default()
                 },
                 want_phase: false,
                 curve_tolerance: 0.0,
@@ -554,6 +562,35 @@ mod tests {
                 assert_eq!(flags.supervise, supervise);
                 assert_eq!(flags.disabled, disabled);
             }
+        }
+    }
+
+    /// A slider the other way round begins with its largest value.
+    #[test]
+    fn a_slider_may_go_the_other_way_round() {
+        let kind = |reverse| ParamKind::FloatSlider {
+            valid: (-5.0, 500.0),
+            slider: (0.0, 100.0),
+            default: 10.0,
+            precision: 1,
+            display: ValueDisplay {
+                reverse,
+                ..ValueDisplay::default()
+            },
+            want_phase: false,
+            curve_tolerance: 0.0,
+        };
+        for (reverse, ends) in [(false, (0.0, 100.0)), (true, (100.0, 0.0))] {
+            let ModelKind::Slider {
+                valid_min,
+                slider_min,
+                slider_max,
+                ..
+            } = param_def(&p(1, kind(reverse))).def.kind
+            else {
+                panic!("a slider");
+            };
+            assert_eq!((valid_min, slider_min, slider_max), (-5.0, ends.0, ends.1));
         }
     }
 

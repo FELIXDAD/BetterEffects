@@ -208,6 +208,7 @@ pub(crate) fn frame(
                 playing: false,
                 enabled: tool == Tool::Selection || own.is_held(),
                 visible: true,
+                active: cx.focused,
                 hover: resp.hover_pos().filter(|_| tool == Tool::Selection),
                 rect: area,
                 look: Look {
@@ -222,6 +223,7 @@ pub(crate) fn frame(
                     scale: ui.pixels_per_point(),
                     interface: interface(),
                     over: Some(over),
+                    refreshed: drawn::refreshed(),
                 },
             };
             let near = resp

@@ -52,7 +52,7 @@ pub enum Op {
     SetEnv(u16, u16, Reg),
     GetGlobal(Reg, Atom),
     SetGlobal(Atom, Reg),
-    /// Host code: a global, else the host library's, else a
+    /// Host code: the host library's, else a global, else a
     /// ReferenceError.
     GetGlobalHost(Reg, Atom),
     /// Host code: a property, else the host library's member of the value

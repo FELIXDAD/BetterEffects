@@ -298,6 +298,15 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("LZW Compression", "LZW 压缩"),
     ("IBM PC Byte Order", "IBM 公司电脑字节顺序"),
     ("H.264 Options", "H.264 选项"),
+    ("H.265 (HEVC) Options", "H.265 (HEVC) 选项"),
+    (
+        "No H.265 encoder is available. The graphics card may not support it.",
+        "这台电脑没有可用的 H.265 编码器，显卡可能不支持。",
+    ),
+    (
+        "This encoder only supports 8-bit HEVC.",
+        "这个编码器只支持 8 位 H.265。",
+    ),
     ("QuickTime Options", "QuickTime 选项"),
     ("Export Settings", "导出设置"),
     ("Export Captions", "导出字幕"),
