@@ -67,18 +67,21 @@ try:
         print("Before",before,flush=True)
         assert "0.00,0.00,0.00" in before
         d.menu("Window","Extensions","Stagger")
+        time.sleep(2)
         rects = until(browser,14,"browser")
         print("Browser positions",rects,flush=True)
         bae.shot("open")
         assert rects
         x,y,_,_ = rects[-1]
         click(x+50,y+18)
+        time.sleep(2)
         d.settle()
         after = d.script(starts)
         print("After",after,flush=True)
         bae.shot("stagger")
         assert "0.00,0.10,0.20" in after
         press("Ctrl+Z")
+        time.sleep(2)
         d.settle()
         undo = d.script(starts)
         print("After Ctrl+Z",undo,flush=True)
