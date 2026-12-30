@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use bae_aex_host::ipc::{Depth, FileInfo, FrameTime, Runner, RunnerError, WORLD_SLACK};
+use bae_aex_host::ipc::{Depth, FileInfo, FileTime, Runner, RunnerError, WORLD_SLACK};
 use bae_aex_host::stay::FileFormat;
 use bae_gpu::{GpuContext, wgpu};
 use bae_media::{
@@ -178,10 +178,10 @@ impl Movie {
         if let Some(buffers) = &mut self.buffers {
             buffers.finish()?;
         }
-        let at = FrameTime {
-            time,
-            step: rate.den as i32,
-            scale: rate.num,
+        let [scale, step] = crate::effect::ae_time_base(rate);
+        let at = FileTime {
+            start: (time, rate.num),
+            duration: (step as i32, scale),
         };
         self.runner
             .read_file_frame(self.id, self.input, at)

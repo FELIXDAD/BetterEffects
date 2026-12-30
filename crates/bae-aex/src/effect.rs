@@ -4187,7 +4187,7 @@ fn working_colors(
 /// a frame, as its projects have them (`cdta`) and plug-ins see them (AE 26.2.1
 /// at eighteen rates). Particles are born at random by them: CC Particle World's
 /// are AE's own with these, and others with one a frame.
-fn ae_time_base(rate: bae_model::FrameRate) -> [u32; 2] {
+pub(crate) fn ae_time_base(rate: bae_model::FrameRate) -> [u32; 2] {
     let (mut num, mut den) = (u64::from(rate.num.max(1)), u64::from(rate.den.max(1)));
     if den % 1001 == 0 {
         // 29.97 is just that in AE.
