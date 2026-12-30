@@ -345,6 +345,10 @@ fn analyse(
     let total = (last - first + 1) as usize;
     let mut detector = CutDetector::new();
     let mut cuts = Vec::new();
+    let mut record = |index| {
+        let t = clip.timing.comp_time(rate.frame_to_time(index));
+        cuts.push(snap_up(comp_rate, t));
+    };
     for (n, i) in (first..=last).enumerate() {
         if stop.load(Ordering::Acquire) {
             return Ok(None);
@@ -358,13 +362,15 @@ fn analyse(
             failure()
         })?;
         let sig = Signature::of(frame.width, frame.height, |x, y| frame.pixel_f32(x, y));
-        if detector.push(sig) {
-            let t = clip.timing.comp_time(rate.frame_to_time(i));
-            cuts.push(snap_up(comp_rate, t));
+        if let Some(index) = detector.push(i, sig) {
+            record(index);
         }
         if n % 8 == 0 || n + 1 == total {
             progress(n + 1, total);
         }
+    }
+    if let Some(index) = detector.finish() {
+        record(index);
     }
     Ok(Some(cuts))
 }
@@ -382,14 +388,16 @@ fn snap_up(rate: FrameRate, t: Time) -> Time {
 }
 
 const BINS: usize = 4;
-const GRID: usize = 4;
+const GRID: usize = 8;
+const DETAIL: usize = 2 * GRID;
 
 /// What a frame looks like, coarsely: its colour histogram (4 bins per
-/// channel) and the mean colour of a 4×4 grid of cells.
+/// channel), mean RGB on an 8×8 grid and brightness on a finer grid.
 #[derive(Clone, Debug, PartialEq)]
 struct Signature {
     histogram: [f32; BINS * BINS * BINS],
     cells: [[f32; 3]; GRID * GRID],
+    light: [f32; DETAIL * DETAIL],
 }
 
 impl Signature {
@@ -399,17 +407,40 @@ impl Signature {
         let mut histogram = [0.0; BINS * BINS * BINS];
         let mut cells = [[0.0f32; 3]; GRID * GRID];
         let mut counts = [0u32; GRID * GRID];
+        let mut light = [0.0; DETAIL * DETAIL];
         let (sx, sy) = (STEPS.min(u64::from(width)), STEPS.min(u64::from(height)));
-        let bin = |v: f32| ((v.clamp(0.0, 1.0) * BINS as f32) as usize).min(BINS - 1);
+        // Share a sample between adjacent bins: a one-level change across
+        // a bin boundary must not move an entire flat frame into a new bin.
+        let weights = |v: f32| {
+            let x = v.clamp(0.0, 1.0) * (BINS - 1) as f32;
+            let lo = (x as u32).min(BINS as u32 - 2) as usize;
+            let f = x - lo as f32;
+            (lo, [1.0 - f, f])
+        };
         for j in 0..sy {
             let y = ((2 * j + 1) * u64::from(height) / (2 * sy)) as u32;
             for i in 0..sx {
                 let x = ((2 * i + 1) * u64::from(width) / (2 * sx)) as u32;
                 let p = pixel(x, y);
-                histogram[(bin(p[0]) * BINS + bin(p[1])) * BINS + bin(p[2])] += 1.0;
+                let [(r, red), (g, green), (b, blue)] = [p[0], p[1], p[2]].map(weights);
+                // All eight neighbours share one base address. The two
+                // blue bins in each pair are contiguous.
+                let base = (r * BINS + g) * BINS + b;
+                for (dr, wr) in red.into_iter().enumerate() {
+                    for (dg, wg) in green.into_iter().enumerate() {
+                        let offset = base + (dr * BINS + dg) * BINS;
+                        let weight = wr * wg;
+                        histogram[offset] += weight * blue[0];
+                        histogram[offset + 1] += weight * blue[1];
+                    }
+                }
                 let cell = (j * GRID as u64 / sy) as usize * GRID + (i * GRID as u64 / sx) as usize;
+                let detail =
+                    (j * DETAIL as u64 / sy) as usize * DETAIL + (i * DETAIL as u64 / sx) as usize;
                 for c in 0..3 {
-                    cells[cell][c] += p[c].clamp(0.0, 1.0);
+                    let value = p[c].clamp(0.0, 1.0);
+                    cells[cell][c] += value;
+                    light[detail] += value;
                 }
                 counts[cell] += 1;
             }
@@ -419,7 +450,15 @@ impl Signature {
         for (cell, n) in cells.iter_mut().zip(counts) {
             cell.iter_mut().for_each(|c| *c /= n.max(1) as f32);
         }
-        Signature { histogram, cells }
+        // Uneven or empty cells on small inputs would introduce false edges.
+        if sx != STEPS || sy != STEPS {
+            light.fill(0.0);
+        }
+        Signature {
+            histogram,
+            cells,
+            light,
+        }
     }
 
     /// How different two frames look: 0 (the same) to 1.
@@ -440,6 +479,156 @@ impl Signature {
             / (GRID * GRID) as f32;
         0.5 * (histogram + layout)
     }
+
+    fn mean(&self) -> [f32; 3] {
+        [0, 1, 2].map(|c| self.cells.iter().map(|v| v[c]).sum::<f32>() / self.cells.len() as f32)
+    }
+
+    /// A coloured light can change the histogram while preserving the
+    /// directions of local brightness gradients. Compare both axes.
+    fn same_edges(&self, other: &Self) -> bool {
+        let (mut aa, mut ab, mut bb) = (0.0, 0.0, 0.0);
+        let mut edge = |i: usize, j: usize| {
+            let a = self.light[i] - self.light[j];
+            let b = other.light[i] - other.light[j];
+            aa += a * a;
+            ab += a * b;
+            bb += b * b;
+        };
+        for i in 0..self.light.len() {
+            if i % DETAIL != 0 {
+                edge(i, i - 1);
+            }
+            if i >= DETAIL {
+                edge(i, i - DETAIL);
+            }
+        }
+        aa.min(bb) > 1e-6 && ab > 0.7 * (aa * bb).sqrt()
+    }
+
+    // A fine cell sums nine RGB samples. Small frames have no fine grid.
+    const LIGHT_SCALE: f32 = 3.0 * (48 / DETAIL).pow(2) as f32;
+
+    /// A local flash leaves the rest of the image intact. With a global
+    /// exposure pulse, the clipped highlights instead coincide with the
+    /// brighter parts of the original image. Test both before treating
+    /// the loss of contrast as a change of shot.
+    fn clipped_flash(&self, other: &Self) -> bool {
+        let (mut clipped, mut stable, mut darker) = (0, 0, 0);
+        let (mut highlights, mut shadows) = (0.0, 0.0);
+        for (&bright, &original) in self.light.iter().zip(&other.light) {
+            if bright >= 0.98 * Self::LIGHT_SCALE {
+                clipped += 1;
+                highlights += original;
+            } else {
+                shadows += original;
+                stable += usize::from((bright - original).abs() < 0.05 * Self::LIGHT_SCALE);
+                darker += usize::from(bright + 0.05 * Self::LIGHT_SCALE < original);
+            }
+        }
+        let n = self.light.len();
+        let visible = n - clipped;
+        clipped >= n / 8
+            && clipped
+                > other
+                    .light
+                    .iter()
+                    .filter(|&&v| v >= 0.98 * Self::LIGHT_SCALE)
+                    .count()
+                    + n / 10
+            && visible >= n / 32
+            && (stable * 3 >= visible * 2
+                || (darker <= n / 32
+                    && highlights / clipped as f32
+                        > shadows / visible as f32 + 0.10 * Self::LIGHT_SCALE))
+    }
+
+    /// A title on black can occupy too little of the image to move the
+    /// global histogram. Require actual detail on one side and black on
+    /// the other, so a uniform brightness step is still ignored.
+    fn title_to_black(&self, other: &Self) -> bool {
+        other.light.iter().all(|&v| v < 0.02 * Self::LIGHT_SCALE)
+            && self
+                .light
+                .iter()
+                .filter(|&&v| v > 0.10 * Self::LIGHT_SCALE)
+                .count()
+                >= 4
+            && self
+                .light
+                .iter()
+                .filter(|&&v| v < 0.02 * Self::LIGHT_SCALE)
+                .count()
+                >= 3 * self.light.len() / 4
+    }
+
+    /// Distinguish a change of picture from a change of light. Compare
+    /// spatial correlation after removing each frame's mean colour, so
+    /// two different shots can still be distinguished in low light.
+    fn layout(&self, other: &Self) -> Layout {
+        let (left, right) = (self.mean(), other.mean());
+        let (mut aa, mut ab, mut bb) = (0.0, 0.0, 0.0);
+        let (mut masked, mut visible, mut stable) = (0, 0, 0);
+        for (a, b) in self.cells.iter().zip(&other.cells) {
+            let mut delta = 0.0_f32;
+            for c in 0..3 {
+                let x = a[c] - left[c];
+                let y = b[c] - right[c];
+                aa += x * x;
+                ab += x * y;
+                bb += y * y;
+                delta = delta.max((a[c] - b[c]).abs());
+            }
+            // A dark occluder can move the whole histogram while leaving
+            // the visible part of the same picture nearly unchanged.
+            let black = |v: &[f32; 3]| v.iter().all(|&c| c < 0.035);
+            match (black(a), black(b)) {
+                (false, false) => {
+                    visible += 1;
+                    // A fixed tolerance can hide an entire cut in shadows.
+                    let peak = a.iter().chain(b).copied().fold(0.0, f32::max);
+                    stable += usize::from(delta < (0.15 * peak).clamp(0.012, 0.05));
+                }
+                (true, true) => {}
+                _ => masked += 1,
+            }
+        }
+        let n = self.cells.len();
+        if (masked >= n / 4 && stable >= n / 8 && stable * 3 >= visible)
+            || (aa.min(bb) > 1e-6 && ab > 0.9 * (aa * bb).sqrt())
+        {
+            return Layout::Same;
+        }
+        // Scale the contrast floor down for dark shots, but do not let
+        // small fluctuations in near-black frames count as detail.
+        let flat = |energy: f32, mean: [f32; 3]| {
+            let brightness = mean.iter().sum::<f32>() / 3.0;
+            let floor = (brightness / 8.0).clamp(0.015, 0.04);
+            energy < (3 * n) as f32 * floor * floor
+        };
+        if flat(aa, left) || flat(bb, right) {
+            return Layout::Flat;
+        }
+        let tint = [0, 1, 2].map(|i| left[i] - right[i]);
+        let spread = tint.into_iter().fold(f32::NEG_INFINITY, f32::max)
+            - tint.into_iter().fold(f32::INFINITY, f32::min);
+        if spread > 0.10 && self.same_edges(other) {
+            return Layout::Relit;
+        }
+        Layout::Different
+    }
+
+    fn is_white(&self) -> bool {
+        self.cells.iter().flatten().all(|&v| v >= 0.95)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    Same,
+    Relit,
+    Flat,
+    Different,
 }
 
 /// Finds hard cuts in a run of frames: a frame that differs from the one
@@ -447,49 +636,200 @@ impl Signature {
 struct CutDetector {
     previous: Option<Signature>,
     recent: VecDeque<f32>,
-    since_cut: usize,
+    last_change: f32,
+    pending: Option<Candidate>,
+    white_start: Option<i64>,
+    visible_run: usize,
+    last_white_length: i64,
+}
+
+struct Candidate {
+    index: i64,
+    before: Signature,
+    change: f32,
+    layout: Layout,
+    needs_settle: bool,
 }
 
 impl CutDetector {
-    /// Below this nothing is a cut.
-    const THRESHOLD: f32 = 0.25;
+    const STRONG: f32 = 0.25;
+    const SUBTLE: f32 = 0.035;
     /// How many recent changes the motion level is taken from.
     const RECENT: usize = 10;
-    /// Frames after a cut in which no other cut is found (flashes).
-    const MIN_GAP: usize = 2;
 
     fn new() -> Self {
         CutDetector {
             previous: None,
             recent: VecDeque::new(),
-            since_cut: Self::MIN_GAP,
+            last_change: 0.0,
+            pending: None,
+            white_start: None,
+            visible_run: 0,
+            last_white_length: 0,
         }
     }
 
-    /// Feeds the next frame; `true` when a new shot starts at it.
-    fn push(&mut self, frame: Signature) -> bool {
-        let Some(previous) = self.previous.replace(frame) else {
-            return false;
-        };
-        let d = previous.distance(self.previous.as_ref().expect("just set"));
+    /// Compare successive visible pictures across a white flash. During
+    /// rapid strobes only one frame per cycle may carry picture information.
+    fn push(&mut self, index: i64, frame: Signature) -> Option<i64> {
+        if frame.is_white()
+            && let Some(previous) = &self.previous
+            && (self.white_start.is_some() || previous.distance(&frame) >= Self::STRONG)
+        {
+            // A clip can start mid-strobe, with white on both sides
+            // of its first visible picture.
+            if self
+                .pending
+                .as_ref()
+                .is_some_and(|cut| cut.before.is_white())
+            {
+                self.pending = None;
+                self.visible_run = 1;
+                self.last_change = 0.0;
+            }
+            let start = *self.white_start.get_or_insert(index);
+            let length = index - start + 1;
+            // Keep a sustained white shot, including its original start.
+            // Allow one more white frame in a burst of flashes.
+            let threshold = if self.visible_run < 2 || self.recent_flash() {
+                4
+            } else {
+                3
+            };
+            if length != threshold {
+                return None;
+            }
+            self.pending = None;
+            self.recent.clear();
+            self.last_change = 0.0;
+            return self.previous.replace(frame).map(|_| start);
+        }
+        let white_start = self.white_start.take();
+        if let Some(start) = white_start {
+            self.visible_run = 0;
+            // An isolated three-frame white shot is a cut, but remember
+            // its length in case it was the first pulse in a sequence.
+            self.last_white_length = index - start;
+        }
+        let after_white = white_start.is_some();
+        self.visible_run += 1;
+        let previous = self.previous.replace(frame)?;
+        let current = self.previous.as_ref().expect("just set");
+        let d = previous.distance(current);
+        let mut last = std::mem::replace(&mut self.last_change, d);
+        if let Some(cut) = self.pending.take() {
+            // A spike at the end of fast motion must settle. It cannot
+            // by itself start a chain of single-frame inserts.
+            if cut.needs_settle {
+                if d < cut.change / 10.0 && cut.before.distance(current) >= cut.change * 0.75 {
+                    return Some(cut.index);
+                }
+                Self::remember(&mut self.recent, cut.change);
+            } else if d < cut.change * 0.5
+                && cut.change >= 0.10
+                && (cut.before.clipped_flash(&previous) || previous.clipped_flash(&cut.before))
+            {
+                // Ignore the exposure step, but still consider the current
+                // frame: a real cut can immediately follow the pulse.
+                last = 0.0;
+            } else {
+                let strong = cut.change >= Self::STRONG;
+                if cut.before.distance(current) < 0.5 * cut.change.min(Self::STRONG)
+                    || (d >= Self::SUBTLE
+                        && matches!(cut.before.layout(current), Layout::Same | Layout::Relit))
+                {
+                    self.last_change = 0.0;
+                    return None;
+                }
+                // A single detailed image between two different shots can
+                // have two real edges. Confirm the exit on the next frame.
+                if cut.layout == Layout::Different
+                    && !after_white
+                    && cut.change >= 0.10
+                    && d >= 0.10
+                    && previous.layout(current) == Layout::Different
+                {
+                    self.pending = Some(Candidate {
+                        index,
+                        before: previous,
+                        change: d,
+                        layout: Layout::Different,
+                        needs_settle: false,
+                    });
+                    return Some(cut.index);
+                }
+                // Comparing non-consecutive frames amplifies ordinary motion.
+                if (strong && (!after_white || cut.change >= 1.5 * d))
+                    || cut.change >= 3.0 * d + 0.01
+                {
+                    return Some(cut.index);
+                }
+            }
+            // A small change can lead straight into a large cut. Evaluate
+            // the current edge too when the small one was not confirmed.
+        }
         let motion = if self.recent.is_empty() {
             0.0
         } else {
             self.recent.iter().sum::<f32>() / self.recent.len() as f32
         };
-        self.since_cut += 1;
-        let cut =
-            d >= Self::THRESHOLD && d >= 2.5 * motion + 0.02 && self.since_cut > Self::MIN_GAP;
-        if cut {
-            self.since_cut = 0;
-        } else {
-            if self.recent.len() == Self::RECENT {
-                self.recent.pop_front();
+        // A jump cut can end a burst of movement in the same framing.
+        // Let the next frame confirm a spike above the recent motion
+        // level even if the immediately preceding frame was also moving.
+        let spike = d >= Self::SUBTLE && d >= 2.5 * motion + 0.01;
+        let title = d >= 3.0 * motion + 0.01
+            && (previous.title_to_black(current) || current.title_to_black(&previous));
+        if spike || title {
+            let layout = if title {
+                Layout::Different
+            } else {
+                previous.layout(current)
+            };
+            if layout == Layout::Relit {
+                // A colour pulse isn't camera motion. Let the next visible
+                // cut compete with the motion before the pulse.
+                self.last_change = 0.0;
+                return None;
             }
-            // A flash back to the shot must not hide the next cut.
-            self.recent.push_back(d.min(Self::THRESHOLD));
+            if (layout == Layout::Different && (d >= 0.10 || d >= 3.0 * last + 0.01))
+                || (d >= Self::STRONG && layout == Layout::Flat)
+            {
+                self.pending = Some(Candidate {
+                    index,
+                    before: previous,
+                    change: d,
+                    layout,
+                    needs_settle: d < Self::STRONG && d < 3.0 * last + 0.01,
+                });
+                return None;
+            }
         }
-        cut
+        Self::remember(&mut self.recent, d);
+        None
+    }
+
+    fn remember(recent: &mut VecDeque<f32>, d: f32) {
+        if recent.len() == Self::RECENT {
+            recent.pop_front();
+        }
+        recent.push_back(d.min(Self::STRONG));
+    }
+
+    fn recent_flash(&self) -> bool {
+        (1..=3).contains(&self.last_white_length) && self.visible_run <= Self::RECENT
+    }
+
+    /// A subtle change needs a following frame to establish persistence.
+    fn finish(self) -> Option<i64> {
+        if let Some(start) = self.white_start
+            && !self.recent_flash()
+            && self.previous.as_ref().is_some_and(|f| !f.is_white())
+        {
+            return Some(start);
+        }
+        self.pending
+            .filter(|cut| cut.change >= Self::STRONG)
+            .map(|cut| cut.index)
     }
 }
 
@@ -519,18 +859,269 @@ mod tests {
         })
     }
 
-    /// Cuts are found where the shot changes, not within a shot; a one-frame
-    /// flash yields one cut.
+    fn detect(frames: impl Iterator<Item = Signature>) -> Vec<i64> {
+        let mut detector = CutDetector::new();
+        let mut cuts: Vec<_> = frames
+            .enumerate()
+            .filter_map(|(i, frame)| detector.push(i as i64, frame))
+            .collect();
+        cuts.extend(detector.finish());
+        cuts
+    }
+
+    fn grey(levels: &[u8]) -> Vec<i64> {
+        detect(levels.iter().map(|&level| {
+            let v = f32::from(level) / 255.0;
+            Signature::of(64, 36, |_, _| [v, v, v, 1.0])
+        }))
+    }
+
+    #[test]
+    fn scene_edits_ignore_flashes_and_small_changes_across_bin_boundaries() {
+        assert!(grey(&[32, 32, 32, 32, 255, 32, 32, 32, 32, 32]).is_empty());
+        assert!(grey(&[32, 32, 255, 255, 32, 32]).is_empty());
+        assert_eq!(grey(&[32, 32, 255, 255, 161, 161]), [4]);
+        assert_eq!(grey(&[32, 32, 255, 161, 161]), [3]);
+        assert_eq!(grey(&[32, 32, 255, 255, 255, 32, 32]), [2, 5]);
+        assert!(grey(&[63, 63, 63, 63, 64, 64, 64, 64, 64, 64]).is_empty());
+        assert!(grey(&(0..=255).collect::<Vec<_>>()).is_empty());
+        assert!(detect((0..14).map(|i| frame(u32::from(i == 6), i as f32))).is_empty());
+    }
+
+    #[test]
+    fn scene_edits_follow_visible_frames_through_repeated_flashes() {
+        for white in 1..=3 {
+            let mut levels = Vec::new();
+            for value in [32, 32, 32, 161, 161, 161] {
+                levels.push(value);
+                levels.extend(std::iter::repeat_n(255, white));
+            }
+            assert_eq!(grey(&levels), [(3 * (white + 1)) as i64]);
+        }
+        assert_eq!(grey(&[32, 32, 255, 255, 255, 255, 161, 161]), [2, 6]);
+        assert_eq!(grey(&[32, 32, 255]), [2]);
+        assert_eq!(grey(&[255, 255, 32, 32]), [2]);
+        assert!(grey(&[255, 255, 32, 255, 255, 32, 255, 255]).is_empty());
+        // The first three-frame white shot is indistinguishable from
+        // an edit until a second pulse arrives. Do not repeat the split.
+        let repeated = [32, 32, 255, 255, 255].repeat(8);
+        assert_eq!(grey(&repeated), [2, 5]);
+        assert!(grey(&(0..=255).rev().collect::<Vec<_>>()).is_empty());
+        assert!(grey(&[255, 255, 255, 255, 255]).is_empty());
+    }
+
+    #[test]
+    fn scene_edits_keep_shadow_cuts_and_ignore_coloured_lights() {
+        // Dark areas trade places, while the rest of the image changes
+        // by less than the old absolute occlusion tolerance.
+        let shadow = |second: bool| {
+            Signature::of(48, 48, |x, _| {
+                let v = if second {
+                    [0.16, 0.0, 0.09, 0.04]
+                } else {
+                    [0.0, 0.16, 0.05, 0.08]
+                }[(x / 12) as usize];
+                [v, v, v, 1.0]
+            })
+        };
+        assert_eq!(
+            detect([false, false, true, true].into_iter().map(shadow)),
+            [2]
+        );
+        let lit = |blue: bool, horizontal: bool| {
+            Signature::of(48, 48, |x, y| {
+                let v = if (if horizontal { y } else { x }) < 24 {
+                    0.8
+                } else {
+                    0.2
+                };
+                if blue {
+                    [0.0, 0.0, v, 1.0]
+                } else {
+                    [v, 0.0, 0.0, 1.0]
+                }
+            })
+        };
+        assert_eq!(detect((0..24).map(|i| lit(i % 6 < 3, i >= 12))), [12]);
+    }
+
+    #[test]
+    fn scene_edits_confirm_subtle_layout_changes_with_the_same_histogram() {
+        let split = |flip: bool| {
+            Signature::of(48, 48, |x, _| {
+                let v = if (x < 24) ^ flip { 0.35 } else { 0.55 };
+                [v, v, v, 1.0]
+            })
+        };
+        let a = split(false);
+        let b = split(true);
+        assert!(a.distance(&b) < CutDetector::STRONG);
+        let run = |frames: &[&Signature]| detect(frames.iter().copied().cloned());
+        assert_eq!(run(&[&a, &a, &b, &b, &a, &a]), [2, 4]);
+        assert!(run(&[&a, &a, &b, &a, &a]).is_empty());
+        assert!(run(&[&a, &a, &b]).is_empty());
+        let white = Signature::of(48, 48, |_, _| [1.0; 4]);
+        assert_eq!(run(&[&a, &a, &b, &white, &white]), [3]);
+        assert!(grey(&[80, 80, 96, 96, 96]).is_empty());
+    }
+
+    #[test]
+    fn scene_edits_distinguish_inserted_frames_from_lighting_and_occlusion() {
+        let pattern = |axis: u32, gain: f32, mask: bool| {
+            Signature::of(48, 48, |x, y| {
+                let bright = match axis {
+                    0 => x < 24,
+                    1 => y < 24,
+                    _ => (x < 24) ^ (y < 24),
+                };
+                let v = if mask && (12..36).contains(&x) {
+                    0.0
+                } else if bright {
+                    gain * 0.8
+                } else {
+                    gain * 0.2
+                };
+                [v, v, v, 1.0]
+            })
+        };
+        let a = pattern(0, 1.0, false);
+        let b = pattern(1, 1.0, false);
+        let c = pattern(2, 1.0, false);
+        let dark = pattern(0, 0.25, false);
+        let masked = pattern(0, 1.0, true);
+        let run = |frames: &[&Signature]| detect(frames.iter().copied().cloned());
+        assert_eq!(run(&[&a, &a, &b, &c, &c]), [2, 3]);
+        assert!(run(&[&a, &a, &masked, &masked, &a, &a]).is_empty());
+        assert!(run(&[&a, &a, &dark, &dark, &a, &a]).is_empty());
+        assert!(run(&[&a, &a, &b, &dark, &dark]).is_empty());
+        let other = pattern(1, 0.25, false);
+        assert_eq!(run(&[&dark, &dark, &other, &other]), [2]);
+    }
+
+    #[test]
+    fn scene_edits_keep_sparse_titles_but_ignore_a_single_frame_blink() {
+        let title = |on: bool| {
+            Signature::of(48, 48, |x, y| {
+                let v = if on && (12..36).contains(&x) && (21..24).contains(&y) {
+                    0.18
+                } else {
+                    0.0
+                };
+                [v, v, v, 1.0]
+            })
+        };
+        let a = title(true);
+        let b = title(false);
+        assert!(a.distance(&b) < CutDetector::SUBTLE);
+        let run = |frames: &[&Signature]| detect(frames.iter().copied().cloned());
+        assert_eq!(run(&[&a, &a, &b, &b, &a, &a]), [2, 4]);
+        assert!(run(&[&a, &a, &b, &a, &a]).is_empty());
+        assert!(grey(&[0, 0, 5, 5, 0, 0]).is_empty());
+    }
+
+    #[test]
+    fn scene_edits_check_the_frame_after_fast_motion() {
+        let shot = |split: u32, flip: bool| {
+            Signature::of(48, 48, |x, _| {
+                let v = if (x < split) ^ flip { 0.35 } else { 0.65 };
+                [v, v, v, 1.0]
+            })
+        };
+        let a = shot(24, false);
+        let b = shot(30, false);
+        let c = shot(24, true);
+        assert!(b.distance(&c) < CutDetector::STRONG);
+        assert!(b.distance(&c) < 3.0 * a.distance(&b) + 0.01);
+        let run =
+            |end: &Signature| detect(std::iter::repeat_n(&a, 10).chain([&b, &c, end]).cloned());
+        assert_eq!(run(&c), [11]);
+        assert!(run(&b).is_empty());
+    }
+
+    #[test]
+    fn scene_edits_ignore_clipped_exposure_and_keep_the_next_cut() {
+        let picture = |gain: f32, horizontal: bool| {
+            Signature::of(48, 48, |x, y| {
+                let p = if horizontal { y } else { x };
+                let v = ([0.1_f32, 0.4, 0.6, 0.8][(p / 12) as usize] * gain).min(1.0);
+                [v, v, v, 1.0]
+            })
+        };
+        let a = picture(1.0, false);
+        let b = picture(3.0, false);
+        let c = picture(1.0, true);
+        let run = |frames: &[&Signature]| detect(frames.iter().copied().cloned());
+        assert!(run(&[&a, &a, &b, &b, &a, &a]).is_empty());
+        assert_eq!(run(&[&a, &a, &b, &b, &a, &c, &c]), [5]);
+        assert_eq!(run(&[&a, &a, &c, &c]), [2]);
+    }
+
+    #[test]
+    fn scene_edits_keep_short_shots_and_the_last_frame() {
+        assert_eq!(
+            grey(&[32, 32, 32, 32, 216, 216, 111, 111, 111, 111]),
+            [4, 6]
+        );
+        assert_eq!(grey(&[32, 32, 32, 32, 255, 32, 161, 161, 161, 161]), [6]);
+        assert_eq!(grey(&[32, 32, 32, 32, 216, 216, 216, 216, 216, 216]), [4]);
+        assert_eq!(grey(&[32, 32, 216]), [2]);
+        assert!(grey(&[32]).is_empty());
+        assert!(grey(&[]).is_empty());
+    }
+
+    #[test]
+    fn movie_flash_and_short_shot_land_on_the_first_visible_comp_frame() {
+        use bae_media::{
+            AlphaMode, ColorInfo, CpuFrame, EncodeSettings, MediaEncoders, PixelAspect,
+            PixelFormat, VideoCodec,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cuts.mp4");
+        let rate = FrameRate::FPS_24;
+        let comp = FrameRate::FPS_30;
+        let settings = EncodeSettings::new(&file, VideoCodec::H264, 160, 96, rate);
+        let mut writer = MediaEncoders::builtin().create(&settings).unwrap();
+        for v in [
+            32, 32, 32, 32, 255, 32, 216, 216, 111, 111, 111, 111, 220, 220, 220, 220,
+        ] {
+            writer
+                .push_frame_owned(CpuFrame {
+                    width: 160,
+                    height: 96,
+                    format: PixelFormat::Bgra8,
+                    data: [v, v, v, 255].repeat(160 * 96),
+                    alpha: AlphaMode::Opaque,
+                    color: ColorInfo::srgb(),
+                    pixel_aspect: PixelAspect::SQUARE,
+                })
+                .unwrap();
+        }
+        writer.finish().unwrap();
+        let clip = Clip {
+            layer: PrimPath::new("/clip").unwrap(),
+            file,
+            timing: LayerTiming::default(),
+            span: (rate.frame_to_time(2), rate.frame_to_time(12)),
+        };
+        let stopped = AtomicBool::new(false);
+        let cuts = analyse(&clip, comp, &stopped, |_, _| {}).unwrap().unwrap();
+        // Source frames 6 and 8. The cut at 12 is outside the trimmed span.
+        assert_eq!(cuts, [comp.frame_to_time(8), comp.frame_to_time(10)]);
+        stopped.store(true, Ordering::Release);
+        assert!(analyse(&clip, comp, &stopped, |_, _| {}).unwrap().is_none());
+    }
+
+    /// Cuts are found where the shot changes, not within a shot.
     #[test]
     fn finds_hard_cuts() {
         let shots = [0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 0, 0, 0];
-        let mut detector = CutDetector::new();
-        let cuts: Vec<usize> = shots
-            .iter()
-            .enumerate()
-            .filter(|&(i, &s)| detector.push(frame(s, i as f32)))
-            .map(|(i, _)| i)
-            .collect();
+        let cuts = detect(
+            shots
+                .iter()
+                .enumerate()
+                .map(|(i, &shot)| frame(shot, i as f32)),
+        );
         assert_eq!(cuts, [5, 9, 15]);
         assert_eq!(
             snap_up(FrameRate::FPS_30, Time(1)),
