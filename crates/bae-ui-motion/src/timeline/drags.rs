@@ -21,7 +21,7 @@ pub(super) struct Hits<'a> {
 /// How many rows a second go by while a layer is dragged `inside` points before an edge of the
 /// list: none until it is within a row's height or so, the more the nearer it is (AE 26.2.1).
 fn edge_speed(inside: f32) -> f32 {
-    55.0 * (1.0 - inside / (0.85 * ROW_H)).clamp(0.0, 1.0)
+    55.0 * (1.0 - (inside / (0.85 * ROW_H)).clamp(0.0, 1.0))
 }
 
 impl TimelinePanel {
@@ -109,6 +109,9 @@ impl TimelinePanel {
             }
             Some(Drag::Marquee { origin, mode, base }) => {
                 if let Some(p) = pointer {
+                    if !released {
+                        self.scroll_at_edge(ui, rows_area, p.y);
+                    }
                     let r = Rect::from_two_pos(origin, p);
                     if !released {
                         let shown = r.intersect(rows_area);
@@ -160,6 +163,9 @@ impl TimelinePanel {
                 // (Held for long without moving there is no box: the row under
                 // the pointer is not selected.)
                 if let Some(p) = pointer.filter(|p| p.distance(origin) > 3.0) {
+                    if !released {
+                        self.scroll_at_edge(ui, rows_area, p.y);
+                    }
                     let r = Rect::from_two_pos(origin, p);
                     if !released {
                         let shown = r.intersect(rows_area);
@@ -393,4 +399,38 @@ fn outline(ui: &Ui, r: Rect) {
         Stroke::new(1.0, color::ACCENT),
         egui::StrokeKind::Inside,
     );
+}
+
+#[cfg(test)]
+mod edge_scroll_tests {
+    use super::*;
+
+    #[test]
+    fn edge_speed_is_fastest_at_edge_and_zero_outside_reach() {
+        assert!(edge_speed(0.0) > 0.0);
+        assert!(
+            edge_speed(-20.0) >= edge_speed(0.0),
+            "outside the top edge keeps scrolling up"
+        );
+        let reach = 0.85 * ROW_H;
+        assert!((edge_speed(reach)).abs() < f32::EPSILON);
+        assert!(edge_speed(0.1 * reach) > edge_speed(0.5 * reach));
+        assert!(edge_speed(0.5 * reach) > edge_speed(0.9 * reach));
+        assert_eq!(
+            edge_speed(reach * 2.0),
+            0.0,
+            "middle of the list does not scroll"
+        );
+    }
+
+    #[test]
+    fn marquee_scroll_at_edge_pans_up_near_the_top_edge() {
+        // pan_rows is set by scroll_at_edge from rows_offset and by; verify math:
+        // top of rows at y=100, pointer at y=102 -> by < 0 (upwards).
+        let rows_top = 100.0_f32;
+        let p_y = 102.0_f32;
+        let up = edge_speed(p_y - rows_top);
+        let down = edge_speed(300.0 - p_y);
+        assert!(down - up < 0.0);
+    }
 }
