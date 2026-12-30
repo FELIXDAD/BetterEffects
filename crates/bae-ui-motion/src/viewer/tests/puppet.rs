@@ -3,6 +3,49 @@
 use super::*;
 
 #[test]
+fn puppet_pins_can_be_grabbed_nine_screen_points_from_the_centre() {
+    let mut h = H::new();
+    let solid = h.solid([200.0, 100.0], [320.0, 180.0]);
+    h.select(&[&solid]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.tools().lock().set(Tool::PuppetPosition);
+    let first = h.click(320.0, 180.0, Modifiers::NONE);
+    h.apply(&first);
+    let centre = h.screen(320.0, 180.0);
+    let press = centre + egui::vec2(9.0, 0.0);
+    h.move_to(press, Modifiers::NONE, Vec::new());
+    let pressed = h.pointer_button(press, true, Modifiers::NONE);
+    assert!(
+        h.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+        if c.center.distance(centre) < 0.1 && c.stroke.width >= 1.0
+            && bae_ui::theme::adjust(c.stroke.color, bae_ui::theme::Appearance::Light).r() < 60
+            && c.stroke.color.a() == 255)),
+        "the pin needs a dark edge even in Light"
+    );
+    assert!(
+        h.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+        if c.center.distance(centre) < 0.1 && c.stroke.color == egui::Color32::YELLOW
+            && c.stroke.width == 2.0 && 2.0 * c.radius + c.stroke.width == 10.0))
+    );
+    assert!(
+        pressed.invocations.is_empty(),
+        "a near press must not add another pin"
+    );
+    let release = press + egui::vec2(0.0, 20.0);
+    h.move_to(release, Modifiers::NONE, Vec::new());
+    let moved = h.pointer_button(release, false, Modifiers::NONE);
+    assert_eq!(moved.invocations.len(), 1);
+    assert_ne!(moved.invocations[0].id, "puppet.add_pin");
+    h.apply(&moved);
+    let effects = bae_motion::effect::effects_of(&h.stage, &solid);
+    assert_eq!(bae_motion::puppet::pins_of(&h.stage, &effects[0]).len(), 1);
+}
+
+#[test]
 fn puppet_pins_are_added_on_a_click_and_dragged_in_one_step() {
     let mut h = H::new();
     let solid = h.solid([200.0, 100.0], [320.0, 180.0]);
@@ -467,8 +510,7 @@ fn pins_show_with_other_tools_while_the_effect_is_selected() {
         h.frame(Vec::new(), Modifiers::NONE);
         h.shapes.iter().any(|s| match &s.shape {
             egui::Shape::Circle(c) => {
-                c.center.distance(at) < 1.0
-                    && c.stroke.color == egui::Color32::from_rgb(250, 215, 40)
+                c.center.distance(at) < 1.0 && c.stroke.color == egui::Color32::YELLOW
             }
             _ => false,
         })
@@ -575,8 +617,13 @@ fn selection_tool_drags_visible_puppet_pins_without_moving_layer() {
     );
 
     // Drag away from the pin: normal layer move, no new pins added.
-    h.drag_to((250.0, 150.0), (270.0, 150.0), Modifiers::NONE);
-    let r = h.release((270.0, 150.0), Modifiers::NONE);
+    let offset = 12.0 / f64::from(h.viewer.last_view.unwrap().scale);
+    h.drag_to(
+        (350.0 + offset, 200.0),
+        (370.0 + offset, 200.0),
+        Modifiers::NONE,
+    );
+    let r = h.release((370.0 + offset, 200.0), Modifiers::NONE);
     assert!(!r.invocations.is_empty());
     assert!(
         r.invocations.iter().all(|inv| inv.id != "puppet.add_pin"),
