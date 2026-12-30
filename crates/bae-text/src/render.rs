@@ -235,6 +235,22 @@ fn draw(
     glyphs: &[PositionedGlyph],
     paint: Paint<'_>,
 ) {
+    // Faux Bold thickens what is filled; the stroke is drawn round the character as its font
+    // has it (AE 26.2.1).
+    let thin;
+    let run = match &paint {
+        Paint::Stroke(..) if run.embolden > 0.0 => {
+            thin = GlyphRun {
+                font: run.font.clone(),
+                normalized_coords: run.normalized_coords.clone(),
+                glyphs: Vec::new(),
+                embolden: 0.0,
+                ..*run
+            };
+            &thin
+        }
+        _ => run,
+    };
     // Strokes wider than a contour of their glyph are filled as outlines. The
     // characters' own scale (horizontal, vertical, small capitals) does not
     // widen a stroke, so it is drawn round the scaled outline (AE 26.2).
@@ -427,8 +443,17 @@ fn blended_scene(text: &TextLayout) -> Option<bae_vector::VectorScene> {
         return None;
     }
     let characters = crate::outline::char_outlines(text);
+    // What the strokes go round: the characters without Faux Bold (see [`draw`]).
+    let bold = text.runs.iter().any(|run| run.embolden > 0.0);
+    let thin = bold.then(|| {
+        let mut text = text.clone();
+        for run in &mut text.runs {
+            run.embolden = 0.0;
+        }
+        crate::outline::char_outlines(&text)
+    });
     let pass = |pass: Pass, blend| -> Vec<DrawItem> {
-        let draw = |c: &crate::CharOutline| {
+        let draw = |(i, c): (usize, &crate::CharOutline)| {
             // Its outlines before its own transform, which its stroke takes
             // too.
             let style = text.styles.get(c.char_index);
@@ -437,6 +462,10 @@ fn blended_scene(text: &TextLayout) -> Option<bae_vector::VectorScene> {
                 return None;
             }
             let path = transform.inverse() * c.path.clone();
+            let round = match &thin {
+                Some(thin) => transform.inverse() * thin[i].path.clone(),
+                None => path.clone(),
+            };
             let paint = pass.keep(c.paint);
             let fill = paint.fill.map(|color| {
                 DrawItem::Fill(FillDraw {
@@ -455,8 +484,8 @@ fn blended_scene(text: &TextLayout) -> Option<bae_vector::VectorScene> {
                     ..StrokeStyle::default()
                 };
                 DrawItem::Stroke(StrokeDraw {
-                    outline: merged(&path, &style, TOLERANCE),
-                    path: path.clone(),
+                    outline: merged(&round, &style, TOLERANCE),
+                    path: round.clone(),
                     transform,
                     style,
                     brush: Brush::Solid(s.color),
@@ -471,7 +500,7 @@ fn blended_scene(text: &TextLayout) -> Option<bae_vector::VectorScene> {
             (!items.is_empty() && opacity > 0.0)
                 .then(|| DrawItem::Layer(LayerDraw::new(opacity, blend, items)))
         };
-        characters.iter().filter_map(draw).collect()
+        characters.iter().enumerate().filter_map(draw).collect()
     };
     let normal = bae_vector::BlendMode::Normal;
     let items = match *Pass::of(text.fill_and_stroke) {
