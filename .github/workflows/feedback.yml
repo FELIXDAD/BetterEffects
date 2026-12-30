@@ -1,7 +1,7 @@
-name: AEP same-window drag with and without saving
+name: AEP release background CPU reserve
 on:
   push:
-    branches: [tmp/feedback-c-save-comparewin]
+    branches: [tmp/feedback-c-save-low]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
@@ -50,8 +50,18 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          git switch --detach aa3d3c5171f
+          echo "Logical processors $NUMBER_OF_PROCESSORS" | tee results/cores.txt
+          for rev in a117edc62f2 "$GITHUB_SHA"; do
+            echo '#[test]' > check.rs
+            git show "$rev:crates/bae-host/src/aep.rs" | sed -n '/^    fn save_workers_leave_room/,/^    }/p' >> check.rs
+            git show "$rev:crates/bae-host/src/aep.rs" | sed -n '/^fn save_workers(/,/^}/p' > cpu.rs
+            cat check.rs >> cpu.rs
+            rustc --test --edition=2024 cpu.rs -o cpu.exe
+            ./cpu.exe 2>&1 | tee "results/cpu-$rev.txt" || test "$rev" = a117edc62f2
+            grep -q '1 passed\|1 failed' "results/cpu-$rev.txt"
+          done
           cargo build --release --locked -p bae --bin bae -p bae-aex-runner --bin bae-aex-runner 2>&1 | tee results/build.txt | tail -22
+          wc -c target/release/bae.exe | tee -a results/cores.txt
           python -u work/windows/release_window.py target/release/bae.exe results/check 2>&1 | tee results/window.txt
       - uses: actions/upload-artifact@v4
         if: always()

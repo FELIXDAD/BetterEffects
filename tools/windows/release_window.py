@@ -184,7 +184,7 @@ if __name__ == "__main__":
         plug_in(f"BAE Probe {n}", (64*n, 32, 180), os.path.join(plugins, f"probe{n}.aex"))
     os.environ.update(BAE_AEX_PLUGIN_PATH=plugins, BAE_AEX_ONLY_PLUGIN_PATH="1")
     failed = []
-    for suffix in ("control", "save"):
+    for suffix in ("save",):
         try:
             measure(os.path.abspath(sys.argv[1]), Path(sys.argv[2]) / suffix,
                     Path(os.environ["FEEDBACK_DIR"]) / "Scene.aep", suffix == "save")
