@@ -1,0 +1,76 @@
+name: Reader compatibility and speed
+on: { push: { branches: ['tmp/size-0214-reader'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  reader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bae" "$RUNNER_TEMP/report"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev > /dev/null
+          rustup show
+      - name: Focused reader tests
+        run: |
+          echo "R=$RUNNER_TEMP/report" >> "$GITHUB_ENV"
+          echo "new=$(git rev-parse HEAD^)" >> "$GITHUB_ENV"
+          cp rd.rs rd_spoil.py reopen.rs "$RUNNER_TEMP/"
+          echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
+          echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-model --lib read::tests 2>&1 | tee "$RUNNER_TEMP/report/tests.log"
+      - name: Project undo and collaborative edits
+        run: |
+          function check_case() { cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p "$1" --test "$2" "$3" 2>&1 | tee -a "$R/checks.log"; }
+          check_case bae-model project roundtrip
+          check_case bae-model single_file a_bae_is_one_file
+          check_case bae-model stage undo_and_redo_lead
+          check_case bae-sync conflicts undo_and_redo_count
+          check_case bae-sync conflicts others_changes_imported
+          check_case bae-motion preset bae_presets_read
+      - name: Check lints
+        if: ${{ !cancelled() }}
+        run: cargo --config "$RUNNER_TEMP/fast.toml" clippy -p bae-model -p bae-motion --all-targets --locked -- -D warnings 2>&1 | tee "$R/lint.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: reader-tests, path: '${{ runner.temp }}/report', retention-days: 7 }
+      - name: Alternate releases and compare both JSON sources
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/speed"
+          for tag in old new; do
+            if [[ "$tag" == old ]]; then git checkout --detach d739b8b1f94cf56a6e38d6728291174eb8ead903; else git checkout --detach "$new"; fi
+            cp "$RUNNER_TEMP/"{rd,reopen}.rs crates/bae-model/examples/
+            CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_DEBUG=0 cargo build --locked --release -p bae-model --example rd --example reopen --example save_bench 2>&1 | tee "$RUNNER_TEMP/speed/$tag.log"
+            for ex in rd reopen save_bench; do cp "target/release/examples/$ex" "$RUNNER_TEMP/$ex-$tag"; done
+          done
+          cd "$RUNNER_TEMP"
+          export HOME="$BAE_HOME"
+          ./rd-old make > good.txt
+          python3 rd_spoil.py good.txt all.txt
+          ./rd-old check all.txt > old.txt
+          ./rd-new check all.txt > new.txt
+          python3 -c 'a,o,n=(open(f).read().splitlines() for f in ("all.txt","old.txt","new.txt")); d=[(x,y,z) for x,y,z in zip(a,o,n) if y!=z]; print(len(a),len(o),len(n),len(d),"differences"); [print(x,y,z,sep="\n") for x,y,z in d[:16]]' > speed/diff.txt
+          ./save_bench-old first 1 1 20 1 > speed/project.txt
+          for tag in old new new old old new; do
+            echo "== $tag"
+            ./rd-$tag time good.txt
+            ./reopen-$tag first
+          done 2>&1 | tee speed/times.txt
+          ./reopen-new first second > from-new
+          ./reopen-old second third > from-old
+          ./reopen-new third > again
+          cmp from-new from-old && cmp from-new again && echo "old-new-old-new: identical attributes" >> speed/project.txt
+          cmp old.txt new.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: reader-speed, path: '${{ runner.temp }}/speed', retention-days: 7 }
