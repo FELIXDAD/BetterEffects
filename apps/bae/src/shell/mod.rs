@@ -3551,6 +3551,14 @@ impl Shell {
         }
         // The modal dialog's page stays while it is open.
         let mut open = self.workspace.open_panels();
+        open.retain(|panel| {
+            let keep = !panel.kind().starts_with("extension.cep.")
+                || frame.pages.lock().unwrap().contains_key(panel.kind());
+            if !keep {
+                self.workspace.dock_mut().close(panel);
+            }
+            keep
+        });
         open.extend(frame.modal_panel());
         let proxy = self.proxy.clone();
         let wake: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(move || {
@@ -3580,6 +3588,12 @@ impl Shell {
             drawn.placements,
             &open,
             &pages,
+            &frame,
+            &self
+                .app
+                .resource::<AppDirs>()
+                .expect("desktop directories")
+                .cache,
             &wake,
         );
         #[cfg(windows)]
@@ -6139,7 +6153,9 @@ impl ApplicationHandler<UserEvent> for Shell {
         self.show_native_menu();
         #[cfg(any(target_os = "macos", windows))]
         {
+            let drawn = self.ui_passes != self.cep_synced;
             self.sync_cep();
+            self.run_panel_messages(event_loop, drawn);
             self.run_cep_messages(event_loop);
             self.finish_for_plug_ins(event_loop);
             self.run_aex_idle(event_loop);
