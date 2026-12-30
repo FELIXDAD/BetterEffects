@@ -964,8 +964,8 @@ fn plug_in_note(names: &str, existing: bool) -> String {
     text.replace("{names}", names)
 }
 
-fn save_workers(_cores: usize) -> usize {
-    4
+fn save_workers(cores: usize) -> usize {
+    cores.saturating_sub(2).clamp(1, 4)
 }
 
 /// Asks the plug-ins of the effects that have nothing of their plug-in's own
@@ -988,6 +988,7 @@ fn ask_plug_ins(stage: &bae_model::Stage, effects: &(impl aep::EffectDefs + Sync
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
+                bae_platform::process::lower_this_thread();
                 loop {
                     let name = names.lock().unwrap().next();
                     let Some(name) = name else { break };
@@ -1290,7 +1291,10 @@ mod tests {
 
     #[test]
     fn save_workers_leave_room_for_the_display() {
-        assert_eq!([1, 2, 3, 4, 5, 6, 32].map(save_workers), [1, 1, 1, 2, 3, 4, 4]);
+        assert_eq!(
+            [1, 2, 3, 4, 5, 6, 32].map(save_workers),
+            [1, 1, 1, 2, 3, 4, 4]
+        );
     }
 
     #[test]
