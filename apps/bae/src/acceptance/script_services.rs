@@ -1901,3 +1901,24 @@ fn a_script_that_replaces_a_changed_project_asks() {
         assert!(h.state().workspace.current_alert().is_none());
     }
 }
+
+#[test]
+fn feedback_timing_menu_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = desktop_with(dir.path(), false);
+    let g = h.state();
+    let menus = g.app.get_registry::<bae_ui::MenuItemSpec>().unwrap();
+    let tree = bae_ui::menu::build_menus_localized(&menus.snapshot(), "motion", &str::to_owned);
+    let size = tree.items().len();
+    let mut bar = crate::shell::menu::AppMenu::new(tree, Default::default()).unwrap();
+    let cx = bae_ui::MenuContext::new(g.stage(), g.app.resources(), "motion");
+    let keys = bae_ui::presets::ae_keymap();
+    bar.sync(&keys, &cx, false);
+    for toggle in [false, true] {
+        let start = std::time::Instant::now();
+        for index in 0..300 {
+            bar.sync(&keys, &cx, toggle && index % 2 == 0);
+        }
+        println!("native menu, {size} entries, toggle {toggle}, {} ns per sync", start.elapsed().as_nanos() / 300);
+    }
+}
