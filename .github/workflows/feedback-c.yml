@@ -1,0 +1,19 @@
+name: Measure non-square mesh order once
+on:
+  push:
+    branches: [tmp/feedback-c-grid]
+permissions: { contents: read }
+jobs:
+  order:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 mesh_numbers.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grid-dimensions
+          path: metrics.json
+          retention-days: 1
