@@ -1,0 +1,25 @@
+name: Build the headless BAE queue fixture writer for arm64
+on: { push: { branches: ['tmp/aeio-queue-write-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+jobs:
+  writer:
+    runs-on: macos-15
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          set -eu
+          perl -0pi -e 's/\[profile.dev.package."\*"\]\nopt-level = 2/[profile.dev.package."*"]\nopt-level = 0/' Cargo.toml
+          cargo build --locked -p bae-host --example aeio_queue_write
+          cp target/debug/examples/aeio_queue_write .
+          strip -x aeio_queue_write
+          codesign --force --sign - aeio_queue_write
+          codesign --verify --strict aeio_queue_write
+          lipo aeio_queue_write -verify_arch arm64
+          shasum -a 256 aeio_queue_write
+          ditto -c -k --keepParent aeio_queue_write writer.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: aeio-writer, path: writer.zip, retention-days: 3, if-no-files-found: error }
