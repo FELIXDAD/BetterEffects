@@ -677,4 +677,140 @@ mod tests {
         eprintln!("1500 indexed families, one key to filtered list: {elapsed:?}");
         assert!(elapsed < std::time::Duration::from_millis(50));
     }
+    #[test]
+    fn font_list_offscreen_contrast() {
+        use bae_gpu::{GpuContext, wgpu};
+        use std::sync::{Arc, Mutex};
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        ctx.set_pixels_per_point(2.0);
+        let id = Id::new("offscreen-font");
+        let panel = bae_ui::PanelId::new("character");
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let stage = bae_model::Stage::new();
+        let mut resources = bae_app::Resources::new();
+        resources.insert(crate::SharedSession::default());
+        resources.insert(crate::SharedDialogs::default());
+        let fonts = Mutex::new(bae_text::FontSystem::new());
+        let names = ["Liberation Sans", "Liberation Serif", "Liberation Mono"].map(String::from);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let data = Arc::new(Catalog::new(names.to_vec(), tx, 1, 0));
+        data.load_faces(&fonts);
+        *super::super::CATALOG.write().unwrap() = Some(data.clone());
+        let gpu = GpuContext::new_headless(Default::default()).unwrap();
+        let device = gpu.device();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let (width, height) = (720, 372);
+        let display = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Font menu"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let target = display.create_view(&Default::default());
+        let mut renderer = egui_wgpu::Renderer::new(device, format, Default::default());
+        for i in 0..6 {
+            for (page, px) in rx.try_iter() {
+                data.draw(&fonts, page, px);
+            }
+            if i == 1 {
+                Popup::open_id(&ctx, id);
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        id,
+                        Picker {
+                            opening: true,
+                            query: "liber".to_string(),
+                            text: "Liber".to_string(),
+                            ..Default::default()
+                        },
+                    )
+                });
+            }
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(360.0, 186.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.add_space(13.);
+                    ui.horizontal(|ui| {
+                        ui.add_space(21.);
+                        let mut requests = bae_ui::PanelRequests::default();
+                        let mut cx = PanelContext::new(
+                            &panel,
+                            "character",
+                            &stage,
+                            &author,
+                            &resources,
+                            &mut requests,
+                        );
+                        field(ui, id, &mut cx, "Liberation Sans", 310., Some(&data));
+                    });
+                },
+            );
+            for (id, delta) in &out.textures_delta.set {
+                renderer.update_texture(device, gpu.queue(), *id, delta);
+            }
+            out.textures_delta.clear();
+            let screen = egui_wgpu::ScreenDescriptor {
+                size_in_pixels: [width, height],
+                pixels_per_point: out.pixels_per_point,
+            };
+            let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let mut commands =
+                renderer.update_buffers(device, gpu.queue(), &mut encoder, &jobs, &screen);
+            {
+                let mut pass = encoder
+                    .begin_render_pass(&wgpu::RenderPassDescriptor {
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &target,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color {
+                                    r: 0.14,
+                                    g: 0.14,
+                                    b: 0.14,
+                                    a: 1.,
+                                }),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        ..Default::default()
+                    })
+                    .forget_lifetime();
+                renderer.render(&mut pass, &jobs, &screen);
+            }
+            commands.push(encoder.finish());
+            gpu.queue().submit(commands);
+        }
+        let pixels = bae_gpu::transfer::read_texture(&gpu, &display).unwrap();
+        let f = std::fs::File::create(std::env::var("BAE_SHOT").unwrap()).unwrap();
+        let mut png = png::Encoder::new(f, width, height);
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Eight);
+        png.write_header()
+            .unwrap()
+            .write_image_data(&pixels.data)
+            .unwrap();
+        let whites = pixels
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 232 && p[1] > 232)
+            .count();
+        eprintln!("White pixels in the selected row: {whites}");
+        assert!(whites > 40);
+    }
 }
