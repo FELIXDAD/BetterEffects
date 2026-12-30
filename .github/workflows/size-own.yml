@@ -1,0 +1,37 @@
+name: size reader
+on: { push: { branches: ['tmp/linux-reader'] } }
+concurrency: { group: size-reader, cancel-in-progress: true }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0' }
+jobs:
+  reader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: tmp/src-reader, fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { path: tmp-tools }
+      - run: mv tmp-tools ../t; rustup toolchain install || rustup show; sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev > /dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: size-reader }
+      - name: old and new, the same files
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail; git worktree add -q ../old $(git merge-base HEAD origin/next/0.2.11); mkdir -p ../o
+          for k in old new; do [ $k = old ] && at=../old || at=.; mkdir -p $at/crates/bae-model/examples; cp ../t/rd_main.rs $at/crates/bae-model/examples/rd.rs
+            (cd $at && CARGO_TARGET_DIR=$HOME/rd-$k CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_DEBUG=0 cargo build --release -q -p bae-model --example rd) && cp $HOME/rd-$k/release/examples/rd ../o/rd-$k || exit 1; done
+          cd ../o; ./rd-old make > good.txt; wc -l good.txt; python3 ../t/rd_spoil.py good.txt all.txt; ./rd-old check all.txt > old.txt; ./rd-new check all.txt > new.txt
+          python3 - <<'P'
+          a,o,n=(open(f,encoding="utf-8").read().split("\n") for f in ("all.txt","old.txt","new.txt")); d=[(x,y,z) for x,y,z in zip(a,o,n) if y!=z]
+          good=sum(not y.startswith("error") for y in o); print(len(a),"files,",good,"of them read by the old one;",len(d),"differ")
+          import collections; c=collections.Counter((y.startswith("error"),z.startswith("error")) for _,y,z in d); print("(old says error, new says error):",dict(c))
+          for x,y,z in sorted(d,key=lambda t:len(t[0]))[:40]: print("\n",x[:300],"\n   old",y[:200],"\n   new",z[:200])
+          P
+          for r in 1 2 3; do for k in old new; do echo "== $k: from text, from a value"; ./rd-$k time good.txt; done; done
+      - name: the library of bae-sync, new and old
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked --no-fail-fast -p bae-sync --lib > ../new.txt 2>&1; r=$?; grep -E 'FAILED|^test result' ../new.txt; sed -n '/^failures:/,$p' ../new.txt | head -120
+          (cd ../old && CARGO_TARGET_DIR=$HOME/old-t cargo test --locked --no-fail-fast -p bae-sync --lib > ../old.txt 2>&1; echo "== before the change"; grep -E 'FAILED|^test result' ../old.txt; sed -n '/^failures:/,$p' ../old.txt | head -60); exit $r
