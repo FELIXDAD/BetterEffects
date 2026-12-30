@@ -82,7 +82,8 @@ fn put(global: &mut Option<EffectRegistries>, registries: EffectRegistries) {
 
 /// The names an effect has while nobody renamed it: in English, and in Chinese
 /// where that is another; `def` is the app's definition of it. As the panels
-/// show it, and AE for its own.
+/// show it, and AE for its own. Where BAE writes the name of a new one not as AE
+/// does ("Change To Color"), that is the third.
 pub fn default_names(match_name: &str, def: Option<&EffectDef>) -> Vec<String> {
     let (name, zh) = match bae_catalog::ae_effect(match_name) {
         Some(e) => (e.name, Some(e.name_zh)),
@@ -91,8 +92,9 @@ pub fn default_names(match_name: &str, def: Option<&EffectDef>) -> Vec<String> {
             None => return Vec::new(),
         },
     };
-    let zh = zh.filter(|zh| *zh != name);
-    [Some(name), zh]
+    let own = def.map(|def| &*def.name).filter(|own| *own != name);
+    let zh = zh.filter(|zh| own.is_some() || *zh != name);
+    [Some(name), zh, own]
         .into_iter()
         .flatten()
         .map(str::to_owned)
@@ -103,7 +105,11 @@ pub fn default_names(match_name: &str, def: Option<&EffectDef>) -> Vec<String> {
 /// ones: an effect's own list first, as panels show them.
 pub fn param_names_zh(def: &EffectDef) -> Vec<(u32, String)> {
     let info = global().and_then(|r| r.info(&def.match_name));
-    let own = info.as_ref().map_or(&[][..], |i| &i.param_names_zh);
+    chinese_names(def, info.as_deref())
+}
+
+fn chinese_names(def: &EffectDef, info: Option<&EffectInfo>) -> Vec<(u32, String)> {
+    let own = info.map_or(&[][..], |i| &i.param_names_zh);
     let name = |p: &EffectParamDef| {
         let own = own.iter().find(|(id, _)| *id == p.id);
         let zh = own.map(|(_, zh)| zh.as_str());
@@ -141,6 +147,12 @@ impl bae_anim::EffectParams for ParamNames {
     fn name(&self, match_name: &str, id: u32) -> Option<String> {
         let def = self.0.def(match_name)?;
         def.param(id).map(|p| p.name.clone())
+    }
+
+    fn chinese_names(&self, match_name: &str) -> Vec<(u32, String)> {
+        let def = self.0.def(match_name);
+        let info = self.0.info(match_name);
+        def.map_or_else(Vec::new, |def| chinese_names(&def, info.as_deref()))
     }
 
     fn count(&self, match_name: &str) -> Option<usize> {

@@ -2,11 +2,15 @@
 //! its own that is active in this process, while BAE's is in front, would be the one in front
 //! in AE. Only the program in front may put another there, so BAE is asked to.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use bae_aex_host::ipc::Reply;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
-use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
+use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, RECT};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, GetCurrentProcessId, GetCurrentThreadId, SetEvent,
+};
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
@@ -16,10 +20,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumThreadWindows, GWL_EXSTYLE,
     GetForegroundWindow, GetMessageW, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
-    IDC_ARROW, IsWindowVisible, KillTimer, LoadCursorW, MSG, PM_NOREMOVE, PeekMessageW,
-    PostThreadMessageW, RegisterClassW, SW_HIDE, SW_SHOW, SetForegroundWindow, SetTimer,
-    SetWindowTextW, ShowWindow, TranslateMessage, WM_CLOSE, WM_NULL, WNDCLASSW, WS_CAPTION,
-    WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    IDC_ARROW, IsWindowVisible, KillTimer, LoadCursorW, MSG, MsgWaitForMultipleObjectsEx,
+    PM_NOREMOVE, PM_QS_SENDMESSAGE, PeekMessageW, PostThreadMessageW, QS_SENDMESSAGE,
+    RegisterClassW, SW_HIDE, SW_SHOW, SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow,
+    TranslateMessage, WM_CLOSE, WM_NULL, WNDCLASSW, WS_CAPTION, WS_CLIPCHILDREN, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use super::{EVERY, NEW, Next, PANEL, bae_in_front, tick};
@@ -51,6 +56,50 @@ pub(super) fn begin(owner: usize) {
             PM_NOREMOVE,
         );
         MAIN_THREAD.store(GetCurrentThreadId(), Ordering::Release);
+    }
+}
+
+/// Set when an answer of BAE's is there.
+static ANSWERED: OnceLock<usize> = OnceLock::new();
+
+fn event() -> HANDLE {
+    // SAFETY: a new event without a name, unset by whoever waited for it.
+    let new = || unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) as usize };
+    *ANSWERED.get_or_init(new) as HANDLE
+}
+
+/// There is something new in what [`wait_for`] looks at.
+pub(super) fn answered() {
+    // SAFETY: the event above, which is never closed.
+    unsafe { SetEvent(event()) };
+}
+
+/// The next of BAE's `answers`; none once it is gone. The thread's windows are given meanwhile
+/// what others send them: BAE's window owns them, so Windows tells them when one of the system's
+/// opens over it, and that one waits until they have heard it.
+pub(super) fn wait_for<T>(answers: &Receiver<T>) -> Option<T> {
+    /// (Should an event be missed.)
+    const LOOKS: u32 = 100;
+    let mut message = MSG::default();
+    loop {
+        match answers.try_recv() {
+            Ok(answer) => return Some(answer),
+            Err(TryRecvError::Disconnected) => return None,
+            Err(TryRecvError::Empty) => {}
+        }
+        let event = event();
+        // SAFETY: one event, and room for a message: only what is sent is looked for, which is
+        // given to its window in there, and nothing is taken from the queue.
+        unsafe {
+            MsgWaitForMultipleObjectsEx(1, &event, LOOKS, QS_SENDMESSAGE, 0);
+            PeekMessageW(
+                &mut message,
+                std::ptr::null_mut(),
+                0,
+                0,
+                PM_NOREMOVE | PM_QS_SENDMESSAGE,
+            );
+        }
     }
 }
 
@@ -91,9 +140,10 @@ pub(super) unsafe extern "system" fn key_state(key: i32) -> i16 {
         if !bae_in_front() || in_front() {
             return own;
         }
+        let pressed = |key| GetAsyncKeyState(key) < 0;
+        let down = pressed(key) && !super::keys::are_kept(key, pressed);
         // (The lowest bit: whether Caps Lock and the like are on.)
-        let down = if GetAsyncKeyState(key) < 0 { -128 } else { 0 };
-        own & 1 | down
+        own & 1 | if down { -128 } else { 0 }
     }
 }
 

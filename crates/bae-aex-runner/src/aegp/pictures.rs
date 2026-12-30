@@ -320,7 +320,7 @@ impl Drawn {
 }
 
 /// AEGP_RenderAndCheckoutFrame.
-unsafe extern "C" fn render(
+pub(super) unsafe extern "C" fn render(
     h: Options,
     _: ae::AEGP_RenderSuiteCheckForCancel,
     _: ae::AEGP_CancelRefcon,
@@ -400,17 +400,126 @@ unsafe extern "C" fn has_changed(
     ok()
 }
 
-/// AEGP_GetItemMRUView: something that stands for the viewer.
+/// The items that were asked about a view, each at the place that stands for it.
+static VIEWS: Mutex<Vec<&'static u32>> = Mutex::new(Vec::new());
+
+/// AEGP_GetItemMRUView: something that stands for the viewer the item is in.
 pub(super) unsafe extern "C" fn view(item: ae::AEGP_ItemH, out: *mut ae::AEGP_ItemViewP) -> E {
-    static VIEW: u64 = 0;
     // SAFETY: the plug-in's out value.
     match (item_id(item), unsafe { fresh(out) }) {
-        (Some(_), Some(out)) => {
-            *out = (&raw const VIEW).cast_mut().cast();
+        (Some(id), Some(out)) => {
+            let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+            let known = views.iter().find(|v| ***v == id).copied();
+            let view = known.unwrap_or_else(|| {
+                let new: &'static u32 = Box::leak(Box::new(id));
+                views.push(new);
+                new
+            });
+            *out = std::ptr::from_ref(view).cast_mut().cast();
             ok()
         }
         _ => bad(),
     }
+}
+
+/// The item of a view of [`view`]'s.
+fn viewed(view: ae::AEGP_ItemViewP) -> Option<u32> {
+    let views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+    let known = views
+        .iter()
+        .find(|v| std::ptr::from_ref(**v).cast_mut().cast() == view)?;
+    Some(**known)
+}
+
+/// AEGP_GetItemViewPlaybackTime: where the item is. BAE asks no plug-in anything while it
+/// plays, so it never does.
+unsafe extern "C" fn playback_time(
+    view: ae::AEGP_ItemViewP,
+    plays: *mut ae::A_Boolean,
+    out: *mut ae::A_Time,
+) -> E {
+    // SAFETY: the plug-in's out values, the first of which it may leave out.
+    let (plays, Some(out)) = (unsafe { (plays.as_mut(), fresh(out)) }) else {
+        return bad();
+    };
+    let Some(id) = viewed(view) else {
+        return bad();
+    };
+    if let Some(plays) = plays {
+        *plays = 0;
+    }
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let frame = unsafe { crate::host::running() }.and_then(|c| c.frame.as_ref());
+    let frame = frame.filter(|f| f.comp_info.as_ref().is_some_and(|c| c.id == id));
+    if let Some(frame) = frame {
+        *out = frame.when.time(frame.when.comp_seconds());
+        return ok();
+    }
+    let time = idle::run(&format!("String({}.time || 0)", idle::comp_expr(id)));
+    let seconds = match time.map(|t| t.trim().parse::<f64>()) {
+        Ok(Ok(seconds)) => seconds,
+        Ok(Err(_)) => 0.0,
+        Err(e) => return e,
+    };
+    let scale = idle::comp(id).map_or(600, |c| c.frame_rate[0]).max(1);
+    *out = ae::A_Time {
+        value: (seconds * f64::from(scale)).round() as ae::A_long,
+        scale: scale as ae::A_u_long,
+    };
+    ok()
+}
+
+static VIEW_TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
+
+/// The Item View suite at `version`.
+pub(super) fn view_suite(version: i32) -> Option<*const std::ffi::c_void> {
+    type Time = unsafe extern "C" fn(ae::AEGP_ItemViewP, *mut ae::A_Boolean, *mut ae::A_Time) -> E;
+    let given = [("AEGP_GetItemViewPlaybackTime", slot!(playback_time, Time))];
+    by_name(ae::kAEGPItemViewSuite, version, &given, &VIEW_TABLES)
+}
+
+/// AEGP_XformWorkingToViewColorSpace: the viewer shows what is worked in
+/// ([`view_changes_colors`]), so it is a copy.
+pub(super) unsafe extern "C" fn to_view_colors(
+    view: ae::AEGP_ItemViewP,
+    from: ae::AEGP_WorldH,
+    to: ae::AEGP_WorldH,
+) -> E {
+    // SAFETY: worlds of the World suite are these.
+    let worlds = unsafe {
+        (
+            from.cast::<ae::PF_EffectWorld>().as_ref(),
+            to.cast::<ae::PF_EffectWorld>().as_ref(),
+        )
+    };
+    let (Some(_), (Some(from), Some(to))) = (viewed(view), worlds) else {
+        return bad();
+    };
+    if (from.width, from.height) != (to.width, to.height)
+        || crate::host::world_format(from) != crate::host::world_format(to)
+    {
+        return bad();
+    }
+    for y in 0..from.height {
+        for x in 0..from.width {
+            // SAFETY: (x, y) is inside both.
+            unsafe { store_pixel(to, x, y, crate::host::load_pixel(from, x, y)) };
+        }
+    }
+    ok()
+}
+
+/// AEGP_GetBlendingTables: only a renderer of whole comps (an artisan) has what it is asked
+/// with; AE (26.2.1) refuses any other so.
+pub(super) unsafe extern "C" fn blending_tables(
+    _: ae::PR_RenderContextH,
+    out: *mut ae::PF_EffectBlendingTables,
+) -> E {
+    // SAFETY: the plug-in's out value.
+    if let Some(out) = unsafe { out.as_mut() } {
+        *out = std::ptr::null_mut();
+    }
+    crate::gaps::refused(ae::A_Err_STRUCT as E)
 }
 
 /// AEGP_DoesViewHaveColorSpaceXform: the frame is as BAE's viewer shows it.

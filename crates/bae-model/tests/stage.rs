@@ -1009,6 +1009,14 @@ fn an_undo_group_joins_transactions_into_one_step() {
         float(&stage, "/comps/main/layers/title", "opacity"),
         Some(30.0)
     );
+    // Cancelled while it went on: nothing of it to redo.
+    let cancelled = UndoGroup::new();
+    set(&mut stage, Some(cancelled), None, 35.0);
+    assert_eq!(stage.undo_group(&a), Some(cancelled));
+    stage.undo(&a).unwrap();
+    stage.forget_undone(&a);
+    assert!(!stage.can_redo(&a));
+    assert_ne!(stage.undo_group(&a), Some(cancelled));
 
     // Another step in between: the group's next transaction is a step of its own.
     let other = UndoGroup::new();
@@ -1609,4 +1617,66 @@ fn a_step_that_writes_a_property_many_times_undoes_at_once() {
     });
     assert!(failed.is_err());
     assert_eq!(trees_json(&stage, &root), before);
+}
+
+/// An agent takes the last keyframe of a property away and leaves its expression. In its sublayer
+/// that looks like what BAE up to 0.2.6 left half said, and it is not completed from below: not
+/// when the project is opened, nor by the agent's next edit.
+#[test]
+fn a_keyframe_an_agent_took_away_stays_away() {
+    let agents = SublayerId::new("agent/claude").unwrap();
+    let [user, agent] = ["user:a", "agent:claude"].map(author);
+    let reg = CommandRegistry::with_builtins();
+    let mut stage = Stage::new();
+    stage.create_sublayer(agents.clone(), 0).unwrap();
+    let edit = |stage: &mut Stage, who: &AuthorId, id: &str, more: serde_json::Value| {
+        let into = if *who == agent {
+            agents.clone()
+        } else {
+            SublayerId::root()
+        };
+        stage.set_edit_target(&into).unwrap();
+        let mut params = json!({"path": "/one", "attr": "x"});
+        for (name, value) in more.as_object().unwrap() {
+            params[name] = value.clone();
+        }
+        reg.execute(stage, who, id, params).unwrap();
+    };
+    let layer = json!({"path": "/one", "prim_type": "Layer"});
+    stage.set_edit_target(&SublayerId::root()).unwrap();
+    reg.execute(&mut stage, &user, "prim.create", layer)
+        .unwrap();
+    let key = Keyframe::linear(Value::Float(4.0));
+    edit(
+        &mut stage,
+        &user,
+        "key.set",
+        json!({"time": 10, "keyframe": key}),
+    );
+    edit(
+        &mut stage,
+        &user,
+        "attr.set_expression",
+        json!({"source": "3"}),
+    );
+    edit(&mut stage, &agent, "key.remove", json!({"time": 10}));
+    let has = |stage: &Stage| {
+        let one = stage.prim(&p("/one")).unwrap();
+        let x = one.attr("x").unwrap();
+        let value = x.value.as_ref().and_then(Value::as_f64);
+        (value, x.keyframes.len(), x.expression.is_some())
+    };
+    assert_eq!(has(&stage), (None, 0, true));
+    let layers = stage.sublayers().map(|layer| {
+        let bytes = layer.export_snapshot().unwrap();
+        Sublayer::from_snapshot(layer.id().clone(), &bytes).unwrap()
+    });
+    let mut opened = Stage::from_sublayers(layers.collect()).unwrap();
+    opened.join_left_twins();
+    assert_eq!(has(&opened), (None, 0, true));
+    let value = json!({"value": {"type": "float", "value": 10.0}});
+    for stage in [&mut stage, &mut opened] {
+        edit(stage, &agent, "attr.set", value.clone());
+        assert_eq!(has(stage), (Some(10.0), 0, true));
+    }
 }

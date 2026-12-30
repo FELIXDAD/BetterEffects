@@ -18,7 +18,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bae_window import K, Bae, Results, U, W, until, write  # noqa: E402
-from press_keys import press  # noqa: E402
+from press_keys import VK, press, send  # noqa: E402
 from use_mouse import FIND, Mouse, picked  # noqa: E402
 
 U.GetMenu.restype = U.GetSubMenu.restype = W.HMENU
@@ -35,6 +35,9 @@ COMMAND, PANEL = "BAE Stays", "Another name"
 # (Without a hand on what is selected.)
 LAYERS = """var o = [], c; for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name == "MOUSE") c = app.project.item(i);
 for (var i = 1; i <= c.numLayers; i++) o.push(c.layer(i).name + " " + (c.layer(i).property("Effects") ? c.layer(i).property("Effects").numProperties : 0) + " label " + c.layer(i).label); o.join(", ");"""
+
+# (BAE's own Quick Search has the same key as the plug-in's window, and keeps it to itself.)
+SETTINGS = {"previews.cache_frames_when_idle": False, "previews.quick_search_by_bae": False}
 
 
 def says_what_it_is(file):
@@ -88,6 +91,69 @@ def windows_called(title):
     return found
 
 
+def first_of(window, menu):
+    """The name of the first item of a menu of the menu bar."""
+    bar = U.GetMenu(window)
+    for i in range(max(0, U.GetMenuItemCount(bar))):
+        name = C.create_unicode_buffer(200)
+        U.GetMenuStringW(bar, i, name, 200, 0x400)
+        if name.value.replace("&", "") == menu:
+            U.GetMenuStringW(U.GetSubMenu(bar, i), 0, name, 200, 0x400)
+            return name.value.partition("\t")[0]
+    return None
+
+
+def only_a_command(exe, out, project, picture, log, results):
+    """The plug-in with nothing but a command at the top of the Window menu that opens its own window: it is
+    started for it, and only then. A new BAE, which knows of the command from the first time it read the plug-in."""
+    os.environ["BAE_TEST_STAYS_COMMAND"] = "1"
+    home, add = None, results.add
+    for time_ in ("the first start", "the next start"):
+        if os.path.exists(log):
+            os.remove(log)
+        bae = Bae(exe, out, SETTINGS if home is None else None, "info", home)
+        home = bae.home
+        until(bae.endpoint, 60, "endpoint")
+        bae.prepared()
+        there = until(lambda: in_the_menus(bae.window), 90, None)
+        add(there == ("Window", False, True), f"only a command, {time_}: it is in the menu: {there}")
+        add(first_of(bae.window, "Window") == COMMAND, f"only a command, {time_}: at the top: {first_of(bae.window, 'Window')!r}")
+        started = said_in(log).count("program")
+        add(started == (time_ == "the first start"), f"only a command, {time_}: the plug-in was started {started} times to know that")
+        if time_ == "the first start":
+            bae.process.kill()
+            bae.process.wait()
+            time.sleep(1)
+    bae.front()
+    d = Mouse(bae, picture)
+    print("comps:", d.open(project))
+    bae.front()
+    d.scene()
+    until(lambda: d.rects("“Blue” · Duration Bar$"), 30, "layer in the Timeline")
+    d.ready(picked("Blue"))
+    was = d.script(LAYERS)
+    d.menu("Window", COMMAND)
+    window = until(lambda: windows_called("BaeTestStays"), 40, None)
+    bae.shot("own window")
+    add(window, f"only a command: chosen, the plug-in starts and opens its window: {said_in(log)}")
+    if window:
+        add(until(lambda: U.GetForegroundWindow() == window[0], 10, None), "only a command: its window has the keys")
+        write("fill\r")
+        until(lambda: d.script(LAYERS) != was, 30, None)
+        add("Blue 1" in d.script(LAYERS), f"only a command: what is typed there puts an effect on: {said_in(log)[-3:]}")
+        d.settle()
+        bae.front()
+        d.menu("Window", COMMAND)
+        add(until(lambda: said_in(log).count("window") == 2, 20, None), "only a command: chosen again, it opens again")
+        add(said_in(log).count("program") == 1, "only a command: in the same process")
+    return bae
+
+
+def said_in(log):
+    text = open(log, encoding="utf-8").read() if os.path.exists(log) else ""
+    return [line.split(" ")[0] if line.startswith("program ") else line for line in text.splitlines()]
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser()
@@ -112,7 +178,7 @@ def main():
         os.remove(log)
     results = Results()
     add = results.add
-    bae = Bae(os.path.abspath(a.exe), out, {"previews.cache_frames_when_idle": False}, "info")
+    bae = Bae(os.path.abspath(a.exe), out, SETTINGS, "info")
     until(bae.endpoint, 60, "endpoint")
     bae.prepared()
     bae.front()
@@ -171,7 +237,12 @@ def main():
     bae.front()
     d.ready(picked("Blue"))
     was = layers()
-    press("Ctrl+Space")
+    # (Held as long as a hand does: the plug-in looks at the keys some thirty times a second.)
+    for up in (False, True):
+        for key in (("Ctrl", "Space"), ("Space", "Ctrl"))[up]:
+            send(VK[key], up)
+            time.sleep(0.05)
+        time.sleep(0.1)
     add(hears("window"), "key: Ctrl+Space opens the plug-in's window")
     time.sleep(1)
     write("fill\r")
@@ -207,7 +278,9 @@ def main():
             d.hand.click(((left + right) / 2, (top + bottom) / 2))
     add(until(lambda: bae.process.poll() is not None, 30, None), "BAE ends")
     add(hears("over", 10), "the plug-in is told that BAE ends")
-    results.end(bae)
+    own = os.path.join(out, "command")
+    os.makedirs(own, exist_ok=True)
+    results.end(only_a_command(os.path.abspath(a.exe), own, os.path.abspath(a.project), picture, log, results))
 
 
 if __name__ == "__main__":

@@ -2557,12 +2557,9 @@ impl Vm {
                 }
                 Op::GetGlobal(r, a) => reg!(r) = self.get_global(&code.cache[pc - 1], a, false)?,
                 Op::GetGlobalHost(r, a) => {
-                    reg!(r) = match self.get_global(&code.cache[pc - 1], a, true)? {
-                        Value::Undefined => match self.host_lib.globals.get(&a) {
-                            Some(v) => v.clone(),
-                            None => self.get_global(&code.cache[pc - 1], a, false)?,
-                        },
-                        v => v,
+                    reg!(r) = match self.host_lib.global(a) {
+                        Some(v) => v.clone(),
+                        None => self.get_global(&code.cache[pc - 1], a, false)?,
                     };
                 }
                 Op::GetPropHost(d, o, a) => {
@@ -2659,14 +2656,9 @@ impl Vm {
                 }
                 Op::TypeofHost(r, a) => {
                     let scope = self.frames.last().unwrap().scope;
-                    let v = match self.get_name(scope, a, true)? {
-                        Value::Undefined => self
-                            .host_lib
-                            .globals
-                            .get(&a)
-                            .cloned()
-                            .unwrap_or(Value::Undefined),
-                        v => v,
+                    let v = match self.host_lib.global(a) {
+                        Some(v) => v.clone(),
+                        None => self.get_name(scope, a, true)?,
                     };
                     reg!(r) = str_value(self.type_of(&v));
                 }

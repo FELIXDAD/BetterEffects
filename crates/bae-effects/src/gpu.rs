@@ -112,6 +112,8 @@ pub(crate) struct Runtime {
     pub mesh_upload: OnceLock<Mutex<wgpu::util::StagingBelt>>,
     /// Of Smear and Reshape, by the format they draw into.
     pub elastic: Mutex<Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>>,
+    /// Front and folded sheets of Bezier Warp, by attachment format.
+    pub bezier: Mutex<Vec<(wgpu::TextureFormat, [wgpu::RenderPipeline; 2])>>,
     uniforms: Arc<bae_gpu::Uniforms>,
     later: Arc<bae_gpu::LaterWrites>,
     /// [`GpuContext::loads_edge_texels`].
@@ -183,6 +185,7 @@ impl Runtime {
         Self {
             mesh_upload: OnceLock::new(),
             elastic: Mutex::default(),
+            bezier: Mutex::default(),
             device,
             queue,
             particles: OnceLock::new(),

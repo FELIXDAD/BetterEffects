@@ -126,6 +126,9 @@ pub struct ValueDisplay {
     pub percent: bool,
     /// Show in the user's pixel-value units (0–1, 0–255, 0–32768...).
     pub pixel: bool,
+    /// The slider goes the other way round: its largest value is at the left.
+    #[serde(default)]
+    pub reverse: bool,
 }
 
 /// One entry of a popup menu.

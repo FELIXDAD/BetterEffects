@@ -6,6 +6,10 @@
 //! drawn, and then draws 37 of 197 scenes with layer styles wrong, 27 of them empty (Windows
 //! Server 2025, 10.0.26100, BAE 0.2.9). What it draws right, and at once, is drawn; the rest is
 //! left out, and said (`bae_model::layer_styles::without_a_card`).
+//!
+//! It is not even wrong the same way twice (10.0.26100.33648, 30 December 2026, unoptimized
+//! programs): the same test on the same computer had 10 wrong pictures of 35, then only pixels
+//! that are no numbers, and on another one it never came back. Translating took 81 to 177 seconds.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

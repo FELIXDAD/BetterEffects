@@ -926,6 +926,63 @@ fn stroke_dashes_are_added_by_scripts() {
     assert_eq!(out, norm(json!([10, 40, 20, 2, 30, true, "Dash"])));
 }
 
+/// A font axis added by its letters, its ends, and numbers beyond them: they are the end, without a word
+/// (AE 26.2.1, each measured there).
+#[test]
+fn a_script_adds_a_font_axis_and_stays_within_it() {
+    let data = include_bytes!("../../bae-text/tests/fonts/axes.ttf").to_vec();
+    let fonts = bae_text::system_fonts();
+    let mut fonts = fonts.lock();
+    let system = fonts.get_or_insert_with(bae_text::FontSystem::new);
+    system.register_font_data(data);
+    drop(fonts);
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp("C", 400, 300, 1, 5, 25), l = c.layers.addText("Abc");
+        function font(name) { var t = l.property("ADBE Text Properties").property("ADBE Text Document"), d = t.value; d.font = name; t.setValue(d); }
+        function props() { return l.property("ADBE Text Properties").property("ADBE Text Animators").addProperty("ADBE Text Animator").property("ADBE Text Animator Properties"); }
+        function says(f) { try { return f(); } catch (e) { return e.toString(); } }
+        font("BAEFixtureAxes-Regular");
+        var p = props(), r = p.addVariableFontAxis("wght"), again = p.addVariableFontAxis("wght");
+        var out = [r.matchName, r.name, r.value, r.hasMin, r.hasMax, r.minValue, r.maxValue, r.unitsText, again.matchName, p.numProperties, p.canAddProperty("ADBE Text VF Axis 1")];
+        var put = [], tries = [-336, 10322, 550];
+        for (var i = 0; i < tries.length; i++) { r.setValue(tries[i]); put.push(r.value); }
+        r.setValueAtTime(0, -336); r.setValueAtTime(1, 10322); put.push(r.keyValue(1), r.keyValue(2));
+        r.expression = "value + 10322"; put.push(r.valueAtTime(0, false));
+        // The ends are those of the font it had when it was added.
+        font("ArialMT"); put.push(r.minValue, r.maxValue);
+        var said = [says(function () { p.addVariableFontAxis(); }), says(function () { p.addVariableFontAxis("weight"); })];
+        font("BAEFixtureAxes-Regular");
+        said.push(says(function () { p.addVariableFontAxis("xxxx"); }), says(function () { p.addProperty("ADBE Text VF Axis 1"); }));
+        [out, put, said]
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            [
+                "ADBE Text VF Axis 1",
+                "Font Axis Weight",
+                400,
+                true,
+                true,
+                400,
+                700,
+                "",
+                "ADBE Text VF Axis 1",
+                1,
+                false
+            ],
+            [400, 700, 550, 400, 700, 700, 400, 700],
+            [
+                "Error: After Effects error: Unable to call “addVariableFontAxis” because the call requires 1 parameter.",
+                "Error: After Effects error: Axis tag must be exactly 4 ASCII characters.",
+                "Error: After Effects error: Variable Font Axis was not found on current font.",
+                "Error: After Effects error: Can not add a property with name “ADBE Text VF Axis 1” to this PropertyGroup."
+            ]
+        ]))
+    );
+}
+
 /// X and Y Rotation of a text animator, with Per-character 3D and without (AE 26.2.1).
 #[test]
 fn a_text_animator_takes_each_rotation() {
@@ -1796,7 +1853,7 @@ fn held_layers_and_missing_members_read_as_before() {
         "In n3 2 n3 n2",
         ["/comps/Film/layers/Null_1_4 GONE","/comps/Film/layers/Null_1_4 GONE","/comps/Film/layers/Null_1_4 GONE"],
         ["/comps/Film/layers/Null_1 GONE","/comps/Film/layers/Null_1 GONE","/comps/Film/layers/Null_1 GONE"],
-        2.0,"n5","Other","Other",8.0,"/G/Folder/Film",4.0,"/G/Folder/Film/layers/In",
+        2.0,"n5","Other","In",8.0,"/G/Folder/Film",4.0,"/G/Folder/Film/layers/In",
         ["n3 2",2.0,"Other"],1.0,1.0,3.0,"undefined","undefined",
         ["/G/Folder/Film/layers/n3_2 GONE","/G/Folder/Film/layers/n3_2 GONE","/G/Folder/Film/layers/n3_2 GONE"],
         "/G/Folder/Film GONE","/G/Folder/Film GONE","/G/Folder/Film GONE","/G/Folder/Film GONE",
@@ -2836,6 +2893,40 @@ fn properties_are_named_and_ordered_as_in_after_effects() {
         );
     }
     assert_eq!(ours.len(), theirs.len());
+}
+
+/// `JSON` is there as in an AE whose Libraries or Learn panel has loaded json2.js, and a script may
+/// put its own in its place: the application's objects do not read theirs.
+#[test]
+fn scripts_have_json_and_may_replace_it() {
+    let mut fx = Fx::new();
+    let report = fx.script(
+        r#"
+        var o = { a: [1, undefined, "x"], when: new Date(1700000000000), f: function () {}, n: 0.1 };
+        var said = [JSON.stringify(o), JSON.stringify(o, null, 2), JSON.stringify(o, ["a"], "-"),
+            JSON.stringify(o.a, function (k, v) { return v === 1 ? 2 : v; }), JSON.stringify([], null, 4),
+            JSON.parse('{"a":[1,2]}', function (k, v) { return v === 1 ? undefined : v; }).a.toSource()];
+        try { JSON.parse("{a:1}"); } catch (e) { said.push(e.name); }
+        JSON = { stringify: function () { return "mine"; } }; Map = Set = 0;
+        var comp = app.project.items.addComp("JSON", 100, 50, 1, 2, 25);
+        comp.layers.addText("t").property("Source Text").setValue(new TextDocument("words"));
+        said.push(JSON.stringify(1), app.project.item(1).layer(1).property("Source Text").value.text);
+        said;"#,
+        json!({}),
+    );
+    assert_eq!(report.error, None);
+    let expected = json!([
+        r#"{"a":[1,null,"x"],"when":"2023-11-14T22:13:20Z","n":0.1}"#,
+        "{\n  \"a\": [\n    1,\n    null,\n    \"x\"\n  ],\n  \"when\": \"2023-11-14T22:13:20Z\",\n  \"n\": 0.1\n}",
+        "{\n-\"a\": [\n--1,\n--null,\n--\"x\"\n-]\n}",
+        r#"[2,null,"x"]"#,
+        "[]",
+        "[undefined, 2]",
+        "SyntaxError",
+        "mine",
+        "words",
+    ]);
+    assert_eq!(report.result, expected);
 }
 
 /// AE's functions without an object, with what AE 26.2.1 answers.
@@ -5252,7 +5343,10 @@ fn scripts_read_and_replace_fonts() {
     let out = Fx::new().ok(
         r#"
         var p = app.project, c = p.items.addComp("C", 100, 100, 1, 4, 24), t = c.layers.addText("Hi"), u = c.layers.addText("Ho");
-        var all = app.fonts.allFonts, any = all[0][0], other = all[all.length - 1][0];
+        // (Not the font that another test here brings: it has no file.)
+        var all = app.fonts.allFonts, n = 0;
+        while (all[n][0].familyName.indexOf("BAEFixture") === 0) n++;
+        var any = all[n][0], other = all[all.length - 1][0];
         function same(list, f) { return list.length === 1 && list[0] === f; }
         var found = [same(app.fonts.getFontsByPostScriptName(any.postScriptName), any),
             app.fonts.getFontsByFamilyNameAndStyleName(any.familyName, any.styleName)[0] === any,

@@ -46,6 +46,7 @@ pub use categories::matte::fill::content_aware_fill;
 mod finite_loops;
 mod gpu;
 mod ink;
+pub mod installed;
 mod kept_colors;
 mod module;
 mod obsolete;

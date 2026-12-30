@@ -33,6 +33,7 @@ pub(crate) mod effect_points;
 pub(crate) mod errors;
 mod feather_tool;
 mod follow;
+mod gradient_points;
 pub(crate) mod plugin_handles;
 pub(crate) use follow::merged;
 mod free_transform;
@@ -513,6 +514,7 @@ pub struct CompositionViewer {
     motion_path: motion_path::MotionPathState,
     /// Point controls of the selected effects.
     effect_points: effect_points::EffectPoints,
+    gradient_points: gradient_points::GradientPoints,
     plugin_handles: plugin_handles::PluginHandles,
     camera_tracks: camera_tracks::Selection,
     /// Puppet tools: the pin being dragged.
@@ -2149,8 +2151,9 @@ impl Panel for CompositionViewer {
         // Expression errors at this time: the banner and the timeline's icons.
         {
             let mut s = session.lock();
-            if s.expr_errors != comp.errors {
-                s.expr_errors = comp.errors.clone();
+            let errors = comp.all_errors();
+            if s.expr_errors != errors {
+                s.expr_errors = errors;
             }
         }
         // (Where expressions follow the drag, all of this is in the evaluation already, with
@@ -2205,8 +2208,8 @@ impl Panel for CompositionViewer {
                 self.prefs.reverse_dolly_drag,
             );
         }
-        let layer_camera = self.camera_drag.as_ref().and_then(|d| d.layer_camera());
-        let view_camera = layer_camera.or_else(|| {
+        let dragged = (self.camera_drag.as_ref()).and_then(|d| d.project_camera());
+        let view_camera = dragged.or_else(|| {
             session.lock().views3d.get(&info.path).and_then(|v| {
                 let kept = comp.default_camera.as_ref();
                 v.camera_of(panes[active], size, info.pixel_aspect, kept)
@@ -2282,7 +2285,8 @@ impl Panel for CompositionViewer {
             g.end_continuous_if_idle();
         }
         // AE: Caps Lock stops the viewer refreshing; the last picture stays.
-        let frozen = bae_ui::keylocks::caps_lock(cx.resources);
+        // (And a plug-in can ask for that while its handles are dragged.)
+        let frozen = bae_ui::keylocks::caps_lock(cx.resources) || session.lock().holds_picture();
         // Effect Controls shows an effect's input histogram (AE's Levels): the
         // live thread takes it while it is not of this time and edit.
         if let Some(now) = histogram_now.filter(|now| Some(now) != histogram_stamp.as_ref())
@@ -2940,9 +2944,22 @@ impl Panel for CompositionViewer {
             time,
             points.owns || points.cursor.is_some(),
         );
+        let gradients = gradient_points::frame(
+            &mut self.gradient_points,
+            ui,
+            &resp,
+            cx,
+            &session,
+            &comp,
+            &view,
+            effective,
+            &painter,
+            &self.prefs,
+            time,
+        );
         let points = effect_points::PointsFrame {
-            owns: points.owns || handles.owns,
-            cursor: points.cursor.or(handles.cursor),
+            owns: points.owns || handles.owns || gradients.owns,
+            cursor: points.cursor.or(handles.cursor).or(gradients.cursor),
         };
         // Puppet tools: pins added and dragged.
         let selected_layers = session.lock().selected_layers.clone();

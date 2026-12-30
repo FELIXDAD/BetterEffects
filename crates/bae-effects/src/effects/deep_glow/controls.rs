@@ -1,6 +1,6 @@
-//! Where an installed Deep Glow has the controls of the glow: found by the numbers Deep Glow 2
-//! has for them, or by name, as not all versions have the same ones and the first Deep Glow's
-//! numbers are not known; and whether BAE draws an effect with what they are set to.
+//! Where an installed Deep Glow has the controls of the glow: found by the numbers it has for
+//! them (the first one and Deep Glow 2 each their own), or by name, as not all versions have the
+//! same ones; and whether BAE draws an effect with what they are set to.
 
 use bae_model::effect::OWN_LAYER;
 use bae_model::{EffectDef, EffectParamDef, ParamKind, Value};
@@ -45,13 +45,43 @@ pub(super) enum Control {
     DebugView,
     SourceOpacity,
     Unmult,
+    /// The first one's: how far the channels are moved, as a part of the layer.
+    MovedPart,
+    /// The first one's: whether the picture's numbers are light to a power, when it is not to
+    /// find that out; whether there is a tint.
+    GammaOn,
+    Tinted,
+    /// The first one's: what of the mask layer counts (its alpha, or its luminance), and
+    /// whether what it has none of glows.
+    MaskBy,
+    MaskInverted,
 }
 
 use Holds::{Layer, Menu, Number, Switch};
 
-/// The effect whose numbers are in [`CONTROLS`], [`NO_MATTER`] and [`OLD`]: Deep Glow 2, whose
-/// versions 1.0.2 and 1.1.0 have the same ones. (Those of the first Deep Glow are not known.)
-const NUMBERED: &str = "PEDG2";
+/// What is known of one of the two effects.
+struct Product {
+    match_name: &'static str,
+    controls: &'static [Known<Control>],
+    no_matter: &'static [(u32, &'static str)],
+    old: &'static [(u32, &'static str)],
+}
+
+/// Deep Glow 2, whose versions 1.0.2 and 1.1.0 have the same numbers.
+const SECOND: Product = Product {
+    match_name: "PEDG2",
+    controls: CONTROLS,
+    no_matter: NO_MATTER,
+    old: OLD,
+};
+
+/// The first Deep Glow: those of 1.4.6, 1.5.2, 1.5.5, 1.6.6 and 1.6.8 have the same numbers.
+const FIRST: Product = Product {
+    match_name: "PEDG",
+    controls: FIRST_CONTROLS,
+    no_matter: FIRST_NO_MATTER,
+    old: &[],
+};
 
 const fn is(control: Control, id: u32, name: &'static str, holds: Holds) -> Known<Control> {
     Known {
@@ -171,10 +201,57 @@ const CONTROLS: &[Known<Control>] = &[
     is(Control::Unmult, 55, "Unmult", Switch),
 ];
 
+const FIRST_CONTROLS: &[Known<Control>] = &[
+    is(Control::Radius, 1, "Radius", Number),
+    is(Control::Exposure, 2, "Exposure", Number),
+    is(Control::Threshold, 4, "Threshold", Number),
+    is(Control::Soft, 5, "Threshold Smooth", Number),
+    is(Control::MaskLayer, 56, "Layer", Layer),
+    is(
+        Control::MaskBy,
+        57,
+        "Mode",
+        Menu(&[&["Alpha", "Luminance"]]),
+    ),
+    is(Control::MaskInverted, 59, "Invert", Switch),
+    is(Control::Blend, 8, "Blend Mode", Menu(&[&["Screen", "Add"]])),
+    is(Control::AutoGamma, 43, "Auto Detect Gamma", Switch),
+    is(Control::GammaOn, 9, "Gamma Correction", Switch),
+    is(Control::Aspect, 10, "Aspect Ratio", Number),
+    is(Control::Angled, 52, "Enable Angle", Switch),
+    is(Control::Angle, 53, "Aspect Angle", Number),
+    is(Control::Moved, 13, "Enable", Switch),
+    is(
+        Control::MovedChannels,
+        14,
+        "Channels",
+        Menu(&[&["Red & Green", "Red & Blue", "Green & Blue"]]),
+    ),
+    is(Control::MovedPart, 15, "Amount", Number),
+    is(Control::Tinted, 37, "Enable", Switch),
+    is(Control::Color, 38, "Color", Holds::Color),
+    is(
+        Control::TintBlend,
+        39,
+        "Mode",
+        Menu(&[&["Multiply", "Overlay", "Soft Light"]]),
+    ),
+    is(Control::TintStrength, 41, "Mix", Number),
+    is(
+        Control::View,
+        23,
+        "View",
+        Menu(&[&["Glow Input", "Final Render"]]),
+    ),
+    is(Control::SourceOpacity, 24, "Source Opacity", Number),
+    is(Control::Unmult, 25, "Unmult", Switch),
+];
+
 /// What the text of a menu is here; any other is the plug-in's.
 fn meaning(control: Control, text: &str) -> Option<i64> {
     let texts: &[(&str, i64)] = match control {
         Control::Mode => &[("Exponential", 1)],
+        Control::MaskBy => &[("Alpha", 1), ("Luminance", 2)],
         Control::Blend => &[("Screen", 1), ("Add", 2)],
         // (1.0.2 calls the first one so, and has Saturation too.)
         Control::By => &[
@@ -202,7 +279,7 @@ fn meaning(control: Control, text: &str) -> Option<i64> {
             ("Extreme", 5),
             ("Custom", 6),
         ],
-        Control::View => &[("Final Result", 1), ("Glow Input", 2)],
+        Control::View => &[("Final Result", 1), ("Final Render", 1), ("Glow Input", 2)],
         Control::DebugView => &[("None", 0)],
         _ => &[],
     };
@@ -254,6 +331,41 @@ const NO_MATTER: &[(u32, &str)] = &[
     (115, "cout Buffer Dims"),
 ];
 
+/// The first one's: how it computes, its noise against banding, how far its buffers go, and
+/// what it shows of itself. (Checked against 1.6.8: the picture stays as it is, but for the
+/// noise and for steps so few that they show.)
+const FIRST_NO_MATTER: &[(u32, &str)] = &[
+    // Kept for old projects.
+    (35, "Smooth Blending"),
+    (11, "Spread"),
+    (47, "Fixed Steps"),
+    (48, "Number of Steps"),
+    (19, "Downsample"),
+    (20, "Steps Multiplier"),
+    (50, "Auto Iterations"),
+    (21, "Glow Iterations"),
+    (84, "Buffer Expansion"),
+    (85, "Aux Expansion"),
+    (31, "Enable Dither"),
+    (32, "Monochromatic"),
+    (33, "Amount"),
+    (55, "Edge Behaviour"),
+    (26, "Left"),
+    (27, "Top"),
+    (28, "Right"),
+    (29, "Bottom"),
+    (69, ""),
+    (72, "Version"),
+    (73, "Vendor"),
+    (74, "Renderer"),
+    (75, "Shader Version"),
+    (66, "Show Buffers"),
+    (88, "Draw Dimensions Comp UI"),
+    (86, "Output PreRender Rects"),
+    (87, "Output Buffer Dims"),
+    (89, "View Input (CPU)"),
+];
+
 /// What the plug-in keeps for old projects only, which does nothing: a group of these, and
 /// two outside of it. Also what has the word in its name.
 const OLD: &[(u32, &str)] = &[(133, "Deprecated"), (58, "Deprecated"), (102, "Deprecated")];
@@ -287,6 +399,10 @@ pub(super) struct Controls {
     decide: Vec<(u32, Decides)>,
     /// The ids in `decide`.
     pub deciding: Vec<u32>,
+    /// It is the first Deep Glow.
+    pub first: bool,
+    /// An exposure of 0 glows a little all the same: so it was until 1.5.7 of the first one.
+    pub glows_at_none: bool,
 }
 
 /// The number of the text chosen in a menu.
@@ -318,10 +434,16 @@ impl Controls {
         let version = shown.map(|(_, version)| version).or(version);
         let mut parts = version.unwrap_or_default().split('.');
         let mut part = || parts.next().and_then(|n| n.parse::<u32>().ok());
-        let draws_widths = (part(), part()) >= (Some(1), Some(1));
-        let told = Told::of(plugin, NUMBERED, CONTROLS);
+        let version = [part(), part(), part()];
+        let product = match plugin.match_name == FIRST.match_name {
+            true => FIRST,
+            false => SECOND,
+        };
+        let first = product.match_name == FIRST.match_name;
+        let draws_widths = version >= [Some(1), Some(1), None];
+        let told = Told::of(plugin, product.match_name, product.controls);
         let is_old = |p: &EffectParamDef| {
-            p.name.contains("Deprecated") || (told.by_number && told.is_one(p, OLD))
+            p.name.contains("Deprecated") || (told.by_number && told.is_one(p, product.old))
         };
         let mut found: Vec<Found> = Vec::new();
         let mut decide = Vec::new();
@@ -350,12 +472,18 @@ impl Controls {
             };
             let views = plugin.params.iter().filter(|q| q.name == p.name).count();
             let iris = !told.by_number && views > 1 && for_iris(p);
-            if told.is_one(p, NO_MATTER) || iris {
-                continue;
-            }
+            // (The first one has some names twice: by name they could be either.)
+            let either = |p: &EffectParamDef| {
+                first
+                    && !told.by_number
+                    && plugin.params.iter().filter(|q| q.name == p.name).count() > 1
+            };
             let known = told
                 .control(p)
-                .filter(|k| found.iter().all(|f| f.control != k.control));
+                .filter(|k| !either(p) && found.iter().all(|f| f.control != k.control));
+            if known.is_none() && told.is_one(p, product.no_matter) || iris {
+                continue;
+            }
             let mut numbers = Vec::new();
             match (known.map(|k| (k.control, k.holds)), &p.kind) {
                 (Some((control, Menu(menus))), ParamKind::Popup { options }) => {
@@ -364,6 +492,8 @@ impl Controls {
                     let drawn = numbers.iter().map(Option::is_some).collect();
                     decide.push((p.id, Decides::Menu(drawn)));
                 }
+                // (The first one's is drawn.)
+                (Some((Control::MaskLayer, _)), _) if first => {}
                 (Some((_, Layer)), _) if p.flags.default_ref != OWN_LAYER => {
                     decide.push((p.id, Decides::NoLayer));
                 }
@@ -387,7 +517,14 @@ impl Controls {
             deciding: decide.iter().map(|d| d.0).collect(),
             found,
             decide,
+            first,
+            glows_at_none: !first || version < [Some(1), Some(5), Some(7)],
         })
+    }
+
+    /// The number of `control`, if this version has it.
+    pub fn id(&self, control: Control) -> Option<u32> {
+        self.place(control).map(|found| found.id)
     }
 
     fn place(&self, control: Control) -> Option<&Found> {
@@ -494,8 +631,7 @@ pub(super) mod tests {
         )
     }
 
-    /// An installed glow with controls of its own numbers. Not any real version's:
-    /// what the first Deep Glow has was not to be had.
+    /// An installed glow with controls of its own numbers. Not any real version's.
     pub fn plugin(params: Vec<EffectParamDef>) -> EffectDef {
         EffectDef {
             match_name: "TEST Deep Glow".into(),
@@ -530,15 +666,131 @@ pub(super) mod tests {
         ])
     }
 
-    /// Deep Glow 2 with the controls known of it, each text as `text` has it.
-    fn second(text: impl Fn(&str) -> String) -> EffectDef {
-        let control = |k: &Known<Control>| match k.holds {
+    fn control(k: &Known<Control>) -> EffectParamDef {
+        match k.holds {
             Number => slider(k.id, k.name, 1.0),
             Switch => param(k.id, k.name, ParamKind::Checkbox, Some(Value::Bool(false))),
             Holds::Color => param(k.id, k.name, ParamKind::Color, None),
             Layer => param(k.id, k.name, ParamKind::Layer, None),
             Menu(menus) => menu(k.id, k.name, menus[0], 1),
+        }
+    }
+
+    /// Every text of a plug-in as `text` has it, but that of its first parameter.
+    fn translate(params: &mut [EffectParamDef], text: impl Fn(&str) -> String) {
+        for p in &mut params[1..] {
+            p.name = text(&p.name);
+            if let ParamKind::Popup { options } = &mut p.kind {
+                for option in options.iter_mut().filter(|o| *o != LINE) {
+                    *option = text(option);
+                }
+            }
+        }
+    }
+
+    /// The first Deep Glow with the controls known of it, as its versions have them.
+    fn first(version: &str, text: impl Fn(&str) -> String) -> EffectDef {
+        let shown = format!("Deep Glow v{version}");
+        let mut params = vec![param(76, &shown, ParamKind::Button, None)];
+        params.extend(FIRST_CONTROLS.iter().map(control));
+        // (Its picture is the second in the menu.)
+        params.iter_mut().find(|p| p.id == 23).unwrap().default = Some(Value::Int(2));
+        params.extend([
+            slider(11, "Spread", 33.0),
+            slider(19, "Downsample", 80.0),
+            param(
+                31,
+                "Enable Dither",
+                ParamKind::Checkbox,
+                Some(Value::Bool(true)),
+            ),
+            slider(33, "Amount", 50.0),
+            menu(
+                55,
+                "Edge Behaviour",
+                &["Repeat", "Mirror Repeat", "Clamp to Edge", "None"],
+                2,
+            ),
+        ]);
+        translate(&mut params, text);
+        EffectDef {
+            match_name: FIRST.match_name.into(),
+            ..plugin(params)
+        }
+    }
+
+    /// Whatever language it is in, BAE draws it as it is added, and with everything set that it
+    /// knows; the menu's last choice is the picture.
+    #[test]
+    fn the_first_deep_glow_is_drawn_in_every_language() {
+        let layer = Value::PrimRef("/comp/layers/matte".parse().unwrap());
+        for effect in [
+            first("1.5.2", str::to_owned),
+            first("1.5.2", |text| format!("译 {text}")),
+        ] {
+            let glow = Controls::of(&effect).unwrap();
+            assert!(glow.first);
+            assert_eq!(glow.found.len(), FIRST_CONTROLS.len());
+            let defaults: Vec<_> = (effect.params.iter())
+                .filter_map(|p| Some((p.id, p.default.clone()?)))
+                .collect();
+            assert!(glow.draws(&defaults, &[]), "{}", effect.params[1].name);
+            assert_eq!(glow.choice(Control::View, |_| None), Some(1));
+            let input = Value::Int(1);
+            assert_eq!(
+                glow.choice(Control::View, |id| (id == 23).then_some(&input)),
+                Some(2)
+            );
+            for (id, value, drawn) in [
+                (1, Value::Float(20.0), true),
+                (13, Value::Bool(true), true),
+                (37, Value::Bool(true), true),
+                (39, Value::Int(3), true),
+                (57, Value::Int(2), true),
+                (19, Value::Float(50.0), true),
+                (33, Value::Float(500.0), true),
+                (55, Value::Int(4), true),
+                (56, layer.clone(), true),
+                (59, Value::Bool(true), true),
+            ] {
+                assert_eq!(glow.draws(&[(id, value)], &[]), drawn, "{id}");
+            }
+        }
+    }
+
+    /// Until 1.5.7 an exposure of 0 still glowed.
+    #[test]
+    fn an_exposure_of_nothing_is_dark_in_the_last_versions() {
+        let glows = |version| {
+            Controls::of(&first(version, str::to_owned))
+                .unwrap()
+                .glows_at_none
         };
+        assert!(glows("1.4.6") && glows("1.5.2") && glows("1.5.5"));
+        assert!(!glows("1.5.7") && !glows("1.6.8"));
+        assert!(Controls::of(&second(str::to_owned)).unwrap().glows_at_none);
+    }
+
+    /// With other numbers its names say what is what, but for those it has twice.
+    #[test]
+    fn the_first_deep_glow_with_other_numbers_is_told_by_its_names() {
+        let mut effect = first("1.5.2", str::to_owned);
+        for p in &mut effect.params {
+            p.id = match p.id {
+                1 => 23,
+                23 => 1,
+                id => id,
+            };
+        }
+        let glow = Controls::of(&effect).unwrap();
+        assert_eq!(glow.place(Control::Radius).unwrap().id, 23);
+        assert!(glow.place(Control::Tinted).is_none() && glow.place(Control::Moved).is_none());
+        assert!(glow.draws(&[(23, Value::Float(50.0)), (13, Value::Bool(false))], &[]));
+        assert!(!glow.draws(&[(37, Value::Bool(true))], &[]));
+    }
+
+    /// Deep Glow 2 with the controls known of it, each text as `text` has it.
+    fn second(text: impl Fn(&str) -> String) -> EffectDef {
         let mut params = vec![param(2, "Deep Glow 2 v1.1.0", ParamKind::Button, None)];
         params.extend(CONTROLS.iter().map(control));
         params.extend([
@@ -549,16 +801,9 @@ pub(super) mod tests {
             slider(27, "Gamma Correction", 1.0),
             param(134, "", ParamKind::GroupEnd, None),
         ]);
-        for p in &mut params[1..] {
-            p.name = text(&p.name);
-            if let ParamKind::Popup { options } = &mut p.kind {
-                for option in options.iter_mut().filter(|o| *o != LINE) {
-                    *option = text(option);
-                }
-            }
-        }
+        translate(&mut params, text);
         EffectDef {
-            match_name: NUMBERED.into(),
+            match_name: SECOND.match_name.into(),
             ..plugin(params)
         }
     }
@@ -620,7 +865,7 @@ pub(super) mod tests {
         assert!(Controls::of(&renumbered(second(|text| format!("译 {text}")))).is_none());
         // The first Deep Glow has numbers of its own.
         let mut first = second(|text| format!("译 {text}"));
-        first.match_name = "PEDG".into();
+        first.match_name = FIRST.match_name.into();
         assert!(Controls::of(&first).is_none());
     }
 

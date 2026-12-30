@@ -96,6 +96,7 @@ AE 的模态对话框（合成设置、纯色设置、预合成、首选项…�
 - **吸管**：点吸管后在窗口任意位置点击取色。实现方式是 egui 的 `ViewportCommand::Screenshot`：外壳把这一帧再离屏画一遍、回读，在下一帧以 `Event::Screenshot` 交回；不支持截图的宿主不改颜色。
 - **测试**：`BAE_SMOKE_INVOKE=<动作 id>[,…]` 让无窗口冒烟测试在第一帧后执行这些动作（例如 `motion.comp.composition_settings`），配合 `BAE_SMOKE_SCREENSHOT` 截对话框。`BAE_SMOKE_SIZE=1920x1080` 指定窗口大小（点；默认 1280×720），配 `BAE_SMOKE_SCALE=2` 出 3840×2160 的截图；动作 `smoke.time{"frame":n}` 把当前合成的时间指针放到第 n 帧，截某一时刻的画面（README 的主图就是这样截的）。
 - **面板截图**：`BAE_SMOKE_PANELS=<面板 id>@<宽>x<高>[,…]` 把指定的面板按给定大小并排画出来，不画整个窗口，用来对照排版（窄、宽各画一个）。`BAE_SMOKE_SCALE` 可以是小数（1.5），`BAE_LANG=zh-CN` 换语言。
+- **可搜索的下拉菜单**用 `dialog::searchable_dropdown`。过滤后仍按原列表中非分隔项的顺序计数。`Choice::Unavailable(名称, 原因)` 保留灰项，鼠标悬停显示原因。输出模块的格式和 QuickTime 编码器列表共用这套控件。
 - **表单式面板**（跟踪器、平滑器等）用 `bae_ui::form`：标签右对齐成一列，控件从同一条线开始，并排的按钮等宽，灰掉的颜色和 AE 一致。各面板不要自己写一套列宽和间距。
 
 ## 无障碍（accesskit）

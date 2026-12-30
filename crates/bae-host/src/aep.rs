@@ -492,27 +492,32 @@ fn made(
                     .inspect_err(|e| tracing::warn!("not put into the AE file: {e}"))
                     .ok()
             };
-            // Before all is written anew for an effect BAE cannot write as it is now, the
-            // effect stays what it is in the file.
+            // Before all is written anew for an effect BAE cannot write as it is now, all else
+            // is put in: a changed one stays what it is in the file, a new one is left out.
+            let mut left_out = false;
             let edited = source.and_then(|prev| {
                 put_in(prev, &model).or_else(|| {
-                    let as_before = aep::unwritable_as_before(&prev.model, &model, effects);
-                    let (kept, stayed) = as_before?;
-                    let done = put_in(prev, &kept)?;
-                    let effects = grouped_lines(stayed, REFUSED_LINES, REFUSED_PLACES);
-                    notes.push(
-                        tr("Saved. What was changed in the settings of these effects is not in the AE file; they are in it as they were: {effects}")
-                            .replace("{effects}", &effects.join("; ")),
-                    );
-                    written = Some(kept);
+                    let fitted = aep::fitted(&prev.model, &model, effects)?;
+                    let done = put_in(prev, &fitted.project)?;
+                    if !fitted.stayed.is_empty() {
+                        let effects = grouped_lines(fitted.stayed, REFUSED_LINES, REFUSED_PLACES);
+                        notes.push(
+                            tr("Saved. What was changed in the settings of these effects is not in the AE file; they are in it as they were: {effects}")
+                                .replace("{effects}", &effects.join("; ")),
+                        );
+                    }
+                    left_out = !fitted.left_out.is_empty();
+                    written = Some(fitted.project);
                     Some(done)
                 })
             });
             // What no AE file can have; a new file more than a changed one.
             if !without {
                 let mut lines = not_exported(&model);
-                if edited.is_none() {
+                if edited.is_none() || left_out {
                     lines.extend(not_writable(&aep::unwritable(&model, effects)));
+                }
+                if edited.is_none() {
                     lines.extend(not_writable(&aep::unread(&model)));
                 }
                 if !lines.is_empty() {
@@ -563,7 +568,15 @@ fn made(
         let fonts = bae_text::system_fonts();
         let mut fonts = fonts.lock();
         let fonts = fonts.get_or_insert_with(bae_text::FontSystem::new);
-        aep::with_font_records(&bytes, &mut |name| font_record(fonts, name))
+        let known = aep::known_fonts(&model.prims);
+        aep::with_font_records(&bytes, &mut |name| {
+            let missing = || {
+                let kind = *known.get(name)?;
+                let axes = Vec::new();
+                Some(aep::FontRecord { kind, axes })
+            };
+            font_record(fonts, name).or_else(missing)
+        })
     };
     if let Some(found) = found {
         bytes = found;
@@ -1951,6 +1964,51 @@ mod tests {
             });
             assert_eq!(&std::fs::read(copy.expect("a copy")).unwrap(), file);
         }
+    }
+
+    /// What an AE file says a font is for goes with its text layers, and into the next file as it was,
+    /// also into one written anew (as by way of a `.bae`), on a computer without the font: After Effects
+    /// chooses by it what it draws instead.
+    #[test]
+    fn what_a_missing_font_is_for_is_not_lost() {
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../crates/bae-interop-ae/tests/aep/t20.aep.gz"
+        );
+        let mut bytes = Vec::new();
+        let mut packed = flate2::read::GzDecoder::new(std::fs::File::open(fixture).unwrap());
+        std::io::Read::read_to_end(&mut packed, &mut bytes).unwrap();
+        // The font of that computer under a name no computer has.
+        let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_be_bytes).collect() };
+        let (is, gone) = (utf16("STHeitiSC-Light"), utf16("QTHeitiSC-Light"));
+        let places = |bytes: &[u8], what: &[u8]| -> Vec<usize> {
+            let at = bytes.windows(what.len()).enumerate();
+            at.filter(|(_, w)| *w == what).map(|(i, _)| i).collect()
+        };
+        for at in places(&bytes, &is) {
+            bytes[at..at + gone.len()].copy_from_slice(&gone);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let theirs = dir.path().join("Theirs.aep");
+        std::fs::write(&theirs, &bytes).unwrap();
+        let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
+        let known = |path: &Path| {
+            let (opened, _) = load_ae(path, &defs).unwrap();
+            let model = export::export(&opened.project.stage, &Default::default());
+            (aep::known_fonts(&model.prims), opened.project)
+        };
+        let (said, project) = known(&theirs);
+        assert_eq!(said.get("QTHeitiSC-Light"), Some(&[3, 1]), "{said:?}");
+        let anew = dir.path().join("Anew.aep");
+        save_ae(&project, &mut None, &anew).unwrap();
+        let saved = std::fs::read(&anew).unwrap();
+        let named = places(&saved, &gone);
+        assert!(!named.is_empty());
+        for at in named {
+            let rest = &saved[at + gone.len()..];
+            assert!(rest.starts_with(b") /1 3 /2 1 >>"), "{:?}", &rest[..20]);
+        }
+        assert_eq!(known(&anew).0, said);
     }
 
     /// Footage that is not where the project says is found beside it. Saved in the same

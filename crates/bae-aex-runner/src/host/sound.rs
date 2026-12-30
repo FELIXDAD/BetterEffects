@@ -38,7 +38,7 @@ fn refused(error: i64) -> ae::PF_Err {
 /// `count` samples of `pcm` as the plug-in wants them: it is stereo at its rate, -1 to
 /// 1, and may be shorter (silence after it). AE (26.2.1) goes by whole 16-bit
 /// samples: both sides are cut to them, their mean and its upper 8 bits too.
-fn form(pcm: &[f32], count: usize, bytes: i32, channels: i32, kind: i32) -> Vec<u8> {
+pub(super) fn form(pcm: &[f32], count: usize, bytes: i32, channels: i32, kind: i32) -> Vec<u8> {
     let mut out = Vec::with_capacity(count * (bytes * channels) as usize);
     let whole = |v: f32| (v * 32768.0).round().clamp(-32768.0, 32767.0) as i32;
     for i in 0..count {

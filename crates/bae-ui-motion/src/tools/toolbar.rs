@@ -628,7 +628,7 @@ fn puppet_options(
 
 /// AE's Add menu of the shape and pen tools: `(item id, English title)`;
 /// `None` is a separator.
-const ADD_MENU: &[Option<(&str, &str)>] = &[
+pub(crate) const ADD_MENU: &[Option<(&str, &str)>] = &[
     Some(("group", "Group (empty)")),
     Some(("rect", "Rectangle")),
     Some(("ellipse", "Ellipse")),
@@ -724,6 +724,24 @@ pub(crate) fn add_menu_items(ui: &mut Ui, cx: &mut PanelContext<'_>, o: &ToolOpt
     };
     let session = common::session(cx.resources);
     let targets = add_targets(cx.stage, &session);
+    {
+        let mut s = session.lock();
+        for target in &targets {
+            if let Some(layer) = query::owning_layer(cx.stage, target) {
+                s.open_groups
+                    .extend([layer.to_string(), format!("{layer}#contents")]);
+                for group in target.ancestors().chain(std::iter::once(target.clone())) {
+                    if cx
+                        .stage
+                        .prim(&group)
+                        .is_some_and(|p| p.is_a(&PrimType::SHAPE_GROUP))
+                    {
+                        s.open_groups.push(format!("{layer}#{group}"));
+                    }
+                }
+            }
+        }
+    }
     let mut params = json!({"targets": targets, "item": item});
     match item {
         "fill" => params["color"] = json!(o.fill.color),

@@ -23,6 +23,12 @@ pub trait EffectParams: Send + Sync {
     }
     /// The parameter's AE name (English).
     fn name(&self, match_name: &str, id: u32) -> Option<String>;
+    /// The Chinese names of the effect's parameters, by id, where they are not
+    /// the English ones.
+    fn chinese_names(&self, match_name: &str) -> Vec<(u32, String)> {
+        let _ = match_name;
+        Vec::new()
+    }
     /// How many parameters AE lists for the effect (`None`: an effect the
     /// app does not know). BAE's own helper parameters (a layer
     /// parameter's Input Stage menu) are not among them.
@@ -98,6 +104,31 @@ pub(crate) fn effect_params() -> Option<Arc<dyn EffectParams>> {
 /// ([`EffectParams::default_names`]).
 pub fn default_effect_names(match_name: &str) -> Vec<String> {
     effect_params().map_or_else(Vec::new, |p| p.default_names(match_name))
+}
+
+/// What effect `match_name` can be called whose name is `name`: this first, and
+/// in the other languages while nobody renamed it, each with whether that is
+/// for a Chinese interface.
+pub fn effect_names(match_name: &str, name: &str) -> Vec<(String, bool)> {
+    let defaults = default_effect_names(match_name);
+    let others = bae_model::effect::names_elsewhere(&defaults, name);
+    // (English comes first.)
+    let chinese = |name: &str| {
+        defaults
+            .get(1)
+            .is_some_and(|zh| name.starts_with(zh.as_str()))
+    };
+    let names = std::iter::once(name.to_owned()).chain(others);
+    names
+        .map(|n| (chinese(&n), n))
+        .map(|(zh, n)| (n, zh))
+        .collect()
+}
+
+/// The Chinese names of effect `match_name`'s parameters, by id, where they are
+/// not the English ones ([`EffectParams::chinese_names`]).
+pub fn chinese_param_names(match_name: &str) -> Vec<(u32, String)> {
+    effect_params().map_or_else(Vec::new, |p| p.chinese_names(match_name))
 }
 
 /// Makes the pseudo effect `effect` known to the app, if it is one and new: a project or a preset

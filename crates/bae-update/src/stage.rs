@@ -100,6 +100,7 @@ pub(crate) fn unpack(
         added: Vec::new(),
         keep: keep.map(str::to_owned),
         kept: None,
+        gone: Vec::new(),
         files,
         starts: 0,
         returns: 0,

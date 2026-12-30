@@ -166,6 +166,12 @@ fn render_offscreen(
         bae_ui::settings::apply(&prefs);
         app.insert_resource(Arc::new(bae_prefs::PrefsStore::new(prefs)));
     }
+    // `BAE_SMOKE_FRAMES=<folder>`: what the frame gallery keeps and shows is there, and in
+    // `quick-apply.json` what Quick Apply keeps.
+    if let Some(folder) = std::env::var_os("BAE_SMOKE_FRAMES").map(std::path::PathBuf::from) {
+        bae_ui_motion::register_quick_apply(app, folder.join("quick-apply.json"));
+        bae_ui_motion::register_frame_gallery(app, folder);
+    }
     let mut renderer = UiRenderer::new(gpu, format);
     // Always the default layout: smoke tests never read or write user state.
     let mut workspace = Workspace::new(app, bae_ui::WorkbenchState::default());
@@ -459,13 +465,27 @@ fn parse_panels(text: &str) -> Vec<(bae_ui::PanelId, egui::Vec2)> {
 
 /// `a,b{"x":1,"y":2},c` → `a`, `b{"x":1,"y":2}`, `c`: commas inside JSON
 /// parameters do not split.
-/// `BAE_SMOKE_POINTER=<x>,<y>[,down|up][,cmd]|…`: one pointer step per frame
+/// `BAE_SMOKE_POINTER=<x>,<y>[,down|up|right][,cmd|shift]|…`: one pointer step per frame
 /// from frame 1 on (screenshots of a drag in progress, e.g. a panel tab
-/// dragged over a drop zone). `cmd` holds Command (macOS) / Ctrl.
+/// dragged over a drop zone). `cmd` holds Command (macOS) / Ctrl, `right` clicks with the right
+/// button. `type:<letters>` types, `key:<name>` presses a key.
 fn smoke_pointer(script: &str, frame: u32) -> Vec<egui::Event> {
     let Some(step) = smoke_step(script, frame) else {
         return Vec::new();
     };
+    if let Some(text) = step.strip_prefix("type:") {
+        return vec![egui::Event::Text(text.to_owned())];
+    }
+    if let Some(key) = step.strip_prefix("key:").and_then(egui::Key::from_name) {
+        let event = |pressed| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        return vec![event(true), event(false)];
+    }
     let mut parts = step.split(',').map(str::trim);
     let (Some(Ok(x)), Some(Ok(y))) = (
         parts.next().map(str::parse::<f32>),
@@ -474,23 +494,32 @@ fn smoke_pointer(script: &str, frame: u32) -> Vec<egui::Event> {
         return Vec::new();
     };
     let pos = egui::pos2(x, y);
-    let modifiers = if parts.clone().any(|p| p == "cmd") {
-        egui::Modifiers::COMMAND
-    } else {
-        egui::Modifiers::NONE
+    let holds = |name| parts.clone().any(|p| p == name);
+    let modifiers = match (holds("cmd"), holds("shift")) {
+        (true, _) => egui::Modifiers::COMMAND,
+        (_, true) => egui::Modifiers::SHIFT,
+        _ => egui::Modifiers::NONE,
     };
     let mut events = vec![
         egui::Event::ModifiersChanged(modifiers),
         egui::Event::PointerMoved(pos),
     ];
+    let mut button = |button, pressed| {
+        events.push(egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        });
+    };
     for part in parts {
-        if let pressed @ ("down" | "up") = part {
-            events.push(egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: pressed == "down",
-                modifiers,
-            });
+        match part {
+            "down" | "up" => button(egui::PointerButton::Primary, part == "down"),
+            "right" => {
+                button(egui::PointerButton::Secondary, true);
+                button(egui::PointerButton::Secondary, false);
+            }
+            _ => {}
         }
     }
     events

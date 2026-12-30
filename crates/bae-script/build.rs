@@ -21,6 +21,7 @@ const SCRIPTS: &[(&str, &[&str])] = &[
             "src/puppet.js",
             "src/globals.js",
             "src/members.js",
+            "src/names.js",
         ],
     ),
 ];

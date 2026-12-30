@@ -47,6 +47,23 @@ impl Plane {
         }
     }
 
+    /// Something in `layer`, whose space is `inner` there.
+    pub(super) fn inside(layer: &EvaluatedLayer, inner: DMat4) -> Self {
+        Plane {
+            to_comp: layer.world_matrix * inner,
+            three_d: is_3d(layer),
+        }
+    }
+
+    /// Where its point `p` is in the composition; `None` behind the camera.
+    pub(super) fn seen(&self, view: &View, p: DVec3) -> Option<DVec2> {
+        let world = self.to_comp.transform_point3(p);
+        match view.camera.filter(|_| self.three_d) {
+            Some((camera, size)) => camera.project(world, size),
+            None => Some(world.truncate()),
+        }
+    }
+
     /// The point `z` deep in it that shows at `at`.
     pub(super) fn under(&self, view: &View, at: Pos2, z: f64) -> Option<DVec3> {
         let p = view.to_comp(at);
@@ -65,12 +82,7 @@ impl Plane {
 /// Where the point `p` of the input of `layer`'s effects is in the composition;
 /// `None` behind the camera.
 pub(super) fn in_comp(layer: &EvaluatedLayer, view: &View, p: DVec3) -> Option<DVec2> {
-    let plane = Plane::of(layer);
-    let world = plane.to_comp.transform_point3(p);
-    match view.camera.filter(|_| plane.three_d) {
-        Some((camera, size)) => camera.project(world, size),
-        None => Some(world.truncate()),
-    }
+    Plane::of(layer).seen(view, p)
 }
 
 /// Whose controls a panel draws over its picture, and where the pointer moves

@@ -218,7 +218,20 @@ impl PropertiesPanel {
         now: Time,
     ) {
         rule(ui);
+        let top = ui.cursor().top();
         prop_section(ui, tr("Layer Contents"), None);
+        let at = pos2(ui.max_rect().left() + PROP_VALUE, top);
+        let mut add = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(at, vec2(72., PROP_ROW_H)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let options = crate::tools::shared(cx.resources).lock().options.clone();
+        let enabled =
+            !bae_ui::read_only::locked(ui) && !layers.iter().any(|l| query::is_locked(cx.stage, l));
+        add.add_enabled_ui(enabled, |ui| {
+            crate::tools::toolbar::add_menu(ui, cx, &options, true)
+        });
         ui.add_space(5.0);
         contents_tree(ui, cx, session, layers);
         let stage = cx.stage;

@@ -238,6 +238,43 @@ unsafe extern "C" fn dispose(options: ae::AEGP_LayerRenderOptionsH) -> ae::A_Err
     ok()
 }
 
+/// A copy of the options at `handle`, a handle of its own.
+///
+/// # Safety
+/// As [`options_mut`].
+pub(super) unsafe fn copied(
+    handle: ae::AEGP_LayerRenderOptionsH,
+) -> Option<ae::AEGP_LayerRenderOptionsH> {
+    // SAFETY: as the caller accepts.
+    let copy = *unsafe { options_mut(handle) }?;
+    Some(Box::into_raw(Box::new(copy)).cast())
+}
+
+/// # Safety
+/// `options` is from [`copied`] or [`some_options`], disposed of once.
+pub(super) unsafe fn dispose_options(options: ae::AEGP_LayerRenderOptionsH) {
+    // SAFETY: as the caller says.
+    unsafe { dispose(options) };
+}
+
+/// Options for a layer no project has.
+#[cfg(test)]
+pub(super) fn some_options() -> ae::AEGP_LayerRenderOptionsH {
+    let time = ae::A_Time { value: 0, scale: 1 };
+    let options = Options {
+        upstream: false,
+        alone: true,
+        layer: 1,
+        effects: ALL,
+        time,
+        step: time,
+        world: ae::AEGP_WorldType_8 as ae::AEGP_WorldType,
+        downsample: [1, 1],
+        matte: ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode,
+    };
+    Box::into_raw(Box::new(options)).cast()
+}
+
 /// A setter and getter of one field of the options.
 macro_rules! field {
     ($set:ident, $get:ident, $ty:ty, $field:ident) => {
@@ -348,7 +385,7 @@ unsafe extern "C" fn render_layer_v4(
 
 /// AEGP_RenderAndCheckoutLayerFrame: the render BAE sent, else a receipt
 /// without a world (the render is noted).
-unsafe extern "C" fn render_layer(
+pub(super) unsafe extern "C" fn render_layer(
     options: ae::AEGP_LayerRenderOptionsH,
     _: ae::AEGP_RenderSuiteCheckForCancel,
     _: ae::AEGP_CancelRefcon,
@@ -815,6 +852,11 @@ type Region = unsafe extern "C" fn(ae::AEGP_FrameReceiptH, *mut ae::A_LRect) -> 
 /// the asynchronous render and its cancel after RenderAndCheckoutLayerFrame.
 fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
     let [frame, enough, has_changed, worthwhile] = super::pictures::render_slots();
+    let later = [
+        (2, slot!(super::later::render_layer, Later)),
+        (3, slot!(super::later::cancel, Cancel)),
+    ];
+    let later = later.into_iter().take(async_slots);
     table(
         stubs_of(ae::kAEGPRenderSuite),
         &[
@@ -846,10 +888,40 @@ fn render_table(async_slots: usize) -> [Stub; STUB_SLOTS] {
             ),
             (8 + async_slots, has_changed),
             (9 + async_slots, worthwhile),
+            (10 + async_slots, slot!(rendered_elsewhere, Elsewhere)),
             (11 + async_slots, slot!(receipt_guid, Guid)),
-        ],
+            (6 + async_slots, super::item_sound::slot_of_render_suite()),
+        ]
+        .into_iter()
+        .chain(later)
+        .collect::<Vec<_>>(),
     )
 }
+
+/// AEGP_CheckinRenderedFrame: a frame the plug-in drew itself, for AE's cache. AE (26.2.1)
+/// refused ours, and BAE has no use for one.
+unsafe extern "C" fn rendered_elsewhere(
+    _: ae::AEGP_RenderOptionsH,
+    _: *const ae::AEGP_TimeStamp,
+    _: ae::A_u_long,
+    _: ae::AEGP_PlatformWorldH,
+) -> ae::A_Err {
+    crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err)
+}
+
+type Elsewhere = unsafe extern "C" fn(
+    ae::AEGP_RenderOptionsH,
+    *const ae::AEGP_TimeStamp,
+    ae::A_u_long,
+    ae::AEGP_PlatformWorldH,
+) -> ae::A_Err;
+type Later = unsafe extern "C" fn(
+    ae::AEGP_LayerRenderOptionsH,
+    ae::AEGP_AsyncFrameReadyCallback,
+    ae::AEGP_AsyncFrameRequestRefcon,
+    *mut ae::AEGP_AsyncRequestId,
+) -> ae::A_Err;
+type Cancel = unsafe extern "C" fn(ae::AEGP_AsyncRequestId) -> ae::A_Err;
 
 /// The Render suite up to version 3: frames of comps alone. (The time a project is at came with
 /// version 2, the ids of frames with version 3.)
@@ -861,10 +933,15 @@ fn old_render_table(version: u32) -> [Stub; STUB_SLOTS] {
         (2, slot!(receipt_world, ReceiptWorld)),
         (3, slot!(rendered_region, Region)),
         (4, enough),
+        (5, super::item_sound::slot_of_render_suite()),
     ];
     if version >= 2 {
         slots.push((6, slot!(super::script::current_timestamp, Stamp)));
-        slots.extend([(7, has_changed), (8, worthwhile)]);
+        slots.extend([
+            (7, has_changed),
+            (8, worthwhile),
+            (9, slot!(rendered_elsewhere, Elsewhere)),
+        ]);
     }
     if version >= 3 {
         slots.push((10, slot!(receipt_guid, Guid)));

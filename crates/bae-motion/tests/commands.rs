@@ -1234,7 +1234,8 @@ fn comp_settings_resize_keeps_layers_in_place_and_undo_restores() {
 }
 
 /// A comp's default camera keeps its zoom when the comp is resized (AE 26.2.1: 1080 across made
-/// 2160 is still seen with 1500), and one with a place of its own its place around the middle.
+/// 2160 is still seen with 1500) and goes as far as the layers do, turned or not: by half the
+/// change from the middle, not at all from the top left, as a script resizes it.
 #[test]
 fn a_resized_comp_keeps_its_default_camera() {
     let mut fx = Fx::new();
@@ -1253,16 +1254,35 @@ fn a_resized_comp_keeps_its_default_camera() {
     assert_eq!(kept(&fx, "position"), None);
     resize(&mut fx, json!({"width": 1000, "pixel_aspect": 2.0}));
     assert_eq!(kept(&fx, "zoom"), of_1920);
+    // (In the middle, where it is by itself.)
+    assert_eq!(kept(&fx, "position"), None);
     let at = |v: [f64; 3]| Some(Value::Vec3(v));
+    let zoom = 1920.0 * 50.0 / 36.0;
+    resize(&mut fx, json!({"width": 1200, "anchor": "top_left"}));
+    assert_eq!(kept(&fx, "position"), at([500.0, 1080.0, -zoom]));
+    assert_eq!(kept(&fx, "point_of_interest"), at([500.0, 1080.0, 0.0]));
     fx.run(
         "attr.set",
-        json!({"path": comp, "attr": "default_camera:position", "value": {"type": "vec3", "value": [500, 1080, -900]}}),
+        json!({"path": comp, "attr": "default_camera:position", "value": {"type": "vec3", "value": [300, 1000, -900]}}),
     );
-    resize(
-        &mut fx,
-        json!({"width": 1200, "height": 2000, "anchor": "top_left"}),
+    resize(&mut fx, json!({"width": 1000, "height": 2000}));
+    assert_eq!(kept(&fx, "position"), at([200.0, 920.0, -900.0]));
+    assert_eq!(
+        kept(&fx, "point_of_interest"),
+        at([400.0, 1000.0, 0.0]),
+        "by half"
     );
-    assert_eq!(kept(&fx, "position"), at([600.0, 1000.0, -900.0]));
+    resize(&mut fx, json!({"width": 700, "anchor": "bottom_right"}));
+    assert_eq!(kept(&fx, "position"), at([-100.0, 920.0, -900.0]));
+    resize(&mut fx, json!({"pixel_aspect": 1.0}));
+    assert_eq!(kept(&fx, "position"), at([-100.0, 920.0, -900.0]));
+    // Cropped, as the layers, too.
+    fx.run(
+        "comp.crop",
+        json!({"comp": comp, "rect": [150, 25, 350, 175]}),
+    );
+    assert_eq!(kept(&fx, "position"), at([-250.0, 895.0, -900.0]));
+    assert_eq!(kept(&fx, "zoom"), of_1920);
 }
 
 #[test]
@@ -2707,6 +2727,44 @@ fn set_expressions_edits_several_properties_in_one_step() {
         )
         .is_err()
     );
+}
+
+/// AE 26.2.1: the next number is the one after the highest, whatever was removed or renamed.
+#[test]
+fn text_animators_are_numbered() {
+    use bae_motion::text_animators::{animators_of, shown_name};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let text = fx.layer(&comp, "text", json!({"text": "Hello"}));
+    let add = |fx: &mut Fx| {
+        let params = json!({"layers": [text], "property": "opacity"});
+        fx.run("text.animate", params);
+    };
+    let names = |fx: &Fx| -> Vec<String> {
+        let all = animators_of(&fx.stage, &text);
+        all.iter().map(|a| shown_name(&fx.stage, a)).collect()
+    };
+    let name = |fx: &mut Fx, at: usize, name: &str| {
+        let path = &animators_of(&fx.stage, &text)[at];
+        let value = json!({"type": "string", "value": name});
+        let params = json!({"path": path, "attr": "name", "value": value});
+        fx.run("attr.set", params);
+    };
+    for _ in 0..3 {
+        add(&mut fx);
+    }
+    assert_eq!(names(&fx), ["Animator 1", "Animator 2", "Animator 3"]);
+    let first = animators_of(&fx.stage, &text).remove(0);
+    fx.run("prim.delete", json!({"path": first}));
+    add(&mut fx);
+    assert_eq!(names(&fx), ["Animator 2", "Animator 3", "Animator 4"]);
+    name(&mut fx, 2, "Mine");
+    // As the window made them before: they go by their place.
+    name(&mut fx, 0, "");
+    name(&mut fx, 1, "");
+    assert_eq!(names(&fx), ["Animator 1", "Animator 2", "Mine"]);
+    add(&mut fx);
+    assert_eq!(names(&fx)[3], "Animator 3");
 }
 
 #[test]
@@ -4236,6 +4294,48 @@ fn a_path_parameter_starts_on_the_layers_mask() {
     let value = |id| fx.value(&effect, &bae_model::effect::param_attr(id));
     assert_eq!(value(1), Some(Value::PrimRef(mask)));
     assert_eq!((value(2), value(3), value(4)), (None, None, None));
+}
+
+/// AE 26.2's Quick Apply with no layer to go on: the effect is on a new comp-size solid, or on an
+/// adjustment layer at the given place, in one step.
+#[test]
+fn an_effect_with_no_layer_goes_on_a_new_one() {
+    let mut fx = Fx::new();
+    let defs = std::sync::Arc::new(bae_app::Registry::<bae_model::EffectDef>::new());
+    let def = bae_model::EffectDef {
+        match_name: "Glow".into(),
+        name: "Glow".into(),
+        category: String::new(),
+        plugin: None,
+        params: Vec::new(),
+        thread_safe: true,
+        gpu: false,
+    };
+    let owner = bae_app::Owner::plugin("test");
+    defs.register(owner, "glow".to_owned(), def).unwrap();
+    bae_motion::effect::register_effect_commands(&mut fx.reg, defs);
+    let comp = fx.comp();
+    let old = fx.layer(&comp, "solid", json!({}));
+    let layers = |fx: &Fx| bae_motion::query::comp_layers(&fx.stage, &comp);
+    let kind = |fx: &Fx, l: &PrimPath| bae_motion::query::layer_kind(&fx.stage, l).unwrap();
+    let new = json!({"comp": comp, "name": "Glow"});
+    fx.run(
+        "effect.apply",
+        json!({"match_name": "Glow", "new_layer": new}),
+    );
+    let now = layers(&fx);
+    assert_eq!((now.len(), &now[1]), (2, &old));
+    assert_eq!(kind(&fx, &now[0]), "solid");
+    assert_eq!(bae_motion::effect::effects_of(&fx.stage, &now[0]).len(), 1);
+    let new = json!({"comp": comp, "name": "Glow", "adjustment": true, "index": 1});
+    fx.run(
+        "effect.apply",
+        json!({"match_name": "Glow", "new_layer": new}),
+    );
+    let now = layers(&fx);
+    assert_eq!((now.len(), &now[2]), (3, &old));
+    assert_eq!(kind(&fx, &now[1]), "adjustment");
+    assert_eq!(bae_motion::effect::effects_of(&fx.stage, &now[1]).len(), 1);
 }
 
 /// An AE preset's effect the app does not define (a pseudo effect carrying
