@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub(crate) mod auto_reload;
 mod decoder;
 pub(crate) mod locate;
+mod svg;
 mod verify;
 pub(crate) use decoder::Decoder;
 pub use decoder::DecoderDialog;
@@ -198,6 +199,10 @@ fn import_into(
     for project in projects {
         crate::dialogs::ae_import::import_path(cx, project);
     }
+    let (svgs, paths): (Vec<_>, Vec<_>) = paths
+        .into_iter()
+        .partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")));
+    svg::import(cx, svgs);
     let paths: Vec<PathBuf> = paths.into_iter().cloned().collect();
     if paths.is_empty() {
         return;
@@ -293,7 +298,7 @@ fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed
 
 /// The extensions of what File > Import takes beside pictures, films and sounds.
 pub fn other_extensions() -> impl Iterator<Item = &'static str> {
-    bae_import::other_extensions().chain([bae_interop_ae::AEP_EXTENSION])
+    bae_import::other_extensions().chain([bae_interop_ae::AEP_EXTENSION, "svg"])
 }
 
 /// Where File > Import puts the items: the folder selected in the Project
@@ -860,6 +865,16 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Import As:", "导入为："),
     ("Create Composition", "创建合成"),
     ("Render Queue Complete", "渲染队列已完成"),
+    ("Import SVG", "导入 SVG"),
+    ("Invalid or unsupported SVG.", "SVG 文件无效或不支持。"),
+    (
+        "SVG is too large or deeply nested.",
+        "SVG 文件过大或嵌套过深。",
+    ),
+    (
+        "Skipped SVG elements or attributes",
+        "已跳过的 SVG 元素或属性",
+    ),
     ("Import File", "导入文件"),
     ("After Effects Project...", "After Effects 项目..."),
     ("Import Multiple Files", "导入多个文件"),
@@ -897,6 +912,11 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
         "bae.media/import-formats",
         Arc::new(verify::FormatWarmUp),
     );
+}
+
+#[test]
+fn svg_available_for_shape_import() {
+    assert!(other_extensions().any(|e| e == "svg"));
 }
 
 #[cfg(all(test, windows))]
