@@ -258,3 +258,48 @@ fn precomp_switches_blend_the_footage_inside() {
         assert_eq!(mixed(&data), blends, "{switches:?}");
     }
 }
+
+#[test]
+fn a_tall_png_keeps_its_layer_coordinates_at_both_ends() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("strip.png");
+    let mut data = RED.repeat(16 * 15000);
+    data.extend(BLUE.repeat(16 * 15000));
+    bae_render::png_out::write_rgba8(
+        &path,
+        &ImageData {
+            width: 16,
+            height: 30000,
+            format: TextureFormat::Rgba8Unorm,
+            bytes_per_row: 64,
+            data,
+        },
+    )
+    .unwrap();
+    let mut scene = SceneBuilder::new();
+    let comp = scene.comp("main", 8, 8, FPS, FPS.frame_to_time(1)).unwrap();
+    let asset = scene
+        .footage_asset("strip", &path, None, Some([16, 30000]))
+        .unwrap();
+    let layer = scene
+        .layer(&comp, "image", "footage", Some(&asset))
+        .unwrap();
+    scene
+        .set(&layer, "transform:anchor_point", Value::Vec3([0.; 3]))
+        .unwrap();
+    let mut renderer = Renderer::new(gpu);
+    for (offset, expected) in [(4., RED), (29988., BLUE)] {
+        scene
+            .set(
+                &layer,
+                "transform:position",
+                Value::Vec3([-4., -offset, 0.]),
+            )
+            .unwrap();
+        let pixels = preview(&mut renderer, &scene, &comp, 0);
+        assert_eq!(&pixels[144..148], &expected);
+    }
+}

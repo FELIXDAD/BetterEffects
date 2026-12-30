@@ -815,6 +815,14 @@ impl MediaGpu {
         request: &FrameRequest,
     ) -> Result<GpuFrame, MediaError> {
         let (frame, part, ink) = (&compact.frame, compact.part, compact.ink);
+        if frame.width.max(frame.height) > self.ctx.limits().max_texture_dimension_2d {
+            let mut effective = *request;
+            if compact.as_stored {
+                // Compact has already applied the alpha interpretation.
+                effective.alpha_override = None;
+            }
+            return self.upload_large(frame, &effective, part);
+        }
         if !compact.as_stored {
             let frame = self.upload(frame, request)?;
             return Ok(GpuFrame { part, ink, ..frame });
@@ -935,6 +943,9 @@ impl MediaGpu {
                 frame.format
             )));
         }
+        if frame.width.max(frame.height) > self.ctx.limits().max_texture_dimension_2d {
+            return self.upload_large(frame, request, None);
+        }
         let source_alpha = request.alpha_override.unwrap_or(frame.alpha);
         let (pass, alpha) = AlphaPass::new(request, source_alpha);
         let d = downscale_of(request);
@@ -1005,6 +1016,129 @@ impl MediaGpu {
             self.ctx.queue().submit([encoder.finish()]);
             uploading.until_done();
             Ok(gpu_frame)
+        })
+    }
+
+    /// Upload only tiles the device can hold. The normal conversion pass
+    /// premultiplies before averaging and counts partial samples at the
+    /// picture edges. Tile boundaries are exact multiples of the step.
+    #[cold]
+    fn upload_large(
+        &self,
+        frame: &CpuFrame,
+        request: &FrameRequest,
+        part: Option<crate::compact::Part>,
+    ) -> Result<GpuFrame, MediaError> {
+        let [width, height] = part.map_or([frame.width, frame.height], |p| p.picture);
+        let [left, top] = part.map_or([0, 0], |p| p.origin);
+        let limit = self.ctx.limits().max_texture_dimension_2d;
+        let d = downscale_of(request).max(width.max(height).div_ceil(limit));
+        if d > 16
+            || left > width
+            || top > height
+            || frame.width > width - left
+            || frame.height > height - top
+            || frame.data.len() != frame.expected_len()
+        {
+            return Err(MediaError::Unsupported(format!(
+                "invalid or oversized {width}×{height} picture"
+            )));
+        }
+        let (pass, alpha) = AlphaPass::new(request, request.alpha_override.unwrap_or(frame.alpha));
+        let target = if request.full_floats && frame.format == PixelFormat::Rgba32Float {
+            wgpu::TextureFormat::Rgba32Float
+        } else {
+            WORKING_FORMAT
+        };
+        let storage = wgpu::TextureUsages::STORAGE_BINDING;
+        let texture = self.texture(width.div_ceil(d), height.div_ceil(d), target, storage)?;
+        let tile = limit.min(2048) / d * d;
+        let tw = tile.min(width);
+        let th = (tile.min(1024) / d * d).min(height);
+        let format = frame.format.upload_format();
+        let raw = self.texture(tw, th, format, wgpu::TextureUsages::empty())?;
+        let view = raw.create_view(&Default::default());
+        let converted = self.texture(tw.div_ceil(d), th.div_ceil(d), target, storage)?;
+        let bpp = frame.format.bytes_per_pixel() as usize;
+        let mut scratch = Vec::new();
+        let _timed = timing::Timed::new(Stage::Convert);
+        for y in (0..height).step_by(th as usize) {
+            let h = th.min(height - y);
+            for x in (0..width).step_by(tw as usize) {
+                let w = tw.min(width - x);
+                let x0 = x.max(left);
+                let x1 = (x + w).min(left + frame.width);
+                let y0 = y.max(top);
+                let y1 = (y + h).min(top + frame.height);
+                // Unwritten regions of a new texture are transparent.
+                if x0 >= x1 || y0 >= y1 {
+                    continue;
+                }
+                let bytes = w as usize * h as usize * bpp;
+                let stride = frame.bytes_per_row() as usize;
+                let data = if w == frame.width && x == left && y0 == y && y1 == y + h {
+                    let start = (y - top) as usize * stride;
+                    &frame.data[start..start + bytes]
+                } else {
+                    // A cropped picture has transparent margins. Restore
+                    // only those of this tile, never a full-size duplicate.
+                    scratch.clear();
+                    scratch.resize(bytes, 0);
+                    let count = (x1 - x0) as usize * bpp;
+                    for row in y0..y1 {
+                        let src = (row - top) as usize * stride + (x0 - left) as usize * bpp;
+                        let dst = ((row - y) * w + x0 - x) as usize * bpp;
+                        scratch[dst..dst + count].copy_from_slice(&frame.data[src..src + count]);
+                    }
+                    &scratch[..]
+                };
+                let uploading = self.uploading_within(
+                    bytes as u64,
+                    crate::memory::room_for_uploads().min(32 << 20),
+                )?;
+                let mut region = transfer::TextureRegion::full(&raw);
+                region.size.width = w;
+                region.size.height = h;
+                transfer::upload_texture(&self.ctx, &raw, region, data)?;
+                let mut encoder = self
+                    .ctx
+                    .device()
+                    .create_command_encoder(&Default::default());
+                self.record_convert(
+                    &mut encoder,
+                    &view,
+                    format,
+                    (w, h, d, Orientation::default()),
+                    &converted,
+                    pass,
+                )?;
+                let mut dst = texture.as_image_copy();
+                dst.origin = wgpu::Origin3d {
+                    x: x / d,
+                    y: y / d,
+                    z: 0,
+                };
+                encoder.copy_texture_to_texture(
+                    converted.as_image_copy(),
+                    dst,
+                    wgpu::Extent3d {
+                        width: w.div_ceil(d),
+                        height: h.div_ceil(d),
+                        depth_or_array_layers: 1,
+                    },
+                );
+                self.ctx.queue().submit([encoder.finish()]);
+                uploading.until_done();
+            }
+        }
+        Ok(GpuFrame {
+            channels: None,
+            ink: None,
+            part: None,
+            texture,
+            alpha,
+            color: frame.color.clone(),
+            pixel_aspect: frame.pixel_aspect,
         })
     }
 
@@ -1732,6 +1866,145 @@ mod tests {
                 assert!(computed.data == drawn.data, "{luma:?} {sub:?} 1/{d}");
             }
         }
+    }
+
+    fn sample_picture(width: u32, height: u32) -> CpuFrame {
+        CpuFrame {
+            width,
+            height,
+            format: PixelFormat::Rgba8,
+            data: vec![255; width as usize * height as usize * 4],
+            alpha: AlphaMode::Opaque,
+            color: ColorInfo::srgb(),
+            pixel_aspect: PixelAspect::SQUARE,
+        }
+    }
+
+    #[test]
+    fn oversized_stills_cover_the_last_row_and_respect_cropped_alpha() {
+        let Some(ctx) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let limit = ctx.limits().max_texture_dimension_2d;
+        let gpu = MediaGpu::new(ctx);
+        let request = FrameRequest {
+            compact: true,
+            ..FrameRequest::new(0)
+        };
+        let width = limit + 15;
+        let mut frame = sample_picture(width, 3);
+        frame.alpha = AlphaMode::Straight;
+        for px in frame.data.chunks_exact_mut(4) {
+            px.copy_from_slice(&[255, 0, 0, 128]);
+        }
+        let part = crate::compact::Part {
+            origin: [1, 1],
+            picture: [width + 2, 5],
+        };
+        let picture = Compact::of_part(frame, part, &request);
+        let frame = gpu.upload_compact(&picture, &request).unwrap();
+        assert!(frame.part.is_none());
+        let back = gpu.read_back(&frame).unwrap();
+        assert_eq!((back.width, back.height), ((width + 2).div_ceil(2), 3));
+        for (x, y, want) in [
+            (0, 0, 0.1255),
+            (512, 1, 0.502),
+            (back.width - 2, 1, 0.502),
+            (back.width - 1, 1, 0.),
+            (1, 2, 0.),
+        ] {
+            let [r, _, _, a] = back.pixel_f32(x, y);
+            assert!(
+                (r - want).abs() < 0.001 && (a - want).abs() < 0.001,
+                "{x} {y}: {r} {a}"
+            );
+        }
+        let request = FrameRequest {
+            downscale: 4,
+            ..request
+        };
+        let pixels = sample_picture(1, width);
+        let result = gpu.upload_still(&pixels, &request).unwrap();
+        assert_eq!((result.width(), result.height()), (1, width.div_ceil(4)));
+        assert_eq!(
+            gpu.read_back(&result)
+                .unwrap()
+                .pixel_f32(0, result.height() - 1),
+            [1.; 4]
+        );
+    }
+
+    #[test]
+    #[ignore = "measures the ordinary upload with and without the oversized path"]
+    fn measure_ordinary_still_upload() {
+        let Some(ctx) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let gpu = MediaGpu::new(ctx.clone());
+        let request = FrameRequest {
+            compact: true,
+            ..FrameRequest::new(0)
+        };
+        let picture = Compact::of(sample_picture(1920, 1080), &request);
+        let upload = || {
+            let frame = gpu.upload_compact(&picture, &request).unwrap();
+            ctx.wait_idle().unwrap();
+            assert_eq!(frame.byte_size(), 1920 * 1080 * 4);
+        };
+        upload();
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            upload();
+        }
+        eprintln!(
+            "1920x1080 mean upload {:.3} ms",
+            start.elapsed().as_secs_f64() * 50.
+        );
+    }
+
+    #[test]
+    #[ignore = "large image peak memory and upload time"]
+    fn measure_tall_still_upload() {
+        let Some(ctx) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let gpu = MediaGpu::new(ctx.clone());
+        let request = FrameRequest {
+            compact: true,
+            ..FrameRequest::new(0)
+        };
+        let mut frame = sample_picture(1920, 30000);
+        for px in frame.data[1920 * 4 * 29996..].chunks_exact_mut(4) {
+            px.copy_from_slice(&[0, 255, 0, 255]);
+        }
+        let picture = Compact::of(frame, &request);
+        let start = std::time::Instant::now();
+        let result = gpu.upload_compact(&picture, &request).unwrap();
+        ctx.wait_idle().unwrap();
+        eprintln!(
+            "1920x30000 limit {} upload {:.3} ms, GPU picture {} bytes, peak uploads {} bytes",
+            ctx.limits().max_texture_dimension_2d,
+            start.elapsed().as_secs_f64() * 1000.,
+            result.byte_size(),
+            gpu.uploads().1
+        );
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            eprintln!(
+                "before readback {:?}",
+                status.lines().find(|line| line.starts_with("VmHWM"))
+            );
+        }
+        let d = 30000_u32.div_ceil(ctx.limits().max_texture_dimension_2d);
+        assert_eq!(
+            (result.width(), result.height()),
+            (1920_u32.div_ceil(d), 30000_u32.div_ceil(d))
+        );
+        let image = gpu.read_back(&result).unwrap();
+        assert_eq!(image.pixel_f32(0, 0), [1.; 4]);
+        assert_eq!(
+            image.pixel_f32(image.width - 1, image.height - 1),
+            [0., 1., 0., 1.]
+        );
     }
 
     #[test]
