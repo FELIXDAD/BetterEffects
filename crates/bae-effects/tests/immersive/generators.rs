@@ -78,3 +78,55 @@ fn chromatic_aberration_separates_channels_and_glitch_is_repeatable() {
             .any(|(a, b)| (a[0] - b[0]).abs() > 0.1)
     );
 }
+
+#[test]
+fn vr_generators_transfer_value_without_desaturating_blue() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(96, 48);
+    let input = Pixels::new(rect, |_, _| [0.025, 0.05, 0.1, 0.5]);
+    for (name, mode) in [
+        ("Mettle SkyBox Fractal Noise", 23),
+        ("Mettle SkyBox Color Gradients", 6),
+    ] {
+        let fx = builtin(name);
+        let normal = run(&gpu, F32, fx, vec![], &input, rect, 1.);
+        let mixed = run(
+            &gpu,
+            F32,
+            fx,
+            vec![(mode, Value::Int(22))],
+            &input,
+            rect,
+            1.,
+        );
+        let [r, g, b, _] = normal.get(48, 24);
+        let v = r.max(g).max(b);
+        assert!(v > 0.01);
+        let result = mixed.get(48, 24);
+        for (c, target) in result.into_iter().zip([v * 0.25, v * 0.5, v, 0.5]) {
+            assert!((c - target).abs() < 0.0001);
+        }
+    }
+}
+
+#[test]
+fn vr_gradient_points_repeat_in_eye_pixels() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(640, 360);
+    let input = Pixels::new(rect, |_, _| [0., 0., 0., 1.]);
+    let out = run(
+        &gpu,
+        F32,
+        builtin("Mettle SkyBox Color Gradients"),
+        vec![(2, Value::Int(2))],
+        &input,
+        rect,
+        1.,
+    );
+    for y in [58, 238] {
+        let [red, _, blue, _] = out.get(83, y);
+        assert!(blue > red);
+        let [red, _, blue, _] = out.get(83, y + 61);
+        assert!(red > blue);
+    }
+}
