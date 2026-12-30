@@ -13,6 +13,8 @@ def quant(path,stream,packets):
     q=[]
     if stream['codec_name']=='h264':
         log=subprocess.run(['ffmpeg','-hide_banner','-loglevel','info','-i',path,'-map','0:v:0','-c:v','copy','-bsf:v','trace_headers','-f','null','-'],capture_output=True,check=True).stderr.decode(errors='replace')
+        print("entropy_coding_mode_flag",set(re.findall(r'entropy_coding_mode_flag\s+[^=\n]+=\s*(\d+)',log)))
+        print('picture types',subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries','frame=pict_type','-of','csv=p=0',path]).decode().replace('\n',''))
         base=26
         for field,n in re.findall(r'(pic_init_qp_minus26|slice_qp_delta)\s+[^=\n]+=\s*(-?\d+)',log):
             if field=='pic_init_qp_minus26':
@@ -38,7 +40,7 @@ def quant(path,stream,packets):
                     p+=int.from_bytes(pic[j:j+2],'big')
     print(metric, 'range', (min(q),max(q)), 'mean', round(statistics.mean(q),3),'slices',len(q)) if q else print(metric,'unavailable')
 def compare(path):
-    info=json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=codec_name,codec_tag_string,profile,pix_fmt,color_range,color_space,color_transfer,width,height,avg_frame_rate,duration,has_b_frames:packet=size,pos,flags','-of','json',path]))
+    info=json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=codec_name,codec_tag_string,profile,level,pix_fmt,color_range,color_space,color_transfer,width,height,avg_frame_rate,duration,has_b_frames:packet=size,pos,flags','-of','json',path]))
     stream=info['streams'][0]
     packets=info['packets']
     print(path.name,stream,'frames',len(packets),'keyframes',sum('K' in p['flags'] for p in packets),'Mbps',sum(int(p['size']) for p in packets)*8/float(stream['duration'])/1e6,flush=True)

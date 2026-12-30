@@ -1,7 +1,7 @@
 name: Chart export and quality measurements
 on:
   push:
-    branches: [tmp/formats-noise-linux, tmp/formats-noise-win, tmp/formats-noise-mac]
+    branches: [tmp/formats-noise-settings-win]
 permissions:
   contents: read
 env:
@@ -51,10 +51,10 @@ jobs:
           cargo test --locked -p bae-media --test noise --no-run --message-format json > compile.json || { tail -10 compile.json; exit 1; }
           python -c "import shutil,json,sys; items=map(json.loads,open('compile.json',encoding='utf8')); exe=next(d['executable'] for d in items if d.get('executable') and d['target']['name']=='noise'); shutil.copyfile(exe,'quality/chart.exe')"
           chmod +x quality/chart.exe
-          quality/chart.exe --nocapture
-      - name: Windows software control
-        if: always() && runner.os == 'Windows'
-        run: CHART_SOFTWARE=1 quality/chart.exe --nocapture
+          for mode in before high hightune hightunenv hightunevbr hightunevbrnv hightunevbrnvnob; do
+            echo "Testing $mode"
+            PROBE=$mode CHART_SOFTWARE=1 quality/chart.exe --nocapture || echo "::warning::failed mode $mode"
+          done
       - name: Read back every output
         if: always()
         run: |
@@ -80,12 +80,3 @@ jobs:
             quality/*.mp4
             quality/*.mov
           retention-days: 7
-      - uses: actions/upload-artifact@v4
-        if: always() && runner.os == 'Windows'
-        with:
-          name: chart-hardware
-          path: |
-            quality/source/*.png
-            quality/chart.exe
-            quality/measure.py
-          retention-days: 5

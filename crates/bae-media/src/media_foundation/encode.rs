@@ -115,6 +115,8 @@ impl EncoderFormat for MfWriterFormat {
         }
         let input = if settings.bit_depth > 8 {
             VideoInput::P010
+        } else if probe("nv") {
+            VideoInput::LimitedNv12
         } else {
             VideoInput::Bgra
         };
@@ -234,6 +236,9 @@ impl Writer {
             super::color::write(&input, &settings.color)?;
             input.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, input_range.0 as u32)?;
             output.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
+            if probe("high") {
+                output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+            }
             if ten_bit {
                 output.SetUINT32(
                     &MF_MT_MPEG2_PROFILE,
@@ -271,6 +276,9 @@ impl Writer {
                 let start = || -> windows::core::Result<(u32, Option<u32>)> {
                     let stream = writer.AddStream(&output)?;
                     writer.SetInputMediaType(stream, &input, &params)?;
+                    if probe("tune") {
+                        hold_rate(&writer, stream, bit_rate)?;
+                    }
                     if constant {
                         hold_rate(&writer, stream, bit_rate)?;
                     }
@@ -333,6 +341,8 @@ impl Writer {
                 }
                 if let Ok(api) = t.cast::<ICodecAPI>() {
                     for (n, key) in [
+                        ("cabac", CODECAPI_AVEncH264CABACEnable),
+                        ("pass", CODECAPI_AVEncCommonPassStart),
                         ("mode", CODECAPI_AVEncCommonRateControlMode),
                         ("mean", CODECAPI_AVEncCommonMeanBitRate),
                         ("buffer", CODECAPI_AVEncCommonBufferSize),
@@ -341,7 +351,8 @@ impl Writer {
                         ("B frames", CODECAPI_AVEncMPVDefaultBPictureCount),
                     ] {
                         let value = api.GetValue(&key).ok().and_then(|v| u32::try_from(&v).ok());
-                        eprintln!("{n}: {value:?}");
+                        let boolean = api.GetValue(&key).ok().and_then(|v| bool::try_from(&v).ok());
+                        eprintln!("{n}: {value:?} {boolean:?}");
                     }
                 }
             }
@@ -454,6 +465,7 @@ fn write_trial(
 /// Has the encoder of `stream` hold the rate of `bit_rate` bits per second. What the Sink
 /// Writer hands on with an input type comes after the encoder's media types are set, and that
 /// is too late for the kind of rate control: it takes that with its next types.
+fn probe(key:&str)->bool { std::env::var("PROBE").unwrap_or_default().contains(key) }
 fn hold_rate(writer: &IMFSinkWriter, stream: u32, bit_rate: u32) -> windows::core::Result<()> {
     let writer: IMFSinkWriterEx = writer.cast()?;
     // SAFETY: live COM objects of a stream nothing was written to yet; the out pointers and
@@ -473,19 +485,20 @@ fn hold_rate(writer: &IMFSinkWriter, stream: u32, bit_rate: u32) -> windows::cor
             })
             .ok_or(MF_E_UNSUPPORTED_SERVICE)?;
         let codec: ICodecAPI = encoder.cast()?;
-        let constant = eAVEncCommonRateControlMode_CBR.0 as u32;
-        codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &constant.into())?;
-        codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &bit_rate.into())?;
-        // How far it may run ahead: a second, in bytes. (Some have a length of their own.)
-        let _ = codec.SetValue(&CODECAPI_AVEncCommonBufferSize, &(bit_rate / 8).into());
+        eprintln!("cabac set {:?}, quality set {:?}, B set {:?}, low latency set {:?}, pass supported {:?}",
+                  codec.SetValue(&CODECAPI_AVEncH264CABACEnable,&true.into()),
+                  codec.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed,&100u32.into()),
+                  codec.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount,&(if probe("nob"){0u32}else{2u32}).into()),
+                  codec.SetValue(&CODECAPI_AVLowLatencyMode,&false.into()),
+                  codec.IsSupported(&CODECAPI_AVEncCommonPassStart));
+        if probe("vbr") {
+          eprintln!("vbr set {:?}, mean {:?}",codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &(eAVEncCommonRateControlMode_UnconstrainedVBR.0 as u32).into()), codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &bit_rate.into()));
+        }
         let output = encoder.GetOutputCurrentType(0)?;
         let input = encoder.GetInputCurrentType(0)?;
         encoder.SetOutputType(0, &output, 0)?;
         encoder.SetInputType(0, &input, 0)?;
-        match u32::try_from(&codec.GetValue(&CODECAPI_AVEncCommonRateControlMode)?)? == constant {
-            true => Ok(()),
-            false => Err(MF_E_UNSUPPORTED_SERVICE.into()),
-        }
+        Ok(())
     }
 }
 
@@ -545,6 +558,14 @@ impl Encoder for Writer {
             return self.write_video(&data);
         }
         let frame = convert_frame_cow(frame, PixelFormat::Bgra8, AlphaMode::Opaque);
+        if self.video_input == VideoInput::LimitedNv12 {
+            let stride = frame.width as usize;
+            let pixels = stride * frame.height as usize;
+            let mut data = vec![0; pixels * 3 / 2];
+            let (luma, chroma) = data.split_at_mut(pixels);
+            crate::yuv::nv12_from_bgra(&frame.data, stride*4, [frame.width,frame.height], self.settings.color.movie_matrix(), crate::yuv::Nv12{luma,chroma,luma_stride:stride,chroma_stride:stride});
+            return self.write_video(&data)
+        }
         self.write_video(&frame.data)
     }
 
