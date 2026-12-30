@@ -94,6 +94,55 @@ fn reply(status: u16, mime: &str, bytes: Vec<u8>, csp: &str) -> Response<Vec<u8>
         .expect("validated HTTPS origins")
 }
 
+// WebView2 can send a speculative request before NavigationStarting cancels
+// the navigation. Install this filter before loading any package code.
+#[cfg(windows)]
+fn filter(web: &WebView, local: String, page: Arc<WebPage>) -> wry::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+    };
+    use webview2_com::{WebResourceRequestedEventHandler, take_pwstr};
+    use windows_core::{PWSTR, w};
+    use wry::WebViewExtWindows;
+
+    // SAFETY: the WebView, handler and environment belong to this UI thread.
+    unsafe {
+        let view = web.webview();
+        let denied =
+            web.environment()
+                .CreateWebResourceResponse(None, 403, w!("Forbidden"), w!(""))?;
+        view.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
+        let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let allowed = || -> windows_core::Result<bool> {
+                let mut uri = PWSTR::null();
+                args.Request()?.Uri(&mut uri)?;
+                let url = take_pwstr(uri);
+                if url.starts_with(&local) {
+                    return Ok(true); // wry routes the package to serve().
+                }
+                let mut kind = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT;
+                args.ResourceContext(&mut kind)?;
+                Ok(kind != COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
+                    && !page.revoked.load(Ordering::Acquire)
+                    && page.permissions.network.iter().any(|site| {
+                        let origin = site.strip_suffix(":443").unwrap_or(site);
+                        url.get(..origin.len())
+                            .is_some_and(|s| s.eq_ignore_ascii_case(origin))
+                            && url.as_bytes().get(origin.len()) == Some(&b'/')
+                    }))
+            };
+            if !allowed().unwrap_or(false) {
+                args.SetResponse(&denied)?;
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        view.add_WebResourceRequested(&handler, &mut token)?;
+    }
+    Ok(())
+}
+
 pub(super) fn create(
     window: &winit::window::Window,
     [x, y, w, h]: [f64; 4],
@@ -110,6 +159,8 @@ pub(super) fn create(
         "bae-panel://"
     };
     let navigation = format!("{prefix}{entry}");
+    #[cfg(windows)]
+    let local = format!("{prefix}{host}/");
     let (tx, calls) = mpsc::sync_channel::<Call>(32);
     let text = Arc::new(AtomicBool::new(false));
     let focus = text.clone();
@@ -169,6 +220,8 @@ pub(super) fn create(
         use wry::WebViewBuilderExtWindows as _;
         builder.with_browser_accelerator_keys(false)
     };
+    #[cfg(not(windows))]
+    let builder = builder.with_url(format!("bae-panel://{entry}"));
     let web = builder
         .with_incognito(true)
         .with_devtools(false)
@@ -185,10 +238,11 @@ pub(super) fn create(
         .with_download_started_handler(|_, _| false)
         .with_initialization_script_for_main_only(include_str!("bridge.js"), false)
         .with_asynchronous_custom_protocol("bae-panel".into(), move |_, req, res| serve(req, res))
-        .with_url(format!("bae-panel://{entry}"))
         .build_as_child(window)?;
     #[cfg(windows)]
     let keys = {
+        filter(&web, local, page.clone())?;
+        web.load_url(&format!("{prefix}{entry}"))?;
         let (send, keys) = mpsc::sync_channel(16);
         let editing = text.clone();
         super::pass_on_alt_f4(
