@@ -9,6 +9,7 @@ and says where their answers differ.
     run.py keep                           After Effects' answers to tests/examiner/ae-26.2.1.tsv
     run.py pack-reader <library> <new directory>   prepare the AEIO measurement kit, without starting AE
     run.py pack-pulse <library> <new directory>    prepare a separate stereo PCM kit
+    run.py pack-writer <library> <new directory>   prepare the output options probe
 
 `<library>`: the examiner as cargo built it. Answers go to $EXAMINER_WORK (target/examiner).
 """
@@ -102,6 +103,18 @@ def pack_reader(library, destination, sound=False):
 
 def pack_pulse(library, destination):
     pack_reader(library, destination, sound=True)
+
+
+def pack_writer(library, destination):
+    """Separate entry and fixture. Output format selection requires the host's UI."""
+    out = pathlib.Path(destination)
+    out.mkdir(parents=True, exist_ok=False)
+    name = "BAE Cells"
+    entry = pascal("WriterMain")
+    pipl = resource([(b"kind", b"AEgx"), (b"name", pascal(name)), (b"catg", pascal("General Plugin")),
+                     (b"ma64", entry), (b"mi64", entry)])
+    make_bundle(library, out / "plug-ins", name, "AEgx", "org.bae.examiner.cells", pipl)
+    shutil.copyfile(here / "writer.jsx", out / "writer.jsx")
 
 
 def answers(host):
@@ -283,4 +296,5 @@ def keep():
 if __name__ == "__main__":
     work.mkdir(parents=True, exist_ok=True)
     {"ae": ae, "bae": bae, "used": used, "diff": diff, "keep": keep,
-     "pack-reader": pack_reader, "pack-pulse": pack_pulse}[sys.argv[1]](*sys.argv[2:])
+     "pack-reader": pack_reader, "pack-pulse": pack_pulse,
+     "pack-writer": pack_writer}[sys.argv[1]](*sys.argv[2:])
