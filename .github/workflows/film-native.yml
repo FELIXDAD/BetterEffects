@@ -1,0 +1,108 @@
+name: Native AVI and SVG 014
+on:
+  push:
+    branches: [tmp/formats-native2-mac, tmp/formats-native2-win]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: 1
+jobs:
+  media:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [${{ endsWith(github.ref, '-mac') && 'macos-15' || 'windows-latest' }}]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 25
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ runner.os }}-formats-native
+          save-if: 'false'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: System codecs
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $media = Get-WindowsFeature Server-Media-Foundation
+          $media | Select-Object Name,InstallState
+          if ($media -and !$media.Installed) { Install-WindowsFeature Server-Media-Foundation }
+      - name: Isolate test data
+        run: |
+          mkdir -p evidence/svg
+          python -m pip install -q --only-binary=:all: 'av>=17,<18' numpy pillow
+          python -c 'from pathlib import Path; print("AVI_DIR="+str(Path("avi").resolve())); print("AUDIO_FILES="+str(Path("evidence/audio").resolve())); print("PHOTO_DIR="+str(Path("evidence/photos").resolve())); print("BAE_HOME="+str(Path("isolated").resolve()))' >> "$GITHUB_ENV"
+          if [[ "$RUNNER_OS" == Windows ]]; then python -m pip install -q comtypes; fi
+      - name: System preview
+        if: runner.os == 'macOS'
+        run: |
+          swift native/preview.swift || qlmanage -t -s 240 -o evidence/svg native/*.svg
+      - name: OpenDML writer, WAV and optional component
+        if: runner.os == 'Windows'
+        run: |
+          python native/libs.py
+          cp native/avi.rs crates/bae-media/tests/check_avi.rs
+          cargo test --locked --release -p bae-media --test check_avi -- --nocapture
+      - name: Windows Media Foundation reader
+        if: always() && runner.os == 'Windows'
+        run: |
+          cmake -S native -B reader
+          cmake --build reader --config Release
+          (cd avi && ../reader/Release/reader.exe)
+      - name: Independent video and sample comparison
+        if: always() && runner.os == 'Windows'
+        run: python native/avi.py
+      - name: Remove test AVIs and WAVs
+        if: always() && runner.os == 'Windows'
+        run: rm -f avi/{long,ntsc,mono}.{avi,wav}
+      - name: Native writer and animation tests
+        if: always()
+        run: |
+          cargo test --locked --release -p bae-media --test images animated_webp_keeps_unequal_delays_and_rewinds
+          cargo test --locked --release -p bae-media --lib -- written_animation_preserves_alpha_disposal_and_duration avi_interleaves_pcm
+      - name: Shipping executable
+        if: always()
+        run: cargo xtask size --no-breakdown --json evidence/after.json
+      - name: Windows menu and GIF rate
+        if: always() && runner.os == 'Windows'
+        run: python -u tools/windows/film_probe.py target/release/bae.exe --zh
+      - name: Same-toolchain SVG baseline
+        if: always()
+        run: |
+          git restore --source=4e8464ca317 -- crates/bae-ui-motion/src/import.rs crates/bae-ui-motion/src/import
+          cargo xtask size --no-breakdown --json evidence/no-svg.json
+      - name: Revisit native readers
+        if: always()
+        run: |
+          git restore --source=59f4547e3ef -- crates Cargo.lock
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+      - name: Windows UI availability
+        if: always() && runner.os == 'Windows'
+        run: |
+          BAE_HOME="$BAE_HOME-empty" cargo test --locked -p bae-ui-motion --lib -- h264_422_10_import standalone_audio_formats_have_file_extensions
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: film-${{ runner.os }}
+          path: |
+            evidence/zh/**/*.png
+            evidence/svg/*.png
+            evidence/photos/mac/*.png
+            evidence/photos/*.heic
+            evidence/photos/same.jpg
+            evidence/*.json
+          retention-days: 7

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="63.5mm" height="42.333333mm" viewBox="0 0 240 160">
+ <defs>
+  <linearGradient id="ink"><stop offset="0" style="stop-color:#ffbc31"/><stop offset="1" style="stop-color:#cc3151"/></linearGradient>
+  <linearGradient id="mark" xlink:href="#ink" x1="30" y1="0" x2="210" y2="0" gradientUnits="userSpaceOnUse"/>
+ </defs>
+ <rect width="240" height="160" fill="midnightblue"/>
+ <g transform="translate(0 6)" id="layer1"><path style="fill:url(#mark);stroke:white;stroke-width:2;stroke-linejoin:round" d="M30 112 86 26 122 73 148 47 210 112Z"/>
+ <path style="fill:none;stroke:#e6eeff;stroke-width:3;stroke-dasharray:10,6;stroke-dashoffset:4" d="M30 130H210"/></g>
+</svg>
