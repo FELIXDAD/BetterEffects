@@ -1,0 +1,10 @@
+win-package: of a0d9a3bf1c87e21fb60d871a6439341293d4c6e7 (Merge fix/roto-tests-apart into try/0211b (#3140: try)), 23:57 UTC
+ok 1529s release build, bae is 52504576 bytes
+ok package
+| Artifact | Size | Budget | Headroom | Result |
+| `BAE-0.2.10-x86_64-windows.zip` | 28.90 MiB (30,300,439 B) | 20.00 MiB | -8.90 MiB (-44.5%) | over (not enforced) |
+| `BAE-0.2.10-x86_64-windows` (unpacked) | 64.19 MiB (67,307,678 B) | 53.00 MiB | -11.19 MiB (-21.1%) | over (not enforced) |
+| `bae.exe` (app) | 50.07 MiB (52,504,576 B) | 51.00 MiB | +0.93 MiB (1.8%) | PASS |
+ok what the package needs
+ok smoke: smoke test passed: 30 frames 1280×720 offscreen in 14170.6 ms (472.35 ms/frame) on Microsoft Basic Render Driver (D3D12, software)
+win-package: done, 29 minutes, 00:26 UTC

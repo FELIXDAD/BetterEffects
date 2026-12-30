@@ -1,0 +1,9 @@
+2026-12-30T00:26:28.125968Z  INFO bae_shell::startup: BAE 0.2.10 (x86_64-windows, release)
+2026-12-30T00:26:28.133382Z  INFO bae_plugin::module: plugins loaded: org.bae.crosshatch, org.bae.crt-screen, org.bae.duotone, org.bae.entrances, org.bae.flowing-gradient, org.bae.halftone, org.bae.honeycomb, org.bae.light-leak, org.bae.loops, org.bae.motion-grid, org.bae.pixel-dither, org.bae.prism-split, org.bae.text-motion
+2026-12-30T00:26:28.199875Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T00:26:28.200363Z  INFO bae_aex: AE plug-ins: 0 effects
+2026-12-30T00:26:28.579655Z  INFO bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T00:26:28.579953Z  WARN bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T00:26:28.586698Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T00:26:29.202059Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (1003.9 ms)
+smoke test passed: 30 frames 1280×720 offscreen in 14170.6 ms (472.35 ms/frame) on Microsoft Basic Render Driver (D3D12, software)
