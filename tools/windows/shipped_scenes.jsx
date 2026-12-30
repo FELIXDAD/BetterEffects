@@ -206,4 +206,11 @@ solid3d("point light", function (c, r) { cast(r); deep(r.star, 2); light(c, "POI
 solid3d("mirror", function (c, r) { deep(r.star, 2); var m = r.floor.property("ADBE Material Options Group"); set(m, "ADBE Reflection Coefficient", 90); set(m, "ADBE Glossiness Coefficient", 80); light(c, "POINT", {}); });
 solid3d("glass", function (c, r) { deep(r.star, 4); var m = r.star.property("ADBE Material Options Group"); set(m, "ADBE Transparency Coefficient", 60); set(m, "ADBE Index of Refraction", 1.4); light(c, "SPOT", {}); });
 
+// What huge_controls::a_shadow_far_away_is_the_same_moved draws: an inner shadow, an outer glow and a shadow far away.
+each([[12, 0, 2], [12, 40, 1], [12, 100, 2], [60, 0, 1], [60, 40, 2]], function (k) { each([0, 704], function (far) {
+  var v = { "innerShadow/localLightingAngle": 180, "innerShadow/chokeMatte": 40, "innerShadow/blur": k[0], "outerGlow/glowTechnique": k[2], "outerGlow/chokeMatte": k[1], "outerGlow/blur": k[0] };
+  if (far) { v["dropShadow/distance"] = far; v["dropShadow/chokeMatte"] = k[1]; v["dropShadow/blur"] = k[0]; }
+  style("far " + k.join(" ") + (far ? " with" : " without"), v);
+}); });
+
 made.join("\n") + "\n" + failed.join("\n");
