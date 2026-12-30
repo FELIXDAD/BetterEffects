@@ -22,13 +22,14 @@ const GAP: f32 = 6.0;
 
 /// What is installed as the page needs it, and what it was made of. (That is kept: another one
 /// cannot take its place in the memory, and pass for it.)
+#[expect(clippy::rc_buffer, reason = "two of them are the service's own")]
 pub(crate) struct Entries {
     installed: Arc<Vec<Installed>>,
     updates: Arc<Vec<Update>>,
     pinned: Arc<BTreeSet<String>>,
     catalog: Option<Arc<Catalog>>,
     language: &'static str,
-    all: Arc<Vec<Entry>>,
+    all: Arc<[Entry]>,
 }
 
 /// Where `plugin` is listed first: as the market has it, else as its manifest says.
@@ -44,7 +45,7 @@ fn place(catalog: Option<&Catalog>, plugin: &Installed) -> Shelf {
 
 impl MarketPanel {
     /// What is installed. Made anew only when something of it is another: there can be hundreds.
-    pub(crate) fn entries(&mut self, service: &Service) -> Arc<Vec<Entry>> {
+    pub(crate) fn entries(&mut self, service: &Service) -> Arc<[Entry]> {
         let (installed, updates, pinned, sizes, catalog) = {
             let s = service.state();
             let shared = (s.installed.clone(), s.updates.clone(), s.pinned.clone());
@@ -91,7 +92,7 @@ impl MarketPanel {
                 pinned: pinned.contains(id),
             }
         };
-        let all = Arc::new(installed.iter().map(entry).collect::<Vec<_>>());
+        let all: Arc<[Entry]> = installed.iter().map(entry).collect();
         self.entries = Some(Entries {
             installed,
             updates,
