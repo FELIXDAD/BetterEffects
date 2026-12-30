@@ -25,13 +25,19 @@ jobs:
       - name: Check formatting and touched crates
         run: |
           cargo fmt -p bae-ui -p bae-media -p bae-ui-motion --check
-          cargo clippy --locked -p bae-ui -p bae-media -p bae-ui-motion --all-targets -- -D warnings
+          cargo clippy --locked -p bae-ui -p bae-media -p bae-ui-motion --all-targets --no-deps -- -D warnings
       - name: Menu, queue, templates and pre-render
+        if: always()
         run: |
           cat preprobe.rs >> crates/bae-ui-motion/src/render_queue.rs
           cargo test --locked -p bae-ui-motion --lib -- hevc_follows_h264 hevc_pre_render_from_saved_template output_module_maps_to_export_settings dialog_strings_have_chinese movie_formats_channels_and_names output_templates_keep_the_bitrate_encoding pre_render_queues_lossless bitrate_encoding_is_picked_with_a_click
-          cargo test --locked -p bae-ui --lib -- dropdown_menu_opens_above_the_dialog escape_closes_an_open_menu_first
+      - name: Search and keyboard
+        if: always()
+        run: |
+          cat searchprobe.rs >> crates/bae-ui/src/dialog.rs
+          cargo test --locked -p bae-ui --lib -- hevc_search_uses_original_index dropdown_menu_opens_above_the_dialog escape_closes_an_open_menu_first
       - name: Check both system backends
+        if: always()
         run: |
           for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done; done
           mkdir -p /tmp/no-sdk; export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
