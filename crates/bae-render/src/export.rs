@@ -65,6 +65,10 @@ fn export_sound(
         format.rate,
         format.channels.clamp(1, 2),
         pcm,
+        job.settings
+            .compression
+            .as_deref()
+            .filter(|v| !matches!(*v, "none" | "default")),
     )
     .map_err(media_error)?;
     for (index, &(frame, time)) in job.times.iter().enumerate() {
@@ -1531,10 +1535,11 @@ impl ExportSettings {
                     || self.format == ExportFormat::Aiff && self.audio.bits == 32
                     || matches!(self.format, ExportFormat::M4a | ExportFormat::Mp3)
                         && !matches!(self.audio.rate, 44100 | 48000)
-                    || self
-                        .compression
-                        .as_deref()
-                        .is_some_and(|c| !matches!(c, "none" | "default"))
+                    || self.compression.as_deref().is_some_and(|c| {
+                        !matches!(c, "none" | "default")
+                            && !bae_media::wav::bitrates(self.format.name(), self.audio.channels)
+                                .contains(&c)
+                    })
                 {
                     return Err(RenderError::Other(format!(
                         "invalid {} audio settings",

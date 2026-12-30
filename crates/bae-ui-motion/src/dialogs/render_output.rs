@@ -779,7 +779,7 @@ fn video_options(format: ExportFormat, channels: Channels) -> Option<SubDialog> 
 fn audio_options(format: ExportFormat) -> Option<SubDialog> {
     match format {
         ExportFormat::H264 | ExportFormat::Hevc => Some(SubDialog::H264 { tab: 1 }),
-        ExportFormat::Wav => Some(SubDialog::Wav),
+        f if f.is_audio() => Some(SubDialog::Wav),
         f if f.is_quicktime() => Some(SubDialog::QuickTime { tab: 1 }),
         _ => None,
     }
@@ -1570,6 +1570,9 @@ impl OutputModule {
                                     .changed()
                                 {
                                     a.channels = if i == 0 { 1 } else { 2 };
+                                    if format == ExportFormat::M4a && cfg!(target_os = "macos") {
+                                        self.o.compression = None;
+                                    }
                                 }
                             } else {
                                 dialog::fixed_dropdown(ui, "om-rate", "", 90.0);
@@ -1786,7 +1789,7 @@ fn sub_dialog(
         SubDialog::Targa { .. } => tr("Targa Options"),
         SubDialog::Png => tr("PNG Options"),
         SubDialog::Exr => "OpenEXR Options",
-        SubDialog::Wav => "WAV Options",
+        SubDialog::Wav => ae_format_label(opts.format),
     };
     let [w, h] = size.unwrap_or([0, 0]);
     let fps = mbps(fps.unwrap_or(30.0));
@@ -1819,9 +1822,27 @@ fn sub_dialog(
                     ui.set_min_height(PAGE_H + 176.0);
                     dialog::group_box(ui, GroupTitle::Text(tr("Basic Audio Settings")), |ui| {
                         option_row(ui, 70.0, tr("Audio Codec:"), |ui| {
-                            ui.label(tr("Uncompressed"));
+                            ui.label(match opts.format {
+                                ExportFormat::Mp3 => "MP3",
+                                ExportFormat::M4a => "AAC",
+                                _ => tr("Uncompressed"),
+                            });
                         });
                     });
+                    let rates = bae_media::wav::bitrates(opts.format.name(), opts.audio.channels);
+                    if !rates.is_empty() {
+                        option_row(ui, 120.0, tr("Bitrate [kbps]:"), |ui| {
+                            let choices: Vec<_> = rates.iter().map(|r| Choice::Item(r)).collect();
+                            let mut i = rates
+                                .iter()
+                                .position(|&s| Some(s) == opts.compression.as_deref())
+                                .unwrap_or(rates.len() - 1);
+                            if dialog::dropdown(ui, "audio-rate", &mut i, &choices, 90.0).changed()
+                            {
+                                opts.compression = Some(rates[i].to_owned());
+                            }
+                        });
+                    }
                 });
             }
             SubDialog::H264 { tab } | SubDialog::QuickTime { tab } => {

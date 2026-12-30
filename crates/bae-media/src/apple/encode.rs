@@ -322,6 +322,7 @@ impl AudioFile {
     pub(crate) fn new(
         path: &Path,
         settings: &crate::export::AudioEncodeSettings,
+        bps: u32,
     ) -> Result<Self, MediaError> {
         if settings.codec != "aac" {
             return Err(MediaError::Unsupported(settings.codec.clone()));
@@ -335,7 +336,7 @@ impl AudioFile {
                     let message = e.localizedDescription().to_string();
                     platform_error(Some(&e), Some(path.to_owned()), message)
                 })?;
-            let audio = super::audio_input::AudioInput::add(&writer, settings)?;
+            let audio = super::audio_input::AudioInput::add(&writer, settings, Some(bps))?;
             if !writer.startWriting() {
                 return Err(writer_error(&writer, "cannot start AAC encoding"));
             }
@@ -476,7 +477,7 @@ impl AvWriterEncoder {
             let audio = settings
                 .audio
                 .as_ref()
-                .map(|a| super::audio_input::AudioInput::add(&writer, a))
+                .map(|a| super::audio_input::AudioInput::add(&writer, a, None))
                 .transpose()?;
             // MPEG-4 files have no such track.
             let timecode = if is_mp4(path) {
