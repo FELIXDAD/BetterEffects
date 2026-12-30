@@ -2131,6 +2131,15 @@ impl Runner {
         Ok(runner)
     }
 
+    /// A visible runner for controls that also draw before the user clicks.
+    /// Track its windows so that a modal dialog on mouse-up can outlive the
+    /// normal timeout for a control event.
+    pub fn start_for_shared_controls(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
+        let mut runner = Self::start_for_user(program, plugin)?;
+        runner.plugin = Some(plugin.to_owned());
+        Ok(runner)
+    }
+
     fn started(program: &Path, plugin: Option<&Path>, unseen: bool) -> Result<Runner, RunnerError> {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
@@ -3185,6 +3194,16 @@ pub(crate) fn layer_of(id: u32) -> CompLayer {
         keys: None,
         definitions: Vec::new(),
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn shared_controls_keep_the_plugin_for_window_tracking() {
+    let program = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32/where.exe");
+    let plugin = Path::new("example.aex");
+    let runner = Runner::start_for_shared_controls(&program, plugin).unwrap();
+    assert!(runner.is_for_user() && !runner.is_unseen());
+    assert_eq!(runner.plugin.as_deref(), Some(plugin));
 }
 
 #[cfg(test)]

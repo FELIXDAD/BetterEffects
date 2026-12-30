@@ -272,17 +272,42 @@ const QUIET_FOR: std::time::Duration = std::time::Duration::from_secs(120);
 /// A runner that answers quiet questions, its plug-in loaded.
 struct QuietRunner {
     plugin: std::path::PathBuf,
+    /// The selected controls share a visible runner, separate from passive updates.
+    editor: bool,
     runner: Arc<Mutex<Option<Runner>>>,
     asked: Instant,
 }
 
 static QUIET: Mutex<Vec<QuietRunner>> = Mutex::new(Vec::new());
 
+/// Opt in one plug-in file. Drawing its custom controls on the user's
+/// desktop pays for GLOBAL_SETUP before the first click. Its own startup
+/// dialogs may also appear then, so never infer this from a plug-in name.
+fn share_editor(
+    action: DialogAction,
+    params: &[ParamDescriptor],
+    plugin: &std::path::Path,
+    selected: Option<&std::path::Path>,
+) -> bool {
+    let DialogAction::Event(event) = action else {
+        return false;
+    };
+    event.over.is_none()
+        && selected == Some(plugin)
+        && plugin.is_absolute()
+        && params.iter().any(|p| {
+            p.index == event.param
+                && p.ui.control
+                && matches!(p.kind, ParamKind::NoData | ParamKind::ArbitraryData { .. })
+        })
+}
+
 /// Asks `plugin` a quiet question in a runner of its own: not the one that
 /// renders, which may be busy with a frame.
 fn ask_quietly(
     plugin: &Plugin,
     dialog: Dialog,
+    editor: bool,
     foreground: impl FnOnce(u32),
 ) -> Result<DialogResult, RunnerError> {
     use std::sync::atomic::Ordering;
@@ -295,10 +320,11 @@ fn ask_quietly(
         let first = all.is_empty();
         let i = all
             .iter()
-            .position(|q| q.plugin == plugin.path)
+            .position(|q| q.plugin == plugin.path && q.editor == editor)
             .unwrap_or_else(|| {
                 all.push(QuietRunner {
                     plugin: plugin.path.clone(),
+                    editor,
                     runner: Arc::default(),
                     asked: Instant::now(),
                 });
@@ -344,7 +370,11 @@ fn ask_quietly(
     let runner = match &mut *runner {
         Some(runner) if runner.alive() && !elsewhere(runner) => runner,
         gone => {
-            let runner = gone.insert(plugin.start_runner()?);
+            let runner = gone.insert(if editor {
+                plugin.started(Runner::start_for_shared_controls)?
+            } else {
+                plugin.start_runner()?
+            });
             if clicked && runner.is_unseen() {
                 // What it opens when it starts is not for the click.
                 let first = Dialog {
@@ -675,7 +705,17 @@ pub fn run(
     };
     let (own, at) = (l.path.clone(), l.time);
     if action.is_quiet() {
-        let asked = ask_quietly(&fx.plugin, dialog, foreground);
+        let editor = cfg!(windows)
+            && matches!(action, DialogAction::Event(_))
+            && share_editor(
+                action,
+                &fx.params,
+                &fx.plugin.path,
+                std::env::var_os("BAE_AEX_SHARE_EDITOR")
+                    .as_deref()
+                    .map(std::path::Path::new),
+            );
+        let asked = ask_quietly(&fx.plugin, dialog, editor, foreground);
         let mut result = asked.map_err(|e| e.to_string())?;
         let ui = own_control.zip(result.ui.take());
         let changes = fx.changes(stage, effect, own, at, &previous, result, true)?;
@@ -773,6 +813,71 @@ fn check_preview(result: DialogResult, error: Option<String>) -> Result<DialogRe
 mod tests {
     use super::*;
     use bae_model::{AuthorId, CommandRegistry};
+
+    #[test]
+    fn only_controls_of_the_selected_file_share_the_editor() {
+        use bae_aex_host::params::{DiskId, ParamName};
+        use bae_aex_host::ui::{Interface, UiEvent, UiEventKind};
+        let button = ParamDescriptor {
+            index: 1,
+            disk_id: DiskId(107),
+            former_id: None,
+            name: ParamName::new("Open").unwrap(),
+            kind: ParamKind::NoData,
+            flags: Default::default(),
+            ui: bae_aex_host::params::ParamUiFlags {
+                control: true,
+                ..Default::default()
+            },
+            custom_ui_size: Some((102, 20)),
+        };
+        let path = std::env::temp_dir().join("editor.aex");
+        let other = path.with_file_name("other.aex");
+        let event = |kind| {
+            DialogAction::Event(UiEvent {
+                param: 1,
+                panel: 0,
+                over: None,
+                kind,
+                frame: [0, 0, 102, 20],
+                scale: 1.0,
+                interface: Interface::DARK,
+                point: [45, 10],
+                clicks: 1,
+                modifiers: Default::default(),
+            })
+        };
+        let uses = |action, param: &ParamDescriptor, selected| {
+            share_editor(action, std::slice::from_ref(param), &path, selected)
+        };
+        for kind in [
+            UiEventKind::Draw,
+            UiEventKind::Hover,
+            UiEventKind::Left,
+            UiEventKind::Click,
+            UiEventKind::Drag { last: false },
+            UiEventKind::Drag { last: true },
+        ] {
+            let action = event(kind);
+            assert!(uses(action, &button, Some(&path)));
+            assert!(!uses(action, &button, None));
+            assert!(!uses(action, &button, Some(&other)));
+        }
+        assert!(!uses(DialogAction::Update, &button, Some(&path)));
+        assert!(!uses(DialogAction::New, &button, Some(&path)));
+        let draw = event(UiEventKind::Draw);
+        let relative = std::path::Path::new("editor.aex");
+        let mut data = button;
+        data.kind = ParamKind::ArbitraryData {
+            arb_type: 1,
+            default_flat: vec![],
+        };
+        assert!(uses(draw, &data, Some(&path)));
+        data.ui.control = false;
+        assert!(!uses(draw, &data, Some(&path)));
+        data.ui.control = true;
+        assert!(!share_editor(draw, &[data], relative, Some(relative)));
+    }
 
     #[test]
     fn empty_reply_reports_failed_input_but_cancel_is_not_an_error() {
