@@ -52,6 +52,21 @@ jobs:
           git switch --detach 25cb470e9ef
           focused animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers recent_script_shortcut_repeats_only_the_first_available_entry runs_with_the_session_and_reports_alerts catalog_doc_is_up_to_date ae_default_shortcuts_of_working_commands_are_bound 2>&1 |tee "$out/menu.log"|tail -35 || failures=1
           focused animation_menu_cost_for_500_selected_text_layers --ignored 2>&1 |tee "$out/menu-time.log"|tail -20 || failures=1
+          git switch --detach 8022f499fb6
+          git restore --source afc9f82f6eb --worktree -- crates/bae-media/tests/audio.rs
+          bench_audio() {
+            cargo --config 'profile.test.package.bae-media.opt-level=2' test --locked -p bae-media --test audio -- time_twenty_tracks_on_a_44100_hz_device --ignored --nocapture
+          }
+          if cargo test --locked -p bae-motion --lib -- project_audio_rate_uses_the_ae_field_and_undo 2>&1 |tee "$out/rate-red.log"|tail -18; then failures=1; fi
+          if cargo test --locked -p bae-media --test audio -- project_mix_rate_limits_bandwidth_without_changing_the_output_clock 2>&1 |tee "$out/mix-red.log"|tail -18; then failures=1; fi
+          bench_audio 2>&1 |tee "$out/old-time.log"|tail -14 || failures=1
+          git restore --worktree -- crates/bae-media/tests/audio.rs
+          git switch --detach afc9f82f6eb
+          cargo test --locked -p bae-motion --lib -- project_audio_rate_ settings_go_to_the_project_prim_in_one_step 2>&1 |tee "$out/rate.log"|tail -25 || failures=1
+          cargo test --locked -p bae-media --test audio -- project_mix_rate_limits_bandwidth_without_changing_the_output_clock sound_that_loops_goes_on_at_the_next_sample 2>&1 |tee "$out/mix.log"|tail -25 || failures=1
+          cargo test --locked -p bae-media --lib -- tone_on_a_silent_layer_plays_seeks_and_bypasses a_file_is_opened_when_it_is_heard what_is_opened_ahead_is_all_that_is_heard 2>&1 |tee "$out/open.log"|tail -25 || failures=1
+          bench_audio 2>&1 |tee "$out/new-time.log"|tail -14 || failures=1
+          focused project_audio_tab_reads_the_stored_rate 2>&1 |tee "$out/audio-tab.log"|tail -18 || failures=1
           df -h .
           exit "$failures"
       - name: Check the affected UI crates
@@ -64,6 +79,9 @@ jobs:
           cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-model -p bae-motion -p bae-render -p bae-interop-ae --all-targets -- -D warnings 2>&1 | tee "$out/lint.log" | tail -80 || failures=1
           git switch --detach 25cb470e9ef
           cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-motion -p bae-catalog --all-targets -- -D warnings 2>&1 | tee "$out/menu-lint.log" | tail -60 || failures=1
+          git switch --detach afc9f82f6eb
+          cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-motion -p bae-media -p bae-model --all-targets -- -D warnings 2>&1 | tee "$out/audio-lint.log" | tail -60 || failures=1
+          git switch --detach 25cb470e9ef
           for v in CC CXX AR RANLIB; do export "${v}_x86_64_pc_windows_msvc=$PWD/tools/ci/no_cc.sh"; done
           cargo clippy --locked --no-deps --keep-going --target x86_64-pc-windows-msvc -p bae-shell --all-targets -- -D warnings 2>&1 | tee "$out/shell.log" | tail -100 || failures=1
           df -h .
