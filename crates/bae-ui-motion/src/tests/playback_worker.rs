@@ -1873,6 +1873,108 @@ fn the_green_bar_has_what_is_still_so() {
     same(&p, changed, "undone and done again");
 }
 
+/// Keep playing between edits. Both writers can commit before the next
+/// poll, and undoing one should still show what the other wrote.
+#[test]
+fn playback_undo_restores_the_picture_with_two_authors() {
+    use bae_model::{AuthorId, Value};
+    use serde_json::json;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 6);
+    let _colors = stay_as_in(&p.h.stage);
+    let frame = |p: &mut Playing| {
+        let until = crate::tests::hang_deadline();
+        for at in [0, 1, 2] {
+            while !p.shows(at) {
+                assert!(Instant::now() < until, "{}", p.worker.debug_state());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let shown = p.worker.shown_texture().unwrap();
+        bae_gpu::transfer::read_texture(&gpu, &shown.texture)
+            .unwrap()
+            .data
+    };
+    let local = p.h.author.clone();
+    let peer = AuthorId::new("user:peer").unwrap();
+    let edit = |p: &mut Playing, author: &AuthorId, attr: &str, value: Value| {
+        p.h.reg
+            .execute(
+                &mut p.h.stage,
+                author,
+                "attr.set",
+                json!({"path":p.solid,"attr":attr,"value":value}),
+            )
+            .unwrap();
+    };
+    let first = frame(&mut p);
+    edit(&mut p, &local, "transform:opacity", Value::Float(40.));
+    let local_only = frame(&mut p);
+    assert!(local_only != first);
+    p.h.stage.undo(&local).unwrap();
+    assert!(frame(&mut p) == first);
+    edit(
+        &mut p,
+        &peer,
+        "transform:position",
+        Value::Vec3([120., 90., 0.]),
+    );
+    let peer_only = frame(&mut p);
+    assert!(peer_only != first);
+    p.h.stage.undo(&peer).unwrap();
+    assert!(frame(&mut p) == first);
+    edit(&mut p, &local, "transform:opacity", Value::Float(40.));
+    edit(
+        &mut p,
+        &peer,
+        "transform:position",
+        Value::Vec3([120., 90., 0.]),
+    );
+    let both = frame(&mut p);
+    assert!(both != peer_only && both != local_only);
+    for _ in 0..20 {
+        p.h.stage.undo(&local).unwrap();
+        assert!(frame(&mut p) == peer_only);
+        p.h.stage.redo(&local).unwrap();
+        assert!(frame(&mut p) == both);
+    }
+    p.h.stage.undo(&peer).unwrap();
+    assert!(frame(&mut p) == local_only);
+}
+
+/// One continuous 4K playback, including frame preparation and delivery
+/// through the same bounded preview cache used while playing in the viewer.
+#[test]
+#[ignore = "4K playback timing"]
+fn measure_continuous_playback_4k() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    const FRAMES: i64 = 600;
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, FRAMES);
+    p.h.run(
+        "comp.set_settings",
+        serde_json::json!({"comp":p.path,"width":3840,"height":2160}),
+    );
+    p.worker.set_ram_budget(768 << 20);
+    let _colors = stay_as_in(&p.h.stage);
+    let now = Instant::now();
+    p.pass(1, |_| {});
+    let seconds = now.elapsed().as_secs_f64();
+    let shown = p.worker.shown_texture().unwrap();
+    assert_eq!(
+        [shown.texture.width(), shown.texture.height()],
+        [3840, 2160]
+    );
+    eprintln!(
+        "4K playback: {FRAMES} frames in {seconds:.3} seconds, {:.3} fps, {} drawn",
+        FRAMES as f64 / seconds,
+        p.worker.frames_rendered()
+    );
+}
+
 /// What the interface waits for while a value is dragged in a comp of many layers with all of
 /// its frames in RAM, and how long after a change its picture shows.
 /// `cargo test --release -p bae-ui-motion --lib a_drag_with -- --ignored --nocapture`
