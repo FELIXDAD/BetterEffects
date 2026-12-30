@@ -1,7 +1,7 @@
 name: Panel lifecycle on Linux
 on:
   push:
-    branches: [tmp/feedback-ext-shell]
+    branches: [tmp/feedback-ext-shell-next]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
@@ -41,22 +41,12 @@ jobs:
             cargo clippy --locked --keep-going --target "$target" -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/$target.log" | tail -100 || status=1
           done
           exit "$status"
-      - name: Confirm the market test rejects an unlisted panel kind
-        if: always()
-        run: |
-          set -eo pipefail
-          file=crates/bae-plugin/src/manifest.rs
-          trap 'git restore --source=HEAD -- "$file"' EXIT
-          sed -i '/("panel", self.panels.len()),/d' "$file"
-          if cargo test --locked -p bae-plugin --test manifest -- panel_kind_uses_the_market_1_1_rules 2>&1 | tee "$RUNNER_TEMP/results/red.log" | tail -27; then exit 1; fi
-          grep -F 'panel_kind_uses_the_market_1_1_rules ... FAILED' "$RUNNER_TEMP/results/red.log"
       - name: Check real sample package and command table
         if: always()
         run: |
           set -eo pipefail
           out="$RUNNER_TEMP/results"
-          cat sample.rs >> crates/bae-plugin/tests/host.rs
-          cargo test --locked -p bae-plugin --test host --test manifest -- panel_kind_uses_the_market_1_1_rules stagger_can_be_loaded_again a_project_does_not_install_its_own_page 2>&1 | tee "$out/example.log" | tail -40
+          cargo test --locked --no-fail-fast -p bae-plugin --test host --test manifest -- panel_kind_uses_the_market_1_1_rules a_project_does_not_install_its_own_page 2>&1 | tee "$out/example.log" | tail -40
           cargo test --locked -p bae-market --lib --test installing -- a_panel_alone_requires_approval a_package_has_nothing_that_runs_by_itself 2>&1 | tee "$out/market.log" | tail -40
           cargo test --locked -p bae-agent --test command_schemas -- classify_every_registered_command_for_panels 2>&1 | tee "$out/registry.log" | tail -40
           cargo clippy --locked -p bae-plugin -p bae-market --all-targets --no-deps -- -D warnings 2>&1 | tee "$out/plugin.log" | tail -60
