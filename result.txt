@@ -1,0 +1,36 @@
+linux: of c5db158c01421176d6c2743e9d70156e907a32f3 (Merge aex/frames into next/0.2.12 (#3013: a plug-in is given the frames it asks ), 07:05 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.074s
+ok tools/git: Ran 8 tests in 1.437s
+ok tools/merge-train: Ran 70 tests in 10.229s
+ok tools/progress-web: Ran 15 tests in 4.124s
+RED 101 184s clippy
+error: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates/bae-aex/src/effect/scripts.rs:159:26
+    |
+159 |         run_here(move || drop(woken.lock().send(())));
+    |                          ^^^^^---------------------^
+    |                               |
+    |                               argument has type `std::result::Result<(), std::sync::mpmc::SendError<()>>`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+    = note: `-D dropping-copy-types` implied by `-D warnings`
+--
+error: could not compile `bae-aex` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+ok 93s  -p bae-model: 246 passed, 0 failed, 1 ignored
+ok 74s  -p bae-anim: 232 passed, 0 failed, 1 ignored
+ok 115s  -p bae-motion: 281 passed, 0 failed, 1 ignored
+ok 50s  -p bae-script: 157 passed, 0 failed, 1 ignored
+ok 17s  -p bae-extendscript: 65 passed, 0 failed, 1 ignored
+ok 55s  -p bae-interop-ae: 345 passed, 0 failed, 0 ignored
+ok 14s  -p bae-cep: 45 passed, 0 failed, 0 ignored
+ok 2s  -p bae-catalog: 2 passed, 0 failed, 0 ignored
+ok 53s  -p bae-update -p bae-delta: 35 passed, 0 failed, 1 ignored
+ok 136s  -p bae-host: 34 passed, 0 failed, 0 ignored
+ok 115s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 16s  -p bae-platform: 55 passed, 0 failed, 1 ignored
+ok 76s   -p bae-text  --features bae-gpu/vulkan: 112 passed, 0 failed, 1 ignored
+ok 56s   -p bae-aex --lib  --features bae-gpu/vulkan: 86 passed, 0 failed, 4 ignored
+ok 13s  -p bae-aex-host --lib: 95 passed, 0 failed, 1 ignored
+linux: done, 18 minutes, 07:23 UTC

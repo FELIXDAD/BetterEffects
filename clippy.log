@@ -1,0 +1,15 @@
+    Updating crates.io index
+error: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates/bae-aex/src/effect/scripts.rs:159:26
+    |
+159 |         run_here(move || drop(woken.lock().send(())));
+    |                          ^^^^^---------------------^
+    |                               |
+    |                               argument has type `std::result::Result<(), std::sync::mpmc::SendError<()>>`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+    = note: `-D dropping-copy-types` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(dropping_copy_types)]`
+
+error: could not compile `bae-aex` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
