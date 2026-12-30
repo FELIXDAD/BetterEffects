@@ -1,0 +1,23 @@
+win-a: of b3e5ab1f220a67a8ff40a39025cb2281c1df6e4d (Merge effects/param-numbers-in-ae into next/0.2.12 (#3233: effects with long nam), 08:35 UTC
+ok 359s  -p bae-model: 245 passed, 0 failed, 1 ignored
+ok 191s  -p bae-anim: 233 passed, 0 failed, 1 ignored
+ok 370s  -p bae-motion: 282 passed, 0 failed, 1 ignored
+ok 162s  -p bae-script: 157 passed, 0 failed, 1 ignored
+ok 42s  -p bae-extendscript: 65 passed, 0 failed, 1 ignored
+ok 133s  -p bae-interop-ae: 347 passed, 0 failed, 0 ignored
+ok 35s  -p bae-cep: 42 passed, 0 failed, 0 ignored
+ok 7s  -p bae-catalog: 2 passed, 0 failed, 0 ignored
+ok 130s  -p bae-update -p bae-delta: 36 passed, 0 failed, 1 ignored
+ok 478s  -p bae-host: 32 passed, 0 failed, 0 ignored
+ok 356s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 69s  -p bae-platform: 57 passed, 0 failed, 1 ignored
+ok 203s  -p bae-text: 112 passed, 0 failed, 1 ignored
+ok 66s  -p xtask: 47 passed, 0 failed, 0 ignored
+ok 102s  -p bae-aex --lib: 86 passed, 0 failed, 4 ignored
+ok 8s  -p bae-aex-host --lib: 90 passed, 0 failed, 0 ignored
+ok 12s  -p bae-package: 43 passed, 0 failed, 0 ignored
+ok 80s  -p bae-plugin: 87 passed, 0 failed, 2 ignored
+ok 154s  -p bae-aex-runner --examples: 0 passed, 0 failed, 0 ignored
+ok 28s  -p bae-aex-runner --lib: 198 passed, 0 failed, 3 ignored
+ok 36s  -p bae-aex-runner --test asleep: 1 passed, 0 failed, 0 ignored
+win-a: done, 50 minutes, 09:25 UTC

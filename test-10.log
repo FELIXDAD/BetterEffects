@@ -1,0 +1,45 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7m 52s
+     Running unittests src\lib.rs (target\debug\build\bae-host/d98d31cfc147e24d\out\bae_host-d98d31cfc147e24d.exe)
+
+running 32 tests
+test ae_prefs::tests::the_scripting_preferences_are_taken_over ... ok
+test ae_prefs::tests::the_shortcuts_in_use_are_read ... ok
+test ae_prefs::tests::the_preferences_of_the_newest_after_effects_in_any_language ... ok
+test ae_prefs::tests::every_after_effects_is_listed_and_copies_are_found ... ok
+test aep::tests::a_copy_for_an_older_ae_says_what_is_not_in_it ... ok
+test aep::tests::a_sequence_whose_folder_is_away_is_said_to_be_one_frame ... ok
+test aep::tests::a_text_effect_has_a_font_for_its_text ... ok
+test aep::tests::a_project_of_an_older_ae_is_saved_as_one_of_26 ... ok
+test aep::tests::bae_defines_every_parameter_of_aes_own_effects ... ok
+test aep::tests::an_effect_that_cannot_be_written_stays_in_the_ae_file ... ok
+test aep::tests::a_lut_of_ones_own_goes_next_to_the_ae_project ... ok
+test aep::tests::a_file_written_anew_says_where_the_old_one_is ... ok
+test aep::tests::lumetris_keyframes_are_read_and_written ... ok
+test aep::tests::lumetris_own_data_is_read_and_written_as_ae_has_it ... ok
+test aep::tests::footage_found_beside_the_project_is_known_in_another_folder ... ok
+test aep::tests::what_cannot_be_saved_as_ae_is_grouped_and_capped ... ok
+test copies::tests::copies_are_known_by_their_names ... ok
+test copies::tests::each_untitled_project_has_a_name_of_its_own ... ok
+test file_error::tests::a_name_that_is_too_long_is_named ... ok
+test file_error::tests::broken_projects_are_named_and_explained ... ok
+test file_error::tests::every_sentence_has_chinese ... ok
+test file_error::tests::messages_name_the_file_without_the_raw_cause ... ok
+test file_error::tests::save_failures_are_explained ... ok
+test file_error::tests::shared_folders_that_cannot_be_read_say_why ... ok
+test file_error::tests::templates_that_do_not_open_are_explained ... ok
+test prefs::tests::a_level_becomes_custom_with_its_own_numbers ... ok
+test prefs::tests::every_replacement_has_its_setting ... ok
+test prefs::tests::who_changed_the_memory_settings_before_keeps_them ... ok
+test aep::tests::every_effect_can_be_saved_as_ae_at_its_defaults ... ok
+test view::tests::the_open_comps_of_an_ae_project_are_read_and_written ... ok
+test aep::tests::every_value_of_every_effect_comes_back_from_an_ae_project ... ok
+test aep::tests::texts_of_ae_keep_their_fonts_on_a_computer_without_them ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.90s
+
+   Doc-tests bae_host
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
