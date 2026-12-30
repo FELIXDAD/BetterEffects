@@ -34,9 +34,16 @@ STEPS = [
     ("queue", 3, 3395, "删排队合成后保存并重开 AEP"),
     ("extension", 3, 3320, "扩展安装、执行、撤销、卸载"),
     ("upgrade", 3, 3414, "从正式版 0.2.13 更新"),
+    ("clear", 1, 3374, "三种清除样式和撤销"),
+    ("marker_dark", 1, 3379, "深色标记文字对比度"),
+    ("marker_light", 1, 3379, "浅色标记文字对比度"),
+    ("blend1080", 1, 3385, "1080 屏高混合模式的 38 项"),
+    ("blend768", 1, 3385, "768 屏高混合模式分栏"),
 ]
 MAC_GAPS = {
     "scroll": "原生菜单的滚动范围由桌面系统管理",
+    "blend1080": "Win32 菜单分栏，Mac 使用系统排版",
+    "blend768": "Win32 菜单分栏，Mac 使用系统排版",
     "floating": "此修复仅限 Windows 单屏独立窗口",
     "dark": "此修复针对 Win32 原生菜单",
     "light": "此修复针对 Win32 原生菜单",
@@ -71,6 +78,12 @@ def child(args):
             ok = False
         walk.stop()
     record(args.out / "readback.json", ok=ok, detail=detail)
+
+
+def resolution(width, height):
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    f"Set-DisplayResolution -Width {width} -Height {height} -Force -ErrorAction Stop"],
+                   timeout=15, check=True)
 
 
 def run_step(args, folder, step, seconds):
@@ -185,10 +198,17 @@ def main():
             elif args.trial and not re.search(rf"\(#{pr}[:)]", history):
                 state, detail = "待收", f"#{pr}"
             else:
-                limit = min(390 if step in ("quick", "saving", "upgrade") else 280, int(start + 2320 - then))
+                limit = min(480 if step in ("quick", "saving", "upgrade") else 280, int(start + 2100 - then))
                 if limit < 25:
                     raise TimeoutError("本组已接近 40 分钟，不再启动新窗口")
-                state, detail = run_step(args, folder, step, limit)
+                if step == "blend768":
+                    try:
+                        resolution(1366, 768)
+                        state, detail = run_step(args, folder, step, limit)
+                    finally:
+                        resolution(1920, 1080)
+                else:
+                    state, detail = run_step(args, folder, step, limit)
         except Exception as error:
             traceback.print_exc()
             state, detail = "失败", str(error)
