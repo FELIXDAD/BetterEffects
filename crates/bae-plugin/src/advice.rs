@@ -8,7 +8,8 @@ use std::sync::Once;
 use bae_i18n::{Lang, lang, tr};
 use serde_json::Value;
 
-use crate::package::Package;
+use crate::manifest::EffectDecl;
+use crate::package::{EffectPackage, Package};
 
 /// The categories of the Effect menu that effects of plug-ins can be in. (Those of single makers and
 /// that of what is out of date are not among them.)
@@ -48,8 +49,6 @@ pub struct Advice {
 
 /// All there is to say about `package`.
 pub fn advise(package: &Package) -> Vec<Advice> {
-    static WORDS: Once = Once::new();
-    WORDS.call_once(|| bae_i18n::register_base(ZH.iter().copied()));
     let of = [
         categories(package),
         chinese_names(package),
@@ -61,7 +60,98 @@ pub fn advise(package: &Package) -> Vec<Advice> {
     of.into_iter().flatten().collect()
 }
 
+/// What to say about `package` where people have `before` of it: its number says that it draws
+/// what the older one does, but it may not.
+pub fn since(package: &Package, before: &Package) -> Option<Advice> {
+    let (old, new) = (before.version(), package.version());
+    if new <= old || !same_major(old, new) {
+        return None;
+    }
+    let changed = before.effects.iter().filter(|old| {
+        let new = (package.effects.iter()).find(|new| new.decl.id == old.decl.id);
+        new.is_none_or(|new| what_draws(new) != what_draws(old))
+    });
+    let changed: Vec<String> = changed.map(|effect| effect.decl.name.clone()).collect();
+    if changed.is_empty() {
+        return None;
+    }
+    let next = match new.major {
+        0 => format!("0.{}.0", new.minor + 1),
+        major => format!("{}.0.0", major + 1),
+    };
+    said(
+        "Since {old}, which is installed here, the shader or the parameters of {names} changed, or it is gone, but the version only went up a little. Draw the same frame with both and compare. If it is the same picture, leave the version. If it is another one, make it {next}: people are asked before they get it, and no old project looks different by itself.",
+        &[
+            ("{old}", &old.to_string()),
+            ("{names}", &listed(&changed)),
+            ("{next}", &next),
+        ],
+        false,
+    )
+}
+
+/// Whether `new` draws what `old` did, by their numbers: the first one says so, and the second
+/// while the first is 0.
+pub fn same_major(old: &semver::Version, new: &semver::Version) -> bool {
+    let first = |v: &semver::Version| match v.major {
+        0 => (0, v.minor),
+        major => (major, 0),
+    };
+    first(old) == first(new)
+}
+
+/// All of an effect that its picture depends on, without the words and what only the panel shows.
+fn what_draws(effect: &EffectPackage) -> String {
+    let mut decl = EffectDecl {
+        name: String::new(),
+        category: String::new(),
+        description: String::new(),
+        keywords: Vec::new(),
+        ae_match_names: Vec::new(),
+        cost: None,
+        ..effect.decl.clone()
+    };
+    for param in &mut decl.params {
+        param.name = String::new();
+        (param.group, param.label) = (None, None);
+        (param.slider, param.precision, param.display) = (None, None, None);
+        (param.collapsed, param.multiline) = (None, None);
+        param.choices.iter_mut().flatten().for_each(String::clear);
+    }
+    let shaders = effect.shader_files.iter().map(|file| code(&file.text));
+    format!("{decl:?}{}", shaders.collect::<String>())
+}
+
+/// WGSL without its comments and spaces.
+fn code(text: &str) -> String {
+    let mut code = String::with_capacity(text.len());
+    let (mut rest, mut depth) = (text, 0_usize);
+    while let Some(c) = rest.chars().next() {
+        let read = match rest.get(..2) {
+            Some("//") if depth == 0 => rest.find('\n').unwrap_or(rest.len()),
+            Some("/*") => {
+                depth += 1;
+                2
+            }
+            Some("*/") if depth > 0 => {
+                depth -= 1;
+                2
+            }
+            _ => {
+                if depth == 0 && !c.is_whitespace() {
+                    code.push(c);
+                }
+                c.len_utf8()
+            }
+        };
+        rest = &rest[read..];
+    }
+    code
+}
+
 fn said(text: &'static str, with: &[(&str, &str)], for_market: bool) -> Option<Advice> {
+    static WORDS: Once = Once::new();
+    WORDS.call_once(|| bae_i18n::register_base(ZH.iter().copied()));
     let mut text = tr(text).to_owned();
     for (name, value) in with {
         text = text.replace(name, value);
@@ -69,9 +159,12 @@ fn said(text: &'static str, with: &[(&str, &str)], for_market: bool) -> Option<A
     Some(Advice { text, for_market })
 }
 
-/// `“Glow”, “Blur”`: the first few, and how many more there are.
+/// `“Glow”, “Blur”`: the first few, and how many more there are. (A plug-in and its one effect are
+/// often called the same: once is enough.)
 fn listed(names: &[String]) -> String {
     const MOST: usize = 5;
+    let mut seen = BTreeSet::new();
+    let names: Vec<&String> = names.iter().filter(|name| seen.insert(*name)).collect();
     let comma = if lang() == Lang::Zh { "、" } else { ", " };
     let shown: Vec<String> = names.iter().take(MOST).map(|n| format!("“{n}”")).collect();
     let shown = shown.join(comma);
@@ -273,5 +366,9 @@ const ZH: &[(&str, &str)] = &[
     (
         "These presets use an effect of another plug-in ({others}): {names}. Whoever does not have it sees nothing of them. Name it in bae-plugin.toml: below `[dependencies]` the line `\"{first}\" = \"^1.0\"`.",
         "这些预设用到了别的插件的效果（{others}）：{names}。没装那个插件的人，用了没有画面。在 bae-plugin.toml 里写明：`[dependencies]` 下面加一行 `\"{first}\" = \"^1.0\"`。",
+    ),
+    (
+        "Since {old}, which is installed here, the shader or the parameters of {names} changed, or it is gone, but the version only went up a little. Draw the same frame with both and compare. If it is the same picture, leave the version. If it is another one, make it {next}: people are asked before they get it, and no old project looks different by itself.",
+        "和这台电脑上装着的 {old} 比，{names} 的着色器或参数改过（或者没有了），版本却只升了小号。用两版画同一帧比一下：画面一样，版本不用改；不一样，就把版本写成 {next}，这样用户点了才换，旧工程的画面不会自己变。",
     ),
 ];

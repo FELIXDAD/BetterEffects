@@ -98,7 +98,9 @@ read = "ceil(params.radius)"        # 四边都读多少像素；也可以分别
 grows = true                        # 结果按读取范围向外扩展（模糊的典型情况）
 ```
 
-像素式效果只读自己的像素，不能写 `read*`。
+计算式效果如果会从输入图像的任意位置取样，例如曲面映射，可以在 `[effect.roi]` 中设置 `whole_input = true`（默认 `false`）。即使只画一小块输出，宿主也会为效果提供完整的可用输入。此选项不改变输出范围。能确定取样半径时，优先用 `read` 或各方向的读取边距，减少局部重绘的开销。完整示例见 [CRT Screen](../../plugins/market/crt-screen/bae-plugin.toml)。
+
+像素式效果只读自己的像素，不能写 `read*` 或启用 `whole_input`。需要读取其他像素时，使用 `style = "compute"` 并实现对应的计算通道。
 
 ### `[[effect.texture]]` 与 `[[effect.pass]]`（声明式，计算式）
 

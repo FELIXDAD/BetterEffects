@@ -122,7 +122,12 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     crate::folders::begin(menus, dirs.clone(), added);
     if !global.safe_mode && cli::loads_plugins(&invocation, &registry) {
         bae_plugin::load_installed(&app);
-        bae_aex::load_installed(&mut app, is_subcommand);
+        let reading = match cli::asks_for_plugins(&invocation, &registry) {
+            true => bae_aex::Reading::AsAsked,
+            false if is_subcommand => bae_aex::Reading::First,
+            false => bae_aex::Reading::InBackground,
+        };
+        bae_aex::load_installed(&mut app, reading);
     }
     if !is_subcommand {
         let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();

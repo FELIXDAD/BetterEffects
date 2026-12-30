@@ -200,6 +200,24 @@ const ZH: &[(&str, &str)] = &[
     ("No agent is connected.", "没有连接 Agent。"),
     ("No agent activity yet.", "还没有 Agent 活动。"),
     ("Only Errors", "只显示错误"),
+    ("Copy Prompt", "复制提示词"),
+    ("Prompt Copied", "已复制"),
+    (
+        "Paste into your agent to connect and inspect the current project. Includes local paths.",
+        "粘贴给 Agent，连接并查看当前工程。提示词包含本机路径。",
+    ),
+    (
+        "Enable MCP to copy the connection prompt.",
+        "开启 MCP 后即可复制连接提示词。",
+    ),
+    (
+        "Could not determine the BAE launch path.",
+        "无法确定 BAE 的启动路径。",
+    ),
+    (
+        crate::agent::CONNECT_PROMPT,
+        "请通过 MCP 连接我在 BAE 中打开的工程。如果还未连接，请使用下方的 stdio 配置。调用 stage_describe 和 selection_get，简要说明当前合成、时间位置和选中的图层。请勿修改或保存工程。如果无法连接，请告诉我如何配置。",
+    ),
     ("Allow Agents to Connect (MCP)", "允许 Agent 连接（MCP）"),
     (crate::panel::SETTINGS_NOT_SAVED, "设置没有保存：{error}"),
     ("MCP On", "MCP 已开启"),

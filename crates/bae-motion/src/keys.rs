@@ -259,6 +259,17 @@ fn set_at(tx: &mut Transaction<'_>, p: SetAtParams) -> Result<(), CommandError> 
         let how = (p.auto_key, p.exact);
         set_value_at(tx.stage(), &p.path, &attr, &mut spec, p.time, value, how);
         write_attr(tx, &p.path, &attr, spec)?;
+        // A value of X or Y Rotation makes the characters 3D, 0 as well (AE 26.2.1).
+        if crate::text_animators::TURNS.contains(&attr.as_str())
+            && let Some(layer) = query::owning_layer(tx.stage(), &p.path)
+            && !crate::text_outlines::per_character_3d(tx.stage(), &layer)
+        {
+            let params = crate::text_outlines::PerCharacter3dParams {
+                layers: vec![layer],
+                enabled: Some(true),
+            };
+            crate::text_outlines::PerCharacter3d.run(tx, params)?;
+        }
     }
     Ok(())
 }

@@ -1062,6 +1062,7 @@ impl Call {
                 others: Vec::new(),
                 layer_ids: Vec::new(),
                 apart: Vec::new(),
+                all: None,
                 input_asked: None,
                 asks_whole: false,
                 wanted: Vec::new(),
@@ -1342,6 +1343,8 @@ pub(crate) struct FrameCall {
     pub(crate) layer_ids: Vec<(usize, u32)>,
     /// [`FrameContext::apart`], by where the parameter is among the effect's.
     apart: Vec<usize>,
+    /// See [`FrameContext::all`].
+    all: Option<[i32; 4]>,
     /// What of the input the plug-in checked out (SMART_PRE_RENDER).
     input_asked: Option<ae::PF_LRect>,
     /// It asked for its layer with `preserve_rgb_of_zero_alpha`
@@ -1742,6 +1745,9 @@ impl FrameCall {
         if id == self.when.layer.id {
             return Some((&raw mut self.when).cast());
         }
+        if (self.slot(id)).is_some_and(|s| s.when.layer.kind == LayerKind::Sound) {
+            self.want_layers(LayerDetail::Facts);
+        }
         self.slot(id).map(|s| (&raw const s.when).cast_mut().cast())
     }
 
@@ -2077,6 +2083,20 @@ impl FrameCall {
     /// made it larger). A shape or text is as large as its comp, whatever reaches out.
     fn whole_rect(&self) -> ae::PF_LRect {
         self.whole_of(&self.input)
+    }
+
+    /// All that there is of the input. A part of it that differs from frame to frame would
+    /// move what a plug-in lays out from the corner of the whole (S_WipeDots).
+    fn all_of_input(&self) -> ae::PF_LRect {
+        let got = world_rect(&self.input);
+        let all = self.all.map(|[left, top, right, bottom]| ae::PF_LRect {
+            left,
+            top,
+            right,
+            bottom,
+        });
+        all.filter(|all| same_rect(&intersect(got, *all), &got))
+            .unwrap_or(got)
     }
 
     /// How large the layer is, at full resolution.
@@ -2838,7 +2858,10 @@ unsafe extern "C" fn checkout_layer(
     *result = unsafe { std::mem::zeroed() };
     // What it asked for of the layer (AE), the picture it gets.
     result.result_rect = asked;
-    result.max_result_rect = bounds;
+    result.max_result_rect = match checkout {
+        Checkout::Input => frame.all_of_input(),
+        _ => bounds,
+    };
     // (Nothing: 0/0, as the picture there is not.)
     result.par = match checkout {
         Checkout::Input | Checkout::Missing => frame.input.pix_aspect_ratio,
@@ -6276,6 +6299,7 @@ impl Module {
                 asks_whole: false,
                 wanted: Vec::new(),
                 apart: context.apart.iter().map(|i| *i as usize).collect(),
+                all: context.all,
                 asked_values: std::sync::Mutex::default(),
                 masks_move: context.masks_move,
                 moments: (context.moments.iter())
@@ -6374,9 +6398,13 @@ impl Module {
             let part = |degrees: f64| (degrees / 360.0 * 65536.0).round() as ae::PF_Fixed;
             (in_data.shutter_angle, in_data.shutter_phase) = (part(angle), part(phase));
         }
-        // Where the layer's corner is in an input that effects before made larger.
-        in_data.pre_effect_source_origin_x = (-input.origin_x).max(0);
-        in_data.pre_effect_source_origin_y = (-input.origin_y).max(0);
+        // Where the layer's corner is in an input that effects before made larger. SmartFX
+        // have that from the rectangles: AE 26.2.1 says 0, 0 to them after a Motion Tile too,
+        // and one that got both laid its dots out from another place (S_WipeDots).
+        if !self.smart() {
+            in_data.pre_effect_source_origin_x = (-input.origin_x).max(0);
+            in_data.pre_effect_source_origin_y = (-input.origin_y).max(0);
+        }
         in_data
     }
 
@@ -8239,6 +8267,82 @@ pub(crate) mod tests {
         assert_eq!(told(None), [0, 0]);
         assert_eq!(told(Some([180.0, -90.0])), [32768, -16384]);
         assert_eq!(told(Some([720.0, 360.0])), [131072, 65536]);
+        module.forget(instance);
+    }
+
+    /// What [`takes_a_part`] was told: what it gets of what it asked for, all there is, and
+    /// where the layer's corner is in that.
+    static PART: std::sync::Mutex<([i32; 4], [i32; 4], [i32; 2])> =
+        std::sync::Mutex::new(([0; 4], [0; 4], [0; 2]));
+
+    /// A SmartFX effect that asks for more of its input than there is.
+    unsafe extern "C" fn takes_a_part(
+        cmd: ae::PF_Cmd,
+        in_data: *mut ae::PF_InData,
+        out_data: *mut ae::PF_OutData,
+        _: ae::PF_ParamList,
+        _: *mut ae::PF_LayerDef,
+        extra: *mut c_void,
+    ) -> ae::PF_Err {
+        // SAFETY: the host's structs of each command.
+        unsafe {
+            let (i, o) = (&*in_data, &mut *out_data);
+            if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
+                o.out_flags2 = ae::PF_OutFlag2_SUPPORTS_SMART_RENDER as _;
+            }
+            if cmd as u32 == ae::PF_Cmd_SMART_PRE_RENDER as u32 {
+                let x = &*extra.cast::<ae::PF_PreRenderExtra>();
+                let (mut got, mut ask) = (std::mem::zeroed(), (*x.input).output_request);
+                ask.rect = ae::PF_LRect {
+                    left: -90,
+                    top: -90,
+                    right: 90,
+                    bottom: 90,
+                };
+                let (t, step, scale) = (i.current_time, i.time_step, i.time_scale);
+                let checkout = (*x.cb).checkout_layer.unwrap();
+                checkout(i.effect_ref, 0, 0, &ask, t, step, scale, &mut got);
+                (*x.output).result_rect = got.result_rect;
+                (*x.output).max_result_rect = got.max_result_rect;
+                let sides = |r: ae::PF_LRect| [r.left, r.top, r.right, r.bottom];
+                let corner = [i.pre_effect_source_origin_x, i.pre_effect_source_origin_y];
+                *PART.lock().unwrap() =
+                    (sides(got.result_rect), sides(got.max_result_rect), corner);
+            }
+        }
+        0
+    }
+
+    /// Of tiles around the comp a frame has only what shows, another part when the picture is
+    /// moved on: S_WipeDots lays its dots out from the corner of all of it.
+    #[test]
+    fn an_effect_is_told_how_large_all_of_its_input_is() {
+        let module = super::dialog::tests::set_up("Takes a part", takes_a_part);
+        let when = still_frame();
+        let kept = bae_aex_host::ipc::Kept::default();
+        let mut instance = module.instance(1, &when, [4, 2], &kept).unwrap();
+        let part = Rect {
+            left: -2,
+            top: -1,
+            right: 6,
+            bottom: 3,
+        };
+        let mut told = |all| {
+            let context = FrameContext {
+                all,
+                ..Default::default()
+            };
+            let eight = Depth::Eight;
+            let asked = module.bounds(&mut instance, &when, &[], part, None, eight, &[], &context);
+            asked.unwrap();
+            *PART.lock().unwrap()
+        };
+        let part = [-2, -1, 6, 3];
+        assert_eq!(told(None), (part, part, [0, 0]));
+        let all = [-18, -9, 22, 11];
+        assert_eq!(told(Some(all)), (part, all, [0, 0]));
+        // Never less than what it gets.
+        assert_eq!(told(Some([0, 0, 4, 2])), (part, part, [0, 0]));
         module.forget(instance);
     }
 

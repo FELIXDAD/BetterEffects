@@ -183,7 +183,7 @@ pub struct CreateLayerParams {
     /// Solid pixel aspect ratio (default the comp's).
     #[serde(default)]
     pub pixel_aspect: Option<f64>,
-    /// Text layers: the text (default "Text").
+    /// Text layers: the text (default "Text"; an empty one makes an empty layer).
     #[serde(default)]
     pub text: Option<String>,
     /// Text layers: font size in pixels (default 72).
@@ -493,7 +493,7 @@ impl Command for CreateLayer {
                 set(tx, &path, "source", Value::PrimRef(asset))?;
             }
             LayerKind::Text => {
-                let text = p.text.clone().filter(|t| !t.is_empty()).unwrap_or(name);
+                let text = p.text.clone().unwrap_or(name);
                 let mut doc = crate::text::new_document(text, p.font_size.unwrap_or(72.0));
                 if let Some(c) = p.color {
                     doc.style.fill_color = c;

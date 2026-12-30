@@ -22,6 +22,7 @@ mod mask_row;
 pub(crate) mod menus;
 mod modes;
 pub(crate) mod navigation;
+mod no_comp;
 mod panel_menu;
 mod rows;
 pub(crate) use rows::frame_blending_switch;
@@ -55,6 +56,7 @@ use crate::graph::GraphEditor;
 use crate::project::{DropPlacement, ItemDrag};
 use crate::props::{self, Node};
 use crate::reveal::group_ids;
+use crate::session::moves::moved_id;
 use crate::session::{Reveal, Session, SharedSession};
 
 pub(crate) use columns::Column;
@@ -498,6 +500,8 @@ impl MarqueeBase {
 pub struct TimelinePanel {
     eval: EvalCache,
     pub(crate) expanded: HashSet<String>,
+    /// The items that moved up to here ([`crate::session::Session::items_moved`]).
+    moves_seen: Option<usize>,
     /// The groups closed by their arrow in what a reveal shows (all of them
     /// open at first), and that reveal: another one shows them open again.
     closed: HashMap<String, Reveal>,
@@ -1099,7 +1103,35 @@ impl TimelinePanel {
         layers
     }
 
+    /// The groups in a list are closed for as long as it is the same one. Where a key with Shift
+    /// takes something from it or adds to it, and what an arrow opened stays listed besides, it
+    /// goes on: so do they (AE: U, an effect closed and opened, Shift+U; its Compositing Options
+    /// stay closed).
+    fn keep_closed(&mut self, s: &Session) {
+        let Some(before) = &self.rows else {
+            return;
+        };
+        for (layer, (now, _)) in &s.besides {
+            let Some((was, _)) = before.besides.get(layer) else {
+                continue;
+            };
+            let goes_on = was != now
+                && before.reveal.get(layer) == Some(was)
+                && s.reveal.get(layer) == Some(now);
+            if !goes_on {
+                continue;
+            }
+            for (id, reveal) in &mut self.closed {
+                let of = id.split_once('#').map(|(of, _)| of);
+                if reveal == was && of == Some(layer.as_str()) {
+                    reveal.clone_from(now);
+                }
+            }
+        }
+    }
+
     fn rows(&mut self, stage: &Stage, layers: &TimelineLayers, s: &Session) -> Arc<[Row]> {
+        self.keep_closed(s);
         let searched = if self.search.trim().is_empty() {
             Vec::new()
         } else {
@@ -1691,7 +1723,29 @@ impl Panel for TimelinePanel {
         self.contents(ui, cx, &cols);
     }
 }
+
+/// The panel `full` from the top: the header, the titles of the columns with the work area
+/// bar, the layers, and the footer.
+fn bands(full: Rect) -> [Rect; 4] {
+    let (head, titles) = (full.top() + HEAD_H, full.top() + HEAD_H + COLS_H);
+    let foot = full.bottom() - FOOT_H;
+    let band = |from, to| Rect::from_x_y_ranges(full.x_range(), from..=to);
+    [
+        band(full.top(), head),
+        band(head, titles),
+        band(titles, foot),
+        band(foot, full.bottom()),
+    ]
+}
+
 impl TimelinePanel {
+    /// Where the columns begin that Toggle Switches / Modes is under.
+    fn switches_x(&self, full: Rect, cols: &Cols) -> Option<f32> {
+        let shown = [Column::Switches, Column::Modes].into_iter();
+        let mut shown = shown.filter(|c| self.columns.visible(*c) && cols.on_screen(*c));
+        shown.next().map(|c| full.left() + cols.x(c))
+    }
+
     fn contents(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, cols: &Cols) {
         let session = common::session(cx.resources);
         for id in session.lock().close_groups.drain(..) {
@@ -1699,6 +1753,11 @@ impl TimelinePanel {
         }
         self.expanded.extend(session.lock().open_groups.drain(..));
         common::sync_session(cx, &session);
+        let moves = session.lock().items_moved(&mut self.moves_seen).to_vec();
+        if !moves.is_empty() {
+            let rows = std::mem::take(&mut self.expanded).into_iter();
+            self.expanded = rows.map(|id| moved_id(&moves, &id).unwrap_or(id)).collect();
+        }
         let stage = cx.stage;
         if let Some(track) = session.lock().reveal_tracker.take()
             && let Some(layer) = query::owning_layer(stage, &track)
@@ -1713,17 +1772,16 @@ impl TimelinePanel {
         let full = ui.available_rect_before_wrap();
         ui.painter().rect_filled(full, 0.0, color::PANEL);
 
-        // Without a composition AE 26 leaves the panel blank.
-        let Some(info) = common::active_comp(stage, &session) else {
-            return;
-        };
-        session.lock().update_preview(cx, &info);
-        self.graph_mode = session.lock().graph_editor;
         let graph_left = full.left() + cols.viewport + 2.0;
         // AE: the time graph ends before the comp marker bin, so that nothing of the comp's
         // last frame is under it.
         let graph_right = full.right() - markers::BIN_WIDTH;
         let graph_w = (graph_right - graph_left).max(40.0);
+        let Some(info) = common::active_comp(stage, &session) else {
+            return self.without_comp(ui, full, cols, graph_left, graph_left + graph_w);
+        };
+        session.lock().update_preview(cx, &info);
+        self.graph_mode = session.lock().graph_editor;
         let mut axis = self.axis(&info, graph_left, graph_w);
         // Zoom time: Alt + mouse wheel anywhere over the timeline (AE, every
         // platform; the rows do not scroll), and on macOS a pinch or smart
@@ -1812,16 +1870,7 @@ impl TimelinePanel {
             self.last_marquee = None;
         }
 
-        let head = full.with_max_y(full.top() + HEAD_H);
-        let colrow = Rect::from_min_max(
-            pos2(full.left(), head.bottom()),
-            pos2(full.right(), head.bottom() + COLS_H),
-        );
-        let foot = Rect::from_min_max(pos2(full.left(), full.bottom() - FOOT_H), full.max);
-        let body = Rect::from_min_max(
-            pos2(full.left(), colrow.bottom()),
-            pos2(full.right(), foot.top()),
-        );
+        let [head, colrow, body, foot] = bands(full);
         // The ruler, column titles and footer are outside the row ScrollArea.
         // In a short dock the outer ScrollArea needs these surfaces to reach the footer.
         if full.height() > MIN_PANEL_H
@@ -1914,6 +1963,11 @@ impl TimelinePanel {
         // (Up to the divider, which is caught from a little beside it.)
         let outline = body.with_max_x(full.left() + cols.viewport - 3.0);
         self.empty_places(ui, cx, &session, &info, outline, graph_body);
+
+        if !self.graph_mode {
+            let [first, last] = [Time::ZERO, info.duration].map(|t| axis.x(t));
+            no_comp::ground(ui.painter(), graph_body, first, last);
+        }
 
         // Row widgets accept other drag types. Capture the project item before a
         // row consumes the released payload; the stack position comes from row layout.
@@ -2256,6 +2310,8 @@ impl TimelinePanel {
             cti_body.max.y -= crate::graph::BAR_H;
         }
 
+        no_comp::divider(ui.painter(), full, body, graph_left);
+
         // CTI through the body; others' playheads in this comp as thin lines
         // in their colors.
         let p = ui.painter().with_clip_rect(cti_body);
@@ -2274,21 +2330,10 @@ impl TimelinePanel {
             line(at, PREVIEW_LINE);
         }
 
-        let switches_x = [Column::Switches, Column::Modes]
-            .into_iter()
-            .find(|c| self.columns.visible(*c) && cols.on_screen(*c))
-            .map(|c| full.left() + cols.x(c));
+        let switches_x = self.switches_x(full, cols);
         let render_time = session.lock().frame_render_time;
-        self.footer(
-            ui,
-            foot,
-            &info,
-            &axis,
-            indicator,
-            graph_left,
-            switches_x,
-            render_time,
-        );
+        let comp = Some((&info, &axis, indicator));
+        self.footer(ui, foot, comp, graph_left, switches_x, render_time);
         self.columns.scrollbar(ui, foot, cols);
 
         // Keyframe dialogs (modal; Enter and Esc are theirs).

@@ -31,6 +31,7 @@ use super::path_edit::{self, PathDrag, VertexSelection};
 use super::transform::{self, Kind, TransformDrag};
 use crate::render::{self, Affine, View};
 use crate::session::SharedSession;
+use crate::tools::cursor::Cursor;
 use crate::tools::{AxisMode, Tool};
 
 /// What a press landed on.
@@ -131,6 +132,23 @@ impl SelectState {
         if let Some(d) = &mut self.path_drag {
             d.update(p, shift);
         }
+        if let Some(f) = &mut self.free
+            && f.dragging()
+        {
+            f.update(view, pos, shift, command);
+        }
+    }
+
+    /// Points of a mask or shape path are being dragged, or there is the box of Free Transform
+    /// Points.
+    pub(super) fn path_editing(&self) -> bool {
+        self.path_drag.is_some() || self.free.is_some()
+    }
+
+    /// The same, but the box only while it is dragged: open, it stops neither playback nor
+    /// what is cached meanwhile.
+    pub(super) fn path_dragging(&self) -> bool {
+        self.path_drag.is_some() || self.free.as_ref().is_some_and(FreeTransform::dragging)
     }
 
     /// The masks or shape paths a vertex drag or free transform is changing,
@@ -676,7 +694,7 @@ pub(super) fn frame(
     view: &View,
     tool: Tool,
     painter: &Painter,
-) -> Option<CursorIcon> {
+) -> Option<Cursor> {
     if !matches!(tool, Tool::Selection | Tool::Rotation | Tool::PanBehind) {
         state.press = None;
         state.marquee = None;
@@ -1842,10 +1860,10 @@ pub(super) fn frame(
         && let Some(pos) = hover
     {
         match target(pos, state) {
-            Press::Handle(_, h) => cursor = Some(handle_cursor(h)),
+            Press::Handle(_, h) => cursor = Some(Cursor::System(handle_cursor(h))),
             // AE: Alt over a selected group's box shows the duplicate pointer.
             Press::Group(_) | Press::GroupHandle(..) if alt => {
-                cursor = Some(CursorIcon::Copy);
+                cursor = Some(Cursor::System(CursorIcon::Copy));
             }
             // AE: the layer a click would pick shows its corners (Selection
             // and Rotation tools, not with Alt held).

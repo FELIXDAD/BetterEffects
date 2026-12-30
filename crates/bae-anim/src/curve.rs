@@ -83,7 +83,13 @@ pub struct Curve {
     spans: Vec<Span>,
     /// Clamp the result to this range (Opacity, …), applied after interpolation.
     clamp: Option<(f64, f64)>,
+    /// Goes from one keyframe to the next, where that is not number by number.
+    between: Option<Between>,
 }
+
+/// The value so far (0 to 1) on the way from one keyframe's to the next one's; `None` where
+/// there is no way between the two.
+pub(crate) type Between = fn(&Value, &Value, f64) -> Option<Value>;
 
 /// One side of a segment's temporal ease, after AE's Linear and clamping rules.
 #[derive(Clone, Copy, Debug)]
@@ -153,6 +159,7 @@ impl Curve {
             span_of: Vec::new(),
             spans: Vec::new(),
             clamp: None,
+            between: None,
         };
         if spatial {
             curve.build_spatial();
@@ -164,6 +171,12 @@ impl Curve {
     /// clamps Opacity to 0–100 even when a Bezier ease overshoots).
     pub fn with_clamp(mut self, min: f64, max: f64) -> Self {
         self.clamp = Some((min, max));
+        self
+    }
+
+    /// Goes from one keyframe to the next by `between`.
+    pub(crate) fn going(mut self, between: Between) -> Self {
+        self.between = Some(between);
         self
     }
 
@@ -309,6 +322,13 @@ impl Curve {
         }
         let x = (t - a.time).as_seconds();
         let dt = (b.time - a.time).as_seconds();
+        if let Some(between) = self.between {
+            let ho = path_handle(&a.ease_out, a.interp_out, dt);
+            let hi = path_handle(&b.ease_in, b.interp_in, dt);
+            let way = ease_1d(dt, x, 0.0, 1.0, ho, hi);
+            let v = between(&a.value, &b.value, way);
+            return self.finish(v.unwrap_or_else(|| a.value.clone()));
+        }
         let v = match (&a.comps, &b.comps) {
             _ if self.kind == CurveKind::Turn
                 && let (Value::Vec3(va), Value::Vec3(vb)) = (&a.value, &b.value) =>
