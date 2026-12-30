@@ -635,6 +635,13 @@ fn what_a_group_does_not_have_is_undefined() {
         l.threeDLayer = true;
         r.push(of(l.transform, asked), of(l.materialOption, ["mine", "ambient", "castsShadows"]));
         r.push(of(styles, ["mine", "dropShadow", "blendingOption", "stroke"]), of(styles.dropShadow, ["mine", "distance", "size"]), of(styles.property(1), ["mine", "globalLightAngle", "advancedBlending"]));
+        // One member is the one that it is among all of them, by its number and by its name.
+        for (var groups = [l.transform, cam.transform, l.materialOption, styles, styles.dropShadow, styles.property(1)], wrong = [], i = 0; i < groups.length; i++) {
+            var g = groups[i];
+            if (g.property(0) !== null || g.property(g.numProperties + 1) !== null) wrong.push(g.name);
+            for (var k = 1; k <= g.numProperties; k++) { var p = g.property(k); if (p.propertyIndex !== k || g.property(p.matchName).propertyIndex !== k || g.property(p.name).matchName !== p.matchName) wrong.push(p.name); }
+        }
+        r.push(wrong.join());
         r
     "#);
     // (As AE 26.2.1 answers.)
@@ -646,6 +653,7 @@ fn what_a_group_does_not_have_is_undefined() {
         "none,dropShadow/enabled,Blend Options Group,frameFX/enabled",
         "none,dropShadow/distance,dropShadow/blur",
         "none,Global Angle2,Adv Blend Group",
+        "",
     ];
     assert_eq!(out, json!(ae));
 }
