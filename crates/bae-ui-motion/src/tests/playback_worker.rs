@@ -1795,6 +1795,239 @@ fn edits_that_are_only_heard_leave_what_is_drawn() {
     assert_ne!(after, before, "an effect listens");
 }
 
+/// The green bar after an edit, as in After Effects 26.2.1: at once without the frames that
+/// may be others, soon with those that are the same after all, and when it is undone with all of
+/// them, also once the changed ones have been drawn.
+#[test]
+fn the_green_bar_has_what_is_still_so() {
+    use bae_model::Value;
+    use serde_json::json;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    const FRAMES: i64 = 12;
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, FRAMES);
+    let layer = p.h.run(
+        "layer.create",
+        json!({"comp": p.path, "kind": "solid", "color": [0.0, 1.0, 0.0, 1.0]}),
+    );
+    let layer: bae_model::PrimPath = serde_json::from_value(layer["path"].clone()).unwrap();
+    let set = |p: &mut Playing, attr: &str, value: Value| {
+        let params = json!({"path": layer, "attr": attr, "value": value});
+        p.h.run("attr.set", params);
+    };
+    // It shows in the frames 4 to 7.
+    let at = |frame| Value::Time(FrameRate::FPS_60.frame_to_time(frame));
+    set(&mut p, "in_point", at(4));
+    set(&mut p, "out_point", at(8));
+    let all: Vec<i64> = (0..FRAMES).collect();
+    let others: Vec<i64> = (0..4).chain(8..FRAMES).collect();
+    let becomes = |p: &mut Playing, frames: &[i64]| {
+        let deadline = crate::tests::hang_deadline();
+        while p.worker.green() != frames || !p.worker.rests() {
+            let state = p.worker.debug_state();
+            assert!(Instant::now() < deadline, "{:?}: {state}", p.worker.green());
+            p.shows_parked(0);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let plays = |p: &mut Playing| {
+        p.pass(1, |_| {});
+        becomes(p, &all);
+    };
+    let drawn = |p: &Playing| p.worker.frames_rendered();
+    plays(&mut p);
+    let first = drawn(&p);
+    let same = |p: &Playing, before: u64, what: &str| {
+        // (Another test may have changed the display's colors.)
+        if p.colors.len() == 1 {
+            assert_eq!(drawn(p), before, "{what}");
+        }
+    };
+    // Changed: at once.
+    set(&mut p, "transform:opacity", Value::Float(40.0));
+    p.shows_parked(0);
+    if p.colors.len() == 1 {
+        assert_eq!(p.worker.green(), others);
+    }
+    becomes(&mut p, &others);
+    // Undone before anything of it was drawn.
+    p.h.stage.undo(&p.h.author).unwrap();
+    becomes(&mut p, &all);
+    same(&p, first, "undone");
+    // Another name: the same pictures.
+    set(&mut p, "name", Value::String("other".into()));
+    becomes(&mut p, &all);
+    same(&p, first, "another name");
+    // Changed, played, undone and done again.
+    set(&mut p, "transform:opacity", Value::Float(40.0));
+    plays(&mut p);
+    let changed = drawn(&p);
+    if p.colors.len() == 1 {
+        assert_eq!(changed, first + 4, "only what is another is drawn");
+    }
+    p.h.stage.undo(&p.h.author).unwrap();
+    becomes(&mut p, &all);
+    p.h.stage.redo(&p.h.author).unwrap();
+    becomes(&mut p, &all);
+    same(&p, changed, "undone and done again");
+}
+
+/// Keep playing between edits. Both writers can commit before the next
+/// poll, and undoing one should still show what the other wrote.
+#[test]
+fn playback_undo_restores_the_picture_with_two_authors() {
+    use bae_model::{AuthorId, Value};
+    use serde_json::json;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 6);
+    let _colors = stay_as_in(&p.h.stage);
+    let frame = |p: &mut Playing| {
+        let until = crate::tests::hang_deadline();
+        for at in [0, 1, 2] {
+            while !p.shows(at) {
+                assert!(Instant::now() < until, "{}", p.worker.debug_state());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let shown = p.worker.shown_texture().unwrap();
+        bae_gpu::transfer::read_texture(&gpu, &shown.texture)
+            .unwrap()
+            .data
+    };
+    let local = p.h.author.clone();
+    let peer = AuthorId::new("user:peer").unwrap();
+    let edit = |p: &mut Playing, author: &AuthorId, attr: &str, value: Value| {
+        p.h.reg
+            .execute(
+                &mut p.h.stage,
+                author,
+                "attr.set",
+                json!({"path":p.solid,"attr":attr,"value":value}),
+            )
+            .unwrap();
+    };
+    let first = frame(&mut p);
+    edit(&mut p, &local, "transform:opacity", Value::Float(40.));
+    let local_only = frame(&mut p);
+    assert!(local_only != first);
+    p.h.stage.undo(&local).unwrap();
+    assert!(frame(&mut p) == first);
+    edit(
+        &mut p,
+        &peer,
+        "transform:position",
+        Value::Vec3([120., 90., 0.]),
+    );
+    let peer_only = frame(&mut p);
+    assert!(peer_only != first);
+    p.h.stage.undo(&peer).unwrap();
+    assert!(frame(&mut p) == first);
+    edit(&mut p, &local, "transform:opacity", Value::Float(40.));
+    edit(
+        &mut p,
+        &peer,
+        "transform:position",
+        Value::Vec3([120., 90., 0.]),
+    );
+    let both = frame(&mut p);
+    assert!(both != peer_only && both != local_only);
+    for _ in 0..20 {
+        p.h.stage.undo(&local).unwrap();
+        assert!(frame(&mut p) == peer_only);
+        p.h.stage.redo(&local).unwrap();
+        assert!(frame(&mut p) == both);
+    }
+    p.h.stage.undo(&peer).unwrap();
+    assert!(frame(&mut p) == local_only);
+}
+
+/// One continuous 4K playback, including frame preparation and delivery
+/// through the same bounded preview cache used while playing in the viewer.
+#[test]
+#[ignore = "4K playback timing"]
+fn measure_continuous_playback_4k() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    const FRAMES: i64 = 600;
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, FRAMES);
+    p.h.run(
+        "comp.set_settings",
+        serde_json::json!({"comp":p.path,"width":3840,"height":2160}),
+    );
+    p.worker.set_ram_budget(768 << 20);
+    let _colors = stay_as_in(&p.h.stage);
+    let now = Instant::now();
+    p.pass(1, |_| {});
+    let seconds = now.elapsed().as_secs_f64();
+    let shown = p.worker.shown_texture().unwrap();
+    assert_eq!(
+        [shown.texture.width(), shown.texture.height()],
+        [3840, 2160]
+    );
+    eprintln!(
+        "4K playback: {FRAMES} frames in {seconds:.3} seconds, {:.3} fps, {} drawn",
+        FRAMES as f64 / seconds,
+        p.worker.frames_rendered()
+    );
+}
+
+/// What the interface waits for while a value is dragged in a comp of many layers with all of
+/// its frames in RAM, and how long after a change its picture shows.
+/// `cargo test --release -p bae-ui-motion --lib a_drag_with -- --ignored --nocapture`
+#[test]
+#[ignore = "timing"]
+fn a_drag_with_many_layers_and_frames() {
+    use bae_model::Value;
+    use serde_json::json;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    const FRAMES: i64 = 300;
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, FRAMES);
+    for i in 0..300 {
+        p.h.run(
+            "layer.create",
+            json!({"comp": p.path, "kind": "solid", "color": [f64::from(i) / 300.0, 0.5, 0.2, 1.0],
+                "width": 40, "height": 40, "position": [f64::from(i % 20) * 32.0, f64::from(i / 20) * 24.0]}),
+        );
+    }
+    p.pass(1, |_| {});
+    let middle = |mut ms: Vec<f64>| {
+        ms.sort_by(f64::total_cmp);
+        (ms[ms.len() / 2], ms[ms.len() * 95 / 100])
+    };
+    for round in 0..3 {
+        let (mut waits, mut shows) = (Vec::new(), Vec::new());
+        for step in 0..120 {
+            let value = Value::Float(20.0 + f64::from(step) / 2.0);
+            let params = json!({"path": p.solid, "attr": "transform:opacity", "value": value});
+            p.h.run("attr.set", params);
+            let from = Instant::now();
+            let mut there = p.shows_parked(0);
+            waits.push(from.elapsed().as_secs_f64() * 1e3);
+            while !there {
+                std::thread::sleep(Duration::from_micros(200));
+                there = p.shows_parked(0);
+            }
+            shows.push(from.elapsed().as_secs_f64() * 1e3);
+        }
+        let (waits, shows) = (middle(waits), middle(shows));
+        eprintln!(
+            "round {round}: the interface waits {:.3} ms (95 %: {:.3}), the picture shows after {:.2} ms (95 %: {:.2}), frames in RAM {:?}",
+            waits.0,
+            waits.1,
+            shows.0,
+            shows.1,
+            p.worker.cached_runs()
+        );
+        p.pass(1, |_| {});
+    }
+}
+
 /// A loop of which RAM holds three quarters: each time over about as many
 /// frames are drawn as are missing. Every one was, although 186 of the 240
 /// were there: as soon as there was time a frame shown later was drawn, and
