@@ -519,8 +519,7 @@ fn pins_show_with_other_tools_while_the_effect_is_selected() {
         h.frame(Vec::new(), Modifiers::NONE);
         h.shapes.iter().any(|s| match &s.shape {
             egui::Shape::Circle(c) => {
-                c.center.distance(at) < 1.0
-                    && c.stroke.color == egui::Color32::from_rgb(250, 215, 40)
+                c.center.distance(at) < 1.0 && c.stroke.color == egui::Color32::YELLOW
             }
             _ => false,
         })
