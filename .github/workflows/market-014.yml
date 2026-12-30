@@ -1,0 +1,75 @@
+name: Market 014 Linux
+on: { push: { branches: ['tmp/market-014-linux1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', BAE_GPU_VALIDATION: '0' }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { working-directory: src } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: src, persist-credentials: false }
+      - run: |
+          cp stubcc /tmp/stubcc
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" 02f843861d12ae390de78350ad593a6fb44b7789 0d074cf5a04bd942d94715658d461a412b4147dc 8d5ab02b0023b61ff358b1494a08bc7f126c98b9
+          sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: market-chk-tests, cache-all-crates: true, workspaces: src }
+      - name: Submit and check
+        if: '!cancelled()'
+        run: |
+          git switch --detach 02f843861d12ae390de78350ad593a6fb44b7789
+          exec > >(tee "$GITHUB_WORKSPACE/check1.txt") 2>&1
+          bad=0
+          check() { echo "== $*"; "$@" || bad=1; }
+          check cargo fmt --all --check
+          check cargo clippy --locked --no-deps --all-targets -p bae-plugin -p bae-market -p bae-ui-market -- -D warnings
+          check cargo test --locked -p bae-plugin --test advice
+          check cargo test --locked -p bae-ui-market --lib the_guide_for_authors
+          check python3 -m unittest tools/market/test_follow.py
+          exit $bad
+      - name: Kinds and locales
+        if: '!cancelled()'
+        run: |
+          git switch --detach 0d074cf5a04bd942d94715658d461a412b4147dc
+          exec > >(tee "$GITHUB_WORKSPACE/check2.txt") 2>&1
+          bad=0
+          check() { echo "== $*"; "$@" || bad=1; }
+          check cargo fmt --all --check
+          check cargo clippy --locked --no-deps --all-targets -p bae-i18n -p bae-platform -p bae-plugin -p bae-market -p bae-ui-market -p xtask -- -D warnings
+          check cargo test --locked -p bae-plugin --lib locale
+          check cargo test --locked -p bae-plugin --test manifest --test app_module
+          check cargo test --locked -p bae-market --lib catalog
+          check cargo test --locked -p bae-market --test market
+          check cargo test --locked -p bae-ui-market --lib a_plug_in_is_searched_for what_comes_with_bae
+          check cargo test --locked -p xtask market
+          check python3 tools/market/kinds.py --check
+          exit $bad
+      - name: Installed and five kinds
+        if: '!cancelled()'
+        run: |
+          git switch --detach 8d5ab02b0023b61ff358b1494a08bc7f126c98b9
+          exec > >(tee "$GITHUB_WORKSPACE/check8.txt") 2>&1
+          bad=0
+          check() { echo "== $*"; "$@" || bad=1; }
+          check cargo fmt --all --check
+          check cargo clippy --locked --no-deps --all-targets -p bae-text -p bae-render -p bae-ui-motion -p bae-market -p bae-plugin -p bae-cep -p bae-ui -p bae-aex-host -p bae-aex -p bae-ui-market -- -D warnings
+          check cargo test --locked -p bae-text --test plugged_fonts --test fonts_later
+          check cargo test --locked -p bae-ui-motion --lib effects_in_use scripts_are_found_again
+          check cargo test --locked -p bae-market --test installing --test ours
+          check cargo test --locked -p bae-market --lib ask::
+          check cargo test --locked -p bae-plugin --lib ae_plugin:: skins:: extension::
+          check cargo test --locked -p bae-ui-market --lib mine:: place:: one_click_installs
+          check cargo test --locked -p bae-cep --lib discover::
+          check cargo test --locked -p bae-ui --lib a_skin_of_a_plug_in
+          check python3 -m unittest tools/market/test_follow.py
+          check python3 tools/market/samples.py --check
+          export CC_x86_64_pc_windows_msvc=/tmp/stubcc CXX_x86_64_pc_windows_msvc=/tmp/stubcc AR_x86_64_pc_windows_msvc=/tmp/stubcc
+          check rustup target add x86_64-pc-windows-msvc
+          check cargo clippy --locked --no-deps --all-targets --target x86_64-pc-windows-msvc -p bae-shell -p bae-market -- -D warnings
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux, path: 'check*.txt', retention-days: 5 }
