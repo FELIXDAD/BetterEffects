@@ -435,8 +435,10 @@ opt-level = "s"
 opt-level = "z"
 [profile.release.package.bae-sync]
 opt-level = "s"
-# The Version History panel (UI, like bae-ui). Not bae-interop-ai or bae-interop-psd:
-# measured larger at "s" (+87 KB, +25 KB). (2026-12-19 size cleanup.)
+[profile.release.package.bae-interop-ai]
+opt-level = "s"
+# The Version History panel (UI, like bae-ui). bae-interop-psd measured
+# larger at "s" (+25 KB). (2026-12-19 size cleanup.)
 [profile.release.package.bae-ui-collab]
 opt-level = "z"
 # ExtendScript, the language of AE scripts (.jsx / .jsxbin): only bae-script runs it,
