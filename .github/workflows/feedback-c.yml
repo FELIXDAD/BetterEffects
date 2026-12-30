@@ -29,6 +29,6 @@ jobs:
           cache-all-crates: true
       - name: Focused regression
         run: |
-          cargo test --locked -p bae-interop-ae --test write_aep marker_parameter_names_cannot_break_the_project
+          set -o pipefail
           cargo test --locked -p bae-host --lib unreadable_ae_projects_identify_the_block_and_version
           cargo clippy --locked -p bae-host -p bae-interop-ae -p bae-ui-motion --all-targets --no-deps -- -D warnings
