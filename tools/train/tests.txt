@@ -1,0 +1,4 @@
+# limit 2400
+l | -p bae-agent --test command_schemas
+b m | -p bae --bin bae -- floating_windows_follow_the_preference_and_recovery_override_on_any_display the_title_bar_follows_light_and_dark_workbenches title_and_menu_follow_light_and_dark_workbenches
+b m | -p bae-ui-motion --lib -- paragraph_selection_handles_follow_ink_inside_the_editable_box animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers
