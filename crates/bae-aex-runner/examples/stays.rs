@@ -53,7 +53,10 @@ pub unsafe extern "C" fn GeneralMain(
     let program = std::env::current_exe().expect("a file");
     say(&format!("program {}", program.display()));
     #[cfg(windows)]
-    say(&format!("pixels of its own {}", window::own_pixels()));
+    {
+        say(&format!("pixels of its own {}", window::own_pixels()));
+        say(&format!("hidden {}", window::popup(0, 0) as usize));
+    }
     let none: *mut c_void = std::ptr::null_mut();
     // SAFETY: as above.
     unsafe {
@@ -213,8 +216,6 @@ unsafe extern "C" fn idle(
         return 0;
     }
     say("idle");
-    #[cfg(windows)]
-    window::made();
     let down = window::keys_down();
     if down && !DOWN.swap(true, Ordering::Relaxed) && window::ae_in_front() {
         window::open();
@@ -488,25 +489,39 @@ mod window {
         unsafe { DefWindowProcW(window, what, w, l) }
     }
 
-    /// Its window, there from the first call on and not seen until it opens: as FX Console's,
-    /// over the host's main one all the time.
-    pub fn made() -> HWND {
-        static WINDOW: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    /// One hidden popup at startup and another when the shortcut is pressed.
+    pub fn popup(x: i32, y: i32) -> HWND {
         let name = windows_sys::core::w!("BaeTestStays");
         // SAFETY: a class and a window of it, over the host's main window.
-        let window = WINDOW.get_or_init(|| unsafe {
-            let mut class: WNDCLASSW = std::mem::zeroed();
-            class.lpfnWndProc = Some(told);
-            class.lpszClassName = name;
-            RegisterClassW(&class);
+        unsafe {
+            static CLASS: std::sync::Once = std::sync::Once::new();
+            CLASS.call_once(|| {
+                let mut class: WNDCLASSW = std::mem::zeroed();
+                class.lpfnWndProc = Some(told);
+                class.lpszClassName = name;
+                RegisterClassW(&class);
+            });
             let none = std::ptr::null_mut();
-            let (over, nothing) = (main(), std::ptr::null());
-            let how = WS_POPUP;
             CreateWindowExW(
-                0, name, name, how, 100, 100, 300, 40, over, none, none, nothing,
-            ) as usize
-        });
-        *window as HWND
+                0,
+                name,
+                name,
+                WS_POPUP,
+                x,
+                y,
+                300,
+                40,
+                main(),
+                none,
+                none,
+                std::ptr::null(),
+            )
+        }
+    }
+
+    fn made() -> HWND {
+        static WINDOW: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        *WINDOW.get_or_init(|| popup(100, 100) as usize) as HWND
     }
 
     /// The window is seen, without the keyboard.
