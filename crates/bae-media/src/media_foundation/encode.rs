@@ -610,19 +610,22 @@ impl Encoder for Writer {
             self.abort();
             return Err(error);
         }
-        if self.settings.codec == VideoCodec::H264 && self.frames > 0 {
-            drop(self.writer);
-            let path = &self.settings.path;
-            crate::mp4::add_reorder_edit(path).map_err(|e| MediaError::write(path, e))?;
+        let path = self.settings.path.clone();
+        let frames = self.frames;
+        let h264 = self.settings.codec == VideoCodec::H264;
+        drop(self);
+        if h264 && frames > 0 {
+            crate::mp4::add_reorder_edit(&path).map_err(|e| MediaError::write(&path, e))?;
         }
+        let bytes = std::fs::metadata(&path)
+            .map_err(|e| MediaError::io(&path, e))?
+            .len();
         Ok(EncodeOutput {
-            files: vec![self.settings.path.clone()],
-            frames: self.frames,
+            files: vec![path],
+            frames,
             stats: crate::EncodeStats {
                 threads: 1,
-                bytes: std::fs::metadata(&self.settings.path)
-                    .map_err(|e| MediaError::io(&self.settings.path, e))?
-                    .len(),
+                bytes,
                 ..Default::default()
             },
         })
