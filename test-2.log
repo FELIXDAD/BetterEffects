@@ -1,0 +1,113 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.53s
+     Running tests\adjustment_edges.rs (target\debug\build\bae-effects/d804ad54d84f3a1f\out\adjustment_edges-d804ad54d84f3a1f.exe)
+
+running 3 tests
+test what_is_drawn_beyond_the_comp_is_there_for_the_next_effect ... ok
+test a_blur_that_repeats_edges_sees_the_adjustment_layer_alone ... ok
+test what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.82s
+
+     Running tests\adjustment_modes.rs (target\debug\build\bae-effects/bd10ce6161fc74de\out\adjustment_modes-bd10ce6161fc74de.exe)
+
+running 3 tests
+test an_adjustment_layer_dissolves_pixel_by_pixel ... ok
+test modes_of_adjustment_layers_reach_out_of_a_collapsed_pre_comp ... ok
+test adjustment_layers_blend_as_in_after_effects ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.74s
+
+     Running tests\cc.rs (target\debug\build\bae-effects/87060b803ace7890\out\cc-87060b803ace7890.exe)
+
+running 19 tests
+test a_pulse_goes_out_as_in_ae ... ok
+test every_tiling_repeats_as_in_ae ... ok
+test every_kaleidoscope_mirrors_as_in_ae ... ok
+test flo_motion_reads_where_ae_does ... ok
+test bends_splits_and_tiles_read_where_ae_does ... ok
+test glass_smears_what_it_moves_as_in_ae ... ok
+test a_long_light_burst_is_as_a_short_one ... ok
+test hexagons_fold_as_in_ae ... ok
+test lens_and_smear_read_where_ae_does ... ok
+test plastic_leaves_out_what_its_cuts_say ... ok
+test smoothie_follows_a_flow_of_any_size ... ok
+test light_and_vignette_shade_as_in_ae ... ok
+test smoothie_takes_the_mean_of_four_steps ... ok
+test surfaces_end_where_ae_cuts_them ... ok
+test light_burst_draws_what_ae_does ... ok
+test threshold_offset_and_tiler_draw_what_ae_does ... ok
+test the_back_of_the_page_is_paper_or_a_layer_stretched ... ok
+test spheres_and_cylinders_show_what_ae_does ... ok
+test extreme_controls_draw_finite_pixels ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.53s
+
+     Running tests\channel_3d.rs (target\debug\build\bae-effects/61f85b989e15e6bd\out\channel_3d-61f85b989e15e6bd.exe)
+
+running 3 tests
+test multipart_depth_reaches_registered_effects_without_half_quantization ... ok
+test source_channel_edges_match_ae_32bpc ... ok
+test ranked_mattes_and_integer_ids_survive_the_import_path ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.13s
+
+     Running tests\color_3.rs (target\debug\build\bae-effects/27998abd5c45733f\out\color_3-27998abd5c45733f.exe)
+
+running 24 tests
+test ae_disk_ids_and_nested_groups ... ok
+test colorama_reads_phase_and_mask_from_a_hidden_layer ... ok
+test cineon_reuses_the_pass_with_the_current_white_point ... ok
+test cineon_converts_as_ae ... ok
+test embedded_luts_use_the_same_transform_as_bae_color ... ok
+test cineon_stays_a_number_at_the_smallest_gamma ... ok
+test every_colour_profile_is_drawn_and_goes_back ... ok
+test full_layer_histogram_is_stable_across_tiles ... ok
+test lumetri_input_and_creative_look_use_straight_color_in_order ... ok
+test legacy_corrections_clip_straight_hdr_before_premultiplying ... ok
+test lumetri_sampled_white_uses_editable_sliders_and_preserves_alpha ... ok
+test lumetri_hdr_white_separates_diffuse_and_specular_and_scales_rgb_curves ... ok
+test lumetri_add_and_remove_update_the_rendered_key_across_red ... ok
+test lumetri_secondary_curves_sample_before_hue_and_luma_adjustments ... ok
+test lumetris_correction_is_aes_also_between_keyframes ... ok
+test lumetri_secondary_curves_change_only_enabled_channels ... ok
+test ocio_file_and_cdl_apply_embedded_grades_on_gpu ... ok
+test sampled_lumetri_ranges_preserve_knots_and_grade_the_picked_hue ... ok
+test ps_arbitrary_map_turns_and_changes_levels_as_ae_does ... ok
+test lumetri_secondary_curves_are_aes ... ok
+test wheel_uses_custom_stops_and_phase_wraps ... ok
+test lumetri_mask_refinement_and_sharpen_match_full_frame_on_a_tile ... ok
+test snap_neutral_uses_the_bottom_right_of_complete_areas ... ok
+test three_way_preserves_alpha_and_limits_saturation_to_the_selected_range ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.77s
+
+     Running tests\generate.rs (target\debug\build\bae-effects/994abb6678360f13\out\generate-994abb6678360f13.exe)
+
+running 22 tests
+test audio_effects_draw_silence ... ok
+test a_picture_drawn_in_bands_is_the_same ... ok
+test eyedropper_reduces_to_one_texel_at_supersampled_resolution ... ok
+test eyedropper_fills_a_distant_tile_with_the_sample_disk_mean ... ok
+test beam_is_after_effects_capsule ... ok
+test four_color_gradient_jitters_each_channel_by_itself ... ok
+test a_circle_without_a_hole_is_still_feathered_inside ... ok
+test gradient_points_stay_with_layer_across_tiles ... ok
+test layer_and_mask_controls_are_enabled ... ok
+test fill_respects_project_depth ... ok
+test many_audio_effects_in_one_submission_keep_their_lines ... ok
+test paint_bucket_connectivity_and_jump_flood_stroke ... ok
+test generated_sets_weave_and_brush_respond_to_controls ... ok
+test glue_gun_follows_its_brush_as_in_ae ... ok
+test lens_flare_is_after_effects_flare ... ok
+test stroke_reaches_past_the_layers_pixels ... ok
+test radio_waves_batches_birth_controls_without_evaluating_other_frames ... ok
+test paths_out_of_all_bounds_are_drawn_where_they_are_seen has been running for over 60 seconds
+test radio_waves_match_ae has been running for over 60 seconds
+test write_on_evaluates_subframe_history_from_the_layer_in_point ... ok
+test write_on_over_hours_takes_every_so_many_moments ... ok
+test vegas_selects_connected_image_contours_in_scan_order ... ok
+test radio_waves_match_ae ... ok
+test paths_out_of_all_bounds_are_drawn_where_they_are_seen ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 113.50s
+

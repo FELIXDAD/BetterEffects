@@ -1,0 +1,4 @@
+win-a: of 20ce899a188b8811323528458ace4c8883448bff (try: next/0.2.11 as it is now), 01:07 UTC
+ok 465s  -p bae-effects --test matte: 17 passed, 0 failed, 0 ignored
+ok 181s  -p bae-effects --test generate --test cc --test channel_3d --test color_3 --test adjustment_edges --test adjustment_modes: 74 passed, 0 failed, 0 ignored
+win-a: done, 10 minutes, 01:18 UTC
