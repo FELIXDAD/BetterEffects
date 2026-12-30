@@ -65,6 +65,7 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::ProRes4444,
     ExportFormat::ProRes4444Xq,
     ExportFormat::QuickTimeAnimation,
+    ExportFormat::Gif,
     ExportFormat::Wav,
 ];
 
@@ -268,7 +269,7 @@ pub(crate) fn output_summary(module: &QueueOutput) -> Vec<(&'static str, String)
     {
         lines.push(("Size:", format!("{w} x {h}")));
     }
-    if !module.format.is_image() {
+    if !module.format.is_image() && module.format != ExportFormat::Gif {
         let audio = module.audio;
         lines.push(("Audio:", format!("{} kHz", f64::from(audio.rate) / 1000.0)));
     }
@@ -401,6 +402,7 @@ pub fn format_available(format: ExportFormat) -> bool {
     // Animation movies are written by BAE itself on every platform, ProRes where the system
     // has no encoder.
     format == ExportFormat::Wav
+        || format == ExportFormat::Gif
         || format == ExportFormat::QuickTimeAnimation
         || format.is_prores()
         || format.is_image()
@@ -1862,7 +1864,7 @@ fn export_settings(
         settings.frames_in_flight = threads.min(bae_render::export::READBACK_DEPTH);
     }
     settings.pcm_audio = job.pcm_audio && job.format.is_quicktime();
-    if !job.format.is_image() {
+    if !job.format.is_image() && job.format != ExportFormat::Gif {
         settings.audio = job.audio.export();
         if job.format == ExportFormat::Wav {
             settings.audio.output = bae_render::export::AudioOutput::On;
@@ -1880,6 +1882,7 @@ fn export_settings(
         settings.bits = Some(job.bits);
     }
     settings.compression = match job.format {
+        ExportFormat::Gif => job.compression.clone(),
         ExportFormat::Tiff => job.compression.clone().filter(|c| c == "lzw"),
         ExportFormat::Targa => job.compression.clone().filter(|c| c == "rle"),
         ExportFormat::Jpeg => jpeg_quality(job.compression.as_deref())
@@ -4253,6 +4256,7 @@ pub(crate) fn format_label(format: ExportFormat) -> &'static str {
         ExportFormat::ProRes4444 => "QuickTime (Apple ProRes 4444)",
         ExportFormat::ProRes4444Xq => "QuickTime (Apple ProRes 4444 XQ)",
         ExportFormat::QuickTimeAnimation => "QuickTime (Animation)",
+        ExportFormat::Gif => "Animated GIF",
     }
 }
 
@@ -5838,6 +5842,7 @@ mod tests {
             assert_eq!(
                 format_available(f),
                 f == ExportFormat::Wav
+                    || f == ExportFormat::Gif
                     || f == ExportFormat::QuickTimeAnimation
                     || f.is_prores()
                     || f.is_image()

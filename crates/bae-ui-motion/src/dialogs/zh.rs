@@ -288,6 +288,13 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "The output color space will not be embedded.",
         "不会嵌入输出色彩空间。",
     ),
+    ("Animated GIF", "动态 GIF"),
+    ("Dither", "抖动"),
+    (
+        "GIF supports up to 50 fps. Output: {fps} fps.",
+        "GIF 每秒最多 50 帧，这个合成按每秒 {fps} 帧写。",
+    ),
+    ("Plays (0 = forever):", "播放次数（0 为无限）："),
     ("TIFF Options", "TIFF 选项"),
     ("JPEG Options", "JPEG 选项"),
     ("Targa Options", "Targa 选项"),

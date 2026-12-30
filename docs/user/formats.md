@@ -17,8 +17,11 @@
 | 带透明，一帧一张图 | **PNG 序列** | `.png` |
 | 交给三维、合成软件 | **OpenEXR 序列** | `.exr` |
 | 只要声音 | **WAV** | `.wav` |
+| 循环播放的动图 | **动态 GIF**，不带声音 | `.gif` |
 | 放进网页和 App | 文件 ▸ 导出 ▸ Lottie 动画 | `.json` |
 | 只要现在这一帧 | 合成 ▸ 帧另存为 ▸ 文件… | 一张图 |
+
+**动态 GIF** 的格式选项可开关抖动、设置播放次数（0 为无限）。帧率跟随渲染设置，超过每秒 50 帧时等间隔抽帧，例如每秒 60 帧会按 30 帧写。每帧最多 255 种颜色和一种透明色，选 RGB + Alpha 时，透明度按一半为界。命令行例如 `--format gif --compression dither:0`，`plain:1` 关闭抖动、只播一遍。
 
 **找 H.265** 时，在“格式”或 QuickTime 的“视频编解码器”里搜 `265` 或 `HEVC`。选 MP4 后，点“格式选项”设目标码率、可变码率（VBR）或恒定码率（CBR）。Main 是 8 位，Main 10 是 10 位。
 
@@ -40,7 +43,7 @@ DPX、AVI、AIFF、MP3 在菜单里是灰的，现在还不能导出。要 AVI �
 
 | | 直接能用 | 要先装解码组件 |
 | --- | --- | --- |
-| 视&NoBreak;频 | mp4、mov 里的 H.264、H.265、ProRes、QuickTime 动画；GIF（0.2.7 起） | MKV、WebM、AVI、MXF、FLV、WMV、MPG、TS；AV1、VP9、DNxHR、CineForm、MJPEG |
+| 视&NoBreak;频 | mp4、mov 里的 H.264、H.265、ProRes、QuickTime 动画；GIF、动态 WebP | MKV、WebM、AVI、MXF、FLV、WMV、MPG、TS；AV1、VP9、DNxHR、CineForm、MJPEG |
 | 图&NoBreak;片 | PNG、JPG、TIFF、PSD、EXR、HDR；TGA、BMP（0.2.7 起） | |
 | 矢&NoBreak;量 | AI、PDF、SVG（导入为形状图层） | |
 | 声&NoBreak;音 | WAV、MP3、M4A、AAC、AIFF、FLAC、WMA | Ogg、Opus、杜比（AC-3） |
@@ -62,7 +65,7 @@ DPX、AVI、AIFF、MP3 在菜单里是灰的，现在还不能导出。要 AVI �
 - **提示要解码组件**：点“下载”，装好以后画面自己出来，工程不用重开。
 - **iPhone 照片（HEIC）、SVG、相机 RAW 照片**：现在还不能读。照片转成 JPG 或 PNG，SVG 用 Illustrator 存成 AI。
 - **R3D、BRAW、ARRIRAW**：读不了，先用厂家的软件转成 ProRes。
-- **带动画的 WebP**：只有第一帧。转成 GIF 或 mp4。
+- **动态 WebP** 导入一次完整动画，保留每帧的停留时间。文件把某帧时长写为零时，这一帧显示 0.1 秒。
 - **一边超过 16384 像素的长图**：先缩小或者切成几段。
 - 不是上面这些的，把文件格式和日志一起[告诉我们](forums.md)。
 
