@@ -51,8 +51,7 @@ pub(super) struct Cells {
     turn: AtomicU64,
     /// The video under the pointer.
     pub(super) under: Latest<Video, ()>,
-    cache: OnceLock<PathBuf>,
-    store: OnceLock<Option<Store>>,
+    cache: OnceLock<(PathBuf, super::store::Shared)>,
 }
 
 struct Job {
@@ -102,9 +101,8 @@ impl Cells {
     }
 
     fn store(&self) -> Option<&Store> {
-        self.store
-            .get_or_init(|| Store::in_cache(self.cache.get()?))
-            .as_ref()
+        let (root, store) = self.cache.get()?;
+        store.get_or_init(|| Store::in_cache(root)).as_ref()
     }
 
     /// Makes the most wanted one; whether there was any.
@@ -355,7 +353,13 @@ impl CellPictures {
         };
         let cells = &thumbnails.cells;
         if let Some(dirs) = cx.resources.get::<bae_platform::AppDirs>() {
-            cells.cache.get_or_init(|| dirs.cache.clone());
+            cells.cache.get_or_init(|| {
+                let frames = cx.resources.get::<Arc<crate::disk_frames::DiskFrames>>();
+                (
+                    dirs.cache.clone(),
+                    frames.map(|f| f.thumbs.clone()).unwrap_or_default(),
+                )
+            });
         }
         let project = crate::common::session(cx.resources).lock().project;
         if project != self.project {
@@ -744,7 +748,9 @@ mod tests {
         }
         writer.finish().unwrap();
         let cells = Cells::default();
-        cells.cache.set(dir.path().to_path_buf()).unwrap();
+        cells
+            .cache
+            .get_or_init(|| (dir.path().to_owned(), Arc::default()));
         let video = Video {
             item: PrimPath::new("/assets/colors").unwrap(),
             file: file.clone(),

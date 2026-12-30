@@ -2,6 +2,7 @@
 //! clearly longer to render than to read back are kept, and only those are read
 //! back. Reads run on their own low-priority thread, writes on the cache worker;
 //! only a single GPU readback can be pending.
+use crate::thumbnails::store::{Shared, Store};
 use bae_gpu::{GpuContext, WarmUp, transfer, wgpu};
 use bae_prefs::{Preferences, PrefsStore};
 use bae_render::{IRect, OutputTarget};
@@ -261,6 +262,7 @@ struct ReadTask {
 }
 
 pub struct DiskFrames {
+    pub(crate) thumbs: Shared,
     base: PathBuf,
     state: Arc<Mutex<State>>,
     binary_stamp: OnceLock<u64>,
@@ -277,6 +279,7 @@ impl DiskFrames {
         let (tx, rx) = mpsc::channel();
         let (reads, reads_rx) = mpsc::channel();
         let cache = Arc::new(Self {
+            thumbs: Arc::default(),
             base: base.clone(),
             state: Arc::new(Mutex::new(State {
                 cfg: Config::new(&base, &prefs.current()),
@@ -316,7 +319,7 @@ impl DiskFrames {
         drop(state);
         let _ = self.tx.send(Task::Refresh);
     }
-    /// Clear only this application's frames in the selected cache directory.
+    /// Clear this application's frames and project thumbnails.
     pub fn clear_folder(&self, prefs: &Preferences) {
         let dir = Config::new(&self.base, prefs).dir;
         let mut state = self.state.lock().unwrap();
@@ -324,11 +327,11 @@ impl DiskFrames {
         state.ready = false;
         let _ = self.tx.send(Task::Clear(dir));
     }
-    /// The size of the frames stored in the cache folder (0 while it is being
-    /// indexed or when the disk cache is off).
+    /// Indexed preview frames and project thumbnails, in bytes.
     pub fn stored_bytes(&self) -> u64 {
+        let thumbs = self.thumbs.get().and_then(Option::as_ref);
         let state = self.state.lock().unwrap();
-        state.index.as_ref().map_or(0, |i| i.bytes)
+        state.index.as_ref().map_or(0, |i| i.bytes) + thumbs.map_or(0, Store::bytes)
     }
     pub(crate) fn binary_stamp(&self) -> u64 {
         self.binary_stamp.get().copied().unwrap_or_default()
@@ -432,15 +435,20 @@ impl WarmUp for DiskFrames {
                 .map_err(|e| e.to_string())?;
         }
         let (state, pending, gpu) = (self.state.clone(), self.pending.clone(), gpu.clone());
+        let (thumbs, base) = (self.thumbs.clone(), self.base.clone());
         std::thread::Builder::new()
             .name("bae-disk-preview".into())
             .spawn(move || {
                 bae_gpu::warm_up::lower_priority();
+                let thumbs = thumbs.get_or_init(|| Store::in_cache(&base));
                 refresh(&state);
                 for task in rx {
                     match task {
                         Task::Refresh => refresh(&state),
                         Task::Clear(dir) => {
+                            if let Some(store) = thumbs {
+                                store.clear();
+                            }
                             if let Ok(mut index) = Index::scan(&dir) {
                                 index.trim(&dir, 0);
                             }
@@ -838,6 +846,14 @@ mod tests {
             let header = read_header(&mut stored).unwrap();
             assert_eq!((header.compressed, header.cost_us), (comp, 10_000_000));
         }
+        let thumbs = tmp.path().join("thumbnails");
+        fs::create_dir_all(&thumbs).unwrap();
+        let thumb = thumbs.join("0123456789abcdef.thumb");
+        fs::write(&thumb, "preview").unwrap();
+        fs::write(thumbs.join("keep.thumb"), "other").unwrap();
+        let frames = cache.stored_bytes();
+        cache = setup();
+        assert_eq!(cache.stored_bytes(), frames + 7);
         let keep = tmp.path().join("BAE Preview Frames").join("keep.txt");
         fs::write(&keep, "keep").unwrap();
         let mut prefs = (*store.current()).clone();
@@ -847,6 +863,8 @@ mod tests {
         cache.clear_folder(&prefs);
         wait(|| (!file_path(&tmp.path().join("BAE Preview Frames"), 1).exists()).then_some(()));
         assert_eq!(fs::read_to_string(keep).unwrap(), "keep");
+        wait(|| (cache.stored_bytes() == 0).then_some(()));
+        assert!(!thumb.exists() && thumbs.join("keep.thumb").exists());
     }
 
     /// Frames that render in real time, or faster than they read back, are not

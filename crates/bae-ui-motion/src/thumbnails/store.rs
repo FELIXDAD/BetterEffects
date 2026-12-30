@@ -3,31 +3,49 @@ use bae_media::small::Small;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 const MOST: u64 = 256 << 20;
 const AFTER: u64 = 192 << 20;
 const MAX_FILE: u64 = 2 << 20;
 
-pub(super) struct Store {
+pub(crate) type Shared = Arc<OnceLock<Option<Store>>>;
+
+pub(crate) struct Store {
     folder: PathBuf,
     most: u64,
     after: u64,
+    writes: Mutex<()>,
     bytes: AtomicU64,
 }
 
 impl Store {
-    pub(super) fn in_cache(cache: &Path) -> Option<Self> {
+    pub(crate) fn in_cache(cache: &Path) -> Option<Self> {
         let folder = cache.join("thumbnails");
         std::fs::create_dir_all(&folder).ok()?;
+        if !folder.symlink_metadata().ok()?.is_dir() {
+            return None;
+        }
         let store = Self {
             folder,
             most: MOST,
             after: AFTER,
+            writes: Mutex::new(()),
             bytes: AtomicU64::default(),
         };
-        store.make_room();
+        store.make_room(false);
         Some(store)
+    }
+
+    pub(crate) fn bytes(&self) -> u64 {
+        self.bytes.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn clear(&self) {
+        // The disk-frame worker clears while the thumbnail worker can still publish.
+        let _guard = self.writes.lock().unwrap();
+        self.make_room(true);
     }
 
     fn path(&self, key: u64) -> PathBuf {
@@ -84,24 +102,34 @@ impl Store {
     }
 
     fn write(&self, key: u64, bytes: &[u8]) {
+        let _guard = self.writes.lock().unwrap();
+        let path = self.path(key);
+        let old = path
+            .symlink_metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .map_or(0, |m| m.len());
         let save = || -> std::io::Result<()> {
             let mut part = tempfile::NamedTempFile::new_in(&self.folder)?;
             part.write_all(bytes)?;
-            part.persist(self.path(key))?;
+            part.persist(path)?;
             Ok(())
         };
         if let Err(error) = save() {
             tracing::debug!("could not cache thumbnail: {error}");
             return;
         }
-        // Replacements can only overestimate the total, corrected on the next sweep.
-        let n = bytes.len() as u64;
-        if self.bytes.fetch_add(n, Ordering::Relaxed) + n > self.most {
-            self.make_room();
+        let total = self.bytes().saturating_sub(old) + bytes.len() as u64;
+        self.bytes.store(total, Ordering::Relaxed);
+        if total > self.most {
+            self.make_room(false);
         }
     }
 
-    fn make_room(&self) {
+    fn make_room(&self, clear: bool) {
+        if !self.folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return;
+        }
         let entries = std::fs::read_dir(&self.folder).into_iter().flatten();
         let mut files: Vec<(SystemTime, u64, PathBuf)> = (entries.flatten())
             .filter_map(|e| {
@@ -116,10 +144,10 @@ impl Store {
             })
             .collect();
         let mut all: u64 = files.iter().map(|(_, size, _)| size).sum();
-        if all > self.most {
+        if clear || all > self.most {
             files.sort_unstable();
             for (_, size, path) in files {
-                if all <= self.after {
+                if !clear && all <= self.after {
                     break;
                 }
                 if std::fs::remove_file(path).is_ok() {
@@ -155,7 +183,7 @@ mod tests {
         assert_eq!(store.get(1), Some(small(1)));
         let one = std::fs::metadata(store.path(1)).unwrap().len();
         (store.most, store.after) = (one * 5, one * 3 + one / 2);
-        store.make_room();
+        store.make_room(false);
         let left: Vec<u64> = (1..=6).filter(|key| store.get(*key).is_some()).collect();
         assert_eq!(left, [1, 5, 6]);
     }
@@ -169,7 +197,22 @@ mod tests {
         assert_eq!(store.peaks(7, 2).unwrap(), peaks);
         assert!(store.peaks(7, 1).is_none());
         store.save_peaks(7, &[[f32::NAN, 1.]]);
+        assert_eq!(store.bytes(), 8);
         assert!(store.peaks(7, 2).is_none());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn clearing_does_not_follow_a_replaced_cache_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::in_cache(dir.path()).unwrap();
+        let other = dir.path().join("elsewhere");
+        std::fs::rename(&store.folder, &other).unwrap();
+        std::os::unix::fs::symlink(&other, &store.folder).unwrap();
+        let keep = other.join("0000000000000001.thumb");
+        std::fs::write(&keep, "keep").unwrap();
+        store.clear();
+        assert!(keep.exists());
     }
 
     #[test]

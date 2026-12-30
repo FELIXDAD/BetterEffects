@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock, mpsc};
 pub(crate) mod cells;
 mod items;
 mod rows;
-mod store;
+pub(crate) mod store;
 pub(crate) use items::{Facts, Pictures, Shown};
 pub(crate) use rows::{ROOM, RowPictures};
 
