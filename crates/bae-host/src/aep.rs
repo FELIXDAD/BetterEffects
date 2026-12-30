@@ -2254,6 +2254,36 @@ mod tests {
     }
 
     #[test]
+    fn desktop_ae_copy_does_not_replace_a_late_arrival() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Source.aep");
+        let fixture = include_bytes!("../../bae-interop-ae/tests/aep/t2.aep.gz");
+        let mut bytes = Vec::new();
+        let mut packed = flate2::read::GzDecoder::new(&fixture[..]);
+        std::io::Read::read_to_end(&mut packed, &mut bytes).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        let (opened, (source, _)) = load_ae(&file, &|_| None).unwrap();
+        let what = Saving::of(&opened.project, None);
+        for (name, to, version) in [
+            ("Current.aep", None, None),
+            ("Older.aep", Some(aep::Older::V25), Some("25.6")),
+        ] {
+            let path = dir.path().join(name);
+            let save = || write_ae_copy(what, Some(&source), false, &path, to, &|_| {});
+            save().unwrap();
+            let copy = std::fs::read(&path).unwrap();
+            assert_eq!(aep::older(&copy).as_deref(), version);
+            let error = save().unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<std::io::Error>().unwrap().kind(),
+                std::io::ErrorKind::AlreadyExists
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), copy);
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    }
+
+    #[test]
     fn save_25_only_asks_about_new_omissions_and_preserves_the_26_source() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("Meshes.aep");
