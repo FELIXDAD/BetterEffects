@@ -63,6 +63,31 @@ BAE 可以运行 After Effects 风格的脚本：用 JavaScript 写，对象模�
 | `app.beginUndoGroup(name)`、`app.endUndoGroup()` | 见“撤销” |
 | `app.beginSuppressDialogs()`、`app.endSuppressDialogs()` | 接受调用，不做任何事 |
 
+### 列出菜单命令
+
+脚本调用 `bae.menuCommands()`，得到当前菜单中每条已注册命令的数组，包括插件菜单和灰色项。CEP 面板可用 `evalScript("JSON.stringify(bae.menuCommands())", callback)` 读取同一份数据。
+
+| 字段 | 含义 |
+|---|---|
+| `id` | 传给 `app.executeCommand(id)` 的编号。已知的 AE 命令沿用 AE 脚本编号。其余命令的编号在本次注册期间有效，重启或重载插件后请重新查询。 |
+| `name`、`localizedName` | 英文标题和当前界面显示的标题 |
+| `path` | 从顶层到所在子菜单的英文名称数组，不含命令标题 |
+| `shortcut` | 当前快捷键，使用按键表的通用写法。`Cmd` 在 Windows 上代表 Ctrl，在 Mac 上代表 ⌘。没有快捷键时为空字符串 |
+| `enabled` | 是否能点。面板会话读取菜单栏最近一次更新的状态，尚未显示的菜单项按不可用处理。 |
+
+例如，找出“合成”菜单中当前可用的“添加到渲染队列”并执行。
+
+```js
+var commands = bae.menuCommands();
+for (var i = 0; i < commands.length; i++) {
+    var cmd = commands[i];
+    if (cmd.path[0] === "Composition" && cmd.id === 2161 && cmd.enabled) {
+        app.executeCommand(cmd.id);
+        break;
+    }
+}
+```
+
 ### Project
 
 | 成员 | 说明 |

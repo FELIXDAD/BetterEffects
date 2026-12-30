@@ -427,6 +427,7 @@ pub(crate) fn is_checked(
 /// The menu item of a catalog entry.
 fn spec(path: &[&str], item: &'static Item, levels: Vec<MenuPos>) -> MenuItemSpec {
     let mut spec = MenuItemSpec::new(path, catalog::shown_title(item.title), item.action)
+        .script_number(bae_catalog::script::script_id(item))
         .workspace(WORKSPACE)
         .at(levels)
         .mnemonic(catalog::item_mnemonic(item.ae));

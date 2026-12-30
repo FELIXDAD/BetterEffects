@@ -130,6 +130,7 @@ pub(crate) fn install(app: &mut bae_app::AppBuilder, desktop: Desktop) {
     let reqs = Requests::default();
     app.insert_resource(reqs.clone());
     let menus = Menus::of(app);
+    let _ = desktop.0.commands.items.set(menus.items.clone());
     app.insert_resource(menus);
     let actions: Arc<dyn ActionHandler> = Arc::new(Actions { desktop, reqs });
     let _ = app.register_arc("bae.script.application", actions);
@@ -192,7 +193,20 @@ impl Menus {
         id: u64,
         step: bae_model::UndoGroup,
     ) -> Option<Invocation> {
-        let item = super::menu_command(id)?;
+        let Some(item) = super::menu_command(id) else {
+            // Contributions can be removed or disabled after the script listed them.
+            return self.look(stage, resources, None, |items, cx| {
+                items
+                    .iter()
+                    .map(|e| e.item())
+                    .find(|spec| {
+                        u64::from(spec.script_id) == id
+                            && !spec.is_placeholder
+                            && spec.is_enabled(cx)
+                    })
+                    .map(|spec| bae_ui::action::part_of(spec.invocation(), step))
+            })?;
+        };
         let params = match item.params {
             "" => Value::Null,
             params => serde_json::from_str(params).expect("catalog params are JSON"),
@@ -229,6 +243,27 @@ impl Actions {
                     op,
                     args,
                 )))
+            }
+            Some("menuCommands") => {
+                let fallback;
+                let keys = match cx.keymap {
+                    Some(keys) => keys,
+                    None => {
+                        fallback = bae_ui::presets::ae_keymap();
+                        &fallback
+                    }
+                };
+                cx.resources
+                    .get::<Menus>()
+                    .ok_or("menu registry unavailable")?
+                    .look(
+                        cx.stage,
+                        cx.resources,
+                        cx.focused_panel.map(|p| p.kind()),
+                        |items, mcx| self.desktop.0.commands.list(items, Some((mcx, keys))),
+                    )
+                    .map(Some)
+                    .ok_or_else(|| "menu registry unavailable".into())
             }
             Some("save") => {
                 let path = self.desktop.save_target(args)?;
