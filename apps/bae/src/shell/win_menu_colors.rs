@@ -68,6 +68,7 @@ fn menu_tip(hwnd: HWND, w: WPARAM, l: LPARAM) {
     use windows_core::{PCWSTR, PWSTR};
     close_tip();
     let flags = (w.0 >> 16) as u32;
+    eprintln!("tip: select {} {flags:x}",w.0 & 0xffff);
     if l.0 == 0 || flags & (MF_POPUP.0 | MF_SEPARATOR.0) != 0 {
         return;
     }
@@ -82,15 +83,18 @@ fn menu_tip(hwnd: HWND, w: WPARAM, l: LPARAM) {
             return;
         }
         let row = MenuItemFromPoint(None, menu, pos);
+        eprintln!("tip: row {row} ({},{})",pos.x,pos.y);
         if row < 0 || GetMenuItemID(menu, row) & 0xffff != w.0 as u32 & 0xffff {
             return;
         }
         let state = GetMenuState(menu, row as u32, MF_BYPOSITION);
+        eprintln!("tip: state {state:x}");
         if state & (MF_DISABLED.0 | MF_GRAYED.0) == 0 {
             return;
         }
         let mut title = [0u16; 160];
         let count = GetMenuStringW(menu, row as u32, Some(&mut title), MF_BYPOSITION);
+        eprintln!("tip: title {:?}",String::from_utf16_lossy(&title[..count as usize]));
         let Some(tip) =
             super::menu::encoder_tip(&String::from_utf16_lossy(&title[..count as usize]))
         else {
@@ -124,6 +128,7 @@ fn menu_tip(hwnd: HWND, w: WPARAM, l: LPARAM) {
         };
         let tool = LPARAM(std::ptr::from_ref(&info) as isize);
         if SendMessageW(window, TTM_ADDTOOLW, None, Some(tool)).0 == 0 {
+            eprintln!("tip: TTM_ADDTOOLW failed");
             let _ = DestroyWindow(window);
             return;
         }
@@ -131,6 +136,7 @@ fn menu_tip(hwnd: HWND, w: WPARAM, l: LPARAM) {
             LPARAM((((pos.y + 24) as u16 as usize) << 16 | pos.x as u16 as usize) as isize);
         SendMessageW(window, TTM_TRACKPOSITION, None, Some(coords));
         SendMessageW(window, TTM_TRACKACTIVATE, Some(WPARAM(1)), Some(tool));
+        eprintln!("tip: active {}",IsWindowVisible(window).as_bool());
         MENU_TIP.set(Some((window, text)));
     }
 }
