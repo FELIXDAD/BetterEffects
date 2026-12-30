@@ -98,6 +98,8 @@ pub struct CacheStats {
     pub entries: usize,
     /// Bytes stored.
     pub bytes: u64,
+    /// Of these, those of frames set aside ([`FrameCache::set_aside`]).
+    pub aside: u64,
     /// Budget in bytes.
     pub budget: u64,
     /// Lookups that found a valid frame.
@@ -158,6 +160,9 @@ impl Drop for RetainedGpuBytes {
 #[derive(Debug)]
 pub struct FrameCache<T> {
     entries: FxHashMap<FrameKey, Entry<T>>,
+    /// Frames of before an edit that show something else now, by their content key: they are
+    /// there again when it is undone. The first to go. (`None`: not kept.)
+    aside: Option<FxHashMap<(FrameKey, u64), Entry<T>>>,
     /// The lists of prims frames were stored with last, newest first
     /// ([`FrameCache::share_paths`]).
     paths: std::collections::VecDeque<Arc<[PrimPath]>>,
@@ -176,6 +181,7 @@ impl<T> FrameCache<T> {
     pub fn new(budget: u64) -> Self {
         Self {
             entries: FxHashMap::default(),
+            aside: None,
             paths: std::collections::VecDeque::new(),
             clock: 0,
             stats: CacheStats {
@@ -211,6 +217,13 @@ impl<T> FrameCache<T> {
         let mut cache = Self::new(budget);
         cache.shared = Some(shared);
         cache
+    }
+
+    /// Also keeps the frames an edit has changed ([`FrameCache::set_aside`]).
+    #[must_use]
+    pub fn keeping_changed(mut self) -> Self {
+        self.aside = Some(FxHashMap::default());
+        self
     }
 
     /// The budget it keeps to now: its own, times the GPU memory scale.
@@ -358,7 +371,12 @@ impl<T> FrameCache<T> {
             return;
         }
         self.clock += 1;
-        if let Some(old) = self.entries.remove(&key) {
+        if self
+            .suspect(&key)
+            .is_some_and(|before| before != content_hash)
+        {
+            self.set_aside(&key);
+        } else if let Some(old) = self.entries.remove(&key) {
             self.stats.bytes -= old.bytes;
         }
         self.evict_to(limit - bytes);
@@ -413,8 +431,26 @@ impl<T> FrameCache<T> {
         while self.stats.bytes > limit && self.evict_oldest() {}
     }
 
-    /// Evicts the least recently used frame; `false` when empty.
+    /// Evicts the frame set aside that was used least recently; `false` when there is none.
+    pub fn evict_aside(&mut self) -> bool {
+        let Some(aside) = self.aside.as_mut().filter(|aside| !aside.is_empty()) else {
+            return false;
+        };
+        let oldest = aside.iter().min_by_key(|(_, e)| e.last_used);
+        let oldest = oldest.map(|(k, _)| k.clone());
+        if let Some(e) = oldest.and_then(|k| aside.remove(&k)) {
+            self.stats.bytes -= e.bytes;
+            self.stats.aside -= e.bytes;
+            self.stats.evicted += 1;
+        }
+        true
+    }
+
+    /// Evicts the least recently used frame, those set aside first; `false` when empty.
     fn evict_oldest(&mut self) -> bool {
+        if self.evict_aside() {
+            return true;
+        }
         let Some(oldest) = self
             .entries
             .iter()
@@ -446,7 +482,7 @@ impl<T> FrameCache<T> {
         span: impl Fn(&PrimPath) -> Option<TimeRange>,
     ) -> usize {
         let hit = self.affected(event, span, |_| false);
-        let mut freed = 0;
+        let mut freed = self.forget_aside();
         for key in &hit {
             if let Some(entry) = self.entries.remove(key) {
                 freed += entry.bytes;
@@ -506,6 +542,60 @@ impl<T> FrameCache<T> {
             .get(key)
             .filter(|e| e.suspect)
             .map(|e| e.content_hash)
+    }
+
+    /// The frame stored under `key` is from before an edit that changed it: it is kept with its
+    /// content key as long as there is room ([`FrameCache::bring_back`]), or else dropped.
+    pub fn set_aside(&mut self, key: &FrameKey) {
+        let known = self.content_hash(key).is_some_and(|hash| hash != 0);
+        let Some(aside) = self.aside.as_mut().filter(|_| known) else {
+            return self.remove(key);
+        };
+        if let Some(entry) = self.entries.remove(key) {
+            self.stats.aside += entry.bytes;
+            let before = aside.insert((key.clone(), entry.content_hash), entry);
+            if let Some(before) = before {
+                self.stats.bytes -= before.bytes;
+                self.stats.aside -= before.bytes;
+                self.account();
+            }
+        }
+    }
+
+    /// The frame that was set aside with this content key is what shows again (the edit was
+    /// undone): whether there is one.
+    pub fn bring_back(&mut self, key: &FrameKey, content_hash: u64) -> bool {
+        let aside = self.aside.as_mut();
+        let Some(mut entry) = aside.and_then(|a| a.remove(&(key.clone(), content_hash))) else {
+            return false;
+        };
+        self.stats.aside -= entry.bytes;
+        self.set_aside(key);
+        self.clock += 1;
+        (entry.last_used, entry.suspect) = (self.clock, false);
+        self.entries.insert(key.clone(), entry);
+        true
+    }
+
+    /// Whether what shows at `key` may be a frame from before an edit: the one there, or one
+    /// that was set aside.
+    pub fn has_earlier(&self, key: &FrameKey) -> bool {
+        match self.entries.get(key) {
+            Some(entry) => entry.suspect,
+            None => self
+                .aside
+                .iter()
+                .flatten()
+                .any(|((k, _), _)| k.time == key.time && k == key),
+        }
+    }
+
+    /// Drops the frames set aside; how many bytes they took.
+    fn forget_aside(&mut self) -> u64 {
+        if let Some(aside) = &mut self.aside {
+            aside.clear();
+        }
+        std::mem::take(&mut self.stats.aside)
     }
 
     /// Drops the frame stored under `key`.
@@ -629,19 +719,35 @@ impl<T> FrameCache<T> {
     /// Drops everything.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.forget_aside();
         self.stats.bytes = 0;
         self.account();
     }
 
-    /// Times with a cached frame for `comp` (any request), sorted: the data for
-    /// the timeline's cached-frames bar (AE's green line).
+    /// Times with a cached frame for `comp` (any request), sorted.
     pub fn cached_times(&self, comp: &PrimPath) -> Vec<Time> {
-        let mut times: Vec<Time> = self
-            .entries
-            .keys()
-            .filter(|k| &k.comp == comp)
-            .map(|k| k.time)
-            .collect();
+        Self::times(self.entries.keys(), comp)
+    }
+
+    /// [`FrameCache::cached_times`] without the frames an edit may have changed: the data for
+    /// the timeline's cached-frames bar (AE's green line).
+    pub fn ready_times(&self, comp: &PrimPath) -> Vec<Time> {
+        let ready = self.entries.iter().filter(|(_, e)| !e.suspect);
+        Self::times(ready.map(|(k, _)| k), comp)
+    }
+
+    /// The times at which a frame from before an edit may be what shows
+    /// ([`FrameCache::has_earlier`]), sorted.
+    pub fn earlier_times(&self, comp: &PrimPath) -> Vec<Time> {
+        let there = self.entries.iter().filter(|(_, e)| e.suspect);
+        let aside = self.aside.iter().flatten().map(|((k, _), _)| k);
+        let gone = aside.filter(|k| !self.entries.contains_key(*k));
+        Self::times(there.map(|(k, _)| k).chain(gone), comp)
+    }
+
+    fn times<'a>(keys: impl Iterator<Item = &'a FrameKey>, comp: &PrimPath) -> Vec<Time> {
+        let of_comp = keys.filter(|k| &k.comp == comp);
+        let mut times: Vec<Time> = of_comp.map(|k| k.time).collect();
         times.sort_unstable();
         times.dedup();
         times
@@ -1045,6 +1151,55 @@ mod tests {
         let mut cache = filled();
         let both = event(vec![set("audio:levels"), set("transform:opacity")]);
         assert_eq!(cache.suspect_with(&both, |_| None, heard), 5);
+    }
+
+    /// The green bar has the frames an edit leaves as they were. One that is another is kept
+    /// aside, is what shows again once the edit is undone, and goes before any other.
+    #[test]
+    fn a_frame_from_before_an_edit_is_there_when_it_is_undone() {
+        let comp = p("/comps/main");
+        let at =
+            |times: &[i64]| -> Vec<Time> { times.iter().map(|t| Time::from_flicks(*t)).collect() };
+        let mut cache = FrameCache::new(50).keeping_changed();
+        for t in [0, 100, 200] {
+            cache.insert(key(t), t as u32, 10, deps(t), 7);
+        }
+        let opacity = event(vec![Change::AttrChanged {
+            path: p("/comps/main/layers/a"),
+            attr: "transform:opacity".into(),
+            range: TimeRange::new(Time::from_flicks(0), Time::from_flicks(150)),
+        }]);
+        assert_eq!(cache.suspect_with(&opacity, |_| None, |_| false), 2);
+        assert_eq!(cache.ready_times(&comp), at(&[0]));
+        assert_eq!(cache.earlier_times(&comp), at(&[100, 200]));
+        assert_eq!(cache.cached_times(&comp).len(), 3);
+        // One is looked at, the other drawn again at once.
+        cache.set_aside(&key(100));
+        cache.insert(key(200), 201, 10, deps(200), 8);
+        assert_eq!(cache.ready_times(&comp), at(&[0, 200]));
+        assert!(cache.has_earlier(&key(100)) && !cache.has_earlier(&key(200)));
+        assert_eq!((cache.stats().bytes, cache.stats().aside), (40, 20));
+        // Undone.
+        cache.suspect_with(&opacity, |_| None, |_| false);
+        assert!(!cache.bring_back(&key(100), 8));
+        assert!(cache.bring_back(&key(100), 7) && cache.bring_back(&key(200), 7));
+        assert_eq!(
+            (cache.get(&key(100)), cache.get(&key(200))),
+            (Some(&100), Some(&200))
+        );
+        assert_eq!((cache.stats().bytes, cache.stats().aside), (40, 10));
+        // No room: what was set aside goes first.
+        for t in [300, 400] {
+            cache.insert(key(t), t as u32, 10, deps(t), 7);
+        }
+        assert_eq!(cache.cached_times(&comp), at(&[0, 100, 200, 300, 400]));
+        assert_eq!((cache.stats().bytes, cache.stats().aside), (50, 0));
+        assert!(!cache.bring_back(&key(200), 8));
+        // Not where nobody asked for it.
+        let mut cache = FrameCache::new(50);
+        cache.insert(key(0), 0, 10, deps(0), 7);
+        cache.set_aside(&key(0));
+        assert!(!cache.bring_back(&key(0), 7) && cache.stats().bytes == 0);
     }
 
     #[test]
