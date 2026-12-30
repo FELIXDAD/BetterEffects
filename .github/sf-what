@@ -1,0 +1,13 @@
+MACTOOL=
+PICTURES=
+SHELL_TOO=bae
+CRATES="bae-ui-motion"
+SHELL_TESTS="acceptance::expression_preferences"
+WALK="r_err"
+if [ "$RUNNER_OS" = Windows ]; then
+  [ -n "$ALLTESTS" ] && { echo "#### the crates"; timeout 1800 cargo test --locked --no-fail-fast -p bae-ui-motion --lib -- viewer::tests::view3d 2>&1; timeout 1200 cargo test --locked --no-fail-fast -p bae-motion --test commands -- precompose resized comp_settings crop 2>&1; } | grep -E "^test .*FAILED|^error|panicked|left:|right:|test result" -A3 | cut -c1-900 | head -200 > "$O/fx.txt"; cat "$O/fx.txt"
+  timeout 2400 cargo build --locked -p bae > "$O/build.txt" 2>&1; echo "bae: $?"; tail -c 4000 "$O/build.txt" > "$O/x"; mv "$O/x" "$O/build.txt"
+  pwsh -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force' > /dev/null 2>&1; pip install --quiet pillow comtypes > /dev/null 2>&1
+  for part in $WALK; do D="$RUNNER_TEMP/walk/$part"; rm -rf "$D"; mkdir -p "$D" "$O/$part"; PYTHONUTF8=1 timeout 900 python .github/rcwalk.py target/debug/bae.exe "$D" "$part" > "$O/$part/said.txt" 2>&1 < /dev/null; taskkill //im bae.exe //f > /dev/null 2>&1; find "$D" -name '*.png' -size +3k -not -path '*/seq/*' -exec cp {} "$O/$part/" \;; find "$D" -name bae.txt -exec tail -c 60000 {} \; > "$O/$part/log.txt"; cat "$O/$part/said.txt"; done
+fi
+TESTS=""
