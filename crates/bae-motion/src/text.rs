@@ -984,6 +984,28 @@ mod style_tests {
     }
 
     #[test]
+    fn paragraph_direction_respects_carets_and_preserves_logical_alignment() {
+        let mut doc = TextDocument::new("One\rTwo", "ArialMT", 44.);
+        doc.paragraph.justification = "center".into();
+        doc.edit_paragraphs(4..7, |p| p.justification = "justify_last_left".into());
+        let change = |v| serde_json::from_value::<TextStyleChange>(v).unwrap();
+        let rtl = change(serde_json::json!({"right_to_left":true}));
+        rtl.apply(&mut doc, 5..5);
+        assert!(!doc.paragraph.right_to_left);
+        assert!(doc.paragraph_at(4).right_to_left);
+        assert_eq!(doc.paragraph_at(4).justification, "justify_last_left");
+        rtl.apply(&mut doc, 0..usize::MAX);
+        assert!(doc.paragraph.right_to_left);
+        assert_eq!(doc.paragraph.justification, "center");
+        let before = doc.clone();
+        rtl.apply(&mut doc, 0..usize::MAX);
+        assert_eq!(doc, before);
+        change(serde_json::json!({"justification":"left"})).apply(&mut doc, 4..5);
+        assert!(doc.paragraph_at(4).right_to_left);
+        assert_eq!(doc.paragraph_at(4).justification, "right");
+    }
+
+    #[test]
     fn style_changes_touch_only_what_they_name() {
         let mut doc = TextDocument::new("Hi", "ArialMT", 72.0);
         doc.style.leading = Some(80.0);
