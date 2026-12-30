@@ -123,8 +123,8 @@ impl Buttons {
 impl Counter {
     /// Keeps `input` to one button event ([`split_passes`]), and `times`, when its button events
     /// were, to that one: two clicks waiting for slow passes are as close together as they were
-    /// made.
-    fn pace(&mut self, ctx: &Context, input: &mut RawInput, times: &mut Vec<f64>) {
+    /// made. (One without a time is of `now`.)
+    fn pace(&mut self, ctx: &Context, input: &mut RawInput, times: &mut Vec<f64>, now: f64) {
         let viewport = input.viewport_id;
         let click_dist = ctx.options(|o| o.input_options.max_click_dist);
         let view = self.views.entry(viewport).or_default();
@@ -136,7 +136,10 @@ impl Counter {
             .position(|e| matches!(e, Event::PointerButton { .. }));
         let whole_way = at.filter(|&at| view.ends_unseen_drag(&events[..=at], click_dist));
         if at.is_some() && whole_way.is_none() {
-            times.push(view.held_times.remove(0));
+            times.push(match view.held_times.is_empty() {
+                true => now,
+                false => view.held_times.remove(0),
+            });
         }
         if let Some(next) = whole_way.or(at.map(|at| at + 1))
             && next < events.len()
@@ -169,7 +172,7 @@ impl Counter {
     }
 
     /// Counts the clicks of a pass whose button events were at `times`.
-    fn input(&mut self, ctx: &Context, input: &RawInput, times: &[f64]) {
+    fn input(&mut self, ctx: &Context, input: &RawInput, times: &[f64], now: f64) {
         let view = self.views.entry(input.viewport_id).or_default();
         view.this_pass.clear();
         let (interval, click_dist, click_duration) = ctx.options(|o| {
@@ -185,8 +188,8 @@ impl Counter {
         let mut times = times.iter().copied();
         for event in &input.events {
             let time = match event {
-                Event::PointerButton { .. } => times.next().unwrap_or_default(),
-                _ => 0.0,
+                Event::PointerButton { .. } => times.next().unwrap_or(now),
+                _ => now,
             };
             match *event {
                 Event::PointerMoved(pos) => {
@@ -288,9 +291,9 @@ impl egui::Plugin for Counter {
             .map(|at| now - at.map_or(0.0, |at| at.elapsed().as_secs_f64()))
             .collect();
         if self.split {
-            self.pace(ctx, input, &mut times);
+            self.pace(ctx, input, &mut times, now);
         }
-        self.input(ctx, input, &times);
+        self.input(ctx, input, &times, now);
     }
 }
 
