@@ -234,8 +234,9 @@ impl Source {
             }
             // MF starts the video at the keyframe at or before the position. The
             // sound starts earlier: its first packets are not right by
-            // themselves, and one rarely starts with the picture.
-            let sound_from = (zero - SOUND_LEAD).max(self.start);
+            // themselves, and one rarely starts with the picture. (Not even that of the first
+            // one: what the encoder needs before it is cut away.)
+            let sound_from = zero - SOUND_LEAD;
             let position = if audio_index.is_some() {
                 sound_from.min(sound_from - sound_after)
             } else {

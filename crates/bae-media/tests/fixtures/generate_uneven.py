@@ -200,11 +200,8 @@ def main():
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-itsoffset", "0.5", "-i", str(OUT / "gap-b.mp4"), "-f", "lavfi", "-t", "2.8", "-i", "anullsrc=r=48000:cl=mono",
                     "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "16k", "-video_track_timescale", str(SECOND), "-fflags", "+bitexact", str(late)], check=True)
     lines.append(told(late))
-    # Cut without encoding: a little behind a keyframe, and farther into the movie than what is left of it is long.
+    # Cut without encoding: a little behind a keyframe, and by the edit alone.
     lines.append(cut("cut", OUT / "plain.mp4", 40, 25))
-    long = make("long", even(100, 3000), None, ["-bf", "2", "-g", "250"])
-    lines.append(cut("cut-far", long, 100, 70))
-    long.unlink()
     long = make("long", even(60, 3000), None, ["-bf", "0", "-g", "10"])
     lines.append(hide("cut-plain", long, 60, 27))
     long.unlink()

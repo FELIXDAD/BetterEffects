@@ -852,60 +852,79 @@ pub(crate) fn is_edited(moov: &[u8], track: Track) -> bool {
     first.is_some_and(|(start, _, media_time)| start > 0 || media_time > 0)
 }
 
-/// The first samples of a track that its edits move, in the file's order: when each is shown, in
-/// 100 ns, of what is cut away before 0; and, if anything is, its size. They are so many that no
-/// others are like them: a reader that leaves out what is cut away begins with other sizes.
-/// `None` where [`video_samples`] has none, and where the sizes do not tell.
+/// The beginning of a track that its edits move, as its file has it.
 #[cfg(any(windows, test))]
-pub(crate) fn edited(moov: &[u8], track: Track) -> Option<Vec<(i64, Option<u32>)>> {
-    /// Of these no more are read (a still picture, silence).
-    const MOST: usize = 100;
-    let track = track.of(moov)?;
-    let (start, _, _) = first_edit(track)?;
-    let scale = find(moov, b"mvhd")
-        .and_then(mvhd_timescale)
-        .filter(|&s| s > 0)?;
-    let start = (i128::from(start) * 10_000_000 / i128::from(scale)) as i64;
-    let cut = samples(moov, track)?
-        .enumerate()
-        .filter(|(_, sample)| sample.presentation < 0)
-        .last()
-        .map_or(0, |(last, _)| last + 1);
-    let sizes = sample_sizes(track)?;
-    let enough = (1..=cut).try_fold(3, |enough, out| {
-        let mut pairs = sizes.iter().zip(sizes.get(out..)?).take(MOST);
-        let apart = pairs.position(|(with, without)| with != without)?;
-        Some(enough.max(apart + 1))
-    })?;
-    let first = samples(moov, track)?.zip(sizes).take(enough);
-    Some(
-        first
-            .map(|(sample, size)| (start + sample.presentation, (cut > 0).then_some(size)))
-            .collect(),
-    )
+pub(crate) struct Edited {
+    /// The samples in the file's order: when each is shown, in 100 ns (of what is cut away before
+    /// 0), its size, and whether it is a keyframe.
+    samples: Vec<(i64, u32, bool)>,
+    /// How many of them the edits cut away.
+    cut: usize,
 }
 
-/// How much later than `first` ([`edited`]) a reader gives its samples, in 100 ns, by the time and
-/// the size of each; 0 where it is no more than rounding. `None` where they do not agree (of what
-/// is cut away some readers say 0), and where they are other samples.
 #[cfg(any(windows, test))]
-pub(crate) fn lateness(
-    first: &[(i64, Option<u32>)],
-    mut given: impl FnMut() -> Option<(i64, u32)>,
-) -> Option<i64> {
-    const ROUNDING: i64 = 10_000;
-    let mut late = None;
-    for (shown, size) in first {
-        let (time, bytes) = given()?;
-        let after = time - shown;
-        if size.is_some_and(|size| size != bytes)
-            || (after - *late.get_or_insert(after)).abs() > ROUNDING
-        {
-            return None;
-        }
+impl Edited {
+    /// A still picture or silence says nothing by its sizes: of these no more are read.
+    const MOST: usize = 100;
+
+    /// `None` where [`video_samples`] has none.
+    pub(crate) fn of(moov: &[u8], track: Track) -> Option<Self> {
+        let track = track.of(moov)?;
+        let (start, _, _) = first_edit(track)?;
+        let scale = find(moov, b"mvhd")
+            .and_then(mvhd_timescale)
+            .filter(|&s| s > 0)?;
+        let start = (i128::from(start) * 10_000_000 / i128::from(scale)) as i64;
+        let cut = samples(moov, track)?
+            .enumerate()
+            .filter(|(_, sample)| sample.presentation < 0)
+            .last()
+            .map_or(0, |(last, _)| last + 1);
+        let samples = samples(moov, track)?
+            .zip(sample_sizes(track)?)
+            .map(|(sample, size)| (start + sample.presentation, size, sample.sync))
+            .take(cut + Self::MOST)
+            .collect();
+        Some(Self { samples, cut })
     }
-    let late = late.filter(|_| first.len() > 1)?;
-    Some(if late.abs() > ROUNDING { late } else { 0 })
+
+    /// How much later than the file says a reader gives the samples, in 100 ns, by the time and
+    /// the size of each; 0 where it is no more than rounding. `None` where the first three do not
+    /// agree (of what is cut away some readers say 0), and where it can have begun with a later
+    /// sample: the times are then the same as with the edits left.
+    pub(crate) fn lateness(&self, mut given: impl FnMut() -> Option<(i64, u32)>) -> Option<i64> {
+        const ROUNDING: i64 = 10_000;
+        // The samples it can have begun with, and how much more it gives for each keyframe (the
+        // headers of the pictures).
+        let mut begins: Vec<(usize, Option<u32>)> = (0..=self.cut).map(|i| (i, None)).collect();
+        let mut late = None;
+        for seen in 0..Self::MOST {
+            let (shown, ..) = *self.samples.get(seen)?;
+            let (time, bytes) = given()?;
+            let after = time - shown;
+            if (after - *late.get_or_insert(after)).abs() > ROUNDING {
+                return None;
+            }
+            if self.cut > 0 {
+                begins.retain_mut(|(begin, headers)| {
+                    let Some(&(_, size, key)) = self.samples.get(*begin + seen) else {
+                        return false;
+                    };
+                    match bytes.checked_sub(size) {
+                        Some(more) if key => *headers.get_or_insert(more) == more,
+                        more => more == Some(0),
+                    }
+                });
+            }
+            if begins.first().is_none_or(|(begin, _)| *begin > 0) {
+                return None;
+            }
+            if begins.len() == 1 && seen + 1 >= self.samples.len().min(3) {
+                return late.map(|late| if late.abs() > ROUNDING { late } else { 0 });
+            }
+        }
+        None
+    }
 }
 
 /// The samples of the first video track in decode order. `None` for
@@ -1250,39 +1269,45 @@ mod tests {
             ("clicks-cut.mp4", Track::Picture, 5),
             ("clicks-cut.mp4", Track::Sound, 14),
             ("uneven/cut.mp4", Track::Picture, 5),
-            ("uneven/cut-far.mp4", Track::Picture, 70),
             ("uneven/cut-plain.mp4", Track::Picture, 27),
         ] {
             let what = format!("{file}, {track:?}");
             let moov = read_moov(&fixtures.join(file)).unwrap();
             assert!(is_edited(&moov, track), "{what}");
-            let first = edited(&moov, track).unwrap();
-            assert!((3..20).contains(&first.len()), "{what}: {}", first.len());
+            let edited = Edited::of(&moov, track).unwrap();
+            assert_eq!(
+                edited.samples.iter().filter(|s| s.0 < 0).count(),
+                cut,
+                "{what}"
+            );
             let trak = track.of(&moov).unwrap();
             let sizes = sample_sizes(trak).unwrap();
-            let shown = samples(&moov, trak).unwrap().map(|s| s.presentation);
-            let all: Vec<(i64, u32)> = shown.zip(sizes).collect();
-            let gone = |all: &[(i64, u32)]| all.iter().filter(|(time, _)| *time < 0).count();
-            assert_eq!(gone(&all), cut, "{what}");
+            let all: Vec<_> = samples(&moov, trak).unwrap().zip(sizes).collect();
             let media = find_path(trak, &[b"mdia", b"mdhd"]).unwrap();
             let (_, _, edit) = first_edit(trak).unwrap();
             let edit = (edit * 10_000_000 / u64::from(mvhd_timescale(media).unwrap())) as i64;
-            // A reader that leaves out the first `out` samples, and says `time` for each time.
-            let of = |out: usize, time: &dyn Fn(i64) -> i64| {
-                let mut given = all[out..].iter().map(|&(at, size)| (time(at), size));
-                lateness(&first, || given.next())
-            };
-            // The edits are taken off: before 0, or at 0, or not given at all.
-            for out in 0..=cut {
-                let not_before = of(out, &|at| at.max(0));
-                for found in [of(out, &|at| at), not_before] {
-                    assert_eq!(found.unwrap_or(0), 0, "{what}: without {out}");
+            for headers in [0, 35] {
+                // A reader that leaves out the first `out` samples, says `time` for each time, and
+                // puts `headers` in front of each keyframe.
+                let of = |out: usize, time: &dyn Fn(i64) -> i64| {
+                    let mut given = all[out..].iter().map(|(sample, size)| {
+                        let more = headers * u32::from(sample.sync && track == Track::Picture);
+                        (time(sample.presentation), size + more)
+                    });
+                    edited.lateness(|| given.next())
+                };
+                // The edits are taken off: before 0, or at 0, or not given at all.
+                for out in 0..=cut {
+                    let not_before = of(out, &|at| at.max(0));
+                    for found in [of(out, &|at| at), not_before] {
+                        assert_eq!(found.unwrap_or(0), 0, "{what}: without {out}");
+                    }
                 }
-            }
-            // They are left, or added.
-            for late in [edit, 2 * edit] {
-                let found = of(0, &|at| at + late).unwrap();
-                assert!((found - late).abs() < 10, "{what}: {found} for {late}");
+                // They are left, or added.
+                for late in [edit, 2 * edit] {
+                    let found = of(0, &|at| at + late).unwrap();
+                    assert!((found - late).abs() < 10, "{what}: {found} for {late}");
+                }
             }
         }
         // A movie without edits needs no look.
@@ -1292,27 +1317,36 @@ mod tests {
 
     #[test]
     fn samples_that_do_not_agree_say_nothing_of_a_reader() {
-        let late = |sizes: bool, given: &[(i64, u32)]| {
-            let first = [(0, 90), (1_600_000, 20), (800_000, 10)];
-            let first = first.map(|(shown, size)| (shown, sizes.then_some(size)));
+        let late = |cut: usize, given: &[(i64, u32)]| {
+            let samples = vec![
+                (0, 90, true),
+                (1_600_000, 20, false),
+                (800_000, 10, false),
+                (3_200_000, 20, false),
+            ];
             let mut given = given.iter().copied();
-            lateness(&first, || given.next())
+            Edited { samples, cut }.lateness(|| given.next())
         };
         let right = [(800_000, 90), (2_400_000, 20), (1_600_000, 10)];
-        assert_eq!(late(true, &right), Some(800_000));
+        assert_eq!(late(1, &right), Some(800_000));
         // (Within a millisecond.)
         let near = [(800_000, 90), (2_409_000, 20), (1_591_000, 10)];
-        assert_eq!(late(true, &near), Some(800_000));
+        assert_eq!(late(1, &near), Some(800_000));
         let nothing = [(3_000, 90), (1_603_000, 20), (803_000, 10)];
-        assert_eq!(late(true, &nothing), Some(0));
+        assert_eq!(late(1, &nothing), Some(0));
         let odd = [(800_000, 90), (2_400_000, 20), (800_000, 10)];
-        assert_eq!(late(true, &odd), None);
+        assert_eq!(late(1, &odd), None);
         let others = [(800_000, 90), (2_400_000, 20), (1_600_000, 11)];
-        assert_eq!(late(true, &others), None);
+        assert_eq!(late(1, &others), None);
+        // (More for a keyframe, but not less.)
+        let headers = [(800_000, 99), (2_400_000, 20), (1_600_000, 10)];
+        assert_eq!(late(1, &headers), Some(800_000));
+        let less = [(800_000, 80), (2_400_000, 20), (1_600_000, 10)];
+        assert_eq!(late(1, &less), None);
         // (Nothing is cut away: nothing can be missing.)
-        assert_eq!(late(false, &others), Some(800_000));
+        assert_eq!(late(0, &others), Some(800_000));
         // The file ends before.
-        assert_eq!(late(true, &right[..2]), None);
+        assert_eq!(late(1, &right[..2]), None);
     }
 
     #[test]

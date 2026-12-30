@@ -16,12 +16,25 @@ use super::platform::Platform;
 use crate::mp4::Track;
 
 /// How much later than the file says the reader gives the samples of its first `track`, in
-/// 100 ns. `None` where that cannot be told: then, too, where it takes the edits off.
+/// 100 ns. `None` where that cannot be told: then, too, where it takes the edits off. The log says
+/// what was found, for those whose Windows we do not have.
 pub(super) fn late(platform: &Platform, path: &Path, moov: &[u8], track: Track) -> Option<i64> {
     if !crate::mp4::is_edited(moov, track) {
         return Some(0);
     }
-    let first = crate::mp4::edited(moov, track)?;
+    let late = measured(platform, path, moov, track);
+    let found = match late {
+        Some(0) => "as the file says, nothing to correct".to_owned(),
+        Some(late) => format!("{:+.1} ms late, corrected", late as f64 / 1e4),
+        None => "not comparable with the file's table, not corrected".to_owned(),
+    };
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    tracing::info!("{track:?} times Windows gives of the edited movie {file}: {found}");
+    late
+}
+
+fn measured(platform: &Platform, path: &Path, moov: &[u8], track: Track) -> Option<i64> {
+    let edited = crate::mp4::Edited::of(moov, track)?;
     let reader = platform
         .open_reader(path, &platform.attributes().ok()?)
         .ok()?;
@@ -36,16 +49,7 @@ pub(super) fn late(platform: &Platform, path: &Path, moov: &[u8], track: Track) 
         reader.SetStreamSelection(every, false).ok()?;
         reader.SetStreamSelection(stream, true).ok()?;
     }
-    let late = crate::mp4::lateness(&first, || packet(&reader, stream))?;
-    if late != 0 {
-        tracing::debug!(
-            ?track,
-            late_ms = late as f64 / 1e4,
-            "Windows gives the times of this movie without its edits: {}",
-            path.display()
-        );
-    }
-    Some(late)
+    edited.lateness(|| packet(&reader, stream))
 }
 
 /// When the next sample of `stream` comes, as `reader` gives it, and its size. `None` at the end.

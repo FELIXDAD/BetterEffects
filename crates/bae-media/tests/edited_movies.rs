@@ -63,20 +63,23 @@ fn clicks(path: &Path) -> Vec<usize> {
     found
 }
 
-/// That frame `k` of `path` is picture `first + k`, and each click comes with a tenth picture.
-fn check(path: &Path, first: i64, count: usize, wrong: &mut Vec<String>) {
+/// That frame `k` of `path` is picture `first + k`, and each click from frame `heard` on comes with
+/// a tenth picture.
+fn check(path: &Path, first: i64, count: usize, heard: usize, wrong: &mut Vec<String>) {
     let name = path.file_name().unwrap().to_string_lossy();
     let Some(shown) = pictures(path) else { return };
     let due: Vec<i64> = (first..).take(count).collect();
     if shown != due {
         wrong.push(format!("{name}: {shown:?}, not from {first} on, {count}"));
     }
-    let mut clicks = clicks(path);
     // (The last packet of copied sound can have the start of what comes after the end.)
-    clicks.retain(|at| at + 480 < shown.len() * SAMPLES);
+    let whole = heard * SAMPLES..shown.len() * SAMPLES - 480;
+    let mut clicks = clicks(path);
+    clicks.retain(|at| whole.contains(at));
     // By the pictures that are shown, not by those that should be.
     let with = (shown.iter().enumerate()).filter(|(_, number)| *number % 10 == 0);
-    let with: Vec<usize> = with.map(|(frame, _)| frame * SAMPLES).collect();
+    let with = with.map(|(frame, _)| frame * SAMPLES);
+    let with: Vec<usize> = with.filter(|at| whole.contains(at)).collect();
     // (AAC spreads each a little.)
     let near = |(a, b): (&usize, &usize)| a.abs_diff(*b) < 480;
     println!("new pictures| {name}: {clicks:?}, {with:?}");
@@ -91,8 +94,8 @@ fn check(path: &Path, first: i64, count: usize, wrong: &mut Vec<String>) {
 fn a_click_stays_with_its_picture() {
     let dir = tempfile::tempdir().unwrap();
     let mut wrong = Vec::new();
-    check(&fixture("clicks.mp4"), 0, 100, &mut wrong);
-    check(&fixture("clicks-cut.mp4"), 25, 75, &mut wrong);
+    check(&fixture("clicks.mp4"), 0, 100, 0, &mut wrong);
+    check(&fixture("clicks-cut.mp4"), 25, 75, 0, &mut wrong);
     for (name, before, from, to) in [
         ("clicks.mp4", 0, 0, 20),
         ("clicks.mp4", 0, 33, 58),
@@ -120,7 +123,9 @@ fn a_click_stays_with_its_picture() {
             let cut = trimmer.trim(&request).unwrap();
             assert_eq!(cut.passthrough, mode == TrimMode::Passthrough);
             let (first, count) = (before + cut.first_frame, cut.frame_count as usize);
-            check(&request.output, first, count, &mut wrong);
+            // (AAC needs the packet before the first one: Windows has none at the start of a file
+            // it wrote, and gives none of a copied one.)
+            check(&request.output, first, count, 1, &mut wrong);
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
