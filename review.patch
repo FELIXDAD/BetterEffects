@@ -1,0 +1,139 @@
+diff --git a/crates/bae-motion/src/layer_styles.rs b/crates/bae-motion/src/layer_styles.rs
+index fc0130857c7..f41ac001e88 100644
+--- a/crates/bae-motion/src/layer_styles.rs
++++ b/crates/bae-motion/src/layer_styles.rs
+@@ -96,6 +96,11 @@ impl Command for EditStyles {
+             let path = child(layer, styles::PRIM)?;
+             match &p.operation {
+                 Operation::Remove { styles: tokens } => {
++                    if !tx.stage().has_prim(&path)
++                        && let Some(source) = styles::effective_styles(tx.stage(), layer)
++                    {
++                        copy_source(tx, layer, &path, &source)?;
++                    }
+                     // Styles share a prim. Each owns one block of 100 parameter
+                     // IDs, including imported values not shown in the timeline.
+                     for token in tokens {
+diff --git a/crates/bae-ui-motion/src/layer_styles.rs b/crates/bae-ui-motion/src/layer_styles.rs
+index 94175255379..d82a7076749 100644
+--- a/crates/bae-ui-motion/src/layer_styles.rs
++++ b/crates/bae-ui-motion/src/layer_styles.rs
+@@ -201,6 +201,14 @@ pub(super) fn clear_selected(
+ ) {
+     let mut removed = false;
+     for layer in layers {
++        if s.selected_groups.contains(&format!("{layer}#styles")) {
++            cx.invoke_with(
++                "layer.styles",
++                json!({"layers": [layer], "operation": "remove_all"}),
++            );
++            removed = true;
++            continue;
++        }
+         let prefix = format!("{layer}#styles#");
+         let tokens: Vec<_> = s
+             .selected_groups
+@@ -224,7 +232,8 @@ pub(super) fn clear_selected(
+ }
+ 
+ pub(super) fn node(stage: &Stage, layer: &PrimPath) -> Option<Node> {
+-    let path = layer.child(styles::PRIM).ok()?;
++    let path = styles::effective_styles(stage, layer)?;
++    let inherited = path.parent().as_ref() != Some(layer);
+     let view = stage.prim(&path)?;
+     let mut groups = Vec::new();
+     for g in styles::GROUPS {
+@@ -232,6 +241,16 @@ pub(super) fn node(stage: &Stage, layer: &PrimPath) -> Option<Node> {
+         if view.attr(&enabled).is_none() {
+             continue;
+         }
++        // Never expose the shared asset's attributes as editable properties
++        // of this layer. Removing a style makes a local copy in the command.
++        if inherited {
++            groups.push(Node::Group {
++                id: format!("{layer}#styles#{}", g.token),
++                label: tr(g.name).into(),
++                children: Vec::new(),
++            });
++            continue;
++        }
+         let mut children = Vec::new();
+         if g.enabled != 0 {
+             children.push(Node::Prop {
+diff --git a/crates/bae-ui-motion/src/timeline/markers.rs b/crates/bae-ui-motion/src/timeline/markers.rs
+index d24d4d5bfc5..7d5915aa65d 100644
+--- a/crates/bae-ui-motion/src/timeline/markers.rs
++++ b/crates/bae-ui-motion/src/timeline/markers.rs
+@@ -229,10 +229,14 @@ impl TimelinePanel {
+                     });
+                 }
+             }
+-            // A marker intercepts the background click. Do not leave an
+-            // unrelated layer armed for Clear after a click on the marker.
+-            if resp.clicked() {
+-                session.lock().deselect_all();
++            // Keep the layer selection intact. The marker is the target of
++            // the click, not a request to act on those layers.
++            if resp.clicked() && owner != &info.path {
++                let mut s = session.lock();
++                s.selected_groups = vec![format!("{}#marker", m.path)];
++                s.selected_props.clear();
++                s.selected_keys.clear();
++                s.selected_effects.clear();
+             }
+             if bae_ui::clicks::double_clicked(&resp) && !pinned {
+                 session.lock().key_dialog = MarkerDialog::edit(stage, info, &m.path)
+diff --git a/crates/bae-ui-motion/src/timeline/mod.rs b/crates/bae-ui-motion/src/timeline/mod.rs
+index 7c037428c78..d7132c8cea6 100644
+--- a/crates/bae-ui-motion/src/timeline/mod.rs
++++ b/crates/bae-ui-motion/src/timeline/mod.rs
+@@ -792,7 +792,8 @@ impl Outline<'_> {
+                     label,
+                     children,
+                 } => {
+-                    let expandable = !children.is_empty() || !id.ends_with("#contents");
++                    let expandable = !(children.is_empty()
++                        && (id.ends_with("#contents") || id.contains("#styles#")));
+                     let open = expandable && is_open(id);
+                     let kind = RowKind::Group {
+                         id: id.clone(),
+diff --git a/crates/bae-ui-motion/src/actions.rs b/crates/bae-ui-motion/src/actions.rs
+index 98d72d34cfe..4edecec4fd5 100644
+--- a/crates/bae-ui-motion/src/actions.rs
++++ b/crates/bae-ui-motion/src/actions.rs
+@@ -3997,6 +3997,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+                 }
+             }
+         }
++        content.cold_sort();
++        content.dedup();
+     }
+     // AE: Duplicate on a top-level group (Effects, like Contents, Masks and
+     // Transform) duplicates the layer.
+@@ -4594,7 +4596,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+                 before: query::comp_layers(stage, &info.path),
+             });
+         }
+-        ids::DELETE => {
++        ids::DELETE => cx.one_step(|cx| {
+             // Clearing Time Remap, including its last key, switches it off.
+             // A partial key selection still goes through key.delete.
+             let mut keys = keys;
+@@ -4631,7 +4633,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+                 keys.retain(|k| k.attr != "time_remap" || !remapped.contains(&k.path));
+                 s.selected_keys.clear();
+                 if keys.is_empty() {
+-                    return true;
++                    return;
+                 }
+             }
+             if !keys.is_empty() {
+@@ -4658,7 +4660,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+                 );
+                 s.selected_layers.clear();
+             }
+-        }
++        }),
+         ids::EASE if !keys.is_empty() => {
+             let mode = inv
+                 .params

@@ -24,5 +24,29 @@ jobs:
           shared-key: icons-gpt
           cache-all-crates: true
           cache-on-failure: true
-      - name: Reproduce clearing timeline rows on the old code
-        run: cargo test --locked -p bae-ui-motion --lib 'timeline::tests::clear::'
+      - name: Reproduce inherited style deletion and duplicate mask selection
+        run: |
+          git apply -R review.patch
+          trap 'git apply review.patch' EXIT
+          if cargo test --locked -p bae-ui-motion --lib -- timeline::tests::clear::psd_style_ timeline::tests::clear::a_mask_and_its_group > "$RUNNER_TEMP/extra" 2>&1; then exit 1; fi
+          tail -30 "$RUNNER_TEMP/extra"
+          grep '2 failed' "$RUNNER_TEMP/extra"
+      - name: Clear nested timeline rows and undo the changes
+        if: '!cancelled()'
+        run: |
+          cargo test --locked -p bae-ui-motion --lib -- timeline::tests::clear:: group_names_select_contents_for_duplicate_copy_paste_and_delete return_renames_the_effect_whose_row_shows
+      - name: Reproduce low contrast on the existing timeline
+        if: '!cancelled()'
+        run: |
+          if cargo test --locked -p bae-ui-motion --lib layer_marker_text_clears_the_duration_band > "$RUNNER_TEMP/contrast" 2>&1; then exit 1; fi
+          tail -28 "$RUNNER_TEMP/contrast"
+          grep '1 failed' "$RUNNER_TEMP/contrast"
+      - name: Check both affected crates
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-ui-motion -p bae-motion --all-targets --no-deps -- -D warnings
+      - name: Confirm marker ink and duration masking
+        if: '!cancelled()'
+        run: |
+          git apply marker.patch
+          cargo test --locked -p bae-ui-motion --lib -- layer_marker_text_clears_the_duration_band the_end_of_a_marker_is_dragged_by_itself dragging_a_marker_moves_it
+          cargo clippy --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings

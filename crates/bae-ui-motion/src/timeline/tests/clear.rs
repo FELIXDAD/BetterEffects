@@ -61,8 +61,11 @@ fn outer_glow_only_and_undo() {
 
 #[test]
 fn layer_styles() {
-    let (mut h, layer, _) = styled();
+    let (mut h, layer, path) = styled();
     group(&mut h, &layer, &[], &format!("{layer}#styles"));
+    assert!(!h.stage.has_prim(&path));
+    h.undo();
+    assert!(h.stage.has_prim(&path));
 }
 
 #[test]
@@ -101,8 +104,26 @@ fn mask(h: &mut H) -> PrimPath {
 fn masks_group() {
     let mut h = H::new();
     let layer = h.layer.clone();
-    mask(&mut h);
+    let pair = [mask(&mut h), mask(&mut h)];
     group(&mut h, &layer, &[], &format!("{layer}#masks"));
+    assert!(pair.iter().all(|m| !h.stage.has_prim(m)));
+    h.undo();
+    assert!(pair.iter().all(|m| h.stage.has_prim(m)));
+}
+
+#[test]
+fn a_mask_and_its_group_are_cleared_once() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    let item = mask(&mut h);
+    let mut tl = h.bars();
+    h.session().lock().selected_groups = vec![format!("{layer}#masks"), format!("{layer}#{item}")];
+    let r = h.action(&mut tl, Invocation::new(ids::DELETE));
+    assert_eq!(r.invocations[0].params["prims"], json!([item]));
+    h.apply(&r);
+    assert!(h.stage.has_prim(&layer) && !h.stage.has_prim(&item));
+    h.undo();
+    assert!(h.stage.has_prim(&item));
 }
 
 #[test]
@@ -143,6 +164,21 @@ fn contents_group_item() {
     let (layer, shape) = (path(&item["layer"]), path(&item["group"]));
     group(&mut h, &layer, &["contents"], &format!("{layer}#{shape}"));
     assert!(!h.stage.has_prim(&shape));
+}
+
+#[test]
+fn all_shape_contents() {
+    let mut h = H::new();
+    let item = h.run(
+        "shape.add",
+        json!({"comp": h.comp, "kind": "rect",
+        "position": [0, 0], "size": [100, 50]}),
+    );
+    let (layer, shape) = (path(&item["layer"]), path(&item["group"]));
+    group(&mut h, &layer, &[], &format!("{layer}#contents"));
+    assert!(!h.stage.has_prim(&shape));
+    h.undo();
+    assert!(h.stage.has_prim(&shape));
 }
 
 fn text() -> (H, PrimPath, PrimPath) {
@@ -186,8 +222,7 @@ fn text_selector() {
     assert!(!h.stage.has_prim(&sel) && h.stage.has_prim(&animator));
 }
 
-#[test]
-fn time_remap_without_selected_keys() {
+fn remap() -> (H, TimelinePanel, PrimPath) {
     let mut h = H::new();
     let inner = h.run("comp.create", json!({"width": 64, "height": 36, "fps": 30}));
     let layer = path(
@@ -199,8 +234,53 @@ fn time_remap_without_selected_keys() {
     let mut tl = TimelinePanel::default();
     h.session().lock().selected_layers = vec![layer.clone()];
     h.apply(&h.action(&mut tl, Invocation::new(ids::TIME_REMAP)));
+    (h, tl, layer)
+}
+
+#[test]
+fn clearing_time_remap_and_another_key_undoes_in_one_step() {
+    let (mut h, mut tl, layer) = remap();
+    h.layer = layer.clone();
+    h.keys(ROT, &[(0., float(0.)), (1., float(90.))]);
+    let mut keys = vec![h.key(ROT, 0.)];
+    keys.extend(
+        h.spec("time_remap")
+            .keyframes
+            .keys()
+            .map(|t| KeyRef::new(layer.clone(), "time_remap", *t)),
+    );
+    h.session().lock().selected_keys = keys;
+    clear(&mut h, &mut tl, &layer);
+    assert!(!query::is_remapped(&h.stage, &layer));
+    assert_eq!(h.spec(ROT).keyframes.len(), 1);
+    h.undo();
+    assert!(query::is_remapped(&h.stage, &layer));
+    assert_eq!(h.spec("time_remap").keyframes.len(), 2);
+    assert_eq!(h.spec(ROT).keyframes.len(), 2);
+}
+
+#[test]
+fn time_remap_without_selected_keys() {
+    let (mut h, mut tl, layer) = remap();
     h.session().lock().selected_props = vec![(layer.clone(), "time_remap".into())];
     clear(&mut h, &mut tl, &layer);
+    assert!(!query::is_remapped(&h.stage, &layer));
+    h.undo();
+    let spec = query::attr_spec(&h.stage, &layer, "time_remap").unwrap();
+    let keys: Vec<_> = spec
+        .keyframes
+        .keys()
+        .map(|t| KeyRef::new(layer.clone(), "time_remap", *t))
+        .collect();
+    assert_eq!(keys.len(), 2);
+    h.session().lock().selected_keys = vec![keys[0].clone()];
+    clear(&mut h, &mut tl, &layer);
+    assert!(query::is_remapped(&h.stage, &layer));
+    h.undo();
+    h.session().lock().selected_props = vec![(layer.clone(), "time_remap".into())];
+    h.session().lock().selected_keys = keys;
+    clear(&mut h, &mut tl, &layer);
+    assert!(!query::is_remapped(&h.stage, &layer));
 }
 
 #[test]
@@ -234,9 +314,75 @@ fn layer_marker() {
     h.session().lock().set_time(&info, Time::ONE_SECOND);
     let mut tl = h.bars();
     h.apply(&h.action(&mut tl, Invocation::new(ids::ADD_MARKER)));
+    let other = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
+    let selected = vec![layer.clone(), other];
+    h.session().lock().selected_layers = selected.clone();
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     let marker = markers(&h, &layer).remove(0).0;
     let pos = marker_pos(&tl, &marker);
     h.click(&mut tl, pos, Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_layers, selected);
     clear(&mut h, &mut tl, &layer);
+    assert_eq!(h.session().lock().selected_layers, selected);
+}
+
+#[test]
+fn psd_style_is_removed_from_one_instance_and_undo_restores_inheritance() {
+    use bae_interop_psd::{format::PsdFile, import::describe};
+    use bae_model::psd::{LayerImage, LayerKey};
+    let mut h = H::new();
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../bae-interop-psd/tests/fixtures/art.psd");
+    let parsed = PsdFile::from_bytes(&std::fs::read(&file).unwrap()).unwrap();
+    let mut doc = describe(&parsed).unwrap();
+    let key = LayerKey::Id(2);
+    let base = doc
+        .layers
+        .iter_mut()
+        .filter_map(|l| l.children.as_mut())
+        .flatten()
+        .find(|l| l.key == key)
+        .unwrap();
+    base.styles.insert(300, Value::Bool(true));
+    let selection = LayerImage {
+        key,
+        canvas: true,
+        mask: Default::default(),
+    };
+    let item = h.run(
+        "item.import_photoshop",
+        json!({
+            "file": file, "document": doc, "kind": "footage", "selection": selection,
+            "editable": false, "ignore_styles": false, "fps": 30.0
+        }),
+    );
+    let params = json!({"comp": h.comp, "kind": "footage", "source": item});
+    let layer = path(&h.run("layer.create", params.clone())["path"]);
+    let other = path(&h.run("layer.create", params)["path"]);
+    let source = layer_styles::source_styles(&h.stage, &layer).unwrap();
+    let local = layer.child(layer_styles::PRIM).unwrap();
+    assert!(!h.stage.has_prim(&local));
+    group(
+        &mut h,
+        &layer,
+        &["styles"],
+        &format!("{layer}#styles#outerGlow"),
+    );
+    assert_eq!(
+        layer_styles::effective_styles(&h.stage, &layer).as_ref(),
+        Some(&local)
+    );
+    assert!(query::attr_spec(&h.stage, &local, &param_attr(300)).is_none());
+    assert!(query::attr_spec(&h.stage, &local, &param_attr(106)).is_some());
+    assert_eq!(
+        layer_styles::effective_styles(&h.stage, &other).as_ref(),
+        Some(&source)
+    );
+    assert!(query::attr_spec(&h.stage, &source, &param_attr(300)).is_some());
+    h.undo();
+    assert!(!h.stage.has_prim(&local));
+    assert_eq!(
+        layer_styles::effective_styles(&h.stage, &layer),
+        Some(source)
+    );
 }
