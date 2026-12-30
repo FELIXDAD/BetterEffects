@@ -1,0 +1,53 @@
+name: tmp market kinds on Windows
+on: { push: { branches: ['tmp/market-kinds-win'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_DEBUG: '0', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', PYTHONUTF8: '1' }
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 170
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: 'market/ae-plugins-0213' }
+      - uses: actions/checkout@v4
+        with: { ref: tmp/market-kinds-win, path: tool }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: market-win8, save-if: true, cache-on-failure: true }
+      - name: A key and a number of its own
+        run: |
+          git log -1 --format='%h %s'; mkdir -p out
+          python -c "import secrets; open('key.txt','w').write(secrets.token_hex(32))"
+          was=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2); sed -i "0,/^version = \"$was\"/s//version = \"0.2.14\"/" Cargo.toml; cargo metadata --format-version 1 --no-deps > /dev/null; cargo update -w -q; git diff --stat
+          key=$(cargo run -q -p xtask -- update-key --key key.txt | tail -1); echo "BAE_MARKET_KEY=$key" >> "$GITHUB_ENV"; echo "BAE_MARKET_CATALOG=http://127.0.0.1:9/catalog.signed" >> "$GITHUB_ENV"
+      - name: The package
+        run: cargo xtask dist && ls -l target/dist
+      - name: The catalog with the new kinds
+        run: |
+          mkdir program && (cd program && 7z x -y ../target/dist/BAE-*-x86_64-windows.zip > /dev/null); ls program program/market
+          export BAE_HOME="$PWD/pack-home"; mkdir -p packed; set -x
+          for n in night-harbor signal-dots quick-rename; do
+            program/bae.exe plugin check plugins/market/$n; program/bae.exe plugin pack plugins/market/$n -o packed --json
+            program/bae.exe plugin release-entry packed/org.bae.$n-1.0.0.baeplugin --market market
+          done
+          cargo run -q -p xtask -- market --key key.txt; git status --short market | head; cp market/catalog.signed program/market/; mkdir -p program/market/packages program/market/pictures; cp market/packages/* program/market/packages/; cp market/pictures/* program/market/pictures/
+          program/bae.exe plugin search --json | python -c "import json,sys; t=sys.stdin.read(); p=json.loads(t[t.index('{'):])['plugins']; print(len(p), sorted({x['kind'] for x in p}))"
+      - name: The walk
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes psutil --quiet
+          Copy-Item tool/tools/windows/*.py tools/windows/
+          python -u tools/windows/market_kinds.py program/bae.exe out/kinds 2>&1 | Tee-Object out/walk.txt
+          exit $LASTEXITCODE
+      - name: Tests that Windows decides
+        if: '!cancelled()'
+        run: |
+          set +e; bad=0
+          t() { echo "== $*"; "$@" > t.txt 2>&1; code=$?; grep -vE 'Compiling|Checking|Downloaded' t.txt | tail -60; [ $code = 0 ] || bad=1; }
+          ( t cargo test --release -p bae-text --test plugged_fonts; t cargo test --release -p bae-market --test installing
+            exit $bad ) 2>&1 | tee out/tests.txt; exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: walk, path: "out/**/*.png\nout/**/*.txt", retention-days: 5 }
