@@ -885,7 +885,13 @@ impl Document {
             });
             return self.finish_save(begun, result);
         }
-        let rx = self.on_save_thread(run)?;
+        let ae = begun.kind.ae();
+        let rx = self.on_save_thread(move || {
+            if ae {
+                bae_platform::process::lower_this_thread();
+            }
+            run()
+        })?;
         self.saves.running = Some(Running {
             rx,
             begun,
