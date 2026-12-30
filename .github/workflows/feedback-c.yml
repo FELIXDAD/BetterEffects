@@ -1,0 +1,38 @@
+name: Menu commands on Mac
+on:
+  push:
+    branches: [tmp/feedback-c-menuonlymac]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  menu3323:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bdf750e1c9952cc4111c3ce815774f4121f4a80f
+          persist-credentials: false
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Current menu in scripts and sessions
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo test --locked -p bae-shell --lib acceptance::script_services::menu_commands_include_current_plugin_actions_in_scripts_and_sessions -- --exact --nocapture 2>&1 | tee script-menu.log | tail -40
+          grep -q '1 passed' script-menu.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menu3323
+          path: script-menu.log
+          retention-days: 2
