@@ -37,7 +37,7 @@ jobs:
             cargo xtask size --no-breakdown --json "out/$1.json" 2>&1 | tee "out/$1.log" | tail -15 || test -s "out/$1.json" || failures=1
           }
           measure base 03d5d079d65
-          measure time d813827307a
+          measure time 248b1aedae9
           measure footage 96475169a16
           measure solids 14e5f5340d2
           measure tension 8a7126189ed
@@ -45,6 +45,29 @@ jobs:
           measure paragraph 8b869d6f009
           measure joined "$GITHUB_SHA"
           exit "$failures"
+      - name: Summarize the independent release differences
+        if: always()
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os, json
+          sizes={p.stem:json.loads(p.read_bytes())["bytes"] for p in Path("out").glob("*.json")}
+          out=["| Draft | Baseline | Bytes | Change |","| --- | --- | ---: | ---: |"]
+          for name, pr in [("time",3428),("footage",3429),("solids",3430),("tension",3432),("hold",3433),("paragraph",3435),("joined","Combined")]:
+              base="tension" if name=="hold" else "base"
+              if name not in sizes or base not in sizes:
+                  out.append(f"| {pr} | {base} | missing | |")
+                  continue
+              delta=sizes[name]-sizes[base]
+              out.append(f"| {pr} | {sizes[base]} | {sizes[name]} | {delta:+} |")
+              if name!="joined" and delta>30000:
+                  print(f"::warning::Review the size of {pr} before proceeding ({delta:+} bytes).")
+          table="\n".join(out)
+          print(table)
+          Path("out/deltas.log").write_text(table)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(table,file=summary)
+          PY
       - name: Exercise the menus in a real window
         if: always() && hashFiles('out/joined.json') != ''
         run: |
