@@ -1,0 +1,29 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  handles:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+          cat >>Cargo.toml <<'EOF'
+          [profile.test.package.bae-aex-runner]
+          opt-level=3
+          EOF
+          if cargo test --locked -p bae-aex-runner --lib -- host_locks_a_readable_plugin_pointer host_rejects_an_unreadable_handle lock_million --nocapture --test-threads=1 2>&1 | tee results/before.txt; then exit 1; fi
+          grep -q 'host_locks_a_readable_plugin_pointer_without_owning_it.*FAILED' results/before.txt
+          grep -q 'million 4 current' results/before.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: foreign-red, path: results/*.txt, retention-days: 2 }

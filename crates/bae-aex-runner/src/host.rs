@@ -11372,6 +11372,41 @@ pub(crate) mod tests {
         assert_eq!(to_platform_text(&names[1]), encoded(&names[1], own));
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn host_locks_a_readable_plugin_pointer_without_owning_it() {
+        let mut bytes = [17u8, 41];
+        let mut foreign = bytes.as_mut_ptr();
+        let mut h: ae::PF_Handle = (&raw mut foreign).cast();
+        // SAFETY: the plug-in supplies a pointer-sized slot, not a HandleBlock.
+        unsafe {
+            assert_eq!(host_lock_handle(h), bytes.as_mut_ptr().cast());
+            host_unlock_handle(h);
+            assert_eq!(host_get_handle_size(h), 0);
+            assert_ne!(host_resize_handle(8, &mut h), 0);
+            host_dispose_handle(h);
+            foreign = bytes.as_mut_ptr().add(1);
+            assert_eq!(host_lock_handle(h), foreign.cast());
+            assert_eq!(bytes, [17, 41]);
+        }
+    }
+
+    #[test]
+    fn host_rejects_an_unreadable_handle() {
+        // SAFETY: the callbacks must reject invalid addresses without
+        // dereferencing them. The resize slot itself is valid.
+        unsafe {
+            for addr in [0, 0x2e72, 0xffff_fffe, usize::MAX] {
+                let mut h = addr as ae::PF_Handle;
+                assert!(host_lock_handle(h).is_null());
+                assert!(host_lock_handle(h).is_null());
+                assert_eq!(host_get_handle_size(h), 0);
+                assert_ne!(host_resize_handle(1, &mut h), 0);
+                host_dispose_handle(h);
+            }
+        }
+    }
+
     #[test]
     fn host_handles_ignore_a_foreign_block_and_reject_a_disposed_handle() {
         let mut byte = 17_u8;
@@ -12081,4 +12116,45 @@ pub(crate) mod tests {
             "{kind:?}"
         );
     }
+}
+
+#[test]
+fn lock_million() {
+    use std::{hint::black_box, sync::Barrier, time::Instant};
+    unsafe extern "C" fn direct(h: ae::PF_Handle) -> *mut c_void {
+        if h.is_null() {std::ptr::null_mut()} else {unsafe {(*h.cast::<HandleBlock>()).data}}
+    }
+    unsafe extern "C" fn registered(h: ae::PF_Handle) -> *mut c_void {
+        with_handle(h, |b| b.data).unwrap_or_default()
+    }
+    type Lock = unsafe extern "C" fn(ae::PF_Handle) -> *mut c_void;
+    let handles=(0..128).map(|_|new_handle(8) as usize).collect::<Vec<_>>();
+    for threads in [1,4] {
+        for (name,f) in [("direct",direct as Lock), ("registered",registered), ("current",host_lock_handle)] {
+            let entered=Barrier::new(threads+1);
+            let start=Barrier::new(threads+1);
+            let end=Barrier::new(threads+1);
+            std::thread::scope(|s| {
+                for n in 0..threads {
+                    s.spawn({
+                        let (entered,start,end)=(&entered,&start,&end);
+                        let raw=handles[n*19];
+                        move || {
+                            let lock=black_box(f);
+                            let h=black_box(raw as ae::PF_Handle);
+                            for _ in 0..5000 {black_box(unsafe {lock(h)});}
+                            entered.wait(); start.wait();
+                            for _ in 0..1_000_000/threads {black_box(unsafe {lock(black_box(h))});}
+                            end.wait();
+                        }
+                    });
+                }
+                entered.wait();
+                let t=Instant::now();
+                start.wait();end.wait();
+                eprintln!("million {threads} {name} {:.3}ms",t.elapsed().as_secs_f64()*1000.);
+            });
+        }
+    }
+    for h in handles {unsafe{dispose_handle(h as ae::PF_Handle)}}
 }
