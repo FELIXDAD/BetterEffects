@@ -681,6 +681,24 @@ mod tests {
     }
 
     #[test]
+    fn a_smaller_budget_keeps_the_next_frames_of_a_forward_run() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let cache = FrameCache::new(8 * SIZE);
+        let movie = |time| FrameKey::new(1, &FrameRequest::new(time));
+        cache.needs([(movie(422), SIZE)], None);
+        for time in 422..=426 {
+            cache.insert(movie(time), picture(&gpu), true);
+        }
+        cache.set_budget(3 * SIZE);
+        assert_eq!(cache.stats().bytes, 3 * SIZE);
+        for time in 422..=424 {
+            assert!(cache.contains(&movie(time)), "frame {time}");
+        }
+    }
+
+    #[test]
     fn frames_decoded_ahead_stay_until_they_are_shown() {
         let Some(gpu) = bae_gpu::testing::shared_context() else {
             return;
