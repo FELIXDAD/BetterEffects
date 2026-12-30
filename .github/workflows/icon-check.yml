@@ -1,0 +1,92 @@
+name: Windows update with active plug-ins
+on:
+  push:
+    branches: ['tmp/icons-update-finish']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+  BAE_LANG: en
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.2.13
+          persist-credentials: false
+          path: source
+      - name: Fetch and verify the official package
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes psutil imageio-ffmpeg --quiet
+          $zip = "$env:RUNNER_TEMP\published.zip"
+          Invoke-WebRequest -Uri https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.13/BAE-0.2.13-x86_64-windows.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '5ffec5b74a3bf8bf9bcc2a0880772e097fa608bb33d2434aafdad64da89790d4') { throw 'Checksum mismatch' }
+          Expand-Archive $zip official
+          if (!(Test-Path official\bae.exe)) {throw 'Expected flat package'}
+          Get-ChildItem official
+      - name: Use a new disposable key and local releases page for the tag build
+        id: build_old
+        if: '!cancelled()'
+        working-directory: source
+        shell: bash
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "84ba2f8b431c850cfdb278078e084c85235d49d4"
+          rustup toolchain install || rustup show
+          cargo build --locked -p xtask
+          cp target/debug/xtask.exe ../xt.exe
+          python -c "import secrets,os,pathlib; (pathlib.Path(os.environ['RUNNER_TEMP'])/'trial.key').write_text(secrets.token_hex(32))"
+          export BAE_UPDATE_KEY=$(../xt.exe update-key --key "$RUNNER_TEMP/trial.key")
+          test "${#BAE_UPDATE_KEY}" = 64
+          export BAE_UPDATE_RELEASES=http://127.0.0.1:8123/releases
+          echo "BAE_UPDATE_KEY=$BAE_UPDATE_KEY" >> "$GITHUB_ENV"
+          echo "BAE_UPDATE_RELEASES=$BAE_UPDATE_RELEASES" >> "$GITHUB_ENV"
+          cargo build --locked --release -p bae
+          cp -r ../official ../old13
+          cp target/release/bae.exe ../old13/
+          ../xt.exe list ../old13 --official
+          git fetch --depth 1 ../candidate HEAD
+          git checkout --detach FETCH_HEAD
+          git rev-parse HEAD
+      - name: Build a test 0.2.14 and sign it with only the test key
+        if: "!cancelled() && steps.build_old.outcome == 'success'"
+        id: signed
+        working-directory: source
+        shell: bash
+        run: |
+          set -eu
+          sed -i '0,/^version = ".*"/s//version = "0.2.14"/' Cargo.toml
+          cargo build --release -p bae -p bae-aex-runner
+          cp -r ../official ../new
+          cp target/release/{bae,bae-aex-runner}.exe ../new/
+          ../xt.exe list ../new --official
+          cd ..
+          python candidate/tools/windows/update_packages.py
+          ./xt.exe sign p14/BAE-0.2.14-x86_64-windows.zip --key "$RUNNER_TEMP/trial.key" --from p13
+          rm "$RUNNER_TEMP/trial.key"
+      - name: Walk the export and extension cases with real buttons
+        if: "!cancelled() && steps.signed.outcome == 'success'"
+        run: python -u candidate/tools/windows/update_walk.py 13-render 13-extension
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update
+          path: |
+            results/*/*.png
+            results/*/*.txt
+            results/*.json
+          retention-days: 5
