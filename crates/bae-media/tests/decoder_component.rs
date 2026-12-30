@@ -12,10 +12,10 @@ fn h264_422_10_suggests_the_decoder_before_transcoding() {
 }
 
 #[test]
+#[cfg(not(target_vendor = "apple"))]
+#[ignore = "requires the optional decoder component"]
 fn h264_422_10_preserves_alternating_chroma_rows() {
-    if !component::installed() {
-        return;
-    }
+    assert!(component::installed());
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h264-422-10-rows.mp4");
     let mut source = MediaFormats::builtin()
         .open(&path, &OpenOptions::default())

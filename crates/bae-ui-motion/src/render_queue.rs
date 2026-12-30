@@ -4441,8 +4441,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "此格式没有 Alpha 通道。",
     ),
     (
-        "BAE cannot yet decode H.264 4:2:2 10-bit on Windows. Convert the footage to ProRes or H.264 4:2:0 first.",
-        "Windows 版 BAE 暂时无法解码 H.264 4:2:2 10 位素材。可以先转成 ProRes 或 H.264 4:2:0。",
+        "H.264 4:2:2 10-bit requires the optional decoder component on Windows. Download it or convert to ProRes or H.264 4:2:0.",
+        "Windows 系统解码器不支持 H.264 4:2:2 10 位。请下载解码组件，或转成 ProRes 或 H.264 4:2:0。",
     ),
     (
         "This H.265 (HEVC) video needs a decoder that this computer does not have.",
