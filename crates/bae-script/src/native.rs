@@ -516,18 +516,34 @@ pub(crate) fn interactive(
     }
     e.vm.begin(limit.map(|limit| Instant::now() + limit));
     refresh_locale(&mut e.vm)?;
-    let (r, dock) = match source {
+    let began = Instant::now();
+    let (r, dock, name) = match source {
         InteractiveSource::Panel(program) => {
             let (path, source) = program.source()?;
+            let name = crate::script_file::name(&path);
             let dock = e
                 .run_host("var __dock = new Panel(); __dock", "bae-host.js")
                 .map_err(|err| describe(&err, None))?;
-            (e.run_with_this(&source, &path, dock), true)
+            (e.run_with_this(&source, &path, dock), true, name)
         }
         InteractiveSource::Text(source, file) => {
-            (e.run(&source, file.as_deref().unwrap_or("script")), false)
+            let name = file.as_deref().and_then(crate::script_file::name);
+            let r = e.run(&source, file.as_deref().unwrap_or("script"));
+            (r, false, name)
         }
     };
+    // (Where one stopped that never came to its end is seen from what is not said.)
+    if let Some(name) = name {
+        let ([parsed, compiled], all) = (e.took, began.elapsed());
+        let how = if r.is_ok() {
+            "ran"
+        } else {
+            "ended with an error"
+        };
+        tracing::info!(
+            "script {name}: parsed in {parsed:.0?}, compiled in {compiled:.0?}, {how} after {all:.0?}"
+        );
+    }
     let dock = if dock { "__dock" } else { "null" };
     let r = match r {
         r if !attended => r,

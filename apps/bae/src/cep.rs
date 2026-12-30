@@ -1277,6 +1277,7 @@ fn computer() -> serde_json::Value {
 #[cfg(any(target_os = "macos", windows))]
 fn file_dialog(kind: &str, args: &serde_json::Value) -> serde_json::Value {
     let text = |key: &str| args.get(key).and_then(|v| v.as_str()).unwrap_or("");
+    let _away = crate::shell::in_a_window();
     let mut dialog = rfd::FileDialog::new();
     if !text("title").is_empty() {
         dialog = dialog.set_title(text("title"));

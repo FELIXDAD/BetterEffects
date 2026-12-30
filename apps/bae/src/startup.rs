@@ -96,6 +96,8 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
             std::sync::Arc::new(bae_host::aep::write_preset),
         );
         bae_ui_motion::register_recent_presets(&mut app, dirs.state_file("recent-presets.json"));
+        bae_ui_motion::register_quick_apply(&mut app, dirs.state_file("quick-apply.json"));
+        bae_ui_motion::register_frame_gallery(&app, dirs.state_file("frames"));
     }
     let prefs = std::sync::Arc::new(if global.smoke_test.is_some() {
         bae_prefs::PrefsStore::default()

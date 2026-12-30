@@ -3,7 +3,7 @@
 //! the plug-in hands it to the one the project is on, as AE runs them on its main thread.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
@@ -50,6 +50,39 @@ pub fn set_busy(busy: bool) {
     BUSY.store(busy, Ordering::Relaxed);
 }
 
+/// How many of the system's windows that thread is in ([`away`]).
+static AWAY: AtomicUsize = AtomicUsize::new(0);
+
+/// It did not come by for a script, and has not since.
+static MISSED: AtomicBool = AtomicBool::new(false);
+
+const IN_A_WINDOW: &str = "a script cannot run while a window waits for an answer";
+
+/// That thread is in a window of the system's (for files, for a colour) for as long as this is
+/// there, and runs no scripts. There is no idle time meanwhile, and a script is refused at once:
+/// on Windows a plug-in that waited would keep that window waiting for it, as its own
+/// belong to BAE's (#3219, #3269).
+#[must_use]
+pub struct Away(());
+
+pub fn away() -> Away {
+    if AWAY.fetch_add(1, Ordering::SeqCst) == 0 {
+        crate::stay::rest(true);
+    }
+    for asked in std::mem::take(&mut *ASKED.lock()) {
+        let _ = asked.answer.send((Err(IN_A_WINDOW.to_owned()), 0));
+    }
+    Away(())
+}
+
+impl Drop for Away {
+    fn drop(&mut self) {
+        if AWAY.fetch_sub(1, Ordering::SeqCst) == 1 {
+            crate::stay::rest(false);
+        }
+    }
+}
+
 /// Until when nothing waits all the same.
 static HURRY: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -76,14 +109,25 @@ pub(crate) fn run(plugin: &str, script: &PluginScript) -> ScriptOutcome {
     if *thread == std::thread::current().id() {
         return refused("BAE waits for the plug-in and cannot run a script now");
     }
+    // (Not woken either: Windows keeps no more than some thousand messages for a thread.)
+    if MISSED.load(Ordering::Relaxed) {
+        return refused("BAE does not come to run scripts");
+    }
     let number = NUMBER.fetch_add(1, Ordering::Relaxed);
     let (answer, answered) = channel();
-    ASKED.lock().push(Asked {
-        number,
-        plugin: plugin.to_owned(),
-        script: script.clone(),
-        answer,
-    });
+    {
+        let mut asked = ASKED.lock();
+        // (Under the lock: `away` answers those it finds.)
+        if AWAY.load(Ordering::SeqCst) > 0 {
+            return refused(IN_A_WINDOW);
+        }
+        asked.push(Asked {
+            number,
+            plugin: plugin.to_owned(),
+            script: script.clone(),
+            answer,
+        });
+    }
     wake();
     let mut since = Instant::now();
     loop {
@@ -98,6 +142,7 @@ pub(crate) fn run(plugin: &str, script: &PluginScript) -> ScriptOutcome {
                 let mut asked = ASKED.lock();
                 if let Some(at) = asked.iter().position(|a| a.number == number) {
                     asked.remove(at);
+                    MISSED.store(true, Ordering::Relaxed);
                     return refused("BAE did not come to run the script");
                 }
             }
@@ -113,6 +158,7 @@ pub fn waiting() -> bool {
 
 /// Runs the scripts that wait: `script` gets the plug-in's name and what it asked for.
 pub(super) fn serve(script: &mut dyn FnMut(&str, &PluginScript) -> ScriptOutcome) {
+    MISSED.store(false, Ordering::Relaxed);
     loop {
         // (Without the lock while one runs.)
         let Some(asked) = ({
@@ -175,6 +221,39 @@ mod tests {
         let outcome = clicked.join().unwrap();
         assert_eq!(outcome, (Ok("Effect ran app.version".into()), 7));
         serve(&mut |_, _| unreachable!("it ran once"));
+        nothing_waits_while_a_window_of_the_systems_is_open();
+    }
+
+    /// What waits is answered when one opens, what is asked then is refused at once, and scripts
+    /// run again when the last of them is closed. (In the test above: which thread runs them is
+    /// said once.)
+    fn nothing_waits_while_a_window_of_the_systems_is_open() {
+        let ask = || {
+            let script = PluginScript {
+                source: "1".into(),
+                step: None,
+                can_wait: false,
+            };
+            std::thread::spawn(move || run("One", &script).0)
+        };
+        let asks = || {
+            let asked = ask();
+            while !waiting() {
+                std::thread::yield_now();
+            }
+            asked
+        };
+        let first = asks();
+        let window = away();
+        assert_eq!(first.join().unwrap().unwrap_err(), IN_A_WINDOW);
+        let within = away();
+        assert_eq!(ask().join().unwrap().unwrap_err(), IN_A_WINDOW);
+        drop(within);
+        assert_eq!(ask().join().unwrap().unwrap_err(), IN_A_WINDOW);
+        drop(window);
+        let last = asks();
+        serve(&mut |_, _| (Ok("ran".into()), 1));
+        assert_eq!(last.join().unwrap().unwrap(), "ran");
     }
 
     /// What a plug-in asks by itself waits while the user drags something; the others are

@@ -750,7 +750,12 @@ impl TimelinePanel {
                     self.display.rectified,
                 );
             }
-            RowKind::Group { id, label, open } => {
+            RowKind::Group {
+                id,
+                label,
+                open,
+                expandable,
+            } => {
                 let mask = crate::session::group_prim(id)
                     .filter(|p| p.parent() == layer.child("masks").ok());
                 let mask_locked = mask
@@ -798,16 +803,6 @@ impl TimelinePanel {
                 }
                 let x = l + indent(cols, row.depth);
                 let tw = Rect::from_center_size(pos2(x + 6.0, cy), vec2(12.0, 12.0));
-                icons::paint(
-                    &before_values(ui.painter(), cols, rect),
-                    tw,
-                    if *open {
-                        Icon::ChevronDown
-                    } else {
-                        Icon::ChevronRight
-                    },
-                    color::ICON,
-                );
                 let mut name_x = x + 12.0;
                 if let Some(mask) = &mask {
                     let row = mask_row::MaskRow {
@@ -823,14 +818,26 @@ impl TimelinePanel {
                 }
                 // AE: only the arrow expands; the name selects the row (Shift or
                 // Cmd/Ctrl adds), for Copy, Paste, Duplicate and Delete.
-                let twirl = ui
-                    .interact(tw.expand(3.0), rid("group"), Sense::click())
-                    .labeled_toggle(
-                        egui::WidgetType::CollapsingHeader,
-                        &bae_ui::a11y::context(&[&layer_ctx, tr(label)]),
-                        *open,
+                let twirl_clicked = *expandable && {
+                    icons::paint(
+                        &before_values(ui.painter(), cols, rect),
+                        tw,
+                        if *open {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        },
+                        color::ICON,
                     );
-                if twirl.clicked() {
+                    ui.interact(tw.expand(3.0), rid("group"), Sense::click())
+                        .labeled_toggle(
+                            egui::WidgetType::CollapsingHeader,
+                            &bae_ui::a11y::context(&[&layer_ctx, tr(label)]),
+                            *open,
+                        )
+                        .clicked()
+                };
+                if twirl_clicked {
                     let reveal = self.opened_by(layer, id, &session.lock());
                     if let Some(reveal) = reveal {
                         if *open {
@@ -1037,6 +1044,47 @@ impl TimelinePanel {
                     let (font, ink) = (theme::body(), color::TEXT);
                     let p = before_values(ui.painter(), cols, rect);
                     widgets::clipped_name(&p, at, label, font, ink, room);
+                }
+                if id.strip_prefix(layer.as_str()) == Some("#transform") {
+                    let b = Rect::from_min_size(
+                        pos2(l + cols.x(Column::Switches) + 4.0, rect.top()),
+                        vec2(52.0, ROW_H),
+                    );
+                    let locked = query::is_locked(stage, layer) || bae_ui::read_only::locked(ui);
+                    let reset = ui
+                        .interact(
+                            b,
+                            rid("reset"),
+                            if locked {
+                                Sense::hover()
+                            } else {
+                                Sense::click()
+                            },
+                        )
+                        .labeled(
+                            egui::WidgetType::Link,
+                            &bae_ui::a11y::context(&[&layer_ctx, tr("Transform"), tr("Reset")]),
+                        );
+                    let ink = if locked {
+                        color::TEXT_DISABLED
+                    } else if reset.hovered() {
+                        color::ACCENT_HOVER
+                    } else {
+                        color::ACCENT
+                    };
+                    ui.painter().text(
+                        b.left_center(),
+                        Align2::LEFT_CENTER,
+                        tr("Reset"),
+                        theme::body(),
+                        ink,
+                    );
+                    if reset.clicked() {
+                        if !layer_selected {
+                            select_layer(session, stage, layer, egui::Modifiers::NONE);
+                        }
+                        cx.invoke(crate::actions::ids::RESET_TRANSFORM);
+                    }
                 }
                 // A stroke's Dashes: + and − (AE).
                 if let Some(stroke) = id
@@ -2036,7 +2084,13 @@ impl TimelinePanel {
             crate::expr_menu::error_line(ui, annotation, &error);
         }
         // Just added: the field takes the focus with the whole text selected.
-        let focus = {
+        // (Not in the frame of a click: that was elsewhere, and takes the focus away. A slow frame
+        // has the press as well.)
+        let clicked = ui.input(|i| i.pointer.any_click() || i.pointer.any_pressed());
+        if clicked {
+            ui.ctx().request_repaint();
+        }
+        let focus = !clicked && {
             let mut s = session.lock();
             match &s.focus_expression {
                 Some((p, a, _)) if p == path && a == attr => s.focus_expression.take().is_some(),
@@ -2050,11 +2104,15 @@ impl TimelinePanel {
         if focus {
             let mut state =
                 egui::text_edit::TextEditState::load(ui.ctx(), field_id).unwrap_or_default();
+            let (from, to) = match session.lock().error_line.take() {
+                Some(line) => (start_of_line(&buf, line), start_of_line(&buf, line)),
+                None => (0, buf.chars().count()),
+            };
             state
                 .cursor
                 .set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(0),
-                    egui::text::CCursor::new(buf.chars().count()),
+                    egui::text::CCursor::new(from),
+                    egui::text::CCursor::new(to),
                 )));
             state.store(ui.ctx(), field_id);
             ui.memory_mut(|m| m.request_focus(field_id));
@@ -2110,6 +2168,12 @@ impl TimelinePanel {
             .filter(|(p, a, ..)| p == path && a == attr)
             .map(|(_, _, t, r)| (t.clone(), r.clone()))
     }
+}
+
+/// How many characters are before the `line`th line of `text` (1 is the first).
+fn start_of_line(text: &str, line: u32) -> usize {
+    let lines = text.split_inclusive('\n').take(line.max(1) as usize - 1);
+    lines.map(|line| line.chars().count()).sum()
 }
 
 /// Insert `text` (the language menu) at the selection of the field being

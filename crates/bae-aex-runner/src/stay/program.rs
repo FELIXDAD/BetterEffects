@@ -5,7 +5,7 @@
 //! the plug-in's own pointers to the system's function lead here, and it is told AE's. Those
 //! of the runner, the system and other libraries stay: they are told what is true.
 //!
-//! On Windows the way it asks for a key is led the same way (`key_state`).
+//! The way it asks for a key is led the same way (`key_state`).
 //!
 //! (What goes wrong without this, and that these pointers can be led elsewhere, is from
 //! GrushTom's pull request #2839.)
@@ -23,8 +23,8 @@ struct Program {
 
 static PROGRAM: OnceLock<Program> = OnceLock::new();
 
-/// From here on the file that has the function `code` is told that this program is `is`, and on
-/// Windows of the keys BAE's windows get.
+/// From here on the file that has the function `code` is told that this program is `is`, on
+/// Windows of the keys BAE's windows get, and nothing of those BAE keeps.
 ///
 /// # Safety
 /// `code` is in a library that is never unloaded, and no other thread runs code of it.
@@ -93,7 +93,16 @@ mod system {
     }
 
     pub(super) unsafe fn lead(code: *const c_void) {
-        let systems = _NSGetExecutablePath as *const () as usize;
+        let led = [
+            (
+                _NSGetExecutablePath as *const () as usize,
+                path as *const () as usize,
+            ),
+            (
+                super::super::app::CGEventSourceKeyState as *const () as usize,
+                super::super::app::key_state as *const () as usize,
+            ),
+        ];
         // SAFETY: the image `code` is in, its sections as long as is said. A page of its data
         // is this process's own copy once it is written to.
         unsafe {
@@ -109,8 +118,11 @@ mod system {
                 for at in (0..size / size_of::<usize>()).map(|i| list.add(i)) {
                     let page_of = (at as usize & !(page - 1)) as *mut c_void;
                     let open = libc::PROT_READ | libc::PROT_WRITE;
-                    if *at == systems && libc::mprotect(page_of, page, open) == 0 {
-                        *at = path as *const () as usize;
+                    let new = led.iter().find(|(systems, _)| *at == *systems);
+                    if let Some((_, new)) = new
+                        && libc::mprotect(page_of, page, open) == 0
+                    {
+                        *at = *new;
                     }
                 }
             }

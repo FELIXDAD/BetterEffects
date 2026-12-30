@@ -732,6 +732,11 @@ impl Renderer {
         self.paced = on;
     }
 
+    /// Whether it does ([`Renderer::yield_to_ui`]).
+    pub fn yields_to_ui(&self) -> bool {
+        self.paced
+    }
+
     /// Frames are rendered one after another (export, the render queue):
     /// the textures each frame used stay for the next one outside the memory
     /// budgets. Off (the renders stop) gives back what the budgets do not
@@ -768,6 +773,18 @@ impl Renderer {
         if !self.batch {
             self.drawn_before = on.then(Default::default);
         }
+    }
+
+    /// How long after the last frame [`Self::rest`] is due.
+    pub const RESTS: std::time::Duration = std::time::Duration::from_secs(3);
+
+    /// No frame was asked for in [`Self::RESTS`]: the textures of the last one go, but for as
+    /// many as most frames use, which the next one finds.
+    pub fn rest(&mut self) {
+        self.mask_buffers.release();
+        self.pool.rest(crate::exec::at_rest());
+        // (What a frame drew with is only given up once somebody looks whether it is done.)
+        self.gpu.poll();
     }
 
     pub fn set_layer_times(&mut self, on: bool) {

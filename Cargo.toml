@@ -23,8 +23,10 @@ default-members = ["apps/bae"]
 # their upstream lints and formatting (see the `[patch.crates-io]` section below).
 exclude = [
     "vendor/epaint",
+    "vendor/exr",
     "vendor/loro-common",
     "vendor/loro-internal",
+    "vendor/vello",
     "vendor/vello_common",
     "vendor/vello_shaders",
     "vendor/wgpu-core",
@@ -278,6 +280,10 @@ cc = "1.11.2"
 # Delete when the egui group moves to a release that has #8874 (egui 0.38).
 # Details: vendor/epaint/BAE-PATCH.md, docs/spec/dependencies.md.
 epaint = { path = "vendor/epaint" }
+# exr 1.74.3 with its four tables of 128 KiB computed when a file first needs one: two were in
+# the program as constants, two as zeros. The same pictures. Re-apply on upgrade:
+# vendor/exr/BAE-PATCH.md.
+exr = { path = "vendor/exr" }
 # wgpu-hal 30.0.2 with FXC shader blobs copied out before wgpu-hal's per-device shader
 # cache shares them between threads: FXC's ID3DBlob reference count is not atomic, and
 # concurrent pipeline creation on one device corrupted the heap (#154). BAE also caches
@@ -293,6 +299,9 @@ wgpu-core = { path = "vendor/wgpu-core" }
 # segments of a tile come in an atomics-set order, and the float sum made the same
 # scene render differently from run to run. Re-apply on upgrade: vendor/vello_shaders/BAE-PATCH.md.
 vello_shaders = { path = "vendor/vello_shaders" }
+# vello 0.12.0 taking its shaders from a function of vello_shaders: their texts are deflated in
+# the program (0.12 MiB less). One line. Re-apply on upgrade: vendor/vello/BAE-PATCH.md.
+vello = { path = "vendor/vello" }
 # vello_common 0.1.0 (vello_cpu's core) with the same 0.02 px flattening tolerance, so the
 # software path draws shape edges where the GPU path does. vendor/vello_common/BAE-PATCH.md.
 vello_common = { path = "vendor/vello_common" }

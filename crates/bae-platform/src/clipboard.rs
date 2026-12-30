@@ -151,6 +151,12 @@ enum Kind {
     Text,
 }
 
+/// Copies a picture: a PNG and the same picture without transparency, `size` pixels from the top
+/// left on. False: another program keeps the clipboard.
+pub fn copy_picture(png: Vec<u8>, size: [u32; 2], shown: impl Iterator<Item = [u8; 4]>) -> bool {
+    Saved::picture(png, size, shown).put_back()
+}
+
 /// Everything on the clipboard, to put it back later: what another program had to copy for
 /// BAE is not to cost the user what they had copied.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -200,6 +206,36 @@ impl Saved {
     pub fn put_back(&self) -> bool {
         let _alone = alone();
         imp::replace(&self.items)
+    }
+
+    /// A picture as programs take it: `png` as it is, and for those on Windows that know no PNG
+    /// its `pixels` (red, green, blue, and one that counts for nothing), row by row from the top.
+    fn picture(png: Vec<u8>, size: [u32; 2], pixels: impl Iterator<Item = [u8; 4]>) -> Self {
+        if cfg!(target_os = "macos") {
+            return Self {
+                items: vec![vec![("public.png".into(), png)]],
+            };
+        }
+        // `CF_DIB`: a BITMAPINFOHEADER, then the rows from the bottom up.
+        let [width, height] = size;
+        let row = width as usize * 4;
+        let bytes = row * height as usize;
+        let mut dib = Vec::with_capacity(40 + bytes);
+        dib.extend(40_u32.to_le_bytes());
+        dib.extend(width.to_le_bytes());
+        dib.extend(height.to_le_bytes());
+        dib.extend(1_u16.to_le_bytes());
+        dib.extend(32_u16.to_le_bytes());
+        dib.extend([0; 4]);
+        dib.extend((bytes as u32).to_le_bytes());
+        dib.extend([0; 16]);
+        let down: Vec<u8> = pixels.flat_map(|[r, g, b, a]| [b, g, r, a]).collect();
+        for row in down.chunks_exact(row.max(1)).rev() {
+            dib.extend(row);
+        }
+        Self {
+            items: vec![vec![("PNG".into(), png), ("#8".into(), dib)]],
+        }
     }
 
     /// For a file, should BAE end before it is put back.
@@ -861,6 +897,27 @@ static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod saved_tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_what_other_programs_take() {
+        let pixels = [[1, 2, 3, 255], [4, 5, 6, 255]];
+        let copied = Saved::picture(b"png".to_vec(), [1, 2], pixels.into_iter());
+        let [item] = copied.items.as_slice() else {
+            panic!("{copied:?}");
+        };
+        if cfg!(target_os = "macos") {
+            return assert_eq!(*item, [("public.png".to_owned(), b"png".to_vec())]);
+        }
+        assert_eq!(item[0], ("PNG".to_owned(), b"png".to_vec()));
+        let (kind, dib) = &item[1];
+        assert_eq!((kind.as_str(), dib.len()), ("#8", 48));
+        assert_eq!(
+            dib[..16],
+            [40, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 32, 0]
+        );
+        // The lower row first, blue first.
+        assert_eq!(dib[40..], [6, 5, 4, 255, 3, 2, 1, 255]);
+    }
 
     #[test]
     fn what_was_saved_is_read_from_its_file() {

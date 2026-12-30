@@ -1,11 +1,14 @@
 //! Desktop services for user-run JSX files. Plugin entries have no access to these.
 mod actions;
 #[cfg(test)]
+mod call_system_tests;
+#[cfg(test)]
 mod footage_tests;
 mod sockets;
 #[cfg(test)]
 pub(crate) mod test_app;
 mod text;
+pub(crate) use actions::Menus;
 pub use actions::{Requests, keep_project};
 use bae_model::ColdSort as _;
 use std::collections::BTreeMap;
@@ -156,11 +159,18 @@ fn system_time_ms(t: std::io::Result<std::time::SystemTime>) -> Value {
 /// ExtendScript's `system.callSystem`: on a Mac first what it said of its
 /// errors (AE 26.2.1).
 fn call_system(command: &str) -> Result<Value> {
-    let mut cmd = if cfg!(windows) {
-        let mut c = std::process::Command::new("cmd");
-        c.arg("/C").arg(command);
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        // The script supplied shell syntax, not one argv entry. /S strips
+        // exactly our outer quotes, leaving even a nested cmd /c intact.
+        let mut c = std::process::Command::new("cmd.exe");
+        c.args(["/D", "/S", "/C"])
+            .raw_arg(format!(r#""{command}""#));
         c
-    } else {
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
         let mut c = std::process::Command::new("/bin/sh");
         c.arg("-c").arg(command);
         c
@@ -171,9 +181,21 @@ fn call_system(command: &str) -> Result<Value> {
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;
-    let errors: &[u8] = if cfg!(windows) { &[] } else { &out.stderr };
-    let said = [errors, &out.stdout].concat();
-    Ok(json!(String::from_utf8_lossy(&said)))
+    #[cfg(windows)]
+    {
+        Ok(Value::String(text_of(&out.stdout)))
+    }
+    #[cfg(not(windows))]
+    {
+        let said = [out.stderr, out.stdout].concat();
+        Ok(json!(String::from_utf8_lossy(&said)))
+    }
+}
+
+/// The text of a file in the encoding it says it has, or else the system's.
+pub(crate) fn text_of(bytes: &[u8]) -> String {
+    let read = text::read(bytes, &Value::Null);
+    read["text"].as_str().unwrap_or_default().to_owned()
 }
 
 /// Length and time of a file, if it is there.
@@ -403,7 +425,10 @@ impl Desktop {
         if let Some(effects) = self.0.effects.lock().unwrap().as_ref() {
             engine.renderer.sync_effects(effects);
         }
-        f(engine).map_err(|e| e.to_string())
+        let done = f(engine).map_err(|e| e.to_string());
+        // (The next one comes when it comes.)
+        engine.renderer.rest();
+        done
     }
 
     /// Draws the first frame of a comp of `stage`, any stage; on any thread.
@@ -426,6 +451,32 @@ impl Desktop {
         let image = self.frame(stage, &comp, time)?;
         bae_render::png_out::write_rgba8(&path, &image).map_err(|e| e.to_string())?;
         Ok(Value::Null)
+    }
+
+    /// A frame as the Composition panel shows it: with OCIO through the project's display and
+    /// view. On any thread, for any stage.
+    /// `factor`: every how many pixels one is drawn.
+    pub(crate) fn picture(
+        &self,
+        stage: &Stage,
+        comp: &PrimPath,
+        time: bae_model::Time,
+        factor: u32,
+    ) -> Result<bae_gpu::transfer::ImageData> {
+        bae_text::read_font_names();
+        let view = bae_motion::project_settings::display_color_space(stage);
+        let view = bae_render::export::output_color_in(stage, false, &view);
+        let look = |anim: &mut bae_render::anim::AnimEvaluator| {
+            bae_render::CompEvaluator::evaluate(anim, stage, comp, time)
+        };
+        let resolution = bae_render::Resolution::Custom(factor);
+        self.drawn(stage, look, resolution, |engine, frame| {
+            engine.renderer.set_display_transform(view.as_ref());
+            let straight = bae_render::OutputAlpha::Straight;
+            let image = engine.renderer.read_rgba8(frame, straight);
+            engine.renderer.set_display_transform(None);
+            image
+        })
     }
 
     /// A frame for an AE plug-in that asks for one, of a comp, of a piece of footage (`item`),
@@ -498,6 +549,38 @@ impl Desktop {
         std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         let corner = corner.get();
         Ok(json!([size[0], size[1], corner.x, corner.y]))
+    }
+
+    /// What a comp or a piece of footage (`item`) sounds like, for an AE plug-in that asks:
+    /// `count` samples from `start` seconds on, left and right as numbers of 32 bits, to a file.
+    fn item_sound(&self, stage: &Stage, args: &Value) -> Result<Value> {
+        let path_of = |name: &str| {
+            let path = args[name].as_str().map(PrimPath::new).transpose();
+            path.map_err(|e| e.to_string())
+        };
+        let number = |name: &str| args[name].as_f64().ok_or("expected a number");
+        let rate = number("rate")? as u32;
+        let count = number("count")? as usize;
+        let start = bae_model::Time::from_seconds(number("start")?);
+        let assets = bae_render::AssetFiles::open(self.0.project.get().as_deref());
+        let place = |asset: &bae_model::PrimView<'_>| assets.file(asset).ok().flatten();
+        let mut mix = match (path_of("comp")?, path_of("item")?) {
+            (Some(comp), _) => bae_media::mix::AudioMix::with_files(stage, &comp, &place),
+            (None, Some(item)) => bae_media::mix::AudioMix::from_footage(stage, &item, &place),
+            _ => return Err("expected a composition or footage".into()),
+        };
+        let mut sound = vec![[0.0f32; 2]; count];
+        let from = bae_media::audio::time_to_sample(start, rate);
+        // (By pieces, as it is made for a file.)
+        for (i, part) in sound.chunks_mut(4096).enumerate() {
+            mix.render(from + (i * 4096) as i64, rate, part)
+                .map_err(|e| e.to_string())?;
+        }
+        let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
+        let bytes = sound.as_flattened().iter().flat_map(|v| v.to_le_bytes());
+        let bytes: Vec<u8> = bytes.collect();
+        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(json!(count))
     }
 
     /// A composition as AE's plug-ins are told of it while nothing of it is drawn.
@@ -1151,6 +1234,7 @@ impl bae_script::ScriptApplication for Desktop {
             "memoryInUse" => Ok(json!(bae_platform::memory::resident_bytes().unwrap_or(0))),
             "saveFrameToPng" => self.save_frame(stage, args),
             "framePixels" => self.frame_pixels(stage, args),
+            "itemSound" => self.item_sound(stage, args),
             "scene" => self.scene(stage, args),
             "quit" => self.post(bae_ui::Invocation::new(bae_ui::action::ids::QUIT)),
             // `project.close(options)`: AE's CloseOptions as Close Project's

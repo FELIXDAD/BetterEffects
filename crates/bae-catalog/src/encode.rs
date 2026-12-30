@@ -27,6 +27,7 @@ pub fn source_effects() -> Vec<AeEffect> {
                         _ => panic!("unknown effect capability {flag}"),
                     }
                 }),
+                place: f[5].parse().expect("place among those installed"),
             }
         })
         .collect()
@@ -128,11 +129,12 @@ pub fn encode(
             .expect("effect category is listed");
         let _ = writeln!(
             out,
-            "{category}\t{}\t{}\t{}\t{}",
+            "{category}\t{}\t{}\t{}\t{}\t{}",
             field(e.match_name),
             field(e.name),
             field(e.name_zh),
-            e.capabilities
+            e.capabilities,
+            e.place
         );
     }
     out
