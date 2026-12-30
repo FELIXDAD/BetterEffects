@@ -14,9 +14,7 @@ use bae_aex_host::ipc::{CLOSED, EffectInfo, NO_RUNNER, Runner, RunnerError, TOO_
 pub use bae_aex_host::ipc::{NOT_HERE, NOT_PROVIDED};
 use bae_aex_host::model::effect_def;
 use bae_aex_host::pipl::{MatchName, PluginDescriptor};
-use bae_aex_host::scan::{
-    Found, Installed, LEADS_NOWHERE, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan,
-};
+use bae_aex_host::scan::{Found, Installed, LEADS_NOWHERE, NO_CODE, NO_EFFECT, SHUT, is_adobes};
 use bae_app::Owner;
 use bae_model::ColdCollect;
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
@@ -392,6 +390,19 @@ pub struct CacheFile {
 }
 
 impl CacheFile {
+    fn scan(&self, folders: &[PathBuf], refresh: bool) -> Found {
+        #[cfg(windows)]
+        {
+            let path = self.path.with_file_name("aex-pipl.json");
+            bae_aex_host::scan::scan_cached(folders, &path, refresh)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = refresh;
+            bae_aex_host::scan::scan(folders)
+        }
+    }
+
     /// Use the catalog at this path for one registration pass.
     pub fn new(path: PathBuf) -> Self {
         Self {
@@ -512,7 +523,7 @@ pub(crate) fn search_again(
         notices,
         runner_exe,
         cache_file,
-        scan(folders),
+        cache_file.scan(folders, true),
         registering,
         describe,
         known,
@@ -573,7 +584,7 @@ pub(crate) fn register_first(
         notices,
         runner_exe,
         cache_file,
-        scan(folders),
+        cache_file.scan(folders, false),
         registering,
         describe,
         known,
@@ -1341,6 +1352,8 @@ mod dialog_test;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    use bae_aex_host::scan::scan;
 
     /// AE's own effects as its Chinese version says them, others as they are; the old ones it
     /// hides in the category it hides them in.

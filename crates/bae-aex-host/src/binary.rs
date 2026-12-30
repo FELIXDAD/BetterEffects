@@ -502,6 +502,14 @@ fn bundle_executable(plist: &str) -> Option<&str> {
 
 /// Reads a `.plugin` / `.bundle` or an `.aex` without running it.
 pub fn read_plugin(path: &Path) -> std::result::Result<PluginFile, String> {
+    read_collecting(path, &mut |_| {})
+}
+
+/// Let the scanner keep the Windows PiPLs without reading the DLL a second time.
+pub(crate) fn read_collecting(
+    path: &Path,
+    keep: &mut dyn FnMut(&[u8]),
+) -> std::result::Result<PluginFile, String> {
     let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let mut effects = Vec::new();
     let library = library(path).ok_or_else(|| fail(&"no bundle name"))?;
@@ -525,6 +533,7 @@ pub fn read_plugin(path: &Path) -> std::result::Result<PluginFile, String> {
         let bytes = std::fs::read(path).map_err(|e| fail(&e))?;
         for (_, pipl) in pe_resources(&bytes, "PiPL").map_err(|e| fail(&e))? {
             effects.push(read_pipl(pipl, Order::Little).map_err(|e| fail(&e))?);
+            keep(pipl);
         }
         by_adobe = dll_by_adobe(&bytes);
     }

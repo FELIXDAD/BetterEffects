@@ -20,6 +20,11 @@ use crate::binary::{made_by_adobe, read_plugin, registers_itself};
 use crate::pipl::{CodeArch, PluginDescriptor, PluginKind};
 use bae_model::ColdSort;
 
+#[cfg(windows)]
+mod cache;
+#[cfg(windows)]
+pub use cache::scan_cached;
+
 /// The architecture BAE runs on.
 pub const ARCH: CodeArch = if cfg!(windows) {
     CodeArch::WindowsX64
@@ -705,6 +710,13 @@ pub fn is_adobes(path: &Path) -> bool {
 
 /// The effects in `folders`, without running any.
 pub fn scan(folders: &[PathBuf]) -> Found {
+    scan_with(folders, read_plugin)
+}
+
+fn scan_with(
+    folders: &[PathBuf],
+    mut read: impl FnMut(&Path) -> Result<crate::binary::PluginFile, String>,
+) -> Found {
     let installed = installed_ae();
     let Walked { files, shut, .. } = files_in(folders, &installed);
     // (One that was copied here has its plug-ins in a folder like the installed ones.)
@@ -727,7 +739,7 @@ pub fn scan(folders: &[PathBuf]) -> Found {
             tracing::debug!("{}: BAE does not support Cineware", path.display());
             continue;
         }
-        let file = match read_plugin(&path) {
+        let file = match read(&path) {
             // (Two hundred of Adobe's have no PiPL: they need not be asked.)
             Ok(f) if f.effects.is_empty() && !(f.by_adobe && with_adobes_own(&path)) => {
                 match registers_itself(&path) {
