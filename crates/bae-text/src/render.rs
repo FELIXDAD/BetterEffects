@@ -23,11 +23,11 @@ use bae_vector::variable_stroke::merged;
 use kurbo::{Affine, BezPath, Diagonal2, Rect};
 use parking_lot::Mutex;
 use vello::peniko::{self, Color};
-use vello::{FontEmbolden, Glyph, NormalizedCoord};
+use vello::{FontEmbolden, Glyph};
 
 use crate::fonts::{FontSystem, SharedFonts};
 use crate::layout::{GlyphRun, PositionedGlyph, TextLayout, TextPaint, layout_text};
-use crate::look::{Look, is_plain, look, outline};
+use crate::look::{Look, is_plain, look};
 use crate::outline::{glyph_outlines, run_of, wider_than_a_contour};
 
 /// Rasterize a family sample for the Character menu during background warm-up.
@@ -281,18 +281,46 @@ fn draw_run(
         draw_from_font(scene, run, transform, glyphs, paint);
         return;
     }
-    // Vello would take a black and white bitmap of the font for them, and draw nothing.
-    let given = |g: &PositionedGlyph| matches!(look(run, g.id), Look::Outline | Look::Nothing);
-    for glyphs in glyphs.chunk_by(|a, b| given(a) == given(b)) {
-        if !given(&glyphs[0]) {
-            draw_from_font(scene, run, transform, glyphs, paint);
-            continue;
+    // Keep colour pictures on the normal path. Never ask Vello for the
+    // unsupported bitmap of a character which has no outline.
+    let route = |g: &PositionedGlyph| look(run, g.id);
+    for batch in glyphs.chunk_by(|a, b| route(a) == route(b)) {
+        match route(&batch[0]) {
+            Look::Outline => draw_outlines(scene, run, transform, batch, paint),
+            Look::Font | Look::Picture => draw_from_font(scene, run, transform, batch, paint),
+            Look::Nothing => {}
         }
-        draw_outlines(scene, run, transform, glyphs, paint);
     }
 }
 
-/// The glyphs by their outlines, which are kept ([`crate::look::outline`]).
+fn glyph_transform(run: &GlyphRun) -> Option<Affine> {
+    let skew = f64::from(run.skew_degrees).to_radians().tan();
+    (skew != 0.0 || run.basis != Affine::IDENTITY).then(|| {
+        // Vello applies the glyph transform in font space (y up).
+        Affine::FLIP_Y * run.basis * Affine::FLIP_Y * Affine::new([1.0, 0.0, skew, 1.0, 0.0, 0.0])
+    })
+}
+
+fn embolden(run: &GlyphRun) -> FontEmbolden {
+    if run.embolden > 0.0 {
+        let e = f64::from(run.embolden);
+        FontEmbolden::new(Diagonal2::new(e, e))
+    } else {
+        FontEmbolden::default()
+    }
+}
+
+fn placed(g: &PositionedGlyph) -> Glyph {
+    Glyph {
+        id: g.id,
+        x: g.x,
+        y: g.y,
+    }
+}
+
+/// Submit an outline glyph run directly. The high-level builder would
+/// select the font's monochrome strikes. Baking paths here instead changes
+/// edge coverage and applies synthetic slant before emboldening.
 pub(crate) fn draw_outlines(
     scene: &mut vello::Scene,
     run: &GlyphRun,
@@ -300,31 +328,38 @@ pub(crate) fn draw_outlines(
     glyphs: &[PositionedGlyph],
     paint: &Paint<'_>,
 ) {
-    let place = |g: &PositionedGlyph| Affine::translate((f64::from(g.x), f64::from(g.y)));
-    let mut draw = |transform: Affine, path: &BezPath| match paint {
-        Paint::Fill(brush) => {
-            scene.fill(peniko::Fill::NonZero, transform, *brush, None, path);
-        }
-        Paint::Stroke(style, brush) => {
-            scene.stroke(&style.to_kurbo(), transform, *brush, None, path);
-        }
+    use vello::low_level::vello_encoding::{GlyphRun as Outlines, Patch, Transform};
+    let (style, brush) = match paint {
+        Paint::Fill(brush) => (peniko::Fill::NonZero.into(), *brush),
+        Paint::Stroke(style, brush) => (style.to_kurbo().into(), *brush),
     };
-    if let [one] = glyphs {
-        if let Some(path) = outline(run, one.id) {
-            draw(transform * place(one), &path);
-        }
-        return;
-    }
-    // (In one path, as Vello has the glyphs of a run.)
-    let mut all = BezPath::new();
-    for g in glyphs {
-        if let Some(path) = outline(run, g.id) {
-            all.extend(path.iter().map(|el| place(g) * el));
-        }
-    }
-    if !all.is_empty() {
-        draw(transform, &all);
-    }
+    let encoding = scene.encoding_mut();
+    let stream_offsets = encoding.stream_offsets();
+    let resources = &mut encoding.resources;
+    let start = resources.glyphs.len();
+    resources.glyphs.extend(glyphs.iter().map(placed));
+    let coords = resources.normalized_coords.len();
+    resources
+        .normalized_coords
+        .extend_from_slice(&run.normalized_coords);
+    let index = resources.glyph_runs.len();
+    resources.glyph_runs.push(Outlines {
+        font: run.font.clone(),
+        font_size: run.font_size,
+        transform: Transform::from_kurbo(&transform),
+        glyph_transform: glyph_transform(run).as_ref().map(Transform::from_kurbo),
+        font_embolden: embolden(run),
+        glyphs: start..resources.glyphs.len(),
+        normalized_coords: coords..resources.normalized_coords.len(),
+        brush_transform: None,
+        hint: false,
+        style,
+        stream_offsets,
+    });
+    resources.patches.push(Patch::GlyphRun { index });
+    encoding.encode_brush(brush, 1.0);
+    // Resolving the run can change both states for subsequent paths.
+    encoding.force_next_transform_and_style();
 }
 
 /// The glyphs as Vello takes them from the run's font.
@@ -335,33 +370,14 @@ pub(crate) fn draw_from_font(
     glyphs: &[PositionedGlyph],
     paint: &Paint<'_>,
 ) {
-    // vello's `NormalizedCoord` is the raw F2Dot14 bits.
-    let coords: &[NormalizedCoord] = &run.normalized_coords;
-    let skew = f64::from(run.skew_degrees).to_radians().tan();
-    let mut builder = scene
+    let builder = scene
         .draw_glyphs(&run.font)
         .font_size(run.font_size)
         .transform(transform)
-        .normalized_coords(coords);
-    if skew != 0.0 || run.basis != Affine::IDENTITY {
-        // Vello applies the glyph transform in font space (y up): leaning right
-        // moves points above the baseline (y > 0) to +x.
-        builder = builder.glyph_transform(Some(
-            Affine::FLIP_Y
-                * run.basis
-                * Affine::FLIP_Y
-                * Affine::new([1.0, 0.0, skew, 1.0, 0.0, 0.0]),
-        ));
-    }
-    if run.embolden > 0.0 {
-        let e = f64::from(run.embolden);
-        builder = builder.font_embolden(FontEmbolden::new(Diagonal2::new(e, e)));
-    }
-    let glyphs = glyphs.iter().map(|g| Glyph {
-        id: g.id,
-        x: g.x,
-        y: g.y,
-    });
+        .normalized_coords(&run.normalized_coords)
+        .glyph_transform(glyph_transform(run))
+        .font_embolden(embolden(run));
+    let glyphs = glyphs.iter().map(placed);
     match paint {
         Paint::Fill(brush) => builder.brush(*brush).draw(peniko::Fill::NonZero, glyphs),
         Paint::Stroke(style, brush) => builder.brush(*brush).draw(&style.to_kurbo(), glyphs),

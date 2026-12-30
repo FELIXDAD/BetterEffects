@@ -884,7 +884,8 @@ fn a_font_with_bitmaps_draws_as_without_them() {
         font(include_bytes!("fonts/bitmaps.ttf")),
         font(include_bytes!("fonts/outlines.ttf")),
     ];
-    let ways: [(&str, fn(&mut TextDocument)); 4] = [
+    type StyleCase = (&'static str, fn(&mut TextDocument));
+    let ways: [StyleCase; 4] = [
         ("plain", |_| {}),
         ("stroked", |d| {
             d.style.stroke_color = Some([1.0, 1.0, 1.0, 1.0]);
