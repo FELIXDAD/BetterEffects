@@ -19,6 +19,7 @@ use egui::{Color32, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use serde_json::json;
 
 use super::BoxText;
+use super::dictionary::{self, Text as DictionaryText};
 use crate::common::{self, Edit, EvalCache};
 use crate::session::SharedSession;
 
@@ -1080,16 +1081,19 @@ fn header(
                 && let Some(label) = plugin.options()
             {
                 ui.add_space(10.0);
-                if widgets::link(
-                    ui,
-                    if label.is_empty() {
-                        tr("Options...")
-                    } else {
-                        label
-                    },
-                )
-                .clicked()
-                {
+                let source = if label.is_empty() {
+                    "Options..."
+                } else {
+                    label
+                };
+                let translated =
+                    dictionary::lookup(match_name, DictionaryText::OptionsButton, source);
+                let original = if label.is_empty() {
+                    tr("Options...")
+                } else {
+                    label
+                };
+                if widgets::link(ui, translated.as_deref().unwrap_or(original)).clicked() {
                     invoke_dialog(cx, effect, now, DialogAction::Options);
                 }
             }
@@ -2256,8 +2260,20 @@ fn value_control(
             let on = value.and_then(Value::as_bool).unwrap_or(false);
             let mut now_on = on;
             // AE: the box 1 pt into the value column, its text 4 pt after it.
+            let beside = if matches!(box_text, Some(BoxText::Beside)) {
+                dictionary::lookup(
+                    &def.match_name,
+                    DictionaryText::Checkbox(param.id),
+                    &param.name,
+                )
+            } else {
+                None
+            };
             let (text, called) = match &box_text {
-                Some(BoxText::Beside) | None => (label, label),
+                Some(BoxText::Beside) | None => {
+                    let text = beside.as_deref().unwrap_or(label);
+                    (text, text)
+                }
                 Some(BoxText::Name) => ("", label),
                 Some(BoxText::Both(text)) => (text.as_str(), text.as_str()),
             };
@@ -2340,7 +2356,13 @@ fn value_control(
         ParamKind::Path => mask_picker(ui, cx, effect, id, value),
         ParamKind::Button => {
             let enabled = button.is_some() && param.flags.supervise && !param.flags.disabled;
-            let caption = button.filter(|c| !c.is_empty()).unwrap_or(label);
+            let caption = button.filter(|c| !c.is_empty());
+            let translated = dictionary::lookup(
+                &def.match_name,
+                DictionaryText::Caption(param.id),
+                caption.unwrap_or(&param.name),
+            );
+            let caption = translated.as_deref().or(caption).unwrap_or(label);
             if ui
                 .add_enabled(enabled, egui::Button::new(caption))
                 .clicked()

@@ -1,10 +1,84 @@
-//! Local AE parameter labels, read once per session. Only the legacy format
+//! Effect dictionaries and per-vendor language settings. Only the legacy format
 //! explicitly opts into sharing translations between unrelated effects.
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, RwLock};
 
 use bae_model::EffectDef;
+use bae_model::effect::ParamKind;
 use serde_json::Value;
+
+/// Categories shown in the per-vendor settings. Group headings are parameters.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Category {
+    EffectName,
+    ParameterName,
+    PopupOption,
+    ButtonAndLabel,
+}
+
+const CC: &str = "cc";
+
+type Selections = HashMap<String, HashMap<Category, bool>>;
+static SELECTIONS: LazyLock<RwLock<Selections>> = LazyLock::new(RwLock::default);
+
+/// The initial state for a dictionary's `vendor.id` and a single column.
+pub fn default_enabled(vendor: &str, category: Category) -> bool {
+    vendor != CC && category != Category::EffectName
+}
+
+/// Current state, independent of whether the UI is currently in Chinese.
+pub fn enabled(vendor: &str, category: Category) -> bool {
+    SELECTIONS
+        .read()
+        .unwrap()
+        .get(vendor)
+        .and_then(|row| row.get(&category))
+        .copied()
+        .unwrap_or_else(|| default_enabled(vendor, category))
+}
+
+/// Apply a saved preference or a checkbox change. Settings owns persistence.
+/// Lookups consult this on each draw without reloading dictionaries or plug-ins.
+pub fn set_enabled(vendor: &str, category: Category, on: bool) {
+    SELECTIONS
+        .write()
+        .unwrap()
+        .entry(vendor.into())
+        .or_default()
+        .insert(category, on);
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(super) enum Text {
+    Name,
+    Parameter(u32),
+    Option(u32, usize),
+    Caption(u32),
+    Checkbox(u32),
+    OptionsButton,
+}
+
+impl Text {
+    fn category(self) -> Category {
+        match self {
+            Self::Name => Category::EffectName,
+            Self::Parameter(_) => Category::ParameterName,
+            Self::Option(..) => Category::PopupOption,
+            Self::Caption(_) | Self::Checkbox(_) | Self::OptionsButton => Category::ButtonAndLabel,
+        }
+    }
+}
+
+// Use the built-in catalog, including obsolete effects. Some match names
+// (e.g. CSRainfall) don't start with CC, and plug-ins can use similar names.
+static CC_EFFECTS: LazyLock<HashMap<&str, &EffectDef>> = LazyLock::new(|| {
+    bae_effects::builtins()
+        .iter()
+        .map(|fx| fx.def())
+        .filter(|def| def.name.starts_with("CC "))
+        .map(|def| (def.match_name.as_str(), def))
+        .collect()
+});
 
 // Count Unicode scalar values, not UTF-8 bytes.
 fn valid(s: &str, limit: usize) -> bool {
@@ -101,12 +175,34 @@ fn ae_type(name: &str) -> Option<u8> {
     })
 }
 
+// Built-ins have model kinds but no AE type byte. Only accept the
+// corresponding kind and require the exact English source as well.
+fn builtin_type(kind: &ParamKind) -> Option<u8> {
+    Some(match kind {
+        ParamKind::Layer => 0,
+        ParamKind::Slider { integer: true, .. } => 1,
+        ParamKind::Slider { integer: false, .. } => 10,
+        ParamKind::Angle => 3,
+        ParamKind::Checkbox => 4,
+        ParamKind::Color => 5,
+        ParamKind::Point => 6,
+        ParamKind::Popup { .. } => 7,
+        ParamKind::ArbitraryData => 11,
+        ParamKind::Path => 12,
+        ParamKind::GroupStart => 13,
+        ParamKind::GroupEnd => 14,
+        ParamKind::Button => 15,
+        ParamKind::Point3d => 18,
+        _ => return None,
+    })
+}
+
 struct Effect {
     version: String,
     count: usize,
-    // Keep an invalid or unsupported entry as a tombstone: matching its
-    // name instead would silently override a rejected ID or type.
-    labels: HashMap<u32, Option<(u8, Label)>>,
+    // Keep rejected IDs so they never fall through to a name-only match.
+    kinds: HashMap<u32, Option<u8>>,
+    terms: HashMap<Text, Label>,
     fallback: Titles,
 }
 
@@ -117,14 +213,34 @@ impl Effect {
         if !valid(version, 64) || count == 0 {
             return None;
         }
-        let mut labels = HashMap::new();
+        let mut kinds = HashMap::new();
+        let mut terms = HashMap::new();
+        let mut add = |key, data: &Value| {
+            if let Some(label) = Label::read(data) {
+                terms.insert(key, label);
+            }
+        };
+        add(Text::Name, &data["name"]);
+        add(Text::OptionsButton, &data["optionsButton"]);
         for (key, param) in data["params"].as_object()? {
             let Ok(id) = key.parse::<u32>() else { continue };
             if key != &id.to_string() || id == 0 {
                 continue;
             }
-            let kind = param["type"].as_str().and_then(ae_type);
-            labels.insert(id, kind.zip(Label::read(&param["label"])));
+            kinds.insert(id, param["type"].as_str().and_then(ae_type));
+            add(Text::Parameter(id), &param["label"]);
+            add(Text::Caption(id), &param["caption"]);
+            add(Text::Checkbox(id), &param["checkbox"]);
+            if let Some(options) = param["options"].as_object() {
+                for (index, term) in options {
+                    if let Ok(n) = index.parse::<usize>()
+                        && n > 0
+                        && index == &n.to_string()
+                    {
+                        add(Text::Option(id, n), term);
+                    }
+                }
+            }
         }
         let mut fallback = Titles::default();
         if let Some(entries) = data["fallback"]["label"].as_object() {
@@ -139,44 +255,66 @@ impl Effect {
         Some(Self {
             version: version.into(),
             count,
-            labels,
+            kinds,
+            terms,
             fallback,
         })
     }
 
-    fn caption(&self, def: &EffectDef, version: &str, id: u32, name: &str) -> Option<String> {
+    fn translate(&self, def: &EffectDef, key: Text, source: &str) -> Option<String> {
+        let id = match key {
+            Text::Name | Text::OptionsButton => {
+                let label = self.terms.get(&key)?;
+                return (source == label.source).then(|| label.value.clone());
+            }
+            Text::Parameter(id) | Text::Caption(id) | Text::Checkbox(id) | Text::Option(id, _) => {
+                id
+            }
+        };
         let param = def.param(id)?;
-        let same = self.version == version && self.count == def.params.len();
-        let Some(entry) = self.labels.get(&id) else {
+        let version = def.plugin.as_ref().map(|p| p.version.as_str());
+        let same = version == Some(self.version.as_str()) && self.count == def.params.len();
+        let Some(kind) = self.kinds.get(&id) else {
+            if key != Text::Parameter(id) {
+                return None;
+            }
             return if same {
-                self.fallback.caption(name)
+                self.fallback.caption(source)
             } else {
-                self.fallback.exact.get(name).cloned()
+                self.fallback.exact.get(source).cloned()
             };
         };
-        let (kind, label) = entry.as_ref()?;
-        if param.flags.ae_type != Some(*kind) {
+        let actual = if def.plugin.is_none() {
+            builtin_type(&param.kind)
+        } else {
+            param.flags.ae_type
+        };
+        if actual.is_none() || actual != *kind {
             return None;
         }
+        let label = self.terms.get(&key)?;
         // Only a stable ID on an unchanged layout can repair a bad native
-        // translation. Never override a new per-instance title by ID alone.
-        // A missing disk ID may have been filled with the one-based index.
+        // translation. Dynamic captions and menu items always need the source.
         let positional = id
             .checked_sub(1)
             .and_then(|i| def.params.get(i as usize))
             .is_some_and(|p| p.id == id);
-        let by_id = !positional
-            && version != "0.0.0-dev+0"
+        let by_id = key == Text::Parameter(id)
+            && !positional
+            && version != Some("0.0.0-dev+0")
             && same
-            && name == param.name
+            && source == param.name
             && param.flags.former_id.is_none();
-        (by_id || label.source == name).then(|| label.value.clone())
+        (by_id || label.source == source).then(|| label.value.clone())
     }
 }
 
 enum Dictionary {
     Legacy(Titles),
-    Scoped(HashMap<String, Effect>),
+    Scoped {
+        vendor: String,
+        effects: HashMap<String, Effect>,
+    },
 }
 
 impl Dictionary {
@@ -211,44 +349,255 @@ impl Dictionary {
                 effects.insert(name.clone(), effect);
             }
         }
-        Some(Self::Scoped(effects))
+        Some(Self::Scoped {
+            vendor: data["vendor"]["id"].as_str()?.into(),
+            effects,
+        })
     }
 
-    fn caption(&self, def: &EffectDef, id: u32, name: &str) -> Option<String> {
-        let plugin = def.plugin.as_ref()?;
-        if plugin.id != bae_aex::catalog::OWNER {
+    fn translate(
+        &self,
+        def: &EffectDef,
+        key: Text,
+        source: &str,
+        selected: impl Fn(&str, Category) -> bool,
+    ) -> Option<String> {
+        let builtin_cc = def.plugin.is_none() && CC_EFFECTS.contains_key(def.match_name.as_str());
+        if !builtin_cc && def.plugin.as_ref()?.id != bae_aex::catalog::OWNER {
             return None;
         }
         match self {
-            Self::Legacy(titles) => titles.caption(name),
-            Self::Scoped(effects) => {
-                effects
-                    .get(&def.match_name)?
-                    .caption(def, &plugin.version, id, name)
+            Self::Legacy(titles) => {
+                if builtin_cc || !matches!(key, Text::Parameter(_)) {
+                    return None;
+                }
+                if !selected("legacy", key.category()) {
+                    return Some(source.to_owned());
+                }
+                titles.caption(source)
+            }
+            Self::Scoped { vendor, effects } => {
+                if builtin_cc != (vendor == CC) {
+                    return None;
+                }
+                let effect = effects.get(&def.match_name)?;
+                if !selected(vendor, key.category()) {
+                    return Some(source.to_owned());
+                }
+                effect.translate(def, key, source)
             }
         }
     }
+
+    #[cfg(test)]
+    fn caption(&self, def: &EffectDef, id: u32, name: &str) -> Option<String> {
+        self.translate(def, Text::Parameter(id), name, default_enabled)
+    }
 }
 
-pub(super) fn lookup(match_name: &str, id: u32, name: &str) -> Option<String> {
-    static DICTIONARY: OnceLock<Option<Dictionary>> = OnceLock::new();
-    let dictionary = DICTIONARY
-        .get_or_init(|| {
-            let path = std::env::var_os("BAE_AEX_PARAMETER_DICTIONARY")?;
-            Dictionary::parse(&std::fs::read(path).ok()?)
-        })
-        .as_ref()?;
+const CC_FILE: &[u8] = include_bytes!("../../../../dictionaries/locales/zh-CN/cc.json");
+
+pub(super) fn lookup(match_name: &str, key: Text, source: &str) -> Option<String> {
+    if !super::chinese() {
+        return None;
+    }
+    static LOCAL: LazyLock<Option<Dictionary>> = LazyLock::new(|| {
+        let path = std::env::var_os("BAE_AEX_PARAMETER_DICTIONARY")?;
+        Dictionary::parse(&std::fs::read(path).ok()?)
+    });
+    static BUILTIN: LazyLock<Option<Dictionary>> = LazyLock::new(|| Dictionary::parse(CC_FILE));
+
+    if let Some(def) = CC_EFFECTS.get(match_name) {
+        // Keep CC's English even when general UI strings (e.g. "Color")
+        // have their own translations. A local CC file may supply newer terms.
+        if !enabled(CC, key.category()) {
+            return Some(source.to_owned());
+        }
+        if super::definition(match_name)
+            .is_some_and(|d| d.plugin.is_some() || d.match_name != match_name)
+        {
+            return None;
+        }
+        let translated = LOCAL
+            .as_ref()
+            .and_then(|d| d.translate(def, key, source, enabled))
+            .or_else(|| BUILTIN.as_ref()?.translate(def, key, source, enabled));
+        return Some(translated.unwrap_or_else(|| source.to_owned()));
+    }
+
+    let dictionary = LOCAL.as_ref()?;
+    if let Dictionary::Scoped { effects, .. } = dictionary
+        && !effects.contains_key(match_name)
+    {
+        return None;
+    }
     let def = super::definition(match_name)?;
     if def.match_name != match_name {
         return None;
     }
-    dictionary.caption(&def, id, name)
+    let translated = dictionary.translate(&def, key, source, enabled);
+    // An absent or rejected scoped term must not be replaced by an unrelated
+    // translation from the general UI table.
+    if let Dictionary::Scoped { vendor, .. } = dictionary
+        && vendor != CC
+        && def
+            .plugin
+            .as_ref()
+            .is_some_and(|p| p.id == bae_aex::catalog::OWNER)
+    {
+        return Some(translated.unwrap_or_else(|| source.to_owned()));
+    }
+    translated
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn settings_apply_live_without_mutating_other_vendors_or_columns() {
+        let vendor = "test-only";
+        assert!(enabled(vendor, Category::PopupOption));
+        set_enabled(vendor, Category::PopupOption, false);
+        assert!(!enabled(vendor, Category::PopupOption));
+        assert!(enabled(vendor, Category::ParameterName));
+        assert!(enabled("other", Category::PopupOption));
+        set_enabled(vendor, Category::PopupOption, true);
+        assert!(enabled(vendor, Category::PopupOption));
+    }
+
+    #[test]
+    fn vendor_columns_are_independent_and_names_are_opt_in() {
+        use Category::*;
+        assert!(!default_enabled("boris-fx", EffectName));
+        for column in [ParameterName, PopupOption, ButtonAndLabel] {
+            assert!(default_enabled("boris-fx", column));
+        }
+        let term = |source: &str| json!({"source":source,"value":"译文","note":"说明"});
+        let mut data = sample();
+        let fx = &mut data["effects"]["S_Glow"];
+        fx["name"] = term("Glow");
+        fx["optionsButton"] = term("Setup");
+        fx["params"]["50"]["label"] = term("Brightness");
+        fx["params"]["100"] = json!({"type":"Popup","options":{"2":term("Threshold")}});
+        fx["params"]["239"] = json!({"type":"Button","caption":term("Load")});
+        fx["params"]["60"] = json!({"type":"Checkbox","checkbox":term("Use")});
+        let d = read(&data);
+        let mut def = glow();
+        for (index, id, kind) in [(1, 100, 7), (2, 239, 15), (3, 60, 4)] {
+            def.params[index].id = id;
+            def.params[index].flags.ae_type = Some(kind);
+        }
+        for (key, source, column) in [
+            (Text::Name, "Glow", EffectName),
+            (Text::Parameter(50), "Brightness", ParameterName),
+            (Text::Option(100, 2), "Threshold", PopupOption),
+            (Text::Caption(239), "Load", ButtonAndLabel),
+            (Text::Checkbox(60), "Use", ButtonAndLabel),
+            (Text::OptionsButton, "Setup", ButtonAndLabel),
+        ] {
+            let only = |vendor: &str, category| vendor == "boris-fx" && category == column;
+            assert_eq!(
+                d.translate(&def, key, source, only).as_deref(),
+                Some("译文")
+            );
+            assert_eq!(
+                d.translate(&def, key, source, |_, c| c != column)
+                    .as_deref(),
+                Some(source)
+            );
+            assert_eq!(
+                d.translate(&def, key, source, |v, _| v == "other")
+                    .as_deref(),
+                Some(source)
+            );
+        }
+        for (key, source) in [
+            (Text::Caption(239), "Save"),
+            (Text::Option(100, 1), "Threshold"),
+            (Text::Option(100, 2), "Result"),
+        ] {
+            assert_eq!(d.translate(&def, key, source, default_enabled), None);
+        }
+    }
+
+    #[test]
+    fn cc_uses_registered_builtins_and_defaults_to_english() {
+        let d = Dictionary::parse(CC_FILE).unwrap();
+        let world = bae_effects::get("CC Particle World")
+            .unwrap()
+            .registered_def();
+        let sweep = bae_effects::get("CC Light Sweep").unwrap().registered_def();
+        assert!(world.plugin.is_none() && sweep.plugin.is_none());
+        assert!(CC_EFFECTS.contains_key("CSRainfall"));
+        for column in [
+            Category::EffectName,
+            Category::ParameterName,
+            Category::PopupOption,
+            Category::ButtonAndLabel,
+        ] {
+            assert!(!default_enabled(CC, column));
+        }
+        for (def, key, en, zh) in [
+            (&world, Text::Name, "CC Particle World", "CC 粒子世界"),
+            (&world, Text::Parameter(6), "Producer", "发射器"),
+            (&world, Text::Parameter(4), "Birth Rate", "出生速率"),
+            (&sweep, Text::Parameter(4), "Width", "宽度"),
+            (&sweep, Text::Option(3, 2), "Smooth", "平滑"),
+        ] {
+            assert_eq!(
+                d.translate(def, key, en, default_enabled).as_deref(),
+                Some(en)
+            );
+            assert_eq!(
+                d.translate(def, key, en, |v, _| v == CC).as_deref(),
+                Some(zh)
+            );
+        }
+        let mut impostor = sweep.clone();
+        impostor.plugin = glow().plugin;
+        assert_eq!(
+            d.translate(&impostor, Text::Name, "CC Light Sweep", |_, _| true),
+            None
+        );
+        let mut data = sample();
+        data["effects"]["CC Light Sweep"] = json!({"version":"1","paramCount":9,"params":{},"name":{"source":"CC Light Sweep","value":"错误","note":"说明"}});
+        assert_eq!(
+            read(&data).translate(&sweep, Text::Name, "CC Light Sweep", |_, _| true),
+            None
+        );
+    }
+
+    #[test]
+    fn cc_sample_matches_registered_types_and_option_numbers() {
+        let Dictionary::Scoped { vendor, effects } = Dictionary::parse(CC_FILE).unwrap() else {
+            panic!()
+        };
+        assert_eq!(vendor, CC);
+        for (name, fx) in effects {
+            let def = bae_effects::get(&name).unwrap().registered_def();
+            assert_eq!(fx.count, def.params.len());
+            for (key, label) in &fx.terms {
+                let source = match *key {
+                    Text::Name => &def.name,
+                    Text::Parameter(id) => &def.param(id).unwrap().name,
+                    Text::Option(id, n) => {
+                        let ParamKind::Popup { options } = &def.param(id).unwrap().kind else {
+                            panic!()
+                        };
+                        &options[n - 1]
+                    }
+                    _ => continue,
+                };
+                assert_eq!(source, &label.source);
+                assert_eq!(
+                    fx.translate(&def, *key, source).as_ref(),
+                    Some(&label.value)
+                );
+            }
+        }
+    }
 
     fn sample() -> Value {
         serde_json::from_str(include_str!(

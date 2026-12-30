@@ -147,14 +147,18 @@ impl EffectManager {
             .filter(|row| {
                 let def = &row.def;
                 query.is_empty()
-                    || [tr(&def.name), &def.name, &def.match_name]
-                        .iter()
-                        .any(|n| n.to_lowercase().contains(&query))
+                    || [
+                        super::listed_name(&def.match_name, &def.name).as_str(),
+                        &def.name,
+                        &def.match_name,
+                    ]
+                    .iter()
+                    .any(|n| n.to_lowercase().contains(&query))
             })
             .collect();
         let text = |row: &InstalledEffect, column: usize| -> String {
             match column {
-                1 => tr(&row.def.name).to_owned(),
+                1 => super::listed_name(&row.def.match_name, &row.def.name),
                 2 => tr(super::listed_category(&row.def.category)).to_owned(),
                 3 => version(row).to_owned(),
                 6 => path(row),
@@ -358,7 +362,7 @@ impl EffectManager {
                 continue;
             }
             let text = match n {
-                1 => tr(&row.def.name).to_owned(),
+                1 => super::listed_name(&row.def.match_name, &row.def.name),
                 2 => tr(super::listed_category(&row.def.category)).to_owned(),
                 3 => version(row).to_owned(),
                 6 => path(row),

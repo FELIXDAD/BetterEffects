@@ -10,7 +10,7 @@ pub(crate) mod browser;
 mod colorama_ui;
 pub(crate) mod controls;
 mod curves_ui;
-mod dictionary;
+pub mod dictionary;
 mod eq_response;
 mod exr;
 mod greyed;
@@ -38,6 +38,7 @@ use serde_json::json;
 use crate::common;
 use crate::session::SharedSession;
 use crate::why;
+use dictionary::Text as DictionaryText;
 
 /// Action: apply the effect `{"match_name": …}` to the selected layers.
 pub const APPLY: &str = "motion.effect.apply";
@@ -88,10 +89,7 @@ pub use bae_effects::registries::{
 
 /// A translated caption never changes the name used by the project or expressions.
 pub(crate) fn plugin_caption(match_name: &str, id: u32, name: &str) -> Option<String> {
-    if !chinese() {
-        return None;
-    }
-    dictionary::lookup(match_name, id, name)
+    dictionary::lookup(match_name, DictionaryText::Parameter(id), name)
 }
 
 pub fn param_label(match_name: &str, param: &EffectParamDef) -> String {
@@ -104,13 +102,20 @@ pub fn param_label_of(match_name: &str, id: u32) -> Option<String> {
     Some(param_label(match_name, def.param(id)?))
 }
 
+/// The menu and browser also have entries without a loaded definition.
+fn listed_name(match_name: &str, name: &str) -> String {
+    dictionary::lookup(match_name, DictionaryText::Name, name)
+        .unwrap_or_else(|| i18n::tr(name).to_owned())
+}
+
 /// Localized effect name of `match_name` (AE directory, then the definition).
 pub(crate) fn effect_name(match_name: &str, def: Option<&EffectDef>) -> String {
     if let Some(e) = directory().iter().find(|e| e.match_name == match_name) {
-        return if chinese() { e.name_zh } else { e.name }.to_owned();
+        return dictionary::lookup(match_name, DictionaryText::Name, e.name)
+            .unwrap_or_else(|| if chinese() { e.name_zh } else { e.name }.to_owned());
     }
     match def {
-        Some(d) => i18n::tr(&d.name).to_owned(),
+        Some(d) => listed_name(match_name, &d.name),
         None => match_name.to_owned(),
     }
 }
@@ -276,14 +281,32 @@ pub(crate) fn option_labels(match_name: &str, param: &EffectParamDef) -> Vec<Str
     let bae_model::effect::ParamKind::Popup { options } = &param.kind else {
         return Vec::new();
     };
-    if chinese()
-        && let Some(info) = global().and_then(|r| r.info(match_name))
-        && let Some((_, zh)) = info.param_options_zh.iter().find(|(id, _)| *id == param.id)
-        && zh.len() == options.len()
-    {
-        return zh.clone();
-    }
-    options.iter().map(|o| i18n::tr(o).to_owned()).collect()
+    let info = chinese().then(|| global()?.info(match_name)).flatten();
+    let translated = info.as_ref().and_then(|info| {
+        info.param_options_zh
+            .iter()
+            .find(|(id, zh)| *id == param.id && zh.len() == options.len())
+    });
+    option_texts(match_name, param.id, options, |i, source| {
+        translated.map_or_else(|| i18n::tr(source).to_owned(), |(_, zh)| zh[i].clone())
+    })
+}
+
+// Count separators as slots so later items keep their one-based indices.
+fn option_texts(
+    match_name: &str,
+    id: u32,
+    options: &[String],
+    fallback: impl Fn(usize, &str) -> String,
+) -> Vec<String> {
+    options
+        .iter()
+        .enumerate()
+        .map(|(i, source)| {
+            dictionary::lookup(match_name, DictionaryText::Option(id, i + 1), source)
+                .unwrap_or_else(|| fallback(i, source))
+        })
+        .collect()
 }
 
 /// The items of the popup `param` of the effect `prim`: a Dropdown Menu
@@ -394,14 +417,20 @@ pub(crate) fn box_text(
     if def.plugin.is_some() || bae_model::effect::is_pseudo(&def.match_name) {
         let beside = plugin.and_then(|fx| fx.beside_box(param.id));
         let beside = beside.filter(|text| !text.trim().is_empty());
-        return beside.map_or(BoxText::Name, |text| BoxText::Both(text.to_owned()));
+        return beside.map_or(BoxText::Name, |text| {
+            BoxText::Both(
+                dictionary::lookup(&def.match_name, DictionaryText::Checkbox(param.id), text)
+                    .unwrap_or_else(|| text.to_owned()),
+            )
+        });
     }
     match bae_effects::box_text(&def.match_name, param.id) {
         bae_effects::BoxText::Name => BoxText::Name,
         bae_effects::BoxText::Beside => BoxText::Beside,
-        bae_effects::BoxText::Both(en, zh) => {
-            BoxText::Both(if chinese() { zh } else { en }.to_owned())
-        }
+        bae_effects::BoxText::Both(en, zh) => BoxText::Both(
+            dictionary::lookup(&def.match_name, DictionaryText::Checkbox(param.id), en)
+                .unwrap_or_else(|| if chinese() { zh } else { en }.to_owned()),
+        ),
     }
 }
 
@@ -464,7 +493,9 @@ pub(crate) fn popup_of(stage: &Stage, effect: &PrimPath, attr: &str) -> Option<V
     if let Some(items) =
         instance_controls(stage, effect).and_then(|c| c.get(&param.id)?.choices.clone())
     {
-        return Some(items);
+        return Some(option_texts(&def.match_name, param.id, &items, |_, s| {
+            s.to_owned()
+        }));
     }
     matches!(param.kind, bae_model::effect::ParamKind::Popup { .. })
         .then(|| popup_items(stage, effect, &def, param))
@@ -943,7 +974,7 @@ fn menu_effects(
     let has = |name: &str| defs.is_some_and(|d| d.contains(&registry_id(name)));
     let own = directory().iter().filter(|e| e.category == category);
     let own = own.map(|e| InMenu {
-        title: bae_ui::tr(e.name).to_owned(),
+        title: listed_name(e.match_name, e.name),
         match_name: e.match_name.to_owned(),
         there: has(e.match_name),
     });
@@ -951,7 +982,7 @@ fn menu_effects(
         .iter()
         .filter(|def| listed_category(&def.category) == category);
     let more = more.map(|def| InMenu {
-        title: bae_ui::tr(&def.name).to_owned(),
+        title: listed_name(&def.match_name, &def.name),
         match_name: def.match_name.clone(),
         there: true,
     });

@@ -2,7 +2,7 @@
   "$schema": "../../schema/dictionary.v1.schema.json",
   "schemaVersion": 1,
   "locale": "zh-CN",
-  "revision": 1,
+  "revision": 2,
   "vendor": {
     "id": "boris-fx",
     "name": "Boris FX"
@@ -11,6 +11,11 @@
     "S_Glow": {
       "version": "3.0.0-dev+1",
       "paramCount": 54,
+      "name": {
+        "source": "S_Glow",
+        "value": "S_发光",
+        "note": "从画面亮部生成光晕，并控制它的颜色、范围与混合方式。"
+      },
       "params": {
         "1": {
           "type": "Layer",
@@ -186,6 +191,23 @@
             "source": "Opacity",
             "value": "不透明度处理",
             "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
           }
         },
         "100": {
@@ -194,6 +216,18 @@
             "source": "Show",
             "value": "显示",
             "note": "切换最终画面与通过阈值筛选的发光区域。"
+          },
+          "options": {
+            "1": {
+              "source": "Result",
+              "value": "结果",
+              "note": "查看光晕与图像合成后的画面。"
+            },
+            "2": {
+              "source": "Threshold",
+              "value": "阈值",
+              "note": "单独检查哪些区域通过了发光阈值的筛选。"
+            }
           }
         },
         "101": {
@@ -202,6 +236,33 @@
             "source": "Combine",
             "value": "混合模式",
             "note": "选择光晕与源图像或背景的混合方式。"
+          },
+          "options": {
+            "1": {
+              "source": "Mult",
+              "value": "正片叠底",
+              "note": "将光晕与底图对应的颜色通道相乘。"
+            },
+            "2": {
+              "source": "Add",
+              "value": "相加",
+              "note": "将光晕的亮度叠加到底图上。"
+            },
+            "3": {
+              "source": "Screen",
+              "value": "滤色",
+              "note": "提亮光晕覆盖的区域，保留高光层次。"
+            },
+            "4": {
+              "source": "Difference",
+              "value": "差值",
+              "note": "显示光晕与底图之间的颜色差异。"
+            },
+            "5": {
+              "source": "Overlay",
+              "value": "叠加",
+              "note": "根据底图的明暗决定加深或提亮的区域。"
+            }
           }
         },
         "102": {
@@ -210,6 +271,18 @@
             "source": "Edge Mode",
             "value": "边缘模式",
             "note": "选择将画面外的区域视为透明，或用边缘的镜像补齐。"
+          },
+          "options": {
+            "1": {
+              "source": "Transparent",
+              "value": "透明",
+              "note": "把图像边界以外的区域当作透明像素。"
+            },
+            "2": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在图像边缘向外镜像延伸像素。"
+            }
           }
         },
         "103": {
@@ -274,11 +347,21 @@
             "source": "Save Preset",
             "value": "保存预设",
             "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
           }
         },
         "239": {
           "type": "Button",
           "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "从预设浏览器选取一套发光设置。"
+          },
+          "caption": {
             "source": "Load Preset",
             "value": "加载预设",
             "note": "从预设浏览器选取一套发光设置。"
@@ -290,11 +373,21 @@
             "source": "Edit Mocha",
             "value": "编辑 Mocha",
             "note": "打开 Mocha，绘制或跟踪用于限制发光区域的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪用于限制发光区域的蒙版。"
           }
         },
         "249": {
           "type": "Button",
           "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
             "source": "Help",
             "value": "帮助",
             "note": "打开此效果的使用说明。"
@@ -394,6 +487,23 @@
             "source": "Combine Masks",
             "value": "组合蒙版",
             "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
           }
         },
         "531": {
@@ -418,6 +528,18 @@
             "source": "Dilation Quality",
             "value": "扩张质量",
             "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
           }
         }
       }

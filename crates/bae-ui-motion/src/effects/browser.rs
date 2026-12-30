@@ -411,7 +411,7 @@ fn registry_rows(defs: &bae_app::Registry<bae_model::EffectDef>) -> Vec<Row> {
         })
         .map(|def| Row {
             match_name: def.match_name.clone(),
-            name: tr(&def.name).to_owned(),
+            name: super::listed_name(&def.match_name, &def.name),
             category: super::listed_category(&def.category).to_owned(),
             folder: def
                 .plugin
@@ -619,7 +619,7 @@ impl Panel for EffectsPanel {
             .filter(|e| !manager.is_some_and(|m| m.disabled(e.match_name)))
             .map(|e| Row {
                 match_name: e.match_name.to_owned(),
-                name: tr(e.name).to_owned(),
+                name: super::listed_name(e.match_name, e.name),
                 category: e.category.to_owned(),
                 folder: "Built-in Effects".into(),
                 capabilities: e.capabilities,
