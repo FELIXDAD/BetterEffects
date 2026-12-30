@@ -175,7 +175,7 @@ pub(crate) fn property_menu(
     if let Some((name, param)) = crate::effects::param_of(stage, path, attr)
         && editor::available(&name, param.id)
     {
-        entries.insert(1, (Some(editor::TITLE), true));
+        entries.insert(1, (Some(editor::EDIT_ACTION), true));
     }
     // A small floating panel window it does not fit in: a system menu.
     let at = ui
@@ -258,7 +258,7 @@ fn run_property_entry(
         .cloned()
         .unwrap_or_default();
     match title {
-        crate::effects::dictionary::editor::TITLE => {
+        crate::effects::dictionary::editor::EDIT_ACTION => {
             if let Some((name, param)) = crate::effects::param_of(stage, path, attr) {
                 crate::effects::dictionary::editor::open(cx, &name, param.id);
             }

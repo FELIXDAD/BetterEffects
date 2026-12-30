@@ -1230,7 +1230,7 @@ fn params(
                         };
                         if dictionary::editor::available(&def.match_name, param.id) {
                             heading.clone().interact(Sense::click()).context_menu(|ui| {
-                                if ui.button(tr(dictionary::editor::TITLE)).clicked() {
+                                if ui.button(tr(dictionary::editor::EDIT_ACTION)).clicked() {
                                     ui.close();
                                     dictionary::editor::open(cx, &def.match_name, param.id);
                                 }

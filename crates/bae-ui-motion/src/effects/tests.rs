@@ -3912,7 +3912,7 @@ fn effect_translation_switch_and_tooltip() {
     let (_, menu) = seen(&fx, &mut panel, vec![]);
     let edit = menu
         .iter()
-        .find(|w| w.1 == bae_ui::tr(dictionary::editor::TITLE))
+        .find(|w| w.1 == bae_ui::tr("Edit Parameter Translation..."))
         .expect("Edit Parameter Translation")
         .3
         .center();

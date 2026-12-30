@@ -3,8 +3,11 @@
 
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Edit Parameter Translation...", "编辑参数翻译…"),
+    ("Edit Parameter Translation", "编辑参数翻译"),
     ("Import Personal Dictionary...", "导入个人词典…"),
+    ("Import Personal Dictionary", "导入个人词典"),
     ("Export Personal Dictionary...", "导出个人词典…"),
+    ("Export Personal Dictionary", "导出个人词典"),
     (
         "Cannot read the personal dictionary. The file was left untouched.",
         "无法读取个人词典，已保留原文件。",

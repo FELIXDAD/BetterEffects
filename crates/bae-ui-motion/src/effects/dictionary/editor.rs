@@ -12,9 +12,9 @@ use bae_ui::{
     tr,
 };
 
-pub(crate) const TITLE: &str = "Edit Parameter Translation...";
-const IMPORT: &str = "Import Personal Dictionary...";
-const EXPORT: &str = "Export Personal Dictionary...";
+pub(crate) const EDIT_ACTION: &str = "Edit Parameter Translation...";
+const TITLE: &str = "Edit Parameter Translation";
+const IMPORT_TITLE: &str = "Import Personal Dictionary";
 
 pub(crate) fn available(name: &str, id: u32) -> bool {
     crate::effects::chinese()
@@ -158,7 +158,7 @@ impl Editor {
 
     fn import(&mut self, cx: &PanelContext<'_>, def: &EffectDef) {
         let request = OpenRequest {
-            title: tr(IMPORT).into(),
+            title: tr(IMPORT_TITLE).into(),
             filters: vec![("JSON".into(), vec!["json".into()])],
             ..Default::default()
         };
@@ -190,7 +190,7 @@ impl Editor {
 
     fn export(&mut self, cx: &PanelContext<'_>) {
         let request = SaveRequest {
-            title: tr(EXPORT).into(),
+            title: tr("Export Personal Dictionary").into(),
             filters: vec![("JSON".into(), vec!["json".into()])],
             directory: None,
             file_name: "personal-effect-labels.json".into(),
@@ -374,7 +374,10 @@ impl Editor {
         let dirty = self.reset || self.initial != self.draft;
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(!dirty, egui::Button::new(tr(IMPORT)))
+                .add_enabled(
+                    !dirty,
+                    egui::Button::new(tr("Import Personal Dictionary...")),
+                )
                 .clicked()
             {
                 self.import(cx, def);
@@ -382,7 +385,7 @@ impl Editor {
             if ui
                 .add_enabled(
                     !dirty && self.store.book.len() > 0,
-                    egui::Button::new(tr(EXPORT)),
+                    egui::Button::new(tr("Export Personal Dictionary...")),
                 )
                 .clicked()
             {
@@ -413,7 +416,7 @@ impl Editor {
         };
         let id = egui::Id::new("edit-effect-translation");
         let title = if self.preview.is_some() {
-            IMPORT
+            IMPORT_TITLE
         } else {
             TITLE
         };
