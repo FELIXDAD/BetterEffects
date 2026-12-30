@@ -240,6 +240,7 @@ pub(crate) fn encode(frame: &crate::CpuFrame, cin: bool) -> Result<Vec<u8>, Medi
             put(&mut out, i + 24, 2.046f32.to_bits());
         }
         out[681] = 5;
+        put(&mut out, 980, 1_f32.to_bits());
     } else {
         out[..4].copy_from_slice(b"SDPX");
         out[8..12].copy_from_slice(b"V2.0");
@@ -251,7 +252,9 @@ pub(crate) fn encode(frame: &crate::CpuFrame, cin: bool) -> Result<Vec<u8>, Medi
         put(&mut out, 772, w);
         put(&mut out, 776, h);
         put(&mut out, 792, 1023);
-        put(&mut out, 796, 1f32.to_bits());
+        put(&mut out, 796, 2.046_f32.to_bits());
+        put(&mut out, 1948, f32::INFINITY.to_bits());
+        put(&mut out, 1964, f32::INFINITY.to_bits());
         out[800..806].copy_from_slice(&[50, 0, 0, 10, 0, 1]);
         put(&mut out, 808, 2048);
         put(&mut out, 1628, frame.pixel_aspect.num);
