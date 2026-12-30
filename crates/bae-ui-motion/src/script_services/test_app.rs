@@ -56,6 +56,33 @@ impl App {
     }
 }
 
+/// A Cut with keys selected must reach the Timeline, never layer.delete.
+#[test]
+fn a_panel_cut_with_selected_keys_leaves_the_layer_for_the_timeline() {
+    let mut app = App::new("0");
+    let source = r#"
+        var c = app.project.items.addComp("Main", 64, 64, 1, 5, 25);
+        var layer = c.layers.addSolid([1,0,0], "Card", 32, 32, 1);
+        c.openInViewer();
+        layer.opacity.setValueAtTime(1, 45);
+        layer.opacity.setSelectedAtKey(1, true);
+        app.executeCommand(18);
+        c.numLayers;
+    "#;
+    let result = app
+        .reg
+        .execute(
+            &mut app.stage,
+            &AuthorId::new("user:test").unwrap(),
+            RUN_SCRIPT,
+            json!({"source":source, "session":"main", "waits":true}),
+        )
+        .unwrap();
+    let comp = &bae_motion::query::comps(&app.stage)[0];
+    assert_eq!(bae_motion::query::comp_layers(&app.stage, comp).len(), 1);
+    assert_eq!(result.output["waits"]["menu"], 18, "{}", result.output);
+}
+
 /// Numbers alike, whether whole or not.
 fn same(got: &Value, want: &Value) -> bool {
     match (got, want) {
