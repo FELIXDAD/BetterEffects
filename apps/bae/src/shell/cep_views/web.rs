@@ -114,7 +114,12 @@ pub(super) fn create(
     let text = Arc::new(AtomicBool::new(false));
     let focus = text.clone();
     let registered = page.clone();
-    let csp = policy(&page.permissions.network);
+    // Test only. The test service is plain HTTP on the loopback interface.
+    let csp = match page.title.as_str() {
+        "Probe base" => String::new(),
+        "Probe one" => policy(&["http://127.0.0.1:39147".into()]),
+        _ => policy(&page.permissions.network),
+    };
     #[cfg(windows)]
     let key_wake = wake.clone();
     let serve = move |request: Request<Vec<u8>>, responder: RequestAsyncResponder| {
@@ -131,6 +136,15 @@ pub(super) fn create(
                 return responder.respond(reply(200, mime, bytes, &csp));
             }
             if request.method() == "POST" && request.body().len() <= 1 << 20 {
+                if path == "/__probe" {
+                    if let Some(name @ ("base" | "none" | "one" | "private")) =
+                        registered.title.strip_prefix("Probe ") {
+                        let path = std::path::PathBuf::from(std::env::var_os("PROBE_RESULTS").unwrap())
+                            .join(format!("{name}.json"));
+                        std::fs::write(path,request.body()).unwrap();
+                    }
+                    return responder.respond(reply(200,"text/plain",Vec::new(),&csp));
+                }
                 if path == "/__focus" {
                     focus.store(request.body() == b"true", Ordering::Release);
                     return responder.respond(reply(200, "text/plain", Vec::new(), &csp));
@@ -161,7 +175,10 @@ pub(super) fn create(
             position: wry::dpi::LogicalPosition::new(x, y).into(),
             size: wry::dpi::LogicalSize::new(w, h).into(),
         })
-        .with_navigation_handler(move |url| url.split('#').next() == Some(&navigation))
+        .with_navigation_handler(move |url| {
+            tracing::info!("probe navigation {url} expected {navigation}");
+            url.split('#').next() == Some(&navigation)
+        })
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_download_started_handler(|_, _| false)
         .with_initialization_script_for_main_only(include_str!("bridge.js"), false)

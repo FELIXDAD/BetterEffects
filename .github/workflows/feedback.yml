@@ -1,0 +1,76 @@
+name: BAE WebView2 policy and window
+on:
+  push:
+    branches: [tmp/feedback-ext-webview]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: |
+          rustup show
+          New-Item -Type Directory -Force results, work/home, work/bae, work/scene
+          "FEEDBACK_DIR=$pwd\work\scene" >> $env:GITHUB_ENV
+          "BAE_HOME=$pwd\work\bae" >> $env:GITHUB_ENV
+          "HOME=$pwd\work\home" >> $env:GITHUB_ENV
+          "CARGO_HOME=$env:USERPROFILE\.cargo" >> $env:GITHUB_ENV
+          "RUSTUP_HOME=$env:USERPROFILE\.rustup" >> $env:GITHUB_ENV
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet comtypes pillow
+          "PROBE_RESULTS=$pwd\results\window" >> $env:GITHUB_ENV
+      - name: Check that the lifecycle test detects stale pages on replacement
+        shell: bash
+        run: |
+          set -o pipefail
+          file=apps/bae/src/cep.rs
+          trap 'git restore --source=HEAD -- "$file"' EXIT
+          python -c "from pathlib import Path; p=Path('$file'); s=p.read_text(); assert '.store(true, std::sync::atomic::Ordering::Release)' in s; p.write_text(s.replace('.store(true, std::sync::atomic::Ordering::Release)', '.store(false, std::sync::atomic::Ordering::Release)'))"
+          if cargo test --locked -p bae-shell --lib -- panel_install_update_and_unload 2>&1 | tee results/before.log | tail -28; then exit 1; fi
+          grep -F 'panel_install_update_and_unload_revoke_old_pages ... FAILED' results/before.log
+      - name: Check lifecycle, assets, actual command assembly and single undo
+        shell: bash
+        if: always()
+        run: |
+          set -eo pipefail
+          cargo test --locked -p bae-shell --lib -- installed_grid_actions panel_install_update_and_unload panel_assets_stay_inside a_panel_sees_the_current_stage --test-threads=1 2>&1 | tee results/desktop.log | tail -60
+      - name: Build the instrumented desktop
+        if: always()
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo build --locked -p bae-shell --bin bae 2>&1 | tee results/build.log | tail -40
+      - name: Check a manual install with the verified 0.2.12 executable
+        if: always()
+        run: |
+          $url = 'https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.12/BAE-0.2.12-x86_64-windows.zip'
+          curl.exe -fLsS "$url" -o work/release.zip
+          if ((Get-FileHash work/release.zip).Hash -ne 'a20bdff94b4296983a2b973610de5f8692a8acac78e707259b7ae54ca88fda65') {throw '0.2.12 digest differs'}
+          Expand-Archive work/release.zip -DestinationPath work/old
+          python old.py
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Count HTTP connections at the two loopback origins with real window menus
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          python tools/windows/panel_probe.py target/debug/bae.exe 2>&1 | tee results/probe.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-windows
+          path: |
+            results/*.log
+            results/window/*.json
+            results/window/*.png
+          retention-days: 3
