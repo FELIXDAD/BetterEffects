@@ -6098,16 +6098,17 @@ fn blend_mode_numbers_round_trip_without_changing_the_project_schema() {
             if(typeof n!=="number" || l.blendingMode!==n) same=false;
             seen[n]=1;
         }
-        l.blendingMode="multiply";
-        var legacy=l.blendingMode, refused=false;
-        try { l.blendingMode=199; } catch(e) { refused=true; }
+        l.blendingMode=5216;
+        var numeric=l.blendingMode, refused=0;
+        try { l.blendingMode="add"; } catch(e) { refused++; }
+        try { l.blendingMode=199; } catch(e) { refused++; }
         [initial, same, Object.keys(seen).length, B.ADD, B.LINEAR_BURN, B.DARKER_COLOR, B.DIVIDE,
-          B.SILHOUETE_ALPHA===B.SILHOUETTE_ALPHA, legacy, refused, l.blendingMode]
+          B.SILHOUETE_ALPHA===B.SILHOUETTE_ALPHA, numeric, refused, l.blendingMode]
     "#);
     assert_eq!(
         result,
         norm(json!([
-            5212, true, 38, 5220, 5217, 5247, 5249, true, 5216, true, 5216
+            5212, true, 38, 5220, 5217, 5247, 5249, true, 5216, 2, 5216
         ]))
     );
     let layer = query::comp_layers(&fx.stage, &fx.comps()[0])[0].clone();

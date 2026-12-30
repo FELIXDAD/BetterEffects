@@ -117,7 +117,7 @@ BAE 可以运行 After Effects 风格的脚本：用 JavaScript 写，对象模�
 | `inPoint`、`outPoint` | 可写（`layer.trim`） |
 | `startTime` | 可写（`layer.shift_time`，关键帧随图层移动） |
 | `enabled`、`solo`、`shy`、`locked`、`label` | 可写（`layer.set_attr`） |
-| `threeDLayer`、`adjustmentLayer`、`motionBlur`、`blendingMode` | AVLayer，可写；`blendingMode` 读写数值枚举，例如 `BlendingMode.MULTIPLY`（5216）。旧脚本仍可写入 `"multiply"` |
+| `threeDLayer`、`adjustmentLayer`、`motionBlur`、`blendingMode` | AVLayer，可写；`blendingMode` 读写数值枚举，例如 `BlendingMode.MULTIPLY`（5216）。写入小写名称会报错 |
 | `parent` | 可写；和 AE 一样保持图层在画面上的位置（`layer.set_parent`）。`setParentWithJump(layer)` 不保持 |
 | `selected` | 可写，只影响本次运行里的 `selectedLayers` |
 | `containingComp`、`source`、`nullLayer`、`hasVideo`、`width`、`height`、`stretch` | 只读 |

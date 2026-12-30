@@ -112,7 +112,7 @@ ExtendScript 是 ECMAScript 3（ECMA-262 第 3 版）加 Adobe 的扩展。和�
 - UnitValue：未知单位、两个 UnitValue 相乘、`==` 是否精确比较、`toSource` 的写法、`px`/`%` 和 `baseUnit` 的换算。
 - 运算符重载：左边是字符串等原始值时是否调用右边对象的方法（`'s' + v`），一元 `-` 调用时有没有参数。
 - `Error.prototype` 的 `source`、`start`、`end`、`description` 还没做。
-- AE 枚举的值取自社区的 Types-for-Adobe（AfterEffects/23.0）：要在 AE 里核对，尤其是 `PropertyType.NAMED_GROUP` 6213、`INDEXED_GROUP` 6214（原来宿主里写反了）。`BlendingMode` 和图层的 `blendingMode` 使用数字（`NORMAL` 5212、`MULTIPLY` 5216 等）。工程仍按名称存储。
+- AE 枚举的值取自社区的 Types-for-Adobe（AfterEffects/23.0）：要在 AE 里核对，尤其是 `PropertyType.NAMED_GROUP` 6213、`INDEXED_GROUP` 6214（原来宿主里写反了）。`BlendingMode` 和图层的 `blendingMode` 使用数字（`NORMAL` 5212、`MULTIPLY` 5216 等）。AE 实测的 38 个值与该表一致。写入数字 5216 成功，写入 `"add"` 报错。工程仍按名称存储。
 
 ## 3. JSXBIN 1.0/2.0 节点集与 AST 的对应
 

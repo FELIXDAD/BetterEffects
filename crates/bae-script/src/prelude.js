@@ -2990,9 +2990,9 @@
     blendingMode: {
       get: function () { return modes[(this._i().blendingMode || "normal").toUpperCase()]; },
       set: function (v) {
-        // Keep accepting BAE's original spelling on write.
-        var name = typeof v === "number" ? blendNames[v - 5212] : v;
-        if (typeof name !== "string" || blendNames.indexOf(name) < 0) badValue("blendingMode", NOT_AN_ENUM);
+        if (typeof v !== "number") badValue("blendingMode", "Value is not an unsigned integer.");
+        var name = blendNames[v - 5212];
+        if (name === undefined) badValue("blendingMode", NOT_AN_ENUM);
         layerSetter("blendingMode").call(this, name);
       }
     },
