@@ -263,15 +263,34 @@ impl Writer {
             if let Some(dir) = settings.path.parent().filter(|p| !p.as_os_str().is_empty()) {
                 std::fs::create_dir_all(dir).map_err(|e| MediaError::io(dir, e))?;
             }
-            let open = |constant: bool| -> Result<_, MediaError> {
+            let hd = settings.width <= 1920
+                && settings.height <= 1080
+                && settings.frame_rate.as_f64() <= 30.0
+                && bit_rate <= 50_000_000;
+            let start_writer = |constant: bool, high: bool| -> Result<_, MediaError> {
+                if high {
+                    output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+                    // Match the HD preset. For larger pictures, rates or unusual
+                    // aspect ratios the MFT selects the required level (Annex A).
+                    if hd {
+                        output.SetUINT32(&MF_MT_MPEG2_LEVEL, eAVEncH264VLevel4_1.0 as u32)?;
+                    }
+                }
                 let writer: IMFSinkWriter = platform
                     .open_url(&CLSID_MFSinkWriter, &settings.path, &attrs)
                     .map_err(|e| write_error(&settings.path, e))?;
                 let start = || -> windows::core::Result<(u32, Option<u32>)> {
                     let stream = writer.AddStream(&output)?;
                     writer.SetInputMediaType(stream, &input, &params)?;
-                    if constant {
-                        hold_rate(&writer, stream, bit_rate)?;
+                    if high || constant {
+                        let b_frames = high.then(|| {
+                            settings
+                                .effective_keyframe_interval()
+                                .unwrap_or(1)
+                                .saturating_sub(1)
+                                .min(2)
+                        });
+                        configure(&writer, stream, bit_rate, constant, b_frames)?;
                     }
                     let audio = settings
                         .audio
@@ -289,6 +308,23 @@ impl Writer {
                         Err(write_error(&settings.path, error))
                     }
                 }
+            };
+            // Retry before sending any samples if the device rejects High
+            // or cannot renegotiate its types. Keep an explicit CBR request.
+            let open = |constant| -> Result<_, MediaError> {
+                if settings.codec == VideoCodec::H264 {
+                    match start_writer(constant, true) {
+                        Ok(writer) => return Ok(writer),
+                        Err(error) => {
+                            tracing::warn!("H.264 High unavailable ({error}), using device defaults");
+                            output.DeleteItem(&MF_MT_MPEG2_PROFILE)?;
+                            if hd {
+                                output.DeleteItem(&MF_MT_MPEG2_LEVEL)?;
+                            }
+                        }
+                    }
+                }
+                start_writer(constant, false)
             };
             // AE's Bitrate Encoding ▸ CBR.
             let mut constant = settings.constant_bit_rate && settings.bit_rate.is_some();
@@ -411,10 +447,15 @@ fn write_trial(
     }
 }
 
-/// Has the encoder of `stream` hold the rate of `bit_rate` bits per second. What the Sink
-/// Writer hands on with an input type comes after the encoder's media types are set, and that
-/// is too late for the kind of rate control: it takes that with its next types.
-fn hold_rate(writer: &IMFSinkWriter, stream: u32, bit_rate: u32) -> windows::core::Result<()> {
+/// Set compression before negotiating the types again. The sink writer
+/// applies its input attributes too late for rate control and B pictures.
+fn configure(
+    writer: &IMFSinkWriter,
+    stream: u32,
+    bit_rate: u32,
+    constant: bool,
+    b_frames: Option<u32>,
+) -> windows::core::Result<()> {
     let writer: IMFSinkWriterEx = writer.cast()?;
     // SAFETY: live COM objects of a stream nothing was written to yet; the out pointers and
     // the values outlive their calls.
@@ -433,19 +474,33 @@ fn hold_rate(writer: &IMFSinkWriter, stream: u32, bit_rate: u32) -> windows::cor
             })
             .ok_or(MF_E_UNSUPPORTED_SERVICE)?;
         let codec: ICodecAPI = encoder.cast()?;
-        let constant = eAVEncCommonRateControlMode_CBR.0 as u32;
-        codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &constant.into())?;
-        codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &bit_rate.into())?;
-        // How far it may run ahead: a second, in bytes. (Some have a length of their own.)
-        let _ = codec.SetValue(&CODECAPI_AVEncCommonBufferSize, &(bit_rate / 8).into());
+        if let Some(count) = b_frames {
+            // Hardware MFTs may expose only a subset of these controls.
+            let _ = codec.SetValue(&CODECAPI_AVEncH264CABACEnable, &true.into());
+            let _ = codec.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &100u32.into());
+            let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &false.into());
+            let _ = codec.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &count.into());
+        }
+        let cbr = eAVEncCommonRateControlMode_CBR.0 as u32;
+        if constant {
+            codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &cbr.into())?;
+            codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &bit_rate.into())?;
+            // One second, in bytes. Some devices have a buffer of their own.
+            let _ = codec.SetValue(&CODECAPI_AVEncCommonBufferSize, &(bit_rate / 8).into());
+        } else {
+            let vbr = eAVEncCommonRateControlMode_UnconstrainedVBR.0 as u32;
+            let _ = codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &vbr.into());
+            let _ = codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &bit_rate.into());
+        }
         let output = encoder.GetOutputCurrentType(0)?;
         let input = encoder.GetInputCurrentType(0)?;
         encoder.SetOutputType(0, &output, 0)?;
         encoder.SetInputType(0, &input, 0)?;
-        match u32::try_from(&codec.GetValue(&CODECAPI_AVEncCommonRateControlMode)?)? == constant {
-            true => Ok(()),
-            false => Err(MF_E_UNSUPPORTED_SERVICE.into()),
+        if constant && u32::try_from(&codec.GetValue(&CODECAPI_AVEncCommonRateControlMode)?)? != cbr
+        {
+            return Err(MF_E_UNSUPPORTED_SERVICE.into());
         }
+        Ok(())
     }
 }
 
