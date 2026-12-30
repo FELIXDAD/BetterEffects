@@ -149,6 +149,8 @@ fn a_missing_font_is_drawn_as_after_effects_does_for_its_script() {
     let chinese = [1.9, -64.6, 137.9, 61.2];
     let korean = [2.1, -62.7, 135.4, 63.8];
     let han = [3.6, -66.8, 146.2, 74.2];
+    // (That font has no U+56FD, and which one lends it to a program without a bundle is the Mac's.)
+    let hangul = [3.3, -65.0, 152.9, 71.7];
     for (font, text, ae) in [
         ("BAEGoneSC-Regular", "Ab1", chinese),
         ("BAEGoneTC-Regular", "Ab1", chinese),
@@ -157,11 +159,7 @@ fn a_missing_font_is_drawn_as_after_effects_does_for_its_script() {
         ("BAEGoneOther-Regular", "Ab1", latin),
         ("BAEGoneSC-Regular", "\u{6c38}\u{56fd}", han),
         ("BAEGoneTC-Regular", "\u{6c38}\u{56fd}", han),
-        (
-            "BAEGoneKR-Regular",
-            "\u{6c38}\u{56fd}",
-            [6.7, -65.0, 143.1, 72.3],
-        ),
+        ("BAEGoneKR-Regular", "\u{ac00}\u{b098}", hangul),
         ("BAEGoneOther-Regular", "\u{6c38}\u{56fd}", han),
     ] {
         for faux in [false, true] {
