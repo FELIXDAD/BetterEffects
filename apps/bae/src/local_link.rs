@@ -170,3 +170,69 @@ fn answer<R: DeserializeOwned>(
     (answer.headers).push(("Access-Control-Allow-Origin", "*".into()));
     answer
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::io::{Read as _, Write as _};
+
+    #[derive(Deserialize)]
+    struct Asked {
+        #[serde(rename = "do")]
+        what: String,
+    }
+
+    /// Posts `body` as a page would; the status and what it says.
+    fn post(link: &LocalLink, headers: &str, body: &Json) -> (u16, String) {
+        let body = body.to_string();
+        let (port, long) = (link.port(), body.len());
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        write!(
+            stream,
+            "POST /link HTTP/1.1\r\n{headers}Content-Type: text/plain\r\nContent-Length: {long}\r\nConnection: close\r\n\r\n{body}"
+        )
+        .unwrap();
+        // (An answer that is no refusal leaves the connection open.)
+        stream
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let mut said = Vec::new();
+        let _ = stream.read_to_end(&mut said);
+        let said = String::from_utf8(said).unwrap();
+        let status = said.split(' ').nth(1).and_then(|s| s.parse().ok());
+        (status.expect("an answer"), said)
+    }
+
+    /// Only a panel on this computer that has read the file is answered; the
+    /// file goes with the link.
+    #[test]
+    fn who_is_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let panel = Panel {
+            program: "Test",
+            file: "test-link.json",
+            stack: 1 << 20,
+        };
+        let act = |asked: &Asked| json!({"heard": asked.what});
+        let link = LocalLink::start(dir.path(), panel, act).unwrap();
+        let file = dir.path().join("test-link.json");
+        let info: Json = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(info["port"], link.port());
+        assert_eq!(info["token"], link.token());
+        let here = format!("Host: 127.0.0.1:{}\r\n", link.port());
+        let asked = json!({"do": "hello", "token": link.token()});
+        let (status, said) = post(&link, &format!("{here}Origin: null\r\n"), &asked);
+        assert_eq!(status, 200, "{said}");
+        assert!(said.ends_with(r#"{"heard":"hello"}"#), "{said}");
+        let wrong = json!({"do": "hello", "token": "guessed"});
+        assert_eq!(post(&link, &here, &wrong).0, 401);
+        assert_eq!(post(&link, &here, &json!({"do": "hello"})).0, 400);
+        let page = format!("{here}Origin: https://example.org\r\n");
+        assert_eq!(post(&link, &page, &asked).0, 403);
+        let elsewhere = format!("Host: example.org:{}\r\n", link.port());
+        assert_eq!(post(&link, &elsewhere, &asked).0, 403);
+        drop(link);
+        assert!(!file.exists());
+    }
+}
