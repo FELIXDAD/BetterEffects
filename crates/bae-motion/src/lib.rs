@@ -265,6 +265,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(Precompose),
         r.register(precompose::ReplaceWithPrecomp),
         r.register(SetSolidSettings),
+        r.register(solid::SetFolder),
         r.register(SetCameraSettings),
         r.register(SetLightSettings),
         r.register(camera_rig::CreateOrbitNull),

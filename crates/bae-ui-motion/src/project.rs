@@ -1949,7 +1949,19 @@ impl Panel for ProjectPanel {
                             false if model() => m::PROJECT_MODEL,
                             false => m::PROJECT_ITEM,
                         };
-                        let chosen = m::show_item(ui, cx, entries, &[], kind);
+                        let single = kind == m::FOLDER && session.lock().selected_items.len() == 1;
+                        let active = single
+                            && bae_motion::solid::chosen_folder(cx.stage).as_ref() == Some(&row.path);
+                        let solids = ["Solids Folder"];
+                        let off: &[&str] = if single { &[] } else { &solids };
+                        let marked: &[&str] = if active { &solids } else { &[] };
+                        let chosen = m::show_top(ui, cx, entries, off, marked, kind);
+                        if single && chosen == Some("Solids Folder") {
+                            cx.invoke_with(
+                                "project.solids_folder",
+                                json!({"folder": (!active).then_some(&row.path)}),
+                            );
+                        }
                         if chosen == Some(m::LINK_MISSING) {
                             session.lock().selected_items = vec![row.path.clone()];
                             cx.invoke(crate::actions::ids::REPLACE_FOOTAGE);

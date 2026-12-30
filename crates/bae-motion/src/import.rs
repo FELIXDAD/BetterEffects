@@ -387,10 +387,9 @@ impl Command for NewItem {
             }
             None => {
                 let folder = match p.kind {
-                    NewItemKind::Solid => query::SOLIDS_FOLDER,
-                    NewItemKind::Placeholder => ASSETS_FOLDER,
+                    NewItemKind::Solid => crate::solid::destination(tx)?,
+                    NewItemKind::Placeholder => PrimPath::new(ASSETS_FOLDER).expect("valid"),
                 };
-                let folder = PrimPath::new(folder).expect("valid");
                 ensure_folder(tx, &folder)?;
                 folder
             }

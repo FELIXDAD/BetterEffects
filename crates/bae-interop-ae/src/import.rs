@@ -1210,6 +1210,15 @@ impl Importer<'_> {
         let here = stage.prim(&PrimPath::new("/project").expect("valid"));
         let ours = |attr: &str| here.as_ref().and_then(|v| v.value(attr).cloned());
         if self.takes_settings {
+            if let Some(Value::PrimRef(folder)) = value("ae:solidsFolder")
+                && let Some(path) = self.remap(&folder)
+            {
+                self.settings
+                    .push(("ae:solidsFolder".into(), Value::PrimRef(path)));
+                if let Some(name) = value("ae:solidsFolderName") {
+                    self.settings.push(("ae:solidsFolderName".into(), name));
+                }
+            }
             for attr in COMPARED_SETTINGS {
                 let first = || ours(attr).filter(|_| whole).and_then(|_| usual(attr));
                 if let Some(theirs) = value(attr).or_else(first) {
