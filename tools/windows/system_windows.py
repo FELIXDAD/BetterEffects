@@ -49,7 +49,7 @@ def begins(log):
         file.write("go")
 
 
-def really(bae, d, results, out, choose):
+def really(bae, d, results, project, out, choose):
     """Save, Save As and Choose Folder, each to its end: the files are there, and the folder is taken."""
 
     def answered(keys, text, what):
@@ -69,20 +69,26 @@ def really(bae, d, results, out, choose):
         return good
 
     def written(path, since=0):
-        return until(lambda: os.path.exists(path) and os.path.getsize(path) > 0 and os.path.getmtime(path) > since, 40, None)
+        return until(lambda: os.path.exists(path) and os.path.getsize(path) > 0 and os.path.getmtime(path) > since,
+                     40, None)
 
-    first, second, folder = (os.path.join(out, name) for name in ("saved.aep", "saved as.aep", "a folder"))
+    second, third, folder = (os.path.join(out, name) for name in ("saved as.aep", "saved.bae", "a folder"))
     os.makedirs(folder, exist_ok=True)
-    answered(lambda: press("Ctrl+S"), first, "save")
-    results.add(written(first), "save: the file is there")
-    d.script('app.project.activeItem.comment = "changed"; "";')
-    before = os.path.getmtime(first) if os.path.exists(first) else 0
-    time.sleep(2)
+    before = time.time()
     bae.front()
     press("Ctrl+S")
-    results.add(written(first, before), "save: once more, without a question")
+    results.add(written(project, before - 2), "save: the project that was opened is written again, without a question")
+    bae.shot("saved")
+    d.script('app.project.activeItem.layer(1).name = "Changed"; "";')
     answered(lambda: press("Ctrl+Shift+S"), second, "save as")
     results.add(written(second), "save as: the file is there")
+    # A new project has no file yet.
+    bae.front()
+    press("Ctrl+Alt+N")
+    until(lambda: "Windows" not in d.script("var o = []; for (var i = 1; i <= app.project.numItems; i++) o.push(app.project.item(i).name); o.join();"), 30, None)
+    d.script(SCENE)
+    answered(lambda: press("Ctrl+S"), third, "save a new one")
+    results.add(written(third), "save a new one: the file is there")
     d.settle()
     bae.shot("saved as")
     answered(choose, folder, "choose folder")
@@ -200,7 +206,7 @@ def main():
         results.add(answers(bae.window), f"{name}: BAE goes on")
         closes()
     if not a.only or "really" in a.only:
-        really(bae, d, results, out, preferences("Disk...", "^Choose Folder...$"))
+        really(bae, d, results, os.path.abspath(a.project), out, preferences("Disk...", "^Choose Folder...$"))
     results.end(bae)
 
 
