@@ -47,6 +47,23 @@ class TestSeal(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 rows(file)
 
+    def test_final_table_requires_both_platforms_and_every_pair_of_pictures(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            for system in ("win", "mac"):
+                for number, (case, _, _, title) in enumerate(walk.STEPS, 1):
+                    path = folder / system / case
+                    path.mkdir(parents=True)
+                    state = "不适用" if system == "mac" and case in walk.MAC_GAPS else "通过"
+                    walk.record(path / "step.json", rev="fake", platform=system, number=number, title=title,
+                                state=state, seconds=3, detail="fixture")
+                    for name in ("before.png", "after.png", "readback.json"):
+                        (path / name).touch()
+            self.assertEqual(walk.report(folder, True), 0)
+            (folder / "win" / "icons" / "before.png").unlink()
+            (folder / "mac" / "expand" / "step.json").unlink()
+            self.assertEqual(walk.report(folder, True), 2)
+
     def test_coverage(self):
         import ast
         tree = ast.parse(Path(__file__).with_name("seal_cases.py").read_text(encoding="utf-8"))

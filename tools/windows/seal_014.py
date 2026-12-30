@@ -36,8 +36,6 @@ STEPS = [
     ("upgrade", 3, 3414, "从正式版 0.2.13 更新"),
 ]
 MAC_GAPS = {
-    "svg": "拖放使用 Windows Explorer，未实现 Finder 拖放",
-    "quick": "保存弹窗要核对 Win32 菜单句柄",
     "scroll": "原生菜单的滚动范围由桌面系统管理",
     "floating": "此修复仅限 Windows 单屏独立窗口",
     "dark": "此修复针对 Win32 原生菜单",
@@ -102,7 +100,7 @@ def run_step(args, folder, step, seconds):
     return ("通过" if reply["ok"] else "失败"), reply["detail"]
 
 
-def report(root):
+def report(root, complete=False):
     rows = []
     for path in root.rglob("step.json"):
         row = json.loads(path.read_text(encoding="utf-8"))
@@ -110,16 +108,42 @@ def report(root):
         rows.append(row)
     if not rows:
         raise ValueError(f"No results in {root}")
-    lines = ["# BAE 0.2.14 正式包走查", "", "版本 " + "、".join(sorted({r["rev"] for r in rows})), "",
-             "|平台|序号|检查|结果|秒|实际读回|证据|", "|---|---:|---|---|---:|---|---|"]
+    versions = sorted({r["rev"] for r in rows})
+    lines = ["# BAE 0.2.14 正式包走查", "", "版本 " + "、".join(versions), ""]
+    invalid = []
+    for system in ("win", "mac"):
+        part = [r for r in rows if r["platform"] == system]
+        if complete:
+            for number, (step, _, _, _) in enumerate(STEPS, 1):
+                matches = [r for r in part if r["number"] == number]
+                if len(matches) != 1:
+                    invalid.append(f"{system} {step} 收到 {len(matches)} 份结果")
+                    continue
+                row = matches[0]
+                required = "不适用" if system == "mac" and step in MAC_GAPS else "通过"
+                if row["state"] != required:
+                    invalid.append(f"{system} {step} {row['state']}")
+                if required == "通过":
+                    for file in ("before.png", "after.png", "readback.json"):
+                        if not (root / row["path"] / file).is_file():
+                            invalid.append(f"{system} {step} 缺 {file}")
+        if part:
+            counts = "，".join(f"{key} {sum(r['state'] == key for r in part)}"
+                               for key in ("通过", "失败", "待收", "不适用"))
+            lines.extend([f"- {system} {counts}"])
+    if complete and len(versions) != 1:
+        invalid.append("两个平台或分组的版本不一致")
+    if invalid:
+        lines.extend(["", "封口检查未通过。", "", *["- " + reason for reason in invalid]])
+    lines.extend(["", "|平台|序号|检查|结果|秒|实际读回|证据|", "|---|---:|---|---|---:|---|---|"])
     for row in sorted(rows, key=lambda r: (r["platform"] != "win", r["number"])):
         folder = row["path"]
         links = " ".join(f"[{f.name}]({folder}/{f.name})" for f in sorted((root / folder).iterdir())
-                         if f.suffix == ".png" or f.name == "walk.log")
+                         if f.suffix == ".png" or f.name in ("walk.log", "readback.json"))
         detail = str(row["detail"]).replace("|", " / ").replace("\n", " ")[:480]
         lines.append("|{platform}|{number}|{title}|{state}|{seconds}|".format(**row) + detail + "|" + links + "|")
     (root / "result.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return sum(row["state"] == "失败" for row in rows)
+    return len(invalid) if complete else sum(row["state"] == "失败" for row in rows)
 
 
 def main():
@@ -129,12 +153,15 @@ def main():
     parser.add_argument("--group", choices=[1, 2, 3], type=int)
     parser.add_argument("--step", choices=[s[0] for s in STEPS], help=argparse.SUPPRESS)
     parser.add_argument("--report", action="store_true")
+    parser.add_argument("--complete", action="store_true", help="Require both platforms, one result per check and evidence")
     parser.add_argument("--trial", action="store_true", help="Mark unmerged PRs pending")
     parser.add_argument("--only", nargs="+", choices=[s[0] for s in STEPS])
     args = parser.parse_args()
     args.out = args.out.resolve()
     if args.report:
-        return bool(report(args.out))
+        return bool(report(args.out, args.complete))
+    if args.complete:
+        parser.error("--complete requires --report")
     if os.getenv("GITHUB_ACTIONS") != "true" or sys.platform not in ("darwin", "win32"):
         parser.error("Use an isolated Windows or macOS GitHub runner")
     args.exe = args.exe.resolve(strict=True)

@@ -56,7 +56,11 @@ def main():
         root = Path(tmp)
         os.environ.update(HOME=str(root / "user"), BAE_HOME=str(root / "bae"), PYTHONUTF8="1")
         (root / "user/Documents").mkdir(parents=True)
-        exe = unpack(args.archive.resolve(), root / "current")
+        archive = args.archive.resolve()
+        if archive.is_dir():
+            archive, = archive.rglob("BAE-*-" + OLD[0])
+        print(f"Package {archive.name} sha256={hashlib.sha256(archive.read_bytes()).hexdigest()}", flush=True)
+        exe = unpack(archive, root / "current")
         launch = [sys.executable, "-u", Path(__file__).with_name("seal_014.py"), exe, args.out]
         if args.group:
             launch.extend(["--group", str(args.group)])
@@ -64,12 +68,7 @@ def main():
             launch.append("--trial")
         if args.only:
             launch.extend(["--only", *args.only])
-        if args.group in (3, None) and (not args.only or "upgrade" in args.only):
-            try:
-                os.environ["SEAL_OLD"] = str(earlier(root))
-            except Exception as error:
-                print(f"0.2.13 unavailable: {error}", flush=True)
-                os.environ["SEAL_OLD_ERROR"] = str(error)
+        os.environ["SEAL_PACKAGE_ROOT"] = str(root)
         return subprocess.call(launch)
 
 

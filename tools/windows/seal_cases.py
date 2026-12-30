@@ -27,8 +27,11 @@ class Walk(Desktop):
         slider = self.box("^Icon Size$")
         self.shot("grid")
         tile = self.box("^Rushes$")
-        self.click(mid(tile))
-        self.key("Right")
+        if MAC:
+            self.open_tile(mid(tile))
+        else:
+            self.d.hand.click(mid(tile), times=2)
+        self.box("^Tile$")
         self.shot("selected")
         self.tap("^List View$")
         self.box("^Icon View$")
@@ -41,13 +44,14 @@ class Walk(Desktop):
                 'child.layers.addSolid([1,0,0],"A",120,120,1);child.layers.addSolid([0,1,0],"B",90,90,1);'
                 'var c=app.project.items.addComp("Outer",640,360,1,2,25);'
                 'var l=c.layers.add(child);l.opacity.setValue(60);c.openInViewer();l.selected=true;1;')
-        self.box("Layer 1 .*Nested")
+        self.tap("Layer 1 .*Nested")
         self.before()
         self.menu("Layer", "Un-precompose")
         self.box("Un-precompose Anyway")
         self.shot("warning")
         self.key("Esc")
         check(self.js(CURRENT + "c.numLayers;") == 1, "cancel changed the layer count")
+        self.tap("Layer 1 .*Nested")
         self.menu("Layer", "Un-precompose")
         self.tap("^Un-precompose Anyway$")
         read = CURRENT + 'var names=[];for(var i=1;i<=c.numLayers;i++)names.push(c.layer(i).name);names.join("|");'
@@ -58,6 +62,7 @@ class Walk(Desktop):
         restored = self.js(read)
         check(restored == "Nested", f"after undo: {restored}")
         self.js(CURRENT + 'var l=c.layer(1);l.opacity.setValue(100);l.selected=true;1;')
+        self.tap("Layer 1 .*Nested")
         self.menu("Layer", "Un-precompose")
         plain = self.js(read)
         check({"A", "B"} <= set(plain.split("|")), f"plain expansion: {plain}")
@@ -72,23 +77,26 @@ class Walk(Desktop):
             '<rect x="4" y="6" width="222" height="150" fill="#204666"/>'
             '<circle cx="80" cy="68" r="32" fill="#ffc650"/></svg>')
         target = mid(self.box("^Target$"))
-        subprocess.Popen(["explorer.exe", str(directory)])
-        h = wait(lambda: U.FindWindowW("CabinetWClass", None), "Explorer")
-        try:
-            U.MoveWindow(h, 1080, 100, 800, 450, True)
-            U.SetWindowPos(h, -1, 0, 0, 0, 0, 3)
-            file = wait(lambda: [r for n, *r in Panels(h).read() if n.startswith("Mountain")], "Mountain.svg")[-1]
-            self.before()
-            self.d.hand.go(mid(file))
-            self.d.hand.press()
+        if MAC:
+            self.finder_drag(directory / "Mountain.svg", target)
+        else:
+            subprocess.Popen(["explorer.exe", str(directory)])
+            h = wait(lambda: U.FindWindowW("CabinetWClass", None), "Explorer")
             try:
-                self.d.hand.go((920, 540), 12)
-                self.d.hand.go(target, 16)
-                self.shot("drag")
+                U.MoveWindow(h, 1080, 100, 800, 450, True)
+                U.SetWindowPos(h, -1, 0, 0, 0, 0, 3)
+                file = wait(lambda: [r for n, *r in Panels(h).read() if n.startswith("Mountain")], "Mountain.svg")[-1]
+                self.before()
+                self.d.hand.go(mid(file))
+                self.d.hand.press()
+                try:
+                    self.d.hand.go((920, 540), 12)
+                    self.d.hand.go(target, 16)
+                    self.shot("drag")
+                finally:
+                    self.d.hand.release()
             finally:
-                self.d.hand.release()
-        finally:
-            U.PostMessageW(h, 0x10, 0, 0)
+                U.PostMessageW(h, 0x10, 0, 0)
         read = ('var info="";for(var i=1;i<=app.project.numItems;i++){var a=app.project.item(i);'
                 'if(a instanceof CompItem && /^Mountain/.test(a.name)){var shapes=0;'
                 'for(var j=1;j<=a.numLayers;j++)if(a.layer(j) instanceof ShapeLayer)shapes++;'
@@ -145,13 +153,24 @@ class Walk(Desktop):
         self.scene("l.selected=true;")
         self.before()
         seen = []
-        outside = (230, 635)
+        outside = mid(self.box("Layer 1 .*Red"))
+        def show():
+            if MAC:
+                from seal_ui import apple
+                apple.ours()
+                apple.osa(apple.EVENTS + "mouse(5,670,400);")
+            else:
+                self.d.hand.go((945, 490))
+            self.key("Ctrl+Enter")
+            return self.box("^Quick Search$")
         for turn in range(1, 4):
             for target in ("badge", "input", "Keep Frame in Gallery", "Save Picture...", "Settings", "Frame Gallery"):
                 print("Quick Search", turn, target, flush=True)
                 self.click(outside)
-                self.key("Ctrl+Enter")
-                field = self.box("^Quick Search$")
+                show()
+                self.click(outside)
+                wait(lambda: not self.find("^Quick Search$"), "closed by outside click")
+                field = show()
                 if target == "badge":
                     settings = self.box("^Settings$", -1)
                     x, y = mid(settings)
@@ -164,12 +183,13 @@ class Walk(Desktop):
                 else:
                     self.tap("^" + target.replace(".", r"\.") + "$")
                     if target == "Keep Frame in Gallery":
-                        wait(lambda: len(list(self.home.rglob("Seal_*.png"))) >= turn, f"frame {turn}")
+                        wait(lambda: len(list(self.home.rglob("*Seal_*.png"))) >= turn, f"frame {turn}")
                     elif target == "Save Picture...":
-                        wait(self.d.menus, "save popup owned by BAE")
+                        self.box(r"^Save to PNG(?:\s|$)")
                     elif target == "Settings":
                         self.box("Number Key|Shortcuts:")
                     else:
+                        self.box("Seal_20")
                         names = {name for name, *_ in self.rows() if "Seal_20" in name}
                         check(len(names) == turn, f"gallery expected {turn}, saw {names}")
                 seen.append(target)
@@ -459,18 +479,21 @@ class Walk(Desktop):
         with zipfile.ZipFile(package, "w") as archive:
             for name in ("bae-plugin.toml", "index.html", "stagger.js"):
                 data = (sample / name).read_bytes()
-                if os.getenv("SEAL_TRIAL") and name.endswith(".toml"):
+                if os.getenv("SEAL_TRIAL") and name.endswith(".toml") and "0.2.13" in subprocess.check_output(
+                        [self.exe, "--version"], text=True, timeout=30):
                     data = data.replace(b">=0.2.14", b">=0.2.13")
                 archive.writestr(name, data)
         read = CURRENT + 'var a=[];for(var i=1;i<=3;i++)a.push(c.layer(i).startTime.toFixed(2));a.sort().join(",");'
         initial = self.js(read)
         plugin = self.home / "plugins/com.example.stagger"
+        def installed():
+            return list(plugin.glob("*/bae-plugin.toml"))
         self.before()
         self.menu("Window", "Plug-in Market")
         self.tap("^Install from File")
         self.choose(package)
         self.tap("^Allow and Install$")
-        wait(plugin.is_dir, "installed panel")
+        wait(installed, "installed panel manifest")
         self.shot("installed")
         if not MAC:
             self.d.close_market()
@@ -484,6 +507,7 @@ class Walk(Desktop):
         moved = self.js(read)
         self.shot("applied")
         check(moved == "0.00,0.10,0.20", f"starts {initial} → {moved}")
+        self.tap("Layer 1 .*Color1")
         self.key("Ctrl+Z")
         restored = self.js(read)
         check(restored == initial, f"after undo {restored}")
@@ -494,15 +518,17 @@ class Walk(Desktop):
         self.tap("^Installed$")
         self.tap(r"^Remove\.\.\. Stagger$")
         self.tap("^Remove Stagger$")
-        wait(lambda: not plugin.exists(), "plugin removed")
+        wait(lambda: not installed(), "plugin removed")
         return f"installed, {initial} → {moved} → {restored}, removed"
 
     def upgrade(self):
         # Both packages are unmodified. Keep the profile and a saved project
         # while replacing the application, as for a manual release upgrade.
         import hashlib
-        check("SEAL_OLD" in os.environ, os.environ.get("SEAL_OLD_ERROR", "missing official 0.2.13 package"))
-        old = Path(os.environ["SEAL_OLD"])
+        import shutil
+        from seal_package import earlier
+        old = earlier(Path(os.environ["SEAL_PACKAGE_ROOT"]))
+
         def version(binary):
             return subprocess.check_output([binary, "--version"], text=True, timeout=30).strip()
         before, after = version(old), version(self.exe)
@@ -516,10 +542,22 @@ class Walk(Desktop):
         self.save_as(file)
         self.before()
         self.stop(graceful=True)
-        self.open()
+        # Reuse the same installation path, including any adjacent user files.
+        if MAC:
+            old.parents[2].rename(old.parents[2].with_name("Backup.app"))
+            subprocess.run(["ditto", self.exe.parents[2], old.parents[2]], check=True)
+        else:
+            marker = old.parent / "Plug-ins" / "example" / "note.txt"
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text("untouched")
+            shutil.copytree(self.exe.parent, old.parent, dirs_exist_ok=True)
+            check(marker.read_text() == "untouched", "user file lost")
+        check(hashlib.sha256(old.read_bytes()).digest() ==
+              hashlib.sha256(self.exe.read_bytes()).digest(), "installed bytes differ from package")
+        self.open(old)
         self.read_project(file)
         value = self.js('var answer="";for(var i=1;i<=app.project.numItems;i++){var a=app.project.item(i);'
                         'if(a.name==="Upgrade"){a.openInViewer();answer=a.layer(1).name;}}answer;')
         prefs = json.loads((self.home / "config/preferences.json").read_text())
         check(value == "Preserved" and prefs["data"]["appearance.color_theme"] == "light", value)
-        return f"manual package update {before} → {after}, light theme and {value}"
+        return f"原目录换包 {before} → {after}，浅色和 {value} 保留。未走在线签名更新"

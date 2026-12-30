@@ -72,7 +72,7 @@ class Mac:
         with urllib.request.urlopen(query, timeout=30) as reply:
             self.session = reply.headers.get("Mcp-Session-Id") or self.session
             raw = reply.read()
-        return json.loads(raw) if raw else {}
+        return json.loads(raw) if raw.strip() else {}
 
     def tool(self, name, **args):
         if not self.session:
@@ -171,7 +171,8 @@ end tell""", "AppleScript")
     def js(self, source):
         data = self.app.tool("script_run", source=source)
         reply = json.loads(data)
-        check("result" in reply.get("output", {}), f"script {source[:80]} gave {data[:360]}")
+        check("result" in reply.get("output", {}) and not reply["output"].get("error"),
+              f"script {source[:80]} gave {data[:480]}")
         return reply["output"]["result"]
 
     def scene(self, extra="", name="Seal"):
@@ -205,6 +206,55 @@ end tell""", "AppleScript")
     def tap(self, pattern, index=0):
         print("Click", pattern, flush=True)
         self.click(mid(self.box(pattern, index)))
+
+    def finder_drag(self, file, target):
+        # The isolated Finder window is on the right, clear of the project panel.
+        subprocess.run(["open", "-R", file], check=True)
+        time.sleep(2)
+        app = 'Application("System Events").processes.byName("Finder")'
+        code = f"""
+        const finder = {app};
+        if (!finder.frontmost()) throw Error("Finder not frontmost");
+        const win = finder.windows[0];
+        if (win.name() !== "drop") throw Error("wrong folder");
+        win.position = [570, 60]; win.size = [580, 400]; delay(.5);
+        let point = null;
+        for (const el of win.entireContents()) {{
+          try {{
+            if (!/^Mountain(\\.svg)?$/.test(el.name() || el.value())) continue;
+            const [x,y] = el.position(), [w,h] = el.size();
+            if (w>1 && h>1) {{point = [x+12, y+h/2]; break;}}
+          }} catch (_) {{}}
+        }}
+        JSON.stringify(point)
+        """
+        start = wait(lambda: json.loads(apple.osa(code) or "null"), "Finder selection")
+        self.before()
+        x, y = start
+        a, b = target
+        try:
+            apple.osa(apple.EVENTS + f"""
+                if (!{app}.frontmost()) throw Error("Finder lost focus");
+                mouse(5,{x},{y});mouse(1,{x},{y});delay(.35);
+                for(let i=1;i<=26;i++) mouse(6,{x}+({a-x})*i/26,{y}+({b-y})*i/26);
+            """)
+            self.shot("drag")
+        finally:
+            apple.osa(apple.EVENTS + f"mouse(2,{a},{b});")
+        apple.osa(f'if ({app}.windows[0].name()==="drop") {app}.windows[0].buttons.byName("close button").click()')
+        apple.osa(f'tell application "System Events" to set frontmost of (first process whose unix id is {self.app.process.pid}) to true', "AppleScript")
+
+    def open_tile(self, point):
+        x, y = point
+        apple.ours()
+        apple.osa(apple.EVENTS + f"""
+        mouse(5, {x}, {y});
+        for (let count of [1,2]) for (let kind of [1,2]) {{
+          const e = $.CGEventCreateMouseEvent(null, kind, {{x: {x}, y: {y}}}, 0);
+          $.CGEventSetIntegerValueField(e, 1, count);
+          $.CGEventPost(0, e); delay(0.055);
+        }}
+        """)
 
     def drag(self, start, end):
         if MAC:
@@ -248,6 +298,7 @@ end tell""", "AppleScript")
         else:
             wait(self.app.dialog, "system picker", 22)
             time.sleep(.9)
+            self.key("Ctrl+A")
             write(str(path))
             time.sleep(.5)
             self.key("Enter")
