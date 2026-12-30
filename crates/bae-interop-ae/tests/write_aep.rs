@@ -252,6 +252,44 @@ fn a_layer_without_its_source_shows_a_placeholder() {
     }
 }
 
+#[test]
+fn marker_parameter_names_cannot_break_the_project() {
+    let mut doc = example();
+    let long = format!("ae:param:{}", "x".repeat(256));
+    // The writer accepts raw interchange names, even ones the stage cannot store.
+    let marker = node(
+        "marker_1",
+        PrimType::MARKER,
+        vec![
+            ("time", Value::Time(Time::ZERO)),
+            ("ae:param:", Value::String("unnamed".into())),
+            ("ae:param:--n2", Value::String("literal".into())),
+            (&long, Value::String("too long".into())),
+        ],
+    );
+    doc.prims[1].children[0]
+        .children
+        .push(group("markers", marker));
+    let read = |doc| aep::read_aep(&aep::encode(doc, &CONTROLS).unwrap(), "markers.aep").unwrap();
+    let decoded = read(&doc);
+    let mut stage = bae_model::Stage::new();
+    let path = std::path::Path::new("markers.aep");
+    let report = bae_interop_ae::open_document_into(&decoded, path, &mut stage, &CONTROLS).unwrap();
+    assert!(report.entries.iter().any(|e| e.what == "ADBE Marker"));
+    let saved = read(&bae_interop_ae::export::export(&stage, &Default::default()));
+    let lists = &saved.root("comps").unwrap().children[0].children;
+    let markers = lists.iter().find(|t| t.name == "markers").unwrap();
+    let attrs = &markers.children[0].spec.attrs;
+    for (name, value) in [("", "unnamed"), ("-n2", "literal")] {
+        assert!(attrs.iter().any(|(key, attr)| {
+            key.strip_prefix("ae:param:")
+                .and_then(names::decode_segment)
+                .is_some_and(|s| s.match_name == name)
+                && attr.value.as_ref().and_then(Value::as_str) == Some(value)
+        }));
+    }
+}
+
 /// A comp's markers count from where their own layer begins: before the comp, where AE trimmed it
 /// (AE 26.2.1: with the layer 1.5 s before the comp, a key at 2 s is a marker at 0.5 s). They
 /// stay where they are when something else changes, and go where they are put.

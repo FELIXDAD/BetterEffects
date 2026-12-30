@@ -2958,11 +2958,33 @@ fn read_markers(
             set(s, "label", Value::Int(i64::from(label)));
         }
         let params = head.u32(4).unwrap_or(0) as usize;
-        for pair in strings.get(5..).unwrap_or(&[]).chunks(2).take(params) {
-            if let [key, value] = pair {
-                let attr = format!("ae:param:{}", names::encode_segment(key));
-                set(s, &attr, Value::String(value.clone()));
+        let (pairs, _) = strings.get(5..).unwrap_or(&[]).as_chunks::<2>();
+        if pairs.len() < params {
+            unsupported(report, path, Some("ADBE Marker"), NOT_READ_YET);
+        }
+        // A cue point can have an unnamed parameter. The first empty segment
+        // would end the attribute with ':'. Start at the first numbered
+        // occurrence instead: even older writers decode "-n2" as an empty
+        // name, distinct from a literal "-n2" (encoded as "--n2").
+        let mut unnamed = 1;
+        for [name, value] in pairs.iter().take(params) {
+            let key = if name.is_empty() {
+                unnamed += 1;
+                format!("-n{unnamed}")
+            } else {
+                names::encode_segment(name)
+            };
+            let attr = format!("ae:param:{key}");
+            if bae_model::validate_attr_name(&attr).is_err() {
+                unsupported(
+                    report,
+                    path,
+                    Some("ADBE Marker"),
+                    "Marker parameter name too long",
+                );
+                continue;
             }
+            set(s, &attr, Value::String(value.clone()));
         }
         out.push(PrimTree {
             name: format!("marker_{}", k + 1),

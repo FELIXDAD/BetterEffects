@@ -200,8 +200,6 @@ pub struct Dialogs {
     pub light: LightSettingsMemory,
     /// Pre-compose options.
     pub precompose: PrecomposeMemory,
-    /// File ▸ Import ▸ AE Project: the report being worked out.
-    pub(crate) ae_report: Option<ae_import::Pending>,
     /// The paint tools' warning was shown this session (AE: Once Per Session).
     pub(crate) layer_panel_tools_warned: bool,
     /// Its Never Again (remembered across runs).
@@ -879,7 +877,6 @@ impl bae_ui::DialogHost for MotionDialogs {
                 .or_else(|| d.frame_checks.next_notice())
                 .or_else(|| project_fonts::warning(&mut d.pending_fonts))
                 .or_else(|| missing_footage::warning(&mut d.pending_footage, ctx, cx))
-                .or_else(|| ae_import::ready(&mut d.ae_report))
                 .or_else(|| {
                     d.decoder_queue
                         .pop_front()

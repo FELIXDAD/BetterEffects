@@ -2,24 +2,17 @@
 //! project After Effects exported with `bridges/ae/bae-export.jsx` (which
 //! brings over more). File ▸ Import ▸ File… and dropped files route both here
 //! too, as AE imports a project dropped on it. The `ae.import` command does
-//! the import (one undo step); the report of what did not come over is
-//! worked out from the same file on a background thread and shown when it is
-//! ready, so the UI never waits for it.
+//! the import in one undo step. Only its actual result is shown.
 
 use std::path::Path;
-use std::sync::mpsc;
 
 use bae_interop_ae::{EntryKind, ImportReport};
-use bae_model::{PrimPath, Value};
 use bae_ui::PanelContext;
 use bae_ui::files::{OpenRequest, SharedFilePicker};
 use bae_ui::tr;
 use serde_json::json;
 
 use super::Dialog;
-
-/// The report being worked out (kept with the app's dialogs).
-pub(crate) type Pending = mpsc::Receiver<Result<ImportReport, String>>;
 
 /// Asks for the project and imports it.
 pub(crate) fn import(cx: &mut PanelContext<'_>) {
@@ -51,7 +44,6 @@ pub(crate) fn import(cx: &mut PanelContext<'_>) {
 
 /// Imports the AE project at `file` (see [`bae_interop_ae::is_project_file`]).
 pub(crate) fn import_path(cx: &mut PanelContext<'_>, file: &Path) {
-    let file = file.to_owned();
     // Footage paths are also written relative to the saved project.
     let project_dir = cx
         .resources
@@ -72,41 +64,6 @@ pub(crate) fn import_path(cx: &mut PanelContext<'_>, file: &Path) {
         params["project_dir"] = json!(dir);
     }
     cx.invoke_with("ae.import", params);
-
-    // The report, off the UI thread.
-    let project = PrimPath::new("/project").expect("valid");
-    let of_project = |a: &&str| {
-        let v = cx.stage.prim(&project)?.value(a)?.clone();
-        Some(((*a).to_owned(), v))
-    };
-    // (An empty one takes the AE project's.)
-    let settings: Option<Vec<(String, Value)>> = (!bae_interop_ae::is_empty_project(cx.stage))
-        .then(|| {
-            let compared = bae_interop_ae::COMPARED_SETTINGS.iter();
-            compared.filter_map(of_project).collect()
-        });
-    let defs = crate::effects::registries(cx.resources).map(|r| r.defs);
-    let (tx, rx) = mpsc::channel();
-    let dialogs = super::shared(cx.resources);
-    dialogs.lock().ae_report = Some(rx);
-    let spawned = std::thread::Builder::new()
-        .name("bae-ae-import-report".into())
-        .spawn(move || {
-            let lookup = |m: &str| {
-                defs.as_ref()?
-                    .snapshot()
-                    .iter()
-                    .find(|e| e.item().match_name == m)
-                    .map(|e| (**e.item()).clone())
-            };
-            let report = bae_interop_ae::preview_import(&file, &lookup, settings.as_deref())
-                .map_err(|e| e.to_string());
-            let _ = tx.send(report);
-            bae_gpu::warm_up::request_redraw();
-        });
-    if spawned.is_err() {
-        dialogs.lock().ae_report = None;
-    }
 }
 
 /// The effects here an AE project's `match_name` may be, when nobody can tell which: AE has room
@@ -200,36 +157,19 @@ impl super::SharedDialogs {
             .into_iter()
             .any(|k| report.of(k).next().is_some());
         if more {
-            let (tx, rx) = mpsc::channel();
-            let _ = tx.send(Ok(report));
-            d.ae_report = Some(rx);
+            d.waiting
+                .push_back(Dialog::AeImportReport(Box::new(report)));
         }
+    }
+
+    /// The report returned by the import command, after the transaction committed.
+    pub fn ae_project_imported(&self, report: ImportReport) {
+        self.lock()
+            .waiting
+            .push_back(Dialog::AeImportReport(Box::new(report)));
     }
 }
 
-/// The report dialog once the report is ready (the dialogs check every frame).
-pub(super) fn ready(pending: &mut Option<Pending>) -> Option<Dialog> {
-    let result = pending.as_ref()?.try_recv();
-    match result {
-        Ok(report) => {
-            pending.take();
-            Some(match report {
-                Ok(report) => Dialog::AeImportReport(Box::new(report)),
-                Err(message) => Dialog::Alert {
-                    title: tr("Import AE Project").to_owned(),
-                    message,
-                },
-            })
-        }
-        Err(mpsc::TryRecvError::Empty) => None,
-        Err(mpsc::TryRecvError::Disconnected) => {
-            pending.take();
-            None
-        }
-    }
-}
-
-/// Section titles, in the report's order.
 fn section(kind: EntryKind) -> &'static str {
     match kind {
         EntryKind::Footage => "Footage not found",
@@ -335,6 +275,10 @@ const SEVERAL: &str = "After Effects keeps only the beginning of the name, and t
 
 /// Chinese strings (AE's Simplified Chinese terms).
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "Marker parameter name too long",
+        "标记的提示点参数名称过长，已跳过该参数",
+    ),
     ("Import AE Project", "导入 AE 工程"),
     ("Open Project", "打开项目"),
     (
