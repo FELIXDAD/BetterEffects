@@ -1,0 +1,18 @@
+win-b: of f4d092959640d4ca33d439717a181a34305ec290 (Merge fix/adjustment-edges into try/0211c (#2934: Motion Tile before a transform), 02:05 UTC
+ok 311s clippy
+ok 467s  -p bae-effects --test whole_layers: 20 passed, 0 failed, 3 ignored
+RED 101 278s  -p bae-effects --test kept_pictures: 0 passed, 1 failed, 0 ignored
+test effects_get_all_of_a_picture ... FAILED
+
+failures:
+
+thread 'effects_get_all_of_a_picture' (984) panicked at crates\bae-effects\tests\kept_pictures.rs:111:17:
+layer styles: nothing to see
+stack backtrace:
+   0: std::panicking::panic_handler
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 273.25s
+
+error: test failed, to rerun pass `-p bae-effects --test kept_pictures`
+error: 1 target failed:
+    `-p bae-effects --test kept_pictures`
+win-b: done, 21 minutes, 02:26 UTC

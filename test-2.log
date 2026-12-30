@@ -1,0 +1,40 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.40s
+     Running tests\kept_pictures.rs (target\debug\build\bae-effects/22bd295ac9077a33\out\kept_pictures-22bd295ac9077a33.exe)
+
+running 1 test
+test effects_get_all_of_a_picture has been running for over 60 seconds
+test effects_get_all_of_a_picture ... FAILED
+
+failures:
+
+---- effects_get_all_of_a_picture stdout ----
+GPU tests on software/virtual adapter "Microsoft Basic Render Driver" (Cpu): tolerances x4
+
+thread 'effects_get_all_of_a_picture' (984) panicked at crates\bae-effects\tests\kept_pictures.rs:111:17:
+layer styles: nothing to see
+stack backtrace:
+   0: std::panicking::panic_handler
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std\src\panicking.rs:676
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\panicking.rs:80
+   2: kept_pictures::effects_get_all_of_a_picture::closure$0
+             at .\tests\kept_pictures.rs:111
+   3: kept_pictures::effects_get_all_of_a_picture
+             at .\tests\kept_pictures.rs:168
+   4: kept_pictures::effects_get_all_of_a_picture::closure$0
+             at .\tests\kept_pictures.rs:88
+   5: core::ops::function::FnOnce::call_once<kept_pictures::effects_get_all_of_a_picture::closure_env$0,tuple$<> >
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+   6: core::ops::function::FnOnce::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    effects_get_all_of_a_picture
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 273.25s
+
+error: test failed, to rerun pass `-p bae-effects --test kept_pictures`
+error: 1 target failed:
+    `-p bae-effects --test kept_pictures`
