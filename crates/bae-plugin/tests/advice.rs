@@ -246,7 +246,7 @@ fn its_files_are_looked_at() {
     );
     fs::create_dir(folder.path().join("locales")).unwrap();
     write("locales/zh-CN.toml", CHINESE.as_bytes());
-    write("cover.png", &[0; 400_000]);
+    write("cover.png", &vec![0; 400_000]);
     one(&look(), true, &["LICENSE"]);
     write("license.txt", b"MIT License");
     // (What the system or `pack` put there is no fault.)
@@ -254,7 +254,7 @@ fn its_files_are_looked_at() {
     write("bae-plugin.json", b"{}");
     write("com.example.dots-1.0.0.baeplugin", b"");
     assert_eq!(look(), []);
-    write("cover.png", &[0; 400_001]);
+    write("cover.png", &vec![0; 400_001]);
     one(&look(), true, &["“cover.png”", "400 KB"]);
     write("cover.png", b"");
     write("source.psd", b"");
