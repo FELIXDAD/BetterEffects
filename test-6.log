@@ -1,0 +1,83 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.80s
+     Running tests\adjustment_edges.rs (target\debug\build\bae-effects/e6c143708548d76f\out\adjustment_edges-e6c143708548d76f.exe)
+
+running 3 tests
+test what_is_drawn_beyond_the_comp_is_there_for_the_next_effect ... ok
+test a_blur_that_repeats_edges_sees_the_adjustment_layer_alone ... ok
+test what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.79s
+
+     Running tests\adjustment_modes.rs (target\debug\build\bae-effects/9520129c2297841f\out\adjustment_modes-9520129c2297841f.exe)
+
+running 3 tests
+test an_adjustment_layer_dissolves_pixel_by_pixel ... ok
+test modes_of_adjustment_layers_reach_out_of_a_collapsed_pre_comp ... ok
+test adjustment_layers_blend_as_in_after_effects ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.55s
+
+     Running tests\effect_names.rs (target\debug\build\bae-effects/e378c2106e5de0a9\out\effect_names-e378c2106e5de0a9.exe)
+
+running 4 tests
+test a_preset_without_names_is_recognized ... ok
+test names_are_numbered_in_both_languages_at_once ... ok
+test both_names_of_an_effect_find_it ... ok
+test a_preset_brings_the_names_of_its_effects ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests\endless_values.rs (target\debug\build\bae-effects/e02a78aad55930d1\out\endless_values-e02a78aad55930d1.exe)
+
+running 1 test
+test no_number_keeps_an_effect_going ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.18s
+
+     Running tests\grown_pictures.rs (target\debug\build\bae-effects/bcf2d2ee8947fa7b\out\grown_pictures-bcf2d2ee8947fa7b.exe)
+
+running 2 tests
+test an_effect_after_a_move_draws_where_the_layer_was ... ok
+test an_effect_after_tiles_goes_by_all_of_them ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.51s
+
+     Running tests\huge_controls.rs (target\debug\build\bae-effects/00aeb632bbbd63e8\out\huge_controls-00aeb632bbbd63e8.exe)
+
+running 6 tests
+test a_shadow_far_away_is_the_same_moved ... ok
+test a_radius_of_32000_takes_a_few_times_the_picture ... ok
+test what_grows_past_the_layer_takes_no_more_room_than_it_needs_3 ... ok
+test what_grows_past_the_layer_takes_no_more_room_than_it_needs_2 ... ok
+test what_grows_past_the_layer_takes_no_more_room_than_it_needs ... ok
+test layer_styles_take_no_more_room_than_they_need has been running for over 60 seconds
+test layer_styles_take_no_more_room_than_they_need ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 62.74s
+
+     Running tests\pseudo_names.rs (target\debug\build\bae-effects/f39574cf264f98e7\out\pseudo_names-f39574cf264f98e7.exe)
+
+running 1 test
+test a_pseudo_effect_is_known_by_the_definition_it_brings ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\registries.rs (target\debug\build\bae-effects/1990a1b509a0a890\out\registries-1990a1b509a0a890.exe)
+
+running 1 test
+test effects_are_found_by_name_without_an_interface ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests\too_large.rs (target\debug\build\bae-effects/c7a5cdd5c68c66f3\out\too_large-c7a5cdd5c68c66f3.exe)
+
+running 6 tests
+test a_frame_with_something_too_large_in_it_is_drawn ... ok
+test a_layer_an_effect_reads_is_drawn_coarser ... ok
+test what_has_room_is_planned_as_ever ... ok
+test a_layer_that_is_visibly_coarser_is_named ... ok
+test tiles_around_a_layer_in_space_are_there_in_an_export ... ok
+test a_picture_that_is_too_large_is_drawn_coarser_and_looks_the_same ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.79s
+

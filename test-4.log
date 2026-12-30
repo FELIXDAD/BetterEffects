@@ -1,0 +1,103 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.01s
+     Running tests\collapse.rs (target\debug\build\bae-render/b0173c81bddb5cf0\out\collapse-b0173c81bddb5cf0.exe)
+
+running 15 tests
+test adjustment_layers_of_a_collapsed_pre_comp_reach_below_it ... ok
+test adjustment_layers_of_a_cut_off_pre_comp_read_all_of_it ... ok
+test adjustment_layers_of_flat_pre_comps ... ok
+test collapsed_layers_are_lit_by_this_comps_lights ... ok
+test effects_on_a_collapsed_pre_comp_work_in_the_comp ... ok
+test collapsed_layers_meet_the_3d_layers_around_them ... ok
+test collapsed_layers_blur_by_their_own_switch ... ok
+test flat_layers_of_a_3d_pre_comp_stay_flat ... ok
+test nested_collapsed_pre_comps ... ok
+test opacity_and_blending_mode_of_a_collapsed_pre_comp ... ok
+test vectors_in_a_magnified_pre_comp_stay_sharp ... ok
+test flat_layers_are_drawn_one_by_one ... ok
+test layers_of_a_2d_pre_comp_are_seen_by_this_comps_camera ... ok
+test pre_comps_drawn_on_their_own_keep_this_comps_camera ... ok
+test what_keeps_blending_modes_in_a_collapsed_pre_comp ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.68s
+
+     Running tests\eval.rs (target\debug\build\bae-render/55d45bba3f4d2b46\out\eval-55d45bba3f4d2b46.exe)
+
+running 9 tests
+test beyond_costs ... ignored, a measurement
+test a_layer_goes_on_past_its_points_for_its_own_effects ... ok
+test evaluates_solids_transforms_keyframes_and_layer_time ... ok
+test only_the_layer_that_goes_on_is_converted ... ok
+test parameter_keys_carry_whole_keyframes_and_running_expressions ... ok
+test text_fill_and_stroke_order_changes_the_content_hash ... ok
+test the_layers_around_one_are_told_of_without_pictures ... ok
+test evaluates_precomps_parents_and_track_mattes ... ok
+test what_is_below_an_adjustment_layer_goes_on_with_it ... ok
+
+test result: ok. 8 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\layer_cache.rs (target\debug\build\bae-render/bba3161d735e9430\out\layer_cache-bba3161d735e9430.exe)
+
+running 13 tests
+test a_changed_matte_reaches_the_layer_it_mattes ... ok
+test a_batch_render_keeps_only_what_stays_the_same ... ok
+test a_continuous_preview_keeps_only_what_stays_the_same ... ok
+test a_target_showing_the_same_picture_is_kept ... ok
+test an_edit_draws_again_only_the_layer_it_changed ... ok
+test an_expression_reading_the_time_draws_every_frame ... ok
+test a_shapes_effects_are_kept_while_their_input_is_the_same ... ok
+test effects_that_tell_their_frames_apart_draw_when_they_say_so ... ok
+test effects_varying_with_time_draw_at_every_time ... ok
+test edits_that_draw_nothing_new_keep_the_frame ... ok
+test still_layer_styles_are_drawn_once ... ok
+test a_probe_reads_the_histogram_of_an_effects_input ... ok
+test a_histogram_is_of_the_frame_drawn_last ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.39s
+
+     Running tests\layer_quality.rs (target\debug\build\bae-render/37ffe259d51a80f3\out\layer_quality-37ffe259d51a80f3.exe)
+
+running 4 tests
+test the_export_settings_for_the_layers_switches ... ok
+test nothing_is_handed_down_to_nested_layers ... ok
+test a_wireframe_is_a_crossed_box ... ok
+test draft_has_no_soft_edges ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+     Running tests\motion_blur.rs (target\debug\build\bae-render/930312f10c45c629\out\motion_blur-930312f10c45c629.exe)
+
+running 11 tests
+test camera_motion_blurs_3d_layers_with_fixed_samples ... ok
+test horizontal_motion_averages_every_placement ... ok
+test layers_that_do_not_move_stay_sharp ... ok
+test nested_samples_use_the_layers_essential_properties ... ok
+test moving_precomp_matches_the_same_premultiplied_solid_at_its_edges ... ok
+test both_switches_gate_motion_blur ... ok
+test text_that_changes_is_what_it_says_as_the_shutter_opens ... ok
+test what_starts_within_the_shutter_moves_all_through_it ... ok
+test text_that_grows_is_blurred_in_the_colors_the_shutter_opens_with ... ok
+test tiny_projected_image_integrates_odd_edges_at_each_shutter_position ... ok
+test one_camera_makes_the_whole_frame ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
+
+     Running tests\pictures.rs (target\debug\build\bae-render/35edc0cc79be785a\out\pictures-35edc0cc79be785a.exe)
+
+running 1 test
+test pictures_beyond_the_cards_memory_are_drawn_a_few_at_a_time ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.55s
+
+     Running tests\unseen.rs (target\debug\build\bae-render/363e21e0ef7c3aea\out\unseen-363e21e0ef7c3aea.exe)
+
+running 7 tests
+test a_kept_frame_is_made_again_for_a_plug_in_that_looks_at_other_layers ... ok
+test a_plug_in_that_looks_at_other_layers_finds_them ... ok
+test a_render_that_ignores_solos_has_what_they_hide ... ok
+test expressions_in_a_circle_are_sampled_as_in_the_frame ... ok
+test a_hidden_layer_is_blurred_for_whoever_uses_it ... ok
+test a_hidden_precomp_is_there_for_whoever_uses_it ... ok
+test a_hidden_precomp_comes_and_goes_with_the_edit_that_says_so ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.12s
+

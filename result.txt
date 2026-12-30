@@ -1,0 +1,16 @@
+win-a: of 3f1bdae043f78da3b4b2492a8a6264b7275b7598 (tmp: train 362 of dd0ebdd2f1066c223918349e5eb965cbdbb61bab), 13:18 UTC
+ok 151s  -p bae-gpu: 64 passed, 0 failed, 0 ignored
+ok 354s  -p bae-render --lib: 193 passed, 0 failed, 4 ignored
+ok 71s  -p bae-render --test render --test effect_inputs --test effect_failures --test masks --test ae_golden --test three_d --test small_card: 120 passed, 0 failed, 0 ignored
+ok 26s  -p bae-render --test unseen --test motion_blur --test eval --test collapse --test layer_cache --test pictures --test layer_quality: 59 passed, 0 failed, 1 ignored
+test fast_box_blur has been running for over 60 seconds
+test gaussian_pyramid has been running for over 60 seconds
+ok 498s  -p bae-effects --test blur_sharpen --test blur --test distort --test perspective --test spatial --test deep_glow: 82 passed, 0 failed, 0 ignored
+test layer_styles_take_no_more_room_than_they_need has been running for over 60 seconds
+ok 130s  -p bae-effects --test effect_names --test registries --test pseudo_names --test adjustment_edges --test adjustment_modes --test grown_pictures --test too_large --test endless_values --test huge_controls: 27 passed, 0 failed, 0 ignored
+test paths_out_of_all_bounds_are_drawn_where_they_are_seen has been running for over 60 seconds
+test radio_waves_match_ae has been running for over 60 seconds
+test vegas_selects_connected_image_contours_in_scan_order has been running for over 60 seconds
+ok 193s  -p bae-effects --test generate --test matte --test cc --test cc_exact --test stylize --test text: 74 passed, 0 failed, 0 ignored
+ok 69s  -p bae-effects --test whole_layers: 20 passed, 0 failed, 3 ignored
+win-a: done, 24 minutes, 13:43 UTC

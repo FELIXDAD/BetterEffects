@@ -1,0 +1,30 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.42s
+     Running tests\whole_layers.rs (target\debug\build\bae-effects/b58a11bf113ad047\out\whole_layers-b58a11bf113ad047.exe)
+
+running 23 tests
+test a_comp_keeps_the_colours_under_its_transparent_pixels ... ok
+test a_blur_that_repeats_edges_needs_only_where_a_shape_is ... ok
+test a_still_comp_of_a_project_is_kept_while_it_leaves_the_frame ... ok
+test a_picture_with_margins_is_worked_on_where_it_has_anything ... ok
+test a_blur_that_repeats_edges_draws_where_it_gets_to ... ok
+test a_masked_layer_is_worked_on_where_the_masks_leave_it ... ok
+test a_still_picture_is_kept_while_its_matte_moves ... ok
+test around_a_small_picture_handed_back_is_nothing ... ok
+test behind_a_matte_an_effect_draws_what_shows ... ok
+test an_effect_on_a_masked_layer_draws_beyond_the_mask ... ok
+test an_inverted_matte_cuts_nothing_away ... ok
+test comps_in_comps_differ_by_no_more_than_one ... ok
+test an_adjustment_layer_is_worked_on_where_something_is_below ... ok
+test random_comps_are_the_same_as_drawn_whole ... ok
+test blurs_leave_nothing_unwritten ... ok
+test what_is_not_drawn_is_not_read ... ok
+test what_is_still_is_not_drawn_again ... ignored, timing
+test what_it_saves ... ignored, timing
+test what_goes_by_the_edges_of_its_input_gets_all_of_it ... ok
+test what_the_usual_blurs_save ... ignored, timing
+test what_counts_the_colours_a_mask_hides ... ok
+test what_never_changes_is_kept_while_it_leaves_the_frame ... ok
+test smaller_copies_of_a_part_have_the_cells_of_the_whole ... ok
+
+test result: ok. 20 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 64.29s
+
