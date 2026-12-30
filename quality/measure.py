@@ -40,11 +40,12 @@ def quant(path,stream,packets):
                     p+=int.from_bytes(pic[j:j+2],'big')
     print(metric, 'range', (min(q),max(q)), 'mean', round(statistics.mean(q),3),'slices',len(q)) if q else print(metric,'unavailable')
 def compare(path):
-    info=json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=codec_name,codec_tag_string,profile,level,pix_fmt,color_range,color_space,color_transfer,width,height,avg_frame_rate,duration,has_b_frames:packet=size,pos,flags','-of','json',path]))
+    info=json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=codec_name,codec_tag_string,profile,level,pix_fmt,color_range,color_space,color_transfer,width,height,avg_frame_rate,duration,start_time,has_b_frames:packet=size,pos,flags,pts_time,dts_time','-of','json',path]))
     stream=info['streams'][0]
     packets=info['packets']
     print(path.name,stream,'frames',len(packets),'keyframes',sum('K' in p['flags'] for p in packets),'Mbps',sum(int(p['size']) for p in packets)*8/float(stream['duration'])/1e6,flush=True)
     assert len(packets)==50 and (stream['width'],stream['height'])==(w,h)
+    print("first & last packets", packets[:4], packets[-3:])
     quant(path,stream,packets)
     # Force the same HD matrix for every file. Honor the stream's range.
     conv='scale=in_color_matrix=bt709:out_range=full:flags=accurate_rnd+bilinear,format=gbrp'
