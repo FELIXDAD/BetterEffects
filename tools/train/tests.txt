@@ -1,0 +1,13 @@
+# limit 2400
+l | -p bae-agent --test command_schemas
+b m | -p bae-agent --test command_schemas -- classify_every_registered_command_for_panels
+b m | -p bae-market --test installing -- a_panel_alone_requires_approval panel_package_preserves_web_files_and_requests_grants
+b m | -p bae-plugin --test host -- a_project_does_not_install_its_own_page project_shader_is_checked_before_registration
+b m | -p bae-plugin --test manifest -- panel_pages_are_local_and_network_sites_are_exact panel_kind_uses_the_market_1_1_rules
+b m | -p bae-script --lib -- panel::tests::
+b m | -p bae-shell --lib -- a_panel_sees_the_current_stage_and_undo_step panel_assets_stay_inside_the_package panel_install_update_and_unload_revoke_old_pages
+b m | -p bae-media --lib -- avi_interleaves_pcm_with_video_and_indexes_both
+b m | -p bae-media --test export -- film_and_photoshop_round_trip
+b m | -p bae-ui-motion --lib -- film_and_photoshop_sequence_choices gif_is_one_silent_file movie_formats_channels_and_names layered_psd_import_uses_the_same_timing_for_the_outer_comp_and_groups
+b m | -p bae-ui --lib -- tall_popups_stay_inside_main_and_floating_windows wheel_reaches_the_last_menu_row_at_150_percent
+b m | -p bae-ui-motion --lib -- composition_shortcuts_reach_timeline_and_effect_controls_but_not_project items_dropped_on_new_folder_select_just_the_folder key_marquee_scrolls_ unprecompose_ blend_dropdown_
