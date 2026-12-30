@@ -119,12 +119,30 @@ pub enum UiEventKind {
         /// The button is up now.
         last: bool,
     },
+    /// A key went down, while the plug-in's control or its handles have the keys. The
+    /// plug-in says whether it did something with it ([`UiAnswer::handled`]): else it is
+    /// BAE's. The number AE has for it.
+    Key(u32),
+    /// Nothing happened for a moment. AE (26.2.1) says so about thirty times a second, for
+    /// the handles over the picture of the panel that is used, not for the controls in Effect
+    /// Controls.
+    Idle,
+    /// The panel with the picture is the one that is used now, or no more.
+    Active(bool),
 }
 
 impl UiEventKind {
     /// The plug-in says whether anything is drawn again.
     pub fn is_quiet(self) -> bool {
-        matches!(self, UiEventKind::Hover | UiEventKind::Left)
+        matches!(
+            self,
+            UiEventKind::Hover | UiEventKind::Left | UiEventKind::Idle | UiEventKind::Active(_)
+        )
+    }
+
+    /// The plug-in may change parameters.
+    pub fn may_change(self) -> bool {
+        self.is_press() || matches!(self, UiEventKind::Key(_))
     }
 
     /// The button is down, or was until now.
@@ -168,6 +186,13 @@ pub struct UiAnswer {
     /// What it writes into the Info panel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub info: Option<Info>,
+    /// It did something with the click or the key (`PF_EO_HANDLED_EVENT`).
+    #[serde(default)]
+    pub handled: bool,
+    /// The picture is not to be drawn again before the button is up
+    /// (`PF_EO_NEVER_UPDATE`).
+    #[serde(default)]
+    pub holds_picture: bool,
 }
 
 /// What a plug-in shows in the Info panel while the user works with its controls.

@@ -35,8 +35,9 @@ pub fn apply(prefs: &Arc<PrefsStore>) {
         bae_media::memory::set_ram_for_bae(ram(&prefs.current()));
         prefs.subscribe(move |p| bae_media::memory::set_ram_for_bae(ram(p)));
     }
-    // Preferences ▸ Previews ▸ Plug-ins: whose effects BAE draws itself.
+    // Preferences ▸ Previews ▸ Built-in Replacements: what it does in the place of plug-ins.
     let draw = |p: &Preferences| {
+        bae_aex::stay::use_quick_search(p.bool(keys::QUICK_SEARCH_BY_BAE));
         for replacement in bae_aex::catalog::REPLACEMENTS {
             bae_aex::catalog::draw(replacement, p.bool(replacement.setting));
         }

@@ -135,13 +135,20 @@ fn during() -> String {
 /// each place in the runner that refuses (`host.rs:1227`).
 #[track_caller]
 pub(crate) fn refused(code: i32) -> i32 {
+    refused_for(code, "")
+}
+
+/// [`refused`], and `why`, for a place that may have more than one reason.
+#[track_caller]
+pub(crate) fn refused_for(code: i32, why: &str) -> i32 {
     *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(code);
     let at = std::panic::Location::caller();
     once(Key::Place(at.file(), at.line(), at.column()), || {
         format!(
-            "refused a call from the plug-in ({}:{}, error {code})",
+            "refused a call from the plug-in ({}:{}, error {code}{}{why})",
             short_path(at.file()),
-            at.line()
+            at.line(),
+            if why.is_empty() { "" } else { ": " },
         )
     });
     code

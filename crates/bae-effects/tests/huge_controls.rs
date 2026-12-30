@@ -7,7 +7,7 @@ mod common;
 use bae_effects::{Builtin, Standalone};
 use bae_model::{ParamKind, Value};
 use bae_render::{EffectParams, IRect};
-use common::{F32, Pixels, Rng, builtin, context, instance, max_diff, test_image};
+use common::{F32, Pixels, Rng, builtin, context, instance, max_diff, software, test_image};
 
 const LAYER: IRect = IRect::new(0, 0, 96, 64);
 /// What is asked for: the layer and something around it.
@@ -218,6 +218,12 @@ fn layer_styles_take_no_more_room_than_they_need() {
 fn a_shadow_far_away_is_the_same_moved() {
     use bae_model::layer_styles::RENDER_ID;
     let Some(gpu) = context() else { return };
+    // (Windows' own software card translates this program otherwise each time it runs: a few
+    // wrong pixels, no number at all, or it never comes back. BAE leaves these styles out there.)
+    if cfg!(windows) && software(&gpu) {
+        println!("left out: no graphics card, see crates/bae-gpu/src/software_card.rs");
+        return;
+    }
     let fx = builtin(RENDER_ID);
     let map = test_image(LAYER).upload(&gpu, F32);
     let draw = |params: &[&[(u32, Value)]], asked: IRect| {

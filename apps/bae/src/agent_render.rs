@@ -285,6 +285,8 @@ impl GpuFrames {
         });
         evaluator.set_image_samples(None);
         let _ = evaluator.take_warnings();
+        // (The next one comes when it comes.)
+        renderer.rest();
         let image = rendered?;
         let row = image.width as usize * 4;
         if image.bytes_per_row as usize != row || image.data.len() < row * image.height as usize {

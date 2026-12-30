@@ -1138,6 +1138,23 @@
     for (; p && p._parent; p = p._parent) depth++;
     return depth;
   }
+  // Properties, groups and effects have two names: `_n` in English, and in Chinese the one of
+  // names.js or `_zh`, what the host says. A script reads the one of the interface (AE) and can
+  // ask by both, in a Chinese AE too, which for effects and their parameters knows only its own.
+  // `en`: another name than `_n`, where that goes with the layer.
+  function chinese(p, en) { return p._zh || __lib.chinese(p._m, en || p._n); }
+  // (Asked once until the project or the run is another: a script goes through thousands of names.)
+  function inChinese() {
+    var r = reads();
+    if (r.chinese === undefined) r.chinese = H("locale") === "zh_CN";
+    return r.chinese;
+  }
+  function shown(p, en) { return inChinese() && chinese(p, en) || en || p._n; }
+  // Every name `p` can be asked for by, the one it shows first.
+  function namesOf(p) {
+    var names = [String(p.name), String(p._n), chinese(p)].concat(p._also);
+    return names.filter(function (name) { return name; });
+  }
   // A property: `attr` on the prim at `path`.
   function Property(path, attr, name, matchName, parent) {
     hide(this, "_p", path);
@@ -1148,7 +1165,7 @@
   }
   Property.prototype = {
     constructor: Property,
-    get name() { return this._n; },
+    get name() { return shown(this); },
     get matchName() { return this._m; },
     get parentProperty() { return this._parent; },
     propertyGroup: propertyGroup,
@@ -1626,6 +1643,7 @@
   }
   function calledBy(name, key, isGroup, ofList) {
     if (name === key) return true;
+    if (/[^\x00-\x7f]/.test(name)) return false;
     var short = together(ofList ? name.replace(/ \d+$/, "") : name);
     return isGroup && short === key + "s" || short === key && (ofList || !isGroup || !/s$/.test(short));
   }
@@ -1647,10 +1665,13 @@
     // (The one whose name goes with the layer: it is found by that one after the other.)
     kind.can.rotation = kind.can.zRotation = true;
     owner._children().forEach(function (member, i) {
-      var name = String(member.name), short = together(name);
+      var name = String(member._n), short = together(name), others = [chinese(member)].concat(member._also);
       kind.can[name] = kind.can[short] = kind.can[short.replace(/s$/, "")] = true;
+      others = others.filter(function (name) { return name; });
+      others.forEach(function (name) { kind.can[name] = true; });
       var called = [String(member.matchName).toLowerCase()].concat(member._alias || []);
-      if (member._m !== "ADBE Rotate Z") called.push(name.toLowerCase());
+      if (member._m !== "ADBE Rotate Z")
+        called = called.concat([name].concat(others).map(function (name) { return name.toLowerCase(); }));
       called.forEach(function (name) { if (kind.at[name] === undefined) kind.at[name] = i; });
     });
     return FIXED[owner._fixed] = kind;
@@ -1665,8 +1686,10 @@
     try {
       if (owner._fixed !== undefined && kindOf(owner).can[key] !== true) return undefined;
       var list = owner._children();
-      for (var i = 0; i < list.length; i++)
-        if (calledBy(String(list[i].name), key, list[i] instanceof PropertyGroup, ofList)) return list[i];
+      for (var i = 0; i < list.length; i++) {
+        var names = namesOf(list[i]), isGroup = list[i] instanceof PropertyGroup;
+        if (names.some(function (name) { return calledBy(name, key, isGroup, ofList); })) return list[i];
+      }
     } catch (e) {} // One that was deleted has none.
   }
 
@@ -1675,7 +1698,8 @@
     try {
       var table = layer._table();
       for (var i = 0; i < table.length; i++)
-        if (calledBy(table[i][0], key, /Options$|s$/.test(table[i][0]), false)) return table[i][2](layer);
+        if (calledBy(table[i][0], key, /Options$|s$/.test(table[i][0]), false) || __lib.chinese(table[i][1], table[i][0]) === key)
+          return table[i][2](layer);
     } catch (e) {}
   }
 
@@ -1691,7 +1715,7 @@
   function PropertyGroup() {}
   PropertyGroup.prototype = {
     constructor: PropertyGroup,
-    get name() { return this._n; },
+    get name() { return shown(this); },
     get matchName() { return this._m; },
     get parentProperty() { return this._parent; },
     propertyGroup: propertyGroup,
@@ -1730,6 +1754,8 @@
         if (c.name.toLowerCase() === key || String(c.matchName).toLowerCase() === key ||
             (c._alias && c._alias.indexOf(key) >= 0)) return c;
       }
+      for (i = 0; i < list.length; i++)
+        if (namesOf(list[i]).some(function (name) { return name.toLowerCase() === key; })) return list[i];
       return shortNamed(this, String(which)) || null;
     },
     canAddProperty: function () { return false; },
@@ -1807,11 +1833,15 @@
   // Of a layer that is the environment of others; hidden on the rest. (BAE does not keep it.)
   var ENVIRONMENT = [["Appears in Reflections", "ADBE Envir Appear in Reflect", "transform:appears_in_reflections", "appearsInReflections"]];
 
+  // `p` is Rotation, and Z Rotation where `is3D()`.
+  function turned(p, is3D) {
+    hide(p, "_also", [__lib.chinese(p._m, "Z Rotation")]);
+    return Object.defineProperty(p, "name", { get: function () { return shown(p, is3D() ? "Z Rotation" : p._n); } });
+  }
   function transformGroup(layer) {
     var aimed = layer instanceof CameraLayer || layer instanceof LightLayer;
     var t = namedProperties(layer, "Transform", "ADBE Transform Group", (aimed ? AIMED_TRANSFORM : TRANSFORM).concat(ENVIRONMENT), null, function (p) {
-      if (p._m === "ADBE Rotate Z")
-        return Object.defineProperty(p, "name", { get: function () { return aimed || layer.threeDLayer ? "Z Rotation" : p._n; } });
+      if (p._m === "ADBE Rotate Z") return turned(p, function () { return aimed || layer.threeDLayer; });
       return p._m === ENVIRONMENT[0][1] ? shownWhile(p, never, 1) : p;
     });
     // (AE's own defaults are not those of a new layer.)
@@ -2010,6 +2040,7 @@
       made = params.filter(function (p) { return !puppet || p.attr < "param:0004"; }).map(function (p) {
         var one = new Property(e.path, p.attr, p.name, p.matchName, eg);
         hide(one, "_range", p.range);
+        hide(one, "_zh", p.zh);
         // A Dropdown Menu Control's own items count.
         if (e.matchName === "ADBE Dropdown Control" && p.attr === "param:0001")
           Object.defineProperty(one, "_range", { get: function () { return Object.assign({}, p.range, { max: one.propertyParameters.length }); } });
@@ -2032,6 +2063,7 @@
       moveTo: mover("effect.reorder", "effects", e.path),
     });
     hide(eg, "_path", e.path);
+    hide(eg, "_also", e.also);
     // The mask the effect is limited to (Compositing Options), by its place on the layer, 0
     // for none; with `place` another. AE's plug-ins have words for it, scripts have none.
     hide(eg, "__mask", function (place) {
@@ -2336,8 +2368,9 @@
     "ADBE Text Expressible Selector": "expression",
   };
   var SELECTOR_NAMES = {
-    "ADBE Text Selector": "Range Selector ", "ADBE Text Wiggly Selector": "Wiggly Selector ",
-    "ADBE Text Expressible Selector": "Expression Selector ",
+    "ADBE Text Selector": ["Range Selector ", "范围选择器 "],
+    "ADBE Text Wiggly Selector": ["Wiggly Selector ", "摆动选择器 "],
+    "ADBE Text Expressible Selector": ["Expression Selector ", "表达式选择器 "],
   };
   // A Wiggly Selector's properties, in AE's order.
   var WIGGLY = [
@@ -2380,7 +2413,7 @@
     hide(an, "_path", it.path);
     return an;
   }
-  // Its font axes (AE 26), by their places: a script can use them, only the menu adds them.
+  // Its font axes (AE 26), by their places.
   var FONT_AXIS = "animator:font_axis:";
   function fontAxes(animator, has, parent) {
     return has.filter(function (a) { return a.indexOf(FONT_AXIS) === 0; }).map(function (attr) {
@@ -2396,7 +2429,7 @@
     function make(d) {
       var p = new Property(animator, d[1], d[3], d[0], ap);
       if (d[1] !== "animator:rotation") return p;
-      return Object.defineProperty(p, "name", { get: function () { return layer.threeDPerChar ? "Z Rotation" : p._n; } });
+      return turned(p, function () { return layer.threeDPerChar; });
     }
     var ap = group("Properties", "ADBE Text Animator Properties", parent, function () {
       var has = aeItem(folder, animator).attrs;
@@ -2406,9 +2439,23 @@
       canAddProperty: function (name) { return ANIMATOR_PROPS.some(function (d) { return d[0] === name && d[2]; }); },
       addProperty: function (name) {
         var d = ANIMATOR_PROPS.filter(function (d) { return d[0] === name && d[2]; })[0];
-        if (!d) throw new Error("unknown text animator property " + name);
+        if (!d) throw new Error("After Effects error: Can not add a property with name \u201c" + name + "\u201d to this PropertyGroup.");
         H("invoke", { id: "text.animate", params: { animator: animator, property: d[2] } });
         return make(d);
+      },
+      // By its four letters (AE 26.2.1); one that is there already is that one.
+      addVariableFontAxis: function (tag) {
+        if (!arguments.length) throw new Error("After Effects error: Unable to call \u201caddVariableFontAxis\u201d because the call requires 1 parameter.");
+        tag = String(tag);
+        if (!/^[\x20-\x7e]{4}$/.test(tag)) throw new Error("After Effects error: Axis tag must be exactly 4 ASCII characters.");
+        function its() {
+          return fontAxes(animator, aeItem(folder, animator).attrs, ap).filter(function (p) { return p._a === FONT_AXIS + tag; })[0];
+        }
+        var there = its();
+        if (there) return there;
+        if (!H("hasFontAxis", { layer: layer._p, tag: tag })) throw new Error("After Effects error: Variable Font Axis was not found on current font.");
+        H("invoke", { id: "text.animate", params: { animator: animator, property: "font_axes", axes: [tag] } });
+        return its();
       },
     });
     return ap;
@@ -2426,7 +2473,7 @@
         return it.path === path;
       });
       // (One without a name of its own reads as the last part of its path.)
-      return own === null || own === path.slice(path.lastIndexOf("/") + 1) ? SELECTOR_NAMES[matchName] + n : own;
+      return own === null || own === path.slice(path.lastIndexOf("/") + 1) ? SELECTOR_NAMES[matchName][inChinese() ? 1 : 0] + n : own;
     }
     var sg = group("Selectors", "ADBE Text Selectors", parent, function () {
       return selectors().map(function (it) { return selectorGroup(it, sg, nameOf); });
@@ -2792,9 +2839,11 @@
       if (typeof which === "number") return table[which - 1] ? table[which - 1][2](this) : null;
       var key = String(which).toLowerCase();
       for (i = 0; i < table.length; i++)
-        if (table[i][0].toLowerCase() === key || table[i][1].toLowerCase() === key) return table[i][2](this);
-      // Lenient: transform properties and Source Text directly on the layer.
-      for (i = 0; i < table.length; i++) {
+        if (table[i][0].toLowerCase() === key || table[i][1].toLowerCase() === key || __lib.chinese(table[i][1], table[i][0]) === which)
+          return table[i][2](this);
+      // Lenient: transform properties and Source Text directly on the layer, by their English
+      // names (a Chinese AE has null for the others there).
+      for (i = 0; i < table.length && !/[^\x00-\x7f]/.test(key); i++) {
         if (!table[i][3] || table[i] === AUDIO && !this.hasAudio) continue;
         var p = table[i][2](this).property(which);
         if (p) return p;

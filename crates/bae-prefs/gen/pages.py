@@ -153,6 +153,7 @@ BAE_PAGES = [
         'Item::Row(&[Item::Button("updates.github", "GitHub Downloads"), '
         'Item::Button("updates.site", "rimlight.studio Downloads")])',
         {
+            "Plug-ins": "插件",
             "New Versions": "新版本",
             "Check for new versions automatically": "自动检查新版本",
             "Download new versions in the background, then ask": "在后台先下好，再问我要不要更新",
@@ -218,22 +219,28 @@ BAE_GROUPS = {
                 "项目文件夹里每个协作者有自己的日志。别人的日志里已经有它的全部内容时才删；离开的人回来照样能接上。",
         },
     ),
-    # Plug-ins BAE draws itself where they are installed (bae-aex `DRAWN_BY_BAE`).
+    # What BAE does itself in the place of a plug-in that is installed: each can be given back to the
+    # plug-in. One line each; the rest is said under the pointer. (For effects: bae-aex
+    # `REPLACEMENTS`.)
     "previews": (
-        'Item::Group("Plug-ins", &['
-        'Item::P(b("previews.deep_glow_by_bae", "Draw Deep Glow with BAE\'s Algorithm (Faster)", true)), '
-        'Item::Info("For previews and exports. Effects that use Lens Iris, Lens Dirt, Clamp Chroma or a '
-        'mask layer are still drawn by the plug-in.", ""), '
-        'Item::P(b("previews.laforge_by_bae", "Draw Slow LaForge Effects with BAE\'s Algorithms (Faster)", true)), '
-        'Item::Info("For previews and exports: Crates Long Shadow. The project keeps the plug-in\'s effect.", "")])',
+        'Item::Group("Built-in Replacements", &['
+        'Item::P(b("previews.quick_search_by_bae", "Built-in Quick Search", true)'
+        '.hint("In the place of FX Console, whose shortcut opens it. Off: the shortcut is free for FX Console and other plug-ins")), '
+        'Item::P(b("previews.deep_glow_by_bae", "Deep Glow (Faster)", true)'
+        '.hint("For previews and exports. What uses Lens Iris, Lens Dirt, Clamp Chroma or a mask layer is still drawn by the plug-in")), '
+        'Item::P(b("previews.laforge_by_bae", "Slow Effects of LaForge (Faster)", true)'
+        '.hint("For previews and exports: Crates Long Shadow. The project keeps the plug-in\'s effect"))])',
         {
-            "Plug-ins": "插件",
-            "Draw Deep Glow with BAE's Algorithm (Faster)": "Deep Glow 用 BAE 的算法（更快）",
-            "For previews and exports. Effects that use Lens Iris, Lens Dirt, Clamp Chroma or a mask layer are still drawn by the plug-in.":
-                "预览和导出都用它。用到 Lens Iris、Lens Dirt、Clamp Chroma 或遮罩图层的效果，仍由原插件绘制。",
-            "Draw Slow LaForge Effects with BAE's Algorithms (Faster)": "LaForge 里慢的效果用 BAE 的算法（更快）",
-            "For previews and exports: Crates Long Shadow. The project keeps the plug-in's effect.":
-                "预览和导出都用它，现在有 Crates Long Shadow。工程里存的还是插件的效果。",
+            "Built-in Replacements": "内置替代",
+            "Built-in Quick Search": "内置快速搜索",
+            "In the place of FX Console, whose shortcut opens it. Off: the shortcut is free for FX Console and other plug-ins":
+                "代替 FX Console，它的快捷键弹出的是这个。关掉以后，快捷键让给 FX Console 和别的插件",
+            "Deep Glow (Faster)": "Deep Glow（更快）",
+            "For previews and exports. What uses Lens Iris, Lens Dirt, Clamp Chroma or a mask layer is still drawn by the plug-in":
+                "预览和导出都用它。用到 Lens Iris、Lens Dirt、Clamp Chroma 或遮罩图层的，仍由原插件画",
+            "Slow Effects of LaForge (Faster)": "LaForge 里慢的效果（更快）",
+            "For previews and exports: Crates Long Shadow. The project keeps the plug-in's effect":
+                "预览和导出都用它，现在有 Crates Long Shadow。工程里存的还是插件的效果",
         },
     ),
     "startup_repair": (

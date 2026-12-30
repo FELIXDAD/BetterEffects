@@ -548,13 +548,18 @@ pub(super) fn slider(p: Option<&EffectParamDef>) -> Option<([f64; 4], u16, u16)>
             display,
             ..
         } => Some((
-            [*valid_min, *valid_max, *slider_min, *slider_max],
+            [
+                *valid_min,
+                *valid_max,
+                slider_min.min(*slider_max),
+                slider_min.max(*slider_max),
+            ],
             u16::from(*precision),
             match display.as_str() {
                 "percent" | "fraction" => 1,
                 "pixels" => 2,
                 _ => 0,
-            },
+            } | if slider_min > slider_max { 8 } else { 0 },
         )),
         _ => None,
     }
@@ -1022,6 +1027,12 @@ impl Chunks {
             let group = super::puppet::group(effect, timing, size, sourced)?;
             props.subgroup(puppet::GROUP, group);
         }
+        if let Some(Value::Bytes(strokes)) =
+            value(effect, roto::KEPT).filter(|_| mn == roto::EFFECT)
+        {
+            props.match_name(roto::STROKES);
+            props.list(b"tdgp", Self(strokes.to_vec()));
+        }
         let builtin = "ADBE Effect Built In Params";
         table.match_name(builtin);
         let mut end = [0; 148];
@@ -1101,6 +1112,9 @@ impl Chunks {
             if mn == puppet::EFFECT {
                 // From before this mark AE takes it for the Legacy engine's.
                 parade.number(b"engv", 2);
+            }
+            if mn == roto::EFFECT {
+                parade.text(string(effect, roto::TEXT).unwrap_or(""));
             }
             parade.list(b"sspc", stream);
         }

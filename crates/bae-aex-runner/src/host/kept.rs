@@ -106,6 +106,7 @@ impl Module {
             sequence: std::ptr::null_mut(),
             first: std::ptr::null_mut(),
             render_only,
+            asks_dialog: Default::default(),
             made_on: (*when, input),
             kept: kept.id,
             pre_renders: Vec::new(),
@@ -205,7 +206,13 @@ impl Module {
                 let made = std::mem::take(&mut frame.arbitrary);
                 self.dispose_arbitrary(made);
             }
-            let made = out?.sequence_data;
+            let out = out?;
+            if cmd == ae::PF_Cmd_SEQUENCE_SETUP as u32 {
+                // (AE does not look at it in GLOBAL_SETUP or SEQUENCE_RESETUP.)
+                let asks = out.out_flags & ae::PF_OutFlag_SEND_DO_DIALOG as i32 != 0;
+                instance.asks_dialog.set(asks);
+            }
+            let made = out.sequence_data;
             // It is set up again once BAE has sent what it asked about the comp's layers.
             if let Some(what) = wanted {
                 self.set_down(made);
@@ -293,7 +300,7 @@ impl Module {
 }
 
 /// A handle of the runner's with `data`.
-fn packed(data: &[u8]) -> ae::PF_Handle {
+pub(super) fn packed(data: &[u8]) -> ae::PF_Handle {
     let handle = new_handle(data.len());
     // SAFETY: a new handle of that size.
     if let Some(b) = unsafe { block(handle) } {

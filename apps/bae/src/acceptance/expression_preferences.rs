@@ -1,3 +1,5 @@
+use egui_kittest::kittest::Queryable as _;
+
 use super::*;
 
 /// EE, both within one frame however slow the machine is: the properties with an expression,
@@ -128,6 +130,33 @@ fn timeline_shows_the_evaluated_expression_error_inline() {
             "{msg}"
         );
     }
+}
+
+/// The magnifier of the bar about expression errors: what is typed next goes to the line of the
+/// error, whatever panel had the keys.
+#[test]
+fn the_magnifier_of_the_error_bar_opens_the_text_at_the_error() {
+    let mut h = gui();
+    new_comp(&mut h);
+    new_solid(&mut h);
+    let path = h.state().layers()[0].clone();
+    h.state_mut().dispatch(Invocation::with_params(
+        "attr.set_expressions",
+        serde_json::json!({
+            "items":[{"path":path,"attr":"transform:rotation","source":"var a = 1;\nnope * a"}]
+        }),
+    ));
+    settle(&mut h);
+    h.state_mut().workspace.focus_panel("project");
+    settle(&mut h);
+    let find = h.get_by_label(bae_ui::tr("Reveal Expression Error"));
+    let find = find.rect().center();
+    click_at(&mut h, find);
+    settle(&mut h);
+    type_text(&mut h, "Q");
+    settle(&mut h);
+    let texts = find_texts(&h, |t| t.contains("Qnope * a"));
+    assert!(!texts.is_empty(), "nothing was typed there");
 }
 
 #[test]

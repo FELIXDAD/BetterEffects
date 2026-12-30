@@ -573,6 +573,7 @@ name = "bae-aex"
 version = "0.2.12"
 dependencies = [
  "bae-aex-host",
+ "bae-anim",
  "bae-app",
  "bae-catalog",
  "bae-color",
@@ -581,6 +582,7 @@ dependencies = [
  "bae-i18n",
  "bae-interop-ae",
  "bae-ipc",
+ "bae-media",
  "bae-model",
  "bae-motion",
  "bae-platform",
@@ -621,7 +623,9 @@ dependencies = [
  "bae-app",
  "bae-gpu",
  "bae-ipc",
+ "bae-media",
  "bae-model",
+ "bae-motion",
  "bae-platform",
  "bae-plugin",
  "bae-render",
@@ -632,6 +636,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "windows",
  "windows-sys 0.61.2",
 ]
 
@@ -1378,6 +1383,7 @@ name = "bae-ui-market"
 version = "0.2.12"
 dependencies = [
  "bae-app",
+ "bae-cep",
  "bae-market",
  "bae-media",
  "bae-model",
@@ -2688,8 +2694,6 @@ dependencies = [
 [[package]]
 name = "exr"
 version = "1.74.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb29d0be702adf92c645d9b2f93472906ba83d400e59f98adb3770ce5c18c2f6"
 dependencies = [
  "bit_field",
  "half",
@@ -6851,8 +6855,6 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 [[package]]
 name = "vello"
 version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "156df70b9435784d93a32b29a0c0a825c28a8b1de69e73f868e0414981974b6d"
 dependencies = [
  "bytemuck",
  "futures-intrusive",
@@ -6910,6 +6912,7 @@ name = "vello_shaders"
 version = "0.12.0"
 dependencies = [
  "bytemuck",
+ "flate2",
  "log",
  "naga",
  "thiserror 2.0.21",

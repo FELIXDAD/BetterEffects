@@ -110,6 +110,7 @@ fn run_hooks() {
             }
         }
     }
+    super::later::deliver();
 }
 
 /// In [`with_idle`]: the active comp is another, or the project is at `stamp`.

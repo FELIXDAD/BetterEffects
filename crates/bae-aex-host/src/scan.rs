@@ -681,6 +681,18 @@ pub struct Found {
     /// Files with a general plug-in (AEGP): what may offer effects a suite
     /// ([`crate::general`]).
     pub general: Vec<PathBuf>,
+    /// Video Copilot's FX Console, if it is among the files: BAE has all it does itself and takes
+    /// over what is set in it. It is started when the user wants it all the same, and never for a
+    /// suite.
+    pub fx_console: Option<PathBuf>,
+}
+
+/// Whether a plug-in is FX Console, by the name it gives itself. (What its file is called, and the
+/// version, say nothing.)
+fn is_fx_console(plugin: &PluginDescriptor) -> bool {
+    let letters = plugin.name.chars().filter(|c| !c.is_whitespace());
+    let name: String = letters.collect();
+    plugin.kind == PluginKind::Aegp && name.eq_ignore_ascii_case("FXConsole")
 }
 
 impl From<Vec<Installed>> for Found {
@@ -728,6 +740,7 @@ pub fn scan(folders: &[PathBuf]) -> Found {
             })
     };
     let (mut skipped, mut unread, mut general) = (shut, Vec::new(), Vec::new());
+    let mut fx_console = None;
     let mut by_name: BTreeMap<String, Vec<Installed>> = BTreeMap::new();
     for path in files {
         if is_cineware(&path) {
@@ -766,6 +779,10 @@ pub fn scan(folders: &[PathBuf]) -> Found {
         let adobes = file.by_adobe && with_adobes_own(&path);
         for (i, d) in file.effects.into_iter().enumerate() {
             let name = d.match_name.as_str().to_owned();
+            if is_fx_console(&d) {
+                fx_console = Some(path.clone());
+                continue;
+            }
             if d.kind == PluginKind::Aegp
                 && d.entry_points.iter().any(|e| e.arch == ARCH)
                 && general.last() != Some(&path)
@@ -808,6 +825,7 @@ pub fn scan(folders: &[PathBuf]) -> Found {
         skipped,
         unread,
         general,
+        fx_console,
     }
 }
 
@@ -1197,6 +1215,26 @@ mod folder_tests {
 #[cfg(test)]
 mod cineware_tests {
     use super::*;
+
+    /// It is known by the name the plug-in has itself, in every version and whatever its file is
+    /// called; an effect of that name is another one.
+    #[test]
+    fn fx_console_is_known_by_its_own_name() {
+        use crate::testing::{pascal_bytes, pipl_props};
+        let is_it = |kind: &[u8; 4], name: &str| {
+            let pipl = pipl_props(&[
+                (b"kind", kind.to_vec()),
+                (b"name", pascal_bytes(name)),
+                (b"ma64", pascal_bytes("PluginMain")),
+                (b"eMNA", pascal_bytes("Another Name")),
+            ]);
+            let read = crate::binary::read_pipl(&pipl, crate::binary::Order::Big);
+            is_fx_console(&read.unwrap())
+        };
+        assert!(is_it(b"AEgx", "FX Console") && is_it(b"AEgx", "FXConsole"));
+        assert!(!is_it(b"AEgx", "FX Console Helper") && !is_it(b"AEgx", "Motion Tools"));
+        assert!(!is_it(b"eFKT", "FX Console"));
+    }
 
     #[test]
     fn cinewares_files_are_known_by_their_name() {

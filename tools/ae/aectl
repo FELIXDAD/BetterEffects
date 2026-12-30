@@ -177,8 +177,13 @@ SAMPLE_LIMIT="${BAE_AE_SAMPLE_LIMIT:-5}"
 sampled() {
   local none="$STATE/no-samples"
   [[ -f "$none" ]] && (( $(date +%s) - $(stat -f %m "$none") < 60 )) && return 1
-  { perl -e 'alarm shift; exec @ARGV' "$SAMPLE_LIMIT" "$SAMPLE" "$1" 1 -mayDie; } 2>/dev/null
-  if [[ $? == 142 ]]; then
+  # (Without -file each one stays in /tmp: 6500 of them, 3.9 GB, on 2026-12-30.)
+  local out="$STATE/sample-$$-$RANDOM.txt" code
+  perl -e 'alarm shift; exec @ARGV' "$SAMPLE_LIMIT" "$SAMPLE" "$1" 1 -mayDie -file "$out" >/dev/null 2>&1
+  code=$?
+  cat "$out" 2>/dev/null
+  rm -f "$out"
+  if [[ $code == 142 ]]; then
     : > "$none"
     log "'sample' does not return; going on without it"
     return 1

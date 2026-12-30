@@ -184,6 +184,20 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
 }
 
+/// A text layer's attribute with what its AE file says of the fonts in it besides their names
+/// ([`font_kinds`]), of those that are not plain Latin ones.
+pub const FONT_KINDS: &str = "ae:fonts";
+
+/// What After Effects tells fonts apart by besides their PostScript names: the script a font is for
+/// (0 Latin, 1 Japanese, 2 traditional Chinese, 3 simplified Chinese, 4 Korean, …) and the kind of its
+/// outlines.
+pub type FontKind = [u8; 2];
+
+/// The fonts of a [`FONT_KINDS`]: `{"PingFangSC-Regular":[3,2]}`.
+pub fn font_kinds(said: &str) -> std::collections::BTreeMap<String, FontKind> {
+    serde_json::from_str(said).unwrap_or_default()
+}
+
 /// Start of a new style in Unicode scalar indices. Its end is the next start.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StyleRun<T> {

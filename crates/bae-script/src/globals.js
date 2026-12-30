@@ -87,4 +87,49 @@
     n = ((parts[0] * 60 + parts[1]) * 60 + parts[2]) * Math.round(fps) + parts[3];
     return sign * n / fps;
   };
+
+  // `JSON`, as scripts find it in AE once one of its own panels has brought it (Libraries and Learn
+  // load json2.js for all): theirs to replace.
+  var json = JSON;
+  function written(holder, key, how, indent) {
+    var v = holder[key];
+    if (v && typeof v === "object" && typeof v.toJSON === "function") v = v.toJSON(key);
+    if (how.asked) v = how.asked.call(holder, key, v);
+    if (v === null || typeof v !== "object" || [Date, String, Number, Boolean].some(function (c) { return v instanceof c; })) {
+      return json.stringify(v);
+    }
+    if (how.inside.indexOf(v) >= 0) throw new TypeError("JSON.stringify: cyclic object");
+    how.inside.push(v);
+    var list = v instanceof Array, inner = indent + how.gap, parts = [];
+    if (list) for (var i = 0; i < v.length; i++) parts.push(written(v, String(i), how, inner) || "null");
+    else (how.names || Object.keys(v)).forEach(function (k) {
+      var text = written(v, k, how, inner);
+      if (text) parts.push(json.stringify(String(k)) + (how.gap ? ": " : ":") + text);
+    });
+    how.inside.pop();
+    var ends = list ? "[]" : "{}";
+    if (!parts.length) return ends;
+    return how.gap ? ends.charAt(0) + "\n" + inner + parts.join(",\n" + inner) + "\n" + indent + ends.charAt(1) :
+      ends.charAt(0) + parts.join(",") + ends.charAt(1);
+  }
+  function asked(holder, key, reviver) {
+    var v = holder[key];
+    if (v && typeof v === "object") Object.keys(v).forEach(function (k) {
+      var to = asked(v, k, reviver);
+      if (to === undefined) delete v[k]; else v[k] = to;
+    });
+    return reviver.call(holder, key, v);
+  }
+  Object.defineProperty(g, "JSON", { configurable: true, writable: true, value: {
+    parse: function (text, reviver) {
+      var v = json.parse(text);
+      return typeof reviver === "function" ? asked({ "": v }, "", reviver) : v;
+    },
+    stringify: function (value, replacer, space) {
+      var gap = typeof space === "number" ? "          ".slice(0, Math.max(0, space)) : typeof space === "string" ? space.slice(0, 10) : "";
+      if (!gap && !replacer) return json.stringify(value);
+      return written({ "": value }, "", { gap: gap, asked: typeof replacer === "function" && replacer,
+        names: replacer instanceof Array && replacer, inside: [] }, "");
+    },
+  } });
 })(globalThis);

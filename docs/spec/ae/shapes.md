@@ -475,15 +475,15 @@ Conventions used in this file: coordinates are AE layer space (x right, y **down
   | Composite (合成) | enum | Below Previous in Same Group | — | — | |
   | Fill Rule (填充规则) | enum | Non-Zero Winding | — | — | Lottie `r` |
   | Type (类型) | enum | Linear | 1 Linear (线性), 2 Radial (径向) | — | `ADBE Vector Grad Type`, Lottie `t` |
-  | Start Point (起始点) | 2D point | (0,0) (UNVERIFIED) | any | px | `ADBE Vector Grad Start Pt`, Lottie `s` |
-  | End Point (结束点) | 2D point | (100,0) (UNVERIFIED) | any | px | `ADBE Vector Grad End Pt`, Lottie `e` |
+  | Start Point (起始点) | 2D point | (0,0) | any | px | `ADBE Vector Grad Start Pt`, Lottie `s` |
+  | End Point (结束点) | 2D point | (100,0) | any | px | `ADBE Vector Grad End Pt`, Lottie `e` |
   | Highlight Length (高光长度) | scalar | 0 | −100–100 (UNVERIFIED) | % | Radial only; Lottie `h` |
   | Highlight Angle (高光角度) | angle | 0 | any | degrees | Radial only; Lottie `a` |
-  | Colors (颜色) | gradient | white→black (UNVERIFIED) | — | — | `ADBE Vector Grad Colors`, Lottie `g`; AE-SHP-025 |
+  | Colors (颜色) | gradient | white→black | — | — | `ADBE Vector Grad Colors`, Lottie `g`; AE-SHP-025 |
   | Scale / Rotation (缩放 / 旋转) | — | identity | — | — | AE 26.x+, AE-SHP-063 (UI position UNVERIFIED) |
   | Opacity (不透明度) | scalar | 100 | 0–100 | % | `ADBE Vector Fill Opacity` |
   - Geometry and stacking exactly as Fill (AE-SHP-016); colour per pixel from AE-SHP-027/028 evaluated in the fill's group space (gradient moves/scales with group transforms).
-  - Shape tools: when a shape is drawn with gradient fill, Start/End are placed relative to the drawn shape (UNVERIFIED: start at shape centre, end at its right edge); with the Pen tool both points start at the layer centre (Adobe).
+  - Shape tools and the Pen: a shape drawn with a gradient has the defaults, whatever its size and kind: Start (0,0), a parametric shape's middle, End (100,0) (AE 26.2.1).
 - **Priority:** P0
 - **Owner:** bae-vector (+ bae-color)
 - **Notes:** Lottie `ty: "gf"`. Since AE 26.x Gradient Fill and Gradient Stroke also carry Scale and Rotation properties (AE-SHP-063). Gradient colours are clipped to [0,1] like solid colours (Adobe). The Colors property cannot be read or set by expressions or scripting in AE (no value type; UNVERIFIED for AE 2024+). Lottie also defines Type 3 Conic, which AE does not produce.
@@ -1106,7 +1106,7 @@ Conventions used in this file: coordinates are AE layer space (x right, y **down
   - Fill/Stroke Options dialog: type buttons None (无), Solid Color (纯色), Linear Gradient (线性渐变), Radial Gradient (径向渐变); Blend Mode; Opacity (%); Preview checkbox.
   - Alt/Option-click the swatch cycles the type None → Solid → Linear → Radial; click the swatch opens the colour picker (Solid) or Gradient Editor (gradients).
   - With shapes selected, changes apply to all selected shapes' corresponding paints (and become the defaults for new shapes); mixed values show "?" in the swatch; setting a value applies it to all.
-  - None means no Fill (or Stroke) attribute is created for new shapes; for existing shapes the attribute is disabled/removed (UNVERIFIED).
+  - None: a new shape has the Fill (or Stroke), but off; of existing shapes it is turned off, not removed (AE 26.2.1). What else changes and what stays: `docs/reference/ae/interaction/tool-fill-stroke.md`.
 - **Priority:** P0
 - **Owner:** bae-ui-motion (+ bae-motion)
 - **Notes:** —

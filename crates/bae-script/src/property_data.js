@@ -194,7 +194,8 @@
     // Text that is a number, true and false, a list of one.
     var text = Array.isArray(v) ? (v.length ? v[0] : 0) : v, n = text === "" ? NaN : Number(text);
     if (n !== n) refuse(call, parameter, Array.isArray(p.value) ? wrongKind(p, v) : text + " is not a number.");
-    if (single(n) < single(least) || single(n) > single(most)) {
+    // (A font axis goes to its end without a word: AE 26.2.1.)
+    if (!/^ADBE Text VF Axis /.test(p._m) && (single(n) < single(least) || single(n) > single(most))) {
       if (Array.isArray(p.value)) refuse(call, parameter, wrongKind(p, v));
       if (call === "setValue" && p.numKeys)
         throw new Error("After Effects error: Can not call setValue() on a property with keyframes. " +

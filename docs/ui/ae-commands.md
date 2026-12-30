@@ -132,6 +132,7 @@
 |---|---|---|---|---|---|---|---|
 | Undo | 196609 | `edit.undo` |  | Ctrl+Z | Cmd+Z | B | ✅ |
 | Redo | 196610 | `edit.redo` |  | Ctrl+Shift+Z | Cmd+Shift+Z | B | ✅ |
+| Quick Apply... | 4294967295 | `motion.edit.quick_apply` |  | Ctrl+Enter | Cmd+Enter | B | ✅ |
 | Cut | 196613 | `edit.cut` |  | Ctrl+X | Cmd+X | B | ✅ |
 | Copy | 196614 | `edit.copy` |  | Ctrl+C | Cmd+C | B | ✅ |
 | Copy with Property Links | 196615 | `motion.edit.copy_with_property_links` |  | Ctrl+Alt+C | Cmd+Opt+C | B | ✅ |
@@ -222,6 +223,8 @@
 | Save Frame As ▸ File... | 15335425 | `motion.comp.save_frame_as_file` |  | Ctrl+Alt+S | Cmd+Opt+S | B | ✅ |
 | Save Frame As ▸ Photoshop Layers... | 15335427 | `motion.comp.save_frame_as_photoshop_layers` |  |  |  | B | ✅ |
 | Save Frame As ▸ ProEXR... | 15335428 | `motion.comp.save_frame_as_proexr` |  |  |  | B | Ⓐ |
+| Keep Frame in Gallery | 4294967295 | `motion.comp.keep_frame` |  |  |  | B | ✅ |
+| Frame Gallery... | 4294967295 | `motion.comp.frame_gallery` |  |  |  | B | ✅ |
 | Pre-render... | 327695 | `motion.comp.pre_render` |  |  |  | B | ✅ |
 | Save Current Preview... | 327696 | `motion.comp.save_current_preview` |  | Ctrl+Pad0 / Ctrl+PadInsert | Control+Shift+C / Cmd+Pad0 / Cmd+PadInsert | B | ✅ |
 | Open in Essential Graphics | 327698 | `motion.comp.open_in_essential_graphics` |  |  |  | E | ✅ |
@@ -642,8 +645,8 @@
 | Render Queue | 524327 | `window.panel` | `{"id":"render_queue","toggle":true}` | Ctrl+Alt+0 | Cmd+Opt+0 | B | ✅ |
 | Footage | 524328 | `window.panel` | `{"id":"footage","toggle":true}` |  |  | E | ✅ |
 | Project | 524329 | `window.panel` | `{"id":"project","toggle":true}` | Ctrl+0 | Cmd+0 | B | ✅ |
-| Create Nulls From Paths.jsx（仅 Windows） | 524331 | `window.panel` | `{"id":"create_nulls_from_paths","toggle":true}` |  |  | B | ✅ |
-| VR Comp Editor.jsx（仅 Windows） | 524338 | `window.panel` | `{"id":"vr_comp_editor","toggle":true}` |  |  | B | ✅ |
+| Create Nulls From Paths.jsx | 524331 | `window.panel` | `{"id":"create_nulls_from_paths","toggle":true}` |  |  | B | ✅ |
+| VR Comp Editor.jsx | 524338 | `window.panel` | `{"id":"vr_comp_editor","toggle":true}` |  |  | B | ✅ |
 
 ### Help
 

@@ -422,8 +422,9 @@ pub(crate) fn layer_tree(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
             children,
         });
     }
-    if let Ok(contents) = layer.child(query::CONTENTS)
-        && stage.has_prim(&contents)
+    // Contents is part of every shape layer. Only the first Add creates its folder.
+    if kind == "shape"
+        && let Ok(contents) = layer.child(query::CONTENTS)
     {
         let mut children = Vec::new();
         shape_nodes(stage, &contents, layer, &mut children);

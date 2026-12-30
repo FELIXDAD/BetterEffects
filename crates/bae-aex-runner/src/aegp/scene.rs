@@ -285,7 +285,10 @@ fn nodes() -> MutexGuard<'static, Nodes> {
 fn sweep() {
     const MANY: usize = 10_000;
     static NEXT: Mutex<usize> = Mutex::new(MANY);
-    let mut next = NEXT.lock().unwrap_or_else(PoisonError::into_inner);
+    // (It is swept already: this is a window of the plug-in's, told something meanwhile.)
+    let Ok(mut next) = NEXT.try_lock() else {
+        return;
+    };
     let layers: Vec<u32> = {
         let nodes = nodes();
         if nodes.all.len() < *next {

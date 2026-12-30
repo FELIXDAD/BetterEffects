@@ -606,6 +606,19 @@ impl CustomSpan {
     }
 }
 
+const HEVC: &str = "H.265 (HEVC)";
+const NO_HEVC: &str = "No H.265 encoder is available. The graphics card may not support it.";
+
+fn format_choice(label: &'static str, available: bool) -> Choice<'static> {
+    if available {
+        Choice::Item(tr(label))
+    } else if label == HEVC {
+        Choice::Unavailable(HEVC, tr(NO_HEVC))
+    } else {
+        Choice::Disabled(tr(label))
+    }
+}
+
 /// QuickTime is a container; the video codec is a separate output setting
 /// (AE's order: Animation first).
 const QT_CODECS: [(ExportFormat, &str); 9] = [
@@ -617,16 +630,8 @@ const QT_CODECS: [(ExportFormat, &str); 9] = [
     (ExportFormat::ProRes4444, "Apple ProRes 4444"),
     (ExportFormat::ProRes4444Xq, "Apple ProRes 4444 XQ"),
     (ExportFormat::QuickTimeH264, "H.264"),
-    (ExportFormat::QuickTimeHevc, "HEVC"),
+    (ExportFormat::QuickTimeHevc, HEVC),
 ];
-
-/// The QuickTime codecs this system can write.
-fn qt_codecs() -> Vec<(ExportFormat, &'static str)> {
-    QT_CODECS
-        .into_iter()
-        .filter(|(f, _)| render_queue::ui_format_available(*f))
-        .collect()
-}
 
 /// What BAE writes for an entry of AE 26's Output Module ▸ Format menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -646,6 +651,7 @@ const AE_FORMATS: &[(&str, AeFormat)] = &[
     ("AVI", AeFormat::Missing),
     ("DPX/Cineon Sequence", AeFormat::Missing),
     ("H.264", AeFormat::Is(ExportFormat::H264)),
+    (HEVC, AeFormat::Is(ExportFormat::Hevc)),
     ("IFF Sequence", AeFormat::Missing),
     ("JPEG Sequence", AeFormat::Is(ExportFormat::Jpeg)),
     ("MP3", AeFormat::Missing),
@@ -670,19 +676,18 @@ fn ae_format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::Wav => "WAV",
         ExportFormat::H264 => "H.264",
-        ExportFormat::Hevc => "HEVC",
+        ExportFormat::Hevc => HEVC,
         _ => "QuickTime",
     }
 }
 
 /// The Format menu for an output now in `current`: each entry's label and
-/// the format picking it switches to (`None`: greyed). BAE's own HEVC movie,
-/// not in AE's menu, is listed after H.264 while the output uses it.
+/// the format picking it switches to (`None`: greyed).
 fn format_menu(current: ExportFormat) -> Vec<(&'static str, Option<ExportFormat>)> {
     let quicktime = if current.is_quicktime() {
         Some(current)
     } else {
-        qt_codecs().first().map(|(f, _)| *f)
+        Some(ExportFormat::QuickTimeAnimation)
     };
     let mut out = Vec::new();
     for &(label, format) in AE_FORMATS {
@@ -692,9 +697,6 @@ fn format_menu(current: ExportFormat) -> Vec<(&'static str, Option<ExportFormat>
             AeFormat::QuickTime => quicktime,
         };
         out.push((label, target));
-        if label == "H.264" && current == ExportFormat::Hevc {
-            out.push(("HEVC", Some(ExportFormat::Hevc)));
-        }
     }
     out
 }
@@ -783,9 +785,8 @@ fn mbps(rate: f64) -> String {
 /// QuickTime codec).
 fn format_summary(format: ExportFormat, bit_rate: f64, constant: bool) -> String {
     if format.is_quicktime() {
-        qt_codecs()
+        QT_CODECS
             .into_iter()
-            .chain(QT_CODECS)
             .find(|(f, _)| *f == format)
             .map(|(_, name)| tr(name).to_owned())
             .unwrap_or_default()
@@ -1136,17 +1137,11 @@ impl OutputModule {
                 dialog::at_x(ui, 105.0);
                 let choices: Vec<Choice<'_>> = menu
                     .iter()
-                    .map(|(label, target)| {
-                        if target.is_some() {
-                            Choice::Item(tr(label))
-                        } else {
-                            Choice::Disabled(tr(label))
-                        }
-                    })
+                    .map(|&(label, target)| format_choice(label, target.is_some()))
                     .collect();
                 let current = ae_format_label(self.o.format);
                 let mut i = menu.iter().position(|(l, _)| *l == current).unwrap_or(0);
-                if dialog::dropdown(ui, "om-format", &mut i, &choices, 200.0).changed()
+                if dialog::searchable_dropdown(ui, "om-format", &mut i, &choices, 200.0).changed()
                     && let Some(Some(format)) = menu.get(i).map(|e| e.1)
                 {
                     self.o.set_format(format);
@@ -1762,6 +1757,7 @@ fn sub_dialog(
 ) -> Option<bool> {
     let id = Id::new("bae-ui-motion.output-module.options");
     let title = match sub {
+        SubDialog::H264 { .. } if opts.format == ExportFormat::Hevc => tr("H.265 (HEVC) Options"),
         SubDialog::H264 { .. } => tr("H.264 Options"),
         SubDialog::QuickTime { .. } => tr("QuickTime Options"),
         SubDialog::Tiff => tr("TIFF Options"),
@@ -1942,7 +1938,12 @@ fn h264_video(
     dialog::group_box(ui, GroupTitle::Text(tr("Encoding Settings")), |ui| {
         dialog::enabled_ui(ui, false, |ui| {
             option_row(ui, 140.0, tr("Performance:"), |ui| {
-                dialog::fixed_dropdown(ui, tr("Performance:"), tr("Hardware Encoding"), 230.0);
+                let mode = if format == ExportFormat::Hevc {
+                    tr("Auto")
+                } else {
+                    tr("Hardware Encoding")
+                };
+                dialog::fixed_dropdown(ui, tr("Performance:"), mode, 230.0);
             });
         });
         ui.add_space(16.0);
@@ -2117,11 +2118,11 @@ fn exr_options(ui: &mut Ui, opts: &mut Opts) {
 fn quicktime_video(ui: &mut Ui, format: &mut ExportFormat, rate: &mut f64, bits: &mut u8) {
     dialog::group_box(ui, GroupTitle::Text(tr("Video Codec")), |ui| {
         option_row(ui, 90.0, tr("Video Codec:"), |ui| {
-            let codecs = qt_codecs();
-            let names: Vec<Choice<'_>> = codecs.iter().map(|&(_, n)| Choice::Item(tr(n))).collect();
-            let mut i = codecs.iter().position(|(f, _)| f == format).unwrap_or(0);
-            if dialog::dropdown(ui, "qt-codec", &mut i, &names, 300.0).changed() {
-                *format = codecs[i].0;
+            let names = QT_CODECS
+                .map(|(f, name)| format_choice(name, render_queue::ui_format_available(f)));
+            let mut i = QT_CODECS.iter().position(|(f, _)| f == format).unwrap_or(0);
+            if dialog::searchable_dropdown(ui, "qt-codec", &mut i, &names, 300.0).changed() {
+                *format = QT_CODECS[i].0;
             }
         });
     });
@@ -2172,7 +2173,14 @@ fn quicktime_video(ui: &mut Ui, format: &mut ExportFormat, rate: &mut f64, bits:
 
 /// HEVC's profile: Main (8 bits) or Main 10 (10 bits per channel).
 fn hevc_profile(ui: &mut Ui, bits: &mut u8, width: f32) {
-    let choices = [Choice::Item("Main"), Choice::Item("Main 10")];
+    let main10 = Choice::Item("Main 10");
+    #[cfg(windows)]
+    let main10 = if bae_media::media_foundation::MfWriterFormat::software_hevc_only() {
+        Choice::Unavailable("Main 10", tr("This encoder only supports 8-bit HEVC."))
+    } else {
+        main10
+    };
+    let choices = [Choice::Item("Main"), main10];
     let mut i = usize::from(*bits > 8);
     if dialog::dropdown(ui, "hevc-profile", &mut i, &choices, width).changed() {
         *bits = if i == 1 { 10 } else { 8 };
@@ -2358,6 +2366,9 @@ pub(crate) const STRINGS: &[&str] = &[
     "LZW Compression",
     "IBM PC Byte Order",
     "H.264 Options",
+    "H.265 (HEVC) Options",
+    NO_HEVC,
+    "This encoder only supports 8-bit HEVC.",
     "QuickTime Options",
     "Export Settings",
     "Export Captions",
@@ -2404,6 +2415,22 @@ pub(crate) const STRINGS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hevc_follows_h264_even_without_an_encoder() {
+        let label = "H.265 (HEVC)";
+        let hevc = ExportFormat::Hevc;
+        let target = render_queue::ui_format_available(hevc).then_some(hevc);
+        for current in [ExportFormat::H264, ExportFormat::Png, hevc] {
+            let menu = format_menu(current);
+            let h264 = menu.iter().position(|e| e.0 == "H.264").unwrap();
+            assert_eq!(menu[h264 + 1], (label, target));
+            assert_eq!(menu.iter().filter(|e| e.0 == label).count(), 1);
+        }
+        assert_eq!(ae_format_label(hevc), label);
+        assert_eq!(hevc.extension(), "mp4");
+        assert!(QT_CODECS.contains(&(ExportFormat::QuickTimeHevc, label)));
+    }
 
     /// H.264 Options ▸ Bitrate Encoding: a click on CBR picks it, a click on
     /// VBR, 1 pass picks that again, and the summary line says which.
