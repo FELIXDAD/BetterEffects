@@ -1672,6 +1672,11 @@ impl Shell {
             "motion.edit.purge" => self.purge(inv.params.get("what").and_then(|w| w.as_str())),
             _ => match self.run_watched(&mut inv) {
                 Outcome::Changed => {
+                    if let Some(recent) =
+                        self.app.resource::<bae_ui_motion::import::RecentFootage>()
+                    {
+                        recent.imported(&inv);
+                    }
                     let notes = self.document.take_edit_notes();
                     if let Some(taken) = self.app.resource::<Arc<crate::agent_feed::TakeOvers>>() {
                         taken.record(&notes);
@@ -4570,6 +4575,7 @@ impl Shell {
             }
             #[cfg(windows)]
             win_keys::follow(workspace.keymap());
+            menu.sync_recent_footage(resources);
             menu.sync_recent_presets(resources);
             menu.sync_workspace_titles(workspace);
             // File ▸ Branches ▸ Switch To, when the lines or the edited one changed.

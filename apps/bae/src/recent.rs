@@ -10,7 +10,7 @@ use bae_model::ColdSort as _;
 use serde::{Deserialize, Serialize};
 
 /// How many projects the list keeps.
-const KEPT: usize = 20;
+pub(crate) const KEPT: usize = 20;
 const FILE_NAME: &str = "recent-projects.json";
 
 /// One project of the list.

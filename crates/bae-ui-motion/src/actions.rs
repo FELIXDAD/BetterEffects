@@ -2955,6 +2955,17 @@ fn go_to(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) {
         let mut s = session.lock();
         s.open_comp(&comp);
         if let Some(layer) = query::owning_layer(stage, &path) {
+            if inv.params["reveal_usage"] == true {
+                s.deselect_all();
+                let t = query::layer_timing(stage, &layer);
+                let span = t.in_point.min(t.out_point)..t.in_point.max(t.out_point);
+                if !span.contains(&s.time(&comp))
+                    && let Some(info) = query::comp_info(stage, &comp)
+                {
+                    s.set_time(&info, span.start);
+                }
+                cx.open_panel("composition");
+            }
             s.hidden_rows.remove(&layer);
             s.selected_layers = vec![layer.clone()];
             if let Some(attr) = attr {
@@ -3588,7 +3599,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             return true;
         }
         ids::IMPORT_FILE => {
-            if let Some(paths) = inv.params.get("paths") {
+            if let Some(path) = inv.params.get("recent").and_then(|v| v.as_str()) {
+                crate::import::import_recent(cx, session, std::path::Path::new(path));
+            } else if let Some(paths) = inv.params.get("paths") {
                 if let Ok(paths) = serde_json::from_value::<Vec<std::path::PathBuf>>(paths.clone())
                 {
                     crate::import::import_paths(cx, &paths, None);

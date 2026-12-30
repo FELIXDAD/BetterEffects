@@ -95,6 +95,10 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
             &mut app,
             std::sync::Arc::new(bae_host::aep::write_preset),
         );
+        app.insert_resource(bae_ui_motion::import::RecentFootage::load(
+            dirs.state_file("recent-footage.json"),
+            crate::recent::KEPT,
+        ));
         bae_ui_motion::register_recent_presets(&mut app, dirs.state_file("recent-presets.json"));
     }
     let prefs = std::sync::Arc::new(if global.smoke_test.is_some() {
