@@ -127,3 +127,20 @@ BAE 建设备时开了 `memory_budget_thresholds.for_resource_creation = 95`（`
 - `budget_at_most(字节)`：把额度当成不超过这么多，用来在大显卡和没有显卡的机器上试。
 
 测试：`crates/bae-render/tests/small_card.rs`（只在 Windows 上跑）。
+
+## DX12：采样器写死位置，不再查表
+
+着色器读贴图要用采样器。上游把所有采样器放在一张表里，每个绑定组另建一小块缓冲，里面是编号；着色器先读编号，再去表里取：`nagaSamplerHeap[nagaGroup0SamplerIndexArray[0]]`。编译时看不出用的是哪一个，系统的软件显卡（WARP，没有显卡、虚拟机和远程桌面时用它）就一个像素一个像素地取：一张贴图铺满窗口，一个像素 136 到 145 纳秒。写死位置以后是 4 到 6 纳秒，图一样。把编号放进常量缓冲没有用（139 到 161 纳秒），必须是着色器里的字面量。
+
+改了什么：
+
+- `src/dx12/device.rs` 的 `samplers_by_register`：naga 写完 HLSL 后，把上面那种写法换成 `SamplerState 名字 : register(s0, space1)`，序号是它在组里的位置，space 是组号。大表和编号缓冲的声明都去掉。
+- `create_pipeline_layout`：有采样器的绑定组各有一张自己的采样器表。根签名因此每组多 4 字节，少掉整张大表的 4 字节。
+- `src/dx12/sampler.rs`：绑定组的几个采样器在堆里挨着放，同样的一组只放一份，没有人用了就让出来。堆的上限是 2048 个；上游算的是不同的采样器有几个，这里算的是不同的组合占几个。BAE 只在十几处建采样器，离上限很远。
+- 每个带采样器的绑定组少建一块缓冲。
+
+所有显卡都用同一种写法：发布包里的预编译着色器按 HLSL 文字找，打包机没有显卡，两种写法就得各存一份。
+
+不支持采样器数组（`binding_array<sampler>`），建布局时直接停下；BAE 没有用。升级 wgpu 时，看 naga 的 `back/hlsl/writer.rs` 的 `write_global_sampler` 还是不是这样写。
+
+测试：`crates/bae-gpu/tests/samplers.rs`。

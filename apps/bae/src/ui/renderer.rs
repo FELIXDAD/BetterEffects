@@ -6,6 +6,8 @@ use std::sync::Arc;
 use bae_gpu::viewport::{ViewportTextureId, ViewportTextureRegistry};
 use bae_gpu::{GpuContext, wgpu};
 
+use super::kept::{self, Piece};
+
 /// What one egui pass produced that the renderer needs.
 pub struct UiOutput {
     /// Shapes to tessellate.
@@ -14,6 +16,8 @@ pub struct UiOutput {
     pub textures_delta: egui::TexturesDelta,
     /// Scale of the pass.
     pub pixels_per_point: f32,
+    /// `shapes` as they are drawn, once somebody looked ([`UiRenderer::looks_new`]).
+    pub drawn: Option<Vec<egui::ClippedPrimitive>>,
 }
 
 /// Draws egui output into any texture view of the configured format, on the
@@ -40,6 +44,36 @@ pub struct UiRenderer {
     offscreen: Option<wgpu::Texture>,
     /// The value of white in the window's extended space ([`Self::set_white`]).
     white: f32,
+    /// Where the processor draws the windows ([`GpuContext::is_software`]), their pictures
+    /// stay, one per size, the last used last: only what changed is drawn ([`kept`]).
+    /// `None` on any graphics card.
+    kept: Option<Vec<Kept>>,
+    /// What egui's own images are now, for those pictures.
+    images: kept::Versions,
+}
+
+/// So many windows' pictures stay, at most: the main one's and those of floating panels.
+const KEPT: usize = 4;
+
+/// The picture of a window as it was drawn last, and of what.
+struct Kept {
+    texture: wgpu::Texture,
+    pieces: Vec<Piece>,
+    ppp: f32,
+    ground: egui::Color32,
+}
+
+impl UiOutput {
+    /// Its shapes as they are drawn, in the colors of Preferences > Appearance > Skin and
+    /// Color Theme.
+    fn take_drawn(&mut self, ctx: &egui::Context) -> Vec<egui::ClippedPrimitive> {
+        self.drawn.take().unwrap_or_else(|| {
+            let shapes = std::mem::take(&mut self.shapes);
+            let mut jobs = ctx.tessellate(shapes, self.pixels_per_point);
+            bae_ui::theme::apply_appearance(&mut jobs);
+            jobs
+        })
+    }
 }
 
 impl UiRenderer {
@@ -66,6 +100,8 @@ impl UiRenderer {
             windows: 1,
             offscreen: None,
             white: 1.0,
+            kept: gpu.is_software().then(Vec::new),
+            images: HashMap::new(),
         }
     }
 
@@ -182,6 +218,7 @@ impl UiRenderer {
     pub fn sync_viewports(&mut self, gpu: &GpuContext, registry: &ViewportTextureRegistry) {
         let generation = registry.generation();
         if self.synced_generation == Some(generation) {
+            self.look_at_pictures(registry);
             return;
         }
         let entries = registry.snapshot();
@@ -245,6 +282,23 @@ impl UiRenderer {
             self.hdr = None;
         }
         self.synced_generation = Some(generation);
+        self.look_at_pictures(registry);
+    }
+
+    /// What the viewers' textures show now, where the windows' pictures stay ([`Self::kept`]).
+    fn look_at_pictures(&mut self, registry: &ViewportTextureRegistry) {
+        if self.kept.is_none() {
+            return;
+        }
+        let ours = |id: &egui::TextureId| matches!(id, egui::TextureId::Managed(_));
+        self.images.retain(|id, _| ours(id));
+        for entry in registry.snapshot() {
+            if let (Some(texture), Some((id, _))) = (entry.texture, self.viewports.get(&entry.id)) {
+                // (Neither goes back.)
+                let version = (texture.generation << 32) + texture.redrawn;
+                self.images.insert(*id, version);
+            }
+        }
     }
 
     /// Applies texture uploads and frees without drawing (a skipped frame must
@@ -258,6 +312,11 @@ impl UiRenderer {
     pub fn upload_textures(&mut self, gpu: &GpuContext, delta: &mut egui::TexturesDelta) {
         // epaint asserts that every delta is consumed, so drain rather than iterate.
         for (id, images) in delta.set.drain() {
+            // (A part of the font's image is for new characters: the others stay as they are.)
+            let font = id == egui::TextureId::default();
+            if !font || images.iter().any(|image| image.pos.is_none()) {
+                *self.images.entry(id).or_default() += 1;
+            }
             for image in &images {
                 self.renderer
                     .update_texture(gpu.device(), gpu.queue(), id, image);
@@ -267,6 +326,7 @@ impl UiRenderer {
 
     fn free_textures(&mut self, delta: &mut egui::TexturesDelta) {
         for id in delta.free.drain() {
+            self.images.remove(&id);
             self.renderer.free_texture(&id);
         }
     }
@@ -285,10 +345,8 @@ impl UiRenderer {
         let device = gpu.device();
         let queue = gpu.queue();
         self.upload_textures(gpu, &mut output.textures_delta);
-        let mut paint_jobs = egui_ctx.tessellate(output.shapes, output.pixels_per_point);
-        // Preferences > Appearance > Skin and Color Theme, the window behind
-        // the panels included.
-        bae_ui::theme::apply_appearance(&mut paint_jobs);
+        let mut paint_jobs = output.take_drawn(egui_ctx);
+        // (The window behind the panels has the theme's color, too.)
         let clear = bae_ui::theme::shade(clear);
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels,
@@ -313,6 +371,11 @@ impl UiRenderer {
         };
         // (On a lost device it ends the program. The window gets another one after this.)
         if gpu.notice_loss() {
+            return;
+        }
+        if self.keeps(target, size_in_pixels, extended) {
+            self.draw_changes(gpu, encoder, &paint_jobs, target, clear, &screen);
+            self.free_textures(&mut output.textures_delta);
             return;
         }
         let mut commands =
@@ -353,6 +416,143 @@ impl UiRenderer {
         commands.push(encoder.finish());
         queue.submit(commands);
         self.free_textures(&mut output.textures_delta);
+    }
+
+    /// Whether a window of `size` that shows the last picture of that size looks other than
+    /// `output`. Always, where its pictures do not stay.
+    pub fn looks_new(
+        &mut self,
+        gpu: &GpuContext,
+        egui_ctx: &egui::Context,
+        output: &mut UiOutput,
+        size: [u32; 2],
+        ground: egui::Color32,
+    ) -> bool {
+        if self.kept.is_none() || self.hdr.is_some() {
+            return true;
+        }
+        self.upload_textures(gpu, &mut output.textures_delta);
+        let ppp = output.pixels_per_point;
+        let jobs = output.take_drawn(egui_ctx);
+        let ground = bae_ui::theme::shade(ground);
+        let pieces = kept::pieces(&jobs, ppp, size, &self.images);
+        output.drawn = Some(jobs);
+        let last = self.kept.iter().flatten().rfind(|k| {
+            let of = [k.texture.width(), k.texture.height()];
+            of == size && k.ppp == ppp && k.ground == ground
+        });
+        last.is_none_or(|k| k.pieces != pieces)
+    }
+
+    /// Whether what is drawn into `target` is put together from the picture there was.
+    fn keeps(&self, target: &wgpu::TextureView, size: [u32; 2], extended: bool) -> bool {
+        let to = target.texture();
+        self.kept.is_some()
+            && !extended
+            && self.hdr.is_none()
+            && to.format() == self.format
+            && [to.width(), to.height()] == size
+            && to.usage().contains(wgpu::TextureUsages::COPY_DST)
+    }
+
+    /// [`Self::render`] of what changed since the last picture of this size, and the rest
+    /// from there. (Two windows of one size take turns: each is what changed of the other.)
+    fn draw_changes(
+        &mut self,
+        gpu: &GpuContext,
+        mut encoder: wgpu::CommandEncoder,
+        jobs: &[egui::ClippedPrimitive],
+        target: &wgpu::TextureView,
+        ground: egui::Color32,
+        screen: &egui_wgpu::ScreenDescriptor,
+    ) {
+        let window = screen.size_in_pixels;
+        let ppp = screen.pixels_per_point;
+        let pieces = kept::pieces(jobs, ppp, window, &self.images);
+        let all = self.kept.as_mut().expect("asked before");
+        let place = all.iter().position(|k| {
+            let size = [k.texture.width(), k.texture.height()];
+            size == window && k.texture.format() == self.format
+        });
+        let before = place.map(|i| all.remove(i));
+        let texture = before.as_ref().map_or_else(
+            || {
+                gpu.device().create_texture(&wgpu::TextureDescriptor {
+                    label: Some("bae.ui.kept"),
+                    size: target.texture().size(),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: self.format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                })
+            },
+            |k| k.texture.clone(),
+        );
+        let whole = kept::size([0, 0, window[0] as i32, window[1] as i32]);
+        let parts = before
+            .filter(|k| k.ppp == ppp && k.ground == ground && ground.is_opaque())
+            .map(|k| kept::changed(&k.pieces, &pieces))
+            .filter(|parts| parts.iter().map(|p| kept::size(*p)).sum::<i64>() < whole * 3 / 4);
+        let (load, few);
+        let jobs = match &parts {
+            Some(parts) => {
+                load = wgpu::LoadOp::Load;
+                let within = |part: &_| kept::within(*part, jobs, &pieces, ppp, ground);
+                few = parts.iter().flat_map(within).collect::<Vec<_>>();
+                &few[..]
+            }
+            None => {
+                load = wgpu::LoadOp::Clear(clear_color(ground, self.format));
+                jobs
+            }
+        };
+        let share = parts
+            .as_ref()
+            .map_or(whole, |p| p.iter().map(|p| kept::size(*p)).sum());
+        let share = share as f64 / whole as f64;
+        tracing::debug!(target: "bae_frame", share, pieces = jobs.len(), "what changed is drawn");
+        let (device, queue) = (gpu.device(), gpu.queue());
+        let mut commands = Vec::new();
+        if !jobs.is_empty() || parts.is_none() {
+            commands = self
+                .renderer
+                .update_buffers(device, queue, &mut encoder, jobs, screen);
+            let view = texture.create_view(&Default::default());
+            let mut pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("bae.ui.kept"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            self.renderer.render(&mut pass, jobs, screen);
+        }
+        encoder.copy_texture_to_texture(
+            texture.as_image_copy(),
+            target.texture().as_image_copy(),
+            texture.size(),
+        );
+        commands.push(encoder.finish());
+        queue.submit(commands);
+        let all = self.kept.as_mut().expect("as before");
+        all.push(Kept {
+            texture,
+            pieces,
+            ppp,
+            ground,
+        });
+        let more = all.len().saturating_sub(KEPT);
+        all.drain(..more);
     }
 }
 
@@ -1020,6 +1220,7 @@ mod tests {
             shapes: Vec::new(),
             textures_delta: first.textures_delta,
             pixels_per_point: 1.0,
+            drawn: None,
         };
         renderer.render(
             gpu,
@@ -1036,6 +1237,124 @@ mod tests {
                 [0, 1, 2, 3].map(|i| half(u16::from_le_bytes([px[2 * i], px[2 * i + 1]])))
             }
             _ => [px[2], px[1], px[0], px[3]].map(|v| f32::from(v) / 255.0),
+        }
+    }
+
+    /// The window put together from what changed looks as if all of it was drawn, byte by
+    /// byte: things that move, text that changes and uses new characters, a picture with
+    /// other pixels in the same texture, something that goes.
+    #[test]
+    fn a_picture_that_stays_is_the_one_drawn_whole() {
+        use wgpu::TextureUsages as U;
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let texture = |size: [u32; 2], format, usage| {
+            gpu.device().create_texture(&wgpu::TextureDescriptor {
+                label: Some("test"),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let registry = ViewportTextureRegistry::new();
+        let id = registry.create("picture");
+        let seen = U::TEXTURE_BINDING | U::COPY_DST;
+        let picture = texture([8, 8], wgpu::TextureFormat::Rgba8Unorm, seen);
+        let paint = |color: [u8; 4]| {
+            let layout = wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(32),
+                rows_per_image: None,
+            };
+            let to = picture.as_image_copy();
+            let pixels = color.repeat(64);
+            (gpu.queue()).write_texture(to, &pixels, layout, picture.size());
+        };
+        paint([250, 200, 20, 255]);
+        (registry.publish(id, &picture, wgpu::FilterMode::Nearest)).unwrap();
+        for ppp in [1.0, 1.5] {
+            let (mut parts, mut whole) =
+                (UiRenderer::new(&gpu, format), UiRenderer::new(&gpu, format));
+            (parts.kept, whole.kept) = (Some(Vec::new()), None);
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(ppp);
+            let size = [420.0, 300.0].map(|n: f32| (n * ppp) as u32);
+            let mut drawn = 0;
+            for step in 0..20_u8 {
+                if step % 5 == 3 {
+                    paint([20, step * 12, 220, 255]);
+                    registry.redrawn(id);
+                }
+                parts.sync_viewports(&gpu, &registry);
+                whole.sync_viewports(&gpu, &registry);
+                let handle = registry.display_handle(id).unwrap();
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(420.0, 300.0),
+                    )),
+                    ..Default::default()
+                };
+                let out = ctx.run_ui(input, |ui| {
+                    ui.heading("What stays");
+                    // (Every second picture is the one before.)
+                    let step = f32::from(step / 2);
+                    ui.label(format!("Frame {step}"));
+                    ui.label(if step > 5.0 { "Ω ж ẞ" } else { "abc" });
+                    let at =
+                        |x, y, w, h| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+                    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                    let texture = egui::TextureId::User(handle);
+                    let painter = ui.painter();
+                    painter.image(
+                        texture,
+                        at(200.0, 90.0, 120.0, 90.0),
+                        uv,
+                        egui::Color32::WHITE,
+                    );
+                    if step != 7.0 {
+                        let color = egui::Color32::from_rgba_unmultiplied(200, 90, 30, 120);
+                        painter.rect_filled(at(20.3 + step * 23.0, 120.0, 60.0, 40.0), 6.0, color);
+                    }
+                });
+                let pictures = [&mut parts, &mut whole].map(|renderer| {
+                    let target = texture(
+                        size,
+                        format,
+                        U::RENDER_ATTACHMENT | U::COPY_SRC | U::COPY_DST,
+                    );
+                    let output = UiOutput {
+                        shapes: out.shapes.clone(),
+                        textures_delta: out.textures_delta.clone(),
+                        pixels_per_point: out.pixels_per_point,
+                        drawn: None,
+                    };
+                    let view = target.create_view(&Default::default());
+                    let ground = egui::Color32::from_gray(30);
+                    renderer.render(&gpu, &ctx, output, &view, size, ground);
+                    bae_gpu::transfer::read_texture(&gpu, &target).unwrap()
+                });
+                let same = |x, y| pictures[0].pixel(x, y) == pictures[1].pixel(x, y);
+                let other = (0..size[1]).flat_map(|y| (0..size[0]).map(move |x| (x, y)));
+                let other: Vec<_> = other.filter(|(x, y)| !same(*x, *y)).take(5).collect();
+                assert!(other.is_empty(), "{ppp}, picture {step}: {other:?}");
+                drawn += 1;
+                // (Whatever is not taken is asked for by epaint.)
+                let mut left = out.textures_delta;
+                left.set.drain().for_each(drop);
+                left.free.drain().for_each(drop);
+            }
+            assert_eq!(drawn, 20);
         }
     }
 
@@ -1077,6 +1396,7 @@ mod tests {
                     shapes: Vec::new(),
                     textures_delta: first.take().unwrap_or_default(),
                     pixels_per_point: 1.0,
+                    drawn: None,
                 };
                 renderer.render(
                     &gpu,
@@ -1176,6 +1496,7 @@ mod tests {
                     shapes: Vec::new(),
                     textures_delta: first.take().unwrap_or_default(),
                     pixels_per_point: 1.0,
+                    drawn: None,
                 };
                 let view = texture.create_view(&Default::default());
                 // (A pipeline of another format panics here.)
@@ -1311,6 +1632,7 @@ mod tests {
                     shapes: Vec::clone(&shapes),
                     textures_delta: textures.take().unwrap_or_default(),
                     pixels_per_point: 1.0,
+                    drawn: None,
                 },
                 &target.create_view(&Default::default()),
                 [8, 8],
@@ -1367,6 +1689,7 @@ mod tests {
                     shapes: shapes.clone(),
                     textures_delta: first.take().unwrap_or_default(),
                     pixels_per_point: 1.0,
+                    drawn: None,
                 };
                 let view = target.create_view(&Default::default());
                 renderer.render(&gpu, &ctx, output, &view, [8, 8], egui::Color32::BLACK);

@@ -139,6 +139,10 @@ fn starts_for_its_user() -> bool {
     set(FIRST_START_ENV) || !set(bae_platform::dirs::HOME_ENV) && !measures
 }
 
+/// How long after a picture the processor had no time for the window asks again, without a
+/// graphics card.
+const SOFTWARE_AGAIN: Duration = Duration::from_millis(30);
+
 /// [`CROWDED_NOTICE`] with its numbers.
 fn crowded_notice(crowded: &bae_media::memory::Crowded) -> String {
     let gb = |bytes: u64| format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64);
@@ -1193,6 +1197,9 @@ struct WindowView {
     egui_state: egui_winit::State,
     viewport_info: egui::ViewportInfo,
     renderer: UiRenderer,
+    /// Which images of the window ([`WindowSurface::made`]), of which size, have the
+    /// renderer's last picture; `None`: none yet.
+    shown: Option<(u64, [u32; 2])>,
     status: StatusInfo,
     lost_subscription: DeviceLostSubscription,
     /// Screenshot replies for the next frame's input (the eyedropper).
@@ -1482,6 +1489,7 @@ impl Shell {
             egui_state,
             viewport_info,
             renderer,
+            shown: None,
             status,
             lost_subscription,
             screenshots: Vec::new(),
@@ -4298,6 +4306,7 @@ impl Shell {
                             shapes,
                             textures_delta: Default::default(),
                             pixels_per_point,
+                            drawn: None,
                         },
                         frame.view(),
                         [width, height],
@@ -4692,10 +4701,11 @@ impl Shell {
         } else {
             (output.textures_delta, None)
         };
-        let ui_output = UiOutput {
+        let mut ui_output = UiOutput {
             shapes: output.shapes,
             textures_delta: main_textures,
             pixels_per_point: output.pixels_per_point,
+            drawn: None,
         };
         // Set: the panels that are open, where the page of a closed one is still seen.
         #[cfg(any(target_os = "macos", windows))]
@@ -4734,7 +4744,20 @@ impl Shell {
         // is not relied on: if the one that ends it did not come, the old
         // picture would stay for good (#1160).
         let before = Instant::now();
-        let frame = if hidden {
+        // Where the processor draws, a picture that looks as the one before is left out. (Once
+        // a second it is shown all the same: nothing depends on this for long.)
+        let shown = Some((view.surface.made(), [width, height]));
+        let lately = self
+            .last_present
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(1));
+        let stays = lately && !hidden && self.smoke.is_none() && view.shown == shown;
+        let stays = stays && screenshots.is_empty();
+        let stays = stays && {
+            let (gpu, ctx) = (&view.gpu, &view.egui_ctx);
+            let size = [width, height];
+            !(view.renderer).looks_new(gpu, ctx, &mut ui_output, size, background)
+        };
+        let frame = if hidden || stays {
             Ok(None)
         } else {
             view.surface.acquire()
@@ -4782,6 +4805,7 @@ impl Shell {
                     view.surface.handle_suboptimal();
                 }
                 presented = true;
+                view.shown = Some((view.surface.made(), [width, height]));
             }
             result => {
                 match result {
@@ -4795,9 +4819,17 @@ impl Shell {
                     Err(GpuError::DeviceLost(_)) => device_lost = true,
                     Err(error) => tracing::warn!("frame skipped: {error}"),
                     // (macOS says the same of a window it does not show.)
-                    Ok(_) if cfg!(windows) && !hidden && view.surface.behind() => {
+                    Ok(_) if cfg!(windows) && !hidden && !stays && view.surface.behind() => {
                         tracing::debug!("the GPU is behind: this frame is left out");
-                        view.window.request_redraw();
+                        match view.gpu.is_software() {
+                            // (Asking all the time is work for the same processor.)
+                            true => {
+                                let at = Instant::now() + SOFTWARE_AGAIN;
+                                let other = self.repaint_at.unwrap_or(at);
+                                self.repaint_at = Some(at.min(other));
+                            }
+                            false => view.window.request_redraw(),
+                        }
                     }
                     Ok(_) => {}
                 }
@@ -5470,6 +5502,7 @@ fn screenshot(
             shapes,
             textures_delta: Default::default(),
             pixels_per_point,
+            drawn: None,
         },
         &texture.create_view(&Default::default()),
         size,

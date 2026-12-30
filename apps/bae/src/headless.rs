@@ -373,6 +373,7 @@ fn render_offscreen(
                 shapes: output.shapes,
                 textures_delta: output.textures_delta,
                 pixels_per_point: output.pixels_per_point,
+                drawn: None,
             },
             &view,
             size,

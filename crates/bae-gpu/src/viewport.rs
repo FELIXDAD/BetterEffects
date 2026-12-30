@@ -20,7 +20,8 @@
 //! display encoding expected by the UI (the color workstream's display
 //! transform runs before publishing). Republish (same id) whenever the texture
 //! object changes (resize, new allocation); rendering new pixels into the same
-//! texture needs no republish.
+//! texture needs no republish, but is said ([`ViewportTextureRegistry::redrawn`]): a window
+//! that keeps its picture draws again only what changed.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -59,6 +60,8 @@ pub struct ViewportTexture {
     pub filter: wgpu::FilterMode,
     /// Bumped on every publish; consumers re-register when it changes.
     pub generation: u64,
+    /// How often other pixels were rendered into it since ([`ViewportTextureRegistry::redrawn`]).
+    pub redrawn: u64,
 }
 
 /// Errors from [`ViewportTextureRegistry::publish`].
@@ -196,8 +199,17 @@ impl ViewportTextureRegistry {
             format,
             filter,
             generation,
+            redrawn: 0,
         });
         Ok(())
+    }
+
+    /// The published texture of `id` has other pixels now. Does not bump the generation.
+    pub fn redrawn(&self, id: ViewportTextureId) {
+        let mut state = self.state.lock();
+        if let Some(texture) = state.slots.get_mut(&id).and_then(|s| s.texture.as_mut()) {
+            texture.redrawn += 1;
+        }
     }
 
     /// Change sampling on a published image without rendering or copying it again.

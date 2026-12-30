@@ -21,36 +21,23 @@ in the same heap, and they need to be contiguous within that heap.
 This is not a problem for the SRV/CBV/UAV heap as it can be sized into
 the millions of entries. However the sampler heap is limited to 2048 entries.
 
-In order to work around this limitation, we refer to samplers indirectly by index.
-The entire sampler heap is bound at once and a buffer containing all sampler indexes
-for that bind group is bound. The shader then uses the index to look up the sampler
-in the heap. To help visualize this, the generated HLSL looks like this:
+BAE: bind groups with the same samplers share one place in that heap, and each group
+with samplers has a descriptor table of its own ([`sampler::SamplerHeap`]). Shaders name
+a sampler by its register: its place in the group, in the space of the group's number.
 
 ```wgsl
 @group(0) @binding(2) var myLinearSampler: sampler;
 @group(1) @binding(1) var myAnisoSampler: sampler;
-@group(1) @binding(4) var myCompSampler: sampler;
+@group(1) @binding(4) var myCompSampler: sampler_comparison;
 ```
 
 ```cpp
-// These bindings alias the same descriptors. Depending on the type, the shader will use the correct one.
-SamplerState nagaSamplerHeap[2048]: register(s0, space0);
-SamplerComparisonState nagaComparisonSamplerHeap[2048]: register(s2048, space1);
-
-StructuredBuffer<uint> nagaGroup0SamplerIndexArray : register(t0, space0);
-StructuredBuffer<uint> nagaGroup1SamplerIndexArray : register(t1, space0);
-
-// Indexes into group 0 index array
-static const SamplerState myLinearSampler = nagaSamplerHeap[nagaGroup0SamplerIndexArray[0]];
-
-// Indexes into group 1 index array
-static const SamplerState myAnisoSampler = nagaSamplerHeap[nagaGroup1SamplerIndexArray[0]];
-static const SamplerComparisonState myCompSampler = nagaComparisonSamplerHeap[nagaGroup1SamplerIndexArray[1]];
+SamplerState myLinearSampler : register(s0, space0);
+SamplerState myAnisoSampler : register(s0, space1);
+SamplerComparisonState myCompSampler : register(s1, space1);
 ```
 
-Without this transform we would need separate set of sampler descriptors for each unique combination of samplers
-in a bind group. This results in a lot of duplication and makes it easy to hit the 2048 limit. With the transform
-the limit is merely 2048 unique samplers in existence, which is much more reasonable.
+Upstream refers to samplers by a number read from a buffer instead, see `BAE-PATCH.md`.
 
 ## Resource binding
 
@@ -84,11 +71,11 @@ mod dcomp;
 mod descriptor;
 mod device;
 mod device_creation;
+mod fxc_cache;
 mod instance;
 mod pipeline_desc;
 mod sampler;
 mod shader_compilation;
-mod fxc_cache;
 pub use fxc_cache::{bake_fxc_into, set_fxc_cache_directory};
 pub use suballocation::{
     budget_at_most, in_computers_memory, lend, made_in_computers_memory, only_on_the_card,
@@ -927,8 +914,6 @@ enum RootElement {
     Immediates,
     SpecialConstants(SpecialConstants),
     DescriptorTable(Direct3D12::D3D12_GPU_DESCRIPTOR_HANDLE),
-    /// Descriptor table referring to the entire sampler heap.
-    SamplerHeapDescriptorTable,
     /// Root descriptor for a uniform buffer binding that has a dynamic offset.
     DynamicUniformBuffer {
         address: Direct3D12::D3D12_GPU_DESCRIPTOR_HANDLE,
@@ -976,7 +961,6 @@ impl PassState {
                 total_root_elements: 0,
                 special_constants: None,
                 immediates_info: None,
-                sampler_heap_root_index: None,
             },
             root_elements: [RootElement::Empty; MAX_ROOT_ELEMENTS],
             immediates: [0; MAX_IMMEDIATES],
@@ -1203,7 +1187,6 @@ unsafe impl Sync for TextureView {}
 
 #[derive(Debug)]
 pub struct Sampler {
-    index: sampler::SamplerIndex,
     desc: Direct3D12::D3D12_SAMPLER_DESC,
 }
 
@@ -1256,15 +1239,9 @@ enum DynamicBuffer {
 }
 
 #[derive(Debug)]
-struct SamplerIndexBuffer {
-    buffer: Direct3D12::ID3D12Resource,
-    allocation: suballocation::Allocation,
-}
-
-#[derive(Debug)]
 pub struct BindGroup {
     handle_views: Option<descriptor::DualHandle>,
-    sampler_index_buffer: Option<SamplerIndexBuffer>,
+    samplers: Option<sampler::SamplerTable>,
     dynamic_buffers: Vec<DynamicBuffer>,
 }
 
@@ -1306,7 +1283,6 @@ struct PipelineLayoutShared {
     total_root_elements: RootIndex,
     special_constants: Option<PipelineLayoutSpecialConstants>,
     immediates_info: Option<ImmediatesInfo>,
-    sampler_heap_root_index: Option<RootIndex>,
 }
 
 unsafe impl Send for PipelineLayoutShared {}

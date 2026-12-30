@@ -584,7 +584,7 @@ pub(crate) struct GpuPreview {
     /// The render queue's picture of the frame it renders (Preview Output
     /// During Render Queue Output): its viewport and the texture published
     /// there.
-    render_preview: Option<(ViewportTextureId, wgpu::Texture)>,
+    render_preview: Option<(ViewportTextureId, wgpu::Texture, Time)>,
     /// The newest frame was incomplete (something still warming up): the
     /// viewer keeps showing the last complete frame with a "Preparing…" hint
     /// until it is redrawn complete.
@@ -1174,15 +1174,15 @@ impl GpuPreview {
             // What the live renderer was asked for before is older than this.
             self.live.forget();
             // Switching between SDR and HDR can replace the target at the same size.
-            if (old_texture.as_ref() != Some(target.view().texture()) || !self.target_shown)
-                && let Err(e) = self.registry.publish_view(
-                    self.id,
-                    target.view().clone(),
-                    target.size(),
-                    target.view().texture().format(),
-                    wgpu::FilterMode::Linear,
-                )
-            {
+            if old_texture.as_ref() == Some(target.view().texture()) && self.target_shown {
+                self.registry.redrawn(self.id);
+            } else if let Err(e) = self.registry.publish_view(
+                self.id,
+                target.view().clone(),
+                target.size(),
+                target.view().texture().format(),
+                wgpu::FilterMode::Linear,
+            ) {
                 tracing_warn(&format!("preview: {e}"));
                 return None;
             }
@@ -1494,12 +1494,18 @@ impl GpuPreview {
         preview: &crate::render_queue::RenderPreview,
     ) -> Option<PreviewImage> {
         let texture = preview.view.texture();
-        let id = match &self.render_preview {
-            Some((id, published)) if published == texture => *id,
+        let id = match &mut self.render_preview {
+            Some((id, published, time)) if published == texture => {
+                // (The export draws its next frame into it.)
+                if std::mem::replace(time, preview.time) != preview.time {
+                    self.registry.redrawn(*id);
+                }
+                *id
+            }
             other => {
                 let id = other.as_ref().map_or_else(
                     || self.registry.create("render queue preview"),
-                    |(id, _)| *id,
+                    |(id, ..)| *id,
                 );
                 self.registry
                     .publish_view(
@@ -1510,7 +1516,7 @@ impl GpuPreview {
                         wgpu::FilterMode::Linear,
                     )
                     .ok()?;
-                self.render_preview = Some((id, texture.clone()));
+                self.render_preview = Some((id, texture.clone(), preview.time));
                 id
             }
         };
@@ -1523,7 +1529,7 @@ impl GpuPreview {
 
     /// The render queue stopped rendering this comp: its picture goes.
     pub(crate) fn end_render_preview(&mut self) {
-        if let Some((id, _)) = self.render_preview.take() {
+        if let Some((id, ..)) = self.render_preview.take() {
             self.registry.remove(id);
         }
     }
