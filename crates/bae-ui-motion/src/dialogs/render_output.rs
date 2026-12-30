@@ -1779,7 +1779,8 @@ fn sub_dialog(
         SubDialog::Wav => "WAV Options",
     };
     let [w, h] = size.unwrap_or([0, 0]);
-    let fps = mbps(fps.unwrap_or(30.0));
+    let source_fps = fps.unwrap_or(30.0);
+    let fps = mbps(source_fps);
     let shown = dialog::window(ctx, id, title, |ui| {
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
         match sub {
@@ -1800,17 +1801,18 @@ fn sub_dialog(
                 let (dither, count) =
                     ExportFormat::gif_options(opts.compression.as_deref()).unwrap_or((true, 0));
                 let (mut on, mut n) = (dither, f64::from(count));
-                ui.set_width(245.0);
-                let _ = bae_ui::widgets::checkbox(ui, &mut on, tr("Dither"));
-                option_row(ui, 165.0, tr("Plays (0 = forever):"), |ui| {
-                    super::fields::number(
-                        ui,
-                        &mut n,
-                        0.0..=65535.0,
-                        0,
-                        "",
-                        tr("Plays (0 = forever):"),
+                ui.set_width(315.0);
+                if source_fps > 50.0 {
+                    let output = mbps(source_fps / (source_fps / 50.0).ceil());
+                    ui.label(
+                        tr("GIF supports up to 50 fps. Output: {fps} fps.")
+                            .replace("{fps}", &output),
                     );
+                }
+                let _ = bae_ui::widgets::checkbox(ui, &mut on, tr("Dither"));
+                let label = tr("Plays (0 = forever):");
+                option_row(ui, 165.0, label, |ui| {
+                    super::fields::number(ui, &mut n, 0.0..=65535.0, 0, "", label);
                 });
                 if (on, n as u16) != (dither, count) {
                     let mode = if on { "dither" } else { "plain" };
@@ -2401,6 +2403,7 @@ pub(crate) const STRINGS: &[&str] = &[
     "H.265 (HEVC) Options",
     NO_HEVC,
     "Animated GIF",
+    "GIF supports up to 50 fps. Output: {fps} fps.",
     "Dither",
     "Plays (0 = forever):",
     "This encoder only supports 8-bit HEVC.",
