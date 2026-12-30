@@ -710,3 +710,26 @@ fn a_displacement_map_of_floats_moves_no_further_than_set() {
     );
     assert_eq!((moved(-0.1), moved(60.0)), (black, white));
 }
+
+/// The lower right corner folds over the upper left. Both sheets are
+/// translucent, so reading just one root of the inverse cannot give this alpha.
+#[test]
+fn ae_bezier_warp_draws_the_folded_sheet_over_the_front() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(640, 360);
+    let input = Pixels::new(rect, |x, y| {
+        if x > 480 && y > 270 {
+            [0.5, 0., 0., 0.5]
+        } else {
+            [0., 0., 0.5, 0.5]
+        }
+    });
+    let fx = builtin("ADBE BEZMESH");
+    let params = vec![(7, Value::Vec2([160., 90.]))];
+    let full = run(&gpu, F16, fx, params.clone(), &input, rect, 1.);
+    assert_eq!(full.get(240, 150), [0.5, 0., 0.25, 0.75]);
+    assert_eq!(full.get(600, 320), [0.; 4]);
+    let tile = IRect::new(220, 138, 260, 166);
+    let part = run(&gpu, F16, fx, params, &input, tile, 1.);
+    assert_close(&part, &full, tile, 0.001, "folded tile");
+}

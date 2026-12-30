@@ -1,4 +1,5 @@
-//! GPU inverse maps for distortion effects, including referenced layers and masks.
+//! GPU maps for distortion effects, including referenced layers and masks.
+mod bezier;
 mod definitions;
 mod style;
 pub(crate) use definitions::entries;
@@ -135,8 +136,9 @@ impl Effect for Warp {
                 rect(c - r, c + r)
             }
             Kind::BezierWarp => {
-                let (lo, hi) = (1..=12)
-                    .map(|id| point(p, id, origin, size))
+                let (lo, hi) = bezier::patch(p, origin, size)
+                    .into_iter()
+                    .flatten()
                     .fold((origin, origin + size), |(lo, hi), pt| {
                         (lo.min(pt), hi.max(pt))
                     });
@@ -229,6 +231,9 @@ impl Warp {
         let grid = image_grid::grid_scale(params, input);
         let fallback = image_grid::pixel_rect(input.rect, 1. / grid);
         let (origin, size) = layer(p, fallback);
+        if kind == Kind::BezierWarp {
+            return bezier::draw(target, p, input, roi, origin, size);
+        }
         let back = back
             .or_else(|| {
                 let dep = self.layer_input(params)?;
@@ -432,6 +437,7 @@ fn pipeline(
     )
 }
 pub(crate) fn prewarm(rt: &gpu::Runtime, format: wgpu::TextureFormat) -> Result<(), RenderError> {
+    bezier::pipelines(rt, format)?;
     for group in 0..GROUPS.len() {
         pipeline(rt, format, group)?;
     }
