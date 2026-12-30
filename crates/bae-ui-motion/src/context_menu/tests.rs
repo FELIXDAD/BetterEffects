@@ -424,3 +424,31 @@ fn system_menu_lines_are_the_drawn_ones() {
     assert_eq!(enabled(&locked, "Pre-compose..."), Some(false));
     assert_eq!(enabled(&locked, "Rename"), Some(true));
 }
+
+#[test]
+fn gaps_import_recent_footage_has_no_placeholder_when_empty() {
+    use bae_ui::native_menu::Item;
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(crate::MotionUiModule);
+    let app = app.build();
+    let stage = bae_model::Stage::new();
+    let author = bae_model::AuthorId::new("user:test").unwrap();
+    let id = bae_ui::PanelId::new("project");
+    let mut requests = bae_ui::PanelRequests::default();
+    let cx = PanelContext::new(
+        &id,
+        "Project",
+        &stage,
+        &author,
+        app.resources(),
+        &mut requests,
+    );
+    for entries in [PROJECT_BLANK, PROJECT_ITEM] {
+        let menu = native_items(&cx, entries, &[], &[], FOOTAGE, true);
+        assert!(
+            menu.iter()
+                .any(|e| matches!(e, Item::Submenu {label, enabled:false, items}
+            if label == tr("Import Recent Footage") && items.is_empty()))
+        );
+    }
+}
