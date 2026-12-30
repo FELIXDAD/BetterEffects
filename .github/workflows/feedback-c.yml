@@ -62,6 +62,18 @@ jobs:
           cargo test --locked -p bae-ui-motion --lib viewer::tests::puppet:: -- --test-threads=1 2>&1 | tee results/controls.txt | tail -24
           cargo test --locked -p bae-host --lib new_tool_pin_indices 2>&1 | tee results/roundtrip.txt | tail -22
           cargo test --locked -p bae-motion --test two_people concurrent_puppet_pins 2>&1 | tee results/peers.txt | tail -22
+      - name: Real idle updates with no pointer or keyboard events
+        if: always()
+        shell: bash
+        run: |
+          set -eo pipefail
+          git restore -- crates
+          git switch --detach 6a9872d1053
+          cargo xtask size --no-breakdown --json results/idle.json 2>&1 | tee results/idle.txt | tail -22
+          python work/windows/probe_plugin.py
+          cargo build --locked --release -p bae-aex-runner --bin bae-aex-runner --example stays
+          python -u work/windows/idle_window.py target/release/bae.exe target/release/examples/stays.dll results/idle 2>&1 | tee results/idle-window.txt
+          cargo test --locked -p bae-aex --lib idle_menu_changes_ask_for_one_refresh 2>&1 | tee results/idle-test.txt | tail -23
       - name: Roto shader check on Windows
         if: always()
         shell: bash
