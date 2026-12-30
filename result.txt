@@ -1,0 +1,26 @@
+linux: of 34aceb70d30b4e40825d8af8f1a7c13a5e257624 (aex: a test lets go of what it cannot send), 07:29 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.068s
+ok tools/git: Ran 8 tests in 1.168s
+ok tools/merge-train: Ran 70 tests in 11.876s
+ok tools/progress-web: Ran 15 tests in 5.847s
+ok 210s clippy
+ok 108s  -p bae-model: 247 passed, 0 failed, 1 ignored
+ok 84s  -p bae-anim: 232 passed, 0 failed, 1 ignored
+ok 137s  -p bae-motion: 282 passed, 0 failed, 1 ignored
+ok 62s  -p bae-script: 157 passed, 0 failed, 1 ignored
+ok 16s  -p bae-extendscript: 65 passed, 0 failed, 1 ignored
+ok 62s  -p bae-interop-ae: 346 passed, 0 failed, 0 ignored
+ok 16s  -p bae-cep: 47 passed, 0 failed, 0 ignored
+ok 2s  -p bae-catalog: 2 passed, 0 failed, 0 ignored
+ok 56s  -p bae-update -p bae-delta: 35 passed, 0 failed, 1 ignored
+ok 160s  -p bae-host: 34 passed, 0 failed, 0 ignored
+ok 98s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 19s  -p bae-platform: 55 passed, 0 failed, 1 ignored
+ok 90s   -p bae-text  --features bae-gpu/vulkan: 112 passed, 0 failed, 1 ignored
+ok 66s   -p bae-aex --lib  --features bae-gpu/vulkan: 86 passed, 0 failed, 4 ignored
+ok 14s  -p bae-aex-host --lib: 95 passed, 0 failed, 1 ignored
+ok 3s  -p bae-package: 44 passed, 0 failed, 0 ignored
+ok 24s   -p bae-plugin  --features bae-gpu/vulkan: 84 passed, 0 failed, 2 ignored
+ok 39s   -p bae-effects --test effect_names --test registries --test pseudo_names  --features bae-gpu/vulkan: 6 passed, 0 failed, 0 ignored
+linux: done, 21 minutes, 07:51 UTC
