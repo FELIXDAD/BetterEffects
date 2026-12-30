@@ -1632,6 +1632,19 @@ pub struct FileInfo {
     pub alpha: Option<FileAlpha>,
 }
 
+impl FileInfo {
+    /// Full-size 8-bit ARGB output, including row padding. The dimensions
+    /// come from another process. Check them before creating a mapping.
+    pub fn argb_bytes(self) -> Option<usize> {
+        let [w, h] = self.size;
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let stride = i32::try_from(Depth::Eight.row_bytes(w as u32)).ok()?;
+        Some(stride.checked_mul(h)? as usize)
+    }
+}
+
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
@@ -1641,6 +1654,17 @@ pub enum Request {
     VerifyFile(usize, i32, PathBuf),
     /// Keep a file open in the registered reader.
     OpenFile(usize, i32, PathBuf),
+    /// Draw an input into the same shared mapping as effect renders.
+    ReadFileFrame {
+        /// Live input in this runner.
+        id: usize,
+        /// Dimensions expected by the consumer.
+        size: [i32; 2],
+        /// Source time and duration.
+        at: FrameTime,
+        /// Present only on the first use of a mapping.
+        shm: Option<ShmSpec>,
+    },
     /// Dispose of one of this process's inputs.
     CloseFile(usize),
     /// Every effect of a plug-in file (a scan: each is set up, then let go).
@@ -2696,7 +2720,9 @@ impl Runner {
         }
         #[cfg(unix)]
         if let (
-            Request::Render { shm: Some(_), .. } | Request::DialogPixels { shm: Some(_), .. },
+            Request::Render { shm: Some(_), .. }
+            | Request::DialogPixels { shm: Some(_), .. }
+            | Request::ReadFileFrame { shm: Some(_), .. },
             Some(shm),
         ) = (request, &self.shm)
             && let Err(e) = shm.send_fd(self.stdin.as_ref().expect("open until dropped"))
@@ -2917,6 +2943,34 @@ impl Runner {
         let ask = Request::OpenFile(reader.index, reader.signature, path.to_owned());
         match self.exchange(&ask, LOAD_TIMEOUT)? {
             Reply::OpenedFile(id, info) => Ok((id, info)),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Draw directly into frame memory. Rows are padded as in
+    /// [`Depth::row_bytes`]. The bytes stay borrowed until the next request.
+    pub fn read_file_frame(
+        &mut self,
+        id: usize,
+        info: FileInfo,
+        at: FrameTime,
+    ) -> Result<&[u8], RunnerError> {
+        let len = info
+            .argb_bytes()
+            .ok_or_else(|| RunnerError::Failed("invalid AEIO frame dimensions".into()))?;
+        self.frame_memory(len + WORLD_SLACK)?;
+        let ask = Request::ReadFileFrame {
+            id,
+            size: info.size,
+            at,
+            shm: (!self.mapped).then(|| self.shm.as_ref().unwrap().spec()),
+        };
+        self.told_where = true;
+        match self.exchange_frame(&ask)? {
+            Reply::Rendered => {
+                self.mapped = true;
+                Ok(&self.shm.as_ref().unwrap().map[..len])
+            }
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
     }
