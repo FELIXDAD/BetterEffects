@@ -1969,3 +1969,87 @@ fn return_renames_the_effect_whose_row_shows() {
     assert_eq!(tl.rename_group, Some((row, shown)));
     assert_eq!(tl.renaming(), None);
 }
+
+/// The Add menu of an existing animator, independent of the width of the timeline.
+struct AddProperty(PrimPath);
+
+impl Panel for AddProperty {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
+        crate::timeline::menus::animator_add_menu(ui, cx, &self.0);
+    }
+}
+
+fn choose_property(h: &mut H, font: &str, path_in_menu: &[&str]) -> PrimPath {
+    let text = path(
+        &h.run(
+            "layer.create",
+            json!({"comp":h.comp, "kind":"text", "text":"HA"}),
+        )["path"],
+    );
+    let doc = bae_model::TextDocument::new("HA", font, 60.0);
+    h.run(
+        "attr.set",
+        json!({"path":text,"attr":"text:source","value":Value::TextDocument(Box::new(doc))}),
+    );
+    h.run(
+        "text.animate",
+        json!({"layers":[text],"property":"position"}),
+    );
+    let animator = bae_motion::text_animators::animators_of(&h.stage, &text).remove(0);
+    let mut panel = AddProperty(animator.clone());
+    h.painted_text = Some(Vec::new());
+    let mut picked = PanelRequests::default();
+    for title in std::iter::once("Property").chain(path_in_menu.iter().copied()) {
+        h.frame(&mut panel, Vec::new(), Modifiers::NONE);
+        let labels = h.painted_text.as_ref().unwrap();
+        let at = labels
+            .iter()
+            .find(|(t, _)| t == title)
+            .unwrap_or_else(|| panic!("no {title} in {labels:?}"))
+            .1
+            .center();
+        picked = h.click(&mut panel, at, Modifiers::NONE);
+    }
+    assert_eq!(picked.invocations.len(), 1);
+    assert_eq!(picked.invocations[0].params["animator"], json!(animator));
+    h.apply(&picked);
+    assert_eq!(
+        bae_motion::text_animators::animators_of(&h.stage, &text),
+        std::slice::from_ref(&animator)
+    );
+    animator
+}
+
+#[test]
+fn gaps_animator_add_blur_keeps_the_selector() {
+    let mut h = H::new();
+    let animator = choose_property(&mut h, "Arial", &["Blur"]);
+    assert!(query::attr_spec(&h.stage, &animator, "animator:blur").is_some());
+    h.undo();
+    assert!(query::attr_spec(&h.stage, &animator, "animator:blur").is_none());
+    assert_eq!(
+        bae_motion::text_animators::selectors_of(&h.stage, &animator).len(),
+        1
+    );
+}
+
+#[test]
+fn gaps_animator_add_lists_custom_font_axes() {
+    let mut h = H::new();
+    let data = include_bytes!("../../../../bae-text/tests/fonts/axes.ttf").to_vec();
+    crate::ae_panels::character::register_fixture_font(data.clone());
+    bae_text::system_fonts()
+        .lock()
+        .get_or_insert_with(bae_text::FontSystem::new)
+        .register_font_data(data);
+    let animator = choose_property(
+        &mut h,
+        "BAEFixtureAxes-Regular",
+        &["Variable Font Axes", "Thick Stroke"],
+    );
+    let attr = "animator:font_axis:XOPQ";
+    assert!(query::attr_spec(&h.stage, &animator, attr).is_some());
+    assert!(query::attr_spec(&h.stage, &animator, "animator:font_axis:wght").is_none());
+    h.undo();
+    assert!(query::attr_spec(&h.stage, &animator, attr).is_none());
+}
