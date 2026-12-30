@@ -1,0 +1,49 @@
+name: Expand precomps
+on:
+  push:
+    branches: ['tmp/icons-fmt-check']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Confirm the old warning is missing and verify the actual shutter
+        env:
+          BAE_REQUIRE_GPU: '1'
+        run: |
+          git apply --ignore-space-change -R shutter-production.patch
+          trap 'git restore -- crates/bae-motion/src/unprecompose.rs crates/bae-ui-motion/src/unprecompose.rs' EXIT
+          if cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib unprecompose_shutter > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -32 "$RUNNER_TEMP/red"
+          grep -E 'motion blur|issues.iter' "$RUNNER_TEMP/red"
+      - name: Expand and undo, including shared cases and linked instances
+        if: '!cancelled()'
+        run: |
+          cargo test --locked -p bae-motion --test commands -- unprecompose_inherits unprecompose_green unprecompose_outside unprecompose_parent_and_child unprecompose_rechecks unprecompose_only_replaces unprecompose_diagnoses
+      - name: Exercise the panel and compare all ten frames
+        if: '!cancelled()'
+        env:
+          BAE_REQUIRE_GPU: '1'
+        run: |
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- unprecompose_reparents_without unprecompose_shortcut_is_for unprecompose_shutter
+      - name: Check the model, panel and shell
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-motion -p bae-ui-motion -p bae-shell --all-targets --no-deps -- -D warnings

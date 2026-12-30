@@ -1,0 +1,59 @@
+diff --git a/crates/bae-motion/src/unprecompose.rs b/crates/bae-motion/src/unprecompose.rs
+index 8426558b692..c78aba82c5d 100644
+--- a/crates/bae-motion/src/unprecompose.rs
++++ b/crates/bae-motion/src/unprecompose.rs
+@@ -212,6 +212,10 @@ fn check_layer(stage: &Stage, path: &PrimPath, source: &PrimPath, report: &mut R
+     {
+         report.warn(path, "The source composition preserves its own frame rate.");
+     }
++    let blur = on(&v, "motion_blur")
++        && query::owning_comp(stage, path)
++            .and_then(|c| stage.prim(&c))
++            .is_some_and(|c| on(&c, "motion_blur"));
+     let inner = query::comp_layers(stage, source);
+     if inner.is_empty() {
+         report.block(path, "The source composition is empty.");
+@@ -235,6 +239,28 @@ fn check_layer(stage: &Stage, path: &PrimPath, source: &PrimPath, report: &mut R
+                 "This layer depends on the source composition's rendering context.",
+             );
+         }
++        if blur
++            && !matches!(
++                query::layer_kind(stage, l).as_deref(),
++                Some("null" | "audio" | "camera" | "light")
++            )
++            && v.value("enabled") != Some(&Value::Bool(false))
++            && child.value("enabled") != Some(&Value::Bool(false))
++            && !on(&child, "motion_blur")
++            && child.attr_names().into_iter().any(|name| {
++                name.starts_with("transform:")
++                    && name != "transform:opacity"
++                    && child.attr(name).is_some_and(|a| {
++                        a.expression.as_ref().is_some_and(|e| e.enabled)
++                            || a.keyframes
++                                .values()
++                                .zip(a.keyframes.values().skip(1))
++                                .any(|(x, y)| x.value != y.value)
++                    })
++            })
++        {
++            report.warn(l, "This moving layer will gain motion blur.");
++        }
+         if on(&child, "solo") {
+             report.warn(l, "Solo would change which layers are visible.");
+         }
+diff --git a/crates/bae-ui-motion/src/unprecompose.rs b/crates/bae-ui-motion/src/unprecompose.rs
+index 87dbf53588b..976973ab014 100644
+--- a/crates/bae-ui-motion/src/unprecompose.rs
++++ b/crates/bae-ui-motion/src/unprecompose.rs
+@@ -248,6 +248,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
+         "Solo would change which layers are visible.",
+         "独奏会改变可见图层。",
+     ),
++    (
++        "This moving layer will gain motion blur.",
++        "这一层自己也在动，解开后会多出运动模糊。",
++    ),
+     ("The source composition is empty.", "源合成为空。"),
+     (
+         "This layer depends on the source composition's rendering context.",
