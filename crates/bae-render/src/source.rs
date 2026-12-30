@@ -77,6 +77,25 @@ pub(crate) fn too_many_shapes(layer: &PrimPath, content: u64) {
     }
 }
 
+static COARSER: std::sync::Mutex<Option<Undrawn>> = std::sync::Mutex::new(None);
+
+/// `layer` is coarser in the frame this thread renders than it would be: a larger picture of
+/// it has no room. The log says so, and the window with [`coarser_layer`]. (An export says it
+/// of each frame: [`GpuImage::coarse`].)
+pub(crate) fn drawn_coarser(layer: &PrimPath) {
+    let mut coarser = COARSER.lock().unwrap_or_else(|e| e.into_inner());
+    let coarser = coarser.get_or_insert_default();
+    if coarser.tell(layer, 0, std::time::Instant::now()) {
+        tracing::warn!("{layer}: {}", crate::error::DRAWN_COARSER);
+    }
+}
+
+/// A layer to tell the user of: it is drawn coarser than it would be ([`drawn_coarser`]).
+pub fn coarser_layer() -> Option<PrimPath> {
+    let mut coarser = COARSER.lock().unwrap_or_else(|e| e.into_inner());
+    coarser.as_mut()?.untold.pop_first()
+}
+
 /// A layer to tell the user of: it could not be drawn, as it has too many shapes.
 pub fn undrawn_layer() -> Option<PrimPath> {
     let mut undrawn = UNDRAWN.lock().unwrap_or_else(|e| e.into_inner());
@@ -140,6 +159,9 @@ pub struct GpuImage {
     /// Layers missing in it, as they have too many shapes to be drawn: every frame it is used
     /// for says so, from a cache too.
     pub(crate) missing: Option<Arc<[PrimPath]>>,
+    /// Of a frame: the layers that are coarser in it than they would be, as there is no room
+    /// for a larger picture of them ([`crate::graph::RenderGraph::coarse`]).
+    pub(crate) coarse: Option<Arc<[PrimPath]>>,
 }
 
 /// Who reads what a source renders ([`EncodeContext::reader`]).
@@ -156,16 +178,18 @@ pub(crate) enum Reader {
 }
 
 impl GpuImage {
-    /// [`GpuImage::missing`] as what a frame says of effects it was drawn without.
+    /// [`GpuImage::missing`] and [`GpuImage::coarse`] as what a frame says of effects it was
+    /// drawn without.
     pub(crate) fn failures(&self) -> Vec<crate::effect::EffectFailure> {
-        let failure = |layer: &PrimPath| crate::effect::EffectFailure {
+        let failure = |layer: &PrimPath, message: &str| crate::effect::EffectFailure {
             effect: layer.as_str().to_owned(),
-            message: crate::error::TOO_MANY_SHAPES.to_owned(),
+            message: message.to_owned(),
         };
-        self.missing
-            .iter()
-            .flat_map(|m| m.iter())
-            .map(failure)
+        let missing = self.missing.iter().flat_map(|layers| layers.iter());
+        let coarse = self.coarse.iter().flat_map(|layers| layers.iter());
+        missing
+            .map(|layer| failure(layer, crate::error::TOO_MANY_SHAPES))
+            .chain(coarse.map(|layer| failure(layer, crate::error::DRAWN_COARSER)))
             .collect()
     }
 
@@ -204,6 +228,7 @@ impl GpuImage {
             channels: None,
             kept: None,
             missing: None,
+            coarse: None,
         }
     }
 

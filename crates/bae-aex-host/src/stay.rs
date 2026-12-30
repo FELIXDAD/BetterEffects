@@ -24,9 +24,28 @@ pub struct Now {
     pub active_comp: Option<CompInfo>,
     /// Changes whenever the project changes.
     pub stamp: u64,
+    /// Changes whenever other things are selected.
+    pub selected: u64,
     /// Its interface is in Chinese, else in English.
     #[serde(default)]
     pub chinese: bool,
+}
+
+/// A command of a plug-in in the menus.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuCommand {
+    /// The plug-in's number of it.
+    pub id: i32,
+    /// What the user reads.
+    pub name: String,
+    /// Which menu, by AE's number of it (AEGP_MenuID).
+    pub menu: i32,
+    /// Below AE's command of that number; 0: at the top, -1: at the bottom, -2: by its name.
+    pub after: i32,
+    /// It can be chosen now.
+    pub enabled: bool,
+    /// It has a check mark.
+    pub checked: bool,
 }
 
 /// What a general plug-in asked for when it was started.
@@ -34,14 +53,16 @@ pub struct Now {
 pub struct Stays {
     /// Idle time.
     pub idle: bool,
-    /// Its commands in the menus, by name. (BAE does not show them yet.)
-    pub commands: Vec<String>,
+    /// Its commands in the menus.
+    pub commands: Vec<MenuCommand>,
 }
 
 /// What BAE does for one of them, on a thread of its own.
 pub trait Serves: Send + 'static {
     /// Runs a script of its (AEGP_ExecuteScript).
     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome;
+    /// Its commands in the menus are others now.
+    fn commands(&mut self, all: Vec<MenuCommand>);
     /// On Windows: brings `window` of process `process` in front of BAE's.
     fn in_front(&mut self, process: u32, window: usize);
     /// It is no longer there: it crashed, or was stopped.
@@ -57,6 +78,8 @@ pub struct Resident {
 enum Event {
     Said(std::io::Result<Vec<u8>>),
     Now(Box<Now>),
+    /// The user chose a command of its.
+    Command(i32),
     /// [`Resident`] is gone.
     End,
 }
@@ -92,6 +115,7 @@ impl Resident {
                     let done = match events.recv_timeout(LOOKS) {
                         Ok(Event::Said(message)) => said_by(&mut runner, message, &mut serves),
                         Ok(Event::Now(now)) => runner.tell(&Request::Now(*now)),
+                        Ok(Event::Command(id)) => runner.tell(&Request::Command(id)),
                         Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return,
                         Err(RecvTimeoutError::Timeout) => runner.looked_at(&mut watch),
                     };
@@ -110,6 +134,11 @@ impl Resident {
     pub fn tell(&self, now: Now) {
         // (Its end was reported.)
         let _ = self.tell.send(Event::Now(Box::new(now)));
+    }
+
+    /// The user chose its command `id`.
+    pub fn choose(&self, id: i32) {
+        let _ = self.tell.send(Event::Command(id));
     }
 
     /// Its process.
@@ -137,6 +166,10 @@ fn said_by(
         Reply::Script(asked) => {
             let (result, stamp) = serves.script(&asked);
             runner.tell(&Request::ScriptDone { result, stamp })
+        }
+        Reply::Commands(all) => {
+            serves.commands(all);
+            Ok(())
         }
         Reply::InFront(window) => {
             serves.in_front(runner.pid(), window);

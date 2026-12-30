@@ -256,6 +256,35 @@ fn end_at_source(tx: &mut Transaction<'_>, layer: &PrimPath) -> Result<(), Comma
     Ok(())
 }
 
+/// `item.replace_usage`: AE's Alt/Option-drag of a project item onto another one.
+pub struct ReplaceUsage;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ReplaceUsageParams {
+    /// The footage or solid whose usage is replaced; it stays in the project.
+    pub item: PrimPath,
+    /// What its layers show from now on: footage, a solid or a comp.
+    pub source: PrimPath,
+}
+
+impl Command for ReplaceUsage {
+    type Params = ReplaceUsageParams;
+    type Output = LayersOutput;
+    const ID: &'static str = "item.replace_usage";
+    const TITLE: &'static str = "Replace Footage Usage";
+    const DESCRIPTION: &'static str = "AE's Alt/Option-drag of a project item onto another one in the Project panel: every layer whose source is `item`, in any comp and locked ones too, shows `source` instead, as layer.replace_source does it; both items stay in the project. Returns the layers changed.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<LayersOutput, CommandError> {
+        match kind_for_item(tx.stage(), &p.item) {
+            None => return Err(fail(format!("{} is not footage or a solid", p.item))),
+            Some(LayerKind::PreComp) => return Err(fail("a comp's usage is not replaced")),
+            Some(_) => {}
+        }
+        let paths = replace_usages(tx, &p.item, &p.source)?;
+        Ok(LayersOutput { paths })
+    }
+}
+
 /// `item.import_replace_usage`: the Render Queue's Post-Render Action ▸
 /// Import & Replace Usage (what Composition ▸ Pre-render… sets): the rendered
 /// file becomes a footage item and the layers using `item` (the rendered

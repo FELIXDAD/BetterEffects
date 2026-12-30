@@ -16,6 +16,24 @@ use std::fmt;
 use egui::{Key, Modifiers};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+/// Ctrl/Cmd+D is for the text field `ui` shows now, which repeats its line (an
+/// expression, as in AE): neither the shortcuts nor the Mac's menu takes it.
+/// Said in every pass the field has the keyboard.
+pub fn field_repeats_lines(ui: &egui::Ui) {
+    let ctx = ui.ctx();
+    let said = (ctx.viewport_id(), ctx.cumulative_pass_nr());
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("field_repeats_lines"), said));
+}
+
+/// Whether the text field that had the keyboard in the last pass takes Ctrl/Cmd+D
+/// ([`field_repeats_lines`]).
+pub fn repeats_lines(ctx: &egui::Context) -> bool {
+    let said = ctx.data(|d| d.get_temp(egui::Id::new("field_repeats_lines")));
+    said.is_some_and(|(window, pass): (egui::ViewportId, u64)| {
+        pass + 1 >= ctx.cumulative_pass_nr_for(window)
+    })
+}
+
 /// A key plus modifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Chord {

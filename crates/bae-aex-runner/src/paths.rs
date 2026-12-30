@@ -108,7 +108,8 @@ unsafe extern "C" fn checkout_path(
     if !frame.is_now(time, scale) && frame.masks_move && scale > 0 {
         let seconds = f64::from(time) / f64::from(scale);
         let comp = frame.when.layer.to_comp(seconds);
-        if let Some(then) = frame.then_at(comp, "a mask path") {
+        let id = frame.when.layer.id;
+        if let Some(then) = frame.then_at(comp, "a mask path", id) {
             masks = &raw const then.masks;
         }
     }

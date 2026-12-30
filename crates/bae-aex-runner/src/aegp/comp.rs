@@ -19,9 +19,10 @@ use after_effects_sys as ae;
 use bae_aex_host::ipc::{CompInfo, LayerDetail};
 
 use super::collections::{layer_item, layers, new_collection};
+use super::footage;
 use super::idle::{self, give, quoted};
 use super::script::{idle_comp, item_handle, item_id};
-use super::{STUB_SLOTS, Stub, bad, by_name, draws, frame_now, fresh, locked, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, draws, frame_now, frame_with, fresh, locked, ok};
 use crate::host::{When, running, unsupported};
 
 /// What `comp` is, or `None` for no comp handle this call knows.
@@ -33,7 +34,7 @@ pub(super) unsafe fn info(comp: ae::AEGP_CompH) -> Option<CompInfo> {
         return None;
     }
     // SAFETY: called while the plug-in runs a command or an idle hook.
-    match unsafe { frame_now() } {
+    match unsafe { frame_with(comp) } {
         Some(frame) => Some(match frame.nested(comp) {
             Some(nested) => nested.info.clone(),
             None => (frame.comp_info.clone()).unwrap_or_else(|| alone(&frame.when)),
@@ -128,6 +129,11 @@ unsafe extern "C" fn comp_from_item(item: ae::AEGP_ItemH, comp: *mut ae::AEGP_Co
         Some(frame) => match frame.nested_item(id) {
             Some(nested) => {
                 *out = std::ptr::from_ref(nested).cast_mut().cast();
+                ok()
+            }
+            // (Nothing is drawn: any comp of the project.)
+            None if !super::draws() && idle::comp(id).is_some() => {
+                *out = item.cast();
                 ok()
             }
             // The comps the layers show come with the layers' properties.
@@ -408,6 +414,36 @@ pub(super) fn id_of(comp: ae::AEGP_CompH) -> Option<u32> {
     item_id(comp.cast()).or_else(of_frame)
 }
 
+/// The current time goes `steps` frames forward or back: of the effect's comp (`own`), or the
+/// one that is open. (Nothing to do while a frame is drawn: AE's plug-ins ask for it when the
+/// user works with them.)
+pub(crate) fn step(own: bool, to: ae::PF_Step, steps: ae::A_long) -> ae::PF_Err {
+    if draws() {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    }
+    // SAFETY: called while the plug-in runs a command.
+    let frame = unsafe { running() }.and_then(|c| c.frame.as_ref());
+    let comp = frame.and_then(|f| f.comp_info.as_ref()).filter(|_| own);
+    let comp = comp.map_or("app.project.activeItem".to_owned(), |c| {
+        idle::comp_expr(c.id)
+    });
+    let back = to as u32 == ae::PF_Step_BACKWARD as u32;
+    let steps = if back {
+        -i64::from(steps)
+    } else {
+        i64::from(steps)
+    };
+    let source = format!(
+        "(function (c) {{ if (!(c instanceof CompItem)) return ''; var d = c.frameDuration, \
+         n = Math.round(c.time / d) + {steps}; \
+         c.time = Math.max(0, Math.min(n, Math.round(c.duration / d) - 1)) * d; return 'moved'; }})({comp})"
+    );
+    match idle::run(&source) {
+        Ok(_) => ae::PF_Err_NONE as ae::PF_Err,
+        Err(e) => e as ae::PF_Err,
+    }
+}
+
 /// Changes comp `comp` with the ExtendScript statements `set` (on `c`, the
 /// comp): in idle time, through BAE's scripting; AE refuses changes to the
 /// project while it renders.
@@ -447,10 +483,11 @@ unsafe extern "C" fn set_bg_color(
     // SAFETY: the plug-in's handle and value.
     unsafe {
         match color.as_ref() {
-            Some(c) => change(
-                comp,
-                &format!("c.bgColor = [{}, {}, {}]", c.redF, c.greenF, c.blueF),
-            ),
+            // (AE keeps 8 bits of each.)
+            Some(c) => {
+                let [r, g, b] = [c.redF, c.greenF, c.blueF].map(|v| (v * 255.0).round() / 255.0);
+                change(comp, &format!("c.bgColor = [{r}, {g}, {b}]"))
+            }
             None => bad(),
         }
     }
@@ -591,28 +628,28 @@ unsafe fn duration(d: *const ae::A_Time) -> String {
 }
 
 /// AEGP_CreateSolidInComp (`WIDE`: a UTF-16 name, AEGP_CompSuite7 on; the
-/// system's code page before).
+/// system's code page before). It lasts as long as the comp, whatever the plug-in says (AE
+/// 26.2.1).
 unsafe extern "C" fn create_solid<const WIDE: bool>(
     name: *const c_void,
     width: ae::A_long,
     height: ae::A_long,
     color: *const ae::AEGP_ColorVal,
     comp: ae::AEGP_CompH,
-    length: *const ae::A_Time,
+    _: *const ae::A_Time,
     out: *mut ae::AEGP_LayerH,
 ) -> ae::A_Err {
-    // SAFETY: the plug-in's name, colour, duration, handle and out value.
+    // SAFETY: the plug-in's name, colour, handle and out value.
     unsafe {
         let (Some(name), Some(c)) = (idle::name(name, WIDE), color.as_ref()) else {
             return bad();
         };
         let make = format!(
-            "c.layers.addSolid([{}, {}, {}], {}, {width}, {height}, c.pixelAspect, {})",
+            "c.layers.addSolid([{}, {}, {}], {}, {width}, {height}, c.pixelAspect)",
             c.redF,
             c.greenF,
             c.blueF,
-            quoted(&name),
-            duration(length)
+            quoted(&name)
         );
         create(comp, &make, out)
     }
@@ -788,7 +825,7 @@ unsafe extern "C" fn create_vector(comp: ae::AEGP_CompH, out: *mut ae::AEGP_Laye
     unsafe { create(comp, "c.layers.addShape()", out) }
 }
 
-/// AEGP_CreateComp: in the project's root (BAE gives no folder handles).
+/// AEGP_CreateComp: in the project's own folder without another.
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn create_comp<const WIDE: bool>(
     folder: ae::AEGP_ItemH,
@@ -811,19 +848,25 @@ unsafe extern "C" fn create_comp<const WIDE: bool>(
                 .map(|r| f64::from(r.num) / f64::from(r.den))
         };
         let args = (
-            folder.is_null(),
+            footage::folder(folder),
             idle::name(name, WIDE),
             ratio(aspect),
             length.as_ref().and_then(seconds),
             ratio(rate),
         );
-        let (true, Some(name), Some(aspect), Some(length), Some(fps)) = args else {
+        let (Some(into), Some(name), Some(aspect), Some(length), Some(fps)) = args else {
             return bad();
         };
-        let source = format!(
-            "app.project.items.addComp({}, {width}, {height}, {aspect}, {length}, {fps}).id",
+        let made = format!(
+            "app.project.items.addComp({}, {width}, {height}, {aspect}, {length}, {fps})",
             quoted(&name)
         );
+        let source = match folder.is_null() {
+            true => format!("{made}.id"),
+            false => {
+                format!("(function (c) {{ c.parentFolder = {into}; return c.id; }})({made})")
+            }
+        };
         let made = idle::comp_handle(idle::run(&source)).map(|i| i.cast());
         give(made, out)
     }

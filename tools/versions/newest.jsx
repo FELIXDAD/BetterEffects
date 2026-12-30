@@ -36,5 +36,11 @@
     t.property("ADBE Text Properties").property("ADBE Text Path Options").property("ADBE Text Path").setValue(1); m.maskMode = MaskMode.ADD;
   });
   step("marker", function () { comp.markerProperty.setValueAtTime(1, new MarkerValue("hi")); });
+  // 0.2.12: what a script keeps in the project's XMP.
+  step("xmp", function () {
+    var lib = new ExternalObject("lib:AdobeXMPScript"), mine = "http://example.com/mine/1.0/", meta = new XMPMeta(app.project.xmpPacket);
+    XMPMeta.registerNamespace(mine, "mine"); meta.setProperty(mine, "text", "a <b> \u4f60"); app.project.xmpPacket = meta.serialize();
+    if (String(new XMPMeta(app.project.xmpPacket).getProperty(mine, "text")) != "a <b> \u4f60") throw "not kept";
+  });
   return "layers " + comp.numLayers + (problems.length ? " problems " + problems.join(" ; ") : "");
 })()

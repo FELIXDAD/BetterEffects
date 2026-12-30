@@ -405,7 +405,7 @@ fn masks_are_named_colored_and_in_layer_space() {
 fn masks_only_on_layers_that_take_them() {
     let mut fx = Fx::new();
     let comp = fx.comp();
-    for kind in ["null", "camera", "light"] {
+    for kind in ["camera", "light"] {
         let l = p(
             fx.run("layer.create", json!({"comp": comp, "kind": kind}))["path"]
                 .as_str()
@@ -420,15 +420,18 @@ fn masks_only_on_layers_that_take_them() {
             "{kind}"
         );
     }
-    let shape = p(
-        fx.run("layer.create", json!({"comp": comp, "kind": "shape"}))["path"]
-            .as_str()
-            .unwrap(),
-    );
-    fx.run(
-        "mask.create",
-        json!({"layer": shape, "kind": "rect", "size": [10.0, 10.0]}),
-    );
+    // (A null too, as in AE 26.2.1.)
+    for kind in ["shape", "null"] {
+        let l = p(
+            fx.run("layer.create", json!({"comp": comp, "kind": kind}))["path"]
+                .as_str()
+                .unwrap(),
+        );
+        fx.run(
+            "mask.create",
+            json!({"layer": l, "kind": "rect", "size": [10.0, 10.0]}),
+        );
+    }
 }
 
 /// AE's shape Add menu (`shape.add_item`): at the end of the layer's
@@ -620,6 +623,128 @@ fn paint_menu_turns_fills_off_or_into_gradients() {
         )
         .is_err()
     );
+}
+
+/// Fill Options and Stroke Options of the Tools panel, as AE 26.2.1 changes a shape with them:
+/// what becomes a gradient or solid gets the panel's colors, all of them its opacity (a
+/// keyframe where there are some) and blending mode; Composite goes back to its default.
+#[test]
+fn fill_options_give_items_a_look() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let out = fx.run(
+        "shape.add",
+        json!({"comp": comp, "kind": "rect", "position": [0.0, 0.0],
+               "size": [200.0, 100.0], "fill": fill(), "stroke": stroke()}),
+    );
+    let contents = fx.contents(&p(out["group"].as_str().unwrap()));
+    let old = fx.stage.children(&contents)[2].clone();
+    for (attr, value) in [
+        ("composite", Value::Enum("above".into())),
+        ("blend_mode", Value::Enum("multiply".into())),
+    ] {
+        fx.run(
+            "attr.set",
+            json!({"path": old, "attr": attr, "value": value}),
+        );
+    }
+    fx.run(
+        "attr.set_animated",
+        json!({"path": old, "attr": "opacity", "animated": true, "time": Time::ZERO}),
+    );
+    let red_to_blue = json!({"colors": [0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0],
+                             "color_stops": 2});
+    let look = json!({"items": [old], "paint": "radial_gradient", "gradient": red_to_blue,
+                      "opacity": 30.0, "time": Time::from_seconds(1.0)});
+    let out = fx.run("shape.set_paint", look);
+    let item = p(out["items"][0].as_str().unwrap());
+    let colors = fx.value(&item, "colors");
+    assert_eq!(
+        colors,
+        Some(
+            serde_json::from_value(json!({"type": "float_list", "value": red_to_blue["colors"]}))
+                .unwrap()
+        )
+    );
+    assert_eq!(
+        fx.value(&item, "gradient_type"),
+        Some(Value::Enum("radial".into()))
+    );
+    assert_eq!(
+        fx.value(&item, "blend_mode"),
+        Some(Value::Enum("multiply".into()))
+    );
+    assert_eq!(
+        fx.value(&item, "composite"),
+        Some(Value::Enum("below".into()))
+    );
+    let keys = |fx: &Fx, item: &PrimPath| {
+        let spec = query::attr_spec(&fx.stage, item, "opacity").unwrap();
+        spec.keyframes.keys().copied().collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&fx, &item), [Time::ZERO, Time::from_seconds(1.0)]);
+    // A gradient keeps its own colors, whatever comes along; what it is stays if not said.
+    fx.run(
+        "shape.set_paint",
+        json!({"items": [item], "paint": "linear_gradient", "gradient": {"colors": [], "color_stops": 0}}),
+    );
+    assert_eq!(fx.value(&item, "colors"), colors);
+    fx.run(
+        "shape.set_paint",
+        json!({"items": [item], "blend_mode": "screen"}),
+    );
+    assert_eq!(
+        fx.value(&item, "gradient_type"),
+        Some(Value::Enum("linear".into()))
+    );
+    assert_eq!(
+        fx.value(&item, "blend_mode"),
+        Some(Value::Enum("screen".into()))
+    );
+    // Solid again: in its place, with the color given and the keyframes of the opacity.
+    let green = [0.0, 1.0, 0.0, 1.0];
+    let out = fx.run(
+        "shape.set_paint",
+        json!({"items": [item], "paint": "solid", "color": green}),
+    );
+    let item = p(out["items"][0].as_str().unwrap());
+    assert_eq!(fx.stage.children(&contents)[2], item);
+    assert_eq!(fx.value(&item, "color"), Some(Value::Color(green)));
+    assert_eq!(keys(&fx, &item).len(), 2);
+}
+
+/// A shape drawn while the Tools panel has a gradient has it from its middle to 100 px right of
+/// it, whatever its size; with None the fill is there, but off (AE 26.2.1).
+#[test]
+fn new_shapes_have_gradients_or_a_fill_that_is_off() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let mut fill = fill();
+    fill["paint"] = json!("none");
+    let mut stroke = stroke();
+    stroke["paint"] = json!("linear_gradient");
+    stroke["blend_mode"] = json!("add");
+    let out = fx.run(
+        "shape.add",
+        json!({"comp": comp, "kind": "ellipse", "position": [50.0, 0.0],
+               "size": [40.0, 20.0], "fill": fill, "stroke": stroke}),
+    );
+    let contents = fx.contents(&p(out["group"].as_str().unwrap()));
+    assert_eq!(
+        fx.names(&contents),
+        ["Ellipse Path 1", "Gradient Stroke 1", "Fill 1"]
+    );
+    let items = fx.stage.children(&contents).to_vec();
+    let at = |attr: &str| {
+        let view = fx.stage.prim(&items[1]).unwrap();
+        query::static_value(&view, attr)
+    };
+    assert_eq!(at("start_point"), Some(Value::Vec2([0.0, 0.0])));
+    assert_eq!(at("end_point"), Some(Value::Vec2([100.0, 0.0])));
+    assert_eq!(at("blend_mode"), Some(Value::Enum("add".into())));
+    let white_to_black = vec![0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    assert_eq!(at("colors"), Some(Value::FloatList(white_to_black)));
+    assert_eq!(fx.value(&items[2], "enabled"), Some(Value::Bool(false)));
 }
 
 /// AE: Alt-dragging a shape group's box duplicates it; the copy (next to the

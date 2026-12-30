@@ -93,6 +93,8 @@ pub struct TexturePool {
     working_budget: u64,
     /// See [`Self::set_largest`].
     largest: u64,
+    /// See [`Self::set_side`].
+    side: u32,
     created: u64,
     /// Frames are coming one after another: the last frame's textures count
     /// as in use ([`Self::set_continuous`]).
@@ -132,6 +134,7 @@ impl TexturePool {
             idle_budget,
             working_budget: 0,
             largest: LARGEST,
+            side: u32::MAX,
             created: 0,
             continuous: false,
             reuse_larger: false,
@@ -271,7 +274,7 @@ impl TexturePool {
             written || allowed.contains(wgpu::TextureUsages::STORAGE_BINDING),
         );
         let usage = usage & allowed;
-        let limit = device.limits().max_texture_dimension_2d;
+        let limit = self.side(device);
         let [w, h] = texels;
         let (w, h) = (w.max(1), h.max(1));
         if w > limit || h > limit {
@@ -417,8 +420,23 @@ impl TexturePool {
         self.largest = bytes;
     }
 
-    /// Whether an effect may have such an image ([`Self::set_largest`]). Comps and layers
-    /// may be as large as the GPU makes them.
+    /// No image is more texels to a side, whatever `device` makes: for tests.
+    pub fn set_side(&mut self, side: u32) {
+        self.side = side;
+    }
+
+    /// How many texels an image may be to a side.
+    pub fn side(&self, device: &wgpu::Device) -> u32 {
+        device.limits().max_texture_dimension_2d.min(self.side)
+    }
+
+    /// How many texels of `format` [`Self::set_largest`] is.
+    pub fn largest(&self, format: wgpu::TextureFormat) -> u64 {
+        self.largest / bytes_per_texel(format)
+    }
+
+    /// Whether an effect may have such an image ([`Self::set_largest`]). (Its layer is drawn
+    /// coarser before one is planned that may not: [`crate::graph::Room`].)
     pub fn room(
         &self,
         format: wgpu::TextureFormat,

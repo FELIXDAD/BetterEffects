@@ -108,6 +108,35 @@ impl<'a> ExpressionBuffer<'a> {
         true
     }
 
+    /// Ctrl/Cmd+D: the caret's line once more below itself, the caret with it, and
+    /// never the layer (AE 26.2.1).
+    pub(super) fn repeat_line(&mut self, ui: &Ui, id: Id) -> bool {
+        if !ui.memory(|m| m.has_focus(id)) {
+            return false;
+        }
+        bae_ui::keymap::field_repeats_lines(ui);
+        if !ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::D)) {
+            return false;
+        }
+        let Some(mut state) = TextEditState::load(ui.ctx(), id) else {
+            return false;
+        };
+        let Some(range) = state.cursor.char_range() else {
+            return false;
+        };
+        let at = usize::from(self.source.byte_index_from_char_index(range.primary.index));
+        let start = self.source[..at].rfind('\n').map_or(0, |i| i + 1);
+        let end = self.source[at..]
+            .find('\n')
+            .map_or(self.source.len(), |i| at + i);
+        let line = format!("{}\n", &self.source[start..end]);
+        self.source.insert_str(start, &line);
+        let caret = CCursor::new(self.source[..at + line.len()].chars().count());
+        state.cursor.set_char_range(Some(CCursorRange::one(caret)));
+        state.store(ui.ctx(), id);
+        true
+    }
+
     fn indent_bytes(&self, line: &str) -> usize {
         if line.starts_with('\t') {
             1

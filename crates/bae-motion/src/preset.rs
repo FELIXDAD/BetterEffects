@@ -36,6 +36,11 @@ pub struct PresetContent {
     /// their AE matchNames.
     #[serde(skip)]
     pub unused: Vec<String>,
+    /// Whether it lacks the names and the expressions of its effects and that
+    /// shows: BAE before 0.2.7 did not save them, and an expression control
+    /// does nothing without.
+    #[serde(skip)]
+    pub without_names: bool,
 }
 
 impl PresetContent {
@@ -69,7 +74,14 @@ pub fn read_preset(
     if file.format != "bae-animation-preset" {
         return Err("the file is not an animation preset".into());
     }
-    Ok(file.content)
+    let mut content = file.content;
+    let is_control = |e: &PresetEffect| {
+        defs(&e.match_name).is_some_and(|d| d.category == bae_model::effect::EXPRESSION_CONTROLS)
+    };
+    content.without_names = content.effects.iter().any(is_control)
+        && (content.effects.iter()).all(|e| e.name.is_none() && e.expressions.is_empty())
+        && content.properties.iter().all(|p| p.expression.is_none());
+    Ok(content)
 }
 
 /// An AE preset as BAE's: its effects, values typed by their definitions
@@ -94,8 +106,11 @@ fn from_ffx(
         };
         // An effect nobody renamed is named like any new one: in the language
         // of the app, after those the layer has. Unless an expression of the
-        // preset asks for it by its name.
-        let own = e.name == e.default_name && !expressions.iter().any(|x| x.contains(&e.name));
+        // preset asks for it by its name. (BAE's own presets have the name it
+        // showed, in Chinese too.)
+        let defaults = bae_anim::default_effect_names(&e.match_name);
+        let own = (e.name == e.default_name || defaults.contains(&e.name))
+            && !expressions.iter().any(|x| x.contains(&e.name));
         let mut out = PresetEffect {
             match_name: e.match_name,
             name: (!own).then_some(e.name),
@@ -126,9 +141,14 @@ fn from_ffx(
                 }
                 continue;
             }
-            let Some(kind) = bae_model::effect::param_id(&attr)
-                .and_then(|id| def.param(id))
-                .map(|p| p.kind.clone())
+            let id = bae_model::effect::param_id(&attr);
+            let whole = |id| match bae_interop_ae::params_begun_with(&def, id)[..] {
+                [p] => Some(p),
+                _ => def.param(id),
+            };
+            let Some((attr, kind)) = id
+                .and_then(whole)
+                .map(|p| (bae_model::effect::param_attr(p.id), p.kind.clone()))
             else {
                 continue;
             };
@@ -275,6 +295,7 @@ fn from_ffx(
         replaces: ffx.replaces.into_iter().map(str::to_owned).collect(),
         skipped,
         unused: ffx.unused,
+        without_names: false,
     }
 }
 

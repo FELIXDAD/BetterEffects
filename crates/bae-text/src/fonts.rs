@@ -301,6 +301,20 @@ pub fn ask_fonts<T>(ask: impl Fn(&mut FontSystem) -> Option<T>) -> Option<T> {
     now()
 }
 
+/// What is to be said of the axis `tag` of the installed font `font` where it is animated
+/// ([`bae_model::font_axis`]), and where that font is on it.
+pub fn place_on_axis(font: &str, tag: &str) -> Option<(bae_model::font_axis::Axis, f64)> {
+    let (axis, at) = ask_fonts(|fonts| fonts.place_on_axis(font, tag))?;
+    let said = bae_model::font_axis::Axis {
+        min: f64::from(axis.min),
+        max: f64::from(axis.max),
+        name: axis.name,
+        title: String::new(),
+        slot: 0,
+    };
+    Some((said, f64::from(at)))
+}
+
 /// Has whoever reads the names of the fonts wait as long as it is there (tests).
 #[doc(hidden)]
 pub fn hold_font_names() -> impl Sized {
@@ -1250,6 +1264,18 @@ impl FontSystem {
             return Vec::new();
         };
         axes_of(&f)
+    }
+
+    /// The axis `tag` of the font `name`, and where that font is on it.
+    fn place_on_axis(&mut self, name: &str, tag: &str) -> Option<(FontAxis, f32)> {
+        let axis = self.axes(name).into_iter().find(|axis| axis.tag == tag)?;
+        let FontMatch::Found(face) = self.resolve(name) else {
+            return None;
+        };
+        let place = face.instance.iter().flat_map(|i| &i.variation);
+        let at = place.into_iter().find(|(t, _)| t == tag.as_bytes());
+        let at = at.map_or(axis.default, |(_, at)| *at);
+        Some((axis, at))
     }
 
     /// The faces of `families`. (Of two with one name, the first.)

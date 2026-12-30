@@ -77,6 +77,10 @@ pub struct ScriptReport {
     /// …`). Changes made before it are kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Where that was: the file's name, the line and what is in it, for BAE's log. (`error` is
+    /// what After Effects says; "undefined is not an object" alone helps nobody find it.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_at: Option<String>,
     /// Lines that say something else to After Effects, and so here, than to a
     /// standard JavaScript engine: for whoever wrote the script for this run
     /// (not told when the user runs one).
@@ -467,13 +471,11 @@ pub fn standard_commands(defs: Arc<Registry<EffectDef>>) -> CommandRegistry {
 /// Looks up an effect definition by match name, else by display name (AE's
 /// `addProperty` and `layer.effect()` accept both).
 pub fn find_effect(defs: &Registry<EffectDef>, name: &str) -> Option<Arc<EffectDef>> {
-    let snapshot = defs.snapshot();
-    let all = || snapshot.iter().map(|e| e.item());
-    let known = bae_model::effect::registered_name(name);
-    all()
-        .find(|d| d.match_name == known)
-        .or_else(|| all().find(|d| d.name.eq_ignore_ascii_case(name)))
-        .cloned()
+    bae_motion::effect::find_def(defs, name).or_else(|| {
+        let all = defs.snapshot();
+        let mut all = all.iter().map(|e| e.item());
+        all.find(|d| d.name.eq_ignore_ascii_case(name)).cloned()
+    })
 }
 
 /// The last report of a `script.run` from the UI, for the app to show (alerts,
@@ -627,6 +629,12 @@ impl RunScript {
         self
     }
 
+    /// Scripts have this desktop's files, network and settings.
+    pub fn with_application(mut self, application: Arc<dyn ScriptApplication>) -> Self {
+        self.application = Some(application);
+        self
+    }
+
     fn command(&self, id: &str) -> Option<Arc<dyn DynCommand>> {
         match &self.commands {
             ScriptRegistry::Application(app) => app.upgrade()?.get(id),
@@ -725,7 +733,10 @@ impl bae_model::Command for RunScript {
         };
         match result {
             Ok(v) => state.report.result = v,
-            Err(e) => state.report.error = Some(e),
+            Err(e) => {
+                state.report.error = Some(e);
+                state.report.error_at = native::last_place();
+            }
         }
         host::note_moves(&mut state);
         if state.selection_changed

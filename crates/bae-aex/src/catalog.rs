@@ -834,6 +834,7 @@ fn as_in_ae(own: &bae_model::EffectDef, chinese: bool) -> InstalledEffect {
         match_name: own.match_name.clone(),
         name: chinese_name.unwrap_or(&own.name).to_owned(),
         category: chinese_category.unwrap_or(category).to_owned(),
+        own: own.plugin.is_none(),
     }
 }
 
@@ -850,6 +851,7 @@ fn installed_effects(
             match_name: f.descriptor.match_name.as_str().to_owned(),
             name: f.descriptor.name.clone(),
             category: category(&f.descriptor.category).to_owned(),
+            own: false,
         })
         .collect();
     Box::new(move |chinese| {

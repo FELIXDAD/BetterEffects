@@ -68,6 +68,30 @@ pub(super) fn old_marker(m: &Marker) -> ae::AEGP_MarkerValH {
     handle
 }
 
+/// The marker in a value of the old versions.
+///
+/// # Safety
+/// `marker` is null or a handle to an AEGP_MarkerVal, the plug-in's or one of these.
+pub(super) unsafe fn of_old(marker: ae::AEGP_MarkerValH) -> Option<Marker> {
+    // SAFETY: as the caller accepts.
+    let old = unsafe { marker.as_ref()?.as_ref() }?;
+    let text = |from: &[ae::A_char]| {
+        let bytes: Vec<u8> = from
+            .iter()
+            .map(|c| *c as u8)
+            .take_while(|c| *c != 0)
+            .collect();
+        crate::host::from_platform_text(&bytes)
+    };
+    let (comment, chapter) = (text(&old.nameAC), text(&old.chapterAC));
+    let (url, target) = (text(&old.urlAC), text(&old.targetAC));
+    Some(Marker {
+        texts: [comment, chapter, url, target, String::new()],
+        duration: [0, 1],
+        ..Marker::default()
+    })
+}
+
 /// Lets go of the old `marker`; whether it was one.
 pub(super) fn free_old(marker: ae::AEGP_MarkerValH) -> bool {
     let mut live = OLD.lock().unwrap_or_else(PoisonError::into_inner);

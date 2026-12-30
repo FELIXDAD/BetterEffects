@@ -1164,8 +1164,8 @@ fn what_goes_by_the_edges_of_its_input_gets_all_of_it() {
                 ..RenderRequest::full()
             };
             // (Boxes on a smaller image: what they add up in half floats depends on where
-            // they begin.)
-            let exact = name != "ADBE Box Blur2";
+            // they begin. So does what the rows of an iris do.)
+            let exact = !["ADBE Box Blur2", "ADBE Camera Lens Blur"].contains(&name);
             let how = differs(&gpu, &mut renderer, &comp, request, exact);
             assert!(
                 how.is_none(),

@@ -36,6 +36,7 @@ cargo xtask bench                        # 性能基准入口（criterion）
 
 - `cargo xtask size`：M0 阶段应用本体（strip 后的 release 可执行文件）的预算是 15 MB（按 MiB 计，见 [技术架构](ARCHITECTURE.md) 第 11 节和 `tools/size-budget/budget.toml`），超出就失败。装了 cargo-bloat（`cargo install cargo-bloat`）时会附带按 crate 的体积分解。新增依赖的 PR 要写明这个命令给出的体积变化。
 - `cargo xtask dist` 的产物在 `<target 目录>/dist/`。macOS 包组装好后用 ad-hoc 签名（`codesign --sign -`，必须在 macOS 上打包），并用 `codesign --verify --deep --strict` 校验；它没有经过公证，第一次打开要到“系统设置 ▸ 隐私与安全性”里点“仍要打开”。Windows 的 exe 没有签名。安装器、Developer ID 签名和公证以后再做。
+- 包里有一张单子 `files.json`：每个文件是什么。发布的人打包加 `--official`，单子上才写着这是官方的，这样装上的 BAE 才会自己更新；没写的，或者后来有文件和单子对不上的，更新前先问用户，换掉时把原来的留着（`bae_update::Place::changed`）。`cargo xtask sign` 不签没有这一句的包。不用 `dist` 打包的程序，用 `cargo xtask list <文件夹> --official` 写这张单子，Mac 上要在签名之前。`cargo xtask list --check <包、文件夹或 BAE.app>` 看单子在不在、是不是官方的、每个文件对不对得上。Mac 的程序只认链接器给的编号（`LC_UUID`）：重新编过的认得出，直接改机器码、没有重新编的认不出。
 - 试自动更新要用自己的假发布页和密钥：编译时设 `BAE_UPDATE_RELEASES`、`BAE_UPDATE_KEY`，打包加 `--for-trying-updates`。不加这个选项时，两个变量有一个设着，或者程序是带着它们编出来的，`dist` 就停下来：那样的包会从别的地方更新，不能给别人。
 - 发布前签名：`cargo xtask sign <这次的包>… --from <放着前几版包的文件夹>`。每个包旁边生成 `.sig`；前几版里的每一版再生成一个差分包（`BAE-0.2.8-from-0.2.7-….zip`，约为整包的十分之一），当场拼一遍、和整包逐个文件比过才算数。上传前后各跑一次 `cargo xtask verify <包>…`：照 BAE 安装前的规矩、用程序里的公钥看每个 `.sig`，缺了或者验不过就停，并说明是哪个包；不需要私钥。`.sig` 和差分包都要一起传到发布页，再照原名搬到 rimlight.studio 的 `bae/releases/download/v<版本>/`，最后把那里的 `bae/releases/latest`（一个只写版本号的文本）改成新版本；没传差分包也能更新，只是下载整包。DMG 要在 macOS 上做，zip 在哪里都行。带前三版就够，更旧的会自己下整包。
 - 运行 `cargo xtask help` 查看全部参数。
@@ -55,7 +56,8 @@ cargo xtask bench                        # 性能基准入口（criterion）
 | `BAE_LOG=info,bae::gpu_memory=debug` | 每两秒列一次显存用在哪（按贴图和缓冲的名字归类，Windows），和 BAE 的上限、额度、借了多少电脑内存 |
 | `BAE_FRAME_MEMORY` | 一帧的图层图最多占多少显存（MiB），超过就分批合成；`off`：从不分批。不设时：显存和系统共用的机器是显存限额的八分之一、最多 512 MiB，独立显卡是限额的八分之一。用来对比速度和排查问题 |
 | `BAE_GPU_EDGES` | 图层边上的取样：`load` 逐格读，`filter` 用显卡自己的取样。不设时软件光栅器逐格读，真显卡用自己的取样；这个变量用来在同一台机器上比较两种 |
-| `BAE_NATIVE_FLOATING` | `0`：浮动面板画在主窗口里（macOS 默认是独立的系统窗口，出问题时用它退回）；`1`：在 Windows 上试用独立的系统窗口（还没在实机上验证）。见 [崩溃修复与安全模式](user/crash-recovery.md#浮动面板窗口出问题时) |
+| `BAE_GPU_SIDE` | 一张图一边最多多少像素。Mac 的显卡能到 32768，Windows 上是 16384；设成 `16384`，在 Mac 上就能看到 Windows 上的结果 |
+| `BAE_NATIVE_FLOATING` | `0`：浮动面板画在主窗口里；`1`：是独立的系统窗口。比“首选项 ▸ 外观”里的开关优先。见 [崩溃修复与安全模式](user/crash-recovery.md#浮动面板窗口出问题时) |
 
 ## 日志和崩溃报告
 

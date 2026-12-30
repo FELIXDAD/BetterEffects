@@ -206,6 +206,7 @@ impl Older {
     /// Whether it has no property `name`, which came after it.
     fn lacks(self, name: &str) -> Option<Newer> {
         let (what, before) = match name {
+            name if name.starts_with("ADBE Text VF Axis") => (Newer::FontAxes, Older::V25),
             "ADBE Displacement Options" => (Newer::Displacement, Older::V25),
             "ADBE SphereInvertSliceStrm"
             | "ADBE TorusInvertSliceStrm"
@@ -230,6 +231,8 @@ pub enum Newer {
     Displacement,
     /// Invert Slice of a mesh (AE 26).
     InvertSlice,
+    /// The font axes of a text animator (AE 26).
+    FontAxes,
     /// The materials of a mesh or a 3D model (AE 25).
     Materials,
     /// The colors a movie says it is in: Rec.709 Gamma 2.4 is assigned to it (AE 25).

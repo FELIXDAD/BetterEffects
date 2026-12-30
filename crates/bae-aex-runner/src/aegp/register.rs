@@ -1,8 +1,7 @@
-//! What a plug-in sets up for later when it starts: hooks, menu commands, panels (the
-//! Register, Command and Workspace Panel suites), and what it asks about itself then.
-//! AE takes all of it from general plug-ins and effects alike. BAE does too, so that they
-//! start; of the hooks it runs the idle ones ([`super::script`]) and, when the runner ends,
-//! those for the end. Commands and panels are shown nowhere yet: the log says so once.
+//! What a plug-in sets up for later when it starts: its hooks (the Register suite), and what it
+//! asks about itself then. AE takes all of it from general plug-ins and effects alike. BAE
+//! does too, so that they start; of the hooks it runs the idle ones ([`super::script`]), those
+//! for menus ([`super::menus`]) and, when the runner ends, those for the end.
 
 use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
@@ -11,6 +10,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use after_effects_sys as ae;
 
+use super::menus::{command_hook, menu_hook};
 use super::script::{register_idle_hook, utf16_handle};
 use super::{STUB_SLOTS, Stub, bad, fresh, ok, stubs_of, table};
 use crate::gaps::not_yet;
@@ -32,37 +32,6 @@ pub fn over() {
             }
         }
     }
-}
-
-/// The names of the commands the plug-ins here put into the menus.
-static COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// The commands the plug-ins here have in AE's menus, by name.
-pub(crate) fn commands() -> Vec<String> {
-    let commands = COMMANDS.lock().unwrap_or_else(PoisonError::into_inner);
-    commands.clone()
-}
-
-unsafe extern "C" fn command_hook(
-    _: ae::AEGP_PluginID,
-    _: ae::AEGP_HookPriority,
-    _: ae::AEGP_Command,
-    hook: ae::AEGP_CommandHook,
-    _: ae::AEGP_CommandRefcon,
-) -> ae::A_Err {
-    if hook.is_none() {
-        return bad();
-    }
-    not_yet("menu commands");
-    ok()
-}
-
-unsafe extern "C" fn menu_hook(
-    _: ae::AEGP_PluginID,
-    hook: ae::AEGP_UpdateMenuHook,
-    _: ae::AEGP_UpdateMenuRefcon,
-) -> ae::A_Err {
-    if hook.is_none() { bad() } else { ok() }
 }
 
 unsafe extern "C" fn death_hook(
@@ -107,7 +76,9 @@ unsafe extern "C" fn artisan(
     ok()
 }
 
-/// A kind of file it reads or writes, or (Stardust) a way to be asked at the start.
+/// A kind of file it reads or writes, or (Stardust) a way to be asked at the start. (AE 26.2.1
+/// has two later versions of the suite, with another function here: Cineware's kind of file
+/// registers with that. What it hands over is not looked at but for whether it is there.)
 unsafe extern "C" fn file_kind(
     _: ae::AEGP_PluginID,
     _: ae::AEGP_IORefcon,
@@ -214,141 +185,80 @@ pub(super) static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(
     )
 });
 
-/// The same as AE 26.2.1 gives it under two later versions: one of its functions is another,
-/// which nobody has said anything of.
-pub(super) static REGISTER_SUITE7: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
-    let mut all = *REGISTER_SUITE5;
-    all[7] = super::STUB_TABLES[stubs_of(ae::kAEGPRegisterSuite)][7];
-    all
-});
-
-/// AE 26.2.1's first is 5040.
-static NEXT_COMMAND: AtomicI32 = AtomicI32::new(5040);
-
-unsafe extern "C" fn unique_command(command: *mut ae::AEGP_Command) -> ae::A_Err {
+/// AEGP_RegisterImportFlavor: a kind of file it imports by itself, by a number from 1.
+unsafe extern "C" fn import_flavor(
+    name: *const c_char,
+    out: *mut ae::AE_FIM_ImportFlavorRef,
+) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
-    match unsafe { command.as_mut() } {
-        Some(command) => {
-            *command = NEXT_COMMAND.fetch_add(1, Ordering::Relaxed) as ae::AEGP_Command;
+    match (name.is_null(), unsafe { fresh(out) }) {
+        (false, Some(out)) => {
+            not_yet("kinds of files");
+            *out = FLAVORS.fetch_add(1, Ordering::Relaxed) + 1;
             ok()
         }
-        None => bad(),
+        _ => bad(),
     }
 }
 
-unsafe extern "C" fn insert_command(
-    _: ae::AEGP_Command,
-    name: *const c_char,
-    _: ae::AEGP_MenuID,
+/// How many kinds of files plug-ins said they import.
+static FLAVORS: AtomicI32 = AtomicI32::new(0);
+
+fn is_flavor(flavor: ae::AE_FIM_ImportFlavorRef) -> bool {
+    (1..=FLAVORS.load(Ordering::Relaxed)).contains(&flavor)
+}
+
+unsafe extern "C" fn flavor_types(
+    flavor: ae::AE_FIM_ImportFlavorRef,
     _: ae::A_long,
+    _: *const ae::AEIO_FileKind,
+    _: ae::A_long,
+    _: *const ae::AEIO_FileKind,
 ) -> ae::A_Err {
-    not_yet("menu commands");
-    // SAFETY: the plug-in's name in the system's text, ending in NUL.
-    if let Some(name) = unsafe { super::idle::name(name.cast(), false) } {
-        let mut commands = COMMANDS.lock().unwrap_or_else(PoisonError::into_inner);
-        commands.push(name);
+    if is_flavor(flavor) { ok() } else { bad() }
+}
+
+unsafe extern "C" fn flavor_callbacks(
+    flavor: ae::AE_FIM_ImportFlavorRef,
+    _: ae::AE_FIM_ImportFlags,
+    callbacks: *const ae::AE_FIM_ImportCallbacks,
+) -> ae::A_Err {
+    if is_flavor(flavor) && !callbacks.is_null() {
+        ok()
+    } else {
+        bad()
     }
-    ok()
 }
 
-unsafe extern "C" fn command(_: ae::AEGP_Command) -> ae::A_Err {
-    ok()
-}
-
-unsafe extern "C" fn name_command(_: ae::AEGP_Command, _: *const c_char) -> ae::A_Err {
-    ok()
-}
-
-unsafe extern "C" fn mark_command(_: ae::AEGP_Command, _: ae::A_Boolean) -> ae::A_Err {
-    ok()
-}
-
-/// AEGP_CommandSuite1, but AEGP_DoCommand.
-pub(super) static COMMAND_SUITE1: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
-    type Unique = unsafe extern "C" fn(*mut ae::AEGP_Command) -> ae::A_Err;
-    type Insert = unsafe extern "C" fn(
-        ae::AEGP_Command,
-        *const c_char,
-        ae::AEGP_MenuID,
+/// The File Import Manager suite: BAE imports nothing through a plug-in, but those that say
+/// they could do more than that (Cineware's exporter and OpenEXR have menu commands).
+pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
+    static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
+    type Flavor = unsafe extern "C" fn(*const c_char, *mut ae::AE_FIM_ImportFlavorRef) -> ae::A_Err;
+    type Types = unsafe extern "C" fn(
+        ae::AE_FIM_ImportFlavorRef,
         ae::A_long,
+        *const ae::AEIO_FileKind,
+        ae::A_long,
+        *const ae::AEIO_FileKind,
     ) -> ae::A_Err;
-    type One = unsafe extern "C" fn(ae::AEGP_Command) -> ae::A_Err;
-    type Name = unsafe extern "C" fn(ae::AEGP_Command, *const c_char) -> ae::A_Err;
-    type Mark = unsafe extern "C" fn(ae::AEGP_Command, ae::A_Boolean) -> ae::A_Err;
-    table(
-        stubs_of(ae::kAEGPCommandSuite),
-        &[
-            (0, slot!(unique_command, Unique)),
-            (1, slot!(insert_command, Insert)),
-            (2, slot!(command, One)),
-            (3, slot!(name_command, Name)),
-            (4, slot!(command, One)),
-            (5, slot!(command, One)),
-            (6, slot!(mark_command, Mark)),
-        ],
-    )
-});
-
-/// "AEGP Workspace Panel Suite" 1, as Adobe's guide for plug-ins documents it.
-#[repr(C)]
-pub(super) struct PanelSuite1 {
-    register: unsafe extern "C" fn(
-        ae::AEGP_PluginID,
-        *const c_char,
-        *const c_void,
-        *mut c_void,
-        ae::A_Boolean,
-    ) -> ae::A_Err,
-    unregister: unsafe extern "C" fn(*const c_char) -> ae::A_Err,
-    set_title: unsafe extern "C" fn(*mut c_void, *const c_char) -> ae::A_Err,
-    toggle: unsafe extern "C" fn(*const c_char) -> ae::A_Err,
-    is_shown:
-        unsafe extern "C" fn(*const c_char, *mut ae::A_Boolean, *mut ae::A_Boolean) -> ae::A_Err,
-}
-
-pub(super) static PANEL_SUITE1: PanelSuite1 = PanelSuite1 {
-    register: register_panel,
-    unregister: panel,
-    set_title: title_panel,
-    toggle: panel,
-    is_shown: panel_shown,
-};
-
-unsafe extern "C" fn register_panel(
-    _: ae::AEGP_PluginID,
-    _: *const c_char,
-    create: *const c_void,
-    _: *mut c_void,
-    _: ae::A_Boolean,
-) -> ae::A_Err {
-    if create.is_null() {
-        return bad();
-    }
-    not_yet("panels");
-    ok()
-}
-
-unsafe extern "C" fn panel(_: *const c_char) -> ae::A_Err {
-    ok()
-}
-
-unsafe extern "C" fn title_panel(_: *mut c_void, _: *const c_char) -> ae::A_Err {
-    ok()
-}
-
-/// A panel nobody opened.
-unsafe extern "C" fn panel_shown(
-    _: *const c_char,
-    shown: *mut ae::A_Boolean,
-    in_front: *mut ae::A_Boolean,
-) -> ae::A_Err {
-    for out in [shown, in_front] {
-        if !out.is_null() {
-            // SAFETY: the plug-in's out value.
-            unsafe { *out = 0 };
-        }
-    }
-    ok()
+    type Callbacks = unsafe extern "C" fn(
+        ae::AE_FIM_ImportFlavorRef,
+        ae::AE_FIM_ImportFlags,
+        *const ae::AE_FIM_ImportCallbacks,
+    ) -> ae::A_Err;
+    let given = [
+        ("AEGP_RegisterImportFlavor", slot!(import_flavor, Flavor)),
+        (
+            "AEGP_RegisterImportFlavorFileTypes",
+            slot!(flavor_types, Types),
+        ),
+        (
+            "AEGP_RegisterImportFlavorImportCallbacks",
+            slot!(flavor_callbacks, Callbacks),
+        ),
+    ];
+    super::by_name(ae::kAEGPFIMSuite, version, &given, &TABLES)
 }
 
 /// AEGP_GetPluginPaths: where AE keeps plug-ins, and where it is itself (asked of AE 26.2.1;
