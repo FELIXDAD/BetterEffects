@@ -10,12 +10,11 @@
 //!   Host functions called from JavaScript read it; they never hold a borrow while
 //!   calling back into JavaScript.
 
-mod depth;
 pub(crate) mod fast;
 mod limit;
 pub(crate) mod noise;
 mod path;
-pub(crate) mod rewrite;
+pub(crate) use bae_expr_rewrite::{depth, rewrite};
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};

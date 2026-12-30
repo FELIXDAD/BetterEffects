@@ -64,7 +64,7 @@ pub fn rewrite(source: &str) -> Result<Rewritten, SyntaxError> {
 /// it the same; `None` when both do, or when it is no expression there either. The legacy engine
 /// goes from left to right: `a ? b : c ? d : e` is `(a ? b : c) ? d : e` to it, `||` binds as `&&`
 /// does, `|` as `&`. It also has strings in three quotes, and does without some semicolons.
-pub(crate) fn from_extendscript(source: &str) -> Option<String> {
+pub fn from_extendscript(source: &str) -> Option<String> {
     super::depth::with_room(source, || from_extendscript_here(source)).flatten()
 }
 

@@ -669,6 +669,7 @@ dependencies = [
 name = "bae-anim"
 version = "0.2.13"
 dependencies = [
+ "bae-expr-rewrite",
  "bae-model",
  "flate2",
  "glam",
@@ -790,6 +791,10 @@ dependencies = [
  "toml",
  "tracing",
 ]
+
+[[package]]
+name = "bae-expr-rewrite"
+version = "0.2.13"
 
 [[package]]
 name = "bae-extendscript"
