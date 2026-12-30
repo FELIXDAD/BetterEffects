@@ -4,6 +4,7 @@
 //! changing the resolution or editing the comp.
 
 use super::*;
+use crate::gpu_preview::GpuPreview;
 use bae_gpu::{testing::shared_context, viewport::ViewportTextureRegistry};
 use bae_model::Time;
 use std::sync::Arc;
@@ -50,24 +51,21 @@ fn blank_frames(h: &mut H, registry: &ViewportTextureRegistry, wall: Duration) -
 }
 
 #[test]
-fn the_timeline_receives_background_render_times() {
+fn playback_cost_is_shared_at_actual_resolution_and_consumed_once() {
     let Some(gpu) = shared_context() else { return };
-    let mut h = H::new();
-    h.layer("solid");
-    h.viewer.gpu = Some(crate::gpu_preview::GpuPreview::with(
-        gpu,
-        Arc::new(ViewportTextureRegistry::new()),
-    ));
-    let cost = std::time::Duration::from_secs(17);
-    h.viewer
-        .gpu
-        .as_ref()
-        .unwrap()
-        .playback
-        .cost()
-        .record([2, 2], cost);
-    h.frame(Vec::new(), Modifiers::NONE);
-    assert_eq!(h.session().lock().frame_render_time, Some(cost));
+    let mut viewer = CompositionViewer::new(None);
+    let comp = PrimPath::new("/comp").unwrap();
+    let session = SharedSession::default();
+    let preview = GpuPreview::with(gpu, Arc::new(ViewportTextureRegistry::new()));
+    let cost = Duration::from_millis(27);
+    preview.playback.cost().record([2, 2], cost);
+    viewer.gpu = Some(preview);
+    viewer.observe_render_cost(&comp, &session);
+    assert_eq!(session.lock().frame_render_time, Some(cost));
+    assert_eq!(viewer.adaptive.factor(1, 16), 2);
+    session.lock().frame_render_time = None;
+    viewer.observe_render_cost(&comp, &session);
+    assert_eq!(session.lock().frame_render_time, None);
 }
 
 #[test]
