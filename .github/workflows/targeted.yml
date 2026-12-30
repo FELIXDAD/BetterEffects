@@ -1,0 +1,56 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  handles:
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+          set -o pipefail
+          mkdir -p results
+          git fetch --depth 1 origin e2bd24e226fdca4aad68b1c857efde5c82dde821
+          for name in handles temporal; do
+            if [[ "$name" == handles ]];then
+              tag=285798b7cf663054be0d390a78a93f2a5b544242
+              packages="-p bae-aex-runner"
+            else
+              tag=ad812d7d2ae1499c1efe3329bdede19958d22878
+              packages="-p bae-aex-runner -p bae-plugin -p bae-render"
+            fi
+            git fetch --depth 1 origin "$tag"
+            git switch --detach "$tag"
+            git checkout e2bd24e226fdca4aad68b1c857efde5c82dde821 -- crates/bae-aex-runner/tests/stays.rs
+            sed -i.bak '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+            cargo clippy --locked $packages --no-deps --all-targets --target aarch64-apple-darwin -- -D warnings 2>&1 | tee "results/$name.txt"
+            git restore --source=HEAD --staged --worktree -- Cargo.toml crates/bae-aex-runner/tests/stays.rs
+          done
+      - if: always()
+        run: |
+          git restore --source=HEAD --staged --worktree -- Cargo.toml crates/bae-aex-runner/tests/stays.rs
+          git switch --detach "$GITHUB_SHA"
+          mkdir -p results
+          sed -i.bak '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+          cargo test --locked -p bae-media --lib -- a_smaller_budget_keeps_the_next_frames_of_a_forward_run frames_decoded_ahead_stay_until_they_are_shown the_pictures_of_a_frame_stay_while_it_is_drawn_again a_size_asked_for_by_turns_is_waited_for_however_slow_the_frames_are --nocapture --test-threads=1 2>&1 | tee results/after.txt
+          mv crates/bae-media/tests/video_probe.rs ./video_probe.rs
+          cargo clippy --locked -p bae-media --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - run: |
+          set -o pipefail
+          cat >>Cargo.toml <<'EOF'
+          [profile.test.package.bae-media]
+          opt-level=2
+          EOF
+          if [[ -f video_probe.rs ]]; then mv video_probe.rs crates/bae-media/tests/;fi
+          bash measure.sh
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: movie-mac, path: results/*.txt, retention-days: 2 }
