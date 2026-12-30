@@ -1,0 +1,129 @@
+name: Walk 0.2.14 candidate packages
+on:
+  push:
+    branches: ['tmp/feedback-seal-014-close-*']
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  PYTHONUTF8: '1'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            file: zip
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            file: dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          git diff --exit-code HEAD^ HEAD -- . ':!tools/windows' ':!.github/workflows/seal-014.yml'
+          export BAE_BUILD_SHA="$(git rev-parse HEAD^)"
+          mkdir -p "$RUNNER_TEMP/seal/home" "$RUNNER_TEMP/seal/bae"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export HOME="$RUNNER_TEMP/seal/home" BAE_HOME="$RUNNER_TEMP/seal/bae"
+          cargo xtask dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bae-${{ matrix.target }}
+          path: target/dist/BAE-*.${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 1
+
+  walk:
+    needs: pack
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: win1
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: --group 1
+          - lane: win2
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: --group 2
+          - lane: win3
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: --group 3
+          - lane: mac
+            os: macos-latest
+            target: aarch64-apple-darwin
+            args: ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: bae-${{ matrix.target }}
+          path: package
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet comtypes
+      - name: Walk
+        env:
+          BAE_GPU_VALIDATION: ${{ runner.os == 'Windows' && '0' || '' }}
+        timeout-minutes: 37
+        run: |
+          python -m pip install --quiet pillow
+          export SEAL_REV="${BAE_BUILD_SHA:-$(git rev-parse HEAD^)}"
+          python -u tools/windows/seal_package.py package results/${{ matrix.lane }} ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ matrix.lane }}
+          path: |
+            results/${{ matrix.lane }}/result.md
+            results/${{ matrix.lane }}/*/*.png
+            results/${{ matrix.lane }}/*/step.json
+            results/${{ matrix.lane }}/*/readback.json
+            results/${{ matrix.lane }}/*/walk.log
+          if-no-files-found: error
+          retention-days: 7
+
+  table:
+    needs: walk
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: evidence-*
+          path: combined
+      - run: python3 tools/windows/seal_014.py - combined --report --complete
+      - if: always()
+        run: cat combined/result.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seal-014
+          path: combined
+          if-no-files-found: error
+          retention-days: 7
