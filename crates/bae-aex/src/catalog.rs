@@ -1186,6 +1186,42 @@ pub const REPLACEMENTS: &[Replacement] = &[
         by: bae_render::effect::LONG_SHADOW_ID,
         setting: "previews.laforge_by_bae",
     },
+    Replacement {
+        name: "BCC+ Magic Sharp",
+        is: |effect| effect.match_name == "BCC_MAGICSHARP",
+        by: bae_render::effect::MAGIC_SHARP_ID,
+        setting: "previews.bcc_by_bae",
+    },
+    Replacement {
+        name: "BCC Median",
+        is: |effect| effect.match_name == "BCC3Median",
+        by: bae_render::effect::BCC_MEDIAN_ID,
+        setting: "previews.bcc_by_bae",
+    },
+    Replacement {
+        name: "BCC Rays Textured",
+        is: |effect| effect.match_name == "BCC3Rays Textured",
+        by: bae_render::effect::BCC_RAYS_TEXTURED_ID,
+        setting: "previews.bcc_by_bae",
+    },
+    Replacement {
+        name: "BCC+ Glow Darks",
+        is: |effect| effect.match_name == "BCC_GLOWDARKS",
+        by: bae_render::effect::GLOW_DARKS_ID,
+        setting: "previews.bcc_by_bae",
+    },
+    Replacement {
+        name: "BCC+ Film Glow",
+        is: |effect| effect.match_name == "BCC_FILMGLOW",
+        by: bae_render::effect::FILM_GLOW_ID,
+        setting: "previews.bcc_by_bae",
+    },
+    Replacement {
+        name: "BCC Unsharp Mask",
+        is: |effect| effect.match_name == "BCC3Unsharp Mask",
+        by: bae_render::effect::BCC_UNSHARP_ID,
+        setting: "previews.bcc_by_bae",
+    },
 ];
 
 /// One of [`REPLACEMENTS`].

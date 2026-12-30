@@ -3,6 +3,8 @@
 //! iterations) or that need resources declarative effects cannot declare.
 
 pub(crate) mod apc_space;
+pub mod bcc_median;
+pub mod bcc_unsharp;
 pub mod blur;
 pub(crate) mod cc_map;
 pub(crate) mod comp_view;
@@ -16,11 +18,15 @@ pub(crate) mod sampled;
 pub use blur::{BoxBlur, GaussianBlur};
 
 pub(crate) mod audio_visual;
+pub mod bcc_rays;
 pub(crate) mod color;
 pub(crate) mod compound;
 pub mod distort;
+pub mod film_glow;
+pub mod glow_darks;
 pub mod liquify;
 pub mod long_shadow;
+pub mod magic_sharp;
 pub mod puppet;
 pub mod spatial;
 pub(crate) mod temporal;

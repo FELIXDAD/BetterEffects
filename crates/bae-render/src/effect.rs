@@ -1933,6 +1933,23 @@ pub const DEEP_GLOW_ID: &str = "bae.effects/deep-glow";
 /// The same for LaForge's Crates Long Shadow.
 pub const LONG_SHADOW_ID: &str = "bae.effects/long-shadow";
 
+/// The same for BorisFX BCC+ Magic Sharp.
+pub const MAGIC_SHARP_ID: &str = "bae.effects/magic-sharp";
+
+/// The same for BorisFX BCC Median.
+pub const BCC_MEDIAN_ID: &str = "bae.effects/bcc-median";
+
+/// The same for BorisFX BCC Rays Textured.
+pub const BCC_RAYS_TEXTURED_ID: &str = "bae.effects/bcc-rays-textured";
+
+/// The same for BorisFX BCC+ Glow Darks.
+pub const GLOW_DARKS_ID: &str = "bae.effects/glow-darks";
+
+/// The same for BorisFX BCC+ Film Glow.
+pub const FILM_GLOW_ID: &str = "bae.effects/film-glow";
+
+/// The same for BorisFX BCC Unsharp Mask.
+pub const BCC_UNSHARP_ID: &str = "bae.effects/bcc-unsharp";
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
 pub struct EffectLibrary {

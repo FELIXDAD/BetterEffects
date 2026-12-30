@@ -22,7 +22,10 @@ use std::sync::Arc;
 use bae_app::{AppBuilder, AppModule};
 use bae_model::EffectDef;
 use bae_render::Effect;
-use bae_render::effect::{DEEP_GLOW_ID, FRAME_INTERPOLATOR_ID, LONG_SHADOW_ID, registry_id};
+use bae_render::effect::{
+    BCC_MEDIAN_ID, BCC_RAYS_TEXTURED_ID, BCC_UNSHARP_ID, DEEP_GLOW_ID, FILM_GLOW_ID,
+    FRAME_INTERPOLATOR_ID, GLOW_DARKS_ID, LONG_SHADOW_ID, MAGIC_SHARP_ID, registry_id,
+};
 
 use crate::catalog::EffectInfo;
 use crate::registries::{self, EffectRegistries};
@@ -105,6 +108,30 @@ impl AppModule for EffectsModule {
             if let Err(e) = tx.register_arc(owner.clone(), LONG_SHADOW_ID, shadow) {
                 tracing::warn!("Long Shadow is not registered: {e}");
             }
+            let magic_sharp = Arc::new(crate::effects::magic_sharp::MagicSharp::default());
+            if let Err(e) = tx.register_arc(owner.clone(), MAGIC_SHARP_ID, magic_sharp) {
+                tracing::warn!("Magic Sharp is not registered: {e}");
+            }
+            let bcc_median = Arc::new(crate::effects::bcc_median::BccMedian::default());
+            if let Err(e) = tx.register_arc(owner.clone(), BCC_MEDIAN_ID, bcc_median) {
+                tracing::warn!("BCC Median is not registered: {e}");
+            }
+            let bcc_rays = Arc::new(crate::effects::bcc_rays::BccRaysTextured::default());
+            if let Err(e) = tx.register_arc(owner.clone(), BCC_RAYS_TEXTURED_ID, bcc_rays) {
+                tracing::warn!("BCC Rays Textured is not registered: {e}");
+            }
+            let glow_darks = Arc::new(crate::effects::glow_darks::GlowDarks::default());
+            if let Err(e) = tx.register_arc(owner.clone(), GLOW_DARKS_ID, glow_darks) {
+                tracing::warn!("BCC+ Glow Darks is not registered: {e}");
+            }
+            let film_glow = Arc::new(crate::effects::film_glow::FilmGlow::default());
+            if let Err(e) = tx.register_arc(owner.clone(), FILM_GLOW_ID, film_glow) {
+                tracing::warn!("BCC+ Film Glow is not registered: {e}");
+            }
+            let bcc_unsharp = Arc::new(crate::effects::bcc_unsharp::BccUnsharpMask::default());
+            if let Err(e) = tx.register_arc(owner.clone(), BCC_UNSHARP_ID, bcc_unsharp) {
+                tracing::warn!("BCC Unsharp Mask is not registered: {e}");
+            }
             for b in crate::builtins() {
                 if let Err(e) =
                     tx.register_arc(owner.clone(), registry_id(&b.info.match_name), b.effect())
@@ -149,14 +176,14 @@ mod tests {
         let effects = app.get_registry::<dyn Effect>().expect("effects");
         let infos = app.get_registry::<EffectInfo>().expect("infos");
         assert_eq!(defs.len(), n);
-        // (And the interpolator, and what stands in for Deep Glow and Long Shadow.)
-        assert_eq!(effects.len(), n + 3);
+        // (And the interpolator, and what stands in for Deep Glow, Long Shadow, Magic Sharp, BCC Median, BCC Rays Textured, Glow Darks, Film Glow and BCC Unsharp Mask.)
+        assert_eq!(effects.len(), n + 9);
         assert_eq!(infos.len(), n);
         let mut library = bae_render::EffectLibrary::new();
         assert!(library.sync(&effects));
         assert!(!library.sync(&effects));
         assert!(library.frame_interpolator().is_some());
-        assert_eq!(library.len(), n + 2);
+        assert_eq!(library.len(), n + 8);
         assert!(library.get("ADBE Gaussian Blur 2").is_some());
         for b in crate::builtins() {
             let name = b.info.match_name.as_str();
