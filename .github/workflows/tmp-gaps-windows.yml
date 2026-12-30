@@ -1,0 +1,115 @@
+name: tmp gaps windows
+on:
+  push:
+    branches: ['tmp/gaps-windows-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  RUST_BACKTRACE: '1'
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 85
+          persist-credentials: false
+      - run: |
+          mkdir -p out/gaps-work/home out/gaps-work/bae
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Test saved views on Windows
+        run: |
+          set -o pipefail
+          cargo test --locked -p bae-shell --lib -- saved_cameras_are_local_to_the_viewer saved_comps_and_times_come_back an_ae_project_opens_with_the_comps_that_were_open --test-threads=1 2>&1 |tee out/saved-view-test.log|tail -35
+          grep -q '3 passed' out/saved-view-test.log
+      - name: Compare release sizes with one base
+        if: always()
+        run: |
+          set -o pipefail
+          failures=0
+          measure() {
+            git switch --detach "$2" || exit 1
+            cargo xtask size --no-breakdown --json "out/$1.json" 2>&1 | tee "out/$1.log" | tail -15 || test -s "out/$1.json" || failures=1
+          }
+          measure base e2bd24e226f
+          measure lut 5a43ffa38e7
+          measure wheels d21506f5c7f
+          measure folder eb92a350158
+          measure viewer 5d6cb06bf51
+          measure cache 69c7768c5e6
+          measure newer db6b25361ab
+          measure marquee 77e3d7e1351
+          measure cameras 1b7367bc416
+          measure joined "$GITHUB_SHA"
+          exit "$failures"
+      - name: Summarize the independent release differences
+        if: always()
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os, json
+          sizes={p.stem:json.loads(p.read_bytes())["bytes"] for p in Path("out").glob("*.json")}
+          out=["| Draft | Baseline | Bytes | Change |","| --- | --- | ---: | ---: |"]
+          for name, pr in [["lut",3444],["wheels",3445],["folder",3448],["viewer",3451],["cache",3449],["marquee",3450],["cameras",3453],["joined","Combined"]]:
+              base="newer" if name in ("marquee","cameras","joined") else "base"
+              if name not in sizes or base not in sizes:
+                  out.append(f"| {pr} | {base} | missing | |")
+                  continue
+              delta=sizes[name]-sizes[base]
+              out.append(f"| {pr} | {sizes[base]} | {sizes[name]} | {delta:+} |")
+              if name!="joined" and delta>30000:
+                  print(f"::warning::Review the size of {pr} before proceeding ({delta:+} bytes).")
+          table="\n".join(out)
+          print(table)
+          Path("out/deltas.log").write_text(table)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(table,file=summary)
+          PY
+      - name: Exercise the menus in a real window
+        if: always() && hashFiles('out/joined.json') != ''
+        run: |
+          set -o pipefail
+          python -m pip install pillow comtypes --quiet
+          pwsh -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          export HOME="$PWD/out/gaps-work/home"
+          failures=0
+          for name in issue_walk; do
+            mkdir -p "out/$name"
+            script="${name%-*}"
+            lang="${name#*-}"
+            timeout 900 python -u "tools/windows/$script.py" target/release/bae.exe "out/$name" 2>&1 | tee "out/$name/test.log" || failures=1
+            tail -40 "out/$name/bae.txt" || true
+            taskkill //F //IM bae.exe >/dev/null 2>&1 || true
+          done
+          exit "$failures"
+      - name: Keep BAE errors from Windows Event Reporting
+        if: always()
+        shell: pwsh
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ID=1000,1001; StartTime=(Get-Date).AddHours(-1)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'bae[.]exe' } | Select-Object -ExpandProperty Message | Out-File out/wer.log
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-pictures
+          path: |
+            out/*.log
+            out/*.json
+            out/*/bae.txt
+            out/*/home/logs/crashes/crash-*.txt
+            out/*/test.log
+            out/*/*.png
+            out/*/*/*.png
+            out/*/*/bae.txt
+          retention-days: 5
