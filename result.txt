@@ -1,0 +1,65 @@
+linux: of a0d9a3bf1c87e21fb60d871a6439341293d4c6e7 (Merge fix/roto-tests-apart into try/0211b (#3140: try)), 23:58 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.071s
+ok tools/git: Ran 8 tests in 2.005s
+ok tools/merge-train: Ran 70 tests in 15.099s
+ok tools/progress-web: Ran 15 tests in 6.340s
+ok 217s clippy
+ok 113s  -p bae-model: 244 passed, 0 failed, 1 ignored
+ok 66s  -p bae-sync: 397 passed, 0 failed, 4 ignored
+ok 117s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 139s  -p bae-motion: 279 passed, 0 failed, 1 ignored
+ok 64s  -p bae-script: 146 passed, 0 failed, 1 ignored
+ok 24s  -p bae-extendscript: 63 passed, 0 failed, 1 ignored
+ok 111s  -p bae-interop-ae: 340 passed, 0 failed, 0 ignored
+ok 51s  -p bae-anim: 225 passed, 0 failed, 1 ignored
+ok 27s  -p bae-platform: 53 passed, 0 failed, 1 ignored
+ok 57s  -p bae-aex-host --lib: 95 passed, 0 failed, 1 ignored
+ok 159s   -p bae-aex --lib  --features bae-gpu/vulkan: 85 passed, 0 failed, 4 ignored
+RED 101 130s  -p bae-app -p bae-import -p bae-catalog -p bae-host -p bae-market: 100 passed, 1 failed, 2 ignored
+test script::script_commands_open_the_named_preference_page ... FAILED
+
+failures:
+
+thread 'script::script_commands_open_the_named_preference_page' (105799) panicked at crates/bae-catalog/src/script.rs:113:5:
+assertion `left == right` failed
+  left: "motion.file.import_file"
+ right: "motion.comp.save_frame_as_file"
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p bae-catalog --lib`
+     Running unittests src/lib.rs (target/debug/build/bae-host/1340bdccbb933291/out/bae_host-1340bdccbb933291)
+
+running 34 tests
+error: 1 target failed:
+    `-p bae-catalog --lib`
+ok 28s   -p bae-plugin  --features bae-gpu/vulkan: 83 passed, 0 failed, 2 ignored
+RED 101 124s   -p bae-media  --features bae-gpu/vulkan: 274 passed, 3 failed, 15 ignored
+test parametric_stereo_has_both_channels ... FAILED
+test a_jump_reads_the_same_sound ... FAILED
+test he_aac_is_heard_whole ... FAILED
+test an_mp3_opens_behind_any_cover ... ok
+
+failures:
+thread 'parametric_stereo_has_both_channels' (109841) panicked at crates/bae-media/tests/low_rate_sound.rs:87:43:
+called `Result::unwrap()` on an `Err` value: Decode { path: "crates/bae-media/tests/fixtures/sound/he-aac-v2-said.m4a", message: "unsupported feature: aac: aac too complex" }
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+thread 'a_jump_reads_the_same_sound' (109838) panicked at crates/bae-media/tests/low_rate_sound.rs:39:5:
+he-aac.m4a: 0.8112471655328798 s
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+thread 'he_aac_is_heard_whole' (109840) panicked at crates/bae-media/tests/low_rate_sound.rs:39:5:
+he-aac.m4a: 0.8112471655328798 s
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p bae-media --test low_rate_sound`
+     Running tests/movie_audio.rs (target/debug/build/bae-media/57af845f6ef82ae3/out/movie_audio-57af845f6ef82ae3)
+
+running 0 tests
+error: 1 target failed:
+    `-p bae-media --test low_rate_sound`
+ok 54s   -p bae-text  --features bae-gpu/vulkan: 111 passed, 0 failed, 1 ignored
+linux: done, 25 minutes, 00:23 UTC
