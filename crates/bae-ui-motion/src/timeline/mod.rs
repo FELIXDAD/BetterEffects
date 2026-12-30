@@ -218,7 +218,8 @@ enum Drag {
     /// A box from empty time-graph space: the keyframes in it, else the
     /// layers whose bars it touches (BAE; AE selects nothing there).
     Marquee {
-        origin: Pos2,
+        time: Time,
+        row_y: f32,
         mode: MarqueeMode,
         base: MarqueeBase,
     },
@@ -2298,6 +2299,8 @@ impl TimelinePanel {
             &info,
             graph_body,
             drags::Hits {
+                axis,
+                rows: &rows,
                 keys: &key_rects,
                 bars: &bars,
                 layer_rows: &layer_rows,
