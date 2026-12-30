@@ -48,3 +48,18 @@ jobs:
             results/*.txt
             results/*.json
           retention-days: 2
+
+      - name: Production script file launches on the runner desktop
+        if: always() && !cancelled()
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -eo pipefail
+          git show "$GITHUB_SHA":file_execute.py > production_launch.py
+          python -u production_launch.py target/release/bae.exe 2>&1 | tee launches.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launches
+          path: launches.txt
+          retention-days: 2
