@@ -20,7 +20,7 @@ fn primary_buttons_selections_and_dialog_titles_are_legible_in_every_preset() {
     let mut check = |name: &str, a: Appearance, map: &dyn Fn(Color32) -> Color32| {
         let (bar, ink) = dialog::title_colors(a);
         let white = map(color::ON_ACCENT);
-        if white.r().min(white.g()).min(white.b()) < 250 {
+        if white != Color32::WHITE {
             failures.push(format!("{name} has dark text on default buttons"));
         }
         for (role, fg, bg) in [

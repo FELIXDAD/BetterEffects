@@ -132,7 +132,7 @@ const MENU_ROW_H: f32 = 24.0;
 const MENU_SEPARATOR_H: f32 = 8.0;
 const MENU_PAD: f32 = 3.0;
 pub(crate) const OK_FILL: Color32 = Color32::from_rgb(0x06, 0x6c, 0xe7);
-pub(crate) const OK_HOVER: Color32 = Color32::from_rgb(0x1a, 0x7c, 0xf0);
+pub(crate) const OK_HOVER: Color32 = Color32::from_rgb(0x0e, 0x61, 0xcb);
 /// Alerts' icons: warning, error, information.
 pub(crate) const ALERT_WARNING: Color32 = Color32::from_rgb(0xf2, 0x8c, 0x1a);
 pub(crate) const ALERT_ERROR: Color32 = Color32::from_rgb(0xe3, 0x4a, 0x3c);
@@ -288,8 +288,13 @@ fn show_window_dyn(
     !closed && shown.is_some()
 }
 
-pub(crate) fn title_colors(_appearance: theme::Appearance) -> (Color32, Color32) {
-    (TITLE_BG, TITLE_INK)
+pub(crate) fn title_colors(appearance: theme::Appearance) -> (Color32, Color32) {
+    let ink = if appearance == theme::Appearance::Light {
+        color::TEXT_STRONG
+    } else {
+        TITLE_INK
+    };
+    (theme::title_gray(TITLE_BG, appearance), ink)
 }
 
 /// Paints the title bar in `bar` (the window's top) and lets it drag the
@@ -335,7 +340,7 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
                 },
                 Color32::from_rgb(0xc4, 0x2b, 0x1c),
             );
-            Color32::WHITE
+            theme::on_accent()
         } else {
             ink
         };
@@ -466,7 +471,7 @@ pub fn pill_width(
         };
         p.rect_filled(rect, CONTROL_H / 2.0, fill);
         if enabled {
-            crate::theme::color::ON_ACCENT
+            theme::on_accent()
         } else {
             TEXT_DISABLED
         }
@@ -1846,7 +1851,7 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
                         Align2::CENTER_CENTER,
                         "i",
                         FontId::proportional(13.0),
-                        crate::theme::color::ON_ACCENT,
+                        theme::on_accent(),
                     );
                 }
             }

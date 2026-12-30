@@ -97,10 +97,8 @@ pub mod color {
     pub const HOVER: Color32 = rgb(0x2a, 0x2a, 0x2a);
     pub const TIMELINE_BG: Color32 = rgb(0x26, 0x26, 0x26);
     pub const ROW: Color32 = rgb(0x30, 0x30, 0x30);
-    /// Selected rows and on toggles: AE's #4b4b4b, one level bluer so skins
-    /// can tell selection from the borders AE draws in the same gray
-    /// (invisible).
-    pub const ROW_SELECTED: Color32 = rgb(0x4b, 0x4b, 0x4c);
+    /// One level bluer so skins can distinguish selection from gray borders.
+    pub const ROW_SELECTED: Color32 = rgb(0x43, 0x43, 0x44);
     /// Dark text on light colors (labels, collaborators' colors).
     pub const PANEL_DARK_TEXT: Color32 = rgb(0x1e, 0x1e, 0x1e);
     /// AE 26's light field behind a selected item's name: body text gray,
@@ -391,20 +389,25 @@ pub fn shade_text(c: Color32) -> Color32 {
     }
 }
 
-/// Keeps egui's selection (selected list rows, text selection) on the
-/// skin's quiet accent: AE's accent with the Adobe skin. Call once per frame.
+/// Keep egui list and text selections on the same token as painted rows.
 pub fn sync_skin(ui: &mut egui::Ui) {
-    let fill = if active_skin().is_some() {
-        color::ACCENT_DIM
-    } else {
-        color::ACCENT
-    };
+    let fill = color::ROW_SELECTED;
     if ui.visuals().selection.bg_fill == fill {
         return;
     }
     ui.ctx()
         .all_styles_mut(|style| style.visuals.selection.bg_fill = fill);
     ui.visuals_mut().selection.bg_fill = fill;
+}
+
+/// The default appearance skips recoloring entirely. Custom skins and
+/// other appearances must see the distinct token before mapping to ink.
+pub fn on_accent() -> Color32 {
+    if appearance() == Appearance::Darkest && active_skin().is_none() {
+        Color32::WHITE
+    } else {
+        color::ON_ACCENT
+    }
 }
 
 /// A 1×1 white texture: meshes drawn with it keep their colors whatever the
@@ -473,11 +476,25 @@ pub fn appearance() -> Appearance {
 /// `c` (premultiplied) as drawn with appearance `a`: only grays change; accent,
 /// label and image colors keep their values.
 pub fn adjust(c: Color32, a: Appearance) -> Color32 {
-    map_gray(c, |v| theme_gray(v, a))
+    adjust_text(c, a, false)
 }
 
 /// A text token as displayed in the workbench, including accessible contrast.
 pub fn adjust_text(c: Color32, a: Appearance, accessible: bool) -> Color32 {
+    // These role colors are deliberately close to gray. The built-in
+    // appearances must keep their meaning just as a custom skin does.
+    if c == color::ON_ACCENT
+        || (c.a() < 255 && c.b() == c.a() && c.r() == c.g() && c.r() < c.b() && c.b() - c.r() <= 5)
+    {
+        return Color32::from_white_alpha(c.a());
+    }
+    if c == color::ROW_SELECTED {
+        return if a == Appearance::Light {
+            Color32::from_gray(240)
+        } else {
+            c
+        };
+    }
     map_gray(c, |g| {
         theme_gray(if accessible { contrast_text_gray(g) } else { g }, a)
     })
@@ -969,7 +986,7 @@ pub fn apply(ctx: &Context) {
         v.extreme_bg_color = color::FIELD;
         v.faint_bg_color = color::ROW;
         v.override_text_color = Some(color::TEXT);
-        v.selection.bg_fill = color::ACCENT;
+        v.selection.bg_fill = color::ROW_SELECTED;
         v.selection.stroke.color = color::TEXT_STRONG;
         v.hyperlink_color = color::ACCENT;
         v.window_stroke = egui::Stroke::new(1.0, color::DIVIDER);
