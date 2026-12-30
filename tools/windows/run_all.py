@@ -19,6 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SAMPLES = os.path.join(HERE, "..", "..", "crates", "bae-interop-ae", "tests", "aep")
 # Its name, the sample project it opens, how many minutes it may take, further arguments.
 TESTS = [
+    ("motion_menus", None, 20, []),
+    ("font_picker", None, 20, []),
     ("paste_keys", "eyes", 15, []),
     ("press_keys", "eyes", 15, ["--often"]),
     ("reveal_keys", "eyes", 10, []),
