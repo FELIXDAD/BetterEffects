@@ -1103,7 +1103,35 @@ impl TimelinePanel {
         layers
     }
 
+    /// The groups in a list are closed for as long as it is the same one. Where a key with Shift
+    /// takes something from it or adds to it, and what an arrow opened stays listed besides, it
+    /// goes on: so do they (AE: U, an effect closed and opened, Shift+U; its Compositing Options
+    /// stay closed).
+    fn keep_closed(&mut self, s: &Session) {
+        let Some(before) = &self.rows else {
+            return;
+        };
+        for (layer, (now, _)) in &s.besides {
+            let Some((was, _)) = before.besides.get(layer) else {
+                continue;
+            };
+            let goes_on = was != now
+                && before.reveal.get(layer) == Some(was)
+                && s.reveal.get(layer) == Some(now);
+            if !goes_on {
+                continue;
+            }
+            for (id, reveal) in &mut self.closed {
+                let of = id.split_once('#').map(|(of, _)| of);
+                if reveal == was && of == Some(layer.as_str()) {
+                    reveal.clone_from(now);
+                }
+            }
+        }
+    }
+
     fn rows(&mut self, stage: &Stage, layers: &TimelineLayers, s: &Session) -> Arc<[Row]> {
+        self.keep_closed(s);
         let searched = if self.search.trim().is_empty() {
             Vec::new()
         } else {
