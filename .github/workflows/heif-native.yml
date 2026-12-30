@@ -1,7 +1,7 @@
 name: Mac full HEIF exact pixels
 on:
   push:
-    branches: [tmp/formats-heif-native-pixels]
+    branches: [tmp/formats-heif-native-exact]
 permissions:
   contents: read
 env:
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 9
       - run: |
           echo "PHOTO_DIR=$PWD/photo-input" >> "$GITHUB_ENV"
           echo "BAE_HOME=$RUNNER_TEMP/isolated" >> "$GITHUB_ENV"
@@ -27,14 +27,18 @@ jobs:
       - name: Record previous pixels and timing
         run: |
           git restore --source=8d3678dcd88 -- crates/bae-media/src/small.rs crates/bae-media/src/orientation.rs
-          cargo test --locked -p bae-media --test full_photo --no-run
-          /usr/bin/time -l "$(find target/debug/deps -name 'full_photo-*' -type f ! -name '*.d' | head -1)" --nocapture > old.log 2>&1 || true
+          cargo test --locked -p bae-media --test full_photo --no-run --message-format json > compile.json || { tail -10 compile.json; exit 1; }
+          exe=$(python3 -c "import json; items=map(json.loads,open('compile.json'));print(next(x['executable'] for x in items if x.get('executable') and x['target']['name']=='full_photo'))")
+          test -x "$exe"
+          /usr/bin/time -l "$exe" --nocapture > old.log 2>&1 || true
           cat old.log
           grep -q 'Unexpected interpolated pixels for EXIF' old.log
       - name: Compare exact pixels in all eight orientations
         if: always()
         run: |
           git restore --source=HEAD -- crates/bae-media/src/small.rs crates/bae-media/src/orientation.rs
-          cargo test --locked -p bae-media --test full_photo --no-run
-          /usr/bin/time -l "$(find target/debug/deps -name 'full_photo-*' -type f ! -name '*.d' | head -1)" --nocapture
+          cargo test --locked -p bae-media --test full_photo --no-run --message-format json > compile.json || { tail -10 compile.json; exit 1; }
+          exe=$(python3 -c "import json; items=map(json.loads,open('compile.json'));print(next(x['executable'] for x in items if x.get('executable') and x['target']['name']=='full_photo'))")
+          test -x "$exe"
+          /usr/bin/time -l "$exe" --nocapture
           cargo test --locked -p bae-media --lib -- exif_moves_pixels_without_changing_samples
