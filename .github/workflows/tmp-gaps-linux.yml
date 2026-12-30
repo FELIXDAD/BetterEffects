@@ -39,7 +39,9 @@ jobs:
           grep -q 'test result: FAILED' "$out/red.log" || failures=1
           git switch --detach "$GITHUB_SHA"
           cargo fmt --all -- --check 2>&1 | tee "$out/format.log" | tail -60 || failures=1
-          focused gaps_ font_picker_ system_menu_lines_are_the_drawn_ones remembered_values_survive_a_restart 2>&1 | tee "$out/green.log" | tail -100 || failures=1
+          focused gaps_ font_picker_ system_menu_lines_are_the_drawn_ones remembered_values_survive_a_restart \
+            bindings_parse_and_do_not_conflict_with_the_shell ae_default_shortcuts_of_working_commands_are_bound \
+            layer_settings_target_follows_focus_and_selection every_english_ui_string_has_chinese 2>&1 | tee "$out/green.log" | tail -100 || failures=1
           BAE_UPDATE_DOCS=1 focused catalog_doc_is_up_to_date 2>&1 | tee "$out/docs.log" | tail -30 || failures=1
           cp docs/ui/ae-commands.md "$out/"
           git diff --stat docs/ui/ae-commands.md
