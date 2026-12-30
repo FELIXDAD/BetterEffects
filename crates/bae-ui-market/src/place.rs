@@ -141,7 +141,7 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
                 true => way(&["Window"]),
                 false => of_kind(Kind::AeScript),
             },
-            shows: None,
+            shows: script.panel.then(|| button.1.clone()),
             button: Button {
                 text: button.0,
                 wants_layers: false,
@@ -168,14 +168,15 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
             if let Some(size) = extension.size {
                 params["float"] = json!(size);
             }
+            let opens = Invocation::with_params(action, params);
             all.push(Place {
                 name,
                 at: of_kind(Kind::AeExtension),
-                shows: None,
+                shows: Some(opens.clone()),
                 button: Button {
                     text: "Open",
                     wants_layers: false,
-                    does: Invocation::with_params(action, params),
+                    does: opens,
                 },
             });
         }
