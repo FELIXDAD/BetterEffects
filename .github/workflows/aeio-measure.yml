@@ -1,0 +1,71 @@
+name: Installed writers, mapped GPU rows and output settings
+on: { push: { branches: ['tmp/aeio-writers-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 59
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers libdbus-1-dev libgtk-3-dev
+      - run: rustup toolchain install || rustup show
+      - name: Require each missing path to fail before testing the combined changes
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-media/src/apple/encode.rs crates/bae-media/src/export.rs crates/bae-media/src/movie_file.rs crates/bae-render/src/export.rs crates/bae-ui-motion/src/dialogs/render_output.rs crates/bae-ui-motion/src/render_queue.rs crates/bae-ui-motion/src/render_queue/scripting.rs crates/bae-ui-motion/src/render_queue/templates.rs
+          export BAE_REQUIRE_GPU=1 BAE_GPU_BACKEND=vulkan XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          sed -i 's/self.installed && writer.id()/false \&\& writer.id()/' crates/bae-media/src/export.rs
+          sed -i 's/|| encoder.settings().codec == bae_media::VideoCodec::Installed;/;/' crates/bae-render/src/export.rs
+          if cargo test --locked -p bae-media -p bae-render --features bae-gpu/vulkan --lib --no-fail-fast -- installed_movie_writer_ > "$RUNNER_TEMP/old.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -62 "$RUNNER_TEMP/old.log"
+          grep -q 'installed_movie_writer_uses_the_saved_id_and_protects_the_previous_movie .*FAILED' "$RUNNER_TEMP/old.log"
+          grep -q 'a second, tightly packed frame was allocated' "$RUNNER_TEMP/old.log"
+          git restore --worktree -- crates/bae-{media,render}/src/export.rs
+          cargo test --locked -p bae-media -p bae-render --features bae-gpu/vulkan --lib --no-fail-fast -- installed_movie_writer_
+          sed -i '/settings.writer_options.clone_from/d' crates/bae-ui-motion/src/render_queue.rs
+          if cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- --ignored installed_movie_module_ > "$RUNNER_TEMP/menu.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/menu.log"
+          grep -q 'installed_movie_module_round_trips_its_id_suffix_and_private_options .*FAILED' "$RUNNER_TEMP/menu.log"
+          git restore --worktree -- crates/bae-ui-motion/src/render_queue.rs
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- --ignored installed_movie_module_
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- output_templates_keep_the_bitrate_encoding
+          cargo clippy --locked -p bae-media -p bae-render -p bae-ui-motion --features bae-gpu/vulkan --all-targets --keep-going --no-deps -- -D warnings
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 59
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - name: Check D3D12 mapping, encoder routing and built-in file protection
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          export BAE_REQUIRE_GPU=1
+          cargo test --locked -p bae-media -p bae-render --lib --no-fail-fast -- installed_movie_writer_
+          cargo test --locked -p bae-ui-motion --lib -- --ignored installed_movie_module_
+          cargo test --locked -p bae-ui-motion --lib -- output_path_rules
+          cargo clippy --locked -p bae-media -p bae-render -p bae-ui-motion --all-targets --keep-going --no-deps -- -D warnings
+  mac:
+    needs: windows
+    runs-on: macos-15
+    timeout-minutes: 52
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - name: Check the built-in Apple writer and mapped readback
+        run: |
+          set -eu
+          perl -0pi -e 's/\[profile.dev.package."\*"\]\nopt-level = 2/[profile.dev.package."*"]\nopt-level = 0/' Cargo.toml
+          cargo clippy --locked -p bae-media -p bae-render -p bae-ui-motion --all-targets --keep-going --no-deps -- -D warnings
