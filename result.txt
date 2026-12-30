@@ -1,0 +1,10 @@
+win-package: of f4d092959640d4ca33d439717a181a34305ec290 (Merge fix/adjustment-edges into try/0211c (#2934: Motion Tile before a transform), 02:04 UTC
+ok 1809s release build, bae is 52457984 bytes
+ok package
+| Artifact | Size | Budget | Headroom | Result |
+| `BAE-0.2.10-x86_64-windows.zip` | 28.88 MiB (30,277,806 B) | 20.00 MiB | -8.88 MiB (-44.4%) | over (not enforced) |
+| `BAE-0.2.10-x86_64-windows` (unpacked) | 64.15 MiB (67,266,942 B) | 53.00 MiB | -11.15 MiB (-21.0%) | over (not enforced) |
+| `bae.exe` (app) | 50.03 MiB (52,457,984 B) | 51.00 MiB | +0.97 MiB (1.9%) | PASS |
+ok what the package needs
+ok smoke: smoke test passed: 30 frames 1280×720 offscreen in 13487.3 ms (449.58 ms/frame) on Microsoft Basic Render Driver (D3D12, software)
+win-package: done, 34 minutes, 02:39 UTC
