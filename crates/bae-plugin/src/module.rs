@@ -121,6 +121,11 @@ impl PluginRuntime {
         self.withdrawn.lock().contains(id)
     }
 
+    /// The installed version has been checked and is no longer withdrawn.
+    pub fn clear_withdrawal(&self, id: &str) {
+        self.withdrawn.lock().remove(id);
+    }
+
     /// The host, with what the user decided about plug-ins as it is on the disk now.
     fn host_as_set(&self) -> parking_lot::MutexGuard<'_, PluginHost> {
         let settings = self.settings.as_ref().map(|file| file.load().value);

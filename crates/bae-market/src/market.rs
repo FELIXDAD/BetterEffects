@@ -505,6 +505,26 @@ impl Market {
         stopped
     }
 
+    /// Check the version on disk after a replacement, rollback or request to enable.
+    pub fn check_installed(
+        &self,
+        catalog: &Catalog,
+        runtime: &bae_plugin::PluginRuntime,
+        id: &str,
+    ) -> Result<(), Problem> {
+        let plugin = self.store.get(id)?;
+        let record = &plugin.record;
+        if let Some(why) = catalog.stopped(id, &record.version, record.origin.repository()) {
+            runtime.withdraw(id);
+            return Err(Problem::Withdrawn(Box::new(why.why.clone())));
+        }
+        if runtime.is_withdrawn(id) {
+            self.store.enable(id, true)?;
+            runtime.clear_withdrawal(id);
+        }
+        Ok(())
+    }
+
     /// Stops what the catalog says does harm from being loaded, wherever it came from. Which
     /// that were and why, the first time.
     pub fn withdraw(&self, catalog: &Catalog) -> Result<Vec<(Installed, Withdrawn)>, Problem> {

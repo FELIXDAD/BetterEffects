@@ -606,7 +606,9 @@ impl Service {
     ) -> Result<(), Problem> {
         let id = staged.id().to_owned();
         let done = self.market.store.install(staged, origin, approval)?;
+        let checked = self.check_installed(&id);
         self.load_again();
+        checked?;
         if done == bae_market::Done::Installed {
             let mut state = self.state();
             state.said = state.installed(&id).map(crate::place::said);
@@ -667,7 +669,12 @@ impl Service {
     pub fn go_back(self: &Arc<Self>, id: &str) {
         let id = id.to_owned();
         self.thread("bae-market-back", move |me| {
-            let result = me.market.store.go_back(&id).map(|_| true);
+            let result = me
+                .market
+                .store
+                .go_back(&id)
+                .and_then(|_| me.check_installed(&id))
+                .map(|()| true);
             me.load_again();
             me.finish(&id, &id, result);
         });
@@ -682,10 +689,25 @@ impl Service {
         });
     }
 
+    fn check_installed(&self, id: &str) -> Result<(), Problem> {
+        if let Some(runtime) = &self.runtime {
+            let catalog = self.state().catalog.clone();
+            if let Some(catalog) = catalog.or_else(|| self.market.known().map(Arc::new)) {
+                self.market.check_installed(&catalog, runtime, id)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn enable(self: &Arc<Self>, id: &str, enabled: bool) {
         let id = id.to_owned();
         self.thread("bae-market-enable", move |me| {
-            let result = me.market.store.enable(&id, enabled);
+            let checked = if enabled {
+                me.check_installed(&id)
+            } else {
+                Ok(())
+            };
+            let result = checked.and_then(|()| me.market.store.enable(&id, enabled));
             me.load_again();
             me.finish(&id, &id, result.map(|_| true));
         });

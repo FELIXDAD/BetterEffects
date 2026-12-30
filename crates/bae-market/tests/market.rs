@@ -486,6 +486,49 @@ macos = "mac"
 }
 
 #[test]
+fn a_fixed_update_leaves_the_withdrawal_list_without_restarting() {
+    let world = World::new();
+    world.enter("1.0.0", false);
+    world.publish(1, "{}");
+    world.install().unwrap();
+    let dirs = AppDirs::under_root(world.root.path().join("home"));
+    let mut builder = bae_app::AppBuilder::new();
+    builder.insert_resource(dirs.clone());
+    builder
+        .add_module(bae_platform::PlatformModule)
+        .add_module(bae_plugin::PluginModule);
+    let app = builder.build();
+    let runtime = app.resource::<bae_plugin::PluginRuntime>().unwrap();
+    let catalog = bae_market::Catalog::parse(
+        &serde_json::json!({
+            "format":1, "number":2, "published":"2026-12-28", "plugins":[],
+            "withdrawn":{(ID):{"versions":"=1.0.0", "why":{"en":"Unsafe"}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let market = &world.market;
+    assert_eq!(market.withdraw_for_session(&catalog, runtime).len(), 1);
+    assert!(matches!(
+        market.check_installed(&catalog, runtime, ID),
+        Err(Problem::Withdrawn(_))
+    ));
+    bae_plugin::load_installed(&app);
+    assert!(runtime.presets().is_empty());
+    world.enter("1.0.1", false);
+    let next = market
+        .store
+        .stage(&world.root.path().join("plugin-1.0.1"))
+        .unwrap();
+    market.install(next, None).unwrap();
+    market.check_installed(&catalog, runtime, ID).unwrap();
+    runtime.search_again(&bae_plugin::plugin_dirs(&dirs));
+    assert!(!runtime.is_withdrawn(ID));
+    assert!(market.store.get(ID).unwrap().enabled);
+    assert!(runtime.presets().iter().any(|file| file.plugin == ID));
+}
+
+#[test]
 fn harmful_ones_are_stopped_where_they_are() {
     let world = World::new();
     world.enter("1.0.0", false);
