@@ -81,6 +81,7 @@ pub(crate) mod ids {
     pub const MASK_OPACITY: &str = "motion.layer.mask_opacity";
     pub const MASK_EXPANSION: &str = "motion.layer.mask_expansion";
     pub const RESET_MASK: &str = "motion.layer.reset_mask";
+    pub const CLEAR_MASK: &str = "motion.layer.delete_mask_or_vertices";
     pub const REMOVE_MASK: &str = "motion.layer.remove_mask";
     pub const REMOVE_ALL_MASKS: &str = "motion.layer.remove_all_masks";
     /// Params `{"mode": "add" | "subtract" | …}`.
@@ -131,7 +132,7 @@ pub(crate) fn masks_of(stage: &Stage, layer: &PrimPath) -> Vec<PrimPath> {
         .collect()
 }
 
-fn is_mask(stage: &Stage, path: &PrimPath) -> bool {
+pub(crate) fn is_mask(stage: &Stage, path: &PrimPath) -> bool {
     stage.prim(path).is_some_and(|v| v.is_a(&PrimType::MASK))
 }
 
@@ -141,6 +142,31 @@ fn flag(stage: &Stage, mask: &PrimPath, attr: &str) -> bool {
         .and_then(|v| query::static_value(&v, attr))
         .and_then(|v| v.as_bool())
         == Some(true)
+}
+
+/// ClearMask in a viewer, with no individual vertices selected. A mask
+/// property alone does not select the whole mask.
+pub(crate) fn clear_whole(cx: &mut PanelContext<'_>, session: &SharedSession, owner: &PrimPath) {
+    let mut s = session.lock();
+    let masks: Vec<_> = s
+        .selected_groups
+        .iter()
+        .filter_map(|id| crate::session::group_prim(id))
+        .filter(|m| {
+            m.ancestors().any(|a| a == *owner)
+                && is_mask(cx.stage, m)
+                && !locked(cx.stage, m)
+                && query::locked_layer_of(cx.stage, m).is_none()
+        })
+        .collect();
+    if masks.is_empty() {
+        return;
+    }
+    cx.invoke_with("item.delete", json!({"paths":masks}));
+    s.selected_groups
+        .retain(|id| crate::session::group_prim(id).is_none_or(|m| !masks.contains(&m)));
+    s.selected_props.retain(|(p, _)| !masks.contains(p));
+    s.selected_keys.retain(|key| !masks.contains(&key.path));
 }
 
 /// The masks selected in the Timeline (their rows or properties of theirs), in order.
