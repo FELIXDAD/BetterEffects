@@ -590,3 +590,50 @@ fn what_is_selected_is_what_is_saved() {
     };
     assert_eq!(effect.match_name, "ADBE Gaussian Blur 2");
 }
+
+/// Saved with an expression that asks for it by its name, an effect keeps that name: not the one
+/// the app showed for it in another language, which the expression would not find.
+#[test]
+fn a_saved_effect_has_the_name_its_expressions_have() {
+    use bae_motion::preset_save::{Selected, What, to_write};
+    let mut fx = Fx::new();
+    let solid = fx.solid();
+    let slider = "ADBE Slider Control";
+    fx.run(
+        "effect.apply",
+        json!({"layers": [solid], "match_name": slider}),
+    );
+    let opacity = "transform:opacity";
+    let source = r#"effect("Slider Control")(1)"#;
+    fx.run(
+        "attr.set_expression",
+        json!({"path": solid, "attr": opacity, "source": source}),
+    );
+    let effect = fx.stage.children(&solid.child("effects").unwrap())[0].clone();
+    let selected = [
+        Selected {
+            what: What::Item(effect),
+            name: "滑块控制".into(),
+        },
+        Selected {
+            what: What::Property {
+                path: solid.clone(),
+                attr: opacity.into(),
+                keys: Vec::new(),
+            },
+            name: "不透明度".into(),
+        },
+    ];
+    let saved = to_write(&fx.stage, &solid, &selected).unwrap();
+    let defs = |m: &str| definitions().into_iter().find(|d| d.match_name == m);
+    let place = (saved.comp.as_str(), saved.layer.as_str());
+    let bytes = bae_interop_ae::aep::write_ffx(&saved.doc, place, &saved.parts, &defs).unwrap();
+    let ffx = bae_interop_ae::aep::read_ffx(&bytes).unwrap();
+    let names: Vec<_> = ffx.effects.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["Slider Control"]);
+
+    let other = fx.solid();
+    fx.apply_bytes("saved", &bytes, &[&other]);
+    assert_eq!(fx.names(&other, "effects"), ["Slider Control"]);
+    assert_eq!(fx.expression(&other, opacity).as_deref(), Some(source));
+}

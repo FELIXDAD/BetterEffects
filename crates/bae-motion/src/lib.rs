@@ -309,6 +309,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(replace_source::ReplaceSource),
         r.register(replace_source::SetLayerName),
         r.register(replace_source::ImportReplaceUsage),
+        r.register(replace_source::ReplaceUsage),
         r.register(AddShape),
         r.register(AddShapeItem),
         r.register(SetShapePaint),

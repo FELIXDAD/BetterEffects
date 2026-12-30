@@ -368,6 +368,8 @@ pub(crate) fn execute(
     timing: Timing<'_>,
     output: Option<crate::renderer::DisplayOutput>,
     probe: Option<(usize, &crate::probe::Pipeline)>,
+    // The node drawn now: where it stopped, when this fails.
+    drawing: &mut NodeId,
 ) -> Result<Executed, RenderError> {
     let timed = timing.cpu;
     let mut gpu_timer = timing.gpu;
@@ -584,6 +586,7 @@ pub(crate) fn execute(
     let (mut recorded, mut in_parts) = (0, false);
     for (position, step) in steps.iter().enumerate() {
         let index = step.node;
+        *drawing = NodeId(index as u32);
         let node = &graph.nodes[index];
         let started = timed.then(std::time::Instant::now);
         if gpu_timed && let Some(t) = gpu_timer.as_deref() {

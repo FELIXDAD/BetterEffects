@@ -7,6 +7,8 @@
 //! - The new version waits beside the installed one ([`Place`]), was checked and has started
 //!   once, before the old one is touched. The files are exchanged when BAE ends ([`step`]);
 //!   what the user put into the folder stays.
+//! - A copy that its user changed, or built, is replaced only where they say so, and kept
+//!   ([`Place::changed`]).
 //! - A new version that ends before it has shown its window makes room for the old one again.
 //!
 //! The parts are there for others, too, that bring something signed onto the computer:
@@ -20,6 +22,7 @@ mod command;
 pub mod fetch;
 mod go;
 mod keys;
+mod own;
 pub mod patience;
 mod place;
 mod problem;

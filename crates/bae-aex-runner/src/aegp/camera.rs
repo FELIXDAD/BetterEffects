@@ -249,7 +249,7 @@ pub(super) unsafe extern "C" fn effect_camera_matrix(
             let (world, id) = (slot.when.layer.to_world, slot.when.layer.id);
             wants_keys = slot.keys.is_none() && (untold || at.is_some() && then_zoom.is_none());
             if let (Some(t), None, false) = (at, then_zoom, wants_keys) {
-                let then = frame.then_at(t, "a camera's zoom with an expression");
+                let then = frame.then_at(t, "a camera's zoom with an expression", id);
                 then_zoom = then.and_then(|m| {
                     let streams = &m.slot(id)?.streams;
                     let stream = streams.iter().find(|s| s.which == zoom)?;

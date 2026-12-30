@@ -50,6 +50,15 @@ pub trait EffectDefs {
     fn default_names(&self, _match_name: &str) -> Vec<String> {
         Vec::new()
     }
+    /// The names BAE shows for an effect nobody renamed, one a language: an
+    /// expression may have any of them.
+    fn shown_names(&self, match_name: &str) -> Vec<String> {
+        self.default_names(match_name)
+    }
+    /// The Chinese names of `def`'s parameters, by id.
+    fn param_names_zh(&self, _def: &EffectDef) -> Vec<(u32, String)> {
+        Vec::new()
+    }
     /// What the plug-in of an effect keeps of a new one besides its
     /// parameters.
     fn new_state(&self, _match_name: &str) -> Option<Vec<u8>> {
@@ -384,8 +393,15 @@ pub(super) fn plan<'a>(
     Ok(out)
 }
 
-/// Parameter `id` of effect `mn` as AE names it.
-pub(super) fn param_name(mn: &str, id: u32) -> String {
+/// How many bytes of a match name AE has room for.
+const NAME: usize = 39;
+
+/// Parameter `id` of effect `mn` as AE names it. Where that is too long for AE,
+/// for effects that are none of its plug-ins' ([`Definition::is_ours`]), the
+/// effect's name is shorter in it and the number whole: AE 26.2.1 takes any
+/// name there, and who reads it goes by the number. (An AE plug-in's AE names
+/// itself.)
+pub(super) fn param_name(mn: &str, id: u32, ours: bool) -> String {
     let own: &[(&str, i32)] = match mn {
         paint::EFFECT => &paint::PARAMS,
         puppet::EFFECT => &puppet::PARAMS,
@@ -394,7 +410,18 @@ pub(super) fn param_name(mn: &str, id: u32) -> String {
     };
     match own.iter().find(|(_, n)| *n as u32 == id) {
         Some((name, _)) => (*name).to_owned(),
-        None => format!("{mn}-{id:04}"),
+        None => {
+            let number = format!("-{id:04}");
+            let mut end = mn.len();
+            if ours {
+                end = end.min(NAME - number.len());
+                // (Two `-` would make the number a negative one.)
+                while !mn.is_char_boundary(end) || mn[..end].ends_with('-') {
+                    end -= 1;
+                }
+            }
+            format!("{}{number}", &mn[..end])
+        }
     }
 }
 
@@ -813,6 +840,7 @@ impl Chunks {
         if unknown_layout(mn, &definition) {
             return Err(format_error(format!("effect {mn}: {:?}", Problem::Layout)));
         }
+        let ours = definition.is_ours();
         let Definition { def, part } = definition;
         // Its data has the chosen profiles; its menus say nothing.
         let chosen = def.as_deref().map_or(&[][..], |d| &d.params);
@@ -837,10 +865,13 @@ impl Chunks {
         }
         // Not renamed: AE shows the effect's name in its own language; AE
         // keeps the name it showed in `fnam`. One an expression names is
-        // written as a name of its own: AE 26.2.1 in Chinese turns off
-        // `effect("Slider Control")(1)` when it shows 滑块控制.
+        // written as a name of its own, the one the expression has: AE 26.2.1
+        // in Chinese turns off `effect("Slider Control")(1)` when it shows
+        // 滑块控制, in English `effect("滑块控制")(1)`.
         let name = name(effect);
-        let renamed = defs.is_quoted(name)
+        let quoted = defs.quoted_name(mn, name);
+        let name = quoted.as_deref().unwrap_or(name);
+        let renamed = quoted.is_some()
             || def.as_ref().is_none_or(|d| d.name != name)
                 && !defs.default_names(mn).iter().any(|n| n == name);
         let mut stream = Self::default();
@@ -895,7 +926,7 @@ impl Chunks {
             known.find(|(n, _)| *n == menu).map_or(0, |(_, ae)| *ae)
         };
         for p in &params {
-            let param = param_name(mn, p.id);
+            let param = param_name(mn, p.id, ours);
             table.match_name(&param);
             let (definition, text) = pard(p.kind, p.def, [size[0], size[1]]);
             table.leaf(b"pard", &definition);

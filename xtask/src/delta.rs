@@ -108,7 +108,7 @@ fn run(command: &mut Command) -> Result<()> {
 }
 
 /// The installation in `package`, unpacked into `to`: its folder, or the bundle.
-fn unpack(package: &Path, to: &Path) -> Result<PathBuf> {
+pub(crate) fn unpack(package: &Path, to: &Path) -> Result<PathBuf> {
     fs::create_dir_all(to)?;
     if package.extension().is_some_and(|e| e == "dmg") {
         let image = tempfile::tempdir()?;

@@ -1158,10 +1158,12 @@ pub fn layer_tree(stage: &Stage, layer: &PrimPath, time: Time) -> Option<crate::
         let view = stage.prim(path)?;
         // AE's properties exist whether set or not: the schema's animatable
         // attributes (of the layer's kind) in the schema's order, at their
-        // defaults when not set, then the other attributes that are set.
+        // defaults when not set, then the other attributes that are set. (A text animator has
+        // but the properties somebody added.)
         let kind = sample(&view, "kind", t).and_then(|v| v.as_str().map(str::to_owned));
         let mut names: Vec<String> = view
             .prim_type()
+            .filter(|t| **t != PrimType::TEXT_ANIMATOR)
             .map(schema::attr_defs)
             .unwrap_or_default()
             .into_iter()
@@ -1242,6 +1244,7 @@ pub fn layer_facts(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::Lay
                 .then(|| crate::effect::SourceSound::of(&item)),
             label: int(&item, "label", t).unwrap_or(1),
             comment: string(&item, "comment", t).unwrap_or_default(),
+            footage: (kind != "pre_comp").then(|| footage_facts(&item)),
             path,
         })
     });
@@ -1271,6 +1274,40 @@ pub fn layer_facts(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::Lay
         bicubic: token("sampling", "bilinear") == "bicubic",
         source,
     })
+}
+
+/// What footage or a solid is made of (an `Asset`).
+fn footage_facts(item: &PrimView<'_>) -> crate::effect::FootageFacts {
+    let text = |a| item.value(a).and_then(Value::as_str).unwrap_or_default();
+    let color = |a| match item.value(a) {
+        Some(Value::Color([r, g, b, _])) => Some([*r, *g, *b]),
+        _ => None,
+    };
+    let rate = |a| match item.value(a) {
+        Some(Value::FrameRate(r)) => Some(*r),
+        _ => None,
+    };
+    let moves = bae_model::asset::item_duration(item).is_some_and(|d| d > Time::ZERO)
+        && item.value("has_video").and_then(Value::as_bool) != Some(false);
+    let (own, assumed) = (
+        rate(bae_model::asset::attrs::FRAME_RATE),
+        rate("frame_rate"),
+    );
+    crate::effect::FootageFacts {
+        file: bae_model::asset::AssetFile::from_prim(item).map_or(String::new(), |f| f.original),
+        color: color("solid_color").filter(|_| text("kind") == "solid"),
+        rates: match moves {
+            true => [own.or(assumed), own.and(assumed)],
+            false => [None; 2],
+        },
+        alpha: text("alpha_mode").to_owned(),
+        inverted: item.value("invert_alpha").and_then(Value::as_bool) == Some(true),
+        matte: color("premultiply_color").unwrap_or_default(),
+        loops: item
+            .value(bae_model::asset::LOOP)
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0),
+    }
 }
 
 fn float(view: &PrimView<'_>, attr: &str, t: Time) -> Option<f64> {

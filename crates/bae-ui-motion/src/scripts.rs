@@ -617,7 +617,7 @@ impl ScriptActions {
                 &self.menu,
                 &self.owner,
                 &self.windows,
-                &target,
+                &crate::scriptui::PanelFile::new(target, false),
             ),
             Err(e) => {
                 let message = format!(

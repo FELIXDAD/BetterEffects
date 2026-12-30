@@ -363,11 +363,11 @@ pub fn layout_anchored(
     }
     let doc = replaced.as_ref().map_or(doc, |r| &r.doc);
     // Variable Font Axes: shaped again with each character's axes moved,
-    // so its advance follows (AE: 0 leaves the axis as the font has it).
-    let offsets = axis_offsets(doc, groups);
-    if !offsets.is_empty() {
+    // so its advance follows.
+    let moves = axis_moves(doc, groups);
+    if !moves.is_empty() {
         let chars = doc.text.chars().count();
-        let targets = crate::layout::axis_targets(&layout, chars, &offsets);
+        let targets = crate::layout::axis_targets(&layout, chars, &moves);
         if targets.iter().any(|t| !t.is_empty()) {
             layout = crate::layout::shape_text_varied(fonts, doc, individual_chars, &targets);
         }
@@ -455,46 +455,64 @@ fn shown(prim: &EvaluatedPrim) -> bool {
     prim.get("enabled") != Some(&Value::Bool(false))
 }
 
-/// Each animated axis and its offset per source character, by the animators'
-/// selection.
-fn axis_offsets(
+/// Where a character's axis goes from where its font has it: times the first, plus the second.
+pub(crate) type AxisMove = (f64, f64);
+/// It stays.
+pub(crate) const STAYS: AxisMove = (1.0, 0.0);
+
+/// Each animated axis and how it moves per source character, by the animators' selection. One
+/// animator after the other, as in After Effects 26.2.1: what is half selected goes half of the way
+/// from where it is by then to the number. An older offset is added, as much of it as is selected.
+/// What an older BAE only kept of an `.aep` moves as what is read of it now.
+fn axis_moves(
     doc: &bae_model::TextDocument,
     groups: &[EvaluatedPrim],
-) -> Vec<([u8; 4], Vec<f64>)> {
-    let mut out: Vec<([u8; 4], Vec<f64>)> = Vec::new();
+) -> Vec<([u8; 4], Vec<AxisMove>)> {
+    let mut out: Vec<([u8; 4], Vec<AxisMove>)> = Vec::new();
     for (index, g) in groups
         .iter()
         .filter(|g| g.prim_type == Some(PrimType::TEXT_ANIMATOR))
         .enumerate()
         .filter(|(_, g)| shown(g))
     {
-        let axes: Vec<([u8; 4], f64)> = g
+        let axis = |name: &str, prefix: &str| {
+            <[u8; 4]>::try_from(name.strip_prefix(prefix)?.as_bytes()).ok()
+        };
+        // (The tag, whether it is an offset, the number.)
+        let axes: Vec<([u8; 4], bool, f64)> = g
             .attrs
             .iter()
             .filter_map(|(k, v)| {
-                let tag: [u8; 4] = k
-                    .strip_prefix(bae_model::schema::TEXT_AXIS_PREFIX)?
-                    .as_bytes()
-                    .try_into()
-                    .ok()?;
-                Some((tag, v.as_f64()?))
+                if let Some((number, tag)) = bae_model::font_axis::kept(k, v) {
+                    return Some((tag.as_bytes().try_into().ok()?, false, number));
+                }
+                let to = axis(k, bae_model::font_axis::PREFIX);
+                let by = to
+                    .is_none()
+                    .then(|| axis(k, bae_model::schema::TEXT_AXIS_PREFIX));
+                Some((to.or(by.flatten())?, to.is_none(), v.as_f64()?))
             })
-            .filter(|(_, v)| *v != 0.0)
+            .filter(|(_, offset, v)| !offset || *v != 0.0)
             .collect();
         if axes.is_empty() {
             continue;
         }
         let weights = text_weights(g, index, &doc.text);
-        for (tag, value) in axes {
+        for (tag, offset, value) in axes {
             let at = match out.iter().position(|(t, _)| *t == tag) {
                 Some(at) => at,
                 None => {
-                    out.push((tag, vec![0.0; weights.len()]));
+                    out.push((tag, vec![STAYS; weights.len()]));
                     out.len() - 1
                 }
             };
-            for (o, w) in out[at].1.iter_mut().zip(&weights) {
-                *o += value * w;
+            for ((times, plus), w) in out[at].1.iter_mut().zip(&weights) {
+                if offset {
+                    *plus += value * w;
+                } else {
+                    *times *= 1.0 - w;
+                    *plus = *plus * (1.0 - w) + value * w;
+                }
             }
         }
     }

@@ -57,8 +57,16 @@ impl EffectsInUse {
         if seen.generation != registry.generation() {
             let now = registry.snapshot();
             let used = seen.used.get_or_insert_with(|| used_effects(stage));
-            let same = |id: &String| match (seen.table.get(id), now.get(id)) {
-                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            // (An AE project has only the beginning of a long name.)
+            let find = |table: &RegistrySnapshot<dyn Effect>, id: &str| {
+                let whole = || {
+                    let ids = table.iter().map(|e| e.id().as_ref());
+                    table.get(bae_model::effect::whole_name(id, ids)?)
+                };
+                table.get(id).or_else(whole).cloned()
+            };
+            let same = |id: &String| match (find(&seen.table, id), find(&now, id)) {
+                (Some(a), Some(b)) => Arc::ptr_eq(&a, &b),
                 (None, None) => true,
                 _ => false,
             };

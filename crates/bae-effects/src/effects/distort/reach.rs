@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_2_PI, FRAC_PI_2, SQRT_2};
 use bae_render::IRect;
 use glam::DVec2;
 
-use super::{Distortion, Kind, layer, point};
+use super::{Distortion, Kind, layer, point, whole};
 use crate::ink::Area;
 use crate::params::Params;
 
@@ -14,7 +14,7 @@ impl Distortion {
     /// Where the effect draws a picture that covers only `ink` of the layer;
     /// `None` when that can be anywhere.
     pub(super) fn reach(&self, p: Params<'_>, ink: IRect) -> Option<IRect> {
-        let (origin, size) = layer(p, ink);
+        let (input, (origin, size)) = (ink, layer(p, ink));
         let scale = p.p.scale;
         // Interpolation reads it from half a pixel around.
         let ink = Area::of(ink).grown(DVec2::splat(0.5));
@@ -54,7 +54,8 @@ impl Distortion {
                 let center = point(p, 3, origin, size) + 0.5;
                 let angle = p.f(1).to_radians();
                 // `radial_distance` falls short by up to 0.3 %.
-                let radius = size.length() * p.f(2) * 0.01 * 1.004 + 1.;
+                let (_, all) = whole(p, input, self.kind.goes_by());
+                let radius = all.length() * p.f(2) * 0.01 * 1.004 + 1.;
                 let read = ink.grown(DVec2::splat(angle.abs() * 0.5));
                 let disc = Area::around(center, DVec2::splat(radius));
                 ink.joined(read.swept(center, angle), disc)

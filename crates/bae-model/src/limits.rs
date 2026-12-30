@@ -136,6 +136,9 @@ impl Transaction<'_> {
             Value::Float(_) | Value::Int(_) | Value::Vec2(_) | Value::Vec3(_) | Value::Time(_)
         );
         let prim = is_number.then(|| self.stage().prim(path)).flatten()?;
+        if let Some(axis) = crate::font_axis::of(&prim, attr) {
+            return Some([axis.min, axis.max]);
+        }
         schema::attr_def(prim.prim_type()?, attr)?.range
     }
 }
