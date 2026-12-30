@@ -1,0 +1,8 @@
+win-b: of 34aceb70d30b4e40825d8af8f1a7c13a5e257624 (aex: a test lets go of what it cannot send), 07:38 UTC
+ok 400s clippy
+ok 270s  -p bae-ui --lib: 225 passed, 0 failed, 0 ignored
+ok 452s  -p bae-ui-motion --lib: 1207 passed, 0 failed, 21 ignored
+ok 529s  -p bae-shell --lib: 605 passed, 0 failed, 16 ignored
+ok 131s  -p bae-effects --test effect_names --test registries --test pseudo_names: 6 passed, 0 failed, 0 ignored
+ok 192s  -p bae-media --lib: 238 passed, 0 failed, 9 ignored
+win-b: done, 35 minutes, 08:13 UTC
