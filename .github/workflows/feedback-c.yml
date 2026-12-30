@@ -1,0 +1,126 @@
+name: Windows desktop checks
+on:
+  push:
+    branches: [tmp/feedback-c-desktop]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 16
+          persist-credentials: false
+      - run: |
+          rustup show
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Window menu before any project or panel
+        continue-on-error: true
+        run: |
+          curl.exe -fL https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.12/BAE-0.2.12-x86_64-windows.zip -o old.zip
+          if ((Get-FileHash old.zip).Hash -ne "a20bdff94b4296983a2b973610de5f8692a8acac78e707259b7ae54ca88fda65") { throw "hash" }
+          Expand-Archive -LiteralPath old.zip -DestinationPath program
+          python probe_plugin.py
+          cargo build --locked -p bae-aex-runner --example stays
+          if (!$?) { exit 1 }
+          python -u menu_window.py program/bae.exe target/debug/examples/stays.dll menuShots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menu-start
+          path: |
+            menuShots/*.png
+            menuShots/*.txt
+          retention-days: 3
+      - name: Base
+        shell: bash
+        run: |
+          git restore --source=2babd0f6a3e -- apps/bae/src crates
+          cargo xtask size --no-breakdown --json base.json
+      - name: AEP
+        shell: bash
+        run: |
+          git restore --source=HEAD -- apps/bae/src crates
+          cargo xtask size --no-breakdown --json aep.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sizes-${{ runner.os }}
+          path: |
+            base.json
+            aep.json
+          retention-days: 3
+      - name: Open and Import
+        run: python -u aep_window.py target/release/bae.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aep-dialogs
+          path: |
+            shots/*.png
+            shots/*.txt
+          retention-days: 3
+      - name: Import alert before
+        if: always()
+        shell: bash
+        run: |
+          git restore --source=d2029ec7beb -- apps/bae/src crates
+          if cargo test --locked -p bae-shell --lib import_ae_failure_names_the_unreadable_part > red.log 2>&1; then exit 1; fi
+          tail -20 red.log
+          grep -q 'failed import' red.log
+      - name: Import alert after and successful import
+        if: always()
+        shell: bash
+        run: |
+          git restore --source=HEAD -- apps/bae/src crates
+          cargo test --locked -p bae-shell --lib acceptance::ae_import::
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
+  mac:
+    if: always()
+    needs: desktop
+    runs-on: macos-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 16
+          persist-credentials: false
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Base
+        shell: bash
+        run: |
+          git restore --source=2babd0f6a3e -- apps/bae/src crates
+          cargo xtask size --no-breakdown --json base.json
+      - name: AEP
+        shell: bash
+        run: |
+          git restore --source=HEAD -- apps/bae/src crates
+          cargo xtask size --no-breakdown --json aep.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sizes-${{ runner.os }}
+          path: |
+            base.json
+            aep.json
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-bae
+          path: target/release/bae
+          retention-days: 3
