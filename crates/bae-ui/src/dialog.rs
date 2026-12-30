@@ -1413,6 +1413,53 @@ mod tests {
     /// behind it) does nothing, and the dialog's buttons still work after it:
     /// the blocker that took the click must not end up above the dialog.
     #[test]
+    fn oversized_dialog_keeps_both_buttons_in_the_work_area() {
+        use egui_kittest::kittest::{NodeT as _, Queryable as _};
+        for size in [
+            vec2(1024., 670.),
+            vec2(1366., 670.),
+            vec2(1280., 620.),
+            vec2(500., 410.),
+        ] {
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(size)
+                .build_ui_state(
+                    |ui, clicked: &mut Vec<Outcome>| {
+                        if crate::testing::first_pass_installs_fonts(ui.ctx()) {
+                            return;
+                        }
+                        window(
+                            ui.ctx(),
+                            Id::new("module"),
+                            "Output Module Settings",
+                            |ui| {
+                                ui.set_width(585.);
+                                ui.allocate_space(vec2(585., 640.));
+                                let outcome = buttons(ui, true);
+                                if outcome != Outcome::None {
+                                    clicked.push(outcome);
+                                }
+                            },
+                        );
+                    },
+                    Vec::new(),
+                );
+            h.run_steps(5);
+            let work = Rect::from_min_size(Pos2::ZERO, size);
+            for name in ["OK", "Cancel"] {
+                let rect = h.get_by_label(name).rect();
+                assert!(
+                    work.contains_rect(rect),
+                    "{name} outside work area: {rect:?} in {work:?}"
+                );
+                h.get_by_label(name).click();
+                h.run_steps(4);
+            }
+            assert_eq!(h.state(), &[Outcome::Ok, Outcome::Cancel]);
+        }
+    }
+
+    #[test]
     fn clicking_outside_keeps_the_dialog_clickable() {
         let ctx = crate::testing::ctx_with_fonts();
         let ok = std::cell::Cell::new(Rect::NOTHING);
