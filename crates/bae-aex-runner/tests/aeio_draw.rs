@@ -42,7 +42,7 @@ fn read_three_frames_out_of_order_in_one_mapping() {
         assert_eq!(frame.len(), len);
         let [r, g, b, a] = colours[i as usize];
         for row in frame.chunks_exact(stride) {
-            for (x, pixel) in row[..65 * 4].chunks_exact(4).enumerate() {
+            for (x, &pixel) in row[..65 * 4].as_chunks::<4>().0.iter().enumerate() {
                 assert_eq!(pixel, [if x < 32 { 255 } else { a }, r, g, b]);
             }
         }
