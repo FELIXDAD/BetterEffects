@@ -8,6 +8,7 @@
 //! outlines.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use kurbo::BezPath;
 use rustc_hash::FxHashMap;
@@ -18,8 +19,8 @@ use skrifa::raw::TableProvider as _;
 use skrifa::string::StringId;
 use skrifa::{FontRef, GlyphId, MetadataProvider as _};
 
-use crate::layout::{GlyphRun, TextLayout};
-use crate::outline::KurboPen;
+use crate::layout::{GlyphRun, PositionedGlyph, TextLayout};
+use crate::outline::{KurboPen, glyph_outlines, run_of};
 
 /// How a glyph gets into the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,16 @@ struct Known {
     /// No glyph has anything but an outline.
     plain: bool,
     glyphs: FxHashMap<u32, Look>,
+    outlines: FxHashMap<Set, Option<Arc<BezPath>>>,
+}
+
+/// A glyph as a run sets it: its size and how it is widened, slanted and scaled, by their bits.
+#[derive(PartialEq, Eq, Hash)]
+struct Set {
+    glyph: u32,
+    sizes: [u32; 3],
+    basis: [u64; 6],
+    instance: Vec<i16>,
 }
 
 /// (Animated text asks for every glyph of every frame.)
@@ -58,6 +69,7 @@ fn known<T>(run: &GlyphRun, ask: impl FnOnce(&mut Known) -> T) -> T {
                 !colors && font.bitmap_strikes().is_empty()
             }),
             glyphs: FxHashMap::default(),
+            outlines: FxHashMap::default(),
         }))
     })
 }
@@ -75,6 +87,35 @@ pub(crate) fn look(run: &GlyphRun, glyph: u32) -> Look {
     known(run, |font| match font.plain {
         true => Look::Font,
         false => *(font.glyphs.entry(glyph)).or_insert_with(|| judge(run, glyph)),
+    })
+}
+
+/// The outline of a glyph of `run`, at its place on the baseline ([`glyph_outlines`]). It is
+/// worked out once: a text whose characters move is drawn anew in every frame.
+pub(crate) fn outline(run: &GlyphRun, glyph: u32) -> Option<Arc<BezPath>> {
+    /// Several times the characters of a long text.
+    const MOST: usize = 8192;
+    let set = Set {
+        glyph,
+        sizes: [run.font_size, run.embolden, run.skew_degrees].map(f32::to_bits),
+        basis: run.basis.as_coeffs().map(f64::to_bits),
+        instance: run.normalized_coords.clone(),
+    };
+    known(run, |font| {
+        if font.outlines.len() >= MOST {
+            font.outlines.clear();
+        }
+        let outline = font.outlines.entry(set).or_insert_with(|| {
+            let at_start = PositionedGlyph {
+                id: glyph,
+                x: 0.0,
+                y: 0.0,
+                char_index: 0,
+            };
+            let outline = glyph_outlines(&run_of(run, at_start)).pop().flatten();
+            outline.map(Arc::new)
+        });
+        outline.clone()
     })
 }
 

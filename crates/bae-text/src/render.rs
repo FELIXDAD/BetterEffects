@@ -27,7 +27,7 @@ use vello::{FontEmbolden, Glyph};
 
 use crate::fonts::{FontSystem, SharedFonts};
 use crate::layout::{GlyphRun, PositionedGlyph, TextLayout, TextPaint, layout_text};
-use crate::look::{Look, is_plain, look};
+use crate::look::{Look, is_plain, look, outline};
 use crate::outline::{glyph_outlines, run_of, wider_than_a_contour};
 
 /// Rasterize a family sample for the Character menu during background warm-up.
@@ -277,8 +277,14 @@ fn draw_run(
     glyphs: &[PositionedGlyph],
     paint: &Paint<'_>,
 ) {
+    // Slanted first and then widened, as AE does; Vello widens first, which makes the strokes
+    // that lean right too thin (`a_letter_is_slanted_and_then_made_bold_as_in_after_effects`).
+    let both = run.embolden > 0.0 && run.skew_degrees != 0.0;
     if is_plain(run) {
-        draw_from_font(scene, run, transform, glyphs, paint);
+        match both {
+            true => draw_paths(scene, run, transform, glyphs, paint),
+            false => draw_from_font(scene, run, transform, glyphs, paint),
+        }
         return;
     }
     // Keep colour pictures on the normal path. Never ask Vello for the
@@ -286,9 +292,36 @@ fn draw_run(
     let route = |g: &PositionedGlyph| look(run, g.id);
     for batch in glyphs.chunk_by(|a, b| route(a) == route(b)) {
         match route(&batch[0]) {
+            Look::Outline if both => draw_paths(scene, run, transform, batch, paint),
             Look::Outline => draw_outlines(scene, run, transform, batch, paint),
             Look::Font | Look::Picture => draw_from_font(scene, run, transform, batch, paint),
             Look::Nothing => {}
+        }
+    }
+}
+
+/// The glyphs as paths ([`outline`]), all in one, as Vello has the glyphs of a run.
+fn draw_paths(
+    scene: &mut vello::Scene,
+    run: &GlyphRun,
+    transform: Affine,
+    glyphs: &[PositionedGlyph],
+    paint: &Paint<'_>,
+) {
+    let mut all = BezPath::new();
+    for g in glyphs {
+        if let Some(path) = outline(run, g.id) {
+            let place = Affine::translate((f64::from(g.x), f64::from(g.y)));
+            all.extend(path.iter().map(|el| place * el));
+        }
+    }
+    if all.is_empty() {
+        return;
+    }
+    match paint {
+        Paint::Fill(brush) => scene.fill(peniko::Fill::NonZero, transform, *brush, None, &all),
+        Paint::Stroke(style, brush) => {
+            scene.stroke(&style.to_kurbo(), transform, *brush, None, &all);
         }
     }
 }
