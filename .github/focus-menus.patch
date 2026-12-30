@@ -1,0 +1,902 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 843370c61ce..047aebf58fa 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1420,6 +1420,9 @@ pub struct EffectInfo {
+     /// The plug-in asked for idle time (AEGP_RegisterIdleHook).
+     #[serde(default)]
+     pub idle: bool,
++    /// Commands of this effect, announced only by its own process.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub commands: Vec<MenuCommand>,
+ }
+ 
+ /// What a script a plug-in ran gave: its result as text or its error, and
+@@ -1698,6 +1701,9 @@ pub enum Request {
+     Stay {
+         /// Its file.
+         plugin: PathBuf,
++        /// A menu command of this effect in the file, or a general plug-in.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        effect: Option<u32>,
+         /// BAE's main window, on Windows ([`Dialog::owner`]).
+         owner: usize,
+     },
+@@ -3165,10 +3171,22 @@ impl Runner {
+         &mut self,
+         plugin: &Path,
+         owner: usize,
++        script: impl FnMut(&PluginScript) -> ScriptOutcome,
++    ) -> Result<Stays, RunnerError> {
++        self.stay_for_commands(plugin, None, owner, script)
++    }
++
++    /// Host the menus of an effect or of the general plug-ins of this file.
++    pub fn stay_for_commands(
++        &mut self,
++        plugin: &Path,
++        effect: Option<u32>,
++        owner: usize,
+         mut script: impl FnMut(&PluginScript) -> ScriptOutcome,
+     ) -> Result<Stays, RunnerError> {
+         let mut request = Request::Stay {
+             plugin: plugin.to_owned(),
++            effect,
+             owner,
+         };
+         let mut left = self.load_timeout;
+diff --git a/crates/bae-aex-runner/examples/stays.rs b/crates/bae-aex-runner/examples/stays.rs
+index 2406ce05f5d..8e411218030 100644
+--- a/crates/bae-aex-runner/examples/stays.rs
++++ b/crates/bae-aex-runner/examples/stays.rs
+@@ -39,6 +39,44 @@ unsafe fn suite<T>(name: &std::ffi::CStr, version: i32) -> &'static T {
+     }
+ }
+ 
++/// The same test plug-in as an effect with its own menu.
++///
++/// # Safety
++/// The host's pointers for their respective commands.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn EffectMain(
++    cmd: ae::PF_Cmd,
++    input: *mut ae::PF_InData,
++    out: *mut ae::PF_OutData,
++    _: ae::PF_ParamList,
++    _: *mut ae::PF_LayerDef,
++    _: *mut c_void,
++) -> ae::PF_Err {
++    // SAFETY: the suite, its callbacks, and the out values are live through setup.
++    unsafe {
++        if cmd as u32 == ae::PF_Cmd_PARAMS_SETUP as u32 {
++            (*out).num_params = 1;
++        }
++        if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
++            BASIC.store((*input).pica_basicP, Ordering::Relaxed);
++            let util: &ae::AEGP_UtilitySuite6 = suite(c"AEGP Utility Suite", 13);
++            let mut id = 0;
++            let mut data = std::ptr::null_mut();
++            let err = util.AEGP_RegisterWithAEGP.unwrap()(
++                std::ptr::null_mut(),
++                c"Effect menu".as_ptr(),
++                &mut id,
++            );
++            if err != 0 {
++                return err;
++            }
++            (*out).my_version = 1 << 19;
++            return GeneralMain((*input).pica_basicP, 126, 2, id, &mut data);
++        }
++    }
++    0
++}
++
+ /// # Safety
+ /// Called by an AE host when it starts.
+ #[unsafe(no_mangle)]
+diff --git a/crates/bae-aex-runner/src/aegp.rs b/crates/bae-aex-runner/src/aegp.rs
+index c27c3d52c66..17f1d17b938 100644
+--- a/crates/bae-aex-runner/src/aegp.rs
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1042,7 +1042,8 @@ mod times;
+ pub use application::wants_idle_time;
+ pub(crate) use comp::step;
+ pub(crate) use idle_effects::answers_for_several;
+-pub(crate) use menus::{asked, changed, chosen, commands};
++pub use menus::commands;
++pub(crate) use menus::{asked, changed, chosen};
+ pub(crate) use panels::float;
+ pub use register::over;
+ pub(crate) use scene::scene_at;
+diff --git a/crates/bae-aex-runner/src/aegp/menus.rs b/crates/bae-aex-runner/src/aegp/menus.rs
+index 6f29e1ef396..dc6b2ee9ca3 100644
+--- a/crates/bae-aex-runner/src/aegp/menus.rs
++++ b/crates/bae-aex-runner/src/aegp/menus.rs
+@@ -17,7 +17,6 @@ use after_effects_sys as ae;
+ use bae_aex_host::stay::MenuCommand;
+ 
+ use super::{STUB_SLOTS, Stub, bad, idle, ok, stubs_of, table};
+-use crate::gaps::not_yet;
+ use crate::general;
+ 
+ /// The commands the plug-ins here put into the menus.
+@@ -47,7 +46,7 @@ fn all() -> MutexGuard<'static, Vec<MenuCommand>> {
+ }
+ 
+ /// The commands the plug-ins here have in AE's menus.
+-pub(crate) fn commands() -> Vec<MenuCommand> {
++pub fn commands() -> Vec<MenuCommand> {
+     CHANGED.store(false, Ordering::Relaxed);
+     all().clone()
+ }
+@@ -92,7 +91,6 @@ pub(crate) fn chosen(command: i32) {
+     asked();
+     let mut hooks = HOOKS.lock().unwrap_or_else(PoisonError::into_inner).clone();
+     hooks.retain(|h| h.command == 0 || h.command == command);
+-    hooks.sort_by_key(|h| h.priority);
+     let _doing = crate::crash::doing("a menu command");
+     let mut done = false;
+     for h in hooks {
+@@ -119,15 +117,6 @@ pub(crate) fn chosen(command: i32) {
+     asked();
+ }
+ 
+-/// The commands are there for a general plug-in: an effect's process comes and goes.
+-fn is_shown() -> bool {
+-    let shown = general::stays();
+-    if !shown {
+-        not_yet("menu commands of effects");
+-    }
+-    shown
+-}
+-
+ pub(super) unsafe extern "C" fn command_hook(
+     plugin: ae::AEGP_PluginID,
+     priority: ae::AEGP_HookPriority,
+@@ -138,16 +127,22 @@ pub(super) unsafe extern "C" fn command_hook(
+     let Some(hook) = hook else {
+         return bad();
+     };
+-    HOOKS
+-        .lock()
+-        .unwrap_or_else(PoisonError::into_inner)
+-        .push(Hook {
++    if general::is_guest(plugin) {
++        return ok();
++    }
++    let mut hooks = HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
++    // Keep registration order among hooks of the same priority.
++    let at = hooks.partition_point(|h| h.priority <= priority);
++    hooks.insert(
++        at,
++        Hook {
+             plugin,
+             priority,
+             command: command as i32,
+             hook: hook as usize,
+             refcon: refcon as usize,
+-        });
++        },
++    );
+     ok()
+ }
+ 
+@@ -159,6 +154,9 @@ pub(super) unsafe extern "C" fn menu_hook(
+     let Some(hook) = hook else {
+         return bad();
+     };
++    if general::is_guest(plugin) {
++        return ok();
++    }
+     let mut hooks = MENU_HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+     hooks.push((plugin, hook as usize, refcon as usize));
+     ok()
+@@ -188,7 +186,7 @@ unsafe extern "C" fn insert(
+     let Some(name) = (unsafe { idle::name(name.cast(), false) }) else {
+         return bad();
+     };
+-    if is_shown() {
++    if !general::starting_guest() {
+         all().push(MenuCommand {
+             id: command as i32,
+             name,
+@@ -243,15 +241,15 @@ unsafe extern "C" fn check(id: ae::AEGP_Command, on: ae::A_Boolean) -> ae::A_Err
+ 
+ /// AEGP_DoCommand: one of the plug-ins' own, or one of AE's by its number.
+ unsafe extern "C" fn act(id: ae::AEGP_Command) -> ae::A_Err {
++    if super::draws() {
++        return super::locked();
++    }
+     let id = id as i32;
+     let own = all().iter().any(|c| c.id == id);
+     if own {
+         chosen(id);
+         return ok();
+     }
+-    if super::draws() {
+-        return super::locked();
+-    }
+     idle::run(&format!("app.executeCommand({id})")).map_or_else(|e| e, |_| ok())
+ }
+ 
+@@ -324,19 +322,15 @@ mod tests {
+             let early = ae::AEGP_HP_BeforeAE as ae::AEGP_HookPriority;
+             command_hook(0, late, 0, Some(hook), 1 as _);
+             command_hook(0, early, one, Some(hook), 2 as _);
+-            all().extend([one, two].map(|id| MenuCommand {
+-                id: id as i32,
+-                name: "x".into(),
+-                menu: 7,
+-                after: -1,
+-                enabled: true,
+-                checked: false,
+-            }));
++            for id in [one, two] {
++                assert_eq!(insert(id, c"x".as_ptr(), 7, -1), ok());
++            }
+             menu_hook(0, Some(menus), two as usize as _);
+-            chosen(one as i32);
++            assert_eq!(commands().len(), 2);
++            assert_eq!(act(one), ok());
+             let seen = std::mem::take(&mut *SEEN.lock().unwrap());
+             assert_eq!(seen, [format!("2 {one} 0"), format!("1 {one} 1")]);
+-            chosen(two as i32);
++            assert_eq!(act(two), ok());
+             assert_eq!(SEEN.lock().unwrap()[..], [format!("1 {two} 0")]);
+             set_name(two, c"Two".as_ptr());
+             check(two, 1);
+@@ -347,6 +341,9 @@ mod tests {
+             assert!(changed().is_none());
+             remove(one);
+             remove(two);
++            assert!(commands().is_empty());
++            HOOKS.lock().unwrap().clear();
++            MENU_HOOKS.lock().unwrap().clear();
+         }
+     }
+ }
+diff --git a/crates/bae-aex-runner/src/general.rs b/crates/bae-aex-runner/src/general.rs
+index db63c73f91c..a9562cd538c 100644
+--- a/crates/bae-aex-runner/src/general.rs
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -605,6 +605,12 @@ pub(crate) fn stay(plugin: &Path) -> Result<(), String> {
+     started_as(plugin, false)
+ }
+ 
++/// This copy owns commands and panels. Rendering remains in the original runner.
++pub(crate) fn stay_effect(plugin: &Path, effect: u32) -> Result<crate::host::Module, String> {
++    STAYS.store(true, std::sync::atomic::Ordering::Relaxed);
++    crate::host::Module::load(plugin, effect as usize).map_err(|e| e.to_string())
++}
++
+ static STAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
+ /// Whether this process is that of plug-ins that stay.
+@@ -614,7 +620,20 @@ pub(crate) fn stays() -> bool {
+ 
+ /// Starts the general plug-ins of the file `plugin` for their suites, unless they are.
+ fn start(plugin: &Path) -> Result<(), String> {
+-    started_as(plugin, true)
++    let outer = GUEST.replace(true);
++    let started = started_as(plugin, true);
++    GUEST.set(outer);
++    started
++}
++
++thread_local! {
++    static GUEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++/// InsertMenuCommand has no plug-in id. A borrowed suite must not add
++/// another copy of its menus to the effect that asked for it.
++pub(crate) fn starting_guest() -> bool {
++    GUEST.get()
+ }
+ 
+ fn started_as(plugin: &Path, guest: bool) -> Result<(), String> {
+diff --git a/crates/bae-aex-runner/src/lib.rs b/crates/bae-aex-runner/src/lib.rs
+index 1b5185d52da..5de64e014be 100644
+--- a/crates/bae-aex-runner/src/lib.rs
++++ b/crates/bae-aex-runner/src/lib.rs
+@@ -81,7 +81,7 @@ mod trace;
+ pub mod using;
+ 
+ pub use aegp::{
+-    Script, discover, discovered, has_idle_hooks, idle, over, script, set_idle_stamp,
++    Script, commands, discover, discovered, has_idle_hooks, idle, over, script, set_idle_stamp,
+     wants_idle_time, with_scripts,
+ };
+ pub use crash::{ending, report_crashes};
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index 3b5af149eed..a3bfba827fa 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -214,6 +214,7 @@ fn info(module: &Module) -> EffectInfo {
+         params: module.params(),
+         options_button: module.options_button.clone(),
+         idle: bae_aex_runner::has_idle_hooks(),
++        commands: Vec::new(),
+     }
+ }
+ 
+@@ -832,7 +833,9 @@ impl State {
+             },
+             Request::Load { plugin, effect } => match Module::load(&plugin, effect as usize) {
+                 Ok(m) => {
+-                    let reply = Reply::Loaded(info(&m));
++                    let mut loaded = info(&m);
++                    loaded.commands = bae_aex_runner::commands();
++                    let reply = Reply::Loaded(loaded);
+                     self.module = Some(m);
+                     reply
+                 }
+@@ -1272,8 +1275,12 @@ fn serve() -> u8 {
+                 bae_aex_runner::ending();
+                 return u8::from(written.is_err());
+             }
+-            Request::Stay { plugin, owner } => {
+-                bae_aex_runner::stay::stay(&plugin, owner, input, end);
++            Request::Stay {
++                plugin,
++                effect,
++                owner,
++            } => {
++                bae_aex_runner::stay::stay(&plugin, effect, owner, input, end);
+             }
+             // Scripts the idle hooks run go to BAE and back meanwhile.
+             Request::Idle { active_comp, stamp } => {
+diff --git a/crates/bae-aex-runner/src/stay.rs b/crates/bae-aex-runner/src/stay.rs
+index 65e533dee7d..7303e6f3a1a 100644
+--- a/crates/bae-aex-runner/src/stay.rs
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -95,10 +95,20 @@ fn bae_rests() -> bool {
+     now.as_ref().is_some_and(|now| now.rests)
+ }
+ 
++thread_local! {
++    static EFFECT: std::cell::RefCell<Option<crate::host::Module>> = const { std::cell::RefCell::new(None) };
++}
++
+ /// Starts `plugin` and goes on until BAE ends: what BAE says comes through `input`, and what
+ /// is said to it goes where [`general::Turn::through`] sends it. `owner` is BAE's main window
+ /// on Windows; `end` ends the process.
+-pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> ! {
++pub fn stay(
++    plugin: &Path,
++    effect: Option<u32>,
++    owner: usize,
++    mut input: File,
++    end: fn(u8) -> !,
++) -> ! {
+     let _ = END.set(end);
+     let (answers, answered) = channel();
+     let mut turn = general::turn();
+@@ -156,10 +166,13 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
+     };
+     // The entry point itself may run a script before registering any hooks.
+     // It is not idle time: it needs the answer to finish starting.
+-    let started = aegp::with_scripts(&mut script, || general::stay(plugin));
++    let started = aegp::with_scripts(&mut script, || match effect {
++        None => general::stay(plugin),
++        Some(index) => general::stay_effect(plugin, index).map(|module| EFFECT.set(Some(module))),
++    });
+     let reply = match started {
+         Ok(()) => Reply::Stays(Stays {
+-            idle: aegp::has_idle_hooks(),
++            idle: effect.is_none() && aegp::has_idle_hooks(),
+             commands: aegp::commands(),
+         }),
+         Err(e) => Reply::Failed(e),
+@@ -173,6 +186,7 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
+ /// BAE is gone: the plug-in's hooks for the end run.
+ fn finish() -> ! {
+     aegp::over();
++    drop(EFFECT.take());
+     match END.get() {
+         Some(end) => end(0),
+         None => std::process::exit(0),
+@@ -241,7 +255,10 @@ fn tick() -> Next {
+     };
+     drop(quiet);
+     if front {
+-        aegp::hooks();
++        // The effect's own runner already services its idle hooks.
++        if EFFECT.with(|module| module.borrow().is_none()) {
++            aegp::hooks();
++        }
+         app::hand_over();
+     }
+     RUNS.store(false, Ordering::Relaxed);
+diff --git a/crates/bae-aex-runner/tests/stays.rs b/crates/bae-aex-runner/tests/stays.rs
+index 576835aaccf..d339edee514 100644
+--- a/crates/bae-aex-runner/tests/stays.rs
++++ b/crates/bae-aex-runner/tests/stays.rs
+@@ -150,6 +150,63 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
+     ONE.lock().unwrap_or_else(|e| e.into_inner())
+ }
+ 
++/// An effect can offer the same sort of menu item as a general plug-in.
++#[test]
++fn an_effect_registers_its_own_window_command() {
++    let _one = alone();
++    let folder = tempfile::tempdir().unwrap();
++    install::install_as(folder.path(), "stays", "Menus", "Test Effect Menu");
++    let path = folder.path().join(if cfg!(windows) {
++        "Menus.aex"
++    } else {
++        "Menus.plugin"
++    });
++    let log = folder.path().join("log.txt");
++    // SAFETY: the tests that set it wait for each other.
++    unsafe { std::env::set_var("BAE_TEST_STAYS", &log) };
++    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
++    let info = runner.load(&path, 0).unwrap();
++    assert_eq!(info.commands.len(), 1);
++    let command = &info.commands[0];
++    assert_eq!((command.name.as_str(), command.menu), ("BAE Stays", 7));
++    assert!(command.enabled);
++    drop(runner);
++    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
++    let stays = runner
++        .stay_for_commands(&path, Some(0), 0, |_| unreachable!())
++        .unwrap();
++    assert!(!stays.idle, "the original runner owns idle time");
++    assert_eq!(&stays.commands, &info.commands);
++    let (tell, ended) = channel();
++    let (tx, commands) = channel();
++    let resident = Resident::new(
++        runner,
++        Bae {
++            ended: tell,
++            commands: tx,
++        },
++    )
++    .unwrap();
++    let trial = Trial {
++        resident,
++        ended,
++        commands,
++        command: command.clone(),
++        log,
++        _folder: folder,
++    };
++    trial.front(true);
++    trial.resident.choose(command.id);
++    if cfg!(any(windows, target_os = "macos")) {
++        trial.waits_for("command 0 true");
++        trial.resident.choose(command.id);
++        trial.waits_for("command 0 false");
++    } else {
++        trial.waits_for("command 1 false");
++    }
++    assert_eq!(trial.calls(), 0);
++}
++
+ /// The entry point can read the application before registering its hooks. A
+ /// script exception has its own handle, and does not break the next request.
+ #[test]
+diff --git a/crates/bae-aex/src/catalog.rs b/crates/bae-aex/src/catalog.rs
+index 976c65316c0..a93a835eb7d 100644
+--- a/crates/bae-aex/src/catalog.rs
++++ b/crates/bae-aex/src/catalog.rs
+@@ -1433,6 +1433,7 @@ mod tests {
+                     params: Vec::new(),
+                     options_button: None,
+                     idle: false,
++                    commands: Vec::new(),
+                 })])
+             });
+             let list = || -> Vec<[String; 2]> {
+@@ -1510,6 +1511,7 @@ mod tests {
+                     params: Vec::new(),
+                     options_button: None,
+                     idle: false,
++                    commands: Vec::new(),
+                 })])
+             };
+             let (done, gone) = register_known(
+@@ -1604,6 +1606,7 @@ mod tests {
+                             params: Vec::new(),
+                             options_button: None,
+                             idle: false,
++                            commands: Vec::new(),
+                         })])
+                     }),
+                 );
+@@ -1678,6 +1681,7 @@ mod tests {
+                     params: Vec::new(),
+                     options_button: None,
+                     idle: false,
++                    commands: Vec::new(),
+                 })])
+             });
+             let registries = AppEffectRegistries {
+@@ -1993,6 +1997,7 @@ mod tests {
+             params: Vec::new(),
+             options_button: None,
+             idle: false,
++            commands: Vec::new(),
+         }
+     }
+ 
+@@ -2096,6 +2101,7 @@ mod tests {
+                         params: Vec::new(),
+                         options_button: None,
+                         idle: false,
++                        commands: Vec::new(),
+                     })])
+                 }),
+             );
+@@ -2215,6 +2221,7 @@ mod tests {
+                         params: Vec::new(),
+                         options_button: None,
+                         idle: false,
++                        commands: Vec::new(),
+                     })])
+                 }
+             });
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index aca078dac5d..74893ba6ec1 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -1380,6 +1380,9 @@ impl Plugin {
+         match loaded {
+             Ok(info) => {
+                 (state.idle, state.idled) = (info.idle, None);
++                if !info.commands.is_empty() {
++                    crate::stay::effect_commands(&self.path, self.effect, info.commands);
++                }
+                 timing!(
+                     "{}: runner started and loaded in {}",
+                     self.name,
+diff --git a/crates/bae-aex/src/stay.rs b/crates/bae-aex/src/stay.rs
+index 11ec23d233f..6821b259583 100644
+--- a/crates/bae-aex/src/stay.rs
++++ b/crates/bae-aex/src/stay.rs
+@@ -88,6 +88,8 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
+ pub struct Menu {
+     /// Its file, which says whose command is chosen ([`choose`]).
+     pub plugin: PathBuf,
++    /// Two effects in the same file can both use the same command number.
++    pub effect: Option<u32>,
+     pub commands: Vec<MenuCommand>,
+ }
+ 
+@@ -107,19 +109,42 @@ pub fn menus_number() -> u64 {
+ 
+ /// Whether command `id` of `plugin` can be chosen now, and is checked.
+ pub fn state(plugin: &Path, id: i32) -> (bool, bool) {
++    command_state(plugin, None, id)
++}
++
++pub fn command_state(plugin: &Path, effect: Option<u32>, id: i32) -> (bool, bool) {
+     let menus = MENUS.lock();
+-    let own = menus.1.iter().find(|m| m.plugin == plugin);
++    let own = menus
++        .1
++        .iter()
++        .find(|m| m.plugin == plugin && m.effect == effect);
+     let command = own.and_then(|m| m.commands.iter().find(|c| c.id == id));
+     command.map_or((false, false), |c| (c.enabled, c.checked))
+ }
+ 
++/// The first load of an effect can announce its commands. A restarted
++/// renderer must not replace the live state of an open panel.
++pub(crate) fn effect_commands(plugin: &Path, index: u32, commands: Vec<MenuCommand>) {
++    let bae = BAE.lock();
++    if !bae
++        .residents
++        .iter()
++        .any(|(_, path, effect, _)| path == plugin && *effect == Some(index))
++    {
++        show(plugin, Some(index), commands);
++    }
++}
++
+ /// `plugin` has `commands` in the menus now.
+-fn show(plugin: &Path, commands: Vec<MenuCommand>) {
++fn show(plugin: &Path, effect: Option<u32>, commands: Vec<MenuCommand>) {
+     let mut menus = MENUS.lock();
+     let same = |a: &MenuCommand, b: &MenuCommand| {
+         (a.id, &a.name, a.menu, a.after) == (b.id, &b.name, b.menu, b.after)
+     };
+-    let before = menus.1.iter_mut().find(|m| m.plugin == plugin);
++    let before = menus
++        .1
++        .iter_mut()
++        .find(|m| m.plugin == plugin && m.effect == effect);
+     match before {
+         Some(m) => {
+             let other = m.commands.len() != commands.len()
+@@ -131,10 +156,13 @@ fn show(plugin: &Path, commands: Vec<MenuCommand>) {
+         None => {
+             menus.1.push(Menu {
+                 plugin: plugin.to_owned(),
++                effect,
+                 commands,
+             });
+             // (Whichever started first.)
+-            menus.1.sort_by(|a, b| a.plugin.cmp(&b.plugin));
++            menus
++                .1
++                .sort_by(|a, b| (&a.plugin, a.effect).cmp(&(&b.plugin, b.effect)));
+             menus.0 += 1;
+         }
+     }
+@@ -143,9 +171,21 @@ fn show(plugin: &Path, commands: Vec<MenuCommand>) {
+ /// The user chose command `id` of `plugin`: it runs there, and the plug-in is started for it
+ /// if it is not there yet. Waits for nothing.
+ pub fn choose(plugin: &Path, id: i32) {
++    choose_command(plugin, None, id);
++}
++
++/// Only an installed effect's advertised command can start its menu process.
++pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
++    if effect.is_some() && !command_state(plugin, effect, id).0 {
++        return;
++    }
+     crate::effect::scripts::hurry();
+     let bae = BAE.lock();
+-    if let Some((.., resident)) = bae.residents.iter().find(|(_, path, _)| path == plugin) {
++    if let Some((.., resident)) = bae
++        .residents
++        .iter()
++        .find(|(_, path, which, _)| path == plugin && *which == effect)
++    {
+         return resident.choose(id);
+     }
+     drop(bae);
+@@ -155,7 +195,7 @@ pub fn choose(plugin: &Path, id: i32) {
+     let path = plugin.to_owned();
+     let started = std::thread::Builder::new()
+         .name("bae-aex-command".into())
+-        .spawn(move || starts.start(path, Some(id)));
++        .spawn(move || starts.start(path, effect, Some(id)));
+     if let Err(e) = started {
+         tracing::warn!("an AE plug-in cannot start: {e}");
+     }
+@@ -171,7 +211,7 @@ struct Bae {
+     of: Option<(bool, Option<u32>, u64, u64, bool)>,
+     now: Now,
+     /// By number, with the file.
+-    residents: Vec<(u64, PathBuf, Resident)>,
++    residents: Vec<(u64, PathBuf, Option<u32>, Resident)>,
+ }
+ 
+ static BAE: Mutex<Bae> = Mutex::new(Bae {
+@@ -292,7 +332,7 @@ pub fn use_quick_search(on: bool) {
+     }
+     let started = std::thread::Builder::new()
+         .name("bae-aex-fx-console".into())
+-        .spawn(move || starts.start(path, None));
++        .spawn(move || starts.start(path, None, None));
+     if let Err(e) = started {
+         tracing::warn!("FX Console cannot start: {e}");
+     }
+@@ -306,7 +346,7 @@ fn is_replaced(path: &Path) -> bool {
+ fn end_fx_console() {
+     let (gone, owner) = {
+         let mut bae = BAE.lock();
+-        let is_it = |(_, path, _): &mut (u64, PathBuf, Resident)| is_replaced(path);
++        let is_it = |(_, path, _, _): &mut (u64, PathBuf, Option<u32>, Resident)| is_replaced(path);
+         let gone: Vec<_> = bae.residents.extract_if(.., is_it).collect();
+         (gone, bae.owner)
+     };
+@@ -404,7 +444,7 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+             && let Ok(stays) = &known.stays
+             && known.crashes < CRASHES_BEFORE_GIVING_UP
+         {
+-            show(path, stays.commands.clone());
++            show(path, None, stays.commands.clone());
+         }
+         if !is_started(kept.files.get(path), runner) {
+             return false;
+@@ -426,7 +466,7 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+         return;
+     }
+     for path in files {
+-        starts.start(path, None);
++        starts.start(path, None, None);
+     }
+     let nobody = BAE.lock().residents.is_empty();
+     if nobody {
+@@ -437,7 +477,7 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+ impl Starts {
+     /// Starts the plug-in file `path`, for its `command` if there is one: it stays if it asks
+     /// for idle time, or for its command.
+-    fn start(&self, path: PathBuf, command: Option<i32>) {
++    fn start(&self, path: PathBuf, effect: Option<u32>, command: Option<i32>) {
+         /// One at a time: chosen twice, a command starts its plug-in once.
+         static TURN: Mutex<()> = Mutex::new(());
+         let _turn = TURN.lock();
+@@ -449,7 +489,10 @@ impl Starts {
+             while bae.owner.is_none() {
+                 THERE.wait(&mut bae);
+             }
+-            let there = bae.residents.iter().find(|(_, p, _)| *p == path);
++            let there = bae
++                .residents
++                .iter()
++                .find(|(_, p, which, _)| *p == path && *which == effect);
+             if let Some((.., resident)) = there {
+                 if let Some(id) = command {
+                     resident.choose(id);
+@@ -465,7 +508,7 @@ impl Starts {
+         let known = command.is_some()
+             || (kept.lock().files.get(&path))
+                 .is_some_and(|k| k.stays.as_ref().is_ok_and(|s| s.idle));
+-        let started = started(&self.runner_exe, &path, owner, known);
++        let started = started(&self.runner_exe, &path, effect, owner, known);
+         let (stays, left) = match started {
+             Ok((stays, runner)) => (Ok(stays), Some(runner)),
+             Err(e) => (Err(e), None),
+@@ -481,9 +524,15 @@ impl Starts {
+         }
+         let stays_on = command.is_some() || stays.as_ref().is_ok_and(|s| s.idle);
+         if let Ok(stays) = &stays {
+-            show(&path, stays.commands.clone());
++            show(&path, effect, stays.commands.clone());
++            if effect.is_some()
++                && command.is_some_and(|id| !stays.commands.iter().any(|c| c.id == id))
++            {
++                tracing::warn!("AE effect {name} no longer offers the chosen command");
++                return;
++            }
+         }
+-        {
++        if effect.is_none() {
+             let mut kept = kept.lock();
+             let before = kept.files.get(&path).filter(|known| known.runner == runner);
+             let crashes = before.map_or(0, |known| known.crashes) + u32::from(stays.is_err());
+@@ -503,6 +552,7 @@ impl Starts {
+         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+         let host = Host {
+             number,
++            effect,
+             name: name.into_owned(),
+             path: path.clone(),
+             began: Instant::now(),
+@@ -521,7 +571,7 @@ impl Starts {
+                 if let Some(id) = command {
+                     resident.choose(id);
+                 }
+-                bae.residents.push((number, path, resident));
++                bae.residents.push((number, path, effect, resident));
+             }
+             Err(e) => tracing::warn!("an AE plug-in cannot stay: {e}"),
+         }
+@@ -533,6 +583,7 @@ impl Starts {
+ fn started(
+     runner_exe: &Path,
+     path: &Path,
++    effect: Option<u32>,
+     owner: usize,
+     known: bool,
+ ) -> Result<(Stays, Runner), RunnerError> {
+@@ -545,7 +596,7 @@ fn started(
+             true => bae_aex_host::windows::unseen_owner(),
+             false => owner,
+         };
+-        let stays = runner.stay_with_scripts(path, owner, |asked| {
++        let stays = runner.stay_for_commands(path, effect, owner, |asked| {
+             let name = path.file_stem().unwrap_or_default().to_string_lossy();
+             crate::effect::scripts::run(&name, asked)
+         })?;
+@@ -568,6 +619,7 @@ fn started(
+ /// BAE for one of them.
+ struct Host {
+     number: u64,
++    effect: Option<u32>,
+     name: String,
+     path: PathBuf,
+     began: Instant,
+@@ -581,7 +633,7 @@ impl Serves for Host {
+     }
+ 
+     fn commands(&mut self, all: Vec<MenuCommand>) {
+-        show(&self.path, all);
++        show(&self.path, self.effect, all);
+     }
+ 
+     fn in_front(&mut self, process: u32, window: usize) {
+@@ -597,7 +649,9 @@ impl Serves for Host {
+         // (It may have had a window open that BAE's waited for.)
+         bae_platform::process::take_input_again(owner.unwrap_or_default());
+         let mut kept = self.kept.lock();
+-        if let Some(known) = kept.files.get_mut(&self.path) {
++        if self.effect.is_none()
++            && let Some(known) = kept.files.get_mut(&self.path)
++        {
+             let soon = self.began.elapsed() < SOON;
+             known.crashes = if soon { known.crashes + 1 } else { 1 };
+             kept.save();
+@@ -614,6 +668,27 @@ impl Serves for Host {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn menus_in_one_file_have_independent_states() {
++        let plugin = Path::new("Several menus.plugin");
++        let item = |enabled, checked| MenuCommand {
++            id: 8,
++            name: "Panel".into(),
++            menu: 7,
++            after: -1,
++            enabled,
++            checked,
++        };
++        show(plugin, None, vec![item(true, false)]);
++        effect_commands(plugin, 0, vec![item(false, true)]);
++        effect_commands(plugin, 1, vec![item(true, true)]);
++        assert_eq!(state(plugin, 8), (true, false));
++        assert_eq!(command_state(plugin, Some(0), 8), (false, true));
++        assert_eq!(command_state(plugin, Some(1), 8), (true, true));
++        assert_eq!(command_state(plugin, Some(2), 8), (false, false));
++        MENUS.lock().1.retain(|m| m.plugin != plugin);
++    }
++
+     /// One is started to see what it asks for, then only if it asks for idle time, and not
+     /// one that crashes every time.
+     #[test]
+diff --git a/crates/bae-ui-motion/src/plugin_menus.rs b/crates/bae-ui-motion/src/plugin_menus.rs
+index cf03610db23..c7767caacbd 100644
+--- a/crates/bae-ui-motion/src/plugin_menus.rs
++++ b/crates/bae-ui-motion/src/plugin_menus.rs
+@@ -121,15 +121,19 @@ fn items(menus: &[bae_aex::stay::Menu]) -> (Vec<(String, MenuItemSpec)>, Vec<Str
+             if own.is_some() {
+                 taken.push(crate::menus::item_id(path, name));
+             }
+-            let (plugin, id) = (menu.plugin.clone(), c.id);
++            let (plugin, effect, id) = (menu.plugin.clone(), menu.effect, c.id);
+             let checked = plugin.clone();
++            let mut params = json!({ "plugin": menu.plugin, "id": id });
++            if let Some(index) = effect {
++                params["effect"] = index.into();
++            }
+             let spec = MenuItemSpec::new(path, name, CHOOSE)
+-                .params(json!({ "plugin": menu.plugin, "id": id }))
++                .params(params)
+                 .workspace(crate::menus::WORKSPACE)
+                 .at(at)
+                 .beside_its_namesakes()
+-                .enabled_when(move |_| bae_aex::stay::state(&plugin, id).0)
+-                .checked_when(move |_| bae_aex::stay::state(&checked, id).1);
++                .enabled_when(move |_| bae_aex::stay::command_state(&plugin, effect, id).0)
++                .checked_when(move |_| bae_aex::stay::command_state(&checked, effect, id).1);
+             out.push((format!("{ITEM}{of}.{nth}"), spec));
+         }
+     }
+@@ -190,7 +194,16 @@ impl ActionHandler for PluginCommands {
+         let (Some(plugin), Some(id)) = (plugin, id) else {
+             return false;
+         };
+-        bae_aex::stay::choose(Path::new(plugin), id as i32);
++        let effect = match inv.params.get("effect") {
++            None => None,
++            Some(v) => {
++                let Some(index) = v.as_u64().and_then(|n| u32::try_from(n).ok()) else {
++                    return false;
++                };
++                Some(index)
++            }
++        };
++        bae_aex::stay::choose_command(Path::new(plugin), effect, id as i32);
+         true
+     }
+ }
+@@ -216,6 +229,7 @@ mod tests {
+         // Below Info (524298), at the bottom of the Edit menu, at the top of the Layer menu.
+         let menus = [bae_aex::stay::Menu {
+             plugin: PathBuf::from("/x/One.plugin"),
++            effect: None,
+             commands: vec![
+                 command(1, "One", 7, -2),
+                 command(2, "Two", 7, 524_298),
+@@ -288,6 +302,7 @@ mod tests {
+         };
+         let one = bae_aex::stay::Menu {
+             plugin: PathBuf::from("/x/One.plugin"),
++            effect: None,
+             commands: vec![
+                 command("At the Top", 5, 0),
+                 command("At the Bottom", 5, -1),

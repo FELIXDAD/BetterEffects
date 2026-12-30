@@ -1,0 +1,273 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 5b0fc895bdb..ff86ef9bcee 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1507,6 +1507,9 @@ impl DialogAction {
+ /// Per-instance controls. Strings belong to BAE after the callback returns.
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub struct ParamUi {
++    /// Dimensions explicitly requested for a custom topic or control.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub size: Option<[i16; 2]>,
+     /// Row label.
+     pub name: String,
+     /// PF_PUI_DISABLED.
+diff --git a/crates/bae-aex-runner/examples/asks_first.rs b/crates/bae-aex-runner/examples/asks_first.rs
+index 63eb7f8da70..d513a1f86dc 100644
+--- a/crates/bae-aex-runner/examples/asks_first.rs
++++ b/crates/bae-aex-runner/examples/asks_first.rs
+@@ -253,8 +253,17 @@ pub unsafe extern "C" fn EffectMain(
+                 if code != 0 {
+                     return code;
+                 }
++                let grouped = std::env::var_os("BAE_TEST_GROUP_BAR").is_some();
++                if grouped {
++                    o.out_flags2 = ae::PF_OutFlag2_PARAM_GROUP_START_COLLAPSED_FLAG as _;
++                }
+                 o.out_flags = (ae::PF_OutFlag_I_DO_DIALOG as u32
+                     | ae::PF_OutFlag_CUSTOM_UI as u32
++                    | if grouped {
++                        ae::PF_OutFlag_SEND_UPDATE_PARAMS_UI as u32
++                    } else {
++                        0
++                    }
+                     | ae::PF_OutFlag_AUDIO_EFFECT_TOO as u32
+                     | ae::PF_OutFlag_I_SYNTHESIZE_AUDIO as u32) as _;
+             }
+@@ -264,8 +273,11 @@ pub unsafe extern "C" fn EffectMain(
+                 for (to, from) in bar.name_do_not_use_directly.iter_mut().zip(b"Bar") {
+                     *to = *from as c_char;
+                 }
+-                bar.ui_flags = ae::PF_PUI_CONTROL as _;
+-                (bar.ui_width, bar.ui_height) = (160, 40);
++                let grouped = std::env::var_os("BAE_TEST_GROUP_BAR").is_some();
++                if !grouped {
++                    bar.ui_flags = ae::PF_PUI_CONTROL as _;
++                    (bar.ui_width, bar.ui_height) = (160, 40);
++                }
+                 let values = &mut bar.u.fs_d;
+                 (values.valid_max, values.slider_max) = (100.0, 100.0);
+                 (values.value, values.dephault) = (10.0, 10.0);
+@@ -274,6 +286,44 @@ pub unsafe extern "C" fn EffectMain(
+                 ui.events = ae::PF_CustomEFlag_EFFECT as _;
+                 i.inter.register_ui.expect("there")(i.effect_ref, &mut ui);
+                 o.num_params = 2;
++                if grouped {
++                    // This group has no children. Its height arrives on the first update.
++                    let mut group: ae::PF_ParamDef = std::mem::zeroed();
++                    group.param_type = ae::PF_Param_GROUP_START;
++                    group.ui_flags = ae::PF_PUI_TOPIC as _;
++                    group.uu.id = 42;
++                    for (dst, src) in group
++                        .name_do_not_use_directly
++                        .iter_mut()
++                        .zip(b"Preset tools")
++                    {
++                        *dst = *src as c_char;
++                    }
++                    let add = i.inter.add_param.expect("there");
++                    add(i.effect_ref, -1, &mut group);
++                    let mut end: ae::PF_ParamDef = std::mem::zeroed();
++                    end.param_type = ae::PF_Param_GROUP_END;
++                    end.uu.id = 43;
++                    add(i.effect_ref, -1, &mut end);
++                    o.num_params = 4;
++                }
++            }
++            c if c == ae::PF_Cmd_UPDATE_PARAMS_UI as u32
++                && std::env::var_os("BAE_TEST_GROUP_BAR").is_some() =>
++            {
++                let mut group = **params.add(2);
++                (group.ui_width, group.ui_height) = (160, 40);
++                let basic = &*i.pica_basicP;
++                let name = ae::kPFParamUtilsSuite.as_ptr().cast();
++                let version = ae::kPFParamUtilsSuiteVersion3 as _;
++                let mut ptr = std::ptr::null();
++                if basic.AcquireSuite.unwrap()(name, version, &mut ptr) != 0 {
++                    return 1;
++                }
++                let suite = &*ptr.cast::<ae::PF_ParamUtilsSuite3>();
++                let result = suite.PF_UpdateParamUI.unwrap()(i.effect_ref, 2, &group);
++                basic.ReleaseSuite.unwrap()(name, version);
++                return result;
+             }
+             c if c == ae::PF_Cmd_SEQUENCE_SETUP as u32 => {
+                 o.sequence_data = kept(i, 0);
+diff --git a/crates/bae-aex-runner/src/host/dialog.rs b/crates/bae-aex-runner/src/host/dialog.rs
+index 61bcb16f868..efa6b6e2644 100644
+--- a/crates/bae-aex-runner/src/host/dialog.rs
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -167,6 +167,8 @@ pub(super) fn ui(def: &ae::PF_ParamDef) -> ParamUi {
+         }
+     };
+     ParamUi {
++        size: (def.ui_flags & (ae::PF_PUI_TOPIC | ae::PF_PUI_CONTROL) as i32 != 0)
++            .then_some([def.ui_width, def.ui_height]),
+         name: c_text(&def.name_do_not_use_directly),
+         disabled: def.ui_flags & ae::PF_PUI_DISABLED as i32 != 0,
+         hidden: def.ui_flags & ae::PF_PUI_INVISIBLE as i32 != 0,
+@@ -244,6 +246,11 @@ pub(crate) fn set_stream(call: &mut Call, i: usize, v: &ae::AEGP_StreamVal2) ->
+ }
+ 
+ fn restore(def: &mut ae::PF_ParamDef, u: &ParamUi, strings: &mut Vec<CString>) {
++    if let Some(size) = u.size
++        && def.ui_flags & (ae::PF_PUI_TOPIC | ae::PF_PUI_CONTROL) as i32 != 0
++    {
++        [def.ui_width, def.ui_height] = size;
++    }
+     for (flag, set) in [
+         (ae::PF_PUI_DISABLED, u.disabled),
+         (ae::PF_PUI_INVISIBLE, u.hidden),
+@@ -911,12 +918,78 @@ pub(super) mod tests {
+         assert!(!module.answer(old, Asks::none()).unwrap().asks_dialog);
+     }
+ 
++    #[test]
++    fn a_group_can_request_its_drawing_area_during_the_first_update() {
++        unsafe extern "C" fn entry(
++            cmd: ae::PF_Cmd,
++            input: *mut ae::PF_InData,
++            output: *mut ae::PF_OutData,
++            params: ae::PF_ParamList,
++            _: *mut ae::PF_LayerDef,
++            _: *mut c_void,
++        ) -> ae::PF_Err {
++            // SAFETY: the test host supplies a definition for each command.
++            unsafe {
++                let (i, o) = (&*input, &mut *output);
++                match cmd as u32 {
++                    c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
++                        o.out_flags =
++                            (ae::PF_OutFlag_CUSTOM_UI | ae::PF_OutFlag_SEND_UPDATE_PARAMS_UI) as _;
++                    }
++                    c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
++                        let add = i.inter.add_param.unwrap();
++                        let mut group: ae::PF_ParamDef = std::mem::zeroed();
++                        group.param_type = ae::PF_Param_GROUP_START;
++                        group.ui_flags = ae::PF_PUI_TOPIC as _;
++                        add(i.effect_ref, -1, &mut group);
++                        let mut end: ae::PF_ParamDef = std::mem::zeroed();
++                        end.param_type = ae::PF_Param_GROUP_END;
++                        add(i.effect_ref, -1, &mut end);
++                        o.num_params = 3;
++                    }
++                    c if c == ae::PF_Cmd_UPDATE_PARAMS_UI as u32 => {
++                        let suite: &ae::PF_ParamUtilsSuite3 = events::tests::suite(
++                            i,
++                            ae::kPFParamUtilsSuite,
++                            ae::kPFParamUtilsSuiteVersion3 as _,
++                        );
++                        let mut group = **params.add(1);
++                        if group.ui_height == 0 {
++                            (group.ui_width, group.ui_height) = (160, 40);
++                            return suite.PF_UpdateParamUI.unwrap()(i.effect_ref, 1, &group);
++                        }
++                        assert_eq!((group.ui_width, group.ui_height), (160, 40));
++                    }
++                    _ => {}
++                }
++            }
++            0
++        }
++        let module = set_up("PresetGroup", entry);
++        let mut ask = dialog(
++            DialogAction::Update,
++            vec![ParamValue::None, ParamValue::None],
++        );
++        let first = module.answer(ask.clone(), Asks::none()).unwrap();
++        assert_eq!(first.controls.len(), 1);
++        let bytes = serde_json::to_vec(&first.controls).unwrap();
++        ask.controls = serde_json::from_slice(&bytes).unwrap();
++        assert!(
++            module
++                .answer(ask, Asks::none())
++                .unwrap()
++                .controls
++                .is_empty()
++        );
++    }
++
+     #[test]
+     fn dialog_owns_menu_text_and_restores_ui_flags() {
+         // SAFETY: zeroed definition, initialized as a popup below.
+         let mut param: ae::PF_ParamDef = unsafe { std::mem::zeroed() };
+         param.param_type = ae::PF_Param_POPUP;
+         let original = ParamUi {
++            size: None,
+             name: "Style".into(),
+             disabled: true,
+             hidden: false,
+diff --git a/crates/bae-aex/src/effect/drawn.rs b/crates/bae-aex/src/effect/drawn.rs
+index a1343f16a3b..58ba6698554 100644
+--- a/crates/bae-aex/src/effect/drawn.rs
++++ b/crates/bae-aex/src/effect/drawn.rs
+@@ -20,9 +20,15 @@ impl AexEffect {
+     /// The size the plug-in wants for the control it draws itself for parameter
+     /// `id`, in points; `None`: that one is a usual one.
+     pub fn own_control(&self, id: u32) -> Option<[f32; 2]> {
++        self.control_size(id, None)
++    }
++
++    /// A size requested after setup applies only to this effect instance.
++    pub fn control_size(&self, id: u32, changed: Option<[i16; 2]>) -> Option<[f32; 2]> {
+         let param = self.params.iter().find(|p| p.disk_id.0 == id)?;
+         let (width, height) = param.custom_ui_size.filter(|_| self.caps.custom_ui)?;
+-        (height > 0).then(|| [width, height].map(f32::from))
++        let size = changed.unwrap_or([width as i16, height as i16]);
++        (size[1] > 0).then(|| size.map(f32::from))
+     }
+ 
+     /// The plug-in may draw handles over the picture ([`HANDLES`]).
+diff --git a/crates/bae-ui-motion/src/effects/controls.rs b/crates/bae-ui-motion/src/effects/controls.rs
+index e024c293928..7624b2e035f 100644
+--- a/crates/bae-ui-motion/src/effects/controls.rs
++++ b/crates/bae-ui-motion/src/effects/controls.rs
+@@ -1121,6 +1121,8 @@ fn params(
+                 }
+                 if hidden_from.is_none() {
+                     let mut open = state.group_open(effect, param);
++                    let mut disabled = param.flags.disabled;
++                    let name = super::param_label(&def.match_name, param);
+                     ae_row(ui, |ui, left| {
+                         goto(ui, left + 18.0 + STEP * depth.saturating_sub(1) as f32);
+                         if widgets::disclosure(ui, &mut open).clicked() {
+@@ -1136,15 +1138,26 @@ fn params(
+                         let greyed = greyed_by(def, param, &mut |id| {
+                             shown_value(session, eval, cx.stage, effect, def, id, now)
+                         });
+-                        let name = super::param_label(&def.match_name, param);
+-                        if greyed || param.flags.disabled {
+-                            ui.colored_label(GREYED_TEXT, name);
++                        disabled |= greyed;
++                        if disabled {
++                            ui.colored_label(GREYED_TEXT, name.as_str());
+                         } else {
+-                            ui.label(name);
++                            ui.label(name.as_str());
+                         }
+                     });
+                     if !open {
+                         hidden_from = Some(depth + 1);
++                    } else if param.flags.custom_ui
++                        && let Some(fx) = plugin.as_deref()
++                        && let Some([_, height]) =
++                            fx.control_size(param.id, control.and_then(|u| u.size))
++                    {
++                        // A group can draw its entire contents itself, even
++                        // when its next parameter is already the group end.
++                        own_control(
++                            ui, cx, session, eval, state, effect, def, param, &name, height,
++                            disabled, now,
++                        );
+                     }
+                 }
+                 depth += 1;
+@@ -1223,7 +1236,7 @@ fn params(
+             continue;
+         }
+         let fx = plugin.as_deref();
+-        let own = fx.and_then(|fx| fx.own_control(param.id));
++        let own = fx.and_then(|fx| fx.control_size(param.id, control.and_then(|u| u.size)));
+         let button = if matches!(param.kind, ParamKind::Button) {
+             plugin
+                 .as_ref()

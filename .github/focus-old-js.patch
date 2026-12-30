@@ -1,0 +1,194 @@
+diff --git a/crates/bae-aex-runner/examples/asks_first.rs b/crates/bae-aex-runner/examples/asks_first.rs
+index 74ee5ec9b79..63eb7f8da70 100644
+--- a/crates/bae-aex-runner/examples/asks_first.rs
++++ b/crates/bae-aex-runner/examples/asks_first.rs
+@@ -15,6 +15,92 @@ use std::sync::atomic::{AtomicBool, Ordering};
+ 
+ use after_effects_sys as ae;
+ 
++mod preset {
++    use super::ae;
++    use std::ffi::CStr;
++    use std::ptr::{null, null_mut};
++    use std::sync::atomic::{AtomicI32, Ordering};
++
++    static ID: AtomicI32 = AtomicI32::new(0);
++
++    /// Ask for an ID at setup, then run scripts from the control's click.
++    /// A reported JS exception must leave the next script usable.
++    pub(super) unsafe fn ask(input: &ae::PF_InData, setup: bool) -> ae::PF_Err {
++        let Some(path) = std::env::var_os("BAE_TEST_PRESET_LOG") else {
++            return 0;
++        };
++        // SAFETY: the two suites live until release. Read the script replies
++        // only while locked, then release both of the host's handles.
++        unsafe {
++            let basic = &*input.pica_basicP;
++            let acquire = basic.AcquireSuite.unwrap();
++            let release = basic.ReleaseSuite.unwrap();
++            let utility = ae::kAEGPUtilitySuite.as_ptr().cast();
++            let memory = ae::kAEGPMemorySuite.as_ptr().cast();
++            let (mut u, mut m) = (null(), null());
++            if acquire(utility, 13, &mut u) != 0 {
++                return 1;
++            }
++            let table = &*u.cast::<ae::AEGP_UtilitySuite6>();
++            if setup {
++                let mut id = 0;
++                let code = table.AEGP_RegisterWithAEGP.unwrap()(
++                    null_mut(),
++                    c"Preset control".as_ptr(),
++                    &mut id,
++                );
++                ID.store(id, Ordering::Relaxed);
++                release(utility, 13);
++                return code;
++            }
++            if acquire(memory, 1, &mut m) != 0 {
++                release(utility, 13);
++                return 1;
++            }
++            let mem = &*m.cast::<ae::AEGP_MemorySuite1>();
++            let check = |handle: ae::AEGP_MemHandle, expected: &[u8]| {
++                if handle.is_null() {
++                    return false;
++                }
++                let mut ptr = null_mut();
++                let locked = mem.AEGP_LockMemHandle.unwrap()(handle, &mut ptr) == 0;
++                let valid =
++                    locked && !ptr.is_null() && CStr::from_ptr(ptr.cast()).to_bytes() == expected;
++                if locked {
++                    mem.AEGP_UnlockMemHandle.unwrap()(handle);
++                }
++                mem.AEGP_FreeMemHandle.unwrap()(handle);
++                valid
++            };
++            let mut rows = String::new();
++            for (name, source, answer, err) in [
++                (
++                    "throw",
++                    c"throw new Error('test 42')",
++                    "",
++                    "Uncaught JavaScript exception: test 42",
++                ),
++                ("next", c"'ok'", "ok", ""),
++            ] {
++                let (mut value, mut error) = (null_mut(), null_mut());
++                let code = table.AEGP_ExecuteScript.unwrap()(
++                    ID.load(Ordering::Relaxed),
++                    source.as_ptr(),
++                    0,
++                    &mut value,
++                    &mut error,
++                );
++                let good = check(value, answer.as_bytes());
++                let reported = check(error, err.as_bytes());
++                rows.push_str(&format!("{name} {code} {good} {reported}\n"));
++            }
++            release(memory, 1);
++            release(utility, 13);
++            i32::from(std::fs::write(path, rows).is_err())
++        }
++    }
++}
++
+ /// # Safety
+ /// Called by an AE host.
+ #[unsafe(no_mangle)]
+@@ -163,6 +249,10 @@ pub unsafe extern "C" fn EffectMain(
+         match cmd as u32 {
+             c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                 o.my_version = 1 << 19;
++                let code = preset::ask(i, true);
++                if code != 0 {
++                    return code;
++                }
+                 o.out_flags = (ae::PF_OutFlag_I_DO_DIALOG as u32
+                     | ae::PF_OutFlag_CUSTOM_UI as u32
+                     | ae::PF_OutFlag_AUDIO_EFFECT_TOO as u32
+@@ -199,6 +289,9 @@ pub unsafe extern "C" fn EffectMain(
+             c if c == ae::PF_Cmd_EVENT as u32 => {
+                 let e = &mut *extra.cast::<ae::PF_EventExtra>();
+                 match e.e_type {
++                    t if t == ae::PF_Event_DO_CLICK as ae::PF_EventType => {
++                        return preset::ask(i, false);
++                    }
+                     t if t == ae::PF_Event_DRAW as ae::PF_EventType => {
+                         draw(i, e, (**params.add(1)).u.fs_d.value as f32);
+                     }
+diff --git a/crates/bae-aex-runner/src/aegp/script.rs b/crates/bae-aex-runner/src/aegp/script.rs
+index 6201804aa9f..f7ebdf2a25c 100644
+--- a/crates/bae-aex-runner/src/aegp/script.rs
++++ b/crates/bae-aex-runner/src/aegp/script.rs
+@@ -611,6 +611,33 @@ mod tests {
+         });
+         assert_eq!(seen, ["0 ran 1+1 [9, 0, 0, 0]"]);
+     }
++
++    /// The error is a second answer, not the result code of ExecuteScript.
++    #[test]
++    fn a_plugin_gets_the_exception_in_the_error_handle() {
++        let mut script = |source: &str| match source {
++            "throw new Error('test 42')" => Err("Uncaught JavaScript exception: test 42".into()),
++            "'ok'" => Ok("ok".into()),
++            _ => Err("BAE is gone".into()),
++        };
++        with_scripts(&mut script, || {
++            let ask = |source: &CStr| {
++                let (mut value, mut error) = (std::ptr::null_mut(), std::ptr::null_mut());
++                // SAFETY: the handles are read and freed once, with the script installed.
++                unsafe {
++                    let code = execute_script(1, source.as_ptr(), 0, &mut value, &mut error);
++                    (code, taken_block(value), taken_block(error))
++                }
++            };
++            let (code, value, error) = ask(c"throw new Error('test 42')");
++            assert_eq!(code, 0);
++            assert_eq!(value, b"\0");
++            assert_eq!(error, b"Uncaught JavaScript exception: test 42\0");
++            assert_eq!(ask(c"'ok'"), (0, b"ok\0".to_vec(), vec![0]));
++            assert_ne!(ask(c"host offline").0, 0);
++        });
++    }
++
+     /// In a click, for a changed parameter, in a dialog: BAE runs it too, and what it
+     /// gives and what went wrong are told apart. None is run once the command is over.
+     #[test]
+diff --git a/crates/bae-script/src/lib.rs b/crates/bae-script/src/lib.rs
+index d2c804abe3f..693ce9dfdc9 100644
+--- a/crates/bae-script/src/lib.rs
++++ b/crates/bae-script/src/lib.rs
+@@ -1468,6 +1468,33 @@ mod tests {
+         assert_eq!(run(names).result, serde_json::json!(all));
+     }
+ 
++    /// What an AE general plug-in got in its entry point in AE 26.2.1.
++    #[test]
++    fn plugin_scripts_distinguish_null_and_exceptions_in_a_shared_session() {
++        let defs = Arc::new(Registry::<EffectDef>::new());
++        let mut reg = standard_commands(defs.clone());
++        reg.register(RunScript::standalone(defs)).unwrap();
++        let mut stage = Stage::new();
++        let author = AuthorId::new("user:test").unwrap();
++        let mut run = |source: &str, for_plugin: bool| -> ScriptReport {
++            let params = serde_json::json!({
++                "source": source, "session": "main", "for_plugin": for_plugin
++            });
++            let out = reg.execute(&mut stage, &author, RUN_SCRIPT, params).unwrap();
++            serde_json::from_value(out.output).unwrap()
++        };
++        assert_eq!(run("var a = null; a", true).result, "null");
++        assert_eq!(run("void 0", true).result, "undefined");
++        assert!(run("a", false).result.is_null());
++        let failed = run("throw new Error('test 42')", true);
++        assert_eq!(
++            failed.error.as_deref(),
++            Some("Uncaught JavaScript exception: test 42")
++        );
++        assert_eq!(run("'ok'", true).result, "ok");
++        assert_ne!(run("throw new Error('test 42')", false).error, failed.error);
++    }
++
+     #[test]
+     fn scriptui_callbacks_survive_errors_and_edits_commit_on_change() {
+         let defs = Arc::new(Registry::<EffectDef>::new());
