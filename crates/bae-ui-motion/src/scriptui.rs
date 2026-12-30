@@ -136,10 +136,13 @@ pub(crate) fn register_panel(
     let path = &file.path;
     // As in AE: the Window menu names the file, the panel's tab its name
     // without the extension.
-    let text = |name: Option<&std::ffi::OsStr>| name.unwrap_or_default().to_string_lossy();
     let (key, name, title) = match &file.plugged {
         Some((key, name)) => (key.clone(), name.into(), name.into()),
-        None => (key(path), text(path.file_name()), text(path.file_stem())),
+        None => (
+            key(path),
+            path.file_name().unwrap_or_default().to_string_lossy(),
+            path.file_stem().unwrap_or_default().to_string_lossy(),
+        ),
     };
     let panel = key.clone();
     let program = Arc::new(bae_script::PanelProgram::new(path.to_owned()));
