@@ -1,0 +1,59 @@
+name: Backup retention with background writes and unreadable render queues
+on:
+  push:
+    branches: [tmp/feedback-c-backup-queue]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+  XDG_RUNTIME_DIR: /tmp
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - run: |
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-c
+          cache-on-failure: true
+          cache-all-crates: true
+      - name: After the fix
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          failed=0
+          
+          for entry in "bae-interop-ae --test update_aep -- backups_keep_the_first backups_fall_back backup_is_exact a_project_whose_file an_aep_saves_on --test-threads=1" "bae-host --lib -- unreadable_render_queue a_file_written_anew_says --test-threads=1"; do
+            log=after-${entry%% *}.txt
+            cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
+          done
+          exit "$failed"
+      - name: Format and lint
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          cargo fmt --all -- --check > format.txt
+          cargo clippy --locked -q -p bae-interop-ae -p bae-host --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee lint.txt
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: focused
+          path: |
+            before-*.txt
+            after-*.txt
+            format.txt
+            lint.txt
+          retention-days: 1
