@@ -1,0 +1,24 @@
+error: no test target named `still` in `bae-media` package
+help: available test targets:
+    ae_hevc10
+    ae_reference
+    animation_movie
+    audio
+    decoder_component
+    decoder_throughput
+    edited_movies
+    encode
+    export
+    gpu
+    images
+    library
+    low_rate_sound
+    movie_audio
+    orientation
+    photoshop_layers
+    playback
+    prores_movie
+    trim_movie
+    trim_sound
+    uneven_movies
+    video

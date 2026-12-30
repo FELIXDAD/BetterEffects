@@ -1,0 +1,14 @@
+linux: of 5ae7d9ae1ab51a8af78bdb0adb8cd590a89fcbfd (tmp: train 353 of 2babd0f6a3eb5e15c86099559db3415cf85a588c), 11:04 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.078s
+ok tools/git: Ran 8 tests in 1.583s
+ok tools/merge-train: Ran 70 tests in 12.498s
+ok tools/progress-web: Ran 15 tests in 8.517s
+ok 274s clippy
+ok 218s  -p bae-script --lib: 38 passed, 0 failed, 0 ignored
+RED 101 0s   -p bae-media --test still --test images --test export  --features bae-gpu/vulkan: 0 passed, 0 failed, 0 ignored
+error: no test target named `still` in `bae-media` package
+help: available test targets:
+    ae_hevc10
+    ae_reference
+linux: done, 8 minutes, 11:13 UTC
