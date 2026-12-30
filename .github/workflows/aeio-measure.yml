@@ -1,0 +1,47 @@
+name: AEIO sample boundaries and mixer
+on: { push: { branches: ['tmp/aeio-pcm-linux-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 34
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+      - run: rustup toolchain install || rustup show
+      - name: AEIO sound and media tests with team one's headless Linux window and GPU stand-ins
+        run: |
+          # Linux-only scaffolding for the platform loop, following the interface team's test job.
+          set -euo pipefail
+          src=crates/bae-aex-runner/src
+          sed -i 's/match \&self.backend {/match self.backend {/' "$src/gpu.rs"
+          printf '\nmod app {\n    pub(super) fn begin(_: usize) {}\n    pub(super) fn wake() {}\n    pub(super) fn in_front() -> bool { true }\n    pub(super) fn hand_over() {}\n    pub(super) fn run() {}\n}\n' >> "$src/stay.rs"
+          printf '\nmod system {\n    use super::*;\n    pub(super) fn program(is: &Path) -> Program { Program { text: is.as_os_str().as_encoded_bytes().to_vec() } }\n    pub(super) unsafe fn lead(_: *const c_void) {}\n}\n' >> "$src/stay/program.rs"
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex/src/reader.rs crates/bae-aex-host/src/ipc.rs "$src/aegp/input.rs" "$src/aeio.rs" "$src/main.rs" crates/bae-aex-runner/tests/aeio_sound.rs crates/bae-aex-runner/tests/install/mod.rs
+          sed -i '/f!("AEGP_.*InSpecSound/d' "$src/aegp/input.rs"
+          if cargo test --locked -p bae-aex-runner --lib -- pulse_sound_fields_match > "$RUNNER_TEMP/old.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/old.log"
+          grep -q 'pulse_sound_fields_match_the_four_pairs_on_io_in_eight .*FAILED' "$RUNNER_TEMP/old.log"
+          git restore --worktree -- "$src/aegp/input.rs"
+          cargo test --locked -p bae-aex-runner --lib -- pulse_sound_
+          cargo test --locked -p bae-aex --lib -- pulse_track_
+          cargo test --locked -p bae-aex-runner --lib interface::list -- --ignored --nocapture > suites.txt
+          git restore --worktree -- "$src/gpu.rs" "$src/stay.rs" "$src/stay/program.rs"
+          python3 crates/bae-aex-runner/gen/interface.py "$HOME"/.cargo/registry/src/*/after-effects-sys-0.4.0 suites.txt
+          python3 crates/bae-aex-runner/gen/table.py
+          grep -w AEGP_GetInSpecSoundRate docs/reference/ae/plugin-interface.tsv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aeio-sound-table
+          path: |
+            suites.txt
+            target/aex-interface-bae.tsv
+            docs/reference/ae/plugin-interface.tsv
+          retention-days: 7
