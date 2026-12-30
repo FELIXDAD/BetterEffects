@@ -235,6 +235,7 @@ mod tests {
                 sound: None,
                 label: 0,
                 comment: String::new(),
+                footage: None,
             };
             l.facts = Some(std::sync::Arc::new(LayerFacts {
                 source: Some(source),

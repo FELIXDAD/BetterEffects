@@ -2317,7 +2317,7 @@ pub const NO_CONSTANT_BIT_RATE: &str =
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FailedEffect {
     /// The effect's name; the layer's path where the message is
-    /// [`crate::error::TOO_MANY_SHAPES`].
+    /// [`crate::error::TOO_MANY_SHAPES`] or [`crate::error::DRAWN_COARSER`].
     pub effect: String,
     /// What went wrong.
     pub message: String,
@@ -2336,6 +2336,10 @@ impl FailedEffect {
                 "layer {} is missing in {frames}: {}",
                 self.effect, self.message
             );
+        }
+        if self.message == crate::error::DRAWN_COARSER {
+            let frames = frames_text(&self.frames);
+            return format!("layer {} in {frames}: {}", self.effect, self.message);
         }
         if self.message == crate::error::STYLES_NEED_A_CARD {
             let frames = frames_text(&self.frames);
@@ -2945,6 +2949,17 @@ fn export_continuous(
                 (&Some(frame), RenderError::NoMemory(who)) => {
                     RenderError::NoMemoryAt { frame, who }
                 }
+                (
+                    &frame,
+                    RenderError::LayerTooLarge {
+                        layer, size, limit, ..
+                    },
+                ) => RenderError::LayerTooLarge {
+                    layer,
+                    frame,
+                    size,
+                    limit,
+                },
                 (Some(f), error) => RenderError::Other(format!("frame {f}: {error}")),
                 (None, error) => error,
             };

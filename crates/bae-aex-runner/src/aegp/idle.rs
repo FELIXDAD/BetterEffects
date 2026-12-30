@@ -7,10 +7,14 @@
 //! them as it reads the layers of a frame, the comp's current time as the
 //! frame's.
 
-use std::sync::Mutex;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex};
 
 use after_effects_sys as ae;
-use bae_aex_host::ipc::{CompInfo, FrameTime, LayerInfo, LayerKind, Marker, TimeDisplay};
+use bae_aex_host::ipc::{
+    CompInfo, FrameTime, LayerFacts, LayerInfo, LayerKind, Marker, TimeDisplay,
+};
 use serde_json::Value as Json;
 
 use super::script::{idle_comp, idle_stamp, item_handle, moved_on, run_script};
@@ -32,11 +36,47 @@ pub(super) struct IdleLayer {
     pub label: i32,
 }
 
-/// Every idle layer handle given out (boxed: handles stay where they are as
-/// more are added; their facts are read again each time one is handed out
-/// or changed).
-#[allow(clippy::vec_box)]
-static LAYERS: Mutex<Vec<Box<IdleLayer>>> = Mutex::new(Vec::new());
+/// Every idle layer handle given out: handles stay where they are, and as long as the process;
+/// their facts are read again each time one is handed out or changed.
+#[derive(Default)]
+struct Layers {
+    /// By the layer's id and its comp's.
+    all: HashMap<(u32, u32), Box<IdleLayer>>,
+    /// Their addresses, which are the handles.
+    handles: HashSet<usize>,
+}
+
+impl Layers {
+    /// The handle of the layer that is as `fresh` says now.
+    fn keep(&mut self, fresh: IdleLayer) -> ae::AEGP_LayerH {
+        let layer = match self.all.entry((fresh.when.layer.id, fresh.comp)) {
+            Entry::Occupied(there) => {
+                let there = there.into_mut();
+                **there = fresh;
+                there
+            }
+            Entry::Vacant(free) => free.insert(Box::new(fresh)),
+        };
+        let handle = &raw mut **layer;
+        self.handles.insert(handle as usize);
+        handle.cast()
+    }
+}
+
+static LAYERS: LazyLock<Mutex<Layers>> = LazyLock::new(Mutex::default);
+
+/// The layers of a comp a plug-in goes through by their places, for as long as what it was
+/// called for and the project are the same: BAE says some of the next ones with each.
+#[derive(Default)]
+struct Row {
+    of: Option<(u64, u64, u32)>,
+    /// By their places, from 0.
+    handles: HashMap<i32, usize>,
+    /// How many it is asked for the next time.
+    next: i32,
+}
+
+static ROW: LazyLock<Mutex<Row>> = LazyLock::new(Mutex::default);
 
 /// Comps read through scripts, with the project's timestamp they were read
 /// at.
@@ -215,7 +255,7 @@ const FACTS: &str = "function (l) { if (!l) return ''; var c = l.containingComp;
     return j([l.id, c.id, l.index, l.startTime, l.inPoint, l.outPoint, \
     l.stretch, !!l.adjustmentLayer, !!l.threeDLayer, l.width || 0, l.height || 0, kind, \
     c.time, c.frameRate, c.bgColor, l.enabled, l.solo, l.shy, l.locked, !!l.motionBlur, \
-    l.nullLayer, l.autoOrient, l.label]); }";
+    l.nullLayer, l.autoOrient, l.label, l.__switches ? l.__switches() : []]); }";
 
 /// A handle to the layer the ExtendScript expression `layer` gives (`c`
 /// is comp `comp` in it, `None` for none); null if it gives no layer. One of the frame that is
@@ -245,20 +285,72 @@ fn idle_handle(comp: Option<u32>, layer: &str) -> Result<ae::AEGP_LayerH, ae::A_
         crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err)
     })?;
     let mut layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
-    let at = layers
-        .iter()
-        .position(|l| l.when.layer.id == fresh.when.layer.id && l.comp == fresh.comp);
-    let slot = match at {
-        Some(i) => {
-            *layers[i] = fresh;
-            &mut layers[i]
-        }
-        None => {
-            layers.push(Box::new(fresh));
-            layers.last_mut().expect("pushed")
-        }
+    Ok(layers.keep(fresh))
+}
+
+/// The layer at place `index` of comp `comp`, from 0; null where there is none. ([`layer_handle`]
+/// of it.)
+pub(super) fn layer_at(comp: u32, index: i32) -> Result<ae::AEGP_LayerH, ae::A_Err> {
+    const MOST: i32 = 32;
+    let one = || layer_handle(Some(comp), &format!("c.layer({})", i64::from(index) + 1));
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let open = unsafe { running() }.is_some_and(|c| c.frame.is_some());
+    let Some(stamp) = idle_stamp().filter(|_| !open && index >= 0) else {
+        return one();
     };
-    Ok((&raw mut **slot).cast())
+    let of = Some((super::script::turn(), stamp.now, comp));
+    let (next, back) = {
+        let mut row = ROW.lock().unwrap_or_else(|e| e.into_inner());
+        if row.of != of {
+            *row = Row {
+                of,
+                handles: HashMap::new(),
+                next: 1,
+            };
+        }
+        if let Some(handle) = row.handles.get(&index) {
+            return Ok(*handle as ae::AEGP_LayerH);
+        }
+        let next = row.next;
+        row.next = (next * 2).min(MOST);
+        (next, row.handles.contains_key(&index.saturating_add(1)))
+    };
+    if next == 1 {
+        let layer = one()?;
+        let mut row = ROW.lock().unwrap_or_else(|e| e.into_inner());
+        if row.of == of && !layer.is_null() {
+            row.handles.insert(index, layer as usize);
+        }
+        return Ok(layer);
+    }
+    // (Some begin with the lowest layer.)
+    let (from, to) = match back {
+        true => ((index + 1 - next).max(0), index + 1),
+        false => (index, index.saturating_add(next)),
+    };
+    let source = format!(
+        "(function () {{ {TO_JSON} var c = {}, o = [], i; if (!(c instanceof CompItem)) return ''; \
+         for (i = {from} + 1; i <= Math.min(c.numLayers, {to}); i++) o.push(({FACTS})(c.layer(i))); \
+         return '[' + o.join(',') + ']'; }})()",
+        comp_expr(comp)
+    );
+    let text = run(&source)?;
+    if text.is_empty() {
+        return Ok(std::ptr::null_mut());
+    }
+    let odd = || {
+        eprintln!("bae-aex-runner: BAE described layers in a way that is not known");
+        crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err)
+    };
+    let all: Vec<Vec<Json>> = serde_json::from_str(&text).map_err(|_| odd())?;
+    let mut row = ROW.lock().unwrap_or_else(|e| e.into_inner());
+    let mut layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
+    for (facts, at) in all.iter().zip(from..) {
+        let handle = layers.keep(read(facts).ok_or_else(odd)?);
+        row.handles.insert(at, handle as usize);
+    }
+    let handle = row.handles.get(&index);
+    Ok(handle.map_or(std::ptr::null_mut(), |h| *h as ae::AEGP_LayerH))
 }
 
 /// An idle layer from its facts (see [`FACTS`]).
@@ -277,57 +369,66 @@ fn read(f: &[Json]) -> Option<IdleLayer> {
     let layer_time = (num(12)? - start) / stretch;
     let bg = f.get(14)?.as_array()?;
     let channel = |i: usize| bg.get(i).and_then(Json::as_f64).unwrap_or(0.0);
-    let flag = |i: usize, flag: u32| if on(i) { flag } else { 0 };
-    // AutoOrientType.ALONG_PATH, CAMERA_OR_POINT_OF_INTEREST.
-    let orient = match num(21).map(|v| v as i64) {
-        Some(4213) => ae::AEGP_LayerFlag_AUTO_ORIENT_ROTATION,
-        Some(4214) if matches!(kind, LayerKind::Camera | LayerKind::Light) => {
-            ae::AEGP_LayerFlag_LOOK_AT_POI
+    let switches = f.get(23).and_then(Json::as_array);
+    let switch = |i: usize| switches.and_then(|s| s.get(i));
+    let set = |i: usize, new: bool| switch(i).and_then(Json::as_bool).unwrap_or(new);
+    let facts = LayerFacts {
+        enabled: on(15),
+        solo: on(16),
+        shy: on(17),
+        locked: on(18),
+        motion_blur: on(19),
+        null: on(20),
+        // AutoOrientType.ALONG_PATH, CAMERA_OR_POINT_OF_INTEREST.
+        auto_orient: match num(21).map(|v| v as i64) {
+            Some(4213) => "along_path",
+            Some(4214) => "towards_point_of_interest",
+            _ => "off",
         }
-        Some(4214) => ae::AEGP_LayerFlag_LOOK_AT_CAMERA,
-        _ => 0,
+        .into(),
+        audio: set(0, true),
+        effects: set(1, true),
+        collapse: set(2, false),
+        guide: set(3, false),
+        environment: set(4, false),
+        markers_locked: set(5, false),
+        hide_locked_masks: set(6, false),
+        time_remap: set(7, false),
+        frame_blending: switch(8).and_then(Json::as_str).unwrap_or("off").into(),
+        ..LayerFacts::default()
     };
-    let flags = ae::AEGP_LayerFlag_EFFECTS_ACTIVE as u32
-        | flag(15, ae::AEGP_LayerFlag_VIDEO_ACTIVE as u32)
-        | flag(16, ae::AEGP_LayerFlag_SOLO as u32)
-        | flag(17, ae::AEGP_LayerFlag_SHY as u32)
-        | flag(18, ae::AEGP_LayerFlag_LOCKED as u32)
-        | flag(19, ae::AEGP_LayerFlag_MOTION_BLUR as u32)
-        | flag(20, ae::AEGP_LayerFlag_NULL_LAYER as u32)
-        | flag(7, ae::AEGP_LayerFlag_ADJUSTMENT_LAYER as u32)
-        | flag(8, ae::AEGP_LayerFlag_LAYER_IS_3D as u32)
-        | orient as u32;
-    Some(IdleLayer {
-        when: When {
-            at: FrameTime {
-                time: (layer_time * f64::from(scale)).round() as i32,
-                step: step as i32,
-                scale,
-            },
-            scale: 1.0,
-            layer: LayerInfo {
-                start,
-                in_point: num(4)?,
-                out_point: num(5)?,
-                stretch,
-                draft: false,
-                pixel_aspect: 1.0,
-                duration: (num(5)? - num(4)?) / stretch.abs(),
-                adjustment: on(7),
-                three_d: on(8),
-                solid: false,
-                bounds: [0.0, 0.0, num(9)?, num(10)?],
-                comp_background: [0, 1, 2].map(channel),
-                to_world: None,
-                kind,
-                id: num(0)? as u32,
-            },
-            linear: false,
-            asked: None,
+    let when = When {
+        at: FrameTime {
+            time: (layer_time * f64::from(scale)).round() as i32,
+            step: step as i32,
+            scale,
         },
+        scale: 1.0,
+        layer: LayerInfo {
+            start,
+            in_point: num(4)?,
+            out_point: num(5)?,
+            stretch,
+            draft: false,
+            pixel_aspect: 1.0,
+            duration: (num(5)? - num(4)?) / stretch.abs(),
+            adjustment: on(7),
+            three_d: on(8),
+            solid: false,
+            bounds: [0.0, 0.0, num(9)?, num(10)?],
+            comp_background: [0, 1, 2].map(channel),
+            to_world: None,
+            kind,
+            id: num(0)? as u32,
+        },
+        linear: false,
+        asked: None,
+    };
+    Some(IdleLayer {
+        flags: super::layers::flags_of(&facts, &when),
+        when,
         comp: num(1)? as u32,
         index: num(2)? as i32 - 1,
-        flags: flags as ae::AEGP_LayerFlags,
         label: num(22).unwrap_or(0.0) as i32,
     })
 }
@@ -382,22 +483,18 @@ fn changed(layer: ae::AEGP_LayerH) {
 /// The idle layer the handle `layer` is of.
 fn known(layer: ae::AEGP_LayerH) -> Option<&'static IdleLayer> {
     let layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
-    let found = layers
-        .iter()
-        .find(|l| std::ptr::eq(&***l, layer.cast::<IdleLayer>()))?;
-    let at: *const IdleLayer = &raw const **found;
+    let is = layers.handles.contains(&(layer as usize));
     drop(layers);
-    // SAFETY: boxes in LAYERS are never dropped or moved.
-    Some(unsafe { &*at })
+    // SAFETY: boxes in LAYERS are never dropped or moved, and this is one's address.
+    is.then(|| unsafe { &*layer.cast::<IdleLayer>() })
 }
 
 /// The timing of idle layer `id`, once a plug-in has a handle of it.
 pub(super) fn when_of(id: u32) -> Option<When> {
     let layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
-    layers
-        .iter()
-        .find(|l| l.when.layer.id == id)
-        .map(|l| l.when)
+    let mut all = layers.all.iter();
+    all.find(|((layer, _), _)| *layer == id)
+        .map(|(_, l)| l.when)
 }
 
 /// The ExtendScript expression for the layer `layer` is a handle of, one of idle time or of
@@ -557,5 +654,64 @@ pub(super) fn source_of(l: &IdleLayer) -> Result<Option<bae_aex_host::ipc::Sourc
         has_audio: f.get(9).and_then(Json::as_bool).unwrap_or(false),
         label: num(10) as i32,
         comment: text_at(11),
+        footage: None,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::with_idle;
+    use super::*;
+
+    /// A plug-in that gets the layers of a comp one after the other, from the first or from the
+    /// last, has the same handles, and BAE is asked for some at a time.
+    #[test]
+    fn the_layers_of_a_comp_come_some_at_a_time() {
+        const LAYERS: i32 = 200;
+        let mut asked = 0;
+        let mut script = |source: &str| {
+            asked += 1;
+            let after = |what: &str| -> Option<i32> {
+                let (_, rest) = source.split_once(what)?;
+                rest.split(|c: char| !c.is_ascii_digit())
+                    .next()?
+                    .parse()
+                    .ok()
+            };
+            let facts = |i: i32| {
+                let id = 6000 + i;
+                format!(
+                    "[{id},9,{i},0,0,10,100,false,false,100,100,\"av\",1,25,[0,0,0],true,false,false,false,false,false,4212,1]"
+                )
+            };
+            Ok(
+                match (after("for (i = "), after("Math.min(c.numLayers, ")) {
+                    (Some(from), Some(to)) => {
+                        let some: Vec<_> = (from + 1..=to.min(LAYERS)).map(facts).collect();
+                        format!("[{}]", some.join(","))
+                    }
+                    _ => {
+                        let one = after("(c.layer(").filter(|i| *i <= LAYERS);
+                        one.map(facts).unwrap_or_default()
+                    }
+                },
+            )
+        };
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut walk = |stamp, places: &mut dyn Iterator<Item = i32>| -> Vec<usize> {
+            let mut all = Vec::new();
+            with_idle(None, stamp, &mut script, || {
+                all = places.map(|i| layer_at(9, i).unwrap() as usize).collect();
+            });
+            all
+        };
+        let down = walk(21, &mut (0..LAYERS));
+        let mut up = walk(22, &mut (0..LAYERS).rev());
+        up.reverse();
+        assert!(!down.contains(&0) && down == up);
+        assert_eq!(walk(23, &mut (LAYERS..LAYERS + 2)), [0, 0]);
+        assert!(asked < 30, "{asked}");
+    }
 }

@@ -5,22 +5,24 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bae_aex_host::ipc::Reply;
-use windows_sys::Win32::Foundation::{HWND, LPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows_sys::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetActiveWindow, GetAsyncKeyState, GetKeyState, IsWindowEnabled,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EnumThreadWindows, GWL_EXSTYLE, GetForegroundWindow, GetMessageW,
-    GetWindowLongW, GetWindowThreadProcessId, IsWindowVisible, KillTimer, MSG, PM_NOREMOVE,
-    PeekMessageW, PostThreadMessageW, SetForegroundWindow, SetTimer, TranslateMessage, WM_NULL,
-    WS_EX_NOACTIVATE,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumThreadWindows, GWL_EXSTYLE,
+    GetForegroundWindow, GetMessageW, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
+    IDC_ARROW, IsWindowVisible, KillTimer, LoadCursorW, MSG, PM_NOREMOVE, PeekMessageW,
+    PostThreadMessageW, RegisterClassW, SW_HIDE, SW_SHOW, SetForegroundWindow, SetTimer,
+    SetWindowTextW, ShowWindow, TranslateMessage, WM_CLOSE, WM_NULL, WNDCLASSW, WS_CAPTION,
+    WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
-use super::{EVERY, NEW, Next, bae_in_front, tick};
+use super::{EVERY, NEW, Next, PANEL, bae_in_front, tick};
 use crate::general;
 use crate::host::dialog;
 
@@ -146,6 +148,111 @@ fn back() {
         // SAFETY: BAE's window; what this process may do while it was in front last.
         unsafe { SetForegroundWindow(bae.cast()) };
     }
+}
+
+/// A window for a panel of the plug-in's: BAE's main window owns it, so that it stays above
+/// that. It is closed and shown again, and never goes.
+#[derive(Clone, Copy)]
+pub(crate) struct Window(usize);
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().filter(|c| *c != 0).chain([0]).collect()
+}
+
+/// Closed by the user it is only hidden.
+unsafe extern "system" fn of_panel(
+    window: HWND,
+    message: u32,
+    w: usize,
+    l: LPARAM,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    // SAFETY: a message to a window of this class.
+    unsafe {
+        if message == WM_CLOSE {
+            ShowWindow(window, SW_HIDE);
+            return 0;
+        }
+        DefWindowProcW(window, message, w, l)
+    }
+}
+
+impl Window {
+    pub(crate) fn new(title: &str) -> Option<Window> {
+        static CLASS: std::sync::Once = std::sync::Once::new();
+        let (class, title) = (wide("BAEPluginPanel"), wide(title));
+        let owner = dialog::owner().unwrap_or(std::ptr::null_mut());
+        // In the middle of BAE's window, as large as its screen's points are.
+        let mut over = RECT::default();
+        // SAFETY: a window or none, and room for its place.
+        let dots = unsafe {
+            GetWindowRect(owner, &mut over);
+            GetDpiForWindow(owner).max(96) as i32
+        };
+        let [width, height] = PANEL.map(|size| size * dots / 96);
+        let x = over.left + ((over.right - over.left - width) / 2).max(0);
+        let y = over.top + ((over.bottom - over.top - height) / 2).max(0);
+        // SAFETY: on the main thread. The class and the window have texts that end in NUL.
+        unsafe {
+            CLASS.call_once(|| {
+                let class = WNDCLASSW {
+                    lpfnWndProc: Some(of_panel),
+                    hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+                    // (COLOR_BTNFACE + 1: the system's own grey.)
+                    hbrBackground: 16 as _,
+                    lpszClassName: class.as_ptr(),
+                    ..std::mem::zeroed()
+                };
+                RegisterClassW(&class);
+            });
+            let window = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_CLIPCHILDREN,
+                x,
+                y,
+                width,
+                height,
+                owner,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            (!window.is_null()).then_some(Window(window as usize))
+        }
+    }
+
+    pub(crate) fn handle(self) -> *mut std::ffi::c_void {
+        self.0 as _
+    }
+
+    /// The window the plug-in fills.
+    pub(crate) fn view(self) -> *mut std::ffi::c_void {
+        self.handle()
+    }
+
+    pub(crate) fn set_title(self, title: &str) {
+        // SAFETY: a window that never goes, and a text that ends in NUL.
+        unsafe { SetWindowTextW(self.0 as HWND, wide(title).as_ptr()) };
+    }
+
+    pub(crate) fn show(self, on: bool) {
+        // SAFETY: as above.
+        unsafe { ShowWindow(self.0 as HWND, if on { SW_SHOW } else { SW_HIDE }) };
+    }
+
+    pub(crate) fn is_shown(self) -> bool {
+        // SAFETY: as above.
+        unsafe { IsWindowVisible(self.0 as HWND) != 0 }
+    }
+
+    pub(crate) fn has_keys(self) -> bool {
+        // SAFETY: gives a window of this thread or null.
+        unsafe { GetActiveWindow() as usize == self.0 }
+    }
+
+    /// (Its owner's place is its.)
+    pub(crate) fn float(self, _: bool) {}
 }
 
 unsafe extern "system" fn fires(_: HWND, _: u32, timer: usize, _: u32) {

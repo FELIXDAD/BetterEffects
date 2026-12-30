@@ -33,6 +33,7 @@ mod playback_views;
 mod playback_worker;
 mod project_columns;
 mod project_drops;
+mod project_list;
 mod project_rows;
 mod says_why;
 mod track_survey;
@@ -2811,10 +2812,249 @@ fn gradient_editor_previews_and_commits_in_one_step() {
     );
 }
 
+/// A comp with two shapes, each with a stroke and a fill (`fills`: their colors), both layers
+/// selected, and the Tools panel with the Selection tool.
+struct Paints {
+    h: Harness,
+    tools: crate::ae_shells::ToolsPanel,
+    contents: [PrimPath; 2],
+}
+
+impl Paints {
+    fn new(fills: [[f64; 4]; 2]) -> Self {
+        let mut h = Harness::new();
+        h.resources.insert(crate::tools::SharedTools::default());
+        let comp = h.run("comp.create", json!({"width": 640, "height": 360}))["path"].clone();
+        let mut layers = Vec::new();
+        let contents = fills.map(|color| {
+            let out = h.run(
+                "shape.add",
+                json!({"comp": comp, "kind": "rect", "position": [0.0, 0.0], "size": [200.0, 100.0],
+                       "fill": {"color": color}, "stroke": {"color": [0.0, 0.0, 1.0, 1.0], "width": 8.0}}),
+            );
+            let path = |v: &serde_json::Value| PrimPath::new(v.as_str().unwrap()).unwrap();
+            layers.push(path(&out["layer"]));
+            path(&out["group"]).child("contents").unwrap()
+        });
+        {
+            let session = h.session();
+            let mut s = session.lock();
+            s.open_comp(&PrimPath::new(comp.as_str().unwrap()).unwrap());
+            s.selected_layers = layers;
+        }
+        let tools = crate::ae_shells::ToolsPanel::new(crate::tools::shared(&h.resources));
+        Paints { h, tools, contents }
+    }
+
+    fn frame(&mut self, events: Vec<Event>, mods: egui::Modifiers) -> PanelRequests {
+        self.h
+            .frame_mods("tools_shell", &mut self.tools, events, mods)
+    }
+
+    /// Clicks on the fill's swatch (its options: on the words), or the stroke's; what it asks for
+    /// is done.
+    fn click(&mut self, options: bool, stroke: bool, mods: egui::Modifiers) {
+        self.frame(Vec::new(), mods);
+        let what = if options { "options" } else { "swatch" };
+        let at = egui::Id::new((what, stroke));
+        let at = self
+            .h
+            .ctx
+            .data(|d| d.get_temp::<Rect>(at))
+            .unwrap()
+            .center();
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: mods,
+        };
+        self.frame(vec![Event::PointerMoved(at)], mods);
+        self.frame(vec![button(true)], mods);
+        let r = self.frame(vec![button(false)], mods);
+        self.h.apply(r);
+        self.frame(Vec::new(), egui::Modifiers::NONE);
+    }
+
+    /// The names of what is in both shapes, `-` before what is off.
+    fn items(&self) -> Vec<String> {
+        let stage = &self.h.stage;
+        let all = self.contents.iter().flat_map(|c| stage.children(c));
+        all.filter(|p| !query::display_name_of(stage, p).contains("Path"))
+            .map(|p| {
+                let view = stage.prim(&p).unwrap();
+                let off = query::static_value(&view, "enabled") == Some(Value::Bool(false));
+                let name = query::display_name_of(stage, &p);
+                format!("{}{name}", if off { "-" } else { "" })
+            })
+            .collect()
+    }
+
+    fn undo(&mut self) {
+        self.h.stage.undo(&self.h.author).unwrap();
+    }
+
+    fn fill(&self) -> crate::tools::Paint {
+        crate::tools::shared(&self.h.resources)
+            .lock()
+            .options
+            .fill
+            .clone()
+    }
+}
+
+const GREEN: [f64; 4] = [0.0, 1.0, 0.0, 1.0];
+
+/// Alt/Option on the fill's swatch goes through the types, for all that is selected and as one
+/// undo step each; solid again, the color is the one it was (AE 26.2.1).
+#[test]
+fn alt_on_the_swatch_goes_through_the_types() {
+    let mut p = Paints::new([GREEN; 2]);
+    let both = |fill: &str| -> Vec<String> {
+        let one = ["Stroke 1", fill].map(str::to_owned);
+        [one.clone(), one].concat()
+    };
+    assert_eq!(p.items(), both("Fill 1"));
+    for fill in [
+        "Gradient Fill 1",
+        "Gradient Fill 1",
+        "-Gradient Fill 1",
+        "Fill 1",
+    ] {
+        p.click(false, false, egui::Modifiers::ALT);
+        assert_eq!(p.items(), both(fill));
+    }
+    let color = |p: &Paints, i: usize| {
+        let fill = &p.h.stage.children(&p.contents[i])[2];
+        p.h.stage.prim(fill).unwrap().value("color").cloned()
+    };
+    assert_eq!(
+        [0, 1].map(|i| color(&p, i)),
+        [0, 1].map(|_| Some(Value::Color(GREEN)))
+    );
+    for fill in [
+        "-Gradient Fill 1",
+        "Gradient Fill 1",
+        "Gradient Fill 1",
+        "Fill 1",
+    ] {
+        p.undo();
+        assert_eq!(p.items(), both(fill));
+    }
+}
+
+/// Fill Options: shown while it is open, one undo step with OK, nothing with Cancel. What was
+/// chosen is what the next shape gets; Stroke Options leave the width alone.
+#[test]
+fn fill_options_change_every_selected_shape() {
+    use crate::dialogs::Dialog;
+    use crate::tools::PaintKind;
+    let mut p = Paints::new([GREEN, [1.0, 1.0, 0.0, 1.0]]);
+    let choose = |p: &Paints, kind: PaintKind, opacity: f64| {
+        let dialogs = p.h.dialogs();
+        let mut d = dialogs.lock();
+        let Some(Dialog::PaintOptions(o)) = &mut d.open else {
+            panic!("no Fill Options");
+        };
+        o.choose(kind);
+        o.paint.opacity = opacity;
+    };
+    let before = p.items();
+    let linear = PaintKind::LinearGradient;
+    p.click(true, false, egui::Modifiers::NONE);
+    choose(&p, linear, 40.0);
+    let shown = p.h.dialog_frame(Vec::new());
+    assert_eq!(shown.invocations.len(), 1);
+    p.h.apply(shown);
+    assert_eq!(p.items()[1], "Gradient Fill 1");
+    let r = p.h.dialog_frame(vec![key(egui::Key::Escape)]);
+    p.h.apply(r);
+    assert_eq!(p.items(), before);
+    assert_ne!(p.fill().kind, linear);
+
+    p.click(true, false, egui::Modifiers::NONE);
+    choose(&p, linear, 40.0);
+    let r = p.h.answer_dialog(egui::Key::Enter);
+    p.h.apply(r);
+    assert_eq!(p.items()[1], "Gradient Fill 1");
+    assert_eq!(p.items()[3], "Gradient Fill 1");
+    let fills = p
+        .contents
+        .clone()
+        .map(|c| p.h.stage.children(&c)[2].clone());
+    for fill in &fills {
+        let view = p.h.stage.prim(fill).unwrap();
+        assert_eq!(
+            query::static_value(&view, "opacity"),
+            Some(Value::Float(40.0))
+        );
+    }
+    assert_eq!((p.fill().kind, p.fill().opacity), (linear, 40.0));
+    p.undo();
+    assert_eq!(p.items(), before);
+
+    p.click(true, true, egui::Modifiers::NONE);
+    choose(&p, PaintKind::RadialGradient, 100.0);
+    let r = p.h.answer_dialog(egui::Key::Enter);
+    p.h.apply(r);
+    assert_eq!(p.items()[0], "Gradient Stroke 1");
+    let stroke = p.h.stage.children(&p.contents[0])[1].clone();
+    let view = p.h.stage.prim(&stroke).unwrap();
+    assert_eq!(query::static_value(&view, "width"), Some(Value::Float(8.0)));
+}
+
+/// The swatch of a gradient opens the Gradient Editor on all of them; without a shape selected it
+/// edits what the next one gets, and that has it (AE 26.2.1).
+#[test]
+fn a_gradients_swatch_opens_its_editor() {
+    use crate::dialogs::Dialog;
+    use crate::tools::PaintKind;
+    let mut p = Paints::new([GREEN; 2]);
+    p.click(false, false, egui::Modifiers::ALT);
+    let paint_red = |p: &Paints| {
+        let dialogs = p.h.dialogs();
+        let mut d = dialogs.lock();
+        let Some(Dialog::GradientEditor(ed)) = &mut d.open else {
+            panic!("no Gradient Editor");
+        };
+        ed.g.colors[0].1 = [1.0, 0.0, 0.0];
+    };
+    p.click(false, false, egui::Modifiers::NONE);
+    paint_red(&p);
+    let r = p.h.answer_dialog(egui::Key::Enter);
+    p.h.apply(r);
+    let first = |p: &Paints, i: usize| {
+        let fill = &p.h.stage.children(&p.contents[i])[2];
+        crate::dialogs::gradient_editor::colors_of(&p.h.stage, fill, Time::ZERO).colors[0].1
+    };
+    assert_eq!([first(&p, 0), first(&p, 1)], [[1.0, 0.0, 0.0]; 2]);
+    // None selected, a shape tool: of the next shape.
+    p.h.session().lock().selected_layers.clear();
+    let tools = crate::tools::shared(&p.h.resources);
+    tools.lock().set(crate::tools::Tool::Rectangle);
+    tools.lock().options.fill = crate::tools::Paint {
+        kind: PaintKind::RadialGradient,
+        ..Default::default()
+    };
+    p.click(false, false, egui::Modifiers::NONE);
+    paint_red(&p);
+    let r = p.h.answer_dialog(egui::Key::Enter);
+    assert!(r.invocations.is_empty());
+    let fill = p.fill();
+    assert_eq!(fill.kind, PaintKind::RadialGradient);
+    assert_eq!(fill.gradient.parse().colors[0].1, [1.0, 0.0, 0.0]);
+    let saved = serde_json::to_value(&fill).unwrap();
+    assert_eq!(
+        serde_json::from_value::<crate::tools::Paint>(saved).unwrap(),
+        fill
+    );
+}
+
 #[test]
 fn dialog_strings_have_chinese() {
-    // (Dialogs use the menus' words too: no test before this one has to add them.)
+    // (Dialogs use the menus' and the tools' words too: no test before this one has to add them.)
     bae_ui::i18n::register(crate::catalog::menu_zh());
+    bae_ui::i18n::register(crate::tools::ZH);
     let missing: Vec<_> = crate::dialogs::strings()
         .into_iter()
         .filter(|s| {
@@ -4017,6 +4257,64 @@ fn items_dropped_on_a_comp_become_its_layers() {
     h.stage.undo(&h.author).unwrap();
     h.stage.undo(&h.author).unwrap();
     assert!(layers(&h, &film).is_empty(), "both in one step");
+}
+
+/// One item dropped on footage with Alt/Option takes its place in every layer and is selected;
+/// without Alt nothing changes, nor on a comp (AE 26.2.1).
+#[test]
+fn an_item_dropped_on_footage_with_alt_takes_its_place() {
+    use crate::project::ItemDrag;
+    let mut h = Harness::new();
+    let (comp, layer, _) = h.comp_with_layers();
+    let source = |h: &Harness| {
+        let view = h.stage.prim(&layer).unwrap();
+        view.value("source").and_then(Value::as_prim_ref).cloned()
+    };
+    let old = source(&h).unwrap();
+    let plate = json!({"kind": "solid", "name": "Plate", "width": 8, "height": 8});
+    let new = h.run("item.new", plate)["item"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let new = PrimPath::new(&new).unwrap();
+    h.session().lock().selected_items = vec![old.clone()];
+    let mut project = ProjectPanel::default();
+    crate::drag_feedback::install(&h.ctx);
+    h.frame("project", &mut project, Vec::new());
+    let mut drop = |h: &mut Harness, on: &PrimPath, alt: bool| -> Vec<String> {
+        let mut rows = project.footage_rows.iter().chain(&project.comp_rows);
+        let at = rows.find(|(_, item)| item == on).expect("drawn").0.center();
+        egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(vec![new.clone()]));
+        let held = egui::Modifiers {
+            alt,
+            ..Default::default()
+        };
+        let mut events = vec![Event::ModifiersChanged(held)];
+        pointer(&mut events, at, None);
+        h.frame("project", &mut project, events);
+        let mut events = vec![Event::ModifiersChanged(held)];
+        pointer(&mut events, at, Some(false));
+        let r = h.frame("project", &mut project, events);
+        let ids = r.invocations.iter().map(|i| i.id.clone()).collect();
+        if alt {
+            h.apply(r);
+        }
+        h.frame(
+            "project",
+            &mut project,
+            vec![Event::ModifiersChanged(Default::default())],
+        );
+        ids
+    };
+    assert!(!drop(&mut h, &old, false).contains(&"item.replace_usage".to_owned()));
+    assert_eq!(source(&h), Some(old.clone()));
+    assert!(drop(&mut h, &comp, true).is_empty(), "a comp");
+    assert_eq!(drop(&mut h, &old, true), ["item.replace_usage"]);
+    assert_eq!(source(&h), Some(new.clone()));
+    assert_eq!(h.session().lock().selected_items, vec![new.clone()]);
+    assert!(h.stage.has_prim(&old), "it stays in the project");
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(source(&h), Some(old));
 }
 
 /// AE: a comp or footage item dropped on the Project panel's New Composition
@@ -5414,6 +5712,13 @@ fn layer_time_menu() {
         &pre,
         "time_remap_enabled"
     ));
+    assert!(
+        matches!(
+            h.session().lock().reveal.get(&pre),
+            Some(crate::session::Reveal::Attrs(v)) if v.iter().any(|a| a == "time_remap")
+        ),
+        "Ctrl+Alt+T reveals the Time Remap keyframes in the timeline"
+    );
     let r = h.action(&mut viewer, Invocation::new(ids::TIME_REMAP));
     assert_eq!(r.invocations[0].params["enabled"], false, "a toggle");
     let r = h.action(&mut viewer, Invocation::new(ids::FREEZE_FRAME));

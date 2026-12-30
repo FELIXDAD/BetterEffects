@@ -6051,6 +6051,10 @@ fn looped(env: &dyn Env, t: f64, mut out: bool, by_duration: bool, args: &[V]) -
         (n, None)
     };
     let keys = env.key_count();
+    // An error too, whatever the kind (AE 26.2.1).
+    if keys == 0 {
+        return None;
+    }
     // The last keyframe of a layer that runs backwards is the comp's first: after it is before
     // that, and a number of seconds back from it is ahead of it (AE 26.2.1).
     let backwards = keys > 1 && env.key(0)?.0 > env.key(keys - 1)?.0;

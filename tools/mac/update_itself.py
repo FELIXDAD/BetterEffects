@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -27,6 +28,7 @@ from releases_page import Page, downloaded, publish, serve  # noqa: E402
 
 APP = "/Applications/BAE.app"
 PROGRAM = APP + "/Contents/MacOS/bae"
+# The one this test puts there (it stops where one is there already), under whatever number it runs: it restarts itself.
 # (Not the helper for plug-ins, whose name begins like it.)
 ITSELF = f"^{PROGRAM}( |$)"
 STATE = "/Applications/.BAE-update/state.json"
@@ -35,6 +37,14 @@ ObjC.import("CoreGraphics");
 const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)));
 const large = all.filter(w => w.kCGWindowLayer === 0 && w.kCGWindowBounds.Width > 500);
 JSON.stringify(large.map(w => [w.kCGWindowOwnerPID, ...["X", "Y", "Width", "Height"].map(k => w.kCGWindowBounds[k])]));
+"""
+# Whose window is at a place: the first one there, from the front.
+OVER = """
+ObjC.import("CoreGraphics");
+const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)));
+const [x, y] = [%f, %f];
+const at = all.find(w => { const b = w.kCGWindowBounds; return w.kCGWindowAlpha > 0 && w.kCGWindowLayer < 24 && x >= b.X && y >= b.Y && x < b.X + b.Width && y < b.Y + b.Height; });
+String(at ? at.kCGWindowOwnerPID : 0);
 """
 CLICK = """
 ObjC.import("CoreGraphics");
@@ -114,7 +124,10 @@ class Test:
         before = running()
         left, top, width, height = window(before)
         # (Above the line with the two download pages.)
-        script(CLICK % (left + width - 300, top + height - 90))
+        at = (left + width - 300, top + height - 90)
+        over = script(OVER % at).strip()
+        assert over in before, f"a window of {over} is where the button is, not one of BAE's ({before}): nothing was clicked"
+        script(CLICK % at)
         clicked = time.time()
         gone = until(lambda: not set(before) & set(running()), 30, 0.02)
         ended = time.time() - clicked
@@ -200,7 +213,8 @@ def main():
     time.sleep(8)
     test.shot("unsaved")
     test.add(running(), "with unsaved changes it asks first")
-    subprocess.run(["pkill", "-9", "-f", ITSELF])
+    for pid in running():
+        os.kill(int(pid), signal.SIGKILL)
     log = os.path.join(test.home, "logs", "update.log")
     test.add(os.path.isfile(log), "there is a log")
     if os.path.isfile(log):

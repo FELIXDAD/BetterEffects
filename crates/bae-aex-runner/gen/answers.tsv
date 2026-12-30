@@ -1,29 +1,21 @@
 # What reading the code says of an answer that is there but not whole: owner (or group), name (`*`: all of the owner's), kind, what it is.
 # pretends: says that it is done, and is not. nothing: the same, and nothing is lost by it. part: some of it. other: not what AE says. none: not there.
-AEGP Register Suite	AEGP_RegisterCommandHook	pretends	收下，但菜单里没有这条命令，回调永远不会被叫（日志说一次 BAE 还没有）
-AEGP Register Suite	AEGP_RegisterUpdateMenuHook	pretends	收下，但菜单里没有这条命令，回调永远不会被叫（日志说一次 BAE 还没有）
+AEGP Register Suite	AEGP_RegisterCommandHook	part	通用插件的会叫；效果自己登记的不叫（日志说一次）
+AEGP Register Suite	AEGP_RegisterUpdateMenuHook	part	通用插件的会叫；效果自己登记的不叫（日志说一次）
 AEGP Register Suite	AEGP_RegisterArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
 AEGP Register Suite	AEGP_RegisterInteractiveArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
 AEGP Register Suite	AEGP_RegisterIO	pretends	收下，它认识的文件格式导入不了、导不出（日志写一句）
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	pretends	收下，这种文件导入不了（日志写一句）
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	pretends	收下，这种文件导入不了
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	pretends	收下，这种文件导入不了，回调永远不会被叫
 AEGP Register Suite	AEGP_RegisterTracker	pretends	收下，跟踪器不出现（日志写一句）
 AEGP Register Suite	AEGP_RegisterVersionHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterAboutStringHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterAboutHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterPresetLocalizationString	nothing	收下不用；只影响“关于”里的文字和预设的译名
-AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的会跑；只为借接口而启动的通用插件不跑。aex/stay（未合）让常驻的通用插件也跑
-AEGP Command Suite	AEGP_InsertMenuCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
-AEGP Command Suite	AEGP_RemoveMenuCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
-AEGP Command Suite	AEGP_SetMenuCommandName	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
-AEGP Command Suite	AEGP_EnableCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
-AEGP Command Suite	AEGP_DisableCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
-AEGP Command Suite	AEGP_CheckMarkMenuCommand	pretends	收下，BAE 的菜单里什么都不出现（日志说一次 BAE 还没有）
-AEGP Workspace Panel Suite	AEGP_RegisterCreatePanelHook	pretends	收下，面板不出现（日志说一次 BAE 还没有）
-AEGP Workspace Panel Suite	AEGP_UnRegisterCreatePanelHook	pretends	收下，面板不出现（日志说一次 BAE 还没有）
-AEGP Workspace Panel Suite	AEGP_SetTitle	pretends	收下，面板不出现（日志说一次 BAE 还没有）
-AEGP Workspace Panel Suite	AEGP_ToggleVisibility	pretends	收下，面板不出现（日志说一次 BAE 还没有）
-AEGP Workspace Panel Suite	AEGP_IsShown	other	永远答“没显示”
-AEGP Utility Suite	AEGP_StartUndoGroup	pretends	返回成功但没有合成一步撤销；aex/stay（未合）里做了
-AEGP Utility Suite	AEGP_EndUndoGroup	pretends	返回成功但没有合成一步撤销；aex/stay（未合）里做了
+AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑
+AEGP Command Suite	AEGP_InsertMenuCommand	part	通用插件的命令在 BAE 同一个菜单里；效果自己加的不显示（日志说一次）
+AEGP Workspace Panel Suite	AEGP_RegisterCreatePanelHook	part	通用插件的面板是浮在 BAE 上面的窗口，不能停靠；效果自己登记的不显示（日志说一次）
 AEGP Utility Suite	AEGP_StartQuietErrors	nothing	插件进程本来就不弹错误框
 AEGP Utility Suite	AEGP_EndQuietErrors	nothing	插件进程本来就不弹错误框
 AEGP Utility Suite	AEGP_PaintPalSetForeColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
@@ -45,8 +37,6 @@ PF AE Adv App Suite	PF_SaveBackgroundState	pretends	不把 BAE 带到前面（�
 PF AE Adv App Suite	PF_ForceForeground	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
 PF AE Adv App Suite	PF_RestoreBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
 PF AE Adv App Suite	PF_SaveProject	part	报错；AE 存盘
-PF AE Adv Item Suite	PF_MoveTimeStep	pretends	当前时间不动（日志说一次 BAE 还没有）
-PF AE Adv Item Suite	PF_MoveTimeStepActiveItem	pretends	当前时间不动（日志说一次 BAE 还没有）
 PF AE Adv Item Suite	PF_TouchActiveItem	nothing	
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	other	永远答“开着”
 PF AE App Suite	PF_CreateNewAppProgressDialog	pretends	进度窗口不出现，插件照样往下做（日志说一次 BAE 还没有）
@@ -62,40 +52,21 @@ PF GPU Device Suite	PurgeDeviceMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	PurgeHostMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁的
 PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁的
-AEGP Layer Mask Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有，改蒙版一律拒绝
-AEGP Dynamic Stream Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有，加、删、改名一律拒绝
-AEGP Keyframe Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有
-AEGP Camera Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有
-AEGP Text Layer Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有
-AEGP Text Document Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有，改文字拒绝
-AEGP Layer Render Options Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有
-AEGP Render Suite	*	part	画帧时有；空闲时、菜单命令和常驻插件里没有；只画效果所在合成里的图层，分辨率要和这一帧一样
-AEGP Stream Suite	*	part	图层的流画帧时、空闲时都有；蒙版和图层树里别的属性空闲时没有。效果参数空闲时要等 aex/stay
-AEGP Layer Suite	AEGP_GetLayerMaskedBounds	part	空闲时没有
-AEGP Layer Suite	AEGP_GetLayerToWorldXform	part	空闲时没有
-AEGP Layer Suite	AEGP_GetLayerToWorldXformFromView	part	空闲时没有
-AEGP Layer Suite	AEGP_SetLayerFlag	part	21 个开关里能改 7 个
-AEGP Comp Suite	AEGP_CreateComp	part	只能建在最外层，给了文件夹就拒绝
-AEGP Item Suite	AEGP_GetFirstProjItem	part	空闲时只列出当前合成，别的都没有
-AEGP Item Suite	AEGP_GetNextProjItem	part	空闲时只列出当前合成，别的都没有
-AEGP Item Suite	AEGP_GetItemParentFolder	other	永远答最外层的文件夹
-AEGP Item Suite	AEGP_GetItemFlags	part	少“丢失”“有代理”“正在用代理”“声音开着”
+AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把图层变成空对象，“每个子图层分开渲染”BAE 没有
 PF Color Settings Suite	AEGP_GetNewWorkingSpaceColorProfile	part	OCIO 的工程一律答 Rec. 709（AE 也这样）
-AEGP Text Layer Suite	AEGP_GetNewTextOutlines	part	空闲时没有
 command	PF_Cmd_AUDIO_RENDER	none	不发：声音效果没有声音，画面照旧
 command	PF_Cmd_AUDIO_SETUP	none	不发：声音效果没有声音，画面照旧
 command	PF_Cmd_AUDIO_SETDOWN	none	不发：声音效果没有声音，画面照旧
 command	PF_Cmd_GET_EXTERNAL_DEPENDENCIES	none	不问：收集文件、打包时不知道插件用了哪些外部文件
 command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	nothing	手册写明停用
 command	PF_Cmd_ARBITRARY_CALLBACK	part	六样里会问：释放、压平、还原、插值；不问：新建、复制、比较、转文字、读文字（BAE 直接复制字节）
-command	PF_Cmd_EVENT	part	画、点、拖、悬停、开关上下文有；按键、空闲、激活、离开没有
+command	PF_Cmd_EVENT	part	画、点、拖、悬停、离开、开关上下文有；按键、空闲、激活没有
 command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能互相叫；别的图层、常驻插件不行
 command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA 有；DirectX 12、OpenCL 没有，那样的插件走处理器
 event	PF_Event_KEYDOWN	none	不发：自绘控件里按键没反应
 event	PF_Event_IDLE	none	不发
 event	PF_Event_ACTIVATE	none	不发
 event	PF_Event_DEACTIVATE	none	不发
-event	PF_Event_MOUSE_EXITED	none	不发
 event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
 event out_flags	PF_EO_HANDLED_EVENT	none	不看
 event out_flags	PF_EO_ALWAYS_UPDATE	none	不看
@@ -103,7 +74,6 @@ event out_flags	PF_EO_NEVER_UPDATE	none	不看
 out_flags	PF_OutFlag_REFRESH_UI	none	不看：控件点完总会重画一次，别处要的不画
 out_flags	PF_OutFlag_SEND_DO_DIALOG	none	不看：第一次加上效果时该弹的选项窗口不弹
 out_flags	PF_OutFlag_DISPLAY_ERROR_MESSAGE	none	不分错误和提示，消息照样显示
-out_flags	PF_OutFlag_NOP_RENDER	none	不看：插件说“这一帧不用画”，BAE 照画
 out_flags	PF_OutFlag_WORKS_IN_PLACE	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags	PF_OutFlag_SEQUENCE_DATA_NEEDS_FLATTENING	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags	PF_OutFlag_PiPL_OVERRIDES_OUTDATA_OUTFLAGS	nothing	不看也对：BAE 总是按“要压平”处理
@@ -149,3 +119,12 @@ callback	end_sampling	nothing	不用准备
 callback	checkin_layer_pixels	nothing	
 AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	插件自己记得住，合成面板的栏不变（日志说一次）
 AEGP Comp Suite	AEGP_SetShowBlendModes	part	插件自己记得住，合成面板的栏不变（日志说一次）
+AEGP Effect Suite	AEGP_AddEffectMask	part	BAE 的效果只能限在一张蒙版里，第二张拒绝；不给那个属性的流
+AEGP Effect Suite	AEGP_SetEffectMask	part	BAE 的效果只能限在一张蒙版里；不给那个属性的流
+AEGP Render Options Suite	AEGP_SetFieldRender	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_GetFieldRender	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_SetRenderGuideLayers	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_GetRenderGuideLayers	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_SetRenderQuality	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_GetRenderQuality	part	记得住，画的时候不看
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	part	画帧时只能要自己合成里的图层，分辨率要和这一帧一样；不画帧时都行

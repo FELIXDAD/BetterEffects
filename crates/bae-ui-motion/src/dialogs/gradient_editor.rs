@@ -1,6 +1,6 @@
 //! AE's Gradient Editor: a Gradient Fill's or Gradient Stroke's Colors, opened
 //! by "Edit Gradient..." in the Timeline or the gradient swatch in the
-//! Properties panel.
+//! Properties panel or the Tools panel (there also for the next shapes).
 //!
 //! Opacity stops sit over the ramp, color stops under it. Click over or under
 //! the ramp to add one, drag one to move it, drag it away from the ramp or
@@ -15,12 +15,15 @@ use bae_model::ColdSort as _;
 use bae_model::gradient::{GradientColors, MIDPOINT_RANGE};
 use bae_model::{PrimPath, PrimType, Stage, Time, Value};
 use bae_motion::query;
+use bae_motion::shape_paint::Gradient;
 use bae_ui::color_picker;
 use bae_ui::dialog::{self, Outcome};
 use bae_ui::theme::{self, color};
 use bae_ui::{Accessible as _, PanelContext, tr};
 use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::json;
+
+use crate::tools::PaintKind;
 
 /// What is selected: a stop or the midpoint of a gap (between stop `i` and
 /// `i + 1`).
@@ -51,6 +54,8 @@ struct Drag {
 pub struct GradientEditor {
     /// Target gradient items and their key times.
     targets: Vec<(PrimPath, Time)>,
+    /// Without any: the Tools panel's stroke (else fill), for new shapes.
+    tool_stroke: Option<bool>,
     /// The gradient, stops in location order.
     pub(crate) g: GradientColors,
     pub(crate) radial: bool,
@@ -204,6 +209,7 @@ impl GradientEditor {
         }
         Some(GradientEditor {
             targets,
+            tool_stroke: None,
             g,
             radial,
             sel: Sel::Color(0),
@@ -212,6 +218,21 @@ impl GradientEditor {
             drag: None,
             previewed: None,
         })
+    }
+
+    /// The editor for what the Tools panel gives new shapes.
+    pub(crate) fn of_tool(paint: &crate::tools::Paint, stroke: bool) -> Self {
+        GradientEditor {
+            targets: Vec::new(),
+            tool_stroke: Some(stroke),
+            g: paint.gradient.parse(),
+            radial: paint.kind == PaintKind::RadialGradient,
+            sel: Sel::Color(0),
+            with_midpoints: paint.gradient.opacity_stops > 0,
+            preview: true,
+            drag: None,
+            previewed: None,
+        }
     }
 
     /// The colors list to store and its number of opacity stops (0: AE's
@@ -263,6 +284,9 @@ impl GradientEditor {
 
     /// The comp shows the edit (Preview on) or the project (off).
     fn update_preview(&mut self, cx: &PanelContext<'_>) {
+        if self.targets.is_empty() {
+            return;
+        }
         let session = crate::common::session(cx.resources);
         let shown = (self.list().0, self.radial);
         if !self.preview {
@@ -309,6 +333,18 @@ impl GradientEditor {
         let session = crate::common::session(cx.resources);
         match shown {
             Some(Outcome::Ok) => {
+                if let Some(stroke) = self.tool_stroke {
+                    let tools = crate::tools::shared(cx.resources);
+                    let mut tools = tools.lock();
+                    let paint = tools.options.paint_mut(stroke);
+                    paint.gradient = Gradient::from(&self.g);
+                    paint.kind = if self.radial {
+                        PaintKind::RadialGradient
+                    } else {
+                        PaintKind::LinearGradient
+                    };
+                    return false;
+                }
                 let edits = self.edits(cx.stage);
                 if edits.is_empty() {
                     clear_preview(&session);
@@ -844,7 +880,7 @@ fn diamond(p: &egui::Painter, c: Pos2, selected: bool) {
 }
 
 /// The Linear / Radial Gradient button: a small ramp of its kind.
-fn type_button(ui: &Ui, r: Rect, radial: bool, on: bool, hovered: bool) {
+pub(super) fn type_button(ui: &Ui, r: Rect, radial: bool, on: bool, hovered: bool) {
     let p = ui.painter();
     let bg = match (on, hovered) {
         (true, _) => Color32::from_gray(0x4a),
@@ -853,23 +889,29 @@ fn type_button(ui: &Ui, r: Rect, radial: bool, on: bool, hovered: bool) {
     };
     p.rect_filled(r, 3.0, bg);
     let inner = Rect::from_center_size(r.center(), vec2(14.0, 10.0));
-    if radial {
-        p.rect_filled(inner, 1.0, Color32::from_gray(0x30));
-        for k in (1..=5).rev() {
-            let f = k as f32 / 5.0;
-            let g = (0xe0 as f32 - f * 0xb0 as f32) as u8;
-            p.circle_filled(inner.center(), 4.5 * f, Color32::from_gray(g));
+    // (AE's grays.)
+    let mut mesh = egui::Mesh::default();
+    let columns = if radial { 8 } else { 1 };
+    for x in 0..=columns {
+        let part = x as f32 / columns as f32;
+        for y in [0.0, 0.5, 1.0] {
+            let at = inner.min + vec2(part, y) * inner.size();
+            let gray = if radial {
+                let far = (at - inner.center()).length() / (inner.width() / 2.0);
+                0xaa as f32 - far.min(1.0) * 0x68 as f32
+            } else {
+                0x38 as f32 + part * 0x52 as f32
+            };
+            mesh.colored_vertex(at, Color32::from_gray(gray as u8));
         }
-    } else {
-        let mut mesh = egui::Mesh::default();
-        mesh.colored_vertex(inner.left_top(), Color32::from_gray(0xe0));
-        mesh.colored_vertex(inner.left_bottom(), Color32::from_gray(0xe0));
-        mesh.colored_vertex(inner.right_top(), Color32::from_gray(0x30));
-        mesh.colored_vertex(inner.right_bottom(), Color32::from_gray(0x30));
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(1, 2, 3);
-        p.add(mesh);
+        if x > 0 {
+            for i in [x * 3, x * 3 + 1] {
+                mesh.add_triangle(i - 3, i - 2, i);
+                mesh.add_triangle(i - 2, i, i + 1);
+            }
+        }
     }
+    p.add(mesh);
     p.rect_stroke(
         inner,
         1.0,
@@ -909,6 +951,7 @@ mod tests {
     fn editor(g: GradientColors) -> GradientEditor {
         GradientEditor {
             targets: Vec::new(),
+            tool_stroke: None,
             g,
             radial: false,
             sel: Sel::Color(0),

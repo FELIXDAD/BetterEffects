@@ -12,23 +12,32 @@ use after_effects_sys as ae;
 use bae_aex_host::ipc::{CompInfo, SourceItem};
 
 use super::script::{idle_comp, item_handle, item_of, utf16_handle};
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, idle, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, fresh, ok};
 use crate::host::running;
 
 /// What an item is, as the suite reports it.
-struct Facts {
-    id: u32,
-    comp: bool,
-    name: String,
-    size: [u32; 2],
-    duration: f64,
-    frame_rate: [u32; 2],
-    pixel_aspect: f64,
-    has_video: bool,
-    has_audio: bool,
-    label: i32,
-    comment: String,
-    folder: bool,
+#[derive(Default)]
+pub(super) struct Facts {
+    pub(super) id: u32,
+    pub(super) comp: bool,
+    pub(super) name: String,
+    pub(super) size: [u32; 2],
+    pub(super) duration: f64,
+    pub(super) frame_rate: [u32; 2],
+    pub(super) pixel_aspect: f64,
+    pub(super) has_video: bool,
+    pub(super) has_audio: bool,
+    pub(super) label: i32,
+    pub(super) comment: String,
+    pub(super) folder: bool,
+    /// The id of the folder it is in, 0 the project's own.
+    pub(super) parent: u32,
+    pub(super) selected: bool,
+    pub(super) missing: bool,
+    pub(super) proxied: bool,
+    pub(super) uses_proxy: bool,
+    /// Where it is played, seconds.
+    pub(super) time: f64,
 }
 
 /// The item id of the project's root folder: no other item's.
@@ -48,7 +57,7 @@ impl Facts {
             has_audio: false,
             label: c.label,
             comment: c.comment.clone(),
-            folder: false,
+            ..Facts::default()
         }
     }
 
@@ -65,7 +74,7 @@ impl Facts {
             has_audio: s.has_audio,
             label: s.label,
             comment: s.comment.clone(),
-            folder: false,
+            ..Facts::default()
         }
     }
 
@@ -82,8 +91,8 @@ impl Facts {
             has_video: false,
             has_audio: false,
             label: 2,
-            comment: String::new(),
             folder: true,
+            ..Facts::default()
         }
     }
 }
@@ -95,8 +104,13 @@ fn facts(item: ae::AEGP_ItemH) -> Option<Facts> {
     if id == ROOT {
         return Some(Facts::root());
     }
-    if let Some(s) = source {
-        return Some(Facts::of_source(&s));
+    if super::draws() {
+        if let Some(s) = source {
+            return Some(Facts::of_source(&s));
+        }
+    } else if let Some(facts) = super::library::facts(id) {
+        // As it is in the project now.
+        return Some(facts);
     }
     // SAFETY: called while the plug-in runs a command or an idle hook.
     match unsafe { running() }.and_then(|c| c.frame.as_ref()) {
@@ -109,7 +123,7 @@ fn facts(item: ae::AEGP_ItemH) -> Option<Facts> {
                 false => frame.nested_item(id).map(|n| Facts::of_comp(&n.info)),
             }
         }
-        None => idle::comp(id).map(|c| Facts::of_comp(&c)),
+        None => None,
     }
 }
 
@@ -117,7 +131,11 @@ fn facts(item: ae::AEGP_ItemH) -> Option<Facts> {
 ///
 /// # Safety
 /// `out` is null or the plug-in's out value.
-unsafe fn answer<T>(item: ae::AEGP_ItemH, out: *mut T, get: impl FnOnce(&Facts) -> T) -> ae::A_Err {
+pub(super) unsafe fn answer<T>(
+    item: ae::AEGP_ItemH,
+    out: *mut T,
+    get: impl FnOnce(&Facts) -> T,
+) -> ae::A_Err {
     // SAFETY: as the caller accepts.
     match (facts(item), unsafe { fresh(out) }) {
         (Some(f), Some(out)) => {
@@ -146,13 +164,14 @@ unsafe extern "C" fn active_item(item: *mut ae::AEGP_ItemH) -> ae::A_Err {
     ok()
 }
 
-/// AEGP_GetItemParentFolder: the root folder (BAE says of no other).
+/// AEGP_GetItemParentFolder: in a frame the project's own (BAE says of no other).
 unsafe extern "C" fn item_folder(item: ae::AEGP_ItemH, folder: *mut ae::AEGP_ItemH) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     unsafe {
         answer(item, folder, |f| match f.folder {
-            true => std::ptr::null_mut(),
-            false => item_handle(ROOT),
+            true if f.id == 0 => std::ptr::null_mut(),
+            _ if f.parent == 0 => item_handle(ROOT),
+            _ => item_handle(f.parent),
         })
     }
 }
@@ -221,7 +240,7 @@ unsafe extern "C" fn item_id(item: ae::AEGP_ItemH, id: *mut ae::A_long) -> ae::A
     unsafe { answer(item, id, |f| f.id as ae::A_long) }
 }
 
-/// AEGP_GetItemFlags: video, audio, still.
+/// AEGP_GetItemFlags: video, audio, still, missing, its proxy.
 unsafe extern "C" fn item_flags(item: ae::AEGP_ItemH, flags: *mut ae::AEGP_ItemFlags) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     unsafe {
@@ -231,10 +250,19 @@ unsafe extern "C" fn item_flags(item: ae::AEGP_ItemH, flags: *mut ae::AEGP_ItemF
                 out |= ae::AEGP_ItemFlag_HAS_VIDEO as u32;
             }
             if f.has_audio {
+                // (On: BAE has no switch for it on items.)
                 out |= ae::AEGP_ItemFlag_HAS_AUDIO as u32;
+                out |= ae::AEGP_ItemFlag_HAS_ACTIVE_AUDIO as u32;
             }
-            if !f.comp && f.duration == 0.0 {
+            if !f.comp && !f.folder && f.duration == 0.0 {
                 out |= ae::AEGP_ItemFlag_STILL as u32;
+            }
+            for (on, flag) in [
+                (f.missing, ae::AEGP_ItemFlag_MISSING as u32),
+                (f.proxied, ae::AEGP_ItemFlag_HAS_PROXY as u32),
+                (f.uses_proxy, ae::AEGP_ItemFlag_USING_PROXY as u32),
+            ] {
+                out |= if on { flag } else { 0 };
             }
             out as ae::AEGP_ItemFlags
         })
@@ -292,14 +320,24 @@ unsafe extern "C" fn item_pixel_aspect(item: ae::AEGP_ItemH, ratio: *mut ae::A_R
     }
 }
 
-/// AEGP_GetItemDuration, in the item's frame-rate units.
+/// AEGP_GetItemDuration, in the item's frame-rate units: a comp's in whole frames; of a folder
+/// and of a still nothing (AE 26.2.1).
 unsafe extern "C" fn item_duration(item: ae::AEGP_ItemH, duration: *mut ae::A_Time) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     unsafe {
         answer(item, duration, |f| {
-            let scale = f.frame_rate[0].max(1);
+            let [scale, step] = f.frame_rate.map(|n| n.max(1));
+            let units = f.duration * f64::from(scale);
+            let (value, scale) = match () {
+                () if f.folder => (0.0, 600),
+                () if f.comp => ((units / f64::from(step)).round() * f64::from(step), scale),
+                () if f.duration == 0.0 => (0.0, 1),
+                // (A placeholder's.)
+                () if f.missing && f.duration.fract() == 0.0 => (f.duration, 1),
+                () => (units.round(), scale),
+            };
             ae::A_Time {
-                value: (f.duration * f64::from(scale)).round() as ae::A_long,
+                value: value as ae::A_long,
                 scale: scale as ae::A_u_long,
             }
         })
@@ -347,7 +385,7 @@ fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
         ),
         f!(
             "AEGP_GetItemMRUView",
-            super::comp_frame::view,
+            super::pictures::view,
             unsafe extern "C" fn(I, *mut ae::AEGP_ItemViewP) -> E
         ),
         f!(
@@ -377,6 +415,13 @@ fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
         item_label,
         unsafe extern "C" fn(I, *mut ae::AEGP_LabelID) -> E
     ));
+    fns.push(f!(
+        "AEGP_GetNextItem",
+        super::project::next_of_all,
+        unsafe extern "C" fn(I, *mut I) -> E
+    ));
+    fns.extend(super::footage::of_items());
+    fns.extend(super::library::given(version));
     // Comments became UTF-16 handles in AEGP_ItemSuite9, names in AEGP_ItemSuite8.
     if version >= ae::kAEGPItemSuiteVersion9 as i32 {
         fns.push(f!(

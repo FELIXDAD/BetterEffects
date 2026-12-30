@@ -48,9 +48,15 @@ pub(crate) fn button(ui: &mut Ui, id: Id, font: &str, change: &mut Json, gesture
     popup.show(|ui| {
         let axes = character::font_axes(font);
         // While one is dragged the text already has the font of this moment, the project not.
-        let Some(places) = character::font_place(font).filter(|p| p.len() == axes.len()) else {
+        // Where it is stays what it was as long as another thread has the fonts: without its
+        // number the field that is typed in would be gone.
+        let known = id.with("places");
+        let last = || ui.data(|d| d.get_temp::<Vec<f32>>(known));
+        let places = character::font_place(font).or_else(last);
+        let Some(places) = places.filter(|p| p.len() == axes.len()) else {
             return;
         };
+        ui.data_mut(|d| d.insert_temp(known, places.clone()));
         ui.set_width(250.0);
         for (i, axis) in axes.iter().enumerate() {
             let set = row(ui, id.with(i), axis, f64::from(places[i]), gesture);

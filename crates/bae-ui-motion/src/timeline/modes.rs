@@ -22,7 +22,7 @@ fn blend_modes() -> &'static [(&'static str, String)] {
 }
 
 /// A blending mode's name in the interface's language.
-pub(super) fn blend_mode_name(token: &str) -> Option<&'static str> {
+pub(crate) fn blend_mode_name(token: &str) -> Option<&'static str> {
     let (title, _) = blend_modes().iter().find(|(_, mode)| mode == token)?;
     Some(tr(title))
 }

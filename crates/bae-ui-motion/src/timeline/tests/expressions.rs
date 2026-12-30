@@ -333,6 +333,73 @@ fn the_list_of_a_completion_follows_the_choice_and_covers_no_line() {
     assert!(moved, "the list has scrolled");
 }
 
+/// An expression that is emptied is gone, one of white space alone too, and one undo step brings
+/// it back; Ctrl/Cmd+D in the field repeats the line of the caret (AE 26.2.1).
+#[test]
+fn an_emptied_expression_is_gone_and_cmd_d_repeats_a_line() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    h.run(
+        "attr.set_expression",
+        json!({"path": layer, "attr": POS, "source": "value"}),
+    );
+    h.session().lock().selected_props = vec![(layer.clone(), POS.to_owned())];
+    let mut tl = h.bars();
+    let source = |h: &H| {
+        let spec = query::attr_spec(&h.stage, &layer, POS);
+        spec.and_then(|s| s.expression.as_ref().map(|e| e.source.clone()))
+    };
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: cmd(),
+    };
+    let edit = |h: &mut H, tl: &mut TimelinePanel, typed: &str| {
+        let property = (layer.clone(), POS.to_owned());
+        h.session().lock().open_expressions.insert(property);
+        h.frame(tl, vec![], Modifiers::NONE);
+        let row = tl.last_expr.iter().find(|e| e.1 == POS).unwrap().2;
+        let at = pos2(tl.last_axis.unwrap().left + 50.0, row.y);
+        h.click(tl, at, Modifiers::NONE);
+        let typed = match typed {
+            "" => press(egui::Key::Backspace),
+            typed => Event::Text(typed.into()),
+        };
+        h.frame(tl, vec![key(egui::Key::A), typed], Modifiers::NONE);
+        at
+    };
+    let leave = |h: &mut H, tl: &mut TimelinePanel, at: Pos2| {
+        let r = h.click(tl, at + vec2(0.0, 300.0), Modifiers::NONE);
+        h.apply(&r);
+    };
+    for blank in ["", "  \n "] {
+        let at = edit(&mut h, &mut tl, blank);
+        leave(&mut h, &mut tl, at);
+        assert_eq!(source(&h), None, "{blank:?}");
+        h.undo();
+        assert_eq!(source(&h).as_deref(), Some("value"));
+    }
+    let at = edit(&mut h, &mut tl, "a = 1;\nvalue");
+    let draft = |tl: &TimelinePanel| tl.expr_edit.as_ref().map(|e| e.2.clone());
+    assert!(
+        bae_ui::keymap::repeats_lines(&h.ctx),
+        "no shortcut takes it"
+    );
+    let r = h.frame(&mut tl, vec![key(egui::Key::D)], cmd());
+    assert!(r.invocations.is_empty(), "{:?}", r.invocations);
+    assert_eq!(draft(&tl).as_deref(), Some("a = 1;\nvalue\nvalue"));
+    // The caret went down with it, at the end of the last line.
+    h.frame(&mut tl, vec![Event::Text("+a".into())], Modifiers::NONE);
+    assert_eq!(draft(&tl).as_deref(), Some("a = 1;\nvalue\nvalue+a"));
+    leave(&mut h, &mut tl, at);
+    assert_eq!(source(&h).as_deref(), Some("a = 1;\nvalue\nvalue+a"));
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(!bae_ui::keymap::repeats_lines(&h.ctx), "Duplicate again");
+}
+
 #[test]
 fn escape_cancels_graph_expression_but_clicking_away_commits() {
     let mut h = H::new();
@@ -367,6 +434,54 @@ fn escape_cancels_graph_expression_but_clicking_away_commits() {
     edit(&mut h, &mut tl);
     let r = h.click(&mut tl, field - vec2(0.0, 60.0), Modifiers::NONE);
     assert!(r.invocations.iter().any(|i| i.id == "attr.set_expression"));
+}
+
+/// AE has a pick whip in the Parent & Link column of every property, with an expression or without:
+/// dropped on a slider, the property follows the slider from then on.
+#[test]
+fn a_property_is_linked_to_a_slider_by_its_own_pick_whip() {
+    let mut h = H::new();
+    super::reveal::with_effects(&mut h);
+    let layer = h.layer.clone();
+    h.keys(ROT, &[(0.0, float(0.0)), (1.0, float(90.0))]);
+    h.keys(
+        POS,
+        &[(0.0, json!({"type": "vec3", "value": [10.0, 10.0, 0.0]}))],
+    );
+    let slider = h.effect(&layer, "ADBE Slider Control");
+    h.run(
+        "attr.set_animated",
+        json!({"path": slider, "attr": "param:0001", "animated": true, "time": Time::ZERO}),
+    );
+    let mut tl = h.bars();
+    let whip = |tl: &TimelinePanel, attr: &str| {
+        let found = tl.last_links.iter().find(|l| l.1 == attr);
+        found.unwrap_or_else(|| panic!("no pick whip for {attr}")).2
+    };
+    let source = |h: &H, attr: &str| h.spec(attr).expression.map(|e| e.source);
+    for (attr, wanted) in [
+        (ROT, "effect(\"Slider Control\")(1)"),
+        (POS, "temp = effect(\"Slider Control\")(1);\n[temp, temp]"),
+    ] {
+        assert_eq!(source(&h, attr), None);
+        let (from, to) = (whip(&tl, attr), whip(&tl, "param:0001"));
+        // (Anywhere in the slider's row.)
+        let r = h.drag(&mut tl, from, to - vec2(120.0, 0.0), Modifiers::NONE);
+        h.apply(&r);
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        assert_eq!(source(&h, attr).as_deref(), Some(wanted));
+    }
+    // One with an expression has it still, and another target takes the place of the first.
+    let (from, to) = (whip(&tl, POS), whip(&tl, ROT));
+    let r = h.drag(&mut tl, from, to - vec2(120.0, 0.0), Modifiers::NONE);
+    h.apply(&r);
+    let text = "temp = transform.rotation;\n[temp, temp]";
+    assert_eq!(source(&h, POS).as_deref(), Some(text));
+    // On itself, nothing.
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let at = whip(&tl, ROT);
+    let r = h.drag(&mut tl, at, at - vec2(120.0, 0.0), Modifiers::NONE);
+    assert!(r.invocations.is_empty());
 }
 
 #[test]

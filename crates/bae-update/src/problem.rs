@@ -25,6 +25,8 @@ pub enum Problem {
     NotInstalled,
     /// Not a copy of BAE from a package.
     NotAPackage,
+    /// The user changed this copy, and did not say that it is to be replaced.
+    OwnCopy,
     /// These programs of its folder run: another BAE, one that an agent uses, a plug-in's.
     InUse(String),
     /// Another BAE of this user gets it at the moment.
@@ -76,6 +78,7 @@ impl Problem {
             Problem::NoConnection(_)
                 | Problem::NoRelease
                 | Problem::Stopped
+                | Problem::OwnCopy
                 | Problem::InUse(_)
                 | Problem::Elsewhere
         )
@@ -98,6 +101,7 @@ impl Problem {
             }
             Problem::NotInstalled => tr("BAE runs from a disk image or a temporary place. Move it to the Applications folder first, then it can update itself.").into(),
             Problem::NotAPackage => tr("This copy of BAE did not come from a package, so it cannot update itself.").into(),
+            Problem::OwnCopy => tr("This copy of BAE was changed, so it was not replaced.").into(),
             Problem::InUse(programs) => {
                 tr("{programs} is still running and uses BAE’s files. The update is installed when BAE is closed and that has ended.")
                     .replace("{programs}", programs)
@@ -118,6 +122,10 @@ impl Problem {
 }
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "This copy of BAE was changed, so it was not replaced.",
+        "你这份 BAE 是改过的，没有换掉。",
+    ),
     (
         "Another BAE is downloading this version right now.",
         "另一个 BAE 正在下载这一版。",

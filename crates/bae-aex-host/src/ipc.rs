@@ -35,7 +35,7 @@ use crate::keys::{KeySet, KeysHeld};
 use crate::layers::{CompList, ListTold, ListsHeld};
 use crate::memory::{self, Watch};
 use crate::params::{ParamDescriptor, ParamValue};
-use crate::stay::{Now, Stays};
+use crate::stay::{MenuCommand, Now, Stays};
 use crate::turns::{Turn, Turns};
 use crate::ui::{Rgba, UiAnswer, UiEvent, UiEventKind};
 
@@ -492,6 +492,53 @@ pub struct Moment {
     pub layers: Vec<CompLayer>,
     /// The masks then ([`FrameContext::masks`]).
     pub masks: Vec<MaskPath>,
+}
+
+/// A comp of the project while nothing of it is drawn, for a plug-in that asks in idle time:
+/// what the script `CompItem.__scene(time, whole, only)` gives, as JSON.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Scene {
+    /// The comp itself.
+    pub comp: CompInfo,
+    /// Comp time, seconds.
+    pub time: f64,
+    /// Its layers, the top one first, or those of them that were asked for: the ones to be
+    /// told whole with all there is of them, the others with what they are.
+    pub layers: Vec<CompLayer>,
+    /// The masks of those that are told whole and have any, by the layer's id.
+    pub masks: Vec<(u32, Vec<SceneMask>)>,
+}
+
+/// The modes of a mask as BAE writes them, in the order of AE's numbers.
+pub const MASK_MODES: [&str; 7] = [
+    "none",
+    "add",
+    "subtract",
+    "intersect",
+    "lighten",
+    "darken",
+    "difference",
+];
+
+/// What a layer's property tree does not say of a mask.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SceneMask {
+    /// Its own name, or the one BAE made up.
+    pub name: String,
+    /// The place in [`MASK_MODES`].
+    pub mode: u8,
+    /// Its other side counts.
+    pub inverted: bool,
+    /// Nobody changes it.
+    pub locked: bool,
+    /// Its tangents are reckoned from its points.
+    pub roto_bezier: bool,
+    /// Of its points for a variable feather.
+    pub linear_falloff: bool,
+    /// Its motion blur: 0 as the layer's, 1 off, 2 on (AEGP_MaskMBlur).
+    pub blur: u8,
+    /// Of its outline in the viewer: red, green, blue.
+    pub color: [f64; 3],
 }
 
 /// What a plug-in is told of a project OCIO manages the colours of.
@@ -954,6 +1001,9 @@ pub struct StreamNode {
     pub text: Option<String>,
     /// Keyframed or driven by an expression.
     pub animated: bool,
+    /// The user switched it off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
     /// Of an effect: which it is, one of [`CompLayer::definitions`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<u64>,
@@ -1094,6 +1144,30 @@ pub struct SourceItem {
     /// Its comment in the Project panel.
     #[serde(default)]
     pub comment: String,
+    /// What footage and solids are made of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footage: Option<Footage>,
+}
+
+/// What footage is made of, and how it is read (AE's Footage suite).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Footage {
+    /// Its file; empty: a solid or a placeholder.
+    pub file: String,
+    /// A solid's colour.
+    pub color: Option<[f64; 3]>,
+    /// Frames a second in the file, and those assumed instead (0: the file's). A still and
+    /// sound have none.
+    pub rates: [f64; 2],
+    /// `straight`, `premultiplied`, `ignore`; empty: it has no alpha.
+    pub alpha: String,
+    /// What is opaque is transparent.
+    pub inverted: bool,
+    /// The colour it is multiplied with.
+    pub matte: [u8; 3],
+    /// How often it plays.
+    pub loops: i32,
 }
 
 /// A layer stream's value (AEGP_LayerStream `which`), its components in
@@ -1448,6 +1522,10 @@ pub struct PluginScript {
     pub source: String,
     /// The step of the user's it is a part of, if the plug-in began one.
     pub step: Option<UndoStep>,
+    /// It takes BAE a moment, and nobody waits for it: the plug-in asks by itself, in idle
+    /// time. While the user drags something or BAE plays, it has to wait.
+    #[serde(default)]
+    pub can_wait: bool,
 }
 
 /// What a plug-in does between AEGP_StartUndoGroup and AEGP_EndUndoGroup.
@@ -1551,6 +1629,8 @@ pub enum Request {
     },
     /// What the plug-ins that stay are told as it changes. No reply.
     Now(Now),
+    /// The user chose this command ([`MenuCommand::id`]) of a plug-in that stays. No reply.
+    Command(i32),
     /// What the script a plug-in asked to run (a [`Reply::Script`]) gave: its
     /// result as text, or its error.
     ScriptDone {
@@ -1628,6 +1708,8 @@ pub enum Reply {
     Asks(Asked),
     /// [`Request::Stay`].
     Stays(Stays),
+    /// The commands in the menus of a plug-in that stays, when they are others. No answer.
+    Commands(Vec<MenuCommand>),
     /// On Windows: this window of the plug-in's (an HWND) is to come before BAE's, which
     /// only the program in front may do. No answer.
     InFront(usize),

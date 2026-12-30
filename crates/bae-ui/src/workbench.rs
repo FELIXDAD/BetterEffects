@@ -528,6 +528,7 @@ impl Workbench {
             .unwrap_or_else(|| Layout {
                 root: crate::dock::Node::tabs(&[]),
                 floating: Vec::new(),
+                closed: Vec::new(),
             })
     }
 
@@ -1023,6 +1024,8 @@ impl Workbench {
     ) -> Vec<Invocation> {
         let focus = KeyFocus::of(ctx);
         let typing = focus == KeyFocus::Text;
+        let lines = typing && crate::keymap::repeats_lines(ctx);
+        let repeats_line = Chord::parse("Cmd+D").ok().filter(|_| lines);
         // An open menu or popup closes on Esc before Esc is a shortcut; so
         // does a field or widget that had the focus (egui let go of it as this
         // frame began). And what is being dragged goes back where it was.
@@ -1111,7 +1114,8 @@ impl Workbench {
                         return true;
                     };
                     let esc = *key == Key::Escape && modifiers.is_none();
-                    if (focus.reserves(&binding.chord, has_text) && !own(binding))
+                    if repeats_line == Some(binding.chord)
+                        || (focus.reserves(&binding.chord, has_text) && !own(binding))
                         || (esc
                             && (busy || esc_focus.reserves(&binding.chord, false) || esc_taken()))
                     {
@@ -2226,6 +2230,24 @@ mod tests {
         );
         assert!(typed.is_empty(), "{typed:?}");
         assert_eq!(text.lock().unwrap().as_str(), "a U");
+    }
+
+    /// Ctrl/Cmd+D is a field's that repeats its lines with it (an expression), and Duplicate's
+    /// again once that has not the keyboard.
+    #[test]
+    fn a_field_that_repeats_lines_keeps_its_key() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut taken = Vec::new();
+        for shown in [true, true, false, false] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                taken.push(crate::keymap::repeats_lines(ui.ctx()));
+                if shown {
+                    crate::keymap::field_repeats_lines(ui);
+                }
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(taken, [false, true, true, false]);
     }
 
     /// #220: egui-winit reports Cmd/Ctrl+Shift+C, Cmd/Ctrl+Alt+Shift+C … as

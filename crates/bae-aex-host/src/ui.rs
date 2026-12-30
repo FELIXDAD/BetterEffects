@@ -108,6 +108,9 @@ pub enum UiEventKind {
     /// The pointer moved over it: the plug-in may mark what it is on. Drawn again
     /// only if the plug-in says so ([`UiAnswer::same`]).
     Hover,
+    /// The pointer is over it no more, as with [`UiEventKind::Hover`]; [`UiEvent::point`] is
+    /// where it was.
+    Left,
     /// The button went down on it.
     Click,
     /// The pointer moved with the button down, after a click the plug-in wants
@@ -119,6 +122,11 @@ pub enum UiEventKind {
 }
 
 impl UiEventKind {
+    /// The plug-in says whether anything is drawn again.
+    pub fn is_quiet(self) -> bool {
+        matches!(self, UiEventKind::Hover | UiEventKind::Left)
+    }
+
     /// The button is down, or was until now.
     pub fn is_press(self) -> bool {
         matches!(self, UiEventKind::Click | UiEventKind::Drag { .. })

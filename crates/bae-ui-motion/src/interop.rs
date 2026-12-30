@@ -65,6 +65,7 @@ fn target(
 
 fn options(cx: &PanelContext<'_>, path: &Path) -> ExportOptions {
     ExportOptions {
+        place_on_axis: Some(bae_text::place_on_axis),
         output_dir: path.parent().map(Path::to_owned),
         project_dir: project_dir(cx),
     }

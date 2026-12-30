@@ -1733,7 +1733,7 @@ impl GpuPreview {
             names.len()
         );
         for effect in names {
-            if let Some(e) = effects.0.get(&bae_render::effect::registry_id(&effect)) {
+            if let Some(e) = bae_render::effect::registered(&effects.0, &effect) {
                 e.prepare();
             }
         }

@@ -56,6 +56,9 @@ mod cover;
 pub use cover::{Layers, ShownSoon, Upcoming};
 pub mod layer_styles;
 mod model_samples;
+mod room;
+pub(crate) use room::COARSEST;
+pub use room::Room;
 mod under;
 
 use std::hash::{Hash, Hasher};
@@ -138,6 +141,9 @@ pub struct RenderGraph {
     /// What the effect nodes would cover that are cut to what shows of them: their pictures
     /// are parts of the same ones.
     pub(crate) uncut: FxHashMap<NodeId, IRect>,
+    /// Layers whose pictures would be larger than there is [`Room`] for, and that are visibly
+    /// coarser for it.
+    pub coarse: Vec<PrimPath>,
 }
 
 impl RenderGraph {
@@ -1491,6 +1497,18 @@ pub fn build_with(
     effects: &EffectLibrary,
     frames: Option<&mut dyn CompFrames>,
 ) -> Result<RenderGraph, RenderError> {
+    build_in(comp, request, sources, effects, frames, Room::default())
+}
+
+/// [`build_with`] with pictures no larger than there is `room` for.
+pub fn build_in(
+    comp: &RenderComp,
+    request: &RenderRequest,
+    sources: &mut dyn SourceResolver,
+    effects: &EffectLibrary,
+    mut frames: Option<&mut dyn CompFrames>,
+    room: Room,
+) -> Result<RenderGraph, RenderError> {
     if comp.width == 0 || comp.height == 0 {
         return Err(RenderError::InvalidSize {
             path: comp.path.clone(),
@@ -1505,14 +1523,28 @@ pub fn build_with(
         Some(roi) => units(&roi.to_rect(), scale).intersect(&domain),
         None => domain,
     };
-    let mut builder = Builder::new(comp, request, sources, effects, frames);
-    builder.ahead = builder
-        .frames
-        .as_ref()
-        .map(|f| (comp.path.clone(), comp.time, f.next_times().to_vec()))
-        .filter(|(_, _, next)| !next.is_empty());
-    let output = builder.composite(comp, rect, scale, 0, false)?;
-    Ok(builder.finish(request, output))
+    let (mut times, mut needs_it) = (room.coarser.max(1), None);
+    loop {
+        let frames: Option<&mut dyn CompFrames> = match &mut frames {
+            Some(frames) => Some(&mut **frames),
+            None => None,
+        };
+        let mut builder = Builder::new(comp, request, &mut *sources, effects, frames);
+        builder.room = room;
+        builder.ahead = builder
+            .frames
+            .as_ref()
+            .map(|f| (comp.path.clone(), comp.time, f.next_times().to_vec()))
+            .filter(|(_, _, next)| !next.is_empty());
+        let output = builder.coarser_frame(comp, rect, scale, times)?;
+        if let Some((coarser, layer)) = builder.too_large(output, times, comp) {
+            (times, needs_it) = (coarser, Some(layer));
+            continue;
+        }
+        let mut graph = builder.finish(request, output);
+        graph.coarse.extend(needs_it);
+        return Ok(graph);
+    }
 }
 
 /// The largest image of a layer drawn in comp space for `sampleImage`.
@@ -1612,6 +1644,7 @@ fn as_read(comp: &RenderComp, path: &PrimPath, source: bool) -> RenderComp {
 /// (`dep`: which layer, at which comp time, how far through masks and effects),
 /// drawn into a working texture of its own (readable back). `None` when the
 /// layer has no pixels.
+#[allow(clippy::too_many_arguments)]
 pub fn build_layer_image(
     comp: &RenderComp,
     request: &RenderRequest,
@@ -1620,9 +1653,11 @@ pub fn build_layer_image(
     frames: Option<&mut dyn CompFrames>,
     dep: &LayerDependency,
     region: IRect,
+    room: Room,
 ) -> Result<Option<RenderGraph>, RenderError> {
     let scale = f64::from(request.resolution.factor());
     let mut builder = Builder::new(comp, request, sources, effects, frames);
+    builder.room = room;
     let Some((layer, _)) = builder.layer_input(comp, dep, None, None, scale, 0)? else {
         return Ok(None);
     };
@@ -1632,6 +1667,7 @@ pub fn build_layer_image(
 /// [`build_layer_image`] as `sampleImage` expressions read a layer: `region`
 /// (`None`: all of the layer) is in the layer's space, in the comp's for the
 /// layers [`sampled_in_comp`].
+#[allow(clippy::too_many_arguments)]
 pub fn build_sampled_image(
     comp: &RenderComp,
     request: &RenderRequest,
@@ -1640,6 +1676,7 @@ pub fn build_sampled_image(
     mut frames: Option<&mut dyn CompFrames>,
     dep: &LayerDependency,
     region: Option<IRect>,
+    room: Room,
 ) -> Result<Option<RenderGraph>, RenderError> {
     let scale = f64::from(request.resolution.factor());
     let placed = comp
@@ -1648,11 +1685,12 @@ pub fn build_sampled_image(
         .find(|l| l.path == dep.layer && sampled_in_comp(l));
     let frames_of_own = frames.as_mut().map(|f| &mut **f as &mut dyn CompFrames);
     let mut builder = Builder::new(comp, request, &mut *sources, effects, frames_of_own);
+    builder.room = room;
     let Some((layer, _)) = builder.layer_input(comp, dep, None, None, scale, 0)? else {
         return Ok(None);
     };
     if let Some(placed) = placed {
-        let mut own = builder.nodes[layer.index()].rect.to_rect();
+        let mut own = room::rect_at(&builder.nodes[layer.index()], scale).to_rect();
         // With effects, text and shapes are placed in the comp already, on a
         // canvas of its size: where they are without them, and where their
         // effects draw.
@@ -1670,7 +1708,7 @@ pub fn build_sampled_image(
             else {
                 return Ok(None);
             };
-            own = builder.nodes[source.index()].rect.to_rect();
+            own = room::rect_at(&builder.nodes[source.index()], scale).to_rect();
         }
         drop(builder);
         let mut bounds = if placed.matrix_3d.is_some() {
@@ -1717,6 +1755,7 @@ pub fn build_sampled_image(
         }
         let alone = alone(comp, &dep.layer, dep.stage == LayerStage::Source);
         let mut builder = Builder::new(&alone, request, sources, effects, frames);
+        builder.room = room;
         builder.gentle = false;
         let output = builder.composite(&alone, rect, 1.0, 0, false)?;
         return Ok(Some(builder.finish(request, output)));
@@ -1734,10 +1773,11 @@ fn layer_image(
 ) -> Option<RenderGraph> {
     let scale = f64::from(request.resolution.factor());
     let node = &builder.nodes[layer.index()];
-    let content = node.rect.to_rect();
+    let all = room::rect_at(node, scale);
+    let content = all.to_rect();
     // Outside the layer's pixels samples are transparent (AE): only the part
     // of the region over them is drawn, however large the sampled area.
-    let region = region.map_or(node.rect, |r| r.intersect(&node.rect));
+    let region = region.map_or(all, |r| r.intersect(&all));
     if region.is_empty() {
         return None;
     }
@@ -2261,6 +2301,17 @@ struct Builder<'a, 'f> {
     uncut: FxHashMap<NodeId, IRect>,
     /// Pre-comps with an alpha of 1 all over ([`Self::drawn_opaque`]).
     opaque_comps: FxHashSet<NodeId>,
+    room: Room,
+    /// A picture planned since this was last cleared is larger than there is room for.
+    crowded: bool,
+    /// How many times as large as its pixels the layer planned last is drawn.
+    magnified: f64,
+    /// How many times as large the pixels planned now are as they would be with more room.
+    widened: f64,
+    /// How many times as large nobody would see: more than once in a layer shown smaller.
+    allowed: f64,
+    /// Pictures of layers that are coarser than they would be with more room, and show it.
+    coarse: FxHashMap<NodeId, PrimPath>,
 }
 
 /// A comp, the time, and the layer that goes on outside its in and out points
@@ -2480,10 +2531,17 @@ impl<'a, 'f> Builder<'a, 'f> {
             ready: Vec::new(),
             uncut: FxHashMap::default(),
             opaque_comps: FxHashSet::default(),
+            room: Room::default(),
+            crowded: false,
+            magnified: 1.0,
+            widened: 1.0,
+            allowed: 1.0,
+            coarse: FxHashMap::default(),
         }
     }
 
     fn finish(self, request: &RenderRequest, output: NodeId) -> RenderGraph {
+        let coarse = self.drawn_coarser(output);
         RenderGraph {
             time: self.time,
             depth: request.depth,
@@ -2498,6 +2556,7 @@ impl<'a, 'f> Builder<'a, 'f> {
             owners: self.owners,
             ready: self.ready,
             uncut: self.uncut,
+            coarse,
         }
     }
 }
@@ -2507,6 +2566,7 @@ impl Builder<'_, '_> {
         if !self.native_motion_blur {
             node.key = hash_of(&("without native motion blur", node.key));
         }
+        self.crowded |= self.room.lacks(&node);
         if let Some(&id) = self.dedup.get(&node.key) {
             return id;
         }
@@ -4220,7 +4280,7 @@ impl Builder<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn plan_layer(
+    fn plan_layer_at(
         &mut self,
         comp: &RenderComp,
         index: usize,
@@ -5199,6 +5259,7 @@ impl Builder<'_, '_> {
                 motion.map(Arc::from),
             ),
         };
+        self.magnified = detail;
         Ok(Some(LayerOp {
             layer: layer.path.clone(),
             input,
@@ -7311,7 +7372,7 @@ impl Builder<'_, '_> {
             Some(own) if stage == LayerStage::Rendered => own,
             _ => layer,
         };
-        let result = self.layer_image(at, layer, stage, scale, depth);
+        let result = self.layer_image_in_room(at, layer, &stage, scale, depth);
         self.native_motion_blur = native;
         Ok(result?.map(|id| (id, false)))
     }

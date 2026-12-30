@@ -383,7 +383,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Hardness:", "硬度:"),
     ("Spacing:", "间距:"),
     ("21 px", "21 像素"),
-    ("Opacity:", "不透明:"),
+    ("Opacity:", "不透明度:"),
     ("Flow:", "流量:"),
     ("Mode:", "模式:"),
     ("Channels:", "通道:"),

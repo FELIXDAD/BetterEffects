@@ -48,7 +48,7 @@ class Chinese(Market):
     def field(self):
         """Where Effects & Presets is searched."""
         header = self.rect("^效果和预设$", RIGHT)
-        if not self.rects("动画预设|^3D 通道|^风格化", RIGHT):
+        if not self.rects("动画预设|^3D 通道|^风格化|^在插件市场里找更多", RIGHT):
             self.hand.click((header[0] + 60, (header[1] + header[3]) / 2))
             self.settle()
             header = self.rect("^效果和预设$", RIGHT)

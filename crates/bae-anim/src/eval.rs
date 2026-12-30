@@ -716,6 +716,10 @@ pub(crate) struct CompiledMask {
 pub(crate) struct CompiledEffect {
     pub(crate) path: PrimPath,
     pub(crate) name: String,
+    /// What else it is called while nobody renamed it ([`names_elsewhere`]).
+    ///
+    /// [`names_elsewhere`]: bae_model::effect::names_elsewhere
+    pub(crate) elsewhere: Vec<String>,
     pub(crate) match_name: String,
     pub(crate) enabled: bool,
     pub(crate) params: Vec<(String, Prop)>,
@@ -1780,17 +1784,17 @@ fn compile_layer(
                 ));
             }
         }
+        let name = ev.value(fx::NAME).and_then(Value::as_str);
+        let name = name.unwrap_or(ev.name()).to_owned();
+        let defaults = crate::effect_params::default_effect_names(&match_name);
         Some(CompiledEffect {
+            elsewhere: bae_model::effect::names_elsewhere(&defaults, &name),
             fixed_params: fixed_params(&params),
             names: Default::default(),
             shares,
             plugin,
             layers,
-            name: ev
-                .value(fx::NAME)
-                .and_then(Value::as_str)
-                .unwrap_or(ev.name())
-                .to_owned(),
+            name,
             match_name,
             enabled: setting(&ev, et, fx::ENABLED)
                 .and_then(|v| v.as_bool())
@@ -2323,12 +2327,31 @@ impl CompiledComp {
 /// ([`Evaluator::evaluate_comp_shared`]).
 pub(crate) type Reuse = Vec<Option<EvaluatedLayer>>;
 
+/// What of a layer a shutter sample is for ([`Evaluator::evaluate_shutter`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sampled {
+    /// Where it is, and which time of its source it shows.
+    pub place: bool,
+    /// Its contents or its text, and its masks.
+    pub drawing: bool,
+}
+
+impl Sampled {
+    /// All a sample can tell.
+    pub const ALL: Self = Self {
+        place: true,
+        drawing: true,
+    };
+}
+
 impl CompiledComp {
     /// Evaluates the comp at `time`; `frame`: the time that says which layers
     /// are on, another one for a shutter sample. With `reuse`, the layers it does not
     /// sample again are taken as they are, except what depends on other
     /// layers (visibility under solo, matrices, camera and light state),
-    /// which is worked out for every layer as without it.
+    /// which is worked out for every layer as without it. With `only`, no more
+    /// than that of each layer is worked out (and never its effects); an
+    /// expression that reads another layer still gets what that has.
     pub(crate) fn evaluate(
         &self,
         time: Time,
@@ -2336,8 +2359,13 @@ impl CompiledComp {
         comp_id: usize,
         js: Option<&Ctx<'_>>,
         reuse: Option<Reuse>,
+        only: Option<&[Sampled]>,
     ) -> EvaluatedComp {
         let n = self.layers.len();
+        // A shutter sample: of most layers nothing, or no more than where they are.
+        let place = |i: usize| only.is_none_or(|only| only[i].place);
+        let drawing = |i: usize| only.is_none_or(|only| only[i].drawing);
+        let whole = only.is_none();
         let mut kept = reuse.unwrap_or_default();
         kept.resize_with(n, || None);
         let sampled: Vec<bool> = kept.iter().map(Option::is_none).collect();
@@ -2354,6 +2382,7 @@ impl CompiledComp {
             l.switches.enabled && active && solo
         };
 
+        let mut circular = false;
         // Expressions: memoise them first so long chains stay shallow (see
         // warm_up). Fast-path ones read only their own property: no chains.
         if let Some(ctx) = js
@@ -2361,11 +2390,15 @@ impl CompiledComp {
         {
             let mut props: Vec<(usize, &ExprProp)> = Vec::new();
             for (i, l) in self.layers.iter().enumerate() {
-                l.for_each_expr(|e| {
-                    if e.chains() {
+                let mut note = |e| {
+                    if ExprProp::chains(e) {
                         props.push((i, e));
                     }
-                });
+                };
+                match whole {
+                    true => l.for_each_expr(note),
+                    false => l.for_each_sampled_expr(place(i), drawing(i), &mut note),
+                }
             }
             let cx_of = |i: usize| Cx {
                 comp: comp_id,
@@ -2383,6 +2416,7 @@ impl CompiledComp {
                 },
                 |k| {
                     let (i, e) = props[k];
+                    circular = true;
                     expr::memoize_pre(&cx_of(i), e);
                 },
             );
@@ -2423,7 +2457,11 @@ impl CompiledComp {
                 };
                 let active = layer.timing.is_active(frame);
                 let visible = shown(layer, active);
-                let tf = sample_transform(layer, &cx);
+                let tf = match place(i) {
+                    true => sample_transform(layer, &cx),
+                    false => Transform::default(),
+                };
+                let drawing = drawing(i);
                 EvaluatedLayer {
                     pace: Pace::Unknown,
                     stays: None,
@@ -2436,7 +2474,10 @@ impl CompiledComp {
                     active,
                     visible,
                     switches: layer.switches,
-                    source: sample_source(layer, &cx),
+                    source: match place(i) {
+                        true => sample_source(layer, &cx),
+                        false => LayerSource::None,
+                    },
                     motion_blur_times: if self.motion_blur.enabled && layer.switches.motion_blur {
                         self.motion_blur.sample_times(
                             time,
@@ -2448,7 +2489,8 @@ impl CompiledComp {
                     },
                     // The comp switches decide in the renderer: nested, the
                     // comps and pre-comp layers above count (AE).
-                    frame_blend_span: (layer.switches.frame_blending != FrameBlending::Off
+                    frame_blend_span: (whole
+                        && layer.switches.frame_blending != FrameBlending::Off
                         && matches!(layer.source, CompiledSource::Asset(..)))
                     .then(|| source_span(layer, &cx, self.frame_rate.frame_duration())),
                     parent: layer.parent,
@@ -2460,27 +2502,37 @@ impl CompiledComp {
                     blend_mode: layer.blend_mode.clone(),
                     track_matte: layer.track_matte,
                     track_matte_layer: layer.track_matte_layer,
-                    masks: layer.masks.iter().map(|m| sample_mask(m, &cx)).collect(),
-                    effects: layer
-                        .effects
-                        .iter()
+                    masks: (layer.masks.iter().filter(|_| drawing))
+                        .map(|m| sample_mask(m, &cx))
+                        .collect(),
+                    effects: (layer.effects.iter().filter(|_| whole))
                         .map(|e| sample_effect(e, &cx))
                         .collect(),
-                    layer_styles: layer.layer_styles.as_ref().map(|e| sample_effect(e, &cx)),
-                    contents: sample_prims(&layer.contents, layer.fixed_contents.as_ref(), &cx),
-                    text: layer.text.as_ref().and_then(|p| match p.sample(&cx) {
-                        Value::TextDocument(doc) => Some(doc),
-                        _ => None,
+                    layer_styles: (layer.layer_styles.as_ref().filter(|_| whole))
+                        .map(|e| sample_effect(e, &cx)),
+                    contents: match drawing {
+                        true => sample_prims(&layer.contents, layer.fixed_contents.as_ref(), &cx),
+                        false => Default::default(),
+                    },
+                    text: (layer.text.as_ref().filter(|_| drawing)).and_then(|p| {
+                        match p.sample(&cx) {
+                            Value::TextDocument(doc) => Some(doc),
+                            _ => None,
+                        }
                     }),
-                    text_animators: sample_prims(
-                        &layer.text_animators,
-                        layer.fixed_animators.as_ref(),
-                        &cx,
-                    ),
-                    text_path: layer.text_path_at(&cx),
+                    text_animators: match drawing {
+                        true => {
+                            sample_prims(&layer.text_animators, layer.fixed_animators.as_ref(), &cx)
+                        }
+                        false => Default::default(),
+                    },
+                    text_path: drawing.then(|| layer.text_path_at(&cx)).flatten(),
                     text_fill_and_stroke: layer.text_fill_and_stroke,
                     text_character_blend: layer.text_character_blend.clone(),
-                    text_anchor: layer.text_anchor_at(&cx),
+                    text_anchor: match drawing {
+                        true => layer.text_anchor_at(&cx),
+                        false => Default::default(),
+                    },
                     camera: None,
                     light: None,
                     material: None,
@@ -2495,7 +2547,7 @@ impl CompiledComp {
         // Wiggly and Expression Selectors: the time, and the expression's
         // value for every text unit.
         for (i, layer) in self.layers.iter().enumerate() {
-            if layer.live_selectors && sampled[i] {
+            if layer.live_selectors && sampled[i] && drawing(i) {
                 let cx = Cx {
                     comp: comp_id,
                     layer: i,
@@ -2524,6 +2576,7 @@ impl CompiledComp {
         let order: Vec<usize> = (0..n)
             .filter(is_cam_or_light)
             .chain((0..n).filter(|i| !is_cam_or_light(i)))
+            .filter(|i| place(*i))
             .collect();
         let mut visiting = Vec::new();
         for i in order {
@@ -2531,6 +2584,9 @@ impl CompiledComp {
         }
         // Camera / light state needs the final world matrices.
         for (i, layer) in self.layers.iter().enumerate() {
+            if !whole && !is_cam_or_light(&i) {
+                continue;
+            }
             let cx = Cx {
                 comp: comp_id,
                 layer: i,
@@ -2740,6 +2796,7 @@ impl CompiledComp {
             errors: Vec::new(),
             outer: Vec::new(),
             unseen: false,
+            circular,
         }
     }
 
@@ -3320,22 +3377,32 @@ impl Evaluator {
     }
 
     /// Which layers of `out`, whose pre-comps are not evaluated yet, are pre-comps to leave
-    /// out; empty: none. Everything the layers that show use is followed: mattes, what effects
-    /// name, the pictures of lights, what `sampleImage` reads. (Parents give their place and
-    /// expressions read values: neither needs the picture.)
+    /// out; empty: none.
     fn unseen(&self, out: &EvaluatedComp) -> Vec<bool> {
-        let Some(only) = self.only_seen else {
-            return Vec::new();
-        };
         let is_comp = |l: &EvaluatedLayer| matches!(l.source, LayerSource::Comp { .. });
-        let shows = |l: &EvaluatedLayer| {
-            l.visible
-                || !only.solo && l.active && l.switches.enabled
-                || self.seen_too.contains(&l.path)
-        };
-        if out.layers.iter().all(|l| !is_comp(l) || shows(l)) {
+        if self.only_seen.is_none() || out.layers.iter().all(|l| !is_comp(l) || self.shows(l)) {
             return Vec::new();
         }
+        let Some(used) = self.used(out) else {
+            return Vec::new();
+        };
+        let layers = out.layers.iter().zip(used);
+        layers.map(|(l, used)| is_comp(l) && !used).collect()
+    }
+
+    /// Whether `l` shows by its own switches and solo.
+    fn shows(&self, l: &EvaluatedLayer) -> bool {
+        let solo = self.only_seen.is_none_or(|only| only.solo);
+        l.visible || !solo && l.active && l.switches.enabled || self.seen_too.contains(&l.path)
+    }
+
+    /// The layers of `out` whose pictures are in the frame or are read for it; `None`: any of
+    /// them may be ([`Self::set_only_seen`]). Everything the layers that show use is followed:
+    /// mattes, what effects name, the pictures of lights, what `sampleImage` reads. (Parents
+    /// give their place and expressions read values: neither needs the picture.)
+    pub fn used(&self, out: &EvaluatedComp) -> Option<Vec<bool>> {
+        let only = self.only_seen?;
+        let shows = |l: &EvaluatedLayer| self.shows(l);
         let sampled = |l: &EvaluatedLayer| self.samples.as_ref().is_some_and(|s| s.reads(&l.path));
         let mut used: Vec<bool> = (out.layers.iter())
             .map(|l| shows(l) || sampled(l))
@@ -3349,7 +3416,7 @@ impl Evaluator {
             // (One that is off, too: a render may switch them all on.)
             for effect in layer.effects.iter().chain(&layer.layer_styles) {
                 if (only.looks_around)(&effect.match_name) {
-                    return Vec::new();
+                    return None;
                 }
                 for named in effect.params.values().filter_map(Value::as_prim_ref) {
                     let places = places.get_or_insert_with(|| {
@@ -3365,8 +3432,7 @@ impl Evaluator {
                 }
             }
         }
-        let layers = out.layers.iter().zip(used);
-        layers.map(|(l, used)| is_comp(l) && !used).collect()
+        Some(used)
     }
 
     /// The cache set by [`Evaluator::set_image_samples`].
@@ -3503,7 +3569,11 @@ impl Evaluator {
     /// within the shutter (AE 26.2.1). Appended to the frame's expression trace
     /// `reads`; its time and overrides belong to this instance of the nested
     /// composition (`instance`, as [`Self::evaluate_local`] has it, and the
-    /// frame's [`EvaluatedComp::outer`]).
+    /// frame's [`EvaluatedComp::outer`]). `only`: what the sample is for, by layer; nothing
+    /// else of them is in the result (their parents' places are, and cameras and lights have
+    /// to be asked for). A comp has sixteen samples a frame and more: without it each of them
+    /// costs what the frame does.
+    #[allow(clippy::too_many_arguments)]
     pub fn evaluate_shutter(
         &mut self,
         stage: &Stage,
@@ -3511,14 +3581,15 @@ impl Evaluator {
         (time, frame): (Time, Time),
         instance: &[(&PrimPath, Time)],
         outer: &[OuterLayer],
+        only: Option<&[Sampled]>,
         reads: Option<&mut crate::FrameReads>,
     ) -> Result<EvaluatedComp, EvalError> {
         let instance = around(comp, instance, outer);
         let Some(reads) = reads else {
-            return self.evaluate_layers(stage, comp, (time, frame), &instance);
+            return self.evaluate_layers(stage, comp, (time, frame), &instance, only);
         };
         self.frame_reads = Some(std::mem::take(reads));
-        let result = self.evaluate_layers(stage, comp, (time, frame), &instance);
+        let result = self.evaluate_layers(stage, comp, (time, frame), &instance, only);
         *reads = self.frame_reads.take().expect("trace installed");
         result
     }
@@ -3538,7 +3609,13 @@ impl Evaluator {
         time: Time,
         instance: &[(&PrimPath, Time)],
     ) -> Result<EvaluatedComp, EvalError> {
-        self.evaluate_layers(stage, comp, (time, time), &around(comp, instance, &[]))
+        self.evaluate_layers(
+            stage,
+            comp,
+            (time, time),
+            &around(comp, instance, &[]),
+            None,
+        )
     }
 
     fn evaluate_layers(
@@ -3547,6 +3624,7 @@ impl Evaluator {
         comp: &PrimPath,
         (time, frame): (Time, Time),
         instance: &[Around<'_>],
+        only: Option<&[Sampled]>,
     ) -> Result<EvaluatedComp, EvalError> {
         let compiled = if instance.is_empty() {
             self.compiled(stage, comp)?
@@ -3554,7 +3632,20 @@ impl Evaluator {
             self.instance(stage, comp, instance)?
         };
         let begin = self.frame_reads.as_ref().map_or(0, |r| r.samples.len());
-        let out = self.evaluate_compiled(stage, &compiled, (time, frame), None);
+        let only = only.map(|only| {
+            // Where a layer is goes by its parents.
+            let mut only = only.to_vec();
+            only.resize(compiled.layers.len(), Sampled::ALL);
+            for i in 0..only.len() {
+                let mut next = compiled.layers[i].parent.filter(|_| only[i].place);
+                while let Some(j) = next {
+                    let known = std::mem::replace(&mut only[j].place, true);
+                    next = compiled.layers[j].parent.filter(|_| !known);
+                }
+            }
+            only
+        });
+        let out = self.evaluate_compiled(stage, &compiled, (time, frame), None, only.as_deref());
         let traced = self.frame_reads.is_some() && !instance.is_empty();
         let given = if traced {
             self.given(stage, comp, instance)
@@ -3612,7 +3703,7 @@ impl Evaluator {
         outer: &[OuterLayer],
     ) -> Result<EvaluatedComp, EvalError> {
         let instance = around(comp, instance, outer);
-        let mut out = self.evaluate_layers(stage, comp, (time, time), &instance)?;
+        let mut out = self.evaluate_layers(stage, comp, (time, time), &instance, None)?;
         // (AE lets a comp publish a property of a comp further in.)
         let further = instance.iter().filter(|(layer, _, shown)| {
             let view = stage.prim(layer);
@@ -3704,7 +3795,7 @@ impl Evaluator {
                 }
                 reuse
             });
-        let mut out = self.evaluate_compiled(stage, &compiled, (time, time), reuse);
+        let mut out = self.evaluate_compiled(stage, &compiled, (time, time), reuse, None);
         self.evaluate_precomps(stage, comp, &mut out, &mut Vec::new(), &[]);
         let out = Arc::new(out);
         if self.last.len() == KEPT_EVALUATIONS {
@@ -3729,11 +3820,12 @@ impl Evaluator {
         compiled: &Arc<CompiledComp>,
         (time, frame): (Time, Time),
         reuse: Option<Reuse>,
+        only: Option<&[Sampled]>,
     ) -> EvaluatedComp {
         if compiled.has_expressions {
-            self.evaluate_with_expressions(stage, compiled, (time, frame), reuse)
+            self.evaluate_with_expressions(stage, compiled, (time, frame), reuse, only)
         } else {
-            compiled.evaluate(time, frame, 0, None, reuse)
+            compiled.evaluate(time, frame, 0, None, reuse, only)
         }
     }
 
@@ -3760,7 +3852,7 @@ impl Evaluator {
             {
                 if unseen(i) {
                     *nested = compile_settings(stage, comp).ok().map(|comp| {
-                        let mut empty = comp.evaluate(*time, *time, 0, None, None);
+                        let mut empty = comp.evaluate(*time, *time, 0, None, None, None);
                         empty.unseen = true;
                         Box::new(empty)
                     });
@@ -4130,6 +4222,7 @@ impl Evaluator {
         compiled: &Arc<CompiledComp>,
         (time, frame): (Time, Time),
         reuse: Option<Reuse>,
+        only: Option<&[Sampled]>,
     ) -> EvaluatedComp {
         let (scope, id) = self.expression_scope(stage, compiled);
         let scope = if self.frame_reads.is_some() {
@@ -4138,7 +4231,7 @@ impl Evaluator {
             scope
         };
         let (mut out, result) = expr::with_scope(scope, || {
-            expr::with_js(|ctx| compiled.evaluate(time, frame, id, Some(ctx), reuse))
+            expr::with_js(|ctx| compiled.evaluate(time, frame, id, Some(ctx), reuse, only))
         });
         if let Some(r) = result {
             if let Some(frame) = &mut self.frame_reads {
@@ -4641,22 +4734,49 @@ impl CompiledLayer {
         }
     }
 
+    /// Of these the ones a shutter sample reads ([`Sampled`]).
+    fn for_each_sampled_expr<'a>(
+        &'a self,
+        place: bool,
+        drawing: bool,
+        f: &mut dyn FnMut(&'a ExprProp),
+    ) {
+        let mut visit = |p: &'a Prop| {
+            if let Prop::Expr(e) = p {
+                f(e);
+            }
+        };
+        if place {
+            self.for_each_place(&mut visit);
+            self.time_remap.iter().for_each(&mut visit);
+        }
+        if drawing {
+            self.for_each_drawn(false, &mut visit);
+        }
+    }
+
     /// The properties of what it draws.
     fn for_each_content<'a>(&'a self, visit: &mut dyn FnMut(&'a Prop)) {
+        self.for_each_drawn(true, visit);
+    }
+
+    /// Those, `effects`: with its effects'.
+    fn for_each_drawn<'a>(&'a self, effects: bool, visit: &mut dyn FnMut(&'a Prop)) {
         self.text.iter().for_each(&mut *visit);
         for m in &self.masks {
             for p in [&m.shape, &m.feather, &m.opacity, &m.expansion] {
                 visit(p);
             }
         }
-        for e in self.effects.iter().chain(&self.layer_styles) {
+        let all = self.effects.iter().chain(&self.layer_styles);
+        for e in all.filter(|_| effects) {
             e.params.iter().for_each(|(_, p)| visit(p));
             visit(&e.opacity);
         }
         let below = self.contents.iter().chain(&self.text_animators);
         // Paint strokes and Puppet pins are below their effect.
-        let of_effects = self.effects.iter().flat_map(|e| &e.children);
-        for c in below.chain(of_effects) {
+        let of_effects = self.effects.iter().filter(|_| effects);
+        for c in below.chain(of_effects.flat_map(|e| &e.children)) {
             c.walk(visit);
         }
         if let Some(t) = &self.text_path {
