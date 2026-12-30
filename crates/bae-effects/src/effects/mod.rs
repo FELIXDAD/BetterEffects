@@ -22,6 +22,7 @@ pub mod distort;
 pub mod liquify;
 pub mod long_shadow;
 pub mod puppet;
+pub mod s_huesatbright;
 pub mod spatial;
 pub(crate) mod temporal;
 pub mod texture_cells;

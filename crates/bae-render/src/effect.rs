@@ -1939,6 +1939,8 @@ pub const TEXTURE_FLUX_ID: &str = "bae.effects/texture-flux";
 /// The same for Sapphire S_TextureCells.
 pub const TEXTURE_CELLS_ID: &str = "bae.effects/texture-cells";
 
+/// The same for Sapphire S_HueSatBright.
+pub const S_HUESATBRIGHT_ID: &str = "bae.effects/s-huesatbright";
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
 pub struct EffectLibrary {
