@@ -288,6 +288,10 @@ fn show_window_dyn(
     !closed && shown.is_some()
 }
 
+pub(crate) fn title_colors(_appearance: theme::Appearance) -> (Color32, Color32) {
+    (TITLE_BG, TITLE_INK)
+}
+
 /// Paints the title bar in `bar` (the window's top) and lets it drag the
 /// window. Returns how far it was dragged and whether its close button (AE's
 /// dialogs have one on Windows, none on macOS) was clicked.
@@ -297,6 +301,7 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
         .labeled(egui::WidgetType::Label, title);
     let p = ui.painter();
     let r = CORNER as u8;
+    let (background, ink) = title_colors(theme::appearance());
     p.rect_filled(
         bar,
         CornerRadius {
@@ -305,7 +310,7 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
             sw: 0,
             se: 0,
         },
-        TITLE_BG,
+        background,
     );
     let font = theme::bold(ui.ctx(), TITLE_SIZE).unwrap_or(FontId::proportional(TITLE_SIZE));
     p.with_clip_rect(bar.shrink2(vec2(MARGIN, 0.0))).text(
@@ -313,7 +318,7 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
         Align2::LEFT_CENTER,
         title,
         font,
-        TITLE_INK,
+        ink,
     );
     let mut close = false;
     if close_button {
@@ -332,7 +337,7 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
             );
             Color32::WHITE
         } else {
-            TITLE_INK
+            ink
         };
         widgets::paint_cross(
             p,

@@ -11,6 +11,50 @@ fn designed() -> impl Iterator<Item = &'static Skin> {
 }
 
 #[test]
+fn primary_buttons_selections_and_dialog_titles_are_legible_in_every_preset() {
+    use crate::{
+        dialog,
+        theme::{self, Appearance},
+    };
+    let mut failures = Vec::new();
+    let mut check = |name: &str, a: Appearance, map: &dyn Fn(Color32) -> Color32| {
+        let (bar, ink) = dialog::title_colors(a);
+        let white = map(color::ON_ACCENT);
+        if white.r().min(white.g()).min(white.b()) < 250 {
+            failures.push(format!("{name} has dark text on default buttons"));
+        }
+        for (role, fg, bg) in [
+            ("default", white, map(dialog::OK_FILL)),
+            ("hover", white, map(dialog::OK_HOVER)),
+            ("tool", white, map(color::TOOL_SELECTED)),
+            ("selected", map(color::TEXT), map(color::ROW_SELECTED)),
+            (
+                "selected strong",
+                map(color::TEXT_STRONG),
+                map(color::ROW_SELECTED),
+            ),
+            ("title", map(ink), map(bar)),
+        ] {
+            let ratio = contrast(fg, bg);
+            if ratio < 4.5 {
+                failures.push(format!("{name} {role} {ratio:.2}"));
+            }
+        }
+        if a == Appearance::Light && luminance(map(bar)) < 0.5 {
+            failures.push(format!("{name} has a dark title bar"));
+        }
+    };
+    for a in [Appearance::Darkest, Appearance::Dark, Appearance::Light] {
+        check(&format!("{a:?}"), a, &|c| theme::adjust_text(c, a, false));
+    }
+    for preset in presets() {
+        let look = Look::new(preset);
+        check(&preset.id, Appearance::Darkest, &|c| look.map(c));
+    }
+    assert!(failures.is_empty(), "{}", failures.join(", "));
+}
+
+#[test]
 fn presets_load_and_set_every_color() {
     assert_eq!(
         presets().len(),
