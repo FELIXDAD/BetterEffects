@@ -2071,7 +2071,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let desktop = s.application.ok_or("application services are unavailable for this script")?;
             let op = string(args, "op")?;
             match op.as_str() {
-                "folder" | "pickFile" | "saveFile" => desktop.call(&s.scope, s.stage(), &op, &args["args"]),
+                "folder" | "pickFile" | "saveFile" | "menuCommands" => desktop.call(&s.scope, s.stage(), &op, &args["args"]),
                 // Save and Render need the app's window: they run right after this
                 // run of the session. So do menu commands for whoever does not wait
                 // for them ([`crate::RunScriptParams::waits`]).

@@ -51,6 +51,17 @@ const STYLES: [(&str, &str); 9] = [
     ("Stroke", r#"{"operation":"add","style":"frameFX"}"#),
 ];
 
+/// Script numbers for entries built at runtime in Layer Styles.
+pub fn style_id(title: &str) -> u32 {
+    if title == "Remove All" {
+        return 3744;
+    }
+    STYLES
+        .iter()
+        .position(|(name, _)| *name == title)
+        .map_or(0, |i| 9000 + i as u32)
+}
+
 /// The item `app.executeCommand(id)` runs.
 pub fn menu_command(id: u64) -> Option<crate::Item> {
     let style = |(title, params)| crate::Item {
