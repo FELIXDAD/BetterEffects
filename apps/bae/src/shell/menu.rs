@@ -28,8 +28,48 @@ use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use crate::i18n::tr;
 
 #[cfg(any(test, windows, target_os = "macos"))]
-pub(super) fn encoder_tip(_label: &str) -> Option<&'static str> {
-    None
+const ENCODER_ITEM: &str = "Add to Adobe Media Encoder Queue...";
+
+#[cfg(any(test, windows, target_os = "macos"))]
+pub(super) fn encoder_tip(label: &str) -> Option<&'static str> {
+    // Muda adds the accelerator after a tab. Windows underlines a letter
+    // in the title or puts its mnemonic in parentheses at the end.
+    let title = label.split('\t').next()?.replace('&', "");
+    let base = title.trim_end_matches("...").split('(').next()?.trim_end();
+    (base == tr(ENCODER_ITEM).trim_end_matches("..."))
+        .then(|| tr("Export with BAE's Render Queue. Media Encoder is not required."))
+}
+
+#[cfg(target_os = "macos")]
+fn set_encoder_tips(menu: &Menu) {
+    use muda::ContextMenu as _;
+    use objc2::{msg_send, rc::Retained, runtime::AnyObject};
+    use objc2_foundation::NSString;
+    let Some(tip) = encoder_tip(tr(ENCODER_ITEM)) else {
+        return;
+    };
+    let text = NSString::from_str(tip);
+    // SAFETY: this is the live NSMenu owned by the menu bar, on the main
+    // thread. Retain the intermediate menus while following the two paths.
+    unsafe {
+        let root = &*menu.ns_menu().cast::<AnyObject>();
+        let named = |menu: &AnyObject, title: &str| -> Option<Retained<AnyObject>> {
+            msg_send![menu, itemWithTitle: &*NSString::from_str(tr(title))]
+        };
+        for path in [&["Composition"][..], &["File", "Export"][..]] {
+            let mut parent: Option<Retained<AnyObject>> = None;
+            for title in path {
+                parent = named(parent.as_deref().unwrap_or(root), title)
+                    .and_then(|item| msg_send![&*item, submenu]);
+                if parent.is_none() {
+                    break;
+                }
+            }
+            if let Some(item) = parent.as_deref().and_then(|menu| named(menu, ENCODER_ITEM)) {
+                let _: () = msg_send![&*item,setToolTip:&*text];
+            }
+        }
+    }
 }
 
 /// Turns a menu item id back into an invocation.
@@ -526,6 +566,8 @@ impl AppMenu {
             }
             menu.append(&sub)?;
         }
+        #[cfg(target_os = "macos")]
+        set_encoder_tips(&menu);
         let mut bar = Self {
             menu,
             #[cfg(windows)]
