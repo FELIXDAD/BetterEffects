@@ -116,6 +116,30 @@ impl AltWheel {
     }
 }
 
+// After WM_MOUSELEAVE, winit can suppress WM_MOUSEMOVE at the same
+// position. Keep the coordinates of just the current client button message.
+// The window and the transition must match, even on a nested message loop.
+#[cfg(windows)]
+thread_local! {
+    static BUTTON: std::cell::Cell<Option<(usize, bool, [i32; 2])>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(windows)]
+pub fn take_button(hwnd: usize, down: bool) -> Option<[i32; 2]> {
+    let (target, pressed, point) = BUTTON.take()?;
+    (target == hwnd && pressed == down).then_some(point)
+}
+
+#[cfg(windows)]
+fn note_button(hwnd: usize, message: u32, lparam: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_LBUTTONUP};
+    BUTTON.set(matches!(message, WM_LBUTTONDOWN | WM_LBUTTONUP).then_some((
+        hwnd,
+        message == WM_LBUTTONDOWN,
+        [lparam as i16 as i32, (lparam >> 16) as i16 as i32],
+    )));
+}
+
 #[cfg(windows)]
 pub fn hook() -> impl FnMut(*const c_void) -> bool {
     let mut alt = AltWheel::default();
@@ -123,6 +147,7 @@ pub fn hook() -> impl FnMut(*const c_void) -> bool {
         // SAFETY: winit passes the mutable MSG it is about to dispatch. Its leading
         // fields match MsgHead; only the message type is changed, during this call.
         let m = unsafe { &mut *msg.cast::<MsgHead>().cast_mut() };
+        note_button(m.hwnd as usize, m.message, m.lparam);
         if let Some(message) = alt.translate(m.hwnd as usize, m.message, m.wparam, m.lparam) {
             m.message = message;
         }
@@ -193,6 +218,24 @@ pub fn restore_paste(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn button_position_only_belongs_to_one_event_in_one_window() {
+        use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE};
+        note_button(1, WM_LBUTTONDOWN, (131 << 16) | 105);
+        assert_eq!(take_button(1, true), Some([105, 131]));
+        assert_eq!(take_button(1, true), None);
+        note_button(1, WM_LBUTTONUP, -1);
+        assert_eq!(take_button(1, false), Some([-1, -1]));
+        note_button(1, WM_LBUTTONDOWN, 0);
+        assert_eq!(take_button(2, true), None);
+        note_button(1, WM_LBUTTONUP, 0);
+        assert_eq!(take_button(1, true), None);
+        note_button(1, WM_LBUTTONDOWN, 0);
+        note_button(1, WM_MOUSEMOVE, 0);
+        assert_eq!(take_button(1, true), None);
+    }
 
     /// A copy in Illustrator leaves no text: egui-winit gives no event for Ctrl+V then.
     #[test]

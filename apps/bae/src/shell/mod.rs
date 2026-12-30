@@ -5214,14 +5214,31 @@ fn feed_event(
     }
     // Windows says nothing of a pointer that stays where it is while a dialog that has closed
     // (answered with a key) held up the window: the window forgot it, and its next click.
+    let at_click = || {
+        #[cfg(windows)]
+        if let WindowEvent::MouseInput {
+            button: winit::event::MouseButton::Left,
+            state,
+            ..
+        } = event
+            && let Some(hwnd) = dialogs::hwnd(window)
+            && let Some([x, y]) = win_keys::take_button(hwnd.0 as usize, state.is_pressed())
+        {
+            return Some(winit::dpi::PhysicalPosition::new(
+                f64::from(x),
+                f64::from(y),
+            ));
+        }
+        let at = pointer_over(window)? * window.scale_factor() as f32;
+        Some(winit::dpi::PhysicalPosition::new(at.x.into(), at.y.into()))
+    };
     if let WindowEvent::MouseInput { device_id, .. } = event
         && !state.is_pointer_in_window()
-        && let Some(at) = pointer_over(window)
+        && let Some(position) = at_click()
     {
-        let at = at * window.scale_factor() as f32;
         let moved = WindowEvent::CursorMoved {
             device_id: *device_id,
-            position: winit::dpi::PhysicalPosition::new(at.x.into(), at.y.into()),
+            position,
         };
         let _ = state.on_window_event(window, &moved);
     }
