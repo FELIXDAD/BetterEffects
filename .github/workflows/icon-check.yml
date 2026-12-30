@@ -45,7 +45,7 @@ jobs:
             docs/ui/ae-commands.md
           retention-days: 7
       - name: Measure first and cached open, then scrolling
-        run: cargo test --locked -p bae-ui-motion --lib -- --ignored --nocapture visible_preview_sample project_scroll_sample
+        run: cargo test --locked -p bae-ui-motion --lib -- --ignored --test-threads=1 --nocapture visible_preview_sample project_scroll_sample
       - name: Check changed crates
         if: '!cancelled()'
         run: cargo clippy --locked -p bae-ui-motion -p bae-media -p bae-motion -p bae-script -p bae-catalog --all-targets --no-deps -- -D warnings
@@ -73,12 +73,25 @@ jobs:
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
           pip install pillow comtypes --quiet
           python tools/windows/check_grid.py (Get-Content size-report.json | ConvertFrom-Json).binary
+      - name: Record Windows light system menus and single screen before shell changes
+        if: '!cancelled()'
+        continue-on-error: true
+        run: |
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          New-Item -Path $key -Force | Out-Null
+          foreach ($item in 'AppsUseLightTheme','SystemUsesLightTheme') {
+            New-ItemProperty -Path $key -Name $item -PropertyType DWord -Value 1 -Force | Out-Null
+          }
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python tools/windows/check_native.py (Get-Content size-report.json | ConvertFrom-Json).binary before
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: grid
           path: |
             shots/*/*.png
+            native/*/*.png
             size-report.json
           retention-days: 7
 
