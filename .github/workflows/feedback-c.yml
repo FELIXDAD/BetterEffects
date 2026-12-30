@@ -1,0 +1,50 @@
+name: Compare the Windows client area under identical settings
+on:
+  push:
+    branches: [tmp/feedback-c-theme-fix]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+jobs:
+  theme:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: |
+          rustup show
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow comtypes
+          New-Item -ItemType Directory -Force results, work
+          Copy-Item tools/windows -Destination work/windows -Recurse
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Compare release builds and capture rendered controls
+        shell: bash
+        run: |
+          set -eo pipefail
+          failed=0
+          for pair in before:e2bd24e226f after:f63ac428baa; do
+            name=${pair%:*}
+            git switch --detach "${pair#*:}"
+            cargo xtask size --no-breakdown --json "results/$name.json" 2>&1 | tee "results/$name-build.txt" | tail -22 || test -s "results/$name.json"
+            python -u work/windows/theme_window.py target/release/bae.exe "results/$name" 2>&1 | tee "results/$name.txt" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reference
+          path: |
+            results/**/*.png
+            results/*.txt
+            results/*.json
+          retention-days: 2
