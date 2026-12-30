@@ -1,0 +1,31 @@
+name: sizes
+on: { push: { branches: ['tmp/sizes'] } }
+permissions: { contents: read }
+concurrency: { group: sizes, cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  size:
+    name: ${{ matrix.n }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: '0-next', c: 'd350f9a2d7917ff8d4addaf6b59693d18cd9df3a' }
+          - { n: '1-panels', c: '72a96c3db0c9804b1f8741ffa3b69429848b133d' }
+          - { n: '2-3182', c: 'aed4a357d1071dc531593e318d303c8d16c46302' }
+          - { n: '3-3092-3199', c: 'f1558240dacb133fb26caa92ddd2fdf5506a59f6' }
+          - { n: '4-3076', c: 'cdb6e10fc9c6a1f021be9fed26e9029a366a546a' }
+          - { n: '5-3156-3158', c: '248afc7659dc76f83bd2af5bf706f0e9ef0a9cb6' }
+          - { n: '6-3013', c: 'c5db158c01421176d6c2743e9d70156e907a32f3' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ matrix.c }}' }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - run: BAE_BUILD_SHA=${{ matrix.c }} cargo xtask size --json size-report.json > size.log 2>&1 || { grep -E '^error' -A9 size.log | head -60; [ -f size-report.json ]; }
+      - run: |
+          b=$(cygpath -u "$(jq -r .binary size-report.json)"); echo "SIZE ${{ matrix.n }} $(stat -c %s "$b")"
