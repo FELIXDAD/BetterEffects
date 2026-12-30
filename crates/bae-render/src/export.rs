@@ -957,7 +957,10 @@ const JPEG_QUALITY: u8 = 90;
 impl ExportFormat {
     /// Names accepted by [`Self::parse`] (`bae render --format`).
     pub const NAMES: [&'static str; 21] = [
-        "dpx", "cin", "psd", "avi",
+        "dpx",
+        "cin",
+        "psd",
+        "avi",
         "png",
         "tiff",
         "jpeg",
@@ -1074,7 +1077,10 @@ impl ExportFormat {
             // Without the media feature nothing writes movies.
             #[cfg(not(feature = "media"))]
             Self::QuickTimeHevc => false,
-            Self::Wav | Self::Avi | Self::Dpx | Self::Cineon
+            Self::Wav
+            | Self::Avi
+            | Self::Dpx
+            | Self::Cineon
             | Self::Jpeg
             | Self::H264
             | Self::Hevc
@@ -1115,7 +1121,14 @@ impl ExportFormat {
     pub fn is_image(self) -> bool {
         matches!(
             self,
-            Self::Png | Self::Tiff | Self::Jpeg | Self::Targa | Self::Exr | Self::Dpx | Self::Cineon | Self::Psd
+            Self::Png
+                | Self::Tiff
+                | Self::Jpeg
+                | Self::Targa
+                | Self::Exr
+                | Self::Dpx
+                | Self::Cineon
+                | Self::Psd
         )
     }
 
@@ -1682,7 +1695,9 @@ fn encode_settings(
         ExportFormat::Png => VideoCodec::Png,
         ExportFormat::Avi => VideoCodec::Avi,
         ExportFormat::Psd => VideoCodec::Psd,
-        ExportFormat::Dpx | ExportFormat::Cineon => VideoCodec::Film { cineon: format == ExportFormat::Cineon },
+        ExportFormat::Dpx | ExportFormat::Cineon => VideoCodec::Film {
+            cineon: format == ExportFormat::Cineon,
+        },
         ExportFormat::Tiff => VideoCodec::Tiff(match level {
             None | Some("none") => TiffCompression::None,
             Some("lzw") => TiffCompression::Lzw,
@@ -1920,7 +1935,10 @@ impl Sink {
                 encode.frames = Some(job.times.len() as u64);
             }
             let output = settings.audio.output;
-            let audio = if settings.format.is_image() || settings.format == ExportFormat::Avi || output == AudioOutput::Off {
+            let audio = if settings.format.is_image()
+                || settings.format == ExportFormat::Avi
+                || output == AudioOutput::Off
+            {
                 None
             } else {
                 // On: a silent track when the comp has no audio.

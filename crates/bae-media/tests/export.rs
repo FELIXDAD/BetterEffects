@@ -177,6 +177,35 @@ fn write_sequence(settings: &EncodeSettings, frames: &[CpuFrame]) -> bae_media::
 }
 
 #[test]
+fn film_and_photoshop_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut frame = rgba8_frame(3, 17, 9);
+    for a in frame.data.iter_mut().skip(3).step_by(4) {
+        *a = 255;
+    }
+    for (ext, codec) in [
+        ("dpx", VideoCodec::Film { cineon: false }),
+        ("cin", VideoCodec::Film { cineon: true }),
+        ("psd", VideoCodec::Psd),
+    ] {
+        let path = dir.path().join(format!("frame.{ext}"));
+        let settings = EncodeSettings::new(&path, codec, 17, 9, FrameRate::FPS_24);
+        bae_media::export::write_image_file(&settings, &path, &frame).unwrap();
+        let mut source = MediaFormats::builtin()
+            .open(&path, &OpenOptions::default())
+            .unwrap();
+        let got = source.decode_cpu(&FrameRequest::new(0)).unwrap();
+        for y in 0..9 {
+            for x in 0..17 {
+                for (a, b) in got.pixel_f32(x, y).into_iter().zip(frame.pixel_f32(x, y)) {
+                    assert!((a - b).abs() < 0.00051, "{ext} at {x},{y}: {a} != {b}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn tiff_sequences_round_trip() {
     use bae_media::TiffCompression;
     let dir = tempfile::tempdir().unwrap();

@@ -194,6 +194,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Include Source XMP Metadata", "包括源 XMP 元数据"),
     ("Import & Replace Usage", "导入和替换用法"),
     ("DPX/Cineon Sequence", "DPX/Cineon 序列"),
+    ("Cineon Sequence", "Cineon 序列"),
+    ("10 bpc", "每通道 10 位"),
     ("IFF Sequence", "IFF 序列"),
     ("JPEG Sequence", "JPEG 序列"),
     ("Photoshop Sequence", "Photoshop 序列"),

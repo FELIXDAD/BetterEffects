@@ -648,8 +648,9 @@ enum AeFormat {
 const AE_FORMATS: &[(&str, AeFormat)] = &[
     ("AIFF", AeFormat::Missing),
     #[cfg(windows)]
-    ("AVI", AeFormat::Missing),
-    ("DPX/Cineon Sequence", AeFormat::Missing),
+    ("AVI", AeFormat::Is(ExportFormat::Avi)),
+    ("DPX/Cineon Sequence", AeFormat::Is(ExportFormat::Dpx)),
+    ("Cineon Sequence", AeFormat::Is(ExportFormat::Cineon)),
     ("H.264", AeFormat::Is(ExportFormat::H264)),
     (HEVC, AeFormat::Is(ExportFormat::Hevc)),
     ("IFF Sequence", AeFormat::Missing),
@@ -657,7 +658,7 @@ const AE_FORMATS: &[(&str, AeFormat)] = &[
     ("MP3", AeFormat::Missing),
     ("OpenEXR Sequence", AeFormat::Is(ExportFormat::Exr)),
     ("PNG Sequence", AeFormat::Is(ExportFormat::Png)),
-    ("Photoshop Sequence", AeFormat::Missing),
+    ("Photoshop Sequence", AeFormat::Is(ExportFormat::Psd)),
     ("QuickTime", AeFormat::QuickTime),
     ("Radiance Sequence", AeFormat::Missing),
     ("SGI Sequence", AeFormat::Missing),
@@ -673,6 +674,10 @@ fn ae_format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Tiff => "TIFF Sequence",
         ExportFormat::Jpeg => "JPEG Sequence",
         ExportFormat::Targa => "Targa Sequence",
+        ExportFormat::Dpx => "DPX/Cineon Sequence",
+        ExportFormat::Cineon => "Cineon Sequence",
+        ExportFormat::Psd => "Photoshop Sequence",
+        ExportFormat::Avi => "AVI",
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::Wav => "WAV",
         ExportFormat::H264 => "H.264",
@@ -702,7 +707,7 @@ fn format_menu(current: ExportFormat) -> Vec<(&'static str, Option<ExportFormat>
 }
 
 /// AE's Depth menu (a separator after Floating Point+).
-const DEPTHS: [&str; 9] = [
+const DEPTHS: [&str; 10] = [
     "256 Colors",
     "Millions of Colors",
     "Millions of Colors+",
@@ -712,6 +717,7 @@ const DEPTHS: [&str; 9] = [
     "Floating Point+",
     "256 Grays",
     "Floating Point Gray",
+    "10 bpc",
 ];
 
 /// The [`DEPTHS`] entry of `bits` per channel ("+": with alpha; OpenEXR is
@@ -720,6 +726,7 @@ fn depth_index(format: ExportFormat, channels: Channels, bits: u8) -> usize {
     let alpha = usize::from(channels == Channels::RgbAlpha);
     match (format, bits) {
         (ExportFormat::Exr, _) | (_, 32) => 5 + alpha,
+        (ExportFormat::Dpx | ExportFormat::Cineon, 10) => 9,
         (_, 16) => 3 + alpha,
         _ => 1 + alpha,
     }
@@ -746,7 +753,7 @@ fn audio_only(format: ExportFormat) -> bool {
 
 /// Whether the output can carry sound.
 fn has_audio(format: ExportFormat) -> bool {
-    !format.is_image()
+    !format.is_image() && format != ExportFormat::Avi
 }
 
 /// Which Format Options dialog a format has.
@@ -2289,6 +2296,8 @@ pub(crate) const STRINGS: &[&str] = &[
     "Include Source XMP Metadata",
     "Import & Replace Usage",
     "DPX/Cineon Sequence",
+    "Cineon Sequence",
+    "10 bpc",
     "IFF Sequence",
     "JPEG Sequence",
     "OpenEXR Sequence",

@@ -148,6 +148,9 @@ fn render_settings(item: &QueueItem, comp: Option<&CompInfo>) -> Value {
 fn format_number(format: ExportFormat) -> i64 {
     match format {
         ExportFormat::H264 | ExportFormat::Hevc => 2,
+        ExportFormat::Dpx | ExportFormat::Cineon => 1,
+        ExportFormat::Psd => 8,
+        ExportFormat::Avi => -1,
         ExportFormat::Jpeg => 4,
         ExportFormat::Exr => 6,
         ExportFormat::Png => 7,

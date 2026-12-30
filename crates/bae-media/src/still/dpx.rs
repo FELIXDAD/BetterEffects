@@ -162,17 +162,21 @@ impl MediaFormat for Cineon {
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
         let mut file = open_file(path)?;
         let mut h = [0; 1024];
-        file.read_exact(&mut h).map_err(|e| MediaError::io(path, e))?;
+        file.read_exact(&mut h)
+            .map_err(|e| MediaError::io(path, e))?;
         let big = h[0] == 0x80;
         let long = |i: usize| word32(&h[i..], big);
         let (w, height, offset) = (long(200), long(204), long(4));
-        if !self.sniff(&h) || w == 0 || height == 0 || u64::from(w) * u64::from(height) > 134217728 {
+        if !self.sniff(&h) || w == 0 || height == 0 || u64::from(w) * u64::from(height) > 134217728
+        {
             return Err(MediaError::decode(path, "invalid Cineon header"));
         }
-        if h[192] > 3 || h[193] != 3 || h[680..684] != [0, 5, 0, 0]
+        if h[192] > 3
+            || h[193] != 3
+            || h[680..684] != [0, 5, 0, 0]
             || (0..3).any(|c| {
                 let i = 196 + c * 28;
-                h[i..i+3] != [0, c as u8 + 1, 10] || long(i+4) != w || long(i+8) != height
+                h[i..i + 3] != [0, c as u8 + 1, 10] || long(i + 4) != w || long(i + 8) != height
             })
         {
             return Err(MediaError::Unsupported("expected Cineon 10-bit RGB".into()));
@@ -181,7 +185,11 @@ impl MediaFormat for Cineon {
             u32::MAX => 0,
             n => n,
         };
-        let len = file.get_ref().metadata().map_err(|e| MediaError::io(path, e))?.len();
+        let len = file
+            .get_ref()
+            .metadata()
+            .map_err(|e| MediaError::io(path, e))?
+            .len();
         let stride = u64::from(w) * 4 + u64::from(padding);
         if offset < 1024 || len.saturating_sub(u64::from(offset)) / stride < u64::from(height) {
             return Err(MediaError::decode(path, "truncated Cineon image"));
@@ -196,18 +204,24 @@ impl MediaFormat for Cineon {
             row_bytes: w as usize * 4,
         };
         let video = still_video(w, height, 10, SampleType::UInt, self.id());
-        Ok(Box::new(StillSource::new(path, self.id(), StillCodec::Dpx(image), video)))
+        Ok(Box::new(StillSource::new(
+            path,
+            self.id(),
+            StillCodec::Dpx(image),
+            video,
+        )))
     }
 }
 
 // Both formats store the same 10-bit code values, without a display transform.
 pub(crate) fn encode(frame: &crate::CpuFrame, cin: bool) -> Result<Vec<u8>, MediaError> {
     let (w, h) = (frame.width, frame.height);
-    let len = (u64::from(w) * u64::from(h)).checked_mul(4)
+    let len = (u64::from(w) * u64::from(h))
+        .checked_mul(4)
         .and_then(|n| u32::try_from(n).ok()?.checked_add(2048))
         .ok_or_else(|| MediaError::Unsupported("film frame exceeds 4 GiB".into()))?;
     let mut out = vec![0; 2048];
-    let put = |b: &mut [u8], i: usize, n: u32| b[i..i+4].copy_from_slice(&n.to_be_bytes());
+    let put = |b: &mut [u8], i: usize, n: u32| b[i..i + 4].copy_from_slice(&n.to_be_bytes());
     put(&mut out, 4, 2048);
     if cin {
         put(&mut out, 0, 0x802a5fd7);
@@ -218,12 +232,12 @@ pub(crate) fn encode(frame: &crate::CpuFrame, cin: bool) -> Result<Vec<u8>, Medi
         out[193] = 3;
         for c in 0..3 {
             let i = 196 + 28 * c;
-            out[i+1] = c as u8 + 1;
-            out[i+2] = 10;
-            put(&mut out, i+4, w);
-            put(&mut out, i+8, h);
-            put(&mut out, i+20, 1023f32.to_bits());
-            put(&mut out, i+24, 2.046f32.to_bits());
+            out[i + 1] = c as u8 + 1;
+            out[i + 2] = 10;
+            put(&mut out, i + 4, w);
+            put(&mut out, i + 8, h);
+            put(&mut out, i + 20, 1023f32.to_bits());
+            put(&mut out, i + 24, 2.046f32.to_bits());
         }
         out[681] = 5;
     } else {
@@ -244,9 +258,10 @@ pub(crate) fn encode(frame: &crate::CpuFrame, cin: bool) -> Result<Vec<u8>, Medi
         put(&mut out, 1632, frame.pixel_aspect.den);
     }
     out.reserve_exact(len as usize - 2048);
-    let frame = crate::export::convert_frame_cow(frame, PixelFormat::Rgba16, crate::AlphaMode::Opaque);
+    let frame =
+        crate::export::convert_frame_cow(frame, PixelFormat::Rgba16, crate::AlphaMode::Opaque);
     for p in frame.data.chunks_exact(8) {
-        let q = |i: usize| (u32::from(u16::from_ne_bytes([p[i], p[i+1]])) * 1023 + 32767) / 65535;
+        let q = |i: usize| (u32::from(u16::from_ne_bytes([p[i], p[i + 1]])) * 1023 + 32767) / 65535;
         out.extend_from_slice(&(q(0) << 22 | q(2) << 12 | q(4) << 2).to_be_bytes());
     }
     Ok(out)

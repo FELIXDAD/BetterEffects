@@ -163,7 +163,13 @@ impl VideoCodec {
     pub fn is_image_sequence(self) -> bool {
         matches!(
             self,
-            Self::Png | Self::Exr(_) | Self::Tiff(_) | Self::Jpeg(_) | Self::Targa { .. } | Self::Film { .. } | Self::Psd
+            Self::Png
+                | Self::Exr(_)
+                | Self::Tiff(_)
+                | Self::Jpeg(_)
+                | Self::Targa { .. }
+                | Self::Film { .. }
+                | Self::Psd
         )
     }
 
@@ -332,7 +338,10 @@ impl EncodeSettings {
     ) -> Self {
         let color = match codec {
             VideoCodec::Exr(_) => ColorInfo::linear_bt709(),
-            VideoCodec::Film { .. } | VideoCodec::Avi | VideoCodec::Psd | VideoCodec::Png
+            VideoCodec::Film { .. }
+            | VideoCodec::Avi
+            | VideoCodec::Psd
+            | VideoCodec::Png
             | VideoCodec::Animation
             | VideoCodec::Tiff(_)
             | VideoCodec::Jpeg(_)
@@ -426,6 +435,12 @@ impl EncodeSettings {
             .path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("mov"));
+        if self.codec == VideoCodec::Avi
+            && (self.width.max(self.height) > 32767
+                || u64::from(self.width) * u64::from(self.height) > 300_000_000)
+        {
+            return bad("AVI frame too large".into());
+        }
         if self.codec == VideoCodec::Animation {
             if !mov {
                 return bad("Animation movies are QuickTime (.mov) files".into());
@@ -901,7 +916,9 @@ pub(crate) fn sequence_threads(requested: Option<usize>, frame_bytes: u64) -> us
 pub fn sequence_input_format(s: &EncodeSettings) -> (PixelFormat, AlphaMode) {
     let format = match (s.codec, s.bit_depth) {
         (VideoCodec::Psd, _) => PixelFormat::Rgba8,
-        (VideoCodec::Film { .. }, _) | (VideoCodec::Png | VideoCodec::Tiff(_), 16) => PixelFormat::Rgba16,
+        (VideoCodec::Film { .. }, _) | (VideoCodec::Png | VideoCodec::Tiff(_), 16) => {
+            PixelFormat::Rgba16
+        }
         (VideoCodec::Tiff(_), 32) => PixelFormat::Rgba32Float,
         (
             VideoCodec::Png | VideoCodec::Tiff(_) | VideoCodec::Jpeg(_) | VideoCodec::Targa { .. },
@@ -1070,10 +1087,17 @@ impl SequenceWriter {
             VideoCodec::Film { cineon } => crate::still::dpx::encode(frame, cineon)?,
             VideoCodec::Psd => {
                 use bae_interop_psd::export::{Depth, Format, Node, Pixels, Raster, write_layered};
-                let (w,h) = (frame.width,frame.height);
-                let alpha = if self.settings.has_alpha() { AlphaMode::Straight } else { AlphaMode::Opaque };
+                let (w, h) = (frame.width, frame.height);
+                let alpha = if self.settings.has_alpha() {
+                    AlphaMode::Straight
+                } else {
+                    AlphaMode::Opaque
+                };
                 let f = convert_frame_cow(frame, PixelFormat::Rgba8, alpha);
-                let format = Format { depth: Depth::Bits8, linear: false };
+                let format = Format {
+                    depth: Depth::Bits8,
+                    linear: false,
+                };
                 let pixels = Pixels::Rgba8(&f.data);
                 let layer = Node::Layer {
                     name: "RGB".into(),

@@ -26,7 +26,9 @@
 
 还能导出 JPEG、TIFF、Targa（0.2.7 起）序列，和无损的 QuickTime 动画。
 
-DPX、AVI、AIFF、MP3 在菜单里是灰的，现在还不能导出。要 AVI 的，先导出 ProRes 再转。
+调色交接选 **DPX/Cineon 序列**（`.dpx`）或 **Cineon 序列**（`.cin`）。两种都写 10 位 RGB，保留输出码值，不自动套用胶片对数曲线。导入 CIN 支持每个 32 位字存一个 RGB 像素的左对齐 10 位正片。
+
+**Photoshop 序列**每帧一份 8 位 PSD，合并成一层，可以带透明。Windows 的 **AVI** 写未压缩的 24 位 RGB，不带声音，大文件用 OpenDML 分段。命令行对应 `--format dpx`、`cin`、`psd`、`avi`。
 
 ## 怎么改格式
 
@@ -41,7 +43,7 @@ DPX、AVI、AIFF、MP3 在菜单里是灰的，现在还不能导出。要 AVI �
 | | 直接能用 | 要先装解码组件 |
 | --- | --- | --- |
 | 视&NoBreak;频 | mp4、mov 里的 H.264、H.265、ProRes、QuickTime 动画；GIF（0.2.7 起） | MKV、WebM、AVI、MXF、FLV、WMV、MPG、TS；AV1、VP9、DNxHR、CineForm、MJPEG |
-| 图&NoBreak;片 | PNG、JPG、TIFF、PSD、EXR、HDR；TGA、BMP（0.2.7 起） | |
+| 图&NoBreak;片 | PNG、JPG、TIFF、PSD、EXR、HDR、DPX、CIN；TGA、BMP（0.2.7 起） | |
 | 矢&NoBreak;量 | AI、PDF | |
 | 声&NoBreak;音 | WAV、MP3、M4A、AAC、AIFF、FLAC、WMA | Ogg、Opus、杜比（AC-3） |
 | 三&NoBreak;维 | glTF、GLB、OBJ、FBX | |
