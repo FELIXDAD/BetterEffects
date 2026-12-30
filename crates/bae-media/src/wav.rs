@@ -23,6 +23,16 @@ enum File {
     Native(AudioFile, crate::AudioBuffer, PathBuf, tempfile::TempDir),
 }
 
+/// Kilobits per second. The last choice is the default.
+pub fn bitrates(format: &str, channels: u16) -> &'static [&'static str] {
+    match format {
+        "mp3" => &["128", "192", "256", "320"],
+        "m4a" if cfg!(target_os = "macos") && channels == 1 => &["96", "128"],
+        "m4a" => &["96", "128", "160", "192"],
+        _ => &[],
+    }
+}
+
 impl SoundWriter {
     pub fn create(
         path: &Path,
@@ -30,7 +40,12 @@ impl SoundWriter {
         rate: u32,
         channels: u16,
         pcm: Pcm,
+        kbps: Option<&str>,
     ) -> Result<Self, MediaError> {
+        let choices = bitrates(format, channels);
+        if kbps.is_some_and(|k| !choices.contains(&k)) {
+            return Err(MediaError::Unsupported("audio bit rate".into()));
+        }
         let file = match format {
             "wav" | "aiff" => File::Pcm(
                 WavWriter::pcm_file(path, rate, channels, pcm, format == "aiff")
@@ -51,17 +66,17 @@ impl SoundWriter {
                     channels,
                     codec: if format == "mp3" { "mp3" } else { "aac" }.into(),
                 };
-                let sink = AudioFile::new(&temp, &settings)?;
-                File::Native(
-                    sink,
-                    crate::AudioBuffer {
-                        sample_rate: rate,
-                        channels,
-                        samples: Vec::new(),
-                    },
-                    temp,
-                    dir,
-                )
+                let kbps = kbps
+                    .unwrap_or(choices.last().unwrap())
+                    .parse::<u32>()
+                    .unwrap();
+                let sink = AudioFile::new(&temp, &settings, kbps * 1000)?;
+                let buffer = crate::AudioBuffer {
+                    sample_rate: rate,
+                    channels,
+                    samples: Vec::new(),
+                };
+                File::Native(sink, buffer, temp, dir)
             }
             _ => return Err(MediaError::Unsupported(format.into())),
         };

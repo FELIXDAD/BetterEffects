@@ -286,7 +286,7 @@ impl Writer {
                     let audio = settings
                         .audio
                         .as_ref()
-                        .map(|settings| add_audio(&platform, &writer, settings))
+                        .map(|settings| add_audio(&platform, &writer, settings, 192000))
                         .transpose()?;
                     writer.BeginWriting()?;
                     Ok((stream, audio))
@@ -473,6 +473,7 @@ impl AudioFile {
     pub(crate) fn new(
         path: &std::path::Path,
         settings: &crate::export::AudioEncodeSettings,
+        bps: u32,
     ) -> Result<Self, MediaError> {
         let platform = Platform::new()?;
         let attrs = platform.attributes()?;
@@ -485,7 +486,7 @@ impl AudioFile {
         unsafe {
             attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &kind)?;
             let writer = platform.open_url(&CLSID_MFSinkWriter, path, &attrs)?;
-            let stream = add_audio(&platform, &writer, settings)?;
+            let stream = add_audio(&platform, &writer, settings, bps)?;
             writer.BeginWriting()?;
             Ok(Self {
                 platform,
@@ -505,6 +506,7 @@ fn add_audio(
     platform: &Platform,
     writer: &IMFSinkWriter,
     settings: &crate::export::AudioEncodeSettings,
+    bps: u32,
 ) -> windows::core::Result<u32> {
     let pcm = platform.stream_type(&MFMediaType_Audio, &MFAudioFormat_PCM)?;
     let codec = if settings.codec == "mp3" {
@@ -527,7 +529,7 @@ fn add_audio(
             settings.sample_rate * channels * 2,
         )?;
         let mp3 = codec == MFAudioFormat_MP3;
-        let rate = if mp3 && channels == 1 { 16000 } else { 24000 };
+        let rate = bps / 8;
         encoded.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate)?;
         if mp3 {
             // MPEGLAYER3WAVEFORMAT extension: MPEG, ISO padding, one frame per block.

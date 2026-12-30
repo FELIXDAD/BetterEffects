@@ -1907,6 +1907,7 @@ fn export_settings(
         settings.bits = Some(job.bits);
     }
     settings.compression = match job.format {
+        ExportFormat::M4a | ExportFormat::Mp3 => job.compression.clone(),
         ExportFormat::Tiff => job.compression.clone().filter(|c| c == "lzw"),
         ExportFormat::Targa => job.compression.clone().filter(|c| c == "rle"),
         ExportFormat::Jpeg => jpeg_quality(job.compression.as_deref())

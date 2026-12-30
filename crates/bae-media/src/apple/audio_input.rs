@@ -37,7 +37,11 @@ pub(super) struct AudioInput {
     pub(super) frames: i64,
 }
 impl AudioInput {
-    pub fn add(writer: &AVAssetWriter, settings: &AudioEncodeSettings) -> Result<Self, MediaError> {
+    pub fn add(
+        writer: &AVAssetWriter,
+        settings: &AudioEncodeSettings,
+        bps: Option<u32>,
+    ) -> Result<Self, MediaError> {
         let channels = u32::from(settings.channels);
         let mut description = AudioStreamBasicDescription {
             mSampleRate: f64::from(settings.sample_rate),
@@ -73,7 +77,7 @@ impl AudioInput {
             });
             let rate = NSNumber::new_u32(settings.sample_rate);
             let count = NSNumber::new_u32(channels);
-            let bits = NSNumber::new_u32(192_000);
+            let bits = NSNumber::new_u32(bps.unwrap_or(192_000));
             let depth = NSNumber::new_u32(pcm.map_or(24, |p| u32::from(p.bits())));
             let float = NSNumber::new_bool(pcm.is_some_and(|p| p.is_float()));
             let no = NSNumber::new_bool(false);
@@ -89,7 +93,7 @@ impl AudioInput {
                     (AVLinearPCMIsBigEndianKey.unwrap(), any(&*no)),
                     (AVLinearPCMIsNonInterleaved.unwrap(), any(&*no)),
                 ]);
-            } else if channels == 2 && settings.sample_rate >= 44_100 {
+            } else if bps.is_some() || channels == 2 && settings.sample_rate >= 44_100 {
                 // Other rates and mono: the encoder's own bit rate (192 kbps
                 // is out of range for them).
                 properties.push((AVEncoderBitRateKey.expect("bit rate"), any(&*bits)));
