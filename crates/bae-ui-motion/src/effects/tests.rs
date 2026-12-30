@@ -862,6 +862,38 @@ fn effects_panel_lists_ae_categories() {
     );
 }
 
+#[test]
+fn the_whole_effect_category_and_preset_folder_row_toggles_once() {
+    let fx = Fx::new();
+    let mut panel = browser::EffectsPanel::default();
+    for (folder, child) in [
+        ("3D Channel", "Cryptomatte"),
+        ("* Animation Presets", "User Presets"),
+    ] {
+        let (_, rows) = seen(&fx, &mut panel, Vec::new());
+        let row = rows
+            .iter()
+            .find(|(_, label, _, _)| label == bae_ui::tr(folder))
+            .unwrap()
+            .3;
+        assert!(row.width() > 800.0, "{folder}");
+        let name = row.left_center() + vec2(35.0, 0.0);
+        let arrow = row.left_center() + vec2(6.0, 0.0);
+        let space = row.right_center() - vec2(60.0, 0.0);
+        for (at, open) in [(name, true), (space, false), (arrow, true), (name, false)] {
+            for events in click(at) {
+                fx.frame_with_input("effect_controls", &mut panel, events);
+            }
+            let texts = drawn_texts(&fx, &mut panel);
+            assert_eq!(
+                texts.iter().any(|s| s == bae_ui::tr(child)),
+                open,
+                "{folder} at {at:?}"
+            );
+        }
+    }
+}
+
 /// Every text the panel drew.
 fn drawn_texts(fx: &Fx, panel: &mut dyn Panel) -> Vec<String> {
     fn collect(shape: &egui::Shape, out: &mut Vec<String>) {

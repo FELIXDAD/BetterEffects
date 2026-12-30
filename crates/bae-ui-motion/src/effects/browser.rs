@@ -194,19 +194,49 @@ impl EffectsPanel {
         }
     }
 
-    /// A folder's row, `label` as shown; whether what is in it is drawn.
-    fn preset_folder(&mut self, ui: &mut Ui, key: &str, label: &str) -> bool {
+    /// One target for the arrow, name and remaining width, in both trees.
+    fn folder_row(&mut self, ui: &mut Ui, key: &str, label: &str) -> bool {
+        use bae_ui::a11y::Accessible as _;
+        use bae_ui::{Icon, icons};
+
+        let size = vec2(ui.available_width(), ui.spacing().interact_size.y.max(16.0));
+        let (row, mut response) = ui.allocate_exact_size(size, Sense::click());
         let mut open = self.expanded(key);
-        ui.horizontal(|ui| {
-            let toggle = widgets::disclosure(ui, &mut open).clicked();
-            let label = ui.selectable_label(false, label).clicked();
-            if label {
-                open = !open;
+        if response.clicked() {
+            open = !open;
+            self.set_expanded(key, open);
+            response.mark_changed();
+        }
+        let response = response.labeled_toggle(egui::WidgetType::CollapsingHeader, label, open);
+        if ui.is_rect_visible(row) {
+            let painter = ui.painter();
+            if response.hovered() || response.has_focus() {
+                let visuals = ui.style().interact_selectable(&response, false);
+                painter.rect_filled(row, 3.0, visuals.bg_fill);
             }
-            if toggle || label {
-                self.set_expanded(key, open);
-            }
-        });
+            let arrow =
+                egui::Rect::from_center_size(row.left_center() + vec2(6.0, 0.0), vec2(12.0, 12.0));
+            let icon = if open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            };
+            let ink = if response.hovered() {
+                color::TEXT_STRONG
+            } else {
+                color::ICON
+            };
+            icons::paint(painter, arrow, icon, ink);
+            let text = arrow.right_center() + vec2(ui.spacing().item_spacing.x, 0.0);
+            widgets::clipped_text(
+                painter,
+                text,
+                label,
+                bae_ui::theme::body(),
+                ui.visuals().text_color(),
+                (row.right() - text.x).max(0.0),
+            );
+        }
         open
     }
 
@@ -229,7 +259,7 @@ impl EffectsPanel {
             if !group.iter().any(|r| recipe_matches(r, query)) {
                 continue;
             }
-            if self.preset_folder(ui, &format!("presets/{path}"), tr(folder)) {
+            if self.folder_row(ui, &format!("presets/{path}"), tr(folder)) {
                 ui.indent(&path, |ui| {
                     if group[0].folder != path {
                         self.builtin_folders(ui, group, &format!("{path}/"), query, apply, rows);
@@ -283,7 +313,7 @@ impl EffectsPanel {
             let name = folder(&group[0]);
             let path = format!("{}{name}", &group[0].folder[..start]);
             let id = format!("{key}/{path}");
-            if self.preset_folder(ui, &id, &name) {
+            if self.folder_row(ui, &id, &name) {
                 ui.indent(&id, |ui| {
                     self.preset_files(ui, key, group, &path, query, apply, rows);
                 });
@@ -688,7 +718,7 @@ impl Panel for EffectsPanel {
                 // * Animation Presets first, as in AE.
                 if self.options.show_presets
                     && presets_found
-                    && self.preset_folder(ui, PRESETS, tr(PRESETS))
+                    && self.folder_row(ui, PRESETS, tr(PRESETS))
                 {
                     ui.indent(PRESETS, |ui| {
                         // The presets that come with the After Effects
@@ -696,7 +726,7 @@ impl Panel for EffectsPanel {
                         for ae in ae.iter() {
                             let key = format!("presets/ae/{}", ae.app);
                             if ae.entries.iter().any(|e| preset_matches(e, &query))
-                                && self.preset_folder(ui, &key, &ae.app)
+                                && self.folder_row(ui, &key, &ae.app)
                             {
                                 ui.indent(&key, |ui| {
                                     self.preset_files(ui, &key, &ae.entries, "", &query, &mut apply_preset, &mut list);
@@ -707,7 +737,7 @@ impl Panel for EffectsPanel {
                         // A folder for each plug-in, called as it is.
                         let (users, plugged) = presets.split_at(users.min(presets.len()));
                         self.preset_files(ui, "presets/plugged", plugged, "", &query, &mut apply_preset, &mut list);
-                        if users_found && self.preset_folder(ui, "presets/user", tr("User Presets")) {
+                        if users_found && self.folder_row(ui, "presets/user", tr("User Presets")) {
                             ui.indent("presets/user", |ui| {
                                 self.preset_files(ui, "presets/user", users, "", &query, &mut apply_preset, &mut list);
                             });
@@ -715,17 +745,10 @@ impl Panel for EffectsPanel {
                     });
                 }
                 for (shown, (category, mut effects)) in by_category {
-                    if self.options.grouping != Grouping::Alphabetical {
-                        let mut open = self.expanded(&category);
-                        ui.horizontal(|ui| {
-                            if widgets::disclosure(ui, &mut open).clicked() {
-                                self.set_expanded(&category, open);
-                            }
-                            ui.label(&shown);
-                        });
-                        if !open {
-                            continue;
-                        }
+                    if self.options.grouping != Grouping::Alphabetical
+                        && !self.folder_row(ui, &category, &shown)
+                    {
+                        continue;
                     }
                     effects.cold_sort_by(|a, b| a.name.cmp(&b.name));
                     for e in effects {
