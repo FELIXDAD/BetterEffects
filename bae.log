@@ -1,0 +1,744 @@
+2026-12-30T02:34:11.428273Z  INFO bae_shell::startup: BAE 0.2.9 (aarch64-macos, release)
+2026-12-30T02:34:11.506557Z  INFO bae_ui::theme: UI fonts: System Font, Heiti SC, Hiragino Sans, Apple SD Gothic Neo, Apple Symbols, System Font, Hiragino Sans GB (69.3 ms)
+2026-12-30T02:34:11.519406Z  INFO bae_shell::cep: CEP extension folders ["/private/tmp/bae-text-mask/machome/data/CEP/extensions"], PlayerDebugMode off
+2026-12-30T02:34:11.520845Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:49293/mcp
+2026-12-30T02:34:11.521003Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:49293/mcp
+2026-12-30T02:34:11.685527Z  INFO bae_gpu::level: performance level machine=Machine { kind: Unified, ram: 7516192768 } level="low"
+2026-12-30T02:34:11.827547Z  INFO bae_gpu::context: GPU device created adapter=Apple Paravirtual device backend=Metal device_type=IntegratedGpu driver=
+2026-12-30T02:34:11.827931Z  INFO bae_shell::shell: window surface: Rgba16Float, Fifo
+2026-12-30T02:34:11.873195Z  INFO vello::wgpu_engine: Initialising shader modules in parallel using 2 threads
+2026-12-30T02:34:12.534099Z  INFO bae_shell: the names of 1853 fonts read in 6µs
+2026-12-30T02:34:17.241842Z  WARN bae_media::playback: Audio device callback error=A buffer underrun or overrun occurred.
+2026-12-30T02:34:31.329958Z  INFO bae_gpu::warm_up: warm-up done in 20s (audio output 2µs, fonts 704ms, font names 88µs, vector renderer 2µs, built-in script panels 48ms, compositor (text and shapes) 99ms, vertical text 4ms, compositor 285ms, expressions 8ms, QuickTime encoders 166ms, Photoshop decoder 1ms, render queue templates 46µs, Lumetri Scopes 49ms, media browser thumbnails 84µs, footage focus watcher 20µs, import format registry 1ms, script prelude 3µs, macOS notification center 459ns, animation preset directory 602µs, conformed audio and media index 547µs, disk preview cache 335µs, compositor (blend modes) 23ms, motion tracker 617ms, effects 17s, vision sequence renderer 60µs, content-aware fill target 2ms, agent frames 139ms)
+2026-12-30T02:34:34.080329Z  INFO bae_agent::server: agent walk connected (any-layer permission)
+2026-12-30T02:34:35.152581Z  INFO bae_ui_motion::playback: preview memory: cache 0 MiB of 0 MiB, rest of the process 606 MiB, system available 3528 MiB
+2026-12-30T02:35:27.363640Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:35:27.363824Z  INFO loro_internal::oplog::change_store::block_encode:   header 31 bytes
+2026-12-30T02:35:27.363874Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 237 bytes
+2026-12-30T02:35:27.363900Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 1799 bytes
+2026-12-30T02:35:27.363924Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 9881 bytes
+2026-12-30T02:35:27.363947Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 75 bytes
+2026-12-30T02:35:27.363970Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 1616 bytes
+2026-12-30T02:35:27.363992Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:35:27.364015Z  INFO loro_internal::oplog::change_store::block_encode:   values: 17343 bytes
+2026-12-30T02:35:30.586211Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:35:30.586328Z  INFO loro_internal::oplog::change_store::block_encode:   header 31 bytes
+2026-12-30T02:35:30.586358Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 237 bytes
+2026-12-30T02:35:30.586381Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 1865 bytes
+2026-12-30T02:35:30.586404Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 10204 bytes
+2026-12-30T02:35:30.586428Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 75 bytes
+2026-12-30T02:35:30.586451Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 1680 bytes
+2026-12-30T02:35:30.586551Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:35:30.586602Z  INFO loro_internal::oplog::change_store::block_encode:   values: 17762 bytes
+2026-12-30T02:35:36.419303Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:35:36.419404Z  INFO loro_internal::oplog::change_store::block_encode:   header 31 bytes
+2026-12-30T02:35:36.419422Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 237 bytes
+2026-12-30T02:35:36.419434Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 1931 bytes
+2026-12-30T02:35:36.419446Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 10527 bytes
+2026-12-30T02:35:36.419458Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 75 bytes
+2026-12-30T02:35:36.419470Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 1744 bytes
+2026-12-30T02:35:36.419481Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:35:36.419492Z  INFO loro_internal::oplog::change_store::block_encode:   values: 18181 bytes
+2026-12-30T02:35:41.721841Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:35:41.721973Z  INFO loro_internal::oplog::change_store::block_encode:   header 31 bytes
+2026-12-30T02:35:41.722008Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 237 bytes
+2026-12-30T02:35:41.722032Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 1997 bytes
+2026-12-30T02:35:41.722056Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 10850 bytes
+2026-12-30T02:35:41.722077Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 75 bytes
+2026-12-30T02:35:41.722102Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 1808 bytes
+2026-12-30T02:35:41.722126Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:35:41.722156Z  INFO loro_internal::oplog::change_store::block_encode:   values: 18600 bytes
+2026-12-30T02:35:47.502274Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:35:47.502449Z  INFO loro_internal::oplog::change_store::block_encode:   header 31 bytes
+2026-12-30T02:35:47.502485Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 237 bytes
+2026-12-30T02:35:47.502509Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 2063 bytes
+2026-12-30T02:35:47.502534Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 11173 bytes
+2026-12-30T02:35:47.502559Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 75 bytes
+2026-12-30T02:35:47.502585Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 1872 bytes
+2026-12-30T02:35:47.502609Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:35:47.502635Z  INFO loro_internal::oplog::change_store::block_encode:   values: 19019 bytes
+2026-12-30T02:35:52.882878Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:35:52.882998Z  INFO loro_internal::oplog::change_store::block_encode:   header 31 bytes
+2026-12-30T02:35:52.883019Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 237 bytes
+2026-12-30T02:35:52.883033Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 2129 bytes
+2026-12-30T02:35:52.883046Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 11496 bytes
+2026-12-30T02:35:52.883061Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 75 bytes
+2026-12-30T02:35:52.883083Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 1936 bytes
+2026-12-30T02:35:52.883097Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:35:52.883116Z  INFO loro_internal::oplog::change_store::block_encode:   values: 19438 bytes
+2026-12-30T02:35:59.503046Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:35:59.503140Z  INFO loro_internal::oplog::change_store::block_encode:   header 31 bytes
+2026-12-30T02:35:59.503176Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 237 bytes
+2026-12-30T02:35:59.503186Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 2195 bytes
+2026-12-30T02:35:59.503195Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 11819 bytes
+2026-12-30T02:35:59.503204Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 75 bytes
+2026-12-30T02:35:59.503212Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2000 bytes
+2026-12-30T02:35:59.503221Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:35:59.503229Z  INFO loro_internal::oplog::change_store::block_encode:   values: 19857 bytes
+2026-12-30T02:36:05.042922Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:05.043255Z  INFO loro_internal::oplog::change_store::block_encode:   header 31 bytes
+2026-12-30T02:36:05.043282Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 237 bytes
+2026-12-30T02:36:05.043296Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 2261 bytes
+2026-12-30T02:36:05.043309Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 12142 bytes
+2026-12-30T02:36:05.043321Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 75 bytes
+2026-12-30T02:36:05.043333Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2064 bytes
+2026-12-30T02:36:05.043343Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:05.043354Z  INFO loro_internal::oplog::change_store::block_encode:   values: 20276 bytes
+2026-12-30T02:36:11.671712Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.671929Z  INFO loro_internal::oplog::change_store::block_encode:   header 25 bytes
+2026-12-30T02:36:11.671965Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.671980Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3038 bytes
+2026-12-30T02:36:11.672003Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 17004 bytes
+2026-12-30T02:36:11.672027Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 151 bytes
+2026-12-30T02:36:11.672040Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2643 bytes
+2026-12-30T02:36:11.672053Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.672072Z  INFO loro_internal::oplog::change_store::block_encode:   values: 26671 bytes
+2026-12-30T02:36:11.673823Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.673993Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.674012Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.674024Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3226 bytes
+2026-12-30T02:36:11.674035Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18272 bytes
+2026-12-30T02:36:11.674049Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 173 bytes
+2026-12-30T02:36:11.674062Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2793 bytes
+2026-12-30T02:36:11.674072Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.674084Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28489 bytes
+2026-12-30T02:36:11.676281Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.676424Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.676453Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.676470Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3238 bytes
+2026-12-30T02:36:11.676487Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18336 bytes
+2026-12-30T02:36:11.676551Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 170 bytes
+2026-12-30T02:36:11.676605Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2871 bytes
+2026-12-30T02:36:11.676635Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.676759Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28567 bytes
+2026-12-30T02:36:11.679407Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.679528Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.679550Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.679563Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3238 bytes
+2026-12-30T02:36:11.679576Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18369 bytes
+2026-12-30T02:36:11.679589Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 170 bytes
+2026-12-30T02:36:11.679602Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2955 bytes
+2026-12-30T02:36:11.679615Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.679628Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28626 bytes
+2026-12-30T02:36:11.681830Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.681936Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.681960Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.681974Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3238 bytes
+2026-12-30T02:36:11.681987Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18377 bytes
+2026-12-30T02:36:11.681999Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 176 bytes
+2026-12-30T02:36:11.682012Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2874 bytes
+2026-12-30T02:36:11.682025Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.682038Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28712 bytes
+2026-12-30T02:36:11.684383Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.684477Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.684493Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.684503Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3251 bytes
+2026-12-30T02:36:11.684514Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18372 bytes
+2026-12-30T02:36:11.684525Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 178 bytes
+2026-12-30T02:36:11.684534Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2874 bytes
+2026-12-30T02:36:11.684544Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.684554Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28694 bytes
+2026-12-30T02:36:11.686337Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.686429Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.686443Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.686453Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3286 bytes
+2026-12-30T02:36:11.686463Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18356 bytes
+2026-12-30T02:36:11.686473Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 178 bytes
+2026-12-30T02:36:11.686483Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2873 bytes
+2026-12-30T02:36:11.686492Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.686647Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28740 bytes
+2026-12-30T02:36:11.688279Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.688366Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.688414Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.688456Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3286 bytes
+2026-12-30T02:36:11.688478Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18357 bytes
+2026-12-30T02:36:11.688486Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 178 bytes
+2026-12-30T02:36:11.688499Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2845 bytes
+2026-12-30T02:36:11.688508Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.688518Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28738 bytes
+2026-12-30T02:36:11.689900Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.690012Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.690025Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.690038Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:11.690047Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18310 bytes
+2026-12-30T02:36:11.690064Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 178 bytes
+2026-12-30T02:36:11.690074Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2817 bytes
+2026-12-30T02:36:11.690083Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.690198Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28853 bytes
+2026-12-30T02:36:11.692002Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.692104Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.692123Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.692138Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3269 bytes
+2026-12-30T02:36:11.692146Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18209 bytes
+2026-12-30T02:36:11.692155Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 185 bytes
+2026-12-30T02:36:11.692164Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2684 bytes
+2026-12-30T02:36:11.692177Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.692188Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28650 bytes
+2026-12-30T02:36:11.693650Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.693750Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.693757Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.693761Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3269 bytes
+2026-12-30T02:36:11.693764Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18191 bytes
+2026-12-30T02:36:11.693767Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 180 bytes
+2026-12-30T02:36:11.693770Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2842 bytes
+2026-12-30T02:36:11.693777Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.693781Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28652 bytes
+2026-12-30T02:36:11.694795Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.694867Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.694873Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.694877Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:11.694881Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18260 bytes
+2026-12-30T02:36:11.694884Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 180 bytes
+2026-12-30T02:36:11.694888Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2899 bytes
+2026-12-30T02:36:11.694891Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.694894Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28700 bytes
+2026-12-30T02:36:11.696530Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.696569Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.696576Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.696580Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:11.696582Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18260 bytes
+2026-12-30T02:36:11.696585Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 180 bytes
+2026-12-30T02:36:11.696588Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2845 bytes
+2026-12-30T02:36:11.696590Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.696594Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28745 bytes
+2026-12-30T02:36:11.697441Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.697551Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.697563Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.697567Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3281 bytes
+2026-12-30T02:36:11.697571Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18272 bytes
+2026-12-30T02:36:11.697573Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 183 bytes
+2026-12-30T02:36:11.697580Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2792 bytes
+2026-12-30T02:36:11.697584Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.697591Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28725 bytes
+2026-12-30T02:36:11.698512Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:11.698529Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:11.698534Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:11.698538Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 2865 bytes
+2026-12-30T02:36:11.698541Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 16057 bytes
+2026-12-30T02:36:11.698544Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 160 bytes
+2026-12-30T02:36:11.698547Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2453 bytes
+2026-12-30T02:36:11.698551Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:11.698554Z  INFO loro_internal::oplog::change_store::block_encode:   values: 25222 bytes
+2026-12-30T02:36:13.798389Z  INFO bae_shell::shell: the window was drawn 202 times in 60 s without input: bae-ui-motion/src/viewer/mod.rs:1969 202×, bae/src/ui/workspace.rs:1720 200×, bae/src/shell/mod.rs:5943 182×, egui-0.36.2/src/context.rs:538 84×, bae-ui-motion/src/thumbnails/items.rs:252 30×
+2026-12-30T02:36:50.047971Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.048635Z  INFO loro_internal::oplog::change_store::block_encode:   header 25 bytes
+2026-12-30T02:36:50.048694Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.048712Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 6 bytes
+2026-12-30T02:36:50.048729Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 6 bytes
+2026-12-30T02:36:50.048747Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 0 bytes
+2026-12-30T02:36:50.048765Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 18 bytes
+2026-12-30T02:36:50.048781Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.048798Z  INFO loro_internal::oplog::change_store::block_encode:   values: 5765 bytes
+2026-12-30T02:36:50.050267Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.050337Z  INFO loro_internal::oplog::change_store::block_encode:   header 25 bytes
+2026-12-30T02:36:50.050361Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.050378Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 1378 bytes
+2026-12-30T02:36:50.050395Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 7765 bytes
+2026-12-30T02:36:50.050412Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 66 bytes
+2026-12-30T02:36:50.050430Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 1201 bytes
+2026-12-30T02:36:50.050448Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.050466Z  INFO loro_internal::oplog::change_store::block_encode:   values: 14851 bytes
+2026-12-30T02:36:50.052854Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.052934Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.052958Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.052975Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3281 bytes
+2026-12-30T02:36:50.052993Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18272 bytes
+2026-12-30T02:36:50.053023Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 173 bytes
+2026-12-30T02:36:50.053044Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2792 bytes
+2026-12-30T02:36:50.053063Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.053081Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28617 bytes
+2026-12-30T02:36:50.055206Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.055270Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.055288Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.055299Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3287 bytes
+2026-12-30T02:36:50.055312Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18301 bytes
+2026-12-30T02:36:50.055325Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 170 bytes
+2026-12-30T02:36:50.055338Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2817 bytes
+2026-12-30T02:36:50.055350Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.055363Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28631 bytes
+2026-12-30T02:36:50.057130Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.057188Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.057205Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.057217Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.057269Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18370 bytes
+2026-12-30T02:36:50.057287Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 170 bytes
+2026-12-30T02:36:50.057299Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2901 bytes
+2026-12-30T02:36:50.057311Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.057325Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28704 bytes
+2026-12-30T02:36:50.059102Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.059162Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.059175Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.059185Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.059194Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18376 bytes
+2026-12-30T02:36:50.059203Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 170 bytes
+2026-12-30T02:36:50.059213Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2847 bytes
+2026-12-30T02:36:50.059222Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.059231Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28794 bytes
+2026-12-30T02:36:50.060750Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.060831Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.060843Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.060853Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.060863Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18372 bytes
+2026-12-30T02:36:50.060872Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 176 bytes
+2026-12-30T02:36:50.060883Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2847 bytes
+2026-12-30T02:36:50.060894Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.060907Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28804 bytes
+2026-12-30T02:36:50.062530Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.062616Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.062633Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.062643Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3286 bytes
+2026-12-30T02:36:50.062653Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18343 bytes
+2026-12-30T02:36:50.062663Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 178 bytes
+2026-12-30T02:36:50.062686Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2846 bytes
+2026-12-30T02:36:50.062706Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.062717Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28831 bytes
+2026-12-30T02:36:50.064310Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.064370Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.064386Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.064396Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3286 bytes
+2026-12-30T02:36:50.064406Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18357 bytes
+2026-12-30T02:36:50.064416Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 178 bytes
+2026-12-30T02:36:50.064426Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2845 bytes
+2026-12-30T02:36:50.064480Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.064493Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28846 bytes
+2026-12-30T02:36:50.066007Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.066067Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.066082Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.066091Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:50.066101Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18310 bytes
+2026-12-30T02:36:50.066111Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 178 bytes
+2026-12-30T02:36:50.066121Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2817 bytes
+2026-12-30T02:36:50.066133Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.066152Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28973 bytes
+2026-12-30T02:36:50.067685Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.067765Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.067783Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.067793Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3262 bytes
+2026-12-30T02:36:50.067803Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18209 bytes
+2026-12-30T02:36:50.067813Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 181 bytes
+2026-12-30T02:36:50.067823Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2818 bytes
+2026-12-30T02:36:50.067833Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.067843Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28779 bytes
+2026-12-30T02:36:50.069572Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.069631Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.069644Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.069654Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3263 bytes
+2026-12-30T02:36:50.069665Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18162 bytes
+2026-12-30T02:36:50.069675Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 179 bytes
+2026-12-30T02:36:50.069686Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2759 bytes
+2026-12-30T02:36:50.069697Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.069715Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28762 bytes
+2026-12-30T02:36:50.071151Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.071183Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.071196Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.071206Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:50.071215Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18260 bytes
+2026-12-30T02:36:50.071226Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 180 bytes
+2026-12-30T02:36:50.071236Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2980 bytes
+2026-12-30T02:36:50.071255Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.071266Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28808 bytes
+2026-12-30T02:36:50.072681Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.072737Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.072751Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.072760Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:50.072770Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18260 bytes
+2026-12-30T02:36:50.072780Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 180 bytes
+2026-12-30T02:36:50.072792Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2926 bytes
+2026-12-30T02:36:50.072810Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.072822Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28810 bytes
+2026-12-30T02:36:50.074229Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.074261Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.074275Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.074284Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:50.074293Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18272 bytes
+2026-12-30T02:36:50.074303Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 183 bytes
+2026-12-30T02:36:50.074313Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2844 bytes
+2026-12-30T02:36:50.074323Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.074337Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28778 bytes
+2026-12-30T02:36:50.075704Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.075736Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.075749Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.075758Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3281 bytes
+2026-12-30T02:36:50.075767Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18272 bytes
+2026-12-30T02:36:50.075777Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 184 bytes
+2026-12-30T02:36:50.075788Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2788 bytes
+2026-12-30T02:36:50.075806Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.075818Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28762 bytes
+2026-12-30T02:36:50.077217Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.077248Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.077261Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.077270Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.077279Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18370 bytes
+2026-12-30T02:36:50.077290Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 182 bytes
+2026-12-30T02:36:50.077301Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2982 bytes
+2026-12-30T02:36:50.077319Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.077331Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28812 bytes
+2026-12-30T02:36:50.078735Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.078776Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.078790Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.078818Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.078829Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18376 bytes
+2026-12-30T02:36:50.078843Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 182 bytes
+2026-12-30T02:36:50.078866Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2874 bytes
+2026-12-30T02:36:50.078936Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.078955Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28825 bytes
+2026-12-30T02:36:50.080369Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.080410Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.080423Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.080433Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.080442Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18372 bytes
+2026-12-30T02:36:50.080453Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 182 bytes
+2026-12-30T02:36:50.080463Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2874 bytes
+2026-12-30T02:36:50.080476Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.080487Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28804 bytes
+2026-12-30T02:36:50.081897Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.081928Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.081942Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.081951Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.081960Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18372 bytes
+2026-12-30T02:36:50.081970Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 182 bytes
+2026-12-30T02:36:50.081981Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2873 bytes
+2026-12-30T02:36:50.082000Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.082011Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28831 bytes
+2026-12-30T02:36:50.083397Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.083429Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.083442Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.083451Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3280 bytes
+2026-12-30T02:36:50.083460Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18320 bytes
+2026-12-30T02:36:50.083471Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 186 bytes
+2026-12-30T02:36:50.083481Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2846 bytes
+2026-12-30T02:36:50.083499Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.083511Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28879 bytes
+2026-12-30T02:36:50.084891Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.084922Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.084935Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.084944Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3280 bytes
+2026-12-30T02:36:50.084954Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18347 bytes
+2026-12-30T02:36:50.084963Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 184 bytes
+2026-12-30T02:36:50.085049Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2817 bytes
+2026-12-30T02:36:50.085075Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.085088Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28962 bytes
+2026-12-30T02:36:50.086505Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.086537Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.086551Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.086560Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3268 bytes
+2026-12-30T02:36:50.086570Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18720 bytes
+2026-12-30T02:36:50.086580Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 184 bytes
+2026-12-30T02:36:50.086594Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2843 bytes
+2026-12-30T02:36:50.086604Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.086615Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28919 bytes
+2026-12-30T02:36:50.087996Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.088033Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.088046Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.088055Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3263 bytes
+2026-12-30T02:36:50.088065Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18648 bytes
+2026-12-30T02:36:50.088075Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 187 bytes
+2026-12-30T02:36:50.088086Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2765 bytes
+2026-12-30T02:36:50.088099Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.088110Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28809 bytes
+2026-12-30T02:36:50.089508Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.089540Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.089553Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.089562Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3275 bytes
+2026-12-30T02:36:50.089571Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18714 bytes
+2026-12-30T02:36:50.089580Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 184 bytes
+2026-12-30T02:36:50.089589Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2869 bytes
+2026-12-30T02:36:50.089598Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.089608Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28838 bytes
+2026-12-30T02:36:50.091004Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.091037Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.091050Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.091059Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:50.091068Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18748 bytes
+2026-12-30T02:36:50.091078Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 188 bytes
+2026-12-30T02:36:50.091089Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2953 bytes
+2026-12-30T02:36:50.091107Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.091119Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28870 bytes
+2026-12-30T02:36:50.092624Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.092662Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.092676Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.092685Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3280 bytes
+2026-12-30T02:36:50.092695Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18797 bytes
+2026-12-30T02:36:50.092705Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 186 bytes
+2026-12-30T02:36:50.092716Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2872 bytes
+2026-12-30T02:36:50.092734Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.092746Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28858 bytes
+2026-12-30T02:36:50.094206Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.094245Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.094258Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.094268Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3281 bytes
+2026-12-30T02:36:50.094277Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18761 bytes
+2026-12-30T02:36:50.094287Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 189 bytes
+2026-12-30T02:36:50.094306Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2793 bytes
+2026-12-30T02:36:50.094318Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.094329Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28809 bytes
+2026-12-30T02:36:50.095747Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.095780Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.095793Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.095802Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3293 bytes
+2026-12-30T02:36:50.095812Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18827 bytes
+2026-12-30T02:36:50.095822Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 186 bytes
+2026-12-30T02:36:50.095832Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2871 bytes
+2026-12-30T02:36:50.095841Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.095852Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28838 bytes
+2026-12-30T02:36:50.097398Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.097493Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.097508Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.097518Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.097527Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18861 bytes
+2026-12-30T02:36:50.097537Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 188 bytes
+2026-12-30T02:36:50.097547Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2955 bytes
+2026-12-30T02:36:50.097557Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.097568Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28871 bytes
+2026-12-30T02:36:50.099051Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.099083Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.099125Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.099135Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.099146Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18869 bytes
+2026-12-30T02:36:50.099158Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 188 bytes
+2026-12-30T02:36:50.099180Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2874 bytes
+2026-12-30T02:36:50.099192Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.099202Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28874 bytes
+2026-12-30T02:36:50.100659Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.100691Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.100704Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.100714Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.100723Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18864 bytes
+2026-12-30T02:36:50.100731Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 188 bytes
+2026-12-30T02:36:50.100740Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2874 bytes
+2026-12-30T02:36:50.100749Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.100758Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28856 bytes
+2026-12-30T02:36:50.102179Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.102211Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.102224Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.102255Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3286 bytes
+2026-12-30T02:36:50.102285Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18847 bytes
+2026-12-30T02:36:50.102297Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 188 bytes
+2026-12-30T02:36:50.102308Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2873 bytes
+2026-12-30T02:36:50.102319Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.102338Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28902 bytes
+2026-12-30T02:36:50.103738Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.103769Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.103782Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.103792Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3286 bytes
+2026-12-30T02:36:50.103801Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18848 bytes
+2026-12-30T02:36:50.103811Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 188 bytes
+2026-12-30T02:36:50.103822Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2845 bytes
+2026-12-30T02:36:50.103840Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.103852Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28900 bytes
+2026-12-30T02:36:50.105250Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.105284Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.105298Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.105307Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:50.105316Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18799 bytes
+2026-12-30T02:36:50.105354Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 192 bytes
+2026-12-30T02:36:50.105367Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2817 bytes
+2026-12-30T02:36:50.105376Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.105386Z  INFO loro_internal::oplog::change_store::block_encode:   values: 29015 bytes
+2026-12-30T02:36:50.106769Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.106813Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.106826Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.106836Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3269 bytes
+2026-12-30T02:36:50.106845Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18696 bytes
+2026-12-30T02:36:50.106855Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 193 bytes
+2026-12-30T02:36:50.106866Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2684 bytes
+2026-12-30T02:36:50.106876Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.106886Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28814 bytes
+2026-12-30T02:36:50.108303Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.108335Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.108348Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.108358Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3269 bytes
+2026-12-30T02:36:50.108367Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18678 bytes
+2026-12-30T02:36:50.108377Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 190 bytes
+2026-12-30T02:36:50.108388Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2842 bytes
+2026-12-30T02:36:50.108406Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.108418Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28814 bytes
+2026-12-30T02:36:50.109851Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.109883Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.109896Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.109905Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:50.109915Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18749 bytes
+2026-12-30T02:36:50.109925Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 190 bytes
+2026-12-30T02:36:50.109935Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2899 bytes
+2026-12-30T02:36:50.109953Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.109965Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28863 bytes
+2026-12-30T02:36:50.111399Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.111432Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.111446Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.111455Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:50.111464Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18749 bytes
+2026-12-30T02:36:50.111474Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 190 bytes
+2026-12-30T02:36:50.111485Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2845 bytes
+2026-12-30T02:36:50.111503Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.111543Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28916 bytes
+2026-12-30T02:36:50.112943Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.112976Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.112989Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.112999Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3281 bytes
+2026-12-30T02:36:50.113008Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18761 bytes
+2026-12-30T02:36:50.113019Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 197 bytes
+2026-12-30T02:36:50.113030Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2792 bytes
+2026-12-30T02:36:50.113048Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.113060Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28943 bytes
+2026-12-30T02:36:50.114462Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.114495Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.114509Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.114518Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3287 bytes
+2026-12-30T02:36:50.114527Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18791 bytes
+2026-12-30T02:36:50.114538Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 192 bytes
+2026-12-30T02:36:50.114548Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2817 bytes
+2026-12-30T02:36:50.114568Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.114580Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28922 bytes
+2026-12-30T02:36:50.115956Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.115988Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.116001Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.116010Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.116019Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18862 bytes
+2026-12-30T02:36:50.116030Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 192 bytes
+2026-12-30T02:36:50.116041Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2901 bytes
+2026-12-30T02:36:50.116063Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.116076Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28975 bytes
+2026-12-30T02:36:50.117461Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.117492Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.117505Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.117514Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.117524Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18868 bytes
+2026-12-30T02:36:50.117534Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 192 bytes
+2026-12-30T02:36:50.117544Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2847 bytes
+2026-12-30T02:36:50.117562Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.117574Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28987 bytes
+2026-12-30T02:36:50.118944Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.118976Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.119014Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.119037Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.119049Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18864 bytes
+2026-12-30T02:36:50.119059Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 194 bytes
+2026-12-30T02:36:50.119069Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2847 bytes
+2026-12-30T02:36:50.119082Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.119092Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28966 bytes
+2026-12-30T02:36:50.120465Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.120498Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.120511Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.120521Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3286 bytes
+2026-12-30T02:36:50.120530Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18834 bytes
+2026-12-30T02:36:50.120540Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 195 bytes
+2026-12-30T02:36:50.120551Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2846 bytes
+2026-12-30T02:36:50.120573Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.120585Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28994 bytes
+2026-12-30T02:36:50.121978Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.122012Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.122025Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.122035Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3286 bytes
+2026-12-30T02:36:50.122044Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18848 bytes
+2026-12-30T02:36:50.122054Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 194 bytes
+2026-12-30T02:36:50.122064Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2845 bytes
+2026-12-30T02:36:50.122077Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.122088Z  INFO loro_internal::oplog::change_store::block_encode:   values: 29009 bytes
+2026-12-30T02:36:50.123508Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.123540Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.123553Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.123562Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:50.123571Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18799 bytes
+2026-12-30T02:36:50.123581Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 194 bytes
+2026-12-30T02:36:50.123591Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2817 bytes
+2026-12-30T02:36:50.123609Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.123622Z  INFO loro_internal::oplog::change_store::block_encode:   values: 29135 bytes
+2026-12-30T02:36:50.125010Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.125043Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.125056Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.125066Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3262 bytes
+2026-12-30T02:36:50.125105Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18696 bytes
+2026-12-30T02:36:50.125118Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 197 bytes
+2026-12-30T02:36:50.125127Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2818 bytes
+2026-12-30T02:36:50.125136Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.125147Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28941 bytes
+2026-12-30T02:36:50.126530Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.126564Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.126578Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.126587Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3263 bytes
+2026-12-30T02:36:50.126596Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18648 bytes
+2026-12-30T02:36:50.126606Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 198 bytes
+2026-12-30T02:36:50.126617Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2759 bytes
+2026-12-30T02:36:50.126635Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.126647Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28925 bytes
+2026-12-30T02:36:50.128029Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.128060Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.128074Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.128083Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:50.128092Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18749 bytes
+2026-12-30T02:36:50.128102Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 196 bytes
+2026-12-30T02:36:50.128112Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2980 bytes
+2026-12-30T02:36:50.128131Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.128143Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28971 bytes
+2026-12-30T02:36:50.129541Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.129573Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.129586Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.129595Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:50.129604Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18749 bytes
+2026-12-30T02:36:50.129614Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 196 bytes
+2026-12-30T02:36:50.129624Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2926 bytes
+2026-12-30T02:36:50.129647Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.129660Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28972 bytes
+2026-12-30T02:36:50.131079Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.131111Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.131124Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.131133Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3274 bytes
+2026-12-30T02:36:50.131142Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18761 bytes
+2026-12-30T02:36:50.131152Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 199 bytes
+2026-12-30T02:36:50.131163Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2844 bytes
+2026-12-30T02:36:50.131182Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.131194Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28940 bytes
+2026-12-30T02:36:50.132686Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.132732Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.132746Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.132755Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3281 bytes
+2026-12-30T02:36:50.132765Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18761 bytes
+2026-12-30T02:36:50.132775Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 196 bytes
+2026-12-30T02:36:50.132787Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2788 bytes
+2026-12-30T02:36:50.132811Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.132824Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28925 bytes
+2026-12-30T02:36:50.134330Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.134375Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.134389Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.134398Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.134408Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18862 bytes
+2026-12-30T02:36:50.134418Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 200 bytes
+2026-12-30T02:36:50.134432Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2982 bytes
+2026-12-30T02:36:50.134441Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.134453Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28975 bytes
+2026-12-30T02:36:50.135921Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.135968Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.135979Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.135988Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.135997Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18868 bytes
+2026-12-30T02:36:50.136006Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 198 bytes
+2026-12-30T02:36:50.136016Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2874 bytes
+2026-12-30T02:36:50.136025Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.136034Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28987 bytes
+2026-12-30T02:36:50.137537Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.137592Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.137606Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.137615Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.137625Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18864 bytes
+2026-12-30T02:36:50.137634Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 198 bytes
+2026-12-30T02:36:50.137645Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2874 bytes
+2026-12-30T02:36:50.137655Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.137674Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28966 bytes
+2026-12-30T02:36:50.139124Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.139165Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.139178Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.139188Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 3292 bytes
+2026-12-30T02:36:50.139197Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 18864 bytes
+2026-12-30T02:36:50.139207Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 198 bytes
+2026-12-30T02:36:50.139218Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 2873 bytes
+2026-12-30T02:36:50.139230Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.139252Z  INFO loro_internal::oplog::change_store::block_encode:   values: 28994 bytes
+2026-12-30T02:36:50.139837Z  INFO loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T02:36:50.139867Z  INFO loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T02:36:50.139880Z  INFO loro_internal::oplog::change_store::block_encode:   change_meta 84 bytes
+2026-12-30T02:36:50.139889Z  INFO loro_internal::oplog::change_store::block_encode:   cids: 31 bytes
+2026-12-30T02:36:50.139898Z  INFO loro_internal::oplog::change_store::block_encode:   keys: 313 bytes
+2026-12-30T02:36:50.139909Z  INFO loro_internal::oplog::change_store::block_encode:   positions: 0 bytes
+2026-12-30T02:36:50.139919Z  INFO loro_internal::oplog::change_store::block_encode:   ops: 36 bytes
+2026-12-30T02:36:50.139941Z  INFO loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T02:36:50.139953Z  INFO loro_internal::oplog::change_store::block_encode:   values: 415 bytes

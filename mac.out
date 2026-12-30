@@ -1,0 +1,55 @@
+hidden for the test: nothing
+pid 17800
+prepared after 21 s
+in front, once: True
+window [44, 0, 30, 1024, 681, 0]
+{"changed":[],"ok":true,"output":{"error":"Error at line 1: replaceProject requires the application window","name":"script","result":null},"sublayers":[]}
+scene made
+167 ['BAE - Untitled Project *', 'BAE - Untitled Project *', 'Close', 'Minimize', 'Zoom', 'Home', 'Selection Tool', 'Hand Tool', 'Zoom Tool', 'Orbit Around Cursor Tool', 'Pan Under Cursor Tool', 'Dolly Towards Cursor Tool', 'Rotation Tool', 'Pan Behind (Anchor Point) Tool', 'Rectangle Tool', 'Cube Tool', 'Pen Tool', 'Horizontal Type Tool', 'Brush Tool', 'Clone Stamp Tool', 'Eraser Tool', 'Object Matte Tool', 'Puppet Position Pin Tool', 'Local Axis Mode', 'World Axis Mode', 'View Axis Mode', 'Snapping', 'Snap to edges extended beyond layer bounds', 'Snap to features inside collapsed compositions and text layers', 'Default', 'Review', 'Learn', 'Small Screen', 'Standard', 'Workspace Menu', 'Resize Panels · Project / Composition TEXT', 'Resize Panels · Project / Timeline TEXT', 'Resize Panels · Project / Preview', 'Resize Panels · Preview / Properties: No Selection', 'Project', 'Project · Close Panel', 'Project · Panel Menu', 'Effect Controls (none)', 'Effect Controls (none) · Close Panel', 'Project · More Panels', 'Project', 'Search', 'Search Filters', 'Project Columns · Name', 'Project Columns · Label', 'Project Columns · Type', 'Column Width · Name', 'Column Width · Label', 'TEXT', 'Project Items', 'Scroll Project Columns', 'Interpret Footage', 'New Folder', 'New Composition', 'Click to open Project Settings and adjust project render settings.']
+the comp: [np.int64(168), np.int64(174), np.float64(0.83)] ratio 1.001
+1 Point @60,160 text 蒙版测试文字 80
+    
+2 Box @300,280 text 段落文字也要能画蒙版，换行以后不能跑。 32
+    
+STEP 27 s 
+the system's double-click time: 500.0 ms
+26.2.1x2
+== layers 12
+== U U 200 ms apart, busy for 0 [] UU 
+== U U 200 ms apart, busy for 1200 [1.2] closed WRONG
+== U U 420 ms apart, busy for 0 [] closed WRONG
+== U U 420 ms apart, busy for 1200 [1.2] closed WRONG
+== U U 470 ms apart, busy for 0 [] closed WRONG
+== U U 470 ms apart, busy for 1200 [1.2] closed WRONG
+== U U 620 ms apart, busy for 0 [] closed 
+== U U 620 ms apart, busy for 1200 [1.21] closed 
+== U U 800 ms apart, busy for 0 [] closed 
+== U U 800 ms apart, busy for 1200 [1.2] closed 
+[('OTHER', 1, 287, 160, 306)]
+== double-click 200 ms apart, busy for 0 [] opened  OTHER
+   OTHER IS OPEN BEFORE THE CLICK: ['OTHER', 'Timeline OTHER', 'Timeline OTHER · Close']
+== double-click 200 ms apart, busy for 1200 [1.2] opened  TEXT
+   OTHER IS OPEN BEFORE THE CLICK: ['OTHER', 'Timeline OTHER', 'Timeline OTHER · Close']
+== double-click 420 ms apart, busy for 0 [] opened  TEXT
+   OTHER IS OPEN BEFORE THE CLICK: ['OTHER', 'Timeline OTHER', 'Timeline OTHER · Close']
+== double-click 420 ms apart, busy for 1200 [1.2] opened  TEXT
+   OTHER IS OPEN BEFORE THE CLICK: ['OTHER', 'Timeline OTHER', 'Timeline OTHER · Close']
+== double-click 620 ms apart, busy for 0 [] opened WRONG TEXT
+   OTHER IS OPEN BEFORE THE CLICK: ['OTHER', 'Timeline OTHER', 'Timeline OTHER · Close']
+== double-click 620 ms apart, busy for 1200 [1.2] opened WRONG TEXT
+   OTHER IS OPEN BEFORE THE CLICK: ['OTHER', 'Timeline OTHER', 'Timeline OTHER · Close']
+== double-click 800 ms apart, busy for 0 [] opened WRONG TEXT
+   OTHER IS OPEN BEFORE THE CLICK: ['OTHER', 'Timeline OTHER', 'Timeline OTHER · Close']
+== double-click 800 ms apart, busy for 1200 [1.2] opened WRONG TEXT
+== layers 400
+   the frame of U took about 0.00 s
+== U U 120 ms apart, really 400 layers: UU 
+== U U 300 ms apart, really 400 layers: UU 
+== U U 420 ms apart, really 400 layers: closed WRONG
+== layers 1500
+   the frame of U took about 0.01 s
+== U U 120 ms apart, really 1500 layers: UU 
+== U U 300 ms apart, really 1500 layers: UU 
+== U U 420 ms apart, really 1500 layers: closed WRONG
+STEP 28 s 
+ended None 
