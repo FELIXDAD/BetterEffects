@@ -146,6 +146,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn overlapping_times_survive_a_change_of_main_input() {
+        let earlier = InputKey {
+            content: 8,
+            at: (512, 768),
+            ..key()
+        };
+        let later = InputKey {
+            content: 9,
+            at: (1024, 1280),
+            ..key()
+        };
+        let mut last = LastInput::default();
+        last.hold(key(), 1);
+        last.hold(earlier, 2);
+        last.hold(later, 3);
+
+        let next = InputKey {
+            content: 10,
+            ..key()
+        };
+        assert!(!last.holds(&next));
+        assert!(last.holds(&earlier));
+        assert!(last.holds(&later));
+        assert!(last.holds(&key()));
+        assert!(!last.holds(&InputKey {
+            memory: 2,
+            ..earlier
+        }));
+        assert!(!last.holds(&InputKey {
+            at: later.at,
+            ..earlier
+        }));
+        last.forget();
+        assert!(!last.holds(&earlier));
+    }
+
     /// Dragging: the same input is written once; another picture, process,
     /// place, depth, size or alpha writes it again.
     #[test]
