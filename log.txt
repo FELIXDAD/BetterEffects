@@ -1,0 +1,329 @@
+OF e4a68d289999d4fa654078b844d4a21e0792222c
+### cargo clippy --locked --no-deps --all-targets --target x86_64-pc-windows-msvc -p bae-prefs -p bae-ui -p bae-ui-motion -p bae-ui-collab -p bae-shell -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 55.07s
+### EXIT 0
+### win took 56 s
+### cargo clippy --locked --no-deps --all-targets --target aarch64-apple-darwin -p bae-prefs -p bae-ui -p bae-ui-motion -p bae-ui-collab -p bae-shell -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 54.90s
+### EXIT 0
+### mac took 55 s
+### python3 -I uisize/linux.py
+made for Linux
+### EXIT 0
+### cargo build -p bae -p bae-gpu --features bae-gpu/vulkan
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1019:12
+     |
+1019 | pub struct PageCalls {
+     |            ^^^^^^^^^
+
+warning: methods `post` and `call` are never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1028:12
+     |
+1026 | impl PageCalls {
+     | -------------- methods in this implementation
+1027 |     /// The page posted `message`: the shell takes it when woken.
+1028 |     pub fn post(&self, message: String) {
+     |            ^^^^
+...
+1035 |     pub fn call(&self, path: &str, body: &[u8]) -> Option<serde_json::Value> {
+     |            ^^^^
+
+warning: multiple associated items are never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1051:12
+     |
+1050 | impl HostCalls {
+     | -------------- associated items in this implementation
+1051 |     pub fn page(self: &Arc<Self>, panel: &PanelId, node: bool) -> Arc<PageCalls> {
+     |            ^^^^
+...
+1068 |     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+     |            ^^^
+...
+1079 |     pub fn moving_stored(self, file: PathBuf) -> Self {
+     |            ^^^^^^^^^^^^^
+...
+1087 |     pub fn wants_stored(&self) -> bool {
+     |            ^^^^^^^^^^^^
+...
+1092 |     pub fn keep_stored(&self, items: &std::collections::BTreeMap<String, String>) {
+     |            ^^^^^^^^^^^
+...
+1103 |     pub fn take_posted(&self) -> Vec<(PanelId, String)> {
+     |            ^^^^^^^^^^^
+...
+1108 |     pub fn take_outbox(&self) -> Vec<(PanelId, String)> {
+     |            ^^^^^^^^^^^
+...
+1114 |     pub fn call(&self, panel: &PanelId, path: &str, body: &[u8]) -> Option<serde_json::Value> {
+     |            ^^^^
+
+warning: function `computer` is never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1164:4
+     |
+1164 | fn computer() -> serde_json::Value {
+     |    ^^^^^^^^
+
+warning: method `process` is never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1234:8
+     |
+1233 | impl HostCalls {
+     | -------------- method in this implementation
+1234 |     fn process(&self, panel: &PanelId, op: &str, args: &serde_json::Value) -> serde_json::Value {
+     |        ^^^^^^^
+
+warning: function `page_file` is never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1325:8
+     |
+1325 | pub fn page_file(bundle: &std::path::Path, path: &str) -> Option<(Vec<u8>, &'static str)> {
+     |        ^^^^^^^^^
+
+warning: function `local_file` is never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1340:8
+     |
+1340 | pub fn local_file(encoded: &str) -> Option<(Vec<u8>, &'static str)> {
+     |        ^^^^^^^^^^
+
+warning: function `content_type` is never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1345:4
+     |
+1345 | fn content_type(file: &std::path::Path) -> &'static str {
+     |    ^^^^^^^^^^^^
+
+warning: function `percent_decode` is never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1371:4
+     |
+1371 | fn percent_decode(text: &str) -> String {
+     |    ^^^^^^^^^^^^^^
+
+warning: variant `AexScript` is never constructed
+   --> crates/bae-shell/../../apps/bae/src/shell/mod.rs:291:5
+    |
+247 | enum UserEvent {
+    |      --------- variant in this enum
+...
+291 |     AexScript,
+    |     ^^^^^^^^^
+    |
+    = note: `UserEvent` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: function `before_the_first` is never used
+ --> crates/bae-shell/../../apps/bae/src/shell/cep_cut.rs:6:8
+  |
+6 | pub fn before_the_first() {
+  |        ^^^^^^^^^^^^^^^^
+
+warning: function `apply` is never used
+  --> crates/bae-shell/../../apps/bae/src/shell/cep_cut.rs:14:8
+   |
+14 | pub fn apply(webview: &wry::WebView, size: [f64; 2], holes: &[[f64; 4]], inert: bool) {
+   |        ^^^^^
+
+warning: function `forget` is never used
+  --> crates/bae-shell/../../apps/bae/src/shell/cep_cut.rs:19:8
+   |
+19 | pub fn forget(webview: &wry::WebView) {
+   |        ^^^^^^
+
+warning: function `apply` is never used
+   --> crates/bae-shell/../../apps/bae/src/shell/cep_cut.rs:242:12
+    |
+242 |     pub fn apply(_: &wry::WebView, _: [f64; 2], _: &[[f64; 4]], _: bool) {}
+    |            ^^^^^
+
+warning: function `forget` is never used
+   --> crates/bae-shell/../../apps/bae/src/shell/cep_cut.rs:243:12
+    |
+243 |     pub fn forget(_: &wry::WebView) {}
+    |            ^^^^^^
+
+warning: function `title_theme` is never used
+   --> crates/bae-shell/../../apps/bae/src/shell/menu.rs:397:15
+    |
+397 | pub(super) fn title_theme(light: bool) -> winit::window::Theme {
+    |               ^^^^^^^^^^^
+
+warning: field `menu` is never read
+   --> crates/bae-shell/../../apps/bae/src/shell/menu.rs:438:5
+    |
+437 | pub struct AppMenu {
+    |            ------- field in this struct
+438 |     menu: Menu,
+    |     ^^^^
+
+warning: method `take_invocations` is never used
+    --> crates/bae-shell/../../apps/bae/src/ui/workspace.rs:1514:12
+     |
+ 530 | impl Workspace {
+     | -------------- method in this implementation
+...
+1514 |     pub fn take_invocations(&mut self) -> Vec<Invocation> {
+     |            ^^^^^^^^^^^^^^^^
+
+warning: `bae-shell` (lib) generated 39 warnings (run `cargo fix --lib -p bae-shell` to apply 2 suggestions)
+    Finished `dev` profile [unoptimized] target(s) in 1m 51s
+### EXIT 0
+before is 72eb0efba87f21e07cbecf1365a506ac039b46ff
+### python3 -I uisize/linux.py
+made for Linux
+### EXIT 0
+### cargo build -p bae -p bae-gpu --features bae-gpu/vulkan
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1011:12
+     |
+1011 | pub struct PageCalls {
+     |            ^^^^^^^^^
+
+warning: methods `post` and `call` are never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1020:12
+     |
+1018 | impl PageCalls {
+     | -------------- methods in this implementation
+1019 |     /// The page posted `message`: the shell takes it when woken.
+1020 |     pub fn post(&self, message: String) {
+     |            ^^^^
+...
+1027 |     pub fn call(&self, path: &str, body: &[u8]) -> Option<serde_json::Value> {
+     |            ^^^^
+
+warning: multiple associated items are never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1043:12
+     |
+1042 | impl HostCalls {
+     | -------------- associated items in this implementation
+1043 |     pub fn page(self: &Arc<Self>, panel: &PanelId, node: bool) -> Arc<PageCalls> {
+     |            ^^^^
+...
+1060 |     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+     |            ^^^
+...
+1071 |     pub fn moving_stored(self, file: PathBuf) -> Self {
+     |            ^^^^^^^^^^^^^
+...
+1079 |     pub fn wants_stored(&self) -> bool {
+     |            ^^^^^^^^^^^^
+...
+1084 |     pub fn keep_stored(&self, items: &std::collections::BTreeMap<String, String>) {
+     |            ^^^^^^^^^^^
+...
+1095 |     pub fn take_posted(&self) -> Vec<(PanelId, String)> {
+     |            ^^^^^^^^^^^
+...
+1100 |     pub fn take_outbox(&self) -> Vec<(PanelId, String)> {
+     |            ^^^^^^^^^^^
+...
+1106 |     pub fn call(&self, panel: &PanelId, path: &str, body: &[u8]) -> Option<serde_json::Value> {
+     |            ^^^^
+
+warning: function `computer` is never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1156:4
+     |
+1156 | fn computer() -> serde_json::Value {
+     |    ^^^^^^^^
+
+warning: method `process` is never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1226:8
+     |
+1225 | impl HostCalls {
+     | -------------- method in this implementation
+1226 |     fn process(&self, panel: &PanelId, op: &str, args: &serde_json::Value) -> serde_json::Value {
+     |        ^^^^^^^
+
+warning: function `page_file` is never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1317:8
+     |
+1317 | pub fn page_file(bundle: &std::path::Path, path: &str) -> Option<(Vec<u8>, &'static str)> {
+     |        ^^^^^^^^^
+
+warning: function `local_file` is never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1332:8
+     |
+1332 | pub fn local_file(encoded: &str) -> Option<(Vec<u8>, &'static str)> {
+     |        ^^^^^^^^^^
+
+warning: function `content_type` is never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1337:4
+     |
+1337 | fn content_type(file: &std::path::Path) -> &'static str {
+     |    ^^^^^^^^^^^^
+
+warning: function `percent_decode` is never used
+    --> crates/bae-shell/../../apps/bae/src/cep.rs:1363:4
+     |
+1363 | fn percent_decode(text: &str) -> String {
+     |    ^^^^^^^^^^^^^^
+
+warning: variant `AexScript` is never constructed
+   --> crates/bae-shell/../../apps/bae/src/shell/mod.rs:289:5
+    |
+245 | enum UserEvent {
+    |      --------- variant in this enum
+...
+289 |     AexScript,
+    |     ^^^^^^^^^
+    |
+    = note: `UserEvent` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: function `before_the_first` is never used
+ --> crates/bae-shell/../../apps/bae/src/shell/cep_cut.rs:6:8
+  |
+6 | pub fn before_the_first() {
+  |        ^^^^^^^^^^^^^^^^
+
+warning: function `apply` is never used
+  --> crates/bae-shell/../../apps/bae/src/shell/cep_cut.rs:14:8
+   |
+14 | pub fn apply(webview: &wry::WebView, size: [f64; 2], holes: &[[f64; 4]], inert: bool) {
+   |        ^^^^^
+
+warning: function `forget` is never used
+  --> crates/bae-shell/../../apps/bae/src/shell/cep_cut.rs:19:8
+   |
+19 | pub fn forget(webview: &wry::WebView) {
+   |        ^^^^^^
+
+warning: function `apply` is never used
+   --> crates/bae-shell/../../apps/bae/src/shell/cep_cut.rs:242:12
+    |
+242 |     pub fn apply(_: &wry::WebView, _: [f64; 2], _: &[[f64; 4]], _: bool) {}
+    |            ^^^^^
+
+warning: function `forget` is never used
+   --> crates/bae-shell/../../apps/bae/src/shell/cep_cut.rs:243:12
+    |
+243 |     pub fn forget(_: &wry::WebView) {}
+    |            ^^^^^^
+
+warning: function `title_theme` is never used
+   --> crates/bae-shell/../../apps/bae/src/shell/menu.rs:397:15
+    |
+397 | pub(super) fn title_theme(light: bool) -> winit::window::Theme {
+    |               ^^^^^^^^^^^
+
+warning: field `menu` is never read
+   --> crates/bae-shell/../../apps/bae/src/shell/menu.rs:438:5
+    |
+437 | pub struct AppMenu {
+    |            ------- field in this struct
+438 |     menu: Menu,
+    |     ^^^^
+
+warning: method `take_invocations` is never used
+    --> crates/bae-shell/../../apps/bae/src/ui/workspace.rs:1509:12
+     |
+ 530 | impl Workspace {
+     | -------------- method in this implementation
+...
+1509 |     pub fn take_invocations(&mut self) -> Vec<Invocation> {
+     |            ^^^^^^^^^^^^^^^^
+
+warning: `bae-shell` (lib) generated 39 warnings (run `cargo fix --lib -p bae-shell` to apply 2 suggestions)
+    Finished `dev` profile [unoptimized] target(s) in 54.70s
+### EXIT 0
+../before ../after differ: byte 26, line 1
+### python3 ../u/shots.py ../before ../after /home/runner/work/BetterEffects/BetterEffects/../r/same
+wide-zh: 0 of 2073600 pixels differ
+wide-en: 0 of 3686400 pixels differ
+wide-zh-150: 0 of 4665600 pixels differ
+plain-1440: 0 of 1296000 pixels differ
+### EXIT 0
+### same took 184 s
+DONE
