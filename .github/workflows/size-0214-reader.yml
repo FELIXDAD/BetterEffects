@@ -89,7 +89,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - run: |
-          cp size-native.sh first-frame.py "$RUNNER_TEMP"
+          cp size-native.sh "$RUNNER_TEMP"
           echo "BAE_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/home"
           rustup show
@@ -109,7 +109,6 @@ jobs:
         with: { name: windows-reader, path: '${{ runner.temp }}/sizes/reader', retention-days: 10 }
   macos:
     needs: windows
-    if: ${{ !cancelled() }}
     runs-on: macos-latest
     timeout-minutes: 345
     defaults: { run: { shell: bash } }
@@ -117,7 +116,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - run: |
-          cp size-native.sh first-frame.py "$RUNNER_TEMP"
+          cp size-native.sh "$RUNNER_TEMP"
           echo "BAE_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/home"
           rustup show
