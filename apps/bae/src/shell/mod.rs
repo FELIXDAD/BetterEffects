@@ -104,6 +104,34 @@ use bae_ui::Invocation;
 use bae_ui::action::ids;
 use bae_ui::dialog::{Alert, AlertButton, AlertKind};
 
+fn save_notice_text(automatic: bool, when: &str, notes: &[String]) -> String {
+    if notes.iter().any(|note| note.starts_with(tr("Saved."))) {
+        return notes.join("  ");
+    }
+    let text = if automatic {
+        tr("Auto-saved {time}")
+    } else {
+        tr("Saved {time}")
+    };
+    let mut text = text.replace("{time}", when);
+    for note in notes {
+        text.push_str("  ");
+        text.push_str(note);
+    }
+    text
+}
+
+#[test]
+fn a_save_note_that_reports_success_needs_no_second_confirmation() {
+    let note = format!("{} Missing fonts", tr("Saved."));
+    assert_eq!(
+        save_notice_text(false, "22:21", std::slice::from_ref(&note)),
+        note
+    );
+    assert!(save_notice_text(false, "22:21", &[]).ends_with("22:21"));
+    assert!(save_notice_text(false, "22:21", &["Warning".into()]).contains("22:21"));
+}
+
 /// The status bar's Cancel while a save runs.
 const CANCEL_SAVE: &str = "file.cancel_save";
 const CONFIRM_AE_SAVE: &str = "file.confirm_ae_save";
@@ -1867,16 +1895,7 @@ impl Shell {
 
     fn saved_notice(&mut self, automatic: bool, notes: &[String]) {
         let when = chrono::Local::now().format("%H:%M").to_string();
-        let text = if automatic {
-            tr("Auto-saved {time}")
-        } else {
-            tr("Saved {time}")
-        };
-        let mut text = text.replace("{time}", &when);
-        for note in notes {
-            text.push_str("  ");
-            text.push_str(note);
-        }
+        let text = save_notice_text(automatic, &when, notes);
         self.set_notice(text);
         // Keep warnings up for the full reading time.
         if notes.is_empty()

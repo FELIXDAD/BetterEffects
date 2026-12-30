@@ -724,9 +724,29 @@ fn made(
     let failed = effects.unanswered.lock().unwrap();
     if !failed.is_empty() {
         let names = failed.iter().cloned().collect::<Vec<_>>().join(", ");
-        notes.push(
-            tr("No reply from {names}. Existing plug-in data was kept.").replace("{names}", &names),
-        );
+        // Only instances without private data need the default-state query.
+        // A second instance of the same effect may already have saved data.
+        notes.push(plug_in_note(&names, false));
+        let mut kept = std::collections::BTreeSet::new();
+        for path in stage.traverse() {
+            if let Some(effect) = stage.prim(&path)
+                && effect.is_a(&bae_model::PrimType::EFFECT)
+                && matches!(
+                    effect.value(bae_model::effect::STATE_ATTR),
+                    Some(bae_model::Value::Bytes(_))
+                )
+                && let Some(name) = effect.value("match_name").and_then(|v| v.as_str())
+                && failed.contains(name)
+            {
+                kept.insert(name.to_owned());
+            }
+        }
+        if !kept.is_empty() {
+            notes.push(plug_in_note(
+                &kept.into_iter().collect::<Vec<_>>().join(", "),
+                true,
+            ));
+        }
     }
     Ok(Made {
         written: written.unwrap_or_else(|| model.clone()),
@@ -933,6 +953,15 @@ impl<F: Fn(&str) -> Option<bae_model::EffectDef>> aep::EffectDefs for AppEffects
             a.value.clone().filter(|_| a.keyframes.is_empty())
         })
     }
+}
+
+fn plug_in_note(names: &str, existing: bool) -> String {
+    let text = if existing {
+        tr("No reply from {names}. Existing plug-in data was kept.")
+    } else {
+        tr("No reply from {names}. New plug-in data was not written. Save again to include it.")
+    };
+    text.replace("{names}", names)
 }
 
 /// Asks the plug-ins of the effects that have nothing of their plug-in's own
@@ -1254,6 +1283,13 @@ fn style_name(english: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_effect_must_not_claim_to_have_kept_private_data() {
+        let missing = plug_in_note("Probe", false);
+        assert!(missing.contains("Probe"));
+        assert_ne!(missing, plug_in_note("Probe", true));
+    }
 
     #[test]
     fn an_unanswered_state_request_is_not_repeated_for_every_layer() {

@@ -591,6 +591,7 @@ const ZH: &[(&str, &str)] = &[
     ),
     ("BAE cannot do “{name}” yet.", "BAE 还不能执行“{name}”。"),
     ("Saved {time}", "已保存 {time}"),
+    ("Saved.", "已保存。"),
     ("Auto-saved {time}", "已自动保存 {time}"),
     ("RAM Available for BAE:", "BAE 可用内存："),
     ("Memory Usage Details", "内存使用情况详细信息"),

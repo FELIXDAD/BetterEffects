@@ -231,7 +231,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     (
         "No reply from {names}. Existing plug-in data was kept.",
-        "插件没有回应，保留了已有数据。{names}",
+        "{names} 没有回应，保留了已有的插件数据。",
+    ),
+    (
+        "No reply from {names}. New plug-in data was not written. Save again to include it.",
+        "{names} 没有回应，它的内部数据没写进去，再存一次就好。",
     ),
     (
         "Saved. The AE project was written anew this time: what BAE does not know of the old file is only in “{file}”.",
