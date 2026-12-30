@@ -1,0 +1,23 @@
+win-a: of 34aceb70d30b4e40825d8af8f1a7c13a5e257624 (aex: a test lets go of what it cannot send), 07:31 UTC
+ok 327s  -p bae-model: 244 passed, 0 failed, 1 ignored
+ok 134s  -p bae-anim: 232 passed, 0 failed, 1 ignored
+ok 277s  -p bae-motion: 282 passed, 0 failed, 1 ignored
+ok 126s  -p bae-script: 157 passed, 0 failed, 1 ignored
+ok 31s  -p bae-extendscript: 65 passed, 0 failed, 1 ignored
+ok 102s  -p bae-interop-ae: 347 passed, 0 failed, 0 ignored
+ok 27s  -p bae-cep: 42 passed, 0 failed, 0 ignored
+ok 5s  -p bae-catalog: 2 passed, 0 failed, 0 ignored
+ok 105s  -p bae-update -p bae-delta: 36 passed, 0 failed, 1 ignored
+ok 368s  -p bae-host: 32 passed, 0 failed, 0 ignored
+ok 271s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 62s  -p bae-platform: 57 passed, 0 failed, 1 ignored
+ok 153s  -p bae-text: 112 passed, 0 failed, 1 ignored
+ok 50s  -p xtask: 47 passed, 0 failed, 0 ignored
+ok 84s  -p bae-aex --lib: 86 passed, 0 failed, 4 ignored
+ok 7s  -p bae-aex-host --lib: 90 passed, 0 failed, 0 ignored
+ok 12s  -p bae-package: 43 passed, 0 failed, 0 ignored
+ok 59s  -p bae-plugin: 84 passed, 0 failed, 2 ignored
+ok 114s  -p bae-aex-runner --examples: 0 passed, 0 failed, 0 ignored
+ok 22s  -p bae-aex-runner --lib: 198 passed, 0 failed, 3 ignored
+ok 36s  -p bae-aex-runner --test asleep: 1 passed, 0 failed, 0 ignored
+win-a: done, 39 minutes, 08:10 UTC

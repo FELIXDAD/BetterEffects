@@ -1,0 +1,55 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.39s
+     Running unittests src\lib.rs (target\debug\build\bae-cep/6e6a4b278b12a935\out\bae_cep-6e6a4b278b12a935.exe)
+
+running 42 tests
+test aes::tests::chained_blocks_go_on_where_they_stopped ... ok
+test aes::tests::galois_tags ... ok
+test aes::tests::the_standards_blocks ... ok
+test answers::tests::pages_of_others_in_frames_get_nothing ... ok
+test answers::tests::the_question_before_a_request_is_answered ... ok
+test answers::tests::the_page_reads_what_a_server_answers ... ok
+test bridge::tests::eval_results_convert_like_extendscript ... ok
+test bridge::tests::messages_from_the_page ... ok
+test c14n::tests::elements_in_canonical_form ... ok
+test descriptors::tests::descriptors_are_private_and_positioned_io_preserves_cursor ... ok
+test bridge::tests::bootstrap_and_calls_are_javascript_strings ... ok
+test files::tests::a_folder_lists_what_is_in_it ... ok
+test files::tests::folders_and_files_are_removed_as_node_removes_them ... ok
+test discover::tests::newer_version_wins_in_one_folder_but_a_user_copy_still_overrides_it ... ok
+test files::tests::paths_are_plain ... ok
+test files::tests::times_sizes_and_permissions_are_read_and_set ... ok
+test fs::tests::base64_round_trips ... ok
+test files::tests::folders_are_made_with_those_above_and_with_new_names ... ok
+test files::tests::files_are_copied_and_renamed_over_others ... ok
+test host::tests::environment_and_paths_in_cep_shapes ... ok
+test fs::tests::files_round_trip_with_cep_codes ... ok
+test manifest::tests::a_bundle_with_a_panel_and_a_helper ... ok
+test manifest::tests::broken_manifests_say_why ... ok
+test manifest::tests::a_page_for_another_program_is_left_out ... ok
+test menu::tests::xml_and_json_menus ... ok
+test manifest::tests::host_geometry_keeps_the_shared_page_and_navigation_suffix ... ok
+test node::codec_tests::zlib_round_trips_raw_wrapped_and_gzip ... ok
+test node::tests::digests_as_node_gives_them ... ok
+test node::tests::passwords_are_stretched ... ok
+test net::tests::only_the_owning_page_can_exchange_local_bytes ... ok
+test pipes::tests::a_read_ends_when_its_pipe_is_closed_at_that_moment ... ok
+test process::tests::a_character_in_two_pieces_stays_whole ... ok
+test quiet::tests::keys_and_addresses_are_not_said ... ok
+test quiet::tests::what_helps_to_find_the_error_stays ... ok
+test rsa::tests::certificate_validity_and_der_times ... ok
+test net::tests::bytes_go_over_a_path_as_over_tcp ... ok
+test rsa::tests::openssl_signatures_verify ... ok
+test discover::tests::ae_rules_decide_what_loads ... ok
+test version::tests::ranges_and_minimums ... ok
+test signature::tests::certificates_are_valid_or_the_signature_timestamped ... ok
+test signature::tests::signatures_match_their_certificate_and_the_files ... ok
+test node::tests::scrypts_vectors ... ok
+
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.12s
+
+   Doc-tests bae_cep
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
