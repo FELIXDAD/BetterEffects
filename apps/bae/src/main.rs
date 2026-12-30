@@ -84,6 +84,11 @@ pub fn main() -> ExitCode {
     {
         return bae_plugin::native::runner_main();
     }
+    // Decode the built-in catalog while the main thread prepares commands.
+    // EffectsModule reads the same OnceLock, including if spawning failed.
+    let _ = std::thread::Builder::new()
+        .name("effect definitions".into())
+        .spawn(bae_effects::builtins);
     let dirs = match bae_platform::AppDirs::resolve() {
         Ok(dirs) => dirs,
         Err(error) => {
@@ -201,10 +206,10 @@ fn assemble_modules(mut builder: AppBuilder) -> AppBuilder {
         .add_module(pack_cli::PackCliModule)
         .add_module(bae_update::UpdateCliModule(this_product))
         .add_module(bae_render::RenderModule)
-        // Built-in effects (07) in the effect registries renderers and the UI read.
-        .add_module(bae_effects::EffectsModule)
-        // Motion commands (comp.create, layer.create, key.ease …) for menus and agents.
+        // Commands capture the shared registry and look up definitions on execution.
         .add_module(bae_motion::MotionModule)
+        // Publish the catalog on the main thread before any plug-in reads it.
+        .add_module(bae_effects::EffectsModule)
         // `script.run`: AE-style scripts (File > Scripts, `bae --headless`, MCP).
         // Plugin host: `bae plugin check|list`; plugin effects in the app registries.
         .add_module(bae_plugin::PluginModule)
