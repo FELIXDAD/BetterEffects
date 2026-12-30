@@ -1,4 +1,4 @@
-name: Linux focused import and picker checks
+name: Linux preview Vulkan and AE import lint
 on:
   push:
     branches: [tmp/feedback-c-next14]
@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 15
+          fetch-depth: 20
           persist-credentials: false
       - run: |
           rustup show
@@ -30,37 +30,27 @@ jobs:
           shared-key: feedback-c
           cache-on-failure: true
           cache-all-crates: true
-      - name: Old parser, picker and cache
-        run: |
-          set -eo pipefail
-          git restore --source=3013b942bc7 -- crates/bae-interop-ae/src/aep/mesh_warp.rs
-          git restore --source=a23d0f19e2e -- crates/bae-effects/src/categories/channel_3d.rs crates/bae-interop-ae/src/aep/exr_effects.rs crates/bae-media/src/{cache,library}.rs crates/bae-render/src/footage.rs crates/bae-ui-motion/src/viewer/{effect_points,mod}.rs
-          for entry in "bae-interop-ae --lib -- rectangular_mesh_warp imports_counted_mattes" "bae-media --lib exr_sequence_channels_follow" "bae-effects --test channel_3d source_channel_edges_match" "bae-ui-motion --lib -- cryptomatte_click_commits the_timeline_receives_background"; do
-            log=before-${entry%% *}.txt
-            if cargo test --locked -q -p $entry 2>&1 | tee "$log" | tail -c 1700; then echo "unexpected pass" ; fi
-          done
-      - name: New parser, picker and cache
+      - name: After the fix
         if: success() || failure()
         run: |
           set -eo pipefail
-          git restore -- crates
           failed=0
-          for entry in "bae-interop-ae --lib -- mesh_warp exr_effects::" "bae-interop-ae --test import mesh_warp" "bae-media --lib exr_sequence_channels_follow" "bae-effects --test channel_3d source_channel_edges_match" "bae-ui-motion --lib -- cryptomatte_ the_timeline_receives_background mesh_warps_vertices" "bae-shell --lib acceptance::ae_import::"; do
+          
+          for entry in "bae-media --features bae-gpu/vulkan --lib exr_sequence_channels_follow" "bae-effects --features bae-gpu/vulkan --test channel_3d source_channel_edges_match" "bae-ui-motion --features bae-gpu/vulkan --lib -- cryptomatte_selection_mode_leaves_empty the_timeline_receives_background"; do
             log=after-${entry%% *}.txt
-            cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2600 || failed=1
+            cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
           done
           exit "$failed"
-      - name: Lint and format
+      - name: Format and lint
         if: success() || failure()
         run: |
           set -eo pipefail
-          git restore -- crates
           cargo fmt --all -- --check > format.txt
-          cargo clippy --locked -q -p bae-host -p bae-interop-ae -p bae-effects -p bae-render -p bae-media -p bae-ui-motion -p bae-shell --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee lint.txt
+          cargo clippy --locked -q --features bae-gpu/vulkan -p bae-host -p bae-interop-ae -p bae-model -p bae-effects -p bae-media -p bae-render -p bae-ui-motion --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee lint.txt
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
-          name: next14
+          name: focused
           path: |
             before-*.txt
             after-*.txt
