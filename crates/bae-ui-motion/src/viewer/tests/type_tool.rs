@@ -1371,6 +1371,8 @@ fn the_axes_of_a_variable_font_are_set_in_the_character_panel() {
     h.frame(Vec::new(), Modifiers::NONE);
     let r = h.choose("Weight");
     assert!(r.invocations.is_empty(), "the number is open to be typed");
+    // (Its field has the keyboard from the next frame on.)
+    h.frame(Vec::new(), Modifiers::NONE);
     let typed = vec![Event::Text("2.5".into())];
     h.frame(typed, Modifiers::NONE);
     let r = h.frame(
