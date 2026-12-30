@@ -1,0 +1,66 @@
+name: tmp gaps windows
+on:
+  push:
+    branches: ['tmp/gaps-windows-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  RUST_BACKTRACE: '1'
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 195
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 45
+          persist-credentials: false
+      - run: |
+          mkdir -p out/gaps-work/home out/gaps-work/bae
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Check queue templates against the previous color implementation
+        run: |
+          set -o pipefail
+          export BAE_HOME="$PWD/out/gaps-work/bae"
+          file=crates/bae-ui-motion/src/render_queue.rs
+          python -c 'from pathlib import Path; p=Path("crates/bae-ui-motion/src/render_queue.rs"); s=p.read_text(); Path("out/added").write_text(s[s.index("    #[test]\n    fn output_linear_light_template"):s.index("    /// Templates saved by the previous version")])'
+          git switch --detach 42b6b8f3fa8
+          python -c 'from pathlib import Path; p=Path("crates/bae-ui-motion/src/render_queue.rs"); s=p.read_text(); start=s.index("    /// Templates saved by the previous version"); p.write_text(s[:start]+Path("out/added").read_text()+s[start:])'
+          git restore --source "$GITHUB_SHA" --worktree -- crates/bae-media/tests/export.rs
+          cargo test --locked -p bae-ui-motion --lib -- output_linear_light_template output_profile_does_not_replace output_embedding_is_opt_in --test-threads=1 2>&1 | tee out/previous.log |tail -40 || true
+          cargo test --locked -p bae-media --test export -- embedded_rgb_profiles_round_trip 2>&1 |tee out/previous-media.log|tail -35 || true
+          git restore --worktree -- "$file" crates/bae-media/tests/export.rs
+          git switch --detach "$GITHUB_SHA"
+          grep -q '0 passed; 3 failed' out/previous.log
+          grep -q '0 passed; 1 failed' out/previous-media.log
+      - name: Check the combined UI and encoder changes
+        if: always()
+        run: |
+          set -o pipefail
+          export BAE_HOME="$PWD/out/gaps-work/bae"
+          failures=0
+          git switch --detach "$GITHUB_SHA"
+          cargo test --locked -p bae-ui-motion --lib -- queue_custom_steps_survive_template_and_duplicate queue_depth_is_per_item_and_independent_of_output paragraph_selection_handles_follow_ink_inside_the_editable_box lumetri_auto_waits_for_the_input_and_sets_six_sliders_together preserve_rgb_overrides_linear_light_until_undone animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers recent_script_shortcut_repeats_only_the_first_available_entry project_audio_tab_reads_the_stored_rate output_preserve_rgb_is_per_module_and_old_templates_keep_their_pixels output_linear_light_template output_profile_does_not_replace output_embedding_is_opt_in --test-threads=1 2>&1 | tee out/combined.log | tail -65 || failures=1
+          grep -q '12 passed' out/combined.log || failures=1
+          cargo test --locked -p bae-render --lib -- unmanaged_half_gray_keeps_its_existing_float_output_gamma output_module_preserves_managed_values_only_when_requested linear_output_uses_the_file_depth_and_keeps_default_pixels linearized_working_space_outputs_by_file_depth output_profile_resolves_before_render_and_keeps_old_pixels aces_empty_output_keeps_the_legacy_transform embedded_profile_follows_output_gamma_and_preserved_samples 2>&1 | tee out/color.log | tail -60 || failures=1
+          grep -q '7 passed' out/color.log || failures=1
+          cargo test --locked -p bae-motion --lib -- project_audio_rate_round_trips_through_ae_and_defaults_in_old_projects 2>&1 |tee out/audio.log|tail -30 || failures=1
+          cargo test --locked -p bae-media --test export -- embedded_rgb_profiles_round_trip 2>&1 |tee out/embedded.log|tail -35 || failures=1
+          cargo test --locked -p bae-aex-runner -- a_profile_and_back 2>&1 |tee out/plugin.log|tail -35 || failures=1
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 |tee out/shell.log|tail -35 || failures=1
+          exit "$failures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-combined
+          path: out/*.log
+          retention-days: 4
