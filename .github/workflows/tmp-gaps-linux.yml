@@ -12,7 +12,7 @@ env:
 jobs:
   focused:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 145
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +23,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/gaps-work/home" "$RUNNER_TEMP/gaps-work/bae"
           rustup toolchain install || rustup show
           sudo apt-get update -q
-          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation fonts-liberation2 mesa-vulkan-drivers >/dev/null
       - name: Check focused footage and menu regressions
         run: |
           set -o pipefail
@@ -32,9 +32,17 @@ jobs:
           export HOME="$RUNNER_TEMP/gaps-work/home" BAE_HOME="$RUNNER_TEMP/gaps-work/bae"
           failures=0
           focused() {
-            cargo test --locked -p bae-ui-motion --lib -- "$@" --test-threads=1 --nocapture
+            cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- "$@" --test-threads=1 --nocapture
           }
           cargo fmt --all -- --check 2>&1 | tee "$out/format.log" | tail -60 || failures=1
+          export BAE_SHOT="$out/font-contrast.png" XDG_RUNTIME_DIR="$HOME"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          git switch --detach 0ec960e8523
+          focused font_list_offscreen_contrast 2>&1 |tee "$out/contrast.log"|tail -20 || failures=1
+          git switch --detach 83346cc97c4
+          focused output_module_resize_and_crop_are_written 2>&1 |tee "$out/geometry.log"|tail -24 || failures=1
+          git switch --detach 84bbe69d484
+          focused the_histogram_of_an_effect_is_taken_beside_the_window 2>&1 |tee "$out/histogram.log"|tail -24 || failures=1
           git switch --detach e25e9d8800d
           if focused preserve_rgb_overrides_linear_light_until_undone 2>&1 |tee "$out/rgb-red.log"|tail -20; then failures=1; fi
           if cargo test --locked -p bae-interop-ae --test aep_layout -- footage_with_the_colors_of_a_solid_is_mended 2>&1 |tee "$out/aep-red.log"|tail -20; then failures=1; fi
