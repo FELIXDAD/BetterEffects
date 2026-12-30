@@ -520,6 +520,7 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
         "colors" => "Colors",
         "opacity" if prim_type == Some(&PrimType::MASK) => "Mask Opacity",
         "opacity" => "Opacity",
+        bae_model::effect::OPACITY_ATTR => "Effect Opacity",
         "width" => "Stroke Width",
         "path" if prim_type == Some(&PrimType::MASK) => "Mask Path",
         "path" => "Path",
@@ -638,6 +639,7 @@ fn suffix(attr: &str) -> &'static str {
         "transform:scale"
         | "transform:opacity"
         | "opacity"
+        | bae_model::effect::OPACITY_ATTR
         | "roundness"
         | "inner_roundness"
         | "outer_roundness"
@@ -678,7 +680,7 @@ fn suffix(attr: &str) -> &'static str {
 
 fn decimals(attr: &str) -> usize {
     match attr {
-        "transform:opacity" | "opacity" | "points" => 0,
+        "transform:opacity" | "opacity" | bae_model::effect::OPACITY_ATTR | "points" => 0,
         LEVELS => 2,
         _ => 1,
     }
@@ -948,7 +950,8 @@ pub(crate) fn value_editor_styled(
     let own = under.and_then(numbers);
     // Numbers of a proportion keep the one they have as the drag of one of them begins: of
     // each other's last values there is none left once they come to 0.
-    let linked = (attr.ends_with("scale") || attr == "size") && !style.unlinked;
+    let chained = attr.ends_with("scale") || matches!(attr, "size" | "feather");
+    let linked = chained && !style.unlinked;
     let begun = id.with("begun");
     let start = ui
         .data(|d| d.get_temp::<[f64; 3]>(begun))
@@ -1230,6 +1233,33 @@ pub(crate) fn apply_edit_with(
     edit: Edit,
     also: &[PrimPath],
 ) {
+    edit_all(cx, session, path, attr, t, edit, also, None);
+}
+
+/// [`apply_edit`] whose command also gives another attribute of `path` its value.
+pub(crate) fn apply_edit_beside(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+    t: Time,
+    edit: Edit,
+    beside: (&str, Value),
+) {
+    edit_all(cx, session, path, attr, t, edit, &[], Some(beside));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn edit_all(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    path: &PrimPath,
+    attr: &str,
+    t: Time,
+    edit: Edit,
+    also: &[PrimPath],
+    beside: Option<(&str, Value)>,
+) {
     let peers_of = |stage: &Stage| {
         let mut peers = edit_peers(stage, session, path, attr);
         for p in also {
@@ -1337,6 +1367,9 @@ pub(crate) fn apply_edit_with(
                     json!({"path": p, "attr": attr, "time": time, "value": v})
                 })
                 .chain(also_keys)
+                .chain(beside.map(
+                    |(attr, value)| json!({"path": path, "attr": attr, "time": kt, "value": value}),
+                ))
                 .collect();
             keep_selected(cx.stage, session, &edits);
             // Timeline ▸ Enable Auto-keyframe keys numbers, vectors and

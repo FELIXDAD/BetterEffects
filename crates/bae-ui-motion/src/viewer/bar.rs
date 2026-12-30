@@ -437,7 +437,7 @@ pub(super) fn bottom_bar(
             }
         }
         // Choose grid and guide options (Alt/Option-click: Title/Action Safe).
-        super::guides::options_button(ui, &mut opts, true);
+        super::guides::options_button(ui, &mut opts, Some((cx, &info.path)));
     }
     session.lock().view_options = opts;
     if room(ui, 90.0) {

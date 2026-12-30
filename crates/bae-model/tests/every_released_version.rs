@@ -114,7 +114,7 @@ fn projects_of_every_released_version_open_and_lose_nothing() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     found.sort();
     // (One more with every release.)
-    for version in ["0.2.0", "0.2.6", "0.2.7", "0.2.8"] {
+    for version in ["0.2.0", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10"] {
         assert!(found.iter().any(|v| v == version), "{version}: {found:?}");
     }
 }

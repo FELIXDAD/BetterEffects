@@ -32,6 +32,7 @@ mod playback_survey;
 mod playback_views;
 mod playback_worker;
 mod project_columns;
+mod project_drops;
 mod project_rows;
 mod says_why;
 mod track_survey;
@@ -3193,6 +3194,40 @@ fn precompose_dialog_options() {
     assert_eq!(query::comp_layers(&h.stage, &active).len(), 2);
 }
 
+/// Open New Composition is checked again in the next run (AE 26.2.1), also when Pre-compose is
+/// the first dialog of it.
+#[test]
+fn precompose_opens_the_new_comp_in_the_next_run_too() {
+    use crate::dialogs::Dialog;
+    let folder = std::env::temp_dir().join(format!("bae-precompose-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let dirs = bae_platform::AppDirs::under_root(&folder);
+    let file = dirs.config_file(crate::dialogs::memory::FILE_NAME);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    for (was, set) in [(false, true), (true, true), (true, false), (false, false)] {
+        // A run.
+        let mut h = Harness::new();
+        h.resources.insert(dirs.clone());
+        let (_, solid, _) = h.comp_with_layers();
+        let mut viewer = CompositionViewer::new(None);
+        h.frame("composition", &mut viewer, Vec::new());
+        h.session().lock().selected_layers = vec![solid];
+        let pre = Invocation::new(crate::actions::ids::PRE_COMPOSE);
+        h.action(&mut viewer, pre);
+        {
+            let d = h.dialogs();
+            let mut d = d.lock();
+            let Some(Dialog::Precompose(p)) = d.open.as_mut() else {
+                panic!("Pre-compose is not open");
+            };
+            assert_eq!(p.open_new, was);
+            p.open_new = set;
+        }
+        assert_eq!(h.answer_dialog(egui::Key::Enter).invocations.len(), 1);
+    }
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// A valid 1×1 RGBA PNG.
 pub(super) const PNG_1X1: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
@@ -5488,7 +5523,17 @@ fn brush_drag_in_the_layer_panel_paints_one_stroke() {
     };
     let fx = crate::props::effect_nodes(&h.stage, &solid);
     let (_, rows) = label(&fx[0]);
-    let (brush, parts) = label(rows.last().unwrap());
+    let [.., brush, compositing] = &rows[..] else {
+        panic!("{rows:?}")
+    };
+    let (compositing, options) = label(compositing);
+    assert_eq!(
+        compositing, "Compositing Options",
+        "every effect has them last"
+    );
+    let options: Vec<String> = options.iter().map(|n| label(n).0).collect();
+    assert_eq!(options, ["Effect Opacity"]);
+    let (brush, parts) = label(brush);
     assert_eq!(brush, "Brush 1");
     let names: Vec<String> = parts.iter().map(|n| label(n).0).collect();
     assert_eq!(names, ["Path", "Stroke Options", "Transform: Brush 1"]);

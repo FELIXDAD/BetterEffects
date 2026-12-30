@@ -1,7 +1,9 @@
 //! `text.create` (point and paragraph text in one step) and `text.set_text`
 //! (characters replaced, style kept, keyframed when animated).
 
-use bae_model::{AuthorId, CommandRegistry, PrimPath, Stage, TextDocument, Time, Value};
+use bae_model::{
+    AuthorId, CommandRegistry, PrimPath, Stage, SublayerId, TextDocument, Time, Value,
+};
 use bae_motion::query;
 use serde_json::{Value as Json, json};
 
@@ -343,6 +345,40 @@ fn the_mode_of_a_texts_path_counts_from_its_next_change_on() {
         let off = Some(Value::Bool(false));
         assert_eq!(fx.v3(&layer, MASK_MODE), off, "{command}");
     }
+}
+
+/// The same on a layer somebody else made (an agent proposes it), where one's first edit begins
+/// with an entry of one's own: that is no new layer.
+#[test]
+fn a_texts_path_on_somebody_elses_layer() {
+    use bae_motion::text_path::mask_mode;
+    let theirs = |as_before: bool| {
+        let mut fx = Fx::new();
+        let proposal = SublayerId::new("agent/w").unwrap();
+        fx.stage.create_sublayer(proposal.clone(), 0).unwrap();
+        fx.stage.set_edit_target(&proposal).unwrap();
+        fx.author = AuthorId::new("agent:w").unwrap();
+        let (layer, mask) = on_a_path_as_before(&mut fx);
+        if !as_before {
+            fx.run("text.set_path", json!({"layer": layer, "mask": null}));
+            let add = json!({"path": mask, "attr": "mode", "value": Value::Enum("add".into())});
+            fx.run("attr.set", add);
+        }
+        fx.stage.set_edit_target(&SublayerId::root()).unwrap();
+        fx.author = AuthorId::new("user:test").unwrap();
+        (fx, layer, mask)
+    };
+    // Its mode, chosen as it is written there already, counts at once.
+    let (mut fx, _, mask) = theirs(true);
+    assert_eq!(mask_mode(&fx.stage, &mask), "none");
+    let add = json!({"path": mask, "attr": "mode", "time": 0, "value": Value::Enum("add".into())});
+    fx.run("attr.set_many", json!({"edits": [add]}));
+    assert_eq!(mask_mode(&fx.stage, &mask), "add");
+    // And their mask goes to None when the text is put on it.
+    let (mut fx, layer, mask) = theirs(false);
+    assert_eq!(mask_mode(&fx.stage, &mask), "add");
+    fx.run("text.set_path", json!({"layer": layer, "mask": mask}));
+    assert_eq!(fx.v3(&mask, "mode"), Some(Value::Enum("none".into())));
 }
 
 /// Chosen now, by `text.set_path` or by writing the attribute, the mask goes to None and its

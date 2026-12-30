@@ -86,7 +86,7 @@ pub use crate::mask::{Expansion, MaskEdge, MaskNode, MaskRaster};
 use crate::request::RenderRequest;
 use crate::source::{Ink, LayerSource, SourceRequest};
 pub use crate::three_d::Homography;
-use crate::three_d::{Plate, Segment, draw_order, points_bounds};
+use crate::three_d::{Plate, Segment, View, draw_order, points_bounds};
 
 /// Maximum nesting of comps (and of mattes of mattes).
 pub const MAX_DEPTH: usize = 64;
@@ -886,6 +886,7 @@ pub fn scene_layers(
             adjustment: l.adjustment,
             three_d: l.matrix_3d.is_some(),
             kind: crate::effect::LayerKind::of(&l.content),
+            sound: l.sound,
             world: layer_world(l),
             effects: l
                 .effects
@@ -1088,6 +1089,10 @@ pub(crate) fn project_masks<'a>(map: &Homography, masks: impl Iterator<Item = &'
 fn hash_scene_layers(layers: &[crate::effect::SceneLayer], h: &mut FxHasher) {
     for l in layers {
         l.path.hash(h);
+        // A plug-in that never asked about the layers draws the same wherever a sound is.
+        if l.sound && l.facts.is_none() {
+            continue;
+        }
         (l.start_time, l.in_point, l.out_point).hash(h);
         l.time_scale.to_bits().hash(h);
         (l.adjustment, l.three_d, l.kind).hash(h);
@@ -1561,7 +1566,7 @@ fn alone(comp: &RenderComp, path: &PrimPath, source: bool) -> RenderComp {
         if source {
             layer.masks.clear();
             layer.effects.clear();
-            layer.effect_masks.clear();
+            layer.effect_limits.clear();
         }
     }
     out
@@ -1602,7 +1607,7 @@ fn as_read(comp: &RenderComp, path: &PrimPath, source: bool) -> RenderComp {
         layer.active = true;
         layer.visible = true;
         layer.effects.clear();
-        layer.effect_masks.clear();
+        layer.effect_limits.clear();
         if source {
             layer.masks.clear();
         }
@@ -2332,7 +2337,7 @@ fn plain(layer: &RenderLayer) -> RenderLayer {
         preserve_transparency: false,
         track_matte: None,
         effects: Vec::new(),
-        effect_masks: Vec::new(),
+        effect_limits: Vec::new(),
         layer_styles: None,
         ..layer.clone()
     }
@@ -3510,7 +3515,8 @@ impl Builder<'_, '_> {
                 (plate, op.bounds)
             })
             .unzip();
-        let order = draw_order(&plates, &bounds, camera.eye(), camera.direction());
+        let advanced = (planned.iter()).any(|(i, _)| comp.layers[*i].material.advanced);
+        let order = draw_order(&plates, &bounds, &View::of(&camera, advanced));
         let clips = |fragment: &crate::three_d::Fragment| {
             let mut clips = fragment.clips.clone();
             if !clips.is_empty()
@@ -4576,7 +4582,7 @@ impl Builder<'_, '_> {
         let masked_later = masks.is_some()
             && vector_transform.is_none()
             && placed_masks.is_none()
-            && layer.effect_masks.is_empty();
+            && layer.effect_limits.is_empty();
         let masked_after = around.filter(|&last| {
             support.is_some() && masked_later && effects[..=last].iter().all(same_alpha)
         });
@@ -4942,7 +4948,7 @@ impl Builder<'_, '_> {
         // (One that starts or ends inside a texel leaves it partly transparent.)
         let whole = |size: f64| size % scale == 0.0;
         let masked_first = mask.is_some() && masked_after.is_none();
-        let bare = has_effects && !masked_first && layer.effect_masks.is_empty();
+        let bare = has_effects && !masked_first && layer.effect_limits.is_empty();
         let mut opaque = bare
             && match (&content, &layer.content) {
                 (Content::Source(s, _), LayerContent::Footage(f)) => {
@@ -5163,7 +5169,7 @@ impl Builder<'_, '_> {
             cut,
         });
         let frames = frame.along(&effects, self.software, |e| {
-            layer.effect_masks.iter().any(|(on, _)| on == e)
+            layer.effect_limits.iter().any(|l| l.effect == *e)
         });
         for (i, (effect, instance)) in effects.into_iter().enumerate() {
             let OpInput::Image(input_id) = input else {
@@ -6186,7 +6192,7 @@ impl Builder<'_, '_> {
             cacheable: false,
         });
         let mut over = base;
-        let mut opaque = opaque && layer.effect_masks.is_empty() && canvas.contains(&base_rect);
+        let mut opaque = opaque && layer.effect_limits.is_empty() && canvas.contains(&base_rect);
         let mut kept = KeptColors::new(&effects, &frame);
         if let Some(last) = kept.last.filter(|_| !opaque)
             && let Some(put_back) = {
@@ -6199,7 +6205,7 @@ impl Builder<'_, '_> {
             kept.masked(kept.colors.is_some());
         }
         let frames = frame.along(&effects, self.software, |e| {
-            layer.effect_masks.iter().any(|(on, _)| on == e)
+            layer.effect_limits.iter().any(|l| l.effect == *e)
         });
         for (i, (effect, instance)) in effects.into_iter().enumerate() {
             if let Some(all) = sees[i] {
@@ -6899,13 +6905,13 @@ impl Builder<'_, '_> {
                     starts: layers.len() - read,
                 })
             });
-        let limit = layer
-            .effect_masks
-            .iter()
-            .find(|(effect, _)| *effect == instance.path)
-            .map(|(_, mask)| RenderMask {
+        let limit = (layer.effect_limits.iter()).find(|limit| limit.effect == instance.path);
+        let opacity = limit.map_or(1.0, |limit| limit.opacity);
+        let limit = limit
+            .and_then(|limit| limit.mask.clone())
+            .map(|mask| RenderMask {
                 mode: crate::blend::MaskMode::Add,
-                ..mask.clone()
+                ..mask
             });
         let settings = h.finish();
         rect.hash(&mut h);
@@ -6947,45 +6953,56 @@ impl Builder<'_, '_> {
         });
         // Compositing Options > Masks: the effect's result inside the mask,
         // its input outside (AE 26.2.1, tests/aep t30).
-        let Some(mut limit) = limit else {
-            return Ok(node);
+        let inside = limit.and_then(|mut limit| {
+            let limit = std::slice::from_mut(&mut limit);
+            self.coverage(comp, layer, limit, frame.layer_bounds, scale)
+        });
+        let node = match inside {
+            Some(inside) => self.over_input(layer, input, node, MixCoverage::Alpha(inside)),
+            None => node,
         };
-        let Some(coverage) = self.coverage(
-            comp,
-            layer,
-            std::slice::from_mut(&mut limit),
-            frame.layer_bounds,
-            scale,
-        ) else {
+        // Effect Opacity: that much of the result, the input for the rest (AE 26.2.1,
+        // tests/aep effect_opacity).
+        if opacity >= 1.0 {
             return Ok(node);
-        };
-        let base_rect = self.nodes[input.index()].rect;
-        let mix_rect = IRect::new(
-            rect.x0.min(base_rect.x0),
-            rect.y0.min(base_rect.y0),
-            rect.x1.max(base_rect.x1),
-            rect.y1.max(base_rect.y1),
+        }
+        Ok(self.over_input(layer, input, node, MixCoverage::Weight(opacity)))
+    }
+
+    /// What an effect of `layer` made of `input`, as much of it as `coverage` says over it.
+    fn over_input(
+        &mut self,
+        layer: &RenderLayer,
+        input: NodeId,
+        node: NodeId,
+        coverage: MixCoverage,
+    ) -> NodeId {
+        let of = |id: NodeId| &self.nodes[id.index()];
+        let (base, over) = (of(input), of(node));
+        let rect = IRect::new(
+            over.rect.x0.min(base.rect.x0),
+            over.rect.y0.min(base.rect.y0),
+            over.rect.x1.max(base.rect.x1),
+            over.rect.y1.max(base.rect.y1),
         );
-        let key = hash_of(&(
-            "effect mask mix",
-            self.nodes[input.index()].key,
-            self.nodes[node.index()].key,
-            self.nodes[coverage.index()].key,
-            mix_rect,
-        ));
-        Ok(self.push(Node {
+        let covers = match coverage {
+            MixCoverage::Alpha(id) => (Some(of(id).key), 0),
+            MixCoverage::Weight(weight) => (None, weight.to_bits()),
+        };
+        let key = hash_of(&("effect mask mix", base.key, over.key, covers, rect));
+        self.push(Node {
+            pixel_scale: over.pixel_scale,
             kind: NodeKind::Mix(MixNode {
                 layer: layer.path.clone(),
                 base: input,
                 over: node,
                 alpha: None,
-                coverage: MixCoverage::Alpha(coverage),
+                coverage,
             }),
-            rect: mix_rect,
-            pixel_scale: scale,
+            rect,
             key,
             cacheable: false,
-        }))
+        })
     }
 
     /// How many pictures of a layer an effect may ask for at once: they show
@@ -7422,7 +7439,7 @@ impl Builder<'_, '_> {
             self.resolving.push(layer.path.clone());
             let mut kept = KeptColors::new(&effects, &frame);
             let frames = frame.along(&effects, self.software, |e| {
-                layer.effect_masks.iter().any(|(on, _)| on == e)
+                layer.effect_limits.iter().any(|l| l.effect == *e)
             });
             for ((effect, instance), frame) in effects.into_iter().zip(frames) {
                 let table = effect

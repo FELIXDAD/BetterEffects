@@ -381,7 +381,7 @@ pub(crate) fn rename_follower() -> Option<std::sync::Arc<dyn RenameFollower>> {
 }
 
 /// A prim's name as expressions see it: its `name`, else its path name.
-fn shown_name(tx: &Transaction<'_>, path: &PrimPath) -> String {
+pub fn shown_name(tx: &Transaction<'_>, path: &PrimPath) -> String {
     tx.stage()
         .prim(path)
         .and_then(|v| v.value("name").and_then(Value::as_str).map(str::to_owned))
@@ -389,8 +389,9 @@ fn shown_name(tx: &Transaction<'_>, path: &PrimPath) -> String {
         .unwrap_or_else(|| path.name().to_owned())
 }
 
-/// `path`, called `old` until now, is called `new`: what follows that.
-fn renamed(
+/// `path`, called `old` until now, is called `new`: what follows that. Commands that rename
+/// call it by themselves; for one that puts a name back in another way (a rollback).
+pub fn renamed(
     tx: &mut Transaction<'_>,
     path: &PrimPath,
     old: &str,
