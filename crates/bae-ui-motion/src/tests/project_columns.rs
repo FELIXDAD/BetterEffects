@@ -282,3 +282,103 @@ fn escape_gives_a_dragged_column_back() {
     assert!(nth("Frame Rate") < nth("Type"), "{order:?}");
     assert!(saved["widths"].is_object(), "{saved}");
 }
+
+fn press(h: &Harness, panel: &mut ProjectPanel, at: Pos2, down: bool, modifiers: egui::Modifiers) {
+    drawn(
+        h,
+        panel,
+        vec![
+            Event::ModifiersChanged(modifiers),
+            Event::PointerMoved(at),
+            Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed: down,
+                modifiers,
+            },
+        ],
+    );
+}
+
+#[test]
+fn project_headers_sort_siblings_and_numeric_rates() {
+    let mut h = Harness::new();
+    let mut panel = ProjectPanel::default();
+    let folder = h.run("folder.create", json!({"name": "Middle"}))["path"].clone();
+    for name in ["Zulu", "Alpha"] {
+        h.run("folder.create", json!({"name":name, "parent":folder}));
+    }
+    for (name, fps) in [("Top", 9), ("Bottom", 24)] {
+        h.run("comp.create", json!({"name":name,"fps":fps}));
+    }
+    drawn(&h, &mut panel, vec![]);
+    let mut click = |title: &str| {
+        let shapes = drawn(&h, &mut panel, vec![]);
+        let at = texts(&shapes, title)[0].1.center();
+        press(&h, &mut panel, at, true, egui::Modifiers::NONE);
+        press(&h, &mut panel, at, false, egui::Modifiers::NONE);
+        panel
+            .shown_items(&h.stage, None)
+            .iter()
+            .map(|p| bae_motion::query::display_name_of(&h.stage, p))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(click("Name"), ["Bottom", "Middle", "Alpha", "Zulu", "Top"]);
+    assert_eq!(click("Name"), ["Top", "Middle", "Zulu", "Alpha", "Bottom"]);
+    assert_eq!(&click("Frame Rate")[..2], ["Top", "Bottom"]);
+    assert_eq!(&click("Frame Rate")[..2], ["Bottom", "Top"]);
+    let state = panel.save_state().unwrap();
+    assert_eq!(
+        state["sort"],
+        json!({"column":"Frame Rate", "descending":true})
+    );
+}
+
+#[test]
+fn project_marquee_from_blank_space_and_gutter_respects_modifiers() {
+    use egui::Modifiers;
+    let mut h = Harness::new();
+    let mut panel = ProjectPanel::default();
+    for i in 1..=4 {
+        h.run("comp.create", json!({"name":format!("Shot {i}")}));
+    }
+    drawn(&h, &mut panel, vec![]);
+    drawn(&h, &mut panel, vec![]);
+    let shown = panel.shown_items(&h.stage, None);
+    let rows: Vec<_> = panel.comp_rows.iter().map(|(r, _)| *r).collect();
+    let selected = || h.session().lock().selected_items.clone();
+    let mut drag = |from, to, mods| {
+        press(&h, &mut panel, from, true, mods);
+        drawn(&h, &mut panel, vec![Event::PointerMoved(to)]);
+        assert!(!egui::DragAndDrop::has_any_payload(&h.ctx));
+        press(&h, &mut panel, to, false, mods);
+    };
+    drag(
+        rows[3].left_bottom() + vec2(120.0, 50.0),
+        rows[2].left_center() + vec2(40.0, 0.0),
+        Modifiers::NONE,
+    );
+    assert_eq!(selected(), shown[2..]);
+    drag(
+        rows[0].left_center() + vec2(6.0, 0.0),
+        rows[1].left_center() + vec2(30.0, 0.0),
+        Modifiers::SHIFT,
+    );
+    assert_eq!(selected().len(), 4);
+    drag(
+        rows[1].left_center() + vec2(6.0, 0.0),
+        rows[2].left_center() + vec2(30.0, 0.0),
+        Modifiers::COMMAND,
+    );
+    let remaining = selected();
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining.contains(&shown[0]) && remaining.contains(&shown[3]));
+    let from = rows[0].left_center() + vec2(45.0, 0.0);
+    press(&h, &mut panel, from, true, Modifiers::NONE);
+    drawn(
+        &h,
+        &mut panel,
+        vec![Event::PointerMoved(from + vec2(60.0, 0.0))],
+    );
+    assert!(egui::DragAndDrop::has_any_payload(&h.ctx));
+}
