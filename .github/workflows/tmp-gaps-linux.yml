@@ -153,7 +153,9 @@ jobs:
           git show 2a9dd1160b3:crates/bae-effects/tests/color_3.rs | sed -n '/^fn lumetri_draws_with_the_luts_of_the_after_effects_here()/,/^}/p' | sed '/use bae_color::ae_luts;/d; /let folder = home.clone()/d; /ae_luts::look_in/d; 1i#[test]' >> crates/bae-effects/tests/color_3.rs
           old oldlut -p bae-effects --features bae-gpu/vulkan --test color_3 -- lumetri_draws_with_the_luts_of_the_after_effects_here
           git restore -- crates/bae-effects/tests/color_3.rs
-          check project -p bae-ui-motion --features bae-gpu/vulkan --lib -- a_box_selects_the_items_it_touches the_time_navigator_zooms_and_scrolls a_new_folder_waits_for_its_name marquees_select_layers_from_the_empty_outline_and_keys_in_the_graph || failures=1
+          check project -p bae-ui-motion --features bae-gpu/vulkan --lib -- a_box_selects_the_items_it_touches a_docked_panel_hears_how_large_its_place_is the_time_navigator_zooms_and_scrolls a_new_folder_waits_for_its_name marquees_select_layers_from_the_empty_outline_and_keys_in_the_graph || failures=1
+          check panels -p bae-script --lib -- a_panel_lays_itself_out_for_the_place_it_has a_panel_and_a_window_work_after_their_script_ended || failures=1
+          node --test --test-name-pattern 'folders are made, listed, copied' crates/bae-cep/tests/node.test.cjs 2>&1 |tee "$out/cep.log"|tail -18 || failures=1
           git switch --detach 6e343d48700
           old oldoom -p bae-render --features bae-gpu/vulkan --lib -- immediate_retry_discards_the_sample
           git switch --detach b6ed9d134b2
