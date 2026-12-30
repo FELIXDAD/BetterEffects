@@ -1,0 +1,98 @@
+linux: of bac58e8afcedff56c259f36b730c5f9fdbe8cea2 (Merge update/without-revocation-answer into try/0211e (#3162: an old curl does n), 02:45 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.088s
+ok tools/git: Ran 8 tests in 1.909s
+ok tools/merge-train: Ran 70 tests in 13.909s
+ok tools/progress-web: Ran 15 tests in 7.711s
+RED 101 291s clippy
+error[E0433]: cannot find module or crate `rfd` in this scope
+   --> crates/bae-shell/../../apps/bae/src/shell/mod.rs:895:13
+    |
+895 |             rfd::MessageDialog::new()
+    |             ^^^ use of unresolved module or unlinked crate `rfd`
+    |
+    = help: if you wanted to use a crate named `rfd`, use `cargo add rfd` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find module or crate `rfd` in this scope
+   --> crates/bae-shell/../../apps/bae/src/shell/mod.rs:924:13
+    |
+924 |             rfd::MessageDialog::new()
+    |             ^^^ use of unresolved module or unlinked crate `rfd`
+    |
+    = help: if you wanted to use a crate named `rfd`, use `cargo add rfd` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find module or crate `rfd` in this scope
+   --> crates/bae-shell/../../apps/bae/src/shell/mod.rs:946:9
+    |
+946 |         rfd::MessageDialog::new()
+    |         ^^^ use of unresolved module or unlinked crate `rfd`
+    |
+    = help: if you wanted to use a crate named `rfd`, use `cargo add rfd` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find module or crate `rfd` in this scope
+   --> crates/bae-shell/../../apps/bae/src/shell/mod.rs:947:24
+    |
+947 |             .set_level(rfd::MessageLevel::Error)
+    |                        ^^^ use of unresolved module or unlinked crate `rfd`
+    |
+    = help: if you wanted to use a crate named `rfd`, use `cargo add rfd` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find module or crate `rfd` in this scope
+    --> crates/bae-shell/../../apps/bae/src/shell/mod.rs:2965:34
+     |
+2965 |                 let mut dialog = rfd::FileDialog::new();
+     |                                  ^^^ use of unresolved module or unlinked crate `rfd`
+     |
+     = help: if you wanted to use a crate named `rfd`, use `cargo add rfd` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find module or crate `rfd` in this scope
+    --> crates/bae-shell/../../apps/bae/src/shell/mod.rs:2981:38
+     |
+2981 |                     let mut dialog = rfd::FileDialog::new();
+     |                                      ^^^ use of unresolved module or unlinked crate `rfd`
+     |
+     = help: if you wanted to use a crate named `rfd`, use `cargo add rfd` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find module or crate `rfd` in this scope
+    --> crates/bae-shell/../../apps/bae/src/shell/mod.rs:3034:34
+     |
+3034 |                 let mut dialog = rfd::FileDialog::new();
+     |                                  ^^^ use of unresolved module or unlinked crate `rfd`
+     |
+     = help: if you wanted to use a crate named `rfd`, use `cargo add rfd` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find module or crate `rfd` in this scope
+    --> crates/bae-shell/../../apps/bae/src/shell/mod.rs:3054:26
+     |
+3054 |         let mut dialog = rfd::FileDialog::new().add_filter(tr("BAE Skin"), &["toml"]);
+     |                          ^^^ use of unresolved module or unlinked crate `rfd`
+     |
+     = help: if you wanted to use a crate named `rfd`, use `cargo add rfd` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find module or crate `rfd` in this scope
+    --> crates/bae-shell/../../apps/bae/src/shell/mod.rs:3077:26
+     |
+3077 |         let mut dialog = rfd::FileDialog::new()
+     |                          ^^^ use of unresolved module or unlinked crate `rfd`
+     |
+     = help: if you wanted to use a crate named `rfd`, use `cargo add rfd` to add it to your `Cargo.toml`
+
+warning: unused import: `muda::ContextMenu as _`
+  --> crates/bae-shell/../../apps/bae/src/shell/native_menus.rs:86:9
+   |
+86 |     use muda::ContextMenu as _;
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+ok 37s  -p bae-platform --lib curl: 2 passed, 0 failed, 0 ignored
+ok 109s  -p bae-update: 26 passed, 0 failed, 1 ignored
+ok 228s  -p bae-market: 36 passed, 0 failed, 1 ignored
+ok 144s  -p bae-interop-ae: 340 passed, 0 failed, 0 ignored
+ok 152s   -p bae-media --lib  --features bae-gpu/vulkan: 210 passed, 0 failed, 7 ignored
+ok 8s   -p bae-media --test decoder_component  --features bae-gpu/vulkan: 0 passed, 0 failed, 6 ignored
+RED nothing was tested: no test is called that (  -p bae-media --test decoder_component  --features bae-gpu/vulkan)
+ok 20s  -p bae-cep: 40 passed, 0 failed, 0 ignored
+ok 146s  -p bae-ui-market: 8 passed, 0 failed, 0 ignored
+ok 2s  -p bae-platform: 55 passed, 0 failed, 1 ignored
+linux: done, 19 minutes, 03:04 UTC

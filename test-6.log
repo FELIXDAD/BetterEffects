@@ -1,0 +1,13 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.11s
+     Running tests/decoder_component.rs (target/debug/build/bae-media/c21f6c6d80f199ef/out/decoder_component-c21f6c6d80f199ef)
+
+running 6 tests
+test component_decodes_additional_formats ... ignored, requires the additional decoder samples
+test component_decodes_video_seeks_and_sound ... ignored, uses the locally generated codec matrix and an offline component
+test decoder_planes_match_cpu ... ignored, requires a GPU and the generated decoder samples
+test h264_high_depth_survives_import ... ignored, requires generated 10-bit AVC samples and a decoder component on Windows
+test library_uses_movie_decoder_in_sequence_modes ... ignored, requires generated samples and an offline component
+test movie_decoder_selection_at_open ... ignored, requires generated samples; run with or without the component
+
+test result: ok. 0 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
