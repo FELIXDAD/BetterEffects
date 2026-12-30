@@ -196,6 +196,9 @@ impl Encoder for Writer {
     fn settings(&self) -> &EncodeSettings {
         &self.settings
     }
+    fn frames_written(&self) -> u64 {
+        self.total.into()
+    }
     fn push_frame(&mut self, frame: &CpuFrame) -> Result<(), MediaError> {
         check_frame_size(&self.settings, frame)?;
         let frame = convert_frame_cow(frame, PixelFormat::Rgba8, AlphaMode::Opaque);

@@ -1510,6 +1510,7 @@ impl OutputModule {
                 tr("A silent audio track will be output if the composition has no audio.")
             }
             OutputAudio::Auto => tr("Audio will be output only if the composition has audio."),
+            OutputAudio::Off if format == ExportFormat::Avi => tr("AVI has no audio."),
             OutputAudio::Off => "",
         };
         dialog::enabled_ui(ui, audio, |ui| {
@@ -2342,6 +2343,7 @@ pub(crate) const STRINGS: &[&str] = &[
     "Audio Output On",
     "Audio Output Auto",
     "Audio Output Off",
+    "AVI has no audio.",
     "Audio will be output only if the composition has audio.",
     "A silent audio track will be output if the composition has no audio.",
     "8 Bit",

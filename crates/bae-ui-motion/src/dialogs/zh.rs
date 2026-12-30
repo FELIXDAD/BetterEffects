@@ -242,6 +242,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Audio Output On", "打开音频输出"),
     ("Audio Output Auto", "自动音频输出"),
     ("Audio Output Off", "关闭音频输出"),
+    ("AVI has no audio.", "AVI 不带声音。"),
     (
         "Audio will be output only if the composition has audio.",
         "只有当合成中含有音频时，才会输出音频。",
