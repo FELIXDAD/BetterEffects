@@ -1000,7 +1000,27 @@ pub(crate) fn dropdown_with_source(
     source: impl Fn(usize) -> Option<&'static str>,
 ) -> Response {
     let id = |ui: &Ui| ui.id().with(&id_salt);
-    choice_dropdown(ui, &id, selected, items, width, &source)
+    choice_dropdown(ui, &id, selected, items, width, &source, false)
+}
+
+/// Like [`dropdown`], but a menu taller than the window breaks at a divider
+/// into two columns. Indexes still count the dividers.
+pub fn grouped_dropdown(
+    ui: &mut Ui,
+    id: Id,
+    selected: &mut usize,
+    items: &[&str],
+    width: f32,
+) -> Response {
+    choice_dropdown(
+        ui,
+        &|ui| ui.id().with(id),
+        selected,
+        items,
+        width,
+        &|_| None,
+        true,
+    )
 }
 
 /// What every [`dropdown`] does: one for them all.
@@ -1011,6 +1031,7 @@ fn choice_dropdown(
     items: &[&str],
     width: f32,
     source: &dyn Fn(usize) -> Option<&'static str>,
+    columns: bool,
 ) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let current = items.get(*selected).copied().unwrap_or("");
@@ -1039,18 +1060,39 @@ fn choice_dropdown(
                         return;
                     }
                 }
-                for (i, item) in items.iter().enumerate() {
-                    if item.starts_with("(-") {
-                        ui.separator();
-                        continue;
+                let split = columns.then(|| column_break(ui, items)).flatten();
+                let mut draw = |ui: &mut Ui, range: std::ops::Range<usize>| {
+                    for i in range {
+                        let item = items[i];
+                        if item.starts_with("(-") {
+                            ui.separator();
+                            continue;
+                        }
+                        let response = ui.selectable_label(i == *selected, item);
+                        if let Some(class) = source(i) {
+                            crate::a11y::value_source(&response, class);
+                        }
+                        if response.clicked() {
+                            picked = Some(i);
+                        }
                     }
-                    let response = ui.selectable_label(i == *selected, *item);
-                    if let Some(class) = source(i) {
-                        crate::a11y::value_source(&response, class);
-                    }
-                    if response.clicked() {
-                        picked = Some(i);
-                    }
+                };
+                if let Some(at) = split {
+                    ui.set_width(
+                        2.0 * dropdown_fit_width(ui, items).max(DROPDOWN_MENU_WIDTH)
+                            + ui.spacing().item_spacing.x,
+                    );
+                    ui.columns(2, |cols| {
+                        draw(&mut cols[0], 0..at);
+                        draw(&mut cols[1], at + 1..items.len());
+                    });
+                    ui.painter().vline(
+                        ui.min_rect().center().x,
+                        ui.min_rect().y_range(),
+                        ui.visuals().widgets.noninteractive.bg_stroke,
+                    );
+                } else {
+                    draw(ui, 0..items.len());
                 }
             });
         if let Some(i) = picked
@@ -1061,6 +1103,32 @@ fn choice_dropdown(
         }
         resp
     })
+}
+
+fn column_break(ui: &Ui, items: &[&str]) -> Option<usize> {
+    let style = ui.spacing();
+    let row = style
+        .interact_size
+        .y
+        .max(ui.text_style_height(&egui::TextStyle::Button))
+        + style.item_spacing.y;
+    let mut height = style.menu_margin.sum().y;
+    let mut breaks = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        if item.starts_with("(-") {
+            breaks.push((i, height));
+            height += style.item_spacing.y * 2.0 + 1.0;
+        } else {
+            height += row;
+        }
+    }
+    if height <= ui.ctx().content_rect().height() {
+        return None;
+    }
+    breaks
+        .into_iter()
+        .min_by_key(|(_, y)| (height - 2.0 * y).abs() as u32)
+        .map(|(i, _)| i)
 }
 
 /// Narrowest open dropdown menu.
