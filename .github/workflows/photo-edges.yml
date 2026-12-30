@@ -1,0 +1,19 @@
+name: HEIC reference RGB at hard edges
+on:
+  push:
+    branches: [tmp/formats-photo-edges]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          cd photo-check
+          python3 -m venv "$RUNNER_TEMP/edge"
+          "$RUNNER_TEMP/edge/bin/python" -m pip install -q --only-binary=:all: pillow
+          "$RUNNER_TEMP/edge/bin/python" photo-edges.py
