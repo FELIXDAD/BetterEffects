@@ -283,3 +283,42 @@ fn a_box_scrolls_through_a_long_list() {
         times[300], times[599]
     );
 }
+
+#[test]
+fn gaps_reveal_in_composition_selects_the_use_and_keeps_a_visible_time() {
+    let mut h = Harness::new();
+    let (source, _, _) = h.comp_with_layers();
+    let (comp, _, _) = h.comp_with_layers();
+    let made = h.run(
+        "layer.create",
+        json!({"comp":comp,"kind":"pre_comp","source":source}),
+    );
+    let layer = PrimPath::new(made["path"].as_str().unwrap()).unwrap();
+    let start = Time::from_seconds(2.0);
+    h.run(
+        "layer.trim",
+        json!({"layers":[layer],"in_point":start,"out_point":Time::from_seconds(5.0)}),
+    );
+    let session = h.session();
+    session.lock().open_comp(&source);
+    let revision = h.stage.revision();
+    let pick = Invocation::with_params(
+        crate::actions::ids::GO_TO,
+        json!({"path":layer,"reveal_usage":true}),
+    );
+    let mut panel = ProjectPanel::default();
+    h.action(&mut panel, pick.clone());
+    {
+        let mut s = session.lock();
+        assert_eq!(s.active_comp.as_ref(), Some(&comp));
+        assert_eq!(s.selected_layers, [layer]);
+        assert_eq!(s.time(&comp), start);
+        s.set_time(
+            &query::comp_info(&h.stage, &comp).unwrap(),
+            Time::from_seconds(3.0),
+        );
+    }
+    h.action(&mut panel, pick);
+    assert_eq!(session.lock().time(&comp), Time::from_seconds(3.0));
+    assert_eq!(h.stage.revision(), revision);
+}
