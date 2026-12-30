@@ -1,0 +1,5 @@
+win-a: of c8df836640612c41e8aeb529c0f45d60889f2d8e (tmp: train 348 of 0e346e6d3754f2ed4e79ed26c8dfffbb0439e3d2), 09:26 UTC
+ok 565s  -p bae-effects --test registries --test effect_names --test pseudo_names: 6 passed, 0 failed, 0 ignored
+ok 299s  -p bae-render --lib: 192 passed, 0 failed, 4 ignored
+ok 34s  -p bae-render --test effect_failures --test effect_inputs --test render: 65 passed, 0 failed, 0 ignored
+win-a: done, 15 minutes, 09:41 UTC

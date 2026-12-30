@@ -1,0 +1,26 @@
+    Updating crates.io index
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9m 23s
+     Running tests\effect_names.rs (target\debug\build\bae-effects/8ccaed9005dd8420\out\effect_names-8ccaed9005dd8420.exe)
+
+running 4 tests
+test a_preset_without_names_is_recognized ... ok
+test names_are_numbered_in_both_languages_at_once ... ok
+test both_names_of_an_effect_find_it ... ok
+test a_preset_brings_the_names_of_its_effects ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+     Running tests\pseudo_names.rs (target\debug\build\bae-effects/804031170bc91dc9\out\pseudo_names-804031170bc91dc9.exe)
+
+running 1 test
+test a_pseudo_effect_is_known_by_the_definition_it_brings ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\registries.rs (target\debug\build\bae-effects/387af4e388c29896\out\registries-387af4e388c29896.exe)
+
+running 1 test
+test effects_are_found_by_name_without_an_interface ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+

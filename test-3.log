@@ -1,0 +1,84 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.18s
+     Running tests\effect_failures.rs (target\debug\build\bae-render/e2c821ddf590529b\out\effect_failures-e2c821ddf590529b.exe)
+
+running 11 tests
+test a_failed_effect_warning_names_the_frames ... ok
+test a_frame_lists_the_effects_left_out_of_it ... ok
+test an_effect_that_cannot_be_drawn_does_not_end_the_export ... ok
+test an_effect_without_a_pipeline_leaves_the_layer ... ok
+test an_effect_without_room_does_not_end_the_export ... ok
+test a_stopped_export_does_not_wait_for_its_frame ... ok
+test an_unfinished_effect_holds_up_workers_only ... ok
+test where_a_sound_is_counts_for_effects_that_ask ... ok
+test an_export_lists_the_effects_short_of_pictures ... ok
+test an_export_renders_a_frame_again_for_what_an_effect_asks ... ok
+test an_effect_without_room_gets_a_coarser_layer ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+
+     Running tests\effect_inputs.rs (target\debug\build\bae-render/6f35cf927ff69683\out\effect_inputs-6f35cf927ff69683.exe)
+
+running 20 tests
+test a_plug_in_is_asked_for_a_tenth_of_the_comp_more_than_is_seen ... ok
+test a_plug_in_is_told_where_the_comp_is_on_its_layer ... ok
+test a_layer_is_read_outside_its_time ... ok
+test a_loop_gives_the_layers_without_their_effects ... ok
+test a_null_is_read_as_its_solid ... ok
+test a_whole_surface_is_shared_by_the_tiles ... ok
+test a_shape_is_read_where_it_is_in_the_comp ... ok
+test an_effect_is_told_what_it_reads_is_still_to_change ... ok
+test an_adjustment_layer_is_read_without_its_effects ... ok
+test circular_references_fall_back_to_masks ... ok
+test another_time_is_evaluated_once_a_frame ... ok
+test mask_coverage_reaches_the_effect ... ok
+test other_frames_come_from_the_frame_source ... ok
+test stages_follow_ae_layer_popup ... ok
+test tiles_retry_a_full_surface_effect_after_warm_up ... ok
+test a_stack_that_reads_other_times_is_planned_once ... ok
+test frames_started_ahead_are_not_part_of_the_picture ... ok
+test what_the_next_frames_read_is_drawn_once ... ok
+test a_plug_in_that_asks_for_hidden_colors_gets_all_of_a_masked_layer ... ok
+test what_is_kept_for_the_next_frames_is_what_they_would_draw ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.34s
+
+     Running tests\render.rs (target\debug\build\bae-render/334c0b7313345686\out\render-334c0b7313345686.exe)
+
+running 34 tests
+test bicubic_sampling_matches_ae ... ok
+test a_file_that_can_be_read_later_is_drawn ... ok
+test a_reloaded_file_is_read_again_by_every_renderer ... ok
+test clamped_add_differs_from_float_add ... ok
+test collapsed_2d_precomps_show_what_lies_outside_them ... ok
+test collapsed_precomps_take_the_memory_of_what_they_draw ... ok
+test dissolve_frames_and_roi_use_composition_coordinates ... ok
+test empty_stencil_clears_layers_below_and_keeps_layers_above ... ok
+test every_custom_resolution_covers_partial_cells_on_the_same_canvas ... ok
+test extended_output_keeps_super_whites ... ok
+test darker_and_lighter_color_compare_light_as_ae ... ok
+test float_arithmetic_preserves_hdr_and_negative_values ... ok
+test footage_png_is_sampled_with_straight_alpha_premultiplied ... ok
+test frame_mix_blends_neighbouring_sequence_frames ... ok
+test linear_blending_mixes_in_gamma_2_2 ... ok
+test minified_layers_average_the_area_under_each_pixel ... ok
+test missing_and_unreadable_footage_draws_colour_bars ... ok
+test movie_footage_decodes_downscaled_at_half_resolution ... ok
+test nested_dissolve_time_invalidates_only_dancing_frames ... ok
+test output_targets_reuse_only_the_returned_storage ... ok
+test photoshop_masks_reach_the_frame_cache_and_gpu ... ok
+test precomps_half_resolution_roi_and_cache ... ok
+test preserve_transparency_keeps_backdrop_alpha ... ok
+test rectangular_preview_cells_preserve_the_origin_and_partial_edge_coverage ... ok
+test renderers_on_one_gpu_share_footage_decoders ... ok
+test rotated_layer_coverage_sums_to_its_area ... ok
+test screened_precomps_keep_their_individual_bounds_and_opacity ... ok
+test solids_are_pixel_exact_and_cover_their_rectangles ... ok
+test colour_bars_are_worked_out_for_what_shows ... ok
+test track_mattes_alpha_and_luma ... ok
+test the_first_frame_for_a_display_has_its_colours ... ok
+test viewers_apply_the_display_transform ... ok
+test blend_modes_match_the_reference ... ok
+test leaving_out_covered_layers_changes_no_pixel ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.19s
+
