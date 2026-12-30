@@ -2084,6 +2084,61 @@ mod tests {
         assert!(version().is_none() && !doc.title().contains("25.x"));
     }
 
+    #[test]
+    fn ae_copies_run_in_order_without_adopting_the_file_or_clearing_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Source.aep");
+        aep_fixture("t2", &file);
+        let before = fs::read(&file).unwrap();
+        let mut doc = Document::new(None);
+        doc.open(&file).unwrap();
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        edit(&mut doc, "/Added");
+        let current = dir.path().join("Copy.aep");
+        let older = dir.path().join("Copy 25.aep");
+        doc.save_a_copy(&current).unwrap();
+        assert!(doc.is_saving());
+        doc.save_older_copy(&older, Older::V25).unwrap();
+        for path in [&current, &older] {
+            assert_eq!(doc.save_destination(), Some(file.as_path()));
+            let done = doc.wait_save().unwrap();
+            assert!(done.copy && &done.target == path);
+            done.result.unwrap();
+            assert!(doc.is_dirty());
+        }
+        assert!(bae_interop_ae::aep::older(&fs::read(current).unwrap()).is_none());
+        assert_eq!(
+            bae_interop_ae::aep::older(&fs::read(older).unwrap()).as_deref(),
+            Some("25.6")
+        );
+        assert_eq!(fs::read(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn a_late_ae_question_reports_which_file_was_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Meshes.aep");
+        aep_fixture("meshes", &file);
+        let copy = dir.path().join("Without.aep");
+        let mut doc = Document::new(None);
+        doc.open(&file).unwrap();
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        doc.save_older_copy(&copy, Older::V25).unwrap();
+        doc.new_project();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let done = loop {
+            if let Some(done) = doc.poll_save() {
+                break done;
+            }
+            assert!(doc.save_question().is_none() && Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        let error = done.result.unwrap_err();
+        assert!(error.is::<AeRefused>());
+        assert!(save_error(&done.target, &error).contains("Without.aep"));
+        assert!(!copy.exists() && !doc.is_dirty());
+    }
+
     /// The app asks in an alert: the run stops at the question (nothing
     /// closes), and the alert's Save / Don't Save run the command again with
     /// the answer; Cancel runs nothing. The save dialog is not shown twice.
