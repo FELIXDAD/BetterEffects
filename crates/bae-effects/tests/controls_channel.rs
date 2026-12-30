@@ -118,6 +118,55 @@ fn color_effects_preserve_alpha() {
 }
 
 #[test]
+fn negative_vibrance_desaturates_shadows_and_saturated_primaries() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(4, 1);
+    let inputs = [8, 36, 96, 255];
+    let image = Pixels::new(rect, |x, _| [0., inputs[x as usize] as f32 / 255., 0., 1.]);
+    let out = run_depth(
+        &gpu,
+        F16,
+        get("ADBE Vibrance").unwrap(),
+        vec![(1, Value::Float(-100.))],
+        &image,
+        rect,
+        1.,
+        false,
+    );
+    for ((c, green), level) in out.data.iter().zip(inputs).zip([8, 27, 48, 137]) {
+        let [r, g, b, _] = c.map(|v| (v * 255.).round() as i32);
+        assert_eq!([r, g, b], [level, green, level]);
+    }
+}
+
+#[test]
+fn vibrance_saturation_uses_linear_light_for_primaries() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(3, 1);
+    let primaries = Pixels::new(rect, |x, _| {
+        let mut c = [0., 0., 0., 1.];
+        c[x as usize] = 1.;
+        c
+    });
+    let out = run_depth(
+        &gpu,
+        F16,
+        get("ADBE Vibrance").unwrap(),
+        vec![(2, Value::Float(-50.))],
+        &primaries,
+        rect,
+        1.,
+        false,
+    );
+    // AE at Saturation -50, with Vibrance unchanged.
+    let expected = [[210, 106, 106], [161, 238, 161], [0, 0, 188]];
+    for (c, want) in out.data.iter().zip(expected) {
+        let [r, g, b, _] = c.map(|v| (v * 255.).round() as i32);
+        assert_eq!([r, g, b], want);
+    }
+}
+
+#[test]
 fn minimax_matches_a_direct_extremum_and_is_roi_invariant() {
     let Some(gpu) = context() else { return };
     let r = IRect::from_size(35, 23);
@@ -670,6 +719,40 @@ fn pixel_effects_cover_the_render_roi_at_half_resolution() {
             let off = |c: usize| (px[c] - [want[0], want[1], want[2], a][c]).abs();
             assert!((0..4).all(|c| off(c) < 0.0005), "{px:?}");
         }
+    }
+}
+
+#[test]
+fn photo_filter_preserves_integer_luminance_between_clip_limits() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(128, 1);
+    let chart = Pixels::new(rect, |x, _| {
+        [64 + x, 96 + x % 48, 160 - x % 64, 255].map(|v| v as f32 / 255.)
+    });
+    let image = chart.upload(&gpu, F16);
+    let name = "ADBE PhotoFilterPS";
+    let inst = instance(name, vec![]);
+    let p = EffectParams {
+        input: bae_render::Store::Whole8,
+        whole: true,
+        ..EffectParams::new(&inst)
+    };
+    let mut target = bae_effects::Standalone::new(gpu.clone(), F16);
+    let out = get(name)
+        .unwrap()
+        .render(&mut target, &p, &image, rect)
+        .unwrap();
+    target.finish().unwrap();
+    let luma = |pixel: [f32; 4]| {
+        let [r, g, b, _] = pixel.map(|v| (v * 255.).round() as i32);
+        (30 * r + 59 * g + 11 * b + 50) / 100
+    };
+    for (before, after) in chart
+        .data
+        .into_iter()
+        .zip(Pixels::download(&gpu, &out).data)
+    {
+        assert_eq!(luma(before), luma(after), "{before:?} -> {after:?}");
     }
 }
 
