@@ -3111,6 +3111,50 @@ fn interpret_footage_sets_alpha_rate_aspect_and_loop() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Add Text Selector on a layer (AE 26.2.1): an animator of its own with only that selector,
+/// whatever other animators the text has.
+#[test]
+fn a_selector_comes_in_an_animator_of_its_own() {
+    use bae_motion::text_animators::{animators_of, selector_kind, selectors_of};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let text = fx.layer(&comp, "text", json!({}));
+    fx.run(
+        "text.animate",
+        json!({"layers": [text], "property": "position"}),
+    );
+    for (n, kind) in ["wiggly", "expression", "range"].into_iter().enumerate() {
+        fx.run(
+            "text.add_selector",
+            json!({"layers": [text], "selector": kind}),
+        );
+        let all = animators_of(&fx.stage, &text);
+        assert_eq!(all.len(), n + 2);
+        let selectors = selectors_of(&fx.stage, all.last().unwrap());
+        let kinds: Vec<String> = (selectors.iter())
+            .map(|s| selector_kind(&fx.stage, s))
+            .collect();
+        assert_eq!(kinds, [kind]);
+    }
+    assert!(
+        fx.try_run("text.add_selector", json!({"selector": "range"}))
+            .is_err()
+    );
+}
+
+/// Between two keyframes that are on no frame, Exponential Scale goes in half frames from the
+/// first one on (AE 26.2.1).
+#[test]
+fn exponential_scale_goes_in_half_frames() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let layer = fx.layer(&comp, "solid", json!({}));
+    let half = SEC / 60;
+    let (from, to) = (Time(half / 2), Time(half / 2 + 3 * half + 1));
+    let times = bae_motion::keys::exponential_times(&fx.stage, &layer, from, to);
+    assert_eq!(times, [1, 2, 3].map(|n| Time(half / 2 + n * half)));
+}
+
 #[test]
 fn exponential_scale_and_sequence_layers() {
     let mut fx = Fx::new();
@@ -3130,13 +3174,13 @@ fn exponential_scale_and_sequence_layers() {
         "attr.set_at",
         json!({"path": a, "attr": scale, "time": SEC, "value": vec3(400.0)}),
     );
-    // Exponential Scale: a key per frame, 100 → 400 doubling each half.
+    // Exponential Scale: a key every half frame (AE), 100 → 400 doubling each half.
     let out = fx.run(
         "key.exponential_scale",
         json!({"keys": [key(&a, scale, SEC), key(&a, scale, 0)]}),
     );
-    assert_eq!(out["keys"].as_array().unwrap().len(), 31);
-    assert_eq!(fx.keys(&a, scale).len(), 31);
+    assert_eq!(out["keys"].as_array().unwrap().len(), 61);
+    assert_eq!(fx.keys(&a, scale).len(), 61);
     let spec = query::attr_spec(&fx.stage, &a, scale).unwrap();
     let Value::Vec3(mid) = spec.keyframes[&Time(SEC / 2)].value else {
         panic!("vec3 scale");

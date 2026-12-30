@@ -19,6 +19,8 @@ use crate::service::{Picture, SMALL, Service};
 pub(crate) const SIDE_W: f32 = 176.0;
 const BAR_H: f32 = 44.0;
 const ENTRY_H: f32 = 26.0;
+/// Below the kinds: the way to the guide.
+const FOOT_H: f32 = 38.0;
 pub(crate) const PAD: f32 = 18.0;
 
 /// All plug-ins, those of a kind, or of those the ones in a category.
@@ -195,7 +197,19 @@ impl Panel for MarketPanel {
             .vline(side.right() + 0.5, whole.y_range(), line);
         ui.painter()
             .hline(right.x_range(), bar.bottom() - 0.5, line);
-        self.side_ui(&mut ui.new_child(UiBuilder::new().max_rect(side)), &service);
+        let foot = Rect::from_min_max(pos2(side.left(), side.bottom() - FOOT_H), side.max);
+        let list = Rect::from_min_max(side.min, foot.right_top());
+        let mut list_ui = ui.new_child(UiBuilder::new().max_rect(list));
+        list_ui.set_clip_rect(list.intersect(ui.clip_rect()));
+        self.side_ui(&mut list_ui, &service);
+        ui.painter().hline(foot.x_range(), foot.top() + 0.5, line);
+        let mut foot_ui = ui.new_child(UiBuilder::new().max_rect(foot.shrink2(vec2(0.0, 6.0))));
+        let submit = side_entry(&mut foot_ui, tr("Submit a Plug-in"), None, false);
+        let help = "Make your own effects, presets, templates and scripts, and put them into the market. The guide opens in the browser.";
+        if submit.on_hover_text(tr(help)).clicked() {
+            let guide = bae_platform::links::plug_in_guide(lang() == Lang::Zh);
+            ui.ctx().open_url(egui::OpenUrl::new_tab(guide));
+        }
         if self.bar_ui(&mut ui.new_child(UiBuilder::new().max_rect(bar))) {
             let request = OpenRequest {
                 title: tr("Install Plug-in").to_owned(),

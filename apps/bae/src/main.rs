@@ -40,6 +40,7 @@ mod plugin_waits;
 mod recent;
 #[cfg(test)]
 mod save_roundtrip;
+mod script_commands;
 mod session;
 #[cfg(test)]
 mod sharing_followups;

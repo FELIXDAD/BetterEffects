@@ -179,7 +179,7 @@ fn soft(root: &Path, version: &str, number: u64) {
     let (market, plugin) = (root.join("market"), root.join(format!("soft-{version}")));
     fs::create_dir_all(&plugin).unwrap();
     let toml = format!(
-        "schema_version = 1\n[plugin]\nid = \"com.example.soft\"\nversion = \"{version}\"\napi = \"1.0\"\nname = \"Soft\"\ndescription = \"Softens.\"\nauthors = [\"Someone\"]\nlicense = \"MIT\"\n[market]\ncategory = \"motion\"\ncover = \"cover.png\"\n[[preset]]\nid = \"soft\"\nname = \"Soft\"\nfile = \"soft.baepreset\"\n"
+        "schema_version = 1\n[plugin]\nid = \"com.example.soft\"\nversion = \"{version}\"\napi = \"1.0\"\nname = \"Soft\"\ndescription = \"Softens.\"\nauthors = [\"Someone\"]\nlicense = \"MIT\"\n[market]\ncategory = \"motion\"\nrepository = \"https://github.com/someone/soft\"\ncover = \"cover.png\"\n[[preset]]\nid = \"soft\"\nname = \"Soft\"\nfile = \"soft.baepreset\"\n"
     );
     fs::write(plugin.join("bae-plugin.toml"), toml).unwrap();
     for name in ["cover.png", "LICENSE", "soft.baepreset"] {
@@ -235,6 +235,27 @@ fn click(h: &mut Harness<'static, App>, label: &str) {
     h.step();
     // (What it changed is drawn in the next one.)
     h.step();
+}
+
+#[test]
+fn the_guide_for_authors_is_one_click_away() {
+    let root = tempfile::tempdir().unwrap();
+    let mut h = open(root.path());
+    h.step();
+    let button = h.get_by_label("Submit a Plug-in");
+    // (Below the kinds, whatever is on the list.)
+    assert!(button.rect().top() > h.get_by_label("Installed").rect().bottom());
+    button.click();
+    let mut opened = Vec::new();
+    for _ in 0..3 {
+        h.step();
+        for command in &h.output().platform_output.commands {
+            if let egui::OutputCommand::OpenUrl(open) = command {
+                opened.push(open.url.clone());
+            }
+        }
+    }
+    assert_eq!(opened, [bae_platform::links::plug_in_guide(false)]);
 }
 
 #[test]

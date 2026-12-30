@@ -27,6 +27,7 @@ mod dialogs;
 mod floating;
 #[cfg(any(target_os = "macos", windows))]
 mod font_changes;
+mod for_script;
 #[cfg(any(target_os = "macos", windows, test))]
 mod import_options;
 mod leaving;
@@ -883,6 +884,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         cep_host: None,
         #[cfg(any(target_os = "macos", windows))]
         cep_sessions: Default::default(),
+        #[cfg(any(target_os = "macos", windows))]
+        cep_last_caught: Default::default(),
     };
     shell.pending.extend(startup_ae.flatten());
     shell.workspace.updates = updates.map(|mut updates| {
@@ -1236,6 +1239,9 @@ struct Shell {
     /// The ExtendScript session of each open CEP panel's extension.
     #[cfg(any(target_os = "macos", windows))]
     cep_sessions: std::collections::HashMap<bae_ui::PanelId, String>,
+    /// A page can ask the same failing question on every timer tick.
+    #[cfg(any(target_os = "macos", windows))]
+    cep_last_caught: std::collections::HashMap<bae_ui::PanelId, String>,
 }
 
 /// Everything tied to the window and the current GPU device.
@@ -1740,7 +1746,7 @@ impl Shell {
             // Edit ▸ Purge: the motion module empties the memory caches; the
             // undo steps and the disk cache belong to the shell.
             "motion.edit.purge" => self.purge(inv.params.get("what").and_then(|w| w.as_str())),
-            _ => match self.run_watched(&mut inv) {
+            _ => match self.run_to_its_end(event_loop, &mut inv) {
                 Outcome::Changed => {
                     let notes = self.document.take_edit_notes();
                     if let Some(taken) = self.app.resource::<Arc<crate::agent_feed::TakeOvers>>() {
@@ -3727,6 +3733,7 @@ impl Shell {
         // panel uses it; AE's shared "main" stays.
         for panel in closed {
             frame.forget(&panel);
+            self.cep_last_caught.remove(&panel);
             if let Some(session) = self.cep_sessions.remove(&panel)
                 && session != "main"
                 && !self.cep_sessions.values().any(|s| *s == session)
@@ -3794,8 +3801,15 @@ impl Shell {
     /// the active comp and the project's revision; the scripts they run
     /// (AEGP_ExecuteScript) run in ExtendScript's main engine, as in AE.
     /// A plug-in busy rendering gets it on a later tick.
+    ///
+    /// The plug-in waits for its script meanwhile, and so for the menu commands the script
+    /// chooses ([`crate::script_commands`]). None of them waits for the plug-in: its dialogs and
+    /// what it is asked about a change have a process and a thread of their own
+    /// ([`Shell::ask_aex`], [`Shell::open_aex_dialog`]), a command of its own in the menus is only
+    /// sent to it (`bae_aex::stay::choose`), and a frame that needs it is planned again after a
+    /// moment. Its time limit begins anew after a script.
     #[cfg(any(target_os = "macos", windows))]
-    fn run_aex_idle(&mut self) {
+    fn run_aex_idle(&mut self, event_loop: &ActiveEventLoop) {
         // (Before [`Self::finish_for_plug_ins`] could see to it. Its event brings us back here.)
         if menu::on_the_way() {
             return;
@@ -3852,24 +3866,13 @@ impl Shell {
                 let group = bae_aex::effect::scripts::undo_group(plugin, step);
                 params[bae_model::UNDO_GROUP] = serde_json::json!(group);
             }
-            let inv = Invocation::with_params(bae_script::RUN_SCRIPT, params);
-            let (outcome, output) = self.document.run_with_output(&inv);
-            changed |= matches!(outcome, Outcome::Changed);
+            let (edited, report) = self.run_session_script(event_loop, params, false);
+            changed |= edited;
             let stamp = self.document.stage().revision();
-            let report = match serde_json::from_value::<bae_script::ScriptReport>(output) {
-                Ok(report) => report,
-                Err(e) => return (Err(e.to_string()), stamp),
-            };
-            for alert in &report.alerts {
-                self.workspace.alert(PendingAlert::new(Alert::ok(
-                    AlertKind::Warning,
-                    alert.as_str(),
-                )));
-            }
-            let result = match report.error {
+            let result = report.and_then(|report| match report.error {
                 Some(error) => Err(error),
                 None => Ok(bae_cep::bridge::eval_result(Ok(&report.result))),
-            };
+            });
             (result, stamp)
         });
         if changed {
@@ -3883,7 +3886,7 @@ impl Shell {
     /// What CEP pages asked: `evalScript` runs in ExtendScript, events go to
     /// every page, panels open and close; programs' output reaches its page.
     #[cfg(any(target_os = "macos", windows))]
-    fn run_cep_messages(&mut self) {
+    fn run_cep_messages(&mut self, event_loop: &ActiveEventLoop) {
         use bae_cep::bridge::{self, Message};
         use bae_cep::menu;
         let Some(extensions) = self.app.resource::<Arc<crate::cep::Extensions>>().cloned() else {
@@ -3898,7 +3901,7 @@ impl Shell {
         for (panel, loaded, message) in self.cep.take(posted.unwrap_or_default()) {
             match message {
                 Message::Eval { id, script } => {
-                    let result = self.cep_eval(&panel, &loaded, &script);
+                    let result = self.cep_eval(event_loop, &panel, &loaded, &script);
                     if id != 0 {
                         self.cep.run(&panel, &bridge::reply(id, &result));
                     }
@@ -4032,51 +4035,54 @@ impl Shell {
     #[cfg(any(target_os = "macos", windows))]
     fn cep_eval(
         &mut self,
+        event_loop: &ActiveEventLoop,
         panel: &bae_ui::PanelId,
         loaded: &crate::cep::Loaded,
         code: &str,
     ) -> String {
-        let session = self.cep_session(panel, loaded);
-        let inv = Invocation::with_params(
-            bae_script::RUN_SCRIPT,
-            serde_json::json!({
-                "session": session,
-                "source": code,
-                "name": loaded.extension.id,
-                "file": loaded.extension.script_path,
-                "time_limit": crate::cep::EVAL_TIME_LIMIT,
-            }),
-        );
-        let (outcome, output) = self.document.run_with_output(&inv);
-        if matches!(outcome, Outcome::Changed) {
+        let session = self.cep_session(event_loop, panel, loaded);
+        let params = serde_json::json!({
+            "session": session,
+            "source": code,
+            "name": loaded.extension.id,
+            "file": loaded.extension.script_path,
+            "time_limit": crate::cep::EVAL_TIME_LIMIT,
+        });
+        let (changed, report) = self.run_session_script(event_loop, params, true);
+        if changed {
             if let Some(menu) = &mut self.menu {
                 menu.set_undo_state(self.document.undo_state());
             }
             self.request_redraw();
         }
-        let report = serde_json::from_value::<bae_script::ScriptReport>(output).ok();
-        for alert in report.iter().flat_map(|r| &r.alerts) {
-            self.workspace.alert(PendingAlert::new(Alert::ok(
-                AlertKind::Warning,
-                alert.as_str(),
-            )));
-        }
-        match report {
+        match report.ok() {
             Some(report) if report.error.is_none() => {
+                if let Some(at) = report.error_at
+                    && self.cep_last_caught.get(panel) != Some(&at)
+                {
+                    let where_ = bae_cep::quiet::quiet(&at);
+                    tracing::info!("CEP panel {}: caught {where_}", loaded.extension.id);
+                    self.cep_last_caught.insert(panel.clone(), at);
+                }
                 bae_cep::bridge::eval_result(Ok(&report.result))
             }
             report => {
+                let located = report.as_ref().is_some_and(|r| r.error_at.is_some());
                 if let Some(error) = report.and_then(said_where) {
                     // (What the page asked for: the functions are the host script's. Cut
                     // after its keys are out: a part of one is none to be told by.)
                     use bae_cep::quiet::quiet;
                     let error = quiet(&error);
-                    let asked: String = code.chars().take(600).collect();
-                    let asked: String = quiet(&asked).chars().take(120).collect();
-                    tracing::info!(
-                        "CEP panel {}: {error}, asked for {asked}",
-                        loaded.extension.id
-                    );
+                    if located {
+                        tracing::info!("CEP panel {}: {error}", loaded.extension.id);
+                    } else {
+                        let asked: String = code.chars().take(600).collect();
+                        let asked: String = quiet(&asked).chars().take(120).collect();
+                        tracing::info!(
+                            "CEP panel {}: {error}, asked for {asked}",
+                            loaded.extension.id
+                        );
+                    }
                 }
                 bae_cep::bridge::eval_result(Err(()))
             }
@@ -4088,7 +4094,12 @@ impl Shell {
     /// extension. Extensions share AE's "main" engine unless the host script
     /// asks for its own with `#targetengine`.
     #[cfg(any(target_os = "macos", windows))]
-    fn cep_session(&mut self, panel: &bae_ui::PanelId, loaded: &crate::cep::Loaded) -> String {
+    fn cep_session(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        panel: &bae_ui::PanelId,
+        loaded: &crate::cep::Loaded,
+    ) -> String {
         if let Some(session) = self.cep_sessions.get(panel) {
             return session.clone();
         }
@@ -4098,21 +4109,15 @@ impl Shell {
             .and_then(|source| bae_script::target_engine(&source))
             .unwrap_or_else(|| "main".to_owned());
         if let Some(path) = path {
-            let inv = Invocation::with_params(
-                bae_script::RUN_SCRIPT,
-                serde_json::json!({
-                    "session": session,
-                    "source": format!("$.evalFile({});", serde_json::json!(path)),
-                    "name": loaded.extension.id,
-                    "file": path,
-                    "time_limit": crate::cep::EVAL_TIME_LIMIT,
-                }),
-            );
-            let (_, output) = self.document.run_with_output(&inv);
-            if let Some(error) = serde_json::from_value::<bae_script::ScriptReport>(output)
-                .ok()
-                .and_then(said_where)
-            {
+            let params = serde_json::json!({
+                "session": session,
+                "source": format!("$.evalFile({});", serde_json::json!(path)),
+                "name": loaded.extension.id,
+                "file": path,
+                "time_limit": crate::cep::EVAL_TIME_LIMIT,
+            });
+            let (_, report) = self.run_session_script(event_loop, params, true);
+            if let Some(error) = report.ok().and_then(said_where) {
                 let error = bae_cep::quiet::quiet(&error);
                 tracing::warn!("CEP panel {}: host script: {error}", loaded.extension.id);
             }
@@ -5712,7 +5717,9 @@ fn double_click_time() -> f64 {
 /// The error of an extension's script as the log has it: with the line it was in.
 #[cfg(any(target_os = "macos", windows))]
 fn said_where(report: bae_script::ScriptReport) -> Option<String> {
-    let error = report.error?;
+    let Some(error) = report.error else {
+        return report.error_at;
+    };
     Some(match report.error_at {
         Some(at) => format!("{error} ({at})"),
         None => error,
@@ -6286,9 +6293,9 @@ impl ApplicationHandler<UserEvent> for Shell {
         #[cfg(any(target_os = "macos", windows))]
         {
             self.sync_cep();
-            self.run_cep_messages();
+            self.run_cep_messages(event_loop);
             self.finish_for_plug_ins(event_loop);
-            self.run_aex_idle();
+            self.run_aex_idle(event_loop);
         }
         self.run_pending(event_loop);
         self.work_on_pastes();

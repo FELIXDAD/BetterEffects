@@ -5756,8 +5756,8 @@ fn layer_mask_menu() {
     assert!(crate::masks::masks_of(&h.stage, &solid).is_empty());
 }
 
-/// Layer ▸ Time: Time-Reverse Layer, Enable Time Remapping (a toggle with a
-/// check mark) and Freeze Frame run on layers that have time (a pre-comp).
+/// Layer ▸ Time: Enable Time Remapping (a toggle with a check mark) and Freeze Frame run on
+/// layers that have time (a pre-comp), Time-Reverse Layer on any (AE).
 #[test]
 fn layer_time_menu() {
     use crate::actions::ids;
@@ -5775,13 +5775,16 @@ fn layer_time_menu() {
     .unwrap();
     let mut viewer = CompositionViewer::new(None);
     h.frame("composition", &mut viewer, Vec::new());
-    // A solid has no time to remap: nothing happens.
+    // A solid has no time to remap: nothing happens. Its keyframes can go backwards.
     h.session().lock().selected_layers = vec![solid.clone()];
+    let r = h.action(&mut viewer, Invocation::new(ids::FREEZE_FRAME));
     assert!(
-        h.action(&mut viewer, Invocation::new(ids::TIME_REVERSE))
-            .invocations
-            .is_empty()
+        r.invocations
+            .iter()
+            .all(|i| i.id == bae_ui::action::ids::NOTICE)
     );
+    let r = h.action(&mut viewer, Invocation::new(ids::TIME_REVERSE));
+    assert_eq!(r.invocations[0].id, "layer.time_reverse");
     h.session().lock().selected_layers = vec![pre.clone()];
     let r = h.action(&mut viewer, Invocation::new(ids::TIME_REVERSE));
     assert_eq!(r.invocations[0].id, "layer.time_reverse");

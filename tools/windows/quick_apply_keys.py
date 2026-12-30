@@ -15,7 +15,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bae_window import CTRL, ENTER, ESC, U, click, ime_state, key, press, until, use_chinese  # noqa: E402
+from bae_window import CTRL, ENTER, ESC, U, click, has_pinyin, ime_state, key, press, until, use_chinese  # noqa: E402
 from quick_apply import CIRCLES, DOWN, NAME, SHIFT, SPACE, Quick, both, letters  # noqa: E402
 
 UP, A, BACK = 0x26, ord("A"), 0x08
@@ -277,7 +277,7 @@ def pinyin(quick):
     """Ctrl+Space turns the Chinese input method off and on where something is typed. In the panels it
     opens the console all the same, and what is typed there is Chinese or letters as it was."""
     window, results = quick.bae.window, quick.results
-    if not use_chinese(window):
+    if not has_pinyin() or not use_chinese(window):
         return results.skipped("Chinese input method | not on this computer")
     states = {}
     for turn in ("as it is", "after Shift"):

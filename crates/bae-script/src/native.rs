@@ -59,6 +59,9 @@ fn text(s: &str) -> Value {
 /// A host method, after the output `$.write` left (so the log keeps the
 /// order things happened in).
 fn call_host(vm: &mut Vm, method: &str, args: Json) -> Result<Json, String> {
+    if method == "alert" {
+        vm.before_alert();
+    }
     flush_output(vm)?;
     send(vm, method, args)
 }
@@ -588,6 +591,7 @@ pub(crate) fn session(code: Receiver<String>, requests: SyncSender<Request>, lim
             return;
         }
     };
+    e.vm.track_access_errors();
     for source in code {
         e.vm.begin(Some(Instant::now() + limit));
         // A new run: the host code's caches start over.
@@ -598,6 +602,9 @@ pub(crate) fn session(code: Receiver<String>, requests: SyncSender<Request>, lim
             let r = e.run(&source, "script");
             finish(&mut e, r, Some(limit), false)
         });
+        if let Some(at) = e.vm.access_errors() {
+            let _ = requests.send(Request::Location(at));
+        }
         if requests.send(Request::Done(result)).is_err() {
             return;
         }

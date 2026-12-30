@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check as checks  # noqa: E402
 import follow  # noqa: E402
 
 
@@ -122,6 +123,20 @@ class Follow(unittest.TestCase):
         follow.write_json(self.options.new, {"new": [], "state": {}})
         follow.write(self.options)
         self.assertEqual(follow.read(self.options.served / "waiting.json", None), {})
+
+    def test_an_id_is_its_own_in_an_aep_file(self):
+        def wrong(name, others, **more):
+            f, cover = checks.Findings(), {"url": "pictures/a.jpg"}
+            one = {**entry(name, version("1.0.0"), author={"name": "A"}, cover=cover), "follow": None, **more}
+            checks.says(one, name, [entry(o, version("1.0.0")) for o in others], None, f)
+            return [w for w in f.wrong if "31" in w or "org.bae" in w]
+        first = "io.github.somebody-long.plug-in"
+        self.assertEqual(len(first), 31)
+        self.assertEqual(len(wrong(first + "-one", [first + "-two"])), 1)
+        self.assertEqual(wrong(first[:-1], [first + "-two"]), [])
+        self.assertEqual(len(wrong("org.bae.mine", [], repository="https://github.com/a/b")), 1)
+        ours = "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/dots"
+        self.assertEqual(wrong("org.bae.dots", [], repository=ours), [])
 
     def test_the_issue_calls_nobody(self):
         state = {"com.a.glow": {"tag": "v1", "failed": 3, "why": "`@somebody` broke\nit"}}

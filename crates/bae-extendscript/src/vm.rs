@@ -202,6 +202,15 @@ pub(crate) const MAX_NESTED: usize = 200;
 /// Frames on the value stack before "stack overrun" (AE's message).
 const MAX_FRAMES: usize = 10_000;
 
+/// A panel may first probe a missing API, then catch a different error
+/// and show it to the user. Keep only the first and the one at the alert.
+#[derive(Default)]
+struct AccessLog {
+    first: Option<String>,
+    last: Option<String>,
+    alerted: bool,
+}
+
 pub struct Vm {
     pub heap: Heap,
     pub atoms: Atoms,
@@ -258,6 +267,7 @@ pub struct Vm {
     /// Being stopped ([`Vm::halt`]): the script's own handlers do not get to
     /// catch that.
     halted: bool,
+    access_log: Option<Box<AccessLog>>,
     ticks: u32,
     /// The file errors name.
     pub file: Rc<str>,
@@ -361,6 +371,7 @@ impl Vm {
             interrupt: Arc::new(AtomicBool::new(false)),
             deadline: None,
             halted: false,
+            access_log: None,
             ticks: 0,
             pc: 0,
             regexps: None,
@@ -1192,6 +1203,7 @@ impl Vm {
             Value::Bool(_) => self.realm.boolean_proto,
             Value::Undefined | Value::Hole | Value::Null => {
                 let base = self.primitive_text(v);
+                self.note_access(&base);
                 return self.throw_numbered(
                     ErrorKind::Type,
                     21,
@@ -1397,6 +1409,7 @@ impl Vm {
             Value::Object(o) => self.put(*o, key, value),
             Value::Undefined | Value::Hole | Value::Null => {
                 let base = self.primitive_text(v);
+                self.note_access(&base);
                 self.throw_numbered(ErrorKind::Type, 21, &format!("{base} is not an object"))
             }
             _ => Ok(()),
@@ -2281,6 +2294,9 @@ impl Vm {
     pub fn begin(&mut self, deadline: Option<Instant>) {
         self.deadline = deadline;
         self.halted = false;
+        if let Some(log) = self.access_log.as_deref_mut() {
+            *log = AccessLog::default();
+        }
     }
 
     /// Where objects may be collected: nothing but the script's own
@@ -3192,7 +3208,7 @@ impl Vm {
         func_reg: Reg,
     ) -> Result<Option<Value>, Value> {
         let fail = |vm: &mut Self, f: &Value| {
-            let callee = vm.describe(code, vm.pc - 1, func_reg);
+            let callee = vm.describe(code, vm.pc - 1, func_reg, None);
             if construct {
                 vm.not_constructor(f, callee)
             } else {
@@ -3342,11 +3358,90 @@ impl Vm {
         }
     }
 
+    /// Persistent panel sessions can diagnose errors caught by the page.
+    pub fn track_access_errors(&mut self) {
+        self.access_log = Some(Box::default());
+    }
+
+    pub fn before_alert(&mut self) {
+        if let Some(log) = self.access_log.as_deref_mut() {
+            log.alerted = log.first.is_some();
+        }
+    }
+
+    pub fn access_errors(&self) -> Option<String> {
+        let log = self.access_log.as_ref()?;
+        let first = log.first.as_ref()?;
+        let mut out = format!("first access error: {first}");
+        if let Some(last) = &log.last {
+            let when = if log.alerted {
+                "last before alert"
+            } else {
+                "last access error"
+            };
+            out.push_str(&format!(", {when}: {last}"));
+        }
+        Some(out)
+    }
+
+    /// Names only: never copy source, arguments or computed keys into a panel log.
+    #[cold]
+    fn note_access(&mut self, base: &str) {
+        let Some(frame) = self.frames.last() else {
+            return;
+        };
+        let code = &frame.code;
+        if code.host || self.access_log.as_ref().is_none_or(|log| log.alerted) {
+            return;
+        }
+        let at = self.pc.saturating_sub(1);
+        let (op, object, property) = match code.ops.get(at) {
+            Some(Op::GetProp(_, o, a)) => ("read", *o, self.atoms.name(*a).to_rust()),
+            Some(Op::SetProp(o, a, _)) => ("write", *o, self.atoms.name(*a).to_rust()),
+            Some(Op::GetIndex(_, o, _)) => ("read", *o, "[…]".into()),
+            Some(Op::SetIndex(o, _, _)) => ("write", *o, "[…]".into()),
+            _ => return,
+        };
+        let object = self
+            .describe(code, at, object, Some(10))
+            .unwrap_or_else(|| "?".into());
+        let function = code.name.map_or_else(
+            || {
+                if code.is_script {
+                    "script"
+                } else {
+                    "anonymous"
+                }
+                .to_owned()
+            },
+            |name| self.atoms.name(name).to_rust(),
+        );
+        let line = self.current_line();
+        let message =
+            format!("{function}() at line {line}: {object} is {base}, cannot {op} {property}");
+        let message = message
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(300)
+            .collect();
+        let log = self.access_log.as_deref_mut().unwrap();
+        if let Some(first) = &log.first {
+            log.last = (first != &message).then_some(message);
+        } else {
+            log.first = Some(message);
+        }
+    }
+
     /// Source-like text for the value op `at` reads from `reg`
     /// (`app.project.item()`), rebuilt from the instructions that loaded
     /// it, as AE writes it in error messages (for JSXBIN code too); `None`
     /// for a value that is not a name, property or call chain.
-    fn describe(&self, code: &Code, at: usize, reg: Reg) -> Option<String> {
+    fn describe(&self, code: &Code, at: usize, reg: Reg, log_depth: Option<u8>) -> Option<String> {
+        let next = match log_depth {
+            Some(0) => return None,
+            Some(n) => Some(n - 1),
+            None => None,
+        };
         let name = |a: Atom| self.atoms.name(a).to_rust();
         // A variable kept in a register (a callee called from there).
         if let Some((_, a)) = code.locals.iter().find(|(r, _)| *r == reg) {
@@ -3361,7 +3456,7 @@ impl Vm {
             Op::This(_) => "this".into(),
             Op::Move(_, s) => match code.locals.iter().find(|(r, _)| *r == s) {
                 Some((_, a)) => name(*a),
-                None => self.describe(code, writer, s)?,
+                None => self.describe(code, writer, s, next)?,
             },
             Op::GetEnv(_, depth, index) => {
                 let e = self.env_at(self.frames.last()?.scope, depth);
@@ -3370,17 +3465,22 @@ impl Vm {
                 };
                 name(names[index as usize])
             }
-            Op::GetProp(_, o, a) => format!("{}.{}", self.describe(code, writer, o)?, name(a)),
+            Op::GetProp(_, o, a) => {
+                format!("{}.{}", self.describe(code, writer, o, next)?, name(a))
+            }
             // AE writes a string key as a property: `o["k"]` is `o.k`.
             Op::GetIndex(_, o, k) => {
-                let object = self.describe(code, writer, o)?;
+                let object = self.describe(code, writer, o, next)?;
+                if log_depth.is_some() {
+                    return Some(format!("{object}[…]"));
+                }
                 match code.ops[writer_of(code, writer, k)?] {
                     Op::String(_, i) => format!("{object}.{}", code.strings[i as usize].to_rust()),
                     Op::Number(_, n) => format!("{object}[{}]", number_to_string(n)),
-                    _ => format!("{object}[{}]", self.describe(code, writer, k)?),
+                    _ => format!("{object}[{}]", self.describe(code, writer, k, next)?),
                 }
             }
-            Op::Call { func, .. } => format!("{}()", self.describe(code, writer, func)?),
+            Op::Call { func, .. } => format!("{}()", self.describe(code, writer, func, next)?),
             _ => return None,
         })
     }

@@ -5,15 +5,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use bae_model::ColdSort as _;
-use bae_plugin::PluginManifest;
+use bae_plugin::{PluginManifest, advice};
 use bae_update::signature::measure;
 
 use crate::catalog::{Author, Kind, Listing, Remote, Words};
 use crate::github::Address;
 use crate::{Level, Problem, Staged, files};
-
-/// Pictures are looked at in a list of many.
-const LARGEST_PICTURE: u64 = 400_000;
 
 /// Where the files of one plug-in go, in the folder of the market.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,7 +74,7 @@ pub fn enter(
             .split('/')
             .fold(staged.folder().to_owned(), |p, s| p.join(s));
         let (size, sha256) = measure(&file)?;
-        if size > LARGEST_PICTURE {
+        if size > advice::LARGEST_PICTURE {
             return Err(missing(&format!("{path} with at most 400 KB")));
         }
         let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
@@ -136,7 +133,7 @@ pub fn enter(
     if listing.summary.is_empty() {
         return Err(missing("description"));
     }
-    let advice = bae_plugin::advice::advise(&staged.package);
+    let advice = advice::advise(&staged.package);
     if let Some(advice) = advice.into_iter().find(|advice| advice.for_market) {
         return Err(Problem::Rules(advice.text));
     }
@@ -165,12 +162,8 @@ impl Staged {
             Err(problem) => return Err(problem),
         }
         // (`files::list` looked at the rest.)
-        let license = self.files.iter().any(|(name, _)| {
-            let name = name.to_lowercase();
-            name.starts_with("license")
-                || name.starts_with("licence")
-                || name.starts_with("copying")
-        });
+        let mut names = self.files.iter().map(|(name, _)| name);
+        let license = names.any(|name| bae_plugin::contents::is_license(name));
         if !license {
             return Err(missing("LICENSE"));
         }

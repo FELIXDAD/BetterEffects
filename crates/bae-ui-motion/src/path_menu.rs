@@ -258,9 +258,25 @@ pub(crate) fn handle(id: &str, cx: &mut PanelContext<'_>) -> bool {
         _ => return false,
     };
     if let Some((command, params)) = params {
-        // The moved shapes' rows are gone.
+        // The moved shapes' rows are gone; the new group, or what was in the group, is
+        // selected (AE).
         if matches!(id, CONVERT | GROUP | UNGROUP) {
-            session.lock().selected_groups.clear();
+            let moved = match id {
+                GROUP => selected_shapes(stage, &session),
+                UNGROUP => groups(stage, &session),
+                _ => Vec::new(),
+            };
+            let mut parents: Vec<PrimPath> = moved.iter().filter_map(PrimPath::parent).collect();
+            parents.dedup();
+            // (The new group may get the name of what moves into it.)
+            let mut before: Vec<PrimPath> =
+                parents.iter().flat_map(|p| stage.children(p)).collect();
+            before.retain(|p| !moved.contains(p));
+            let mut session = session.lock();
+            session.selected_groups.clear();
+            if !parents.is_empty() {
+                session.expect(crate::session::Pending::NewContent { parents, before });
+            }
         }
         cx.invoke_with(command, params);
     } else if id != CLOSED || targets(stage, &session).is_empty() {

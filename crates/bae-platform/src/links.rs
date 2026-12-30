@@ -30,6 +30,12 @@ pub const QQ_GROUP_NAME: &str = "BAE 交流 1 群";
 pub const QQ_GROUP: &str = "1141870662";
 pub const JOIN_QQ_GROUP: &str = "https://qm.qq.com/q/wgpptdayJM";
 
+/// How a plug-in is handed in to the plug-in market: the guide, in Chinese or in English.
+pub fn plug_in_guide(chinese: bool) -> String {
+    let file = if chinese { "market.md" } else { "market.en.md" };
+    format!("{REPOSITORY}/blob/main/docs/plugins/{file}")
+}
+
 /// The downloads at GitHub, of `version` (what is new in it is there, too) or the newest one.
 pub fn github_downloads(version: Option<&str>) -> String {
     match version {

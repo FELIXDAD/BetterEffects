@@ -517,6 +517,12 @@ pub(crate) fn handle(
             let on = !masks.iter().all(|m| flag(stage, m, attr));
             let e = edits(stage, &masks, now, attr, |_| Value::Bool(on));
             set_many(cx, e);
+            // AE: a mask that is locked is not selected.
+            if on && id == ids::MASK_LOCKED {
+                let locked =
+                    |g: &String| crate::session::group_prim(g).is_some_and(|p| masks.contains(&p));
+                session.lock().selected_groups.retain(|g| !locked(g));
+            }
         }
         ids::HIDE_LOCKED_MASKS => {
             // A switch of the selected layers: on unless all have it.

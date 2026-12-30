@@ -56,12 +56,37 @@ BAE 可以运行 After Effects 风格的脚本：用 JavaScript 写，对象模�
 |---|---|
 | `app.project` | 当前工程 |
 | `app.activeItem` | 当前活动项目 |
-| `app.findMenuCommandId(name)`、`app.executeCommand(id)` | 按菜单标题查询 AE 脚本命令编号，或用已知编号执行 BAE 对应菜单动作。老脚本常用的编号也认：2359（首选项，打开“脚本和表达式”页）、2104（帧另存为）、9000–9008（九种图层样式）、3744（移除全部图层样式）。不认得的编号什么也不做，在日志里写一行 |
+| `app.findMenuCommandId(name)`、`app.executeCommand(id)` | 按菜单标题查询 AE 脚本命令编号，或用已知编号执行 BAE 对应菜单动作。老脚本常用的编号也认：2359（首选项，打开“脚本和表达式”页）、2104（帧另存为）、9000–9008（九种图层样式）、3744（移除全部图层样式）。不认得的编号什么也不做，在日志里写一行。命令当场执行：看得到脚本刚设的选择、时间和打开的合成，下一行就能读到新图层和新的选择，撤销和重做也一样；菜单里灰着的什么也不做。换工程、保存和退出这几条等脚本跑完再做。AI 经 MCP 跑的 `script.run` 和 `bae --headless` 只有复制、剪切、粘贴、重复和图层样式，别的命令当场报错，不会留到脚本跑完再做：菜单命令按用户的选择做事，可能弹窗口，改动也不算 AI 的那一步；AI 用 `bae.commands.invoke(id, params)` |
 | `app.setTimeout(函数, 毫秒)`、`app.cancelTimeout(编号)`、`app.scheduleTask(代码, 毫秒, 重复)`、`app.cancelTask(编号)` | 过一会儿再运行：前者跑一次函数，后者跑一段代码，可以重复。脚本结束后照样运行；对话框开着、渲染队列在渲染时先等着 |
 | `app.settings.haveSetting(section, key)`、`getSetting`、`saveSetting` | 按分组读写字符串；设置随当前用户保存。单个值最多 1 MiB，全部设置合计最多 4 MiB；设置文件损坏时改名为 `jsx-settings.json.corrupt` 保留，脚本从空设置开始 |
 | `app.version`、`app.buildName` | BAE 版本 |
 | `app.beginUndoGroup(name)`、`app.endUndoGroup()` | 见“撤销” |
 | `app.beginSuppressDialogs()`、`app.endSuppressDialogs()` | 接受调用，不做任何事 |
+
+### 列出菜单命令
+
+脚本调用 `bae.menuCommands()`，得到当前菜单中每条已注册命令的数组，包括插件菜单和灰色项。CEP 面板可用 `evalScript("JSON.stringify(bae.menuCommands())", callback)` 读取同一份数据。
+
+| 字段 | 含义 |
+|---|---|
+| `id` | 传给 `app.executeCommand(id)` 的编号。已知的 AE 命令沿用 AE 脚本编号。其余命令的编号在本次注册期间有效，重启或重载插件后请重新查询。 |
+| `name`、`localizedName` | 英文标题和当前界面显示的标题 |
+| `path` | 从顶层到所在子菜单的英文名称数组，不含命令标题 |
+| `shortcut` | 当前快捷键，没有时为空字符串 |
+| `enabled` | 是否能点。面板会话读取菜单栏最近一次更新的状态，尚未显示的菜单项按不可用处理。 |
+
+例如，找出“合成”菜单中当前可用的“添加到渲染队列”并执行。
+
+```js
+var commands = bae.menuCommands();
+for (var i = 0; i < commands.length; i++) {
+    var cmd = commands[i];
+    if (cmd.path[0] === "Composition" && cmd.id === 2161 && cmd.enabled) {
+        app.executeCommand(cmd.id);
+        break;
+    }
+}
+```
 
 ### Project
 

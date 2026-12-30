@@ -302,7 +302,7 @@ fn entries(menus: &Menus, cx: &PanelContext<'_>, front: Option<&str>, way: Way) 
 
 /// The menus' commands that can be clicked now.
 fn commands(menus: &Menus, cx: &PanelContext<'_>, front: Option<&str>) -> Vec<Entry> {
-    let commands: Option<Vec<Entry>> = menus.look(cx, front, |items, mcx| {
+    let commands: Option<Vec<Entry>> = menus.look(cx.stage, cx.resources, front, |items, mcx| {
         let clickable = |spec: &bae_ui::MenuItemSpec| {
             // (An effect is found as one; the application menu is macOS' alone.)
             spec.action != effects::APPLY
