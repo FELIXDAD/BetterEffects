@@ -12184,3 +12184,48 @@ pub(crate) mod tests {
         );
     }
 }
+
+#[test]
+fn lock_million() {
+    use std::{hint::black_box, sync::Barrier, time::Instant};
+    unsafe extern "C" fn direct(h: ae::PF_Handle) -> *mut c_void {
+        if h.is_null() {std::ptr::null_mut()} else {unsafe {(*h.cast::<HandleBlock>()).data}}
+    }
+    static OLD: std::sync::Mutex<std::collections::BTreeSet<usize>>=std::sync::Mutex::new(std::collections::BTreeSet::new());
+    unsafe extern "C" fn registered(h: ae::PF_Handle) -> *mut c_void {
+        let live=OLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !live.contains(&(h as usize)){return std::ptr::null_mut();}
+        unsafe{block(h)}.map(|b|b.data).unwrap_or_default()
+    }
+    type Lock = unsafe extern "C" fn(ae::PF_Handle) -> *mut c_void;
+    let handles=(0..128).map(|_|new_handle(8) as usize).collect::<Vec<_>>();
+    for h in &handles{OLD.lock().unwrap().insert(*h);}
+    for threads in [1,4] {
+        for (name,f) in [("direct",direct as Lock), ("registered",registered), ("current",host_lock_handle)] {
+            let entered=Barrier::new(threads+1);
+            let start=Barrier::new(threads+1);
+            let end=Barrier::new(threads+1);
+            std::thread::scope(|s| {
+                for n in 0..threads {
+                    s.spawn({
+                        let (entered,start,end)=(&entered,&start,&end);
+                        let raw=handles[n*19];
+                        move || {
+                            let lock=black_box(f);
+                            let h=black_box(raw as ae::PF_Handle);
+                            for _ in 0..5000 {black_box(unsafe {lock(h)});}
+                            entered.wait(); start.wait();
+                            for _ in 0..1_000_000/threads {black_box(unsafe {lock(black_box(h))});}
+                            end.wait();
+                        }
+                    });
+                }
+                entered.wait();
+                let t=Instant::now();
+                start.wait();end.wait();
+                eprintln!("million {threads} {name} {:.3}ms",t.elapsed().as_secs_f64()*1000.);
+            });
+        }
+    }
+    for h in handles {unsafe{dispose_handle(h as ae::PF_Handle)}}
+}
