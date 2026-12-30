@@ -1,0 +1,3 @@
+-p bae-text --features render --lib
+-p bae-text --features render --tests
+--release -p bae-text --features render --lib animated_text_costs -- --ignored --nocapture

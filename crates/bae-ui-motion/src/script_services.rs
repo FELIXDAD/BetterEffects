@@ -1105,6 +1105,10 @@ impl bae_script::ScriptApplication for Desktop {
                     ))
                     .inspect_err(|_| drop(self.0.saves.lock().unwrap().pop_back()))
                 }
+                Some("openComp") => self.post(bae_ui::Invocation::with_params(
+                    bae_ui::action::ids::OPEN_PANEL,
+                    json!({"id": "composition"}),
+                )),
                 Some("openLayer") => self.post(bae_ui::Invocation::with_params(
                     crate::actions::ids::OPEN_LAYER,
                     json!({"layer": args["args"]["layer"]}),

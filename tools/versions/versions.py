@@ -168,6 +168,9 @@ def add_what_is_new(program, project, folder):
     for path in (m["path"] for m in found):
         if "/effects/Set_Matte" in path:
             session.call("attr_set", path=path, attr=f"param:{0x10000 + 1:04}", value=value("int", 3))
+    # 0.2.9: the chain of Mask Feather, off.
+    mask = next(m["path"] for m in found if "/layers/box/masks/" in m["path"])
+    session.call("attr_set", path=mask, attr="feather_unlinked", value=value("bool", True))
     solid = next(m["path"] for m in found if m["path"].rsplit("/", 1)[1].startswith("threed"))
     if installed:
         session.call("effect_apply", layers=[solid], match_name="org.bae.halftone/halftone")

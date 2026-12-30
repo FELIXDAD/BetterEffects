@@ -1,0 +1,2 @@
+-p bae-text --features render --lib
+-p bae-text --features render --test gpu

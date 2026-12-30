@@ -246,7 +246,7 @@ mod tests {
         assert!(undrawn(&layout(COLORS, "AB", 40.0), "AB").is_empty());
     }
 
-    /// Vello is given paths, at any size, and no bitmap to choose; the shapes, masks and paths
+    /// Vello receives outline glyph runs, with no image patch. Shapes, masks and paths
     /// made of the text are those of the font without bitmaps.
     #[test]
     fn a_font_with_bitmaps_is_drawn_by_its_outlines() {
@@ -257,14 +257,34 @@ mod tests {
             with.encode(&mut scene, Affine::IDENTITY, all);
             let resources = &scene.encoding().resources;
             let given = resources.glyphs.iter().map(|g| g.id).collect::<Vec<_>>();
-            let d = with.runs[0].glyphs[2].id;
-            assert_eq!(given, [d], "at {size} only D is left to Vello");
-            assert_eq!(scene.encoding().n_paths, 1, "A and B, at {size}");
+            let expected: Vec<_> = with.runs[0].glyphs.iter().map(|g| g.id).collect();
+            assert_eq!(given, expected, "at {size} all glyphs resolve as outlines");
+            assert_eq!(resources.glyph_runs[0].glyphs, 0..2, "A and B, at {size}");
+            assert_eq!(resources.glyph_runs[1].glyphs, 2..3, "D, at {size}");
             assert!(!resources.patches.iter().any(is_image), "at {size}");
             let without = layout(OUTLINES, "ABD", size);
             assert_eq!(char_outlines(&with), char_outlines(&without));
             assert_eq!(with.bounds(true), without.bounds(true));
         }
+    }
+
+    #[test]
+    fn missing_bitmap_glyphs_leave_the_next_run_in_place() {
+        let text = layout(BITMAPS, "ACBD", 16.0);
+        let mut scene = vello::Scene::new();
+        text.encode(
+            &mut scene,
+            Affine::IDENTITY,
+            kurbo::Rect::new(-200., -200., 200., 200.),
+        );
+        let resources = &scene.encoding().resources;
+        let got: Vec<_> = resources.glyphs.iter().map(|g| (g.id, g.x, g.y)).collect();
+        let expected = [0, 2, 3].map(|i| {
+            let g = &text.runs[0].glyphs[i];
+            (g.id, g.x, g.y)
+        });
+        assert_eq!(got, expected);
+        assert!(!resources.patches.iter().any(is_image));
     }
 
     /// The same for the fonts with such bitmaps that come with Windows, those that are there.

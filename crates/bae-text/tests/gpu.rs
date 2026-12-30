@@ -191,6 +191,41 @@ fn a_stroke_is_as_wide_on_a_stretched_character() {
     }
 }
 
+/// How wide the legs of a V are, plain, bold, italic and both, 300 px above the baseline at
+/// 1000 px in AE 26.2.1 (`sampleImage`, 32 bits). AE slants the letter and then widens it: the leg
+/// that leans right grows by more than the other. The other way round both would grow the same.
+#[test]
+fn a_letter_is_slanted_and_then_made_bold_as_in_after_effects() {
+    let Some(gpu) = gpu() else { return };
+    let mut fonts = FontSystem::new();
+    if !matches!(fonts.resolve("ArialMT"), FontMatch::Found(_)) {
+        return; // not on this machine
+    }
+    for (bold, italic, ae) in [
+        (false, false, [90.25, 88.55]),
+        (true, false, [119.06, 117.46]),
+        (false, true, [90.24, 88.57]),
+        (true, true, [117.75, 119.49]),
+    ] {
+        let mut doc = TextDocument::new("V", "ArialMT", 1000.0);
+        doc.style.fill_color = [1.0; 4];
+        (doc.style.faux_bold, doc.style.faux_italic) = (bold, italic);
+        let source = TextSource::new(Arc::new(layout_text(&mut fonts, &doc)));
+        let between = if italic { 385 } else { 332 };
+        let legs = [between - 350, between].map(|x| {
+            let row = IRect::new(x, -300, x + 350, -299);
+            let (px, _) = render(&gpu, &source, row);
+            px.iter().map(|p| f64::from(p[3])).sum::<f64>()
+        });
+        let far = legs.iter().zip(&ae).map(|(a, b)| (a - b).abs());
+        let far = far.fold(0.0, f64::max);
+        assert!(
+            far < 0.3,
+            "bold {bold}, italic {italic}: {legs:?}, AE {ae:?}"
+        );
+    }
+}
+
 /// How much larger faux bold makes the letters as AE 26.2.1 draws them, in
 /// pixels (`saveFrameToPng`, 300 px, white): half of what it says of their box.
 #[test]
@@ -884,13 +919,16 @@ fn a_font_with_bitmaps_draws_as_without_them() {
         font(include_bytes!("fonts/bitmaps.ttf")),
         font(include_bytes!("fonts/outlines.ttf")),
     ];
-    let ways: [(&str, fn(&mut TextDocument)); 4] = [
+    type Way = (&'static str, fn(&mut TextDocument));
+    let ways: [Way; 6] = [
         ("plain", |_| {}),
         ("stroked", |d| {
             d.style.stroke_color = Some([1.0, 1.0, 1.0, 1.0]);
             d.style.stroke_width = 3.0;
         }),
-        ("faux", |d| {
+        ("bold", |d| d.style.faux_bold = true),
+        ("italic", |d| d.style.faux_italic = true),
+        ("both", |d| {
             d.style.faux_bold = true;
             d.style.faux_italic = true;
         }),

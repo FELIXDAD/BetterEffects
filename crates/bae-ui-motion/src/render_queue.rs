@@ -2311,6 +2311,8 @@ const BARS_MISSING: &str =
     "The file of “{file}” is missing: colour bars were rendered (layer {layers}, frames {frames})";
 const BARS_UNREADABLE: &str = "“{file}” could not be read: colour bars were rendered (layer {layers}, frames {frames}): {why}";
 
+const STYLES_LACK: &str =
+    "No graphics card: some styles of layer “{layer}” are missing in frames {frames}";
 const WITHOUT_OWN_BLUR: &str = "Effect “{effect}” was drawn without the motion blur it makes itself (frames {frames}): the plug-in stopped when it drew it. How the layer moves is blurred as before";
 
 /// The warning for an effect left out of frames.
@@ -2323,6 +2325,13 @@ fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
         )
         .replace("{layer}", layer.as_deref().unwrap_or(&failed.effect))
         .replace("{frames}", &bae_render::frame_spans(&failed.frames));
+    }
+    if failed.message == bae_render::STYLES_NEED_A_CARD {
+        let layer = PrimPath::new(&failed.effect);
+        let layer = layer.map(|l| bae_motion::query::display_name_of(stage, &l));
+        return tr(STYLES_LACK)
+            .replace("{layer}", layer.as_deref().unwrap_or(&failed.effect))
+            .replace("{frames}", &bae_render::frame_spans(&failed.frames));
     }
     let Some(memory) = bae_aex::effect::memory_taken(&failed.message) else {
         return failed.warning();
@@ -2636,8 +2645,29 @@ impl RenderQueue {
     }
 }
 
-/// Render: as AE, asks first when files would be written over.
+/// Render: asks first where layer styles would be missing, and then as [`render_over`].
 pub(crate) fn render(cx: &PanelContext<'_>) {
+    let lacking = {
+        let queue = shared(cx.resources);
+        let mut queue = queue.lock();
+        if queue.running {
+            return;
+        }
+        queue.follow(cx.stage);
+        let waiting = |i: &&QueueItem| i.status == ItemStatus::Queued && i.render;
+        let comps = queue.items.iter().filter(waiting).map(|i| &i.comp);
+        let layers = comps.flat_map(|comp| crate::styles_lacking::layers(cx.stage, comp));
+        layers.collect::<std::collections::HashSet<_>>().len()
+    };
+    if lacking > 0 {
+        crate::dialogs::styles_lacking::ask(cx, lacking);
+    } else {
+        render_over(cx);
+    }
+}
+
+/// Renders: as AE, asks first when files would be written over.
+pub(crate) fn render_over(cx: &PanelContext<'_>) {
     let existing = {
         let queue = shared(cx.resources);
         let mut queue = queue.lock();
@@ -4335,6 +4365,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "Effect “{effect}” used {used} of the {asked} pictures its settings ask for (frames {frames}): GPU memory has no room for more",
         "效果“{effect}”需要 {asked} 幅画面，显存放不下，只用了 {used} 幅（第 {frames} 帧）",
+    ),
+    (
+        STYLES_LACK,
+        "没有显卡：图层“{layer}”的部分样式画不出来，第 {frames} 帧里没有",
     ),
     (
         "Layer “{layer}” has too many shapes to be drawn. It is missing in frames {frames}",
