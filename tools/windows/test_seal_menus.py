@@ -1,0 +1,48 @@
+"""Headless tests of the Windows menu audit, including negative evidence."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from seal_menus import Row, ROOTS, DISPLAYS, Evidence, check_folder, name, report, targets
+
+
+class Menus(unittest.TestCase):
+    def test_all_enabled_submenus_and_both_ends(self):
+        rows = [Row(i, str(i), i not in (0, 4, 8), i if i in (2, 4, 5) else 0) for i in range(9)]
+        self.assertEqual([r.index for r in targets(rows)], [1, 2, 5, 7])
+        self.assertEqual(targets(rows[:1]), [])
+        self.assertEqual(targets(rows[:2]), rows[1:2])
+
+    def test_missing_picture_and_unvisited_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            Evidence(out).write(["File"], "open")
+            self.assertIn("Window", check_folder(out, "bar")[1])
+            self.assertIn("before.png", check_folder(out, "bar")[1])
+            row = dict(path=["Layer"], ok=True, detail="opened", image="lost.png")
+            (out / "menus.jsonl").write_text(json.dumps(row))
+            self.assertIn("lost.png", check_folder(out, "bar")[1])
+
+    def test_unlit_leaf_does_not_skip_other_displays(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            self.assertEqual(report(out, ROOTS), 1)
+            for lane, roots in ROOTS.items():
+                for screen in DISPLAYS:
+                    folder = out / (lane+"-"+name(screen))
+                    folder.mkdir()
+                    (folder / "before.png").touch()
+                    log = Evidence(folder)
+                    for key in ["Start", *roots, "End"]:
+                        log.write([key, "nested", "last"], "hot")
+            self.assertEqual(report(out, ROOTS), 0)
+            folder = out / ("bar-"+name(DISPLAYS[0]))
+            Evidence(folder).write(["Layer", "New", "Tail"], "lit wrong item", False)
+            self.assertEqual(report(out, ROOTS), 1)
+            self.assertIn("Layer / New / Tail", (folder / "lines.md").read_text())
+            self.assertTrue((out / ("popup-"+name(DISPLAYS[-1])) / "lines.md").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
