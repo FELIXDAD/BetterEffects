@@ -47,6 +47,17 @@ jobs:
           focused font_list_offscreen_contrast 2>&1 | tee "$out/contrast.log" | tail -40 || failures=1
           git switch --detach 83346cc97c4
           focused queue_custom_steps_survive_template_and_duplicate queue_depth_is_per_item_and_independent_of_output render_settings_by_name settings_are_saved_as_templates version_1_templates_load render_settings_become_bae_s rectangular_templates_keep_the_legacy_library_readable user_templates_round_trip_and_apply_to_another_composition output_module_resize_and_crop_are_written final_size_is_resized_then_cropped 2>&1 | tee "$out/green.log" | tail -70 || failures=1
+          git switch --detach 1dcadadd85f
+          if focused paragraph_selection_handles_follow_ink_inside_the_editable_box 2>&1 |tee "$out/paragraph-red.log" |tail -20; then failures=1; fi
+          grep -q '0 passed; 1 failed' "$out/paragraph-red.log" || failures=1
+          git switch --detach b1a86edcb32
+          focused paragraph_selection_handles_follow_ink_inside_the_editable_box paragraph_box_handles_resize_the_box the_box_follows_the_edited_text the_type_tool_edits_text_near_its_lines_as_ae_does 2>&1 |tee "$out/paragraph.log"|tail -40 || failures=1
+          git switch --detach 06224f4f2f4
+          if focused lumetri_auto_waits_for_the_input_and_sets_six_sliders_together 2>&1 |tee "$out/auto-red.log" |tail -20; then failures=1; fi
+          grep -q '0 passed; 1 failed' "$out/auto-red.log" || failures=1
+          git switch --detach 84bbe69d484
+          focused lumetri_auto_waits_for_the_input_and_sets_six_sliders_together the_histogram_of_an_effect_is_taken_beside_the_window 2>&1 |tee "$out/auto.log"|tail -40 || failures=1
+          cargo test --locked -p bae-effects --lib -- lumetri_tone_protects_flat_frames_and_balances_dark_and_bright_ramps 2>&1 |tee "$out/tone.log" |tail -20 || failures=1
           df -h .
           exit "$failures"
       - name: Check the affected UI crates
@@ -57,6 +68,10 @@ jobs:
           git switch --detach 83346cc97c4
           failures=0
           cargo clippy --locked --no-deps --keep-going -p bae-render -p bae-ui-motion --all-targets -- -D warnings 2>&1 | tee "$out/lint.log" | tail -100 || failures=1
+          git switch --detach b1a86edcb32
+          cargo clippy --locked --no-deps -p bae-ui-motion --all-targets -- -D warnings 2>&1 | tee "$out/paragraph-lint.log" | tail -40 || failures=1
+          git switch --detach 84bbe69d484
+          cargo clippy --locked --no-deps -p bae-ui-motion -p bae-effects --all-targets -- -D warnings 2>&1 | tee "$out/auto-lint.log" | tail -40 || failures=1
           df -h .
           exit "$failures"
       - uses: actions/upload-artifact@v4
