@@ -25,7 +25,7 @@ jobs:
         with: { name: windows-base, path: '${{ runner.temp }}/sizes/base', retention-days: 10 }
       - name: effects
         if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" effects 5ed08a19f5a625e3a30ae14d3e54f327830b69d2
+        run: bash "$RUNNER_TEMP/size-native.sh" effects dd85f9c0ff4921a7f31a7c4877e36c5ec17384b0
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: windows-effects, path: '${{ runner.temp }}/sizes/effects', retention-days: 10 }
@@ -95,7 +95,7 @@ jobs:
         with: { name: macos-base, path: '${{ runner.temp }}/sizes/base', retention-days: 10 }
       - name: effects
         if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" effects 5ed08a19f5a625e3a30ae14d3e54f327830b69d2
+        run: bash "$RUNNER_TEMP/size-native.sh" effects dd85f9c0ff4921a7f31a7c4877e36c5ec17384b0
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: macos-effects, path: '${{ runner.temp }}/sizes/effects', retention-days: 10 }
