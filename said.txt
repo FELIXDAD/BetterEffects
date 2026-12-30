@@ -1,0 +1,32 @@
+prepared after 25 s
+window -8 -8 1928 1040 in front: True
+RESULT ok  Ctrl+O (opens a project) on the welcome page
+comps: ['/Eyes_1', '/Eyes_2']
+window -8 -8 1928 1040 in front: True
+scene: {"changed":["/assets","/assets/picture_png","/Folder","/comps","/comps/MOUSE","/comps/MOUSE/layers","/comps/MOUSE/layers/Green","/assets/solids","/assets/solids/Green","/comps/MOUSE/layers/Green/masks","/comps/MOUSE/layers/Green/masks/Mask_1","/comps/MOUSE/layers/Red","/assets/solids/Red","/comps/MO
+the window follows after [3.9, 2.6, 2.54] s
+the comp: [862.0, 356.0, 1.0]
+RESULT ok  a guide's right-click menu: Edit Position...  (100.00), Remove Guide
+RESULT ok  150 typed, there it is: ('v150 h200', [])
+beside ^Hex Color$ (982, 596, 1046, 615) ^Hex Color$ [[982, 596, 1046, 615]]
+beside ^Edit Guide$ (811, 418, 1110, 450) ^OK$ [[969, 614, 1022, 638]]
+RESULT ok  the color is kept: [1.0, 150.0, 1.0, 0.25, 0.0]
+D:\a\BetterEffects\BetterEffects\walk\guides_and_axes.py:59: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+  return max(seen.getdata(), key=lambda p: max(p) - min(p))
+RESULT ok  and seen: (255, 64, 0)
+RESULT ok  dragged, with its color: v220 h200 [1.0, 220.0, 1.0, 0.25, 0.0]
+RESULT ok  one Ctrl+Z takes it back: ('v150 h200', [1.0, 150.0, 1.0, 0.25, 0.0])
+RESULT ok  the font is Bahnschrift
+RESULT ok  the slider dragged: Bahnschrift is Bahnschrift_669.000wght_100.000wdth
+RESULT ok  the axes stay open
+RESULT ok  one Ctrl+Z takes it back
+RESULT ok  added from the menu: 400 300 700
+beside the axis: [('Layer 2 “Words” · animator_1 · Font Axis Weight', 267, 881, 297, 899)]
+RESULT ok  typed 650: 650
+beside the axis: [('Layer 2 “Words” · animator_1 · Font Axis Weight', 267, 881, 297, 899)]
+RESULT ok  typed 1200: 700
+beside the axis: [('Layer 2 “Words” · animator_1 · Font Axis Weight', 267, 881, 297, 899)]
+RESULT ok  typed 10: 300
+RESULT ok  one Ctrl+Z takes the last number back
+RESULT ok  in the .aep 1 times
+RESULT failed: 0
