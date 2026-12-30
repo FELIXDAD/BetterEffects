@@ -1752,6 +1752,8 @@ pub enum Reply {
     },
     /// The user closed the dialog.
     Dialog(DialogResult),
+    /// The save's private runner has loaded the effect for a new instance.
+    StateReady,
     /// The output is in the shared memory.
     Rendered,
     /// [`Self::Rendered`], but the plug-in asked for values BAE did not send, and got the
@@ -2497,6 +2499,11 @@ impl Runner {
         before: SoundBefore<'_>,
     ) -> Result<DialogResult, RunnerError> {
         let within = (!dialog.action.may_take_long()).then_some(self.answer_within);
+        // A new instance has its own runner. Allow a normal cold start,
+        // then time only its state request, even across intermediate replies.
+        let mut loading = dialog.action == DialogAction::New;
+        let mut state_timeout = self.load_timeout;
+        let mut state_deadline = loading.then(|| std::time::Instant::now() + state_timeout);
         let _turn = within.map(|_| self.turn());
         let instance = dialog.instance;
         self.serves = serves(&plugin, effect);
@@ -2509,9 +2516,16 @@ impl Runner {
             dialog: Box::new(dialog),
         })?;
         loop {
-            let reply = match within {
-                Some(within) => self.receive_while(within, crate::windows::Open::any)?,
-                None => {
+            let reply = match (state_deadline, within) {
+                (Some(deadline), _) => {
+                    let Some(left) = deadline.checked_duration_since(std::time::Instant::now())
+                    else {
+                        return Err(self.not_answering(state_timeout));
+                    };
+                    self.receive(left)?
+                }
+                (_, Some(within)) => self.receive_while(within, crate::windows::Open::any)?,
+                (_, None) => {
                     let mut watch = Watch::default();
                     loop {
                         let look = std::time::Instant::now() + memory::EVERY;
@@ -2522,6 +2536,11 @@ impl Runner {
                 }
             };
             match reply {
+                Reply::StateReady if loading => {
+                    loading = false;
+                    state_timeout = self.answer_within.min(Duration::from_secs(20));
+                    state_deadline = Some(std::time::Instant::now() + state_timeout);
+                }
                 Reply::Dialog(mut result) => {
                     if left_out {
                         // The project keeps what it has.
@@ -3499,7 +3518,7 @@ mod tests {
     #[test]
     fn a_plugin_that_hangs_on_a_quiet_question_is_stopped() {
         use crate::ui::{Modifiers, UiEvent};
-        let ask = |action| {
+        let run = |action, name: &str, body: &str| {
             let at = FrameTime {
                 time: 0,
                 step: 1,
@@ -3516,8 +3535,9 @@ mod tests {
                 comp: Vec::new(),
                 context: FrameContext::default(),
             };
-            let mut slow = script("quiet-hang", "sleep 1; exit 3");
+            let mut slow = script(name, body);
             slow.answer_within = Duration::from_millis(200);
+            slow.load_timeout = Duration::from_millis(800);
             let done = slow.dialog(
                 "x.plugin".into(),
                 0,
@@ -3526,9 +3546,12 @@ mod tests {
                 &mut |_, _| None,
                 &mut |_| (Err("no scripts".into()), 0),
             );
-            assert!(!slow.alive());
+            if done.as_ref().is_err_and(|e| e.timed_out()) {
+                assert!(!slow.alive());
+            }
             done.unwrap_err()
         };
+        let ask = |action| run(action, "quiet-hang", "sleep 1; exit 3");
         let event = |kind| {
             DialogAction::Event(UiEvent {
                 param: 1,
@@ -3544,6 +3567,7 @@ mod tests {
             })
         };
         for action in [
+            DialogAction::New,
             DialogAction::Update,
             event(UiEventKind::Draw),
             event(UiEventKind::Hover),
@@ -3553,6 +3577,27 @@ mod tests {
         for action in [DialogAction::Options, event(UiEventKind::Click)] {
             assert!(!ask(action).timed_out(), "{action:?}");
         }
+        let cold = run(
+            DialogAction::New,
+            "new-cold",
+            r#"sleep .35
+printf '\x0c\0\0\0"StateReady"'
+printf '\x11\0\0\0{"Failed":"fine"}'
+sleep 1"#,
+        );
+        assert!(
+            matches!(cold, RunnerError::Failed(ref why) if why == "fine"),
+            "{cold:?}"
+        );
+        let hung = run(
+            DialogAction::New,
+            "new-hung",
+            r#"printf '\x0c\0\0\0"StateReady"'
+sleep .45
+printf '\x11\0\0\0{"Failed":"late"}'
+sleep 1"#,
+        );
+        assert!(hung.timed_out(), "{hung:?}");
     }
 
     /// A plug-in that stops when it gets back what it keeps in the project does

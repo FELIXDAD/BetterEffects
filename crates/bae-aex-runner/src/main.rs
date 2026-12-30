@@ -1188,6 +1188,11 @@ fn serve() -> u8 {
                     }
                 }
                 let (_, module) = quiet.last().expect("loaded above");
+                if dialog.action == DialogAction::New
+                    && send(&mut output, &Reply::StateReady).is_err()
+                {
+                    return 0;
+                }
                 let (Ok(pipe), Ok(answers)) = (output.try_clone(), input.try_clone()) else {
                     return 1;
                 };

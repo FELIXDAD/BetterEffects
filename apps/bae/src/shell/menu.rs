@@ -794,6 +794,9 @@ impl AppMenu {
         if keys_changed {
             self.chords_of = Some(keymap.bindings.clone());
         }
+        let desktop = cx
+            .resources
+            .get::<bae_ui_motion::script_services::Desktop>();
         for (id, c) in &mut self.contributed {
             let enabled = if Some(id) == self.undo.as_ref() {
                 undo || text_focus
@@ -803,6 +806,7 @@ impl AppMenu {
                 c.spec.is_enabled(&cx)
                     || (text_focus && TEXT_EDIT_ACTIONS.contains(&c.spec.action.as_str()))
             };
+            let changed = keys_changed || enabled != c.enabled;
             if enabled != c.enabled {
                 c.item.set_enabled(enabled);
                 c.enabled = enabled;
@@ -816,6 +820,7 @@ impl AppMenu {
                 }
             }
             let label = c.spec.label(&cx);
+            let changed = changed || label != c.label;
             if label != c.label {
                 // (Without one it has its own title, again too.)
                 c.item.set_text(&match &label {
@@ -830,6 +835,9 @@ impl AppMenu {
                     c.item.set_accelerator(chord.as_ref().and_then(accelerator));
                     c.chord = chord;
                 }
+            }
+            if changed && let Some(desktop) = desktop {
+                desktop.menu_changed(id, &c.spec, enabled, c.label.clone(), c.chord.clone());
             }
         }
     }

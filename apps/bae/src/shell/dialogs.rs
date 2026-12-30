@@ -40,6 +40,29 @@ pub(crate) fn in_a_window() -> bae_aex::effect::scripts::Away {
 
 #[cfg(any(target_os = "macos", windows))]
 impl Native {
+    #[cfg(windows)]
+    fn save_windows(
+        &self,
+        name: &str,
+        dir: Option<&Path>,
+        offer_25: bool,
+    ) -> Option<(PathBuf, bool)> {
+        let types = [
+            (tr("BAE Project"), "bae"),
+            (tr("BAE Package"), "baez"),
+            (tr("After Effects Project (.aep)"), "aep"),
+            (tr("After Effects 25.x Project (.aep)"), "aep"),
+        ];
+        let (path, selected) = super::win_save::pick(&super::win_save::SaveRequest {
+            title: tr("Save As"),
+            name,
+            dir,
+            types: if offer_25 { &types } else { &types[..3] },
+            parent: self.parent.as_deref().and_then(hwnd),
+        })?;
+        Some((path, selected == 4))
+    }
+
     fn files(&self) -> rfd::FileDialog {
         let dialog = rfd::FileDialog::new();
         match &self.parent {
@@ -94,18 +117,13 @@ impl FileDialogs for Native {
         // Our own IFileSaveDialog: rfd's walks into `.bae` folders (issue #126).
         #[cfg(windows)]
         {
-            super::win_save::pick(&super::win_save::SaveRequest {
-                title: tr("Save As"),
-                name,
-                dir,
-                types: &[
-                    (tr("BAE Project"), "bae"),
-                    (tr("BAE Package"), "baez"),
-                    (tr("After Effects Project (.aep)"), "aep"),
-                ],
-                parent: self.parent.as_deref().and_then(hwnd),
-            })
+            self.save_windows(name, dir, false).map(|(path, _)| path)
         }
+    }
+
+    #[cfg(windows)]
+    fn pick_save_as(&mut self, name: &str, dir: Option<&Path>) -> Option<(PathBuf, bool)> {
+        self.save_windows(name, dir, true)
     }
 
     fn save_dialog_confirms_replace(&self) -> bool {

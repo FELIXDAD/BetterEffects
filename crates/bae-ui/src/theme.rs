@@ -391,20 +391,45 @@ pub fn shade_text(c: Color32) -> Color32 {
     }
 }
 
-/// Keeps egui's selection (selected list rows, text selection) on the
-/// skin's quiet accent: AE's accent with the Adobe skin. Call once per frame.
-pub fn sync_skin(ui: &mut egui::Ui) {
-    let fill = if active_skin().is_some() {
-        color::ACCENT_DIM
+/// Keep the measured blue selection background, with ink that survives
+/// the color transformation applied to both list and text selections.
+pub(crate) fn selection_colors(a: Appearance, custom: bool) -> (Color32, Color32) {
+    if custom {
+        (color::ACCENT_DIM, color::TEXT_STRONG)
     } else {
-        color::ACCENT
-    };
-    if ui.visuals().selection.bg_fill == fill {
+        (
+            color::ACCENT,
+            if a == Appearance::Light {
+                Color32::WHITE
+            } else {
+                color::FIELD
+            },
+        )
+    }
+}
+
+pub fn sync_skin(ui: &mut egui::Ui) {
+    let (fill, ink) = selection_colors(appearance(), active_skin().is_some());
+    let selection = ui.visuals().selection;
+    if selection.bg_fill == fill && selection.stroke.color == ink {
         return;
     }
-    ui.ctx()
-        .all_styles_mut(|style| style.visuals.selection.bg_fill = fill);
-    ui.visuals_mut().selection.bg_fill = fill;
+    let apply = |v: &mut egui::Visuals| {
+        v.selection.bg_fill = fill;
+        v.selection.stroke.color = ink;
+    };
+    ui.ctx().all_styles_mut(|style| apply(&mut style.visuals));
+    apply(ui.visuals_mut());
+}
+
+/// The default appearance skips recoloring entirely. Custom skins and
+/// other appearances must see the distinct token before mapping to ink.
+pub fn on_accent() -> Color32 {
+    if appearance() == Appearance::Darkest && active_skin().is_none() {
+        Color32::WHITE
+    } else {
+        color::ON_ACCENT
+    }
 }
 
 /// A 1×1 white texture: meshes drawn with it keep their colors whatever the
@@ -473,11 +498,26 @@ pub fn appearance() -> Appearance {
 /// `c` (premultiplied) as drawn with appearance `a`: only grays change; accent,
 /// label and image colors keep their values.
 pub fn adjust(c: Color32, a: Appearance) -> Color32 {
-    map_gray(c, |v| theme_gray(v, a))
+    adjust_text(c, a, false)
 }
 
 /// A text token as displayed in the workbench, including accessible contrast.
 pub fn adjust_text(c: Color32, a: Appearance, accessible: bool) -> Color32 {
+    // These role colors are deliberately close to gray. The built-in
+    // appearances must keep their meaning just as a custom skin does.
+    if c == color::ON_ACCENT
+        || (c.a() < 255 && c.b() == c.a() && c.r() == c.g() && c.r() < c.b() && c.b() - c.r() <= 5)
+    {
+        return Color32::from_white_alpha(c.a());
+    }
+    if a == Appearance::Light {
+        if c == color::ROW_SELECTED {
+            return Color32::from_gray(240);
+        }
+        if c == crate::dialog::OK_HOVER {
+            return Color32::from_rgb(0x0e, 0x61, 0xcb);
+        }
+    }
     map_gray(c, |g| {
         theme_gray(if accessible { contrast_text_gray(g) } else { g }, a)
     })
@@ -970,7 +1010,7 @@ pub fn apply(ctx: &Context) {
         v.faint_bg_color = color::ROW;
         v.override_text_color = Some(color::TEXT);
         v.selection.bg_fill = color::ACCENT;
-        v.selection.stroke.color = color::TEXT_STRONG;
+        v.selection.stroke.color = color::FIELD;
         v.hyperlink_color = color::ACCENT;
         v.window_stroke = egui::Stroke::new(1.0, color::DIVIDER);
         v.window_corner_radius = egui::CornerRadius::same(4);

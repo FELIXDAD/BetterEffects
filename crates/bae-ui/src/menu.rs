@@ -191,6 +191,8 @@ impl MenuPos {
 /// One menu item contributed by a module.
 #[derive(Clone)]
 pub struct MenuItemSpec {
+    /// AE's scripting number, or a process-local number for a contribution.
+    pub script_id: u32,
     /// English titles of the top-level menu and any submenus, e.g. `["Layer", "New"]`.
     pub path: Vec<String>,
     /// English title of the item.
@@ -254,7 +256,11 @@ impl MenuItemSpec {
 
     /// An item in `path` (English menu titles) running `action`.
     pub fn new(path: &[&str], title: impl Into<String>, action: impl Into<String>) -> Self {
+        // Two independent plug-in processes can both call their first command 5040.
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0x4000_0000);
         MenuItemSpec {
+            script_id: NEXT.fetch_add(1, Ordering::Relaxed),
             path: path.iter().map(|s| (*s).to_owned()).collect(),
             title: title.into(),
             title_zh: None,
@@ -273,6 +279,14 @@ impl MenuItemSpec {
             checked: None,
             label: None,
         }
+    }
+
+    /// Keep a runtime id if AE has no published number for this command.
+    pub fn script_number(mut self, id: u32) -> Self {
+        if id != 0 {
+            self.script_id = id;
+        }
+        self
     }
 
     /// The Windows menu mnemonic (Alt+letter).

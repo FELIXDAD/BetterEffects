@@ -31,6 +31,9 @@ pub struct StatusInfo {
     /// When the notice was set: AE has no status bar, so it shows for a few
     /// seconds at the window's lower left.
     pub notice_at: Option<std::time::Instant>,
+    /// Progress of a save while the notice is visible, in [0, 1].
+    pub save_progress: Option<f32>,
+    pub saved: bool,
     /// The notice's action, a link after its text ([`edit_notice_action`]).
     pub notice_action: Option<NoticeAction>,
     /// Optional secondary dismiss action (for example, closing a persistent
@@ -48,6 +51,7 @@ impl StatusInfo {
     pub fn is_free(&self) -> bool {
         let limit = match self.notice_action {
             Some(_) => NOTICE_WITH_ACTION_SECONDS,
+            None if self.saved => SAVED_SECONDS,
             None => NOTICE_SECONDS,
         };
         let read = |at: std::time::Instant| at.elapsed().as_secs_f32() > limit;
@@ -60,6 +64,8 @@ impl StatusInfo {
         let shows = |at: std::time::Instant| at.elapsed().as_secs_f32() <= NOTICE_SECONDS;
         let new = self.notice != notice || !self.notice_at.is_some_and(shows);
         self.notice_at = (!notice.is_empty()).then(std::time::Instant::now);
+        self.saved = false;
+        self.save_progress = None;
         self.notice = notice;
         self.notice_action = None;
         self.notice_dismiss = None;
@@ -138,6 +144,7 @@ const NOT_POSSIBLE: &str = "BAE cannot do “{name}” yet.";
 
 /// How long a notice stays up.
 const NOTICE_SECONDS: f32 = 6.0;
+const SAVED_SECONDS: f32 = 2.0;
 /// How long a notice with a link stays up, after it was set or the pointer
 /// last left it: time to read it, then reach for the link.
 const NOTICE_WITH_ACTION_SECONDS: f32 = 12.0;
@@ -1726,7 +1733,14 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
             ui.ctx().data(|d| d.get_temp(notice_hover_id()));
         (NOTICE_WITH_ACTION_SECONDS, hovered_at)
     } else {
-        (NOTICE_SECONDS, None)
+        (
+            if status.saved {
+                SAVED_SECONDS
+            } else {
+                NOTICE_SECONDS
+            },
+            None,
+        )
     };
     // The later of when it was set and when the pointer last left it.
     let since = match (status.notice_at, hovered_at) {
@@ -1737,6 +1751,16 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
     if !status.notice_stays && !status.notice_kept {
         if age > limit {
             return None;
+        }
+        if status.saved {
+            let left = limit - age;
+            if left < 0.25 {
+                ui.multiply_opacity(left / 0.25);
+                ui.ctx().request_repaint();
+            } else {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f32(left - 0.25));
+            }
         }
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f32((limit - age).max(0.05)));
@@ -1784,6 +1808,15 @@ fn status_bar(ui: &mut egui::Ui, status: &StatusInfo) -> Option<Invocation> {
             })
             .inner
         });
+    if let Some(fraction) = status.save_progress {
+        let r = shown.response.rect.shrink(1.0);
+        let line = egui::Rect::from_min_size(
+            r.left_bottom() - egui::vec2(0.0, 2.0),
+            egui::vec2(r.width() * fraction.clamp(0.0, 1.0), 2.0),
+        );
+        ui.painter()
+            .rect_filled(line, 1.0, bae_ui::theme::color::ACCENT);
+    }
     if linked && ui.rect_contains_pointer(shown.response.rect) {
         ui.ctx()
             .data_mut(|d| d.insert_temp(notice_hover_id(), std::time::Instant::now()));
@@ -1872,6 +1905,18 @@ mod notice_tests {
             }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_save_confirmation_fades_in_two_seconds() {
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let mut status = StatusInfo::default();
+        status.say("Saved 22:21".to_owned());
+        status.saved = true;
+        assert_eq!(draw(&ctx, &status, egui::Pos2::ZERO), ["Saved 22:21"]);
+        status.notice_at = Some(Instant::now() - Duration::from_millis(2100));
+        assert!(status.is_free());
+        assert!(draw(&ctx, &status, egui::Pos2::ZERO).is_empty());
     }
 
     /// Something else can be said once a notice is gone.
