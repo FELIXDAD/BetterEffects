@@ -1,0 +1,8 @@
+win-b: of d2f6a09fd7f7ed0bfaac0ff89c0c7ca773e491c7 (Merge render/too-large-is-drawn-coarser into next/0.2.12 (#3230: a picture large), 08:32 UTC
+ok 393s clippy
+ok 235s  -p bae-ui --lib: 225 passed, 0 failed, 0 ignored
+ok 438s  -p bae-ui-motion --lib: 1207 passed, 0 failed, 21 ignored
+ok 503s  -p bae-shell --lib: 606 passed, 0 failed, 16 ignored
+ok 120s  -p bae-effects --test effect_names --test registries --test pseudo_names: 6 passed, 0 failed, 0 ignored
+ok 185s  -p bae-media --lib: 238 passed, 0 failed, 9 ignored
+win-b: done, 33 minutes, 09:05 UTC
