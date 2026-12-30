@@ -1,0 +1,302 @@
+diff --git a/apps/bae/src/shell/menu.rs b/apps/bae/src/shell/menu.rs
+index fe68d6644c9..cc698f2293b 100644
+--- a/apps/bae/src/shell/menu.rs
++++ b/apps/bae/src/shell/menu.rs
+@@ -1242,6 +1242,10 @@ fn append_entries(
+                     append_entries(&sub, entries, items, special)?;
+                 }
+                 menu.append(&sub)?;
++                #[cfg(windows)]
++                if title == "Blending Mode" {
++                    super::win_menu_colors::mark_blending_menu(menu);
++                }
+             }
+         }
+     }
+diff --git a/apps/bae/src/shell/win_menu_colors.rs b/apps/bae/src/shell/win_menu_colors.rs
+index e29c64fe6b1..a0a2628802a 100644
+--- a/apps/bae/src/shell/win_menu_colors.rs
++++ b/apps/bae/src/shell/win_menu_colors.rs
+@@ -6,6 +6,7 @@ use windows::Win32::Graphics::Gdi::*;
+ use windows::Win32::UI::Controls::{
+     DRAWITEMSTRUCT, ODS_DISABLED, ODS_GRAYED, ODS_HOTLIGHT, ODS_NOACCEL, ODS_SELECTED,
+ };
++use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+ use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+ use windows::Win32::UI::WindowsAndMessaging::*;
+ 
+@@ -14,6 +15,88 @@ use windows::Win32::UI::WindowsAndMessaging::*;
+ const WM_UAHDRAWMENU: u32 = 0x91;
+ const WM_UAHDRAWMENUITEM: u32 = 0x92;
+ 
++// Mark just this submenu so the opening handler needs no translated text or command IDs.
++const BLENDING: usize = u32::from_le_bytes(*b"BAEM") as usize;
++
++pub(super) fn mark_blending_menu(parent: &muda::Submenu) {
++    use muda::ContextMenu as _;
++    // SAFETY: the live parent just received this submenu. Both of muda's parent
++    // handles point at the same child. We borrow it only for this call.
++    unsafe {
++        let parent = HMENU(parent.hpopupmenu() as _);
++        let child = GetSubMenu(parent, GetMenuItemCount(Some(parent)) - 1);
++        let mut info = MENUINFO {
++            cbSize: size_of::<MENUINFO>() as u32,
++            fMask: MIM_MENUDATA,
++            ..Default::default()
++        };
++        if GetMenuInfo(child, &mut info).is_ok() && info.dwMenuData == 0 {
++            info.dwMenuData = BLENDING;
++            let _ = SetMenuInfo(child, &info);
++        }
++    }
++}
++
++fn fit_blending_menu(hwnd: HWND, menu: HMENU) {
++    // SAFETY: WM_INITMENUPOPUP supplies both handles on their owning thread.
++    unsafe {
++        let mut info = MENUINFO {
++            cbSize: size_of::<MENUINFO>() as u32,
++            fMask: MIM_MENUDATA,
++            ..Default::default()
++        };
++        if GetMenuInfo(menu, &mut info).is_err() || info.dwMenuData != BLENDING {
++            return;
++        }
++        let mut monitor = MONITORINFO {
++            cbSize: size_of::<MONITORINFO>() as u32,
++            ..Default::default()
++        };
++        if !GetMonitorInfoW(
++            MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
++            &mut monitor,
++        )
++        .as_bool()
++        {
++            return;
++        }
++        let count = GetMenuItemCount(Some(menu));
++        let row = GetSystemMetricsForDpi(SM_CYMENU, GetDpiForWindow(hwnd));
++        let mut split = None;
++        let mut height = row; // top and bottom padding
++        let mut item = MENUITEMINFOW {
++            cbSize: size_of::<MENUITEMINFOW>() as u32,
++            fMask: MIIM_FTYPE,
++            ..Default::default()
++        };
++        for i in 0..count {
++            if GetMenuItemInfoW(menu, i as u32, true, &mut item).is_err() {
++                return;
++            }
++            if item.fType.contains(MFT_SEPARATOR) {
++                height += row / 2;
++                if split.is_none_or(|at: i32| (i - count / 2).abs() < (at - count / 2).abs()) {
++                    split = Some(i);
++                }
++            } else {
++                height += row;
++            }
++        }
++        // Re-evaluate on opening: the window may have moved to a taller monitor.
++        if let Some(at) = split {
++            let index = (at + 1) as u32;
++            if GetMenuItemInfoW(menu, index, true, &mut item).is_ok() {
++                if height > monitor.rcWork.bottom - monitor.rcWork.top {
++                    item.fType |= MFT_MENUBARBREAK;
++                } else {
++                    item.fType &= !MFT_MENUBARBREAK;
++                }
++                let _ = SetMenuItemInfoW(menu, index, true, &item);
++            }
++        }
++    }
++}
++
+ #[repr(C)]
+ struct MenuPaint {
+     menu: HMENU,
+@@ -59,6 +142,7 @@ unsafe extern "system" fn paint_menu(
+     // synchronous menu paint. The callback owns no GDI objects or Rust pointers.
+     unsafe {
+         match message {
++            WM_INITMENUPOPUP => fit_blending_menu(hwnd, HMENU(w.0 as _)),
+             WM_NCPAINT | WM_NCACTIVATE => {
+                 let result = DefSubclassProc(hwnd, message, w, l);
+                 fill_below_menu(hwnd);
+diff --git a/crates/bae-shell/Cargo.toml b/crates/bae-shell/Cargo.toml
+index 9a58a8937fc..99f1c818291 100644
+--- a/crates/bae-shell/Cargo.toml
++++ b/crates/bae-shell/Cargo.toml
+@@ -81,7 +81,7 @@ wry.workspace = true
+ # Save As on Windows drives IFileSaveDialog itself (`shell::win_save`, issue #126).
+ # Same 0.62 line wgpu-hal already links; only the shell dialog bindings are added.
+ [target.'cfg(windows)'.dependencies]
+-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
++windows = { workspace = true, features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_HiDpi", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+ windows-core = { workspace = true, features = ["std"] }
+ webview2-com.workspace = true
+ 
+diff --git a/crates/bae-ui-motion/src/timeline/menus.rs b/crates/bae-ui-motion/src/timeline/menus.rs
+index 22b494db7b8..d538a54671f 100644
+--- a/crates/bae-ui-motion/src/timeline/menus.rs
++++ b/crates/bae-ui-motion/src/timeline/menus.rs
+@@ -445,9 +445,12 @@ pub(crate) fn catalog_entry(top: &str, title: &str) -> Option<&'static Node> {
+     })
+ }
+ 
+-/// The entries of a menu of modes: title and token.
++/// The entries of a menu of modes: title and token. Dividers have no token.
+ pub(super) fn modes_in(nodes: &[Node]) -> Vec<(&'static str, String)> {
+     let mode = |n: &Node| {
++        if matches!(n, Node::Separator) {
++            return Some(("(-", String::new()));
++        }
+         let Node::Item(it) = n else { return None };
+         let params: serde_json::Value = serde_json::from_str(it.params).ok()?;
+         Some((it.title, params["mode"].as_str()?.to_owned()))
+diff --git a/crates/bae-ui-motion/src/timeline/modes.rs b/crates/bae-ui-motion/src/timeline/modes.rs
+index 3dfe4f9cef4..c563ae2a7d8 100644
+--- a/crates/bae-ui-motion/src/timeline/modes.rs
++++ b/crates/bae-ui-motion/src/timeline/modes.rs
+@@ -108,11 +108,12 @@ impl TimelinePanel {
+                 .id_salt(base.with("mode")),
+         );
+         child.add_enabled_ui(!locked, |ui| {
+-            widgets::dropdown(ui, base.with("mode_dd"), &mut sel, &names, r.width()).labeled_value(
+-                egui::WidgetType::ComboBox,
+-                &bae_ui::a11y::context(&[layer_ctx, tr("Mode")]),
+-                names.get(sel).copied().unwrap_or(""),
+-            );
++            widgets::grouped_dropdown(ui, base.with("mode_dd"), &mut sel, &names, r.width())
++                .labeled_value(
++                    egui::WidgetType::ComboBox,
++                    &bae_ui::a11y::context(&[layer_ctx, tr("Mode")]),
++                    names.get(sel).copied().unwrap_or(""),
++                );
+         });
+         if sel != before {
+             cx.invoke_with(
+diff --git a/crates/bae-ui/src/widgets.rs b/crates/bae-ui/src/widgets.rs
+index 8adcea65dcb..165da3da869 100644
+--- a/crates/bae-ui/src/widgets.rs
++++ b/crates/bae-ui/src/widgets.rs
+@@ -1000,7 +1000,27 @@ pub(crate) fn dropdown_with_source(
+     source: impl Fn(usize) -> Option<&'static str>,
+ ) -> Response {
+     let id = |ui: &Ui| ui.id().with(&id_salt);
+-    choice_dropdown(ui, &id, selected, items, width, &source)
++    choice_dropdown(ui, &id, selected, items, width, &source, false)
++}
++
++/// Like [`dropdown`], but a menu taller than the window breaks at a divider
++/// into two columns. Indexes still count the dividers.
++pub fn grouped_dropdown(
++    ui: &mut Ui,
++    id: Id,
++    selected: &mut usize,
++    items: &[&str],
++    width: f32,
++) -> Response {
++    choice_dropdown(
++        ui,
++        &|ui| ui.id().with(id),
++        selected,
++        items,
++        width,
++        &|_| None,
++        true,
++    )
+ }
+ 
+ /// What every [`dropdown`] does: one for them all.
+@@ -1011,6 +1031,7 @@ fn choice_dropdown(
+     items: &[&str],
+     width: f32,
+     source: &dyn Fn(usize) -> Option<&'static str>,
++    columns: bool,
+ ) -> Response {
+     crate::read_only::lockable(ui, |ui| {
+         let current = items.get(*selected).copied().unwrap_or("");
+@@ -1039,18 +1060,39 @@ fn choice_dropdown(
+                         return;
+                     }
+                 }
+-                for (i, item) in items.iter().enumerate() {
+-                    if item.starts_with("(-") {
+-                        ui.separator();
+-                        continue;
+-                    }
+-                    let response = ui.selectable_label(i == *selected, *item);
+-                    if let Some(class) = source(i) {
+-                        crate::a11y::value_source(&response, class);
+-                    }
+-                    if response.clicked() {
+-                        picked = Some(i);
++                let split = columns.then(|| column_break(ui, items)).flatten();
++                let mut draw = |ui: &mut Ui, range: std::ops::Range<usize>| {
++                    for i in range {
++                        let item = items[i];
++                        if item.starts_with("(-") {
++                            ui.separator();
++                            continue;
++                        }
++                        let response = ui.selectable_label(i == *selected, item);
++                        if let Some(class) = source(i) {
++                            crate::a11y::value_source(&response, class);
++                        }
++                        if response.clicked() {
++                            picked = Some(i);
++                        }
+                     }
++                };
++                if let Some(at) = split {
++                    ui.set_width(
++                        2.0 * dropdown_fit_width(ui, items).max(DROPDOWN_MENU_WIDTH)
++                            + ui.spacing().item_spacing.x,
++                    );
++                    ui.columns(2, |cols| {
++                        draw(&mut cols[0], 0..at);
++                        draw(&mut cols[1], at + 1..items.len());
++                    });
++                    ui.painter().vline(
++                        ui.min_rect().center().x,
++                        ui.min_rect().y_range(),
++                        ui.visuals().widgets.noninteractive.bg_stroke,
++                    );
++                } else {
++                    draw(ui, 0..items.len());
+                 }
+             });
+         if let Some(i) = picked
+@@ -1063,6 +1105,32 @@ fn choice_dropdown(
+     })
+ }
+ 
++fn column_break(ui: &Ui, items: &[&str]) -> Option<usize> {
++    let style = ui.spacing();
++    let row = style
++        .interact_size
++        .y
++        .max(ui.text_style_height(&egui::TextStyle::Button))
++        + style.item_spacing.y;
++    let mut height = style.menu_margin.sum().y;
++    let mut breaks = Vec::new();
++    for (i, item) in items.iter().enumerate() {
++        if item.starts_with("(-") {
++            breaks.push((i, height));
++            height += style.item_spacing.y * 2.0 + 1.0;
++        } else {
++            height += row;
++        }
++    }
++    if height <= ui.ctx().content_rect().height() {
++        return None;
++    }
++    breaks
++        .into_iter()
++        .min_by_key(|(_, y)| (height - 2.0 * y).abs() as u32)
++        .map(|(i, _)| i)
++}
++
+ /// Narrowest open dropdown menu.
+ const DROPDOWN_MENU_WIDTH: f32 = 160.0;
+ 

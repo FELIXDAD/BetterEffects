@@ -1,0 +1,44 @@
+name: Panel compatibility
+on:
+  push:
+    branches: ['tmp/icons-es5-recheck']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Fetch and verify the public MIT compatibility shim in the test workspace
+        run: |
+          curl -fsSL --retry 2 -o test.tgz https://registry.npmjs.org/es5-shim/-/es5-shim-4.6.7.tgz
+          test "$(openssl dgst -sha512 -binary test.tgz | openssl base64 -A)" = "jg21/dmlrNQI7JyyA2w7n+yifSxBng0ZralnSfVZjoCawgNTCnS+yBCyVM9DL5itm7SUnDGgv7hcq2XCZX4iRQ=="
+          tar -xzf test.tgz -C crates/bae-script package/es5-shim.js package/es5-sham.js
+          cp panel.jsx probe.jsx crates/bae-script/package/
+          cat public.rs >> crates/bae-script/tests/scripts.rs
+      - name: Check the panel, script session and bare engine
+        if: '!cancelled()'
+        run: |
+          cargo test --locked -p bae-script --test scripts -- --nocapture es5_panel_public es5_panel_keeps_its_shim
+          cargo test --locked -p bae-extendscript --test engine -- --exact host_code
+      - name: Lint both crates
+        if: '!cancelled()'
+        run: |
+          git restore crates/bae-script/tests/scripts.rs
+          cargo clippy --locked -p bae-script -p bae-ui -p bae-ui-motion --all-targets --no-deps -- -D warnings
