@@ -1939,11 +1939,7 @@ fn a_dragged_layer_scrolls_the_list_and_lands_where_it_is_dropped() {
     assert!((place - expected).abs() <= 2.0, "{place}, not {expected}");
 }
 
-/// Return with an effect selected renames it in its row; where the layer is folded, though
-/// Effect Controls has the effect selected, it renames the layer (AE 26.2.1).
-#[test]
-fn return_renames_the_effect_whose_row_shows() {
-    let mut h = H::new();
+pub(super) fn slider(h: &mut H) -> PrimPath {
     let layer = h.layer.clone();
     h.reg = {
         let mut reg = CommandRegistry::with_builtins();
@@ -1964,7 +1960,16 @@ fn return_renames_the_effect_whose_row_shows() {
         reg
     };
     let params = json!({"layers": [layer], "match_name": "ADBE Slider Control"});
-    let effect = path(&h.run("effect.apply", params)["effects"][0]);
+    path(&h.run("effect.apply", params)["effects"][0])
+}
+
+/// Return with an effect selected renames it in its row; where the layer is folded, though
+/// Effect Controls has the effect selected, it renames the layer (AE 26.2.1).
+#[test]
+fn return_renames_the_effect_whose_row_shows() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    let effect = slider(&mut h);
     h.session().lock().select_effects(vec![effect.clone()]);
 
     let mut tl = TimelinePanel::default();
