@@ -1,0 +1,7 @@
+win-a: of c6930a6c51d740aa574d4fc30f91ce5dbb892266 (tmp: train 364 of e953f70787a6ddf92c7d4d8197001d8282806c3e), 13:58 UTC
+ok 829s  -p bae-aex-runner --examples: 0 passed, 0 failed, 0 ignored
+ok 29s  -p bae-aex-runner --lib: 206 passed, 0 failed, 3 ignored
+ok 70s  -p bae-aex-runner --test asleep --test hears --test sees_layer --test stays --test memory --test idle --test suites: 13 passed, 0 failed, 1 ignored
+ok 136s  -p bae-aex: 98 passed, 0 failed, 6 ignored
+ok 348s  -p bae-media --lib: 243 passed, 0 failed, 9 ignored
+win-a: done, 23 minutes, 14:22 UTC
