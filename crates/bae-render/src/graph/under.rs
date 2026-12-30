@@ -85,7 +85,8 @@ fn under(
         match effect.transparency(&EffectParams::new(&instance)).colors {
             Colors::Kept => {}
             Colors::PerPixel => kept.push(instance),
-            Colors::Lost => return None,
+            // (White in a nested comp is not measured.)
+            Colors::Lost | Colors::White => return None,
         }
     }
     let alone = |content| RenderLayer {
