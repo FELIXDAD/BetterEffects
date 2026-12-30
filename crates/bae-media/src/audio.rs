@@ -22,10 +22,8 @@ use crate::meta::AudioInfo;
 use crate::source::MediaError;
 use crate::time::Time;
 
-pub use crate::item_sound::Samples as AudioWindow;
-
 /// A plug-in sound stream. The mixer borrows samples until the next read.
-pub type AudioReader = Box<dyn AudioWindow + Send>;
+pub type AudioReader = Box<dyn crate::AudioWindow + Send>;
 
 /// The footage item whose sound a layer plays: one with sound, and a file.
 /// Nothing is cloned or opened.

@@ -4,14 +4,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bae_media::audio::{AudioReader, AudioWindow};
+use bae_media::audio::AudioReader;
 use bae_media::{
     AudioInfo, AudioSource, FileAudio, MediaError, MediaFormat, MediaFormats, MediaSource,
 };
 
 struct Pulse(AudioInfo);
 
-impl AudioWindow for Pulse {
+impl bae_media::AudioWindow for Pulse {
     fn info(&self) -> &AudioInfo {
         &self.0
     }

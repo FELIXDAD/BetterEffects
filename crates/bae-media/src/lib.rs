@@ -98,7 +98,7 @@ pub use cache::{CacheStats, FrameCache, FrameKey, source_id_for};
 pub use compact::Part;
 pub use frame::{AlphaOutput, CpuFrame, FrameRequest, GpuFrame, PixelFormat, WORKING_FORMAT};
 pub use gpu::{MediaGpu, SourceTexture, YuvTextures};
-pub use item_sound::ItemSound;
+pub use item_sound::{ItemSound, Samples as AudioWindow};
 pub use library::{
     DEFAULT_OPEN_LIMIT, DecoderLimits, MediaLibrary, MediaLocation, Soon, SourceInfo,
 };
