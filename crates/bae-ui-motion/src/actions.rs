@@ -2910,6 +2910,15 @@ pub(crate) fn new_folder_in(
         .cloned()
         .filter(|p| item_kind(cx.stage, p) == Some(ItemKind::Folder))
         .or(current);
+    create_folder(cx, session, parent, &[]);
+}
+
+pub(crate) fn create_folder(
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    parent: Option<PrimPath>,
+    items: &[PrimPath],
+) {
     let root = PrimPath::root();
     let name = common::numbered(
         cx.stage,
@@ -2921,6 +2930,9 @@ pub(crate) fn new_folder_in(
     let mut params = json!({ "name": name, "label": prefs.int("labels.label_default_folder") });
     if let Some(folder) = &parent {
         params["parent"] = json!(folder);
+    }
+    if !items.is_empty() {
+        params["items"] = json!(items);
     }
     session.lock().expect(crate::session::Pending::NewItems {
         before: bae_motion::items::items(cx.stage),
