@@ -584,6 +584,7 @@ pub fn new_state(name: &str) -> Option<Vec<u8>> {
     params.layer_bounds = IRect::from_size(1920, 1080);
     let dialog = Dialog {
         action: DialogAction::New,
+        interaction: None,
         instance: 0,
         owner: 0,
         at: AexEffect::at(&params),
@@ -625,8 +626,23 @@ pub(super) fn sound(
     before: bae_media::Before<'_>,
 ) -> Result<Vec<f32>, String> {
     let no_window = || None;
-    let done = run_with(stage, request, 0, |_| {}, no_window, None, before)?;
+    let done = run_with(stage, request, 0.into(), |_| {}, no_window, None, before)?;
     Ok(done.sound)
+}
+
+/// Window and tool when the UI dispatched the request.
+pub struct Window {
+    pub owner: usize,
+    pub selection: bool,
+}
+
+impl From<usize> for Window {
+    fn from(owner: usize) -> Self {
+        Self {
+            owner,
+            selection: false,
+        }
+    }
 }
 
 /// Called off the event loop on the document snapshot taken at the click.
@@ -641,19 +657,32 @@ pub fn run<'r>(
     renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
     base: Option<std::path::PathBuf>,
 ) -> Result<Changes, String> {
+    run_in_window(stage, request, owner.into(), foreground, renderer, base)
+}
+
+/// Like [`run`], with the tool captured before the worker started.
+pub fn run_in_window<'r>(
+    stage: &Stage,
+    request: Request,
+    window: Window,
+    foreground: impl FnOnce(u32),
+    renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
+    base: Option<std::path::PathBuf>,
+) -> Result<Changes, String> {
     let silence = &mut |_, _| Vec::new();
-    run_with(stage, request, owner, foreground, renderer, base, silence)
+    run_with(stage, request, window, foreground, renderer, base, silence)
 }
 
 fn run_with<'r>(
     stage: &Stage,
     request: Request,
-    owner: usize,
+    window: Window,
     foreground: impl FnOnce(u32),
     renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
     base: Option<std::path::PathBuf>,
     before: bae_media::Before<'_>,
 ) -> Result<Changes, String> {
+    let Window { owner, selection } = window;
     let Request {
         effect,
         time,
@@ -757,6 +786,10 @@ fn run_with<'r>(
     let mut layer = AexEffect::layer(&params);
     layer.to_world = Some(layers[index].world.to_cols_array_2d());
     let previous = controls(stage, &effect);
+    let interaction = Some(bae_aex_host::ipc::Interaction {
+        enabled: instance.enabled,
+        selection,
+    });
     let instance = {
         use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
         // AE has a context for each panel the effect is shown in.
@@ -769,6 +802,7 @@ fn run_with<'r>(
     }
     let dialog = Dialog {
         action,
+        interaction,
         instance,
         owner,
         layer,

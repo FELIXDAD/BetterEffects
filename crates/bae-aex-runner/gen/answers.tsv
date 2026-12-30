@@ -38,12 +38,12 @@ PF AE Adv App Suite	PF_ForceForeground	none	不能把 BAE 带到前台，返回 
 PF AE Adv App Suite	PF_RestoreBackgroundState	none	不能恢复前后台状态，返回 515，日志写函数名
 PF AE Adv App Suite	PF_SaveProject	part	报错；AE 存盘
 PF AE Adv Item Suite	PF_TouchActiveItem	nothing	
-PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	other	永远答“开着”
+PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	part	当前事件按实例的效果开关回答，无当前上下文或句柄不符返回 515、清零并记名
 PF AE App Suite	PF_CreateNewAppProgressDialog	none	没有进度窗口，清空句柄，返回 515，日志写函数名
 PF AE App Suite	PF_AppProgressDialogUpdate	none	没有进度窗口可更新，返回 515，日志写函数名
 PF AE App Suite	PF_DisposeAppProgressDialog	none	没有进度窗口可关闭，返回 515，日志写函数名
-AE Plugin Helper Suite	PF_GetCurrentTool	other	永远答“选取工具”
-AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	other	永远答“选取工具”
+AE Plugin Helper Suite	PF_GetCurrentTool	part	交互时选取工具答 1，其他工具或未知状态返回 515、清零并记名
+AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	part	交互时只支持选取工具，其他工具或未知状态返回 515
 AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	pretends	工具不变（日志说一次 BAE 还没有）
 AE Plugin Helper Suite2	PF_ParseClipboard	nothing	
 PF AE Channel Suite	PF_GetLayerChannelCount	part	渲染时图层有附加通道就返回 515、数量清零并记名，其余答零

@@ -509,6 +509,7 @@ impl Use {
     fn dialog(&self, action: DialogAction, state: &State) -> Dialog {
         Dialog {
             action,
+            interaction: None,
             instance: 1,
             owner: 0,
             at: at(USUAL.time),

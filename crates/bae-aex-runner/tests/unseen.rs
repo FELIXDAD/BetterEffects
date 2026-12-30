@@ -227,6 +227,7 @@ fn ask(
 ) -> Result<DialogResult, RunnerError> {
     let dialog = Dialog {
         action,
+        interaction: None,
         instance: 1,
         owner: match runner.is_unseen() {
             true => windows::unseen_owner(),
