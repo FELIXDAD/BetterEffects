@@ -46,7 +46,7 @@ fn fixture(ids: &[u32]) -> (Vec<u8>, Vec<u8>) {
     let mut list = b"list".to_vec();
     list.extend(chunk(b"lhd3", &header));
     let mut data = vec![0; 2246 * ids.len()];
-    for (row, id) in data.chunks_exact_mut(2246).zip(ids) {
+    for (row, id) in data.as_chunks_mut::<2246>().0.iter_mut().zip(ids) {
         row[8..12].copy_from_slice(&id.to_be_bytes());
     }
     if !data.is_empty() {

@@ -82,7 +82,7 @@ fn filter(raw: &[u8], doc: &Interchange) -> Option<(Vec<u8>, usize)> {
     }
     let mut cuts = Vec::new();
     let (mut output_bytes, mut path_bytes) = (0, 0);
-    for row in rows.chunks_exact(ROW) {
+    for row in rows.as_chunks::<ROW>().0 {
         let options = pairs.next()?;
         let output = pairs.next()?;
         let h = Raw(options.data.strip_prefix(b"list")?).next()?;
