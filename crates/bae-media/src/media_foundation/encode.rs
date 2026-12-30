@@ -627,6 +627,35 @@ mod tests {
     }
 
     #[test]
+    fn h264_high_keeps_the_first_and_last_presentation_times() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("high.mp4");
+        let Some(mut settings) = held(path.clone(), 640, 360) else {
+            return;
+        };
+        settings.constant_bit_rate = false;
+        settings.frame_rate = crate::FrameRate::new(25, 1);
+        settings.bit_rate = Some(15_000_000);
+        let mut writer = Writer::new(&settings, VideoInput::Bgra).unwrap();
+        // End between anchor frames so that finalization has to drain the encoder.
+        for n in 0..11 {
+            writer.write_video(&vec![n * 20; 640 * 360 * 4]).unwrap();
+        }
+        Box::new(writer).finish().unwrap();
+        let moov = crate::mp4::read_moov(&path).unwrap();
+        let mut times: Vec<_> = crate::mp4::video_samples(&moov)
+            .unwrap()
+            .map(|s| s.presentation)
+            .collect();
+        times.sort_unstable();
+        assert_eq!(times, (0..11).map(|i| i * 400_000).collect::<Vec<_>>());
+        let stsd = crate::mp4::find_path(&moov, &[b"trak", b"mdia", b"minf", b"stbl", b"stsd"])
+            .unwrap();
+        let avcc = crate::mp4::find(&stsd[8 + 8 + 78..], b"avcC").unwrap();
+        assert_eq!(avcc[1], eAVEncH264VProfile_High.0 as u8);
+    }
+
+    #[test]
     fn an_encoder_that_fails_at_a_constant_bit_rate_writes_the_movie_without() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("movie.mp4");
