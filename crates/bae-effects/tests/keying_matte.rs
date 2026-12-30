@@ -1558,3 +1558,139 @@ fn keylight_corrects_and_replaces_as_ae_does() {
         }
     }
 }
+
+#[test]
+fn unmult_removes_the_selected_background_level() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(4, 3);
+    let input = Pixels::new(rect, |_, _| [0.375, 0.1875, 0.125, 0.5]);
+    for (background, level, want) in [
+        (2, 1., [0.25, 0.0625, 0., 0.375]),
+        (1, 0.25, [0.25, 0.125, 0.0625, 0.25]),
+    ] {
+        let params = vec![(30, Value::Int(background)), (31, Value::Float(level))];
+        let got = run(
+            &gpu,
+            Rgba32Float,
+            builtin("ADBE Unmult"),
+            params,
+            &input,
+            rect,
+            1.,
+        );
+        assert_close(
+            &got,
+            &Pixels::new(rect, |_, _| want),
+            rect,
+            1e-5,
+            "remove matte",
+        );
+    }
+}
+
+#[test]
+fn key_cleaner_contrast_preserves_the_toe_and_shoulder() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(256, 1);
+    let input = Pixels::new(rect, |x, _| [x as f32 / 255.; 4]);
+    // With no spatial filter the alpha ramp isolates the transfer curve.
+    for (contrast, levels) in [
+        (25., [36, 82, 115, 181]),
+        (50., [18, 64, 109, 200]),
+        (75., [8, 48, 102, 217]),
+    ] {
+        let params = vec![(6, Value::Float(0.)), (16, Value::Float(contrast))];
+        let got = run(
+            &gpu,
+            Rgba32Float,
+            builtin("ADBE KeyCleaner"),
+            params,
+            &input,
+            rect,
+            1.,
+        );
+        for (x, y) in [64, 100, 120, 160].into_iter().zip(levels) {
+            let alpha = got.get(x, 0)[3] * 255.;
+            assert!(
+                (alpha - y as f32).abs() < 0.55,
+                "{contrast}% at {x} gave {alpha}"
+            );
+        }
+    }
+}
+
+#[test]
+fn refine_soft_matte_distinguishes_edge_overlay_and_decontamination_map() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(32, 12);
+    let input = Pixels::new(rect, |x, _| {
+        let a = if x < 8 {
+            0.
+        } else if x < 20 {
+            0.5
+        } else {
+            1.
+        };
+        [0.5 * a, 0.25 * a, a, a]
+    });
+    let render = |id| {
+        let params = vec![(25, Value::Float(2.)), (id, Value::Bool(true))];
+        run(
+            &gpu,
+            Rgba32Float,
+            builtin("ADBE RefineMatte2"),
+            params,
+            &input,
+            rect,
+            1.,
+        )
+    };
+    let map = render(20);
+    for (x, level) in [(2, 0.), (13, 1.), (28, 100. / 255.)] {
+        assert!((map.get(x, 6)[0] - level).abs() < 1e-5);
+    }
+    let overlay = render(26);
+    for x in [13, 21] {
+        assert_eq!(overlay.get(x, 6), [0.75, 0.75, 0.5, 1.]);
+    }
+    assert_eq!(overlay.get(22, 6), [0.5, 0.25, 1., 1.]);
+}
+
+#[test]
+fn refine_soft_matte_shapes_alpha_without_spatial_filtering() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(256, 1);
+    let input = Pixels::new(rect, |x, _| [x as f32 / 255.; 4]);
+    for (id, amount, x, expected) in [
+        (30, 25., 125, 82),
+        (30, 50., 195, 134),
+        (30, 75., 195, 57),
+        (30, 100., 218, 83),
+        (33, -50., 195, 81),
+        (33, 50., 195, 244),
+        (33, -100., 218, 27),
+        (33, 100., 218, 254),
+    ] {
+        let params = vec![
+            (24, Value::Bool(false)),
+            (11, Value::Bool(false)),
+            (id, Value::Float(amount)),
+        ];
+        let got = run(
+            &gpu,
+            Rgba32Float,
+            builtin("ADBE RefineMatte2"),
+            params,
+            &input,
+            rect,
+            1.,
+        );
+        assert_eq!(got.get(0, 0)[3], 0.);
+        assert_eq!(got.get(255, 0)[3], 1.);
+        let alpha = got.get(x, 0)[3] * 255.;
+        assert!(
+            (alpha - expected as f32).abs() < 0.51,
+            "{id} {amount}% at {x} gave {alpha}"
+        );
+    }
+}

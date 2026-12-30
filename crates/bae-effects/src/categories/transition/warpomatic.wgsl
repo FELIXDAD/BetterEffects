@@ -46,6 +46,10 @@ fn warp(p: vec2f, t: f32) -> vec4f {
     let width = value(7u) * 0.005;
     let blend = smoothstep(0.5 - width, 0.5 + width, t);
     let away = select(flow, -flow, value(6u) == 2.0);
-    return mix(original(within(p + gone * away)), second(within(p - (1.0 - gone) * flow)), blend);
+    // Interpolate the two straight colors and alpha independently before storing.
+    let first = fx_unpremult(original(within(p + gone * away)));
+    let last = fx_unpremult(second(within(p - (1.0 - gone) * flow)));
+    let color = mix(first, last, blend);
+    return vec4f(color.rgb * color.a, color.a);
 }
 fn evaluate(p: vec2f) -> vec4f { return warp(p, value(1u) * 0.01); }

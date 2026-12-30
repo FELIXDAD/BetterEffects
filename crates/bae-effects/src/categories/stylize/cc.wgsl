@@ -80,7 +80,11 @@ fn plastic(p:vec2f)->vec4f {
     let spec=pow(reflection,1.0/max(0.001,value(23u)))*value(22u)*0.01;
     let lit=u.values[11].rgb*value(10u)*0.01;
     let ambient=u.values[16].rgb*value(19u)*0.01;
-    let dust=0.5*(1.0-dot(normal,light))*value(21u)*0.01;
+    // Dust is strongest at grazing incidence. Across the terminator the
+    // measured response falls quadratically to zero at squared cosine 0.1.
+    let facing=dot(normal,light);
+    let response=select(1.0-facing,max(0.0,1.0-10.0*facing*facing),facing<0.0);
+    let dust=0.5*response*value(21u)*0.01;
     return output(c.rgb*(ambient+lit*lambert*value(20u)*0.01)+lit*(dust+spec*mix(vec3f(1),c.rgb,value(24u)*0.01)),c.a);
 }
 // As AE's plug-in (26.2.1): scan after scan, each of blocks half as large as the one before

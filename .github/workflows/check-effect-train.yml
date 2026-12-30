@@ -1,0 +1,24 @@
+name: Check channel, keying, generator, CC and soft matte shaders on Windows
+on: { push: { branches: ['tmp/ae-effects-train-windows-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 70
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Shader checks
+        run: |
+          cargo test --locked -p bae-effects --no-fail-fast --test channel --test generate --test distort --test noise_grain --test cc --test transition --test utility --test simulation --test keying_matte --test color -- unmult_removes_the_selected key_cleaner_contrast_preserves refine_soft_matte_distinguishes calculations_masks_the_second channel_combiner_converts_the_whole compound_arithmetic_selects_whole arithmetic_limits_blocks_and_slices color_link_averages_all color_link_uses_premultiplied channel_aliases_preserve_alpha universe_unmult_renders_through linked_channel_average_and_neutralizer ae_generator_ audio_effects_draw_silence paint_bucket_connectivity magnify_feathers solid_composite_blends turbulent_noise_is_gradient_noise ae_cc_ bends_splits_and_tiles_read_where_ae_does spheres_and_cylinders_show_what_ae_does glass_smears_what_it_moves_as_in_ae blobbylize_draws_a_square_in_from_its_edges glass_refracts_between_two_distinct_layers warpomatic_flows_along_the_slope_of_brightness plastic_leaves_out_what_its_cuts_say smoothie_follows_a_flow_of_any_size smoothie_takes_the_mean_of_four_steps overbrights_respects_channel_and_clip_color_in_hdr classic_particles_grow_with_velocity_or_turbulence refine_soft_matte_shapes_alpha --test-threads=1

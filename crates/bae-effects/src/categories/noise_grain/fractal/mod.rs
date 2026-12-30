@@ -870,6 +870,7 @@ fn pixel_kernel(
                 crate::wgsl!("../../../shaders/image_grid.wgsl").text(),
                 &blend,
                 LATTICE.text(),
+                if gradient { "const TURBULENT = true;\n" } else { "const TURBULENT = false;\n" },
                 crate::wgsl!("fractal.wgsl").text(),
                 if gradient { KNOTS.text() } else { "" },
                 if gradient {
