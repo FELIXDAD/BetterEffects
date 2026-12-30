@@ -121,6 +121,43 @@ mod tests {
         (opened.project, Some(source))
     }
 
+    #[test]
+    fn moved_view_cameras_survive_an_ae_save_without_changing_the_render_camera() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Views.aep");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../bae-interop-ae/tests/aep/meshes.aep.gz"
+        );
+        let mut bytes = Vec::new();
+        flate2::read::GzDecoder::new(std::fs::File::open(fixture).unwrap())
+            .read_to_end(&mut bytes)
+            .unwrap();
+        std::fs::write(&file, bytes).unwrap();
+        let (mut project, mut source) = open(&file);
+        let mut view = project.manifest.extra[MANIFEST_KEY].clone();
+        let path = view["comps"][0]["path"].clone();
+        let records = serde_json::json!([
+            [path,{"slot":1,"position":[160.0,120.0,-5000.0],"target":[160.0,120.0,0.0],"zoom":1.25}],
+            [path,{"slot":7,"position":[-310.0,-235.0,-137.0],"target":[201.0,136.0,7.0],"zoom":600.0}]
+        ]);
+        view["cameras"] = serde_json::json!([[null, records]]);
+        project.manifest.extra.insert(MANIFEST_KEY.into(), view);
+        save_ae(&project, &mut source, &file).unwrap();
+        let (back, _) = open(&file);
+        assert_eq!(back.manifest.extra[MANIFEST_KEY]["cameras"][0][1], records);
+        let comp = PrimPath::new(path.as_str().unwrap()).unwrap();
+        assert!(
+            !back
+                .stage
+                .prim(&comp)
+                .unwrap()
+                .attr_names()
+                .into_iter()
+                .any(|a| a.starts_with("default_camera:"))
+        );
+    }
+
     /// AE 26.2.1's own file, with two comps open: they come back in their
     /// order, and what is changed about them does, the file otherwise as it was.
     #[test]
