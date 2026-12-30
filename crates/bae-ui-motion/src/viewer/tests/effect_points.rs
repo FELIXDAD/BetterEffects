@@ -373,9 +373,10 @@ fn cryptomatte_selection_mode_leaves_empty_clicks_to_the_selection_tool() {
     let other = h.solid([60., 60.], [150., 120.]);
     h.select(&[&layer]);
     h.frame(Vec::new(), Modifiers::NONE);
-    // No ID at layer x=50. The other solid can still be selected.
-    h.click(150., 120., Modifiers::NONE);
-    assert_eq!(h.session().lock().selected_layers, [other]);
+    // At layer x=50 there is no ID. As with the plain Selection tool,
+    // Shift adds the topmost solid (a plain click prefers the selected one).
+    h.click(150., 120., Modifiers::SHIFT);
+    assert_eq!(h.session().lock().selected_layers, [layer.clone(), other]);
     h.select(&[&layer]);
     h.frame(Vec::new(), Modifiers::NONE);
     // Left of both solids, a click clears the selection.
