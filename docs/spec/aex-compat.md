@@ -171,7 +171,7 @@ ARCHITECTURE §15 要求 AE 插件优先进程外运行。19 的进程外模式�
 | `gpu_device_setup` / `gpu_device_setdown` | `GPU_DEVICE_SETUP` / `GPU_DEVICE_SETDOWN` | 插件不返回 GPU 数据 = 在这个设备上退出 GPU 路径。 |
 | `message` | `ABOUT`、`DO_DIALOG`、`COMPLETELY_GENERAL` | 分别对应 `bae.about`、`bae.options_dialog` 和插件自定义消息。 |
 | `get_dependencies` | `GET_EXTERNAL_DEPENDENCIES` | 供"收集文件"和 `.baez` 打包（21）使用。 |
-| `BaeArbitraryVTable1` | `ARBITRARY_CALLBACK` | 新建/释放/复制/扁平化由宿主按字节处理；插值、比较、文本转换调用插件。 |
+| `BaeArbitraryVTable1` | `ARBITRARY_CALLBACK` | 插件负责压平、还原、插值及释放。缺默认句柄时请它新建，编辑默认值前请它复制，提交无动画的编辑前请它比较。还不支持文字转换。 |
 | 保留的 `ui_event` + `bae.draw`（ABI 0.2） | `EVENT` | 自定义界面，见 §3.12。 |
 | 保留的 `BAE_KIND_AUDIO_EFFECT` | `AUDIO_*` | 第一版不支持，显示为占位。 |
 

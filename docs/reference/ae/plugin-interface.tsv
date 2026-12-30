@@ -1079,7 +1079,7 @@
 命令	PF_Cmd		PF_Cmd_AUDIO_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_SETUP	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_SETDOWN	做了			有	
-命令	PF_Cmd		PF_Cmd_ARBITRARY_CALLBACK	一半	六样里会问：释放、压平、还原、插值；不问：新建、复制、比较、转文字、读文字（BAE 直接复制字节）		有	
+命令	PF_Cmd		PF_Cmd_ARBITRARY_CALLBACK	一半	新建、复制、释放、压平、还原、插值和比较。没有转文字、读文字		有	
 命令	PF_Cmd		PF_Cmd_SMART_PRE_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_SMART_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	做了			有	量过
@@ -1199,14 +1199,14 @@
 事件	PF_EO		PF_EO_ALWAYS_UPDATE	做了	拖的时候 BAE 每次都重画			
 事件	PF_EO		PF_EO_NEVER_UPDATE	做了			有	
 事件	PF_EO		PF_EO_UPDATE_NOW	做了			有	
-自定义数据	PF_Arbitrary		PF_Arbitrary_NEW_FUNC	一半	不问，按压平的字节复制			
+自定义数据	PF_Arbitrary		PF_Arbitrary_NEW_FUNC	一半	没有默认句柄时让插件新建。读取工程仍由插件还原保存的字节，空数据也照常还原		有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_DISPOSE_FUNC	做了			有	
-自定义数据	PF_Arbitrary		PF_Arbitrary_COPY_FUNC	一半	不问，按压平的字节复制			
+自定义数据	PF_Arbitrary		PF_Arbitrary_COPY_FUNC	一半	取流值和编辑默认值时让插件复制，不支持时压平再还原。工程内复制保留原始字节		有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_FLAT_SIZE_FUNC	做了			有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_FLATTEN_FUNC	做了			有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_UNFLATTEN_FUNC	做了			有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_INTERP_FUNC	做了			有	量过
-自定义数据	PF_Arbitrary		PF_Arbitrary_COMPARE_FUNC	一半	不问，按字节比			
+自定义数据	PF_Arbitrary		PF_Arbitrary_COMPARE_FUNC	一半	插件编辑无动画的值时比较，不能比较仍保留编辑。带动画的值单独处理		有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_SIZE_FUNC	没做	不问：复制成文字时没有这个参数			
 自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_FUNC	没做	不问：复制成文字时没有这个参数			
 自定义数据	PF_Arbitrary		PF_Arbitrary_SCAN_FUNC	没做	不问：复制成文字时没有这个参数			

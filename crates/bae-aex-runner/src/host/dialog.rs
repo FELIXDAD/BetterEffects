@@ -423,6 +423,11 @@ impl Module {
             if i == 0 || def.param_type == ae::PF_Param_LAYER {
                 def.u.ld.data = std::ptr::null_mut();
             }
+            if def.param_type == ae::PF_Param_ARBITRARY_DATA
+                && let Some(handle) = self.for_edit(i, def)
+            {
+                frame.arbitrary.push((i, handle));
+            }
             if let Some(u) = dialog.controls.get(&(i as u32)) {
                 restore(def, u, &mut call.strings);
             }
@@ -589,9 +594,12 @@ impl Module {
     /// The values the plug-in changed.
     pub(super) fn edited(&self, call: &Call) -> Result<Vec<(u32, Value)>, Error> {
         let mut values = Vec::new();
-        for (i, def) in call.frame.as_ref().unwrap().defs.iter().enumerate().skip(1) {
+        let frame = call.frame.as_ref().unwrap();
+        for (i, def) in frame.defs.iter().enumerate().skip(1) {
             // SAFETY: after setup this union holds the change flags.
             if unsafe { def.uu.change_flags } & ae::PF_ChangeFlag_CHANGED_VALUE as i32 != 0
+                && !(def.param_type == ae::PF_Param_ARBITRARY_DATA
+                    && self.unchanged_arbitrary(frame, i))
                 && let Some(value) = self.edited_value(i, def)?
             {
                 values.push((i as u32, value));
