@@ -1,0 +1,96 @@
+fmt 0
+clippy 0
+== -p bae-text --features render --lib: 101
+test render::fragment_tests::the_appended_fragment_is_the_drawn_encoding ... FAILED
+test render::outline_tests::letters_give_their_outlines ... ok
+test render::placeholder_tests::the_name_is_written_in_the_box ... ok
+test blur::tests::tiled_blurs_match_scalar_pixels_on_both_axes ... ok
+
+--
+thread 'render::fragment_tests::the_appended_fragment_is_the_drawn_encoding' (15854) panicked at crates/bae-text/src/render.rs:1597:17:
+assertion failed: !drawn.encoding().resources.glyph_runs.is_empty() || layout.is_empty()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+--
+test result: FAILED. 45 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+error: test failed, to rerun pass `-p bae-text --lib`
+error: 1 target failed:
+    `-p bae-text --lib`
+== -p bae-text --features render --tests: 101
+test render::fragment_tests::the_appended_fragment_is_the_drawn_encoding ... FAILED
+test render::placeholder_tests::the_name_is_written_in_the_box ... ok
+test blur::tests::tiled_blurs_match_scalar_pixels_on_both_axes ... ok
+
+failures:
+--
+thread 'render::fragment_tests::the_appended_fragment_is_the_drawn_encoding' (16613) panicked at crates/bae-text/src/render.rs:1597:17:
+assertion failed: !drawn.encoding().resources.glyph_runs.is_empty() || layout.is_empty()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+--
+test result: FAILED. 45 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+error: test failed, to rerun pass `-p bae-text --lib`
+     Running tests/ae_layouts.rs (target/debug/build/bae-text/f0ad5c800eb031b3/out/ae_layouts-f0ad5c800eb031b3)
+
+running 4 tests
+test lines_are_where_after_effects_puts_them ... ok
+--
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/ae_styles.rs (target/debug/build/bae-text/c196d1d71a12cd3c/out/ae_styles-c196d1d71a12cd3c)
+
+running 1 test
+--
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/animators.rs (target/debug/build/bae-text/f39576c7d337dbc1/out/animators-f39576c7d337dbc1)
+
+running 12 tests
+--
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/cpu.rs (target/debug/build/bae-text/0f588ffc765a5d62/out/cpu-0f588ffc765a5d62)
+
+running 5 tests
+test a_wide_stroke_leaves_no_hole_in_a_letter ... FAILED
+test character_opacity_composites_fill_and_stroke_together ... FAILED
+test cpu_text_matches_vello_on_hardware_adapters ... FAILED
+test fill_and_stroke_order_and_no_fill ... FAILED
+test cpu_backend_draws_text ... FAILED
+
+failures:
+
+---- a_wide_stroke_leaves_no_hole_in_a_letter stdout ----
+--
+thread 'a_wide_stroke_leaves_no_hole_in_a_letter' (16638) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- character_opacity_composites_fill_and_stroke_together stdout ----
+--
+thread 'character_opacity_composites_fill_and_stroke_together' (16639) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+---- cpu_text_matches_vello_on_hardware_adapters stdout ----
+
+thread 'cpu_text_matches_vello_on_hardware_adapters' (16641) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+== --release -p bae-text --features render --lib animated_text_costs -- --ignored --nocapture: 0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out; finished in 0.02s
+
+info: component rust-std for target aarch64-apple-darwin is up to date
+apps/bae/src/shell/mac_panels.m ['bae_dock_progress', 'bae_prepare_notifications', 'bae_render_notification', 'bae_system_shortcuts']
+apps/bae/src/file_association.m ['bae_aep_default', 'bae_aep_set_default']
+for the Mac: -p bae-text --features render --lib: 0
+for the Mac: -p bae-text --features render --test gpu: 0
+total 46912
+drwxr-xr-x 2 runner runner     4096 Dec 30 02:52 .
+drwxr-xr-x 5 runner root       4096 Dec 30 02:47 ..
+-rwxr-xr-x 1 runner runner  8005056 Dec 30 02:52 bae-text-features-render-lib
+-rwxr-xr-x 1 runner runner 40020896 Dec 30 02:52 bae-text-features-render-test-gpu
+-rw-r--r-- 1 runner runner 16439765 Dec 30 02:52 /home/runner/work/_temp/out/mac-tests.tgz
+all 1028 s

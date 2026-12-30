@@ -1,0 +1,196 @@
+warning: unused variable: `now`
+    --> crates/bae-render/src/export.rs:2831:33
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+warning: unused variable: `drawn`
+    --> crates/bae-render/src/export.rs:2831:45
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+warning: constant `STRAIGHT` is never used
+  --> crates/bae-render/src/color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+warning: constant `INWARDS` is never used
+  --> crates/bae-render/src/color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+warning: method `for_one_frame` is never used
+   --> crates/bae-render/src/source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+warning: field `revision` is never read
+  --> crates/bae-render/src/source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 3.39s
+     Running unittests src/lib.rs (target/debug/build/bae-text/17975cf5fec68d8f/out/bae_text-17975cf5fec68d8f)
+running 47 tests
+test render::fragment_tests::the_appended_fragment_is_the_drawn_encoding ... FAILED
+failures:
+---- render::fragment_tests::the_appended_fragment_is_the_drawn_encoding stdout ----
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+thread 'render::fragment_tests::the_appended_fragment_is_the_drawn_encoding' (16613) panicked at crates/bae-text/src/render.rs:1597:17:
+assertion failed: !drawn.encoding().resources.glyph_runs.is_empty() || layout.is_empty()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+failures:
+    render::fragment_tests::the_appended_fragment_is_the_drawn_encoding
+test result: FAILED. 45 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.23s
+error: test failed, to rerun pass `-p bae-text --lib`
+     Running tests/ae_layouts.rs (target/debug/build/bae-text/f0ad5c800eb031b3/out/ae_layouts-f0ad5c800eb031b3)
+running 4 tests
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/ae_styles.rs (target/debug/build/bae-text/c196d1d71a12cd3c/out/ae_styles-c196d1d71a12cd3c)
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/animators.rs (target/debug/build/bae-text/f39576c7d337dbc1/out/animators-f39576c7d337dbc1)
+running 12 tests
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests/cpu.rs (target/debug/build/bae-text/0f588ffc765a5d62/out/cpu-0f588ffc765a5d62)
+running 5 tests
+test a_wide_stroke_leaves_no_hole_in_a_letter ... FAILED
+test character_opacity_composites_fill_and_stroke_together ... FAILED
+test cpu_text_matches_vello_on_hardware_adapters ... FAILED
+test fill_and_stroke_order_and_no_fill ... FAILED
+test cpu_backend_draws_text ... FAILED
+failures:
+---- a_wide_stroke_leaves_no_hole_in_a_letter stdout ----
+thread 'a_wide_stroke_leaves_no_hole_in_a_letter' (16638) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+---- character_opacity_composites_fill_and_stroke_together stdout ----
+thread 'character_opacity_composites_fill_and_stroke_together' (16639) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- cpu_text_matches_vello_on_hardware_adapters stdout ----
+thread 'cpu_text_matches_vello_on_hardware_adapters' (16641) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- fill_and_stroke_order_and_no_fill stdout ----
+thread 'fill_and_stroke_order_and_no_fill' (16642) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- cpu_backend_draws_text stdout ----
+thread 'cpu_backend_draws_text' (16640) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+failures:
+    a_wide_stroke_leaves_no_hole_in_a_letter
+    character_opacity_composites_fill_and_stroke_together
+    cpu_backend_draws_text
+    cpu_text_matches_vello_on_hardware_adapters
+    fill_and_stroke_order_and_no_fill
+test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p bae-text --test cpu`
+     Running tests/font_fallback.rs (target/debug/build/bae-text/b598fc9bee54e55f/out/font_fallback-b598fc9bee54e55f)
+running 3 tests
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/fonts_later.rs (target/debug/build/bae-text/8e7c08a135aae04d/out/fonts_later-8e7c08a135aae04d)
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/gpu.rs (target/debug/build/bae-text/86066b91f7d43bc9/out/gpu-86066b91f7d43bc9)
+running 17 tests
+test a_font_with_bitmaps_draws_as_without_them ... FAILED
+test a_letter_is_slanted_and_then_made_bold_as_in_after_effects ... FAILED
+test a_mask_leaves_the_characters_in_3d ... FAILED
+test a_stroke_is_as_wide_on_a_stretched_character ... FAILED
+test animated_blur_softens_the_selected_characters ... FAILED
+test animated_characters_leave_no_copies ... FAILED
+test chinese_text_renders_above_the_baseline ... FAILED
+test character_scales_stretch_the_drawn_text ... FAILED
+test enormous_text_casts_its_shadow ... FAILED
+test font_axis_weight_thickens_the_selected_characters ... FAILED
+test per_character_3d_turns_each_character_in_3d ... FAILED
+test faux_bold_is_as_thick_as_in_after_effects ... FAILED
+test placed_glyphs_reuse_only_matching_coverage ... FAILED
+test text_that_is_too_much_for_one_render_is_all_there ... FAILED
+test stroke_and_faux_bold_add_ink ... FAILED
+failures:
+---- a_font_with_bitmaps_draws_as_without_them stdout ----
+thread 'a_font_with_bitmaps_draws_as_without_them' (16650) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+---- a_letter_is_slanted_and_then_made_bold_as_in_after_effects stdout ----
+thread 'a_letter_is_slanted_and_then_made_bold_as_in_after_effects' (16651) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- a_mask_leaves_the_characters_in_3d stdout ----
+thread 'a_mask_leaves_the_characters_in_3d' (16652) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- a_stroke_is_as_wide_on_a_stretched_character stdout ----
+thread 'a_stroke_is_as_wide_on_a_stretched_character' (16653) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- animated_blur_softens_the_selected_characters stdout ----
+thread 'animated_blur_softens_the_selected_characters' (16654) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- animated_characters_leave_no_copies stdout ----
+thread 'animated_characters_leave_no_copies' (16655) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- chinese_text_renders_above_the_baseline stdout ----
+thread 'chinese_text_renders_above_the_baseline' (16657) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- character_scales_stretch_the_drawn_text stdout ----
+thread 'character_scales_stretch_the_drawn_text' (16656) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- enormous_text_casts_its_shadow stdout ----
+thread 'enormous_text_casts_its_shadow' (16658) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- font_axis_weight_thickens_the_selected_characters stdout ----
+thread 'font_axis_weight_thickens_the_selected_characters' (16661) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- per_character_3d_turns_each_character_in_3d stdout ----
+thread 'per_character_3d_turns_each_character_in_3d' (16662) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- faux_bold_is_as_thick_as_in_after_effects stdout ----
+thread 'faux_bold_is_as_thick_as_in_after_effects' (16660) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- placed_glyphs_reuse_only_matching_coverage stdout ----
+thread 'placed_glyphs_reuse_only_matching_coverage' (16663) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- text_that_is_too_much_for_one_render_is_all_there stdout ----
+thread 'text_that_is_too_much_for_one_render_is_all_there' (16666) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+---- stroke_and_faux_bold_add_ink stdout ----
+thread 'stroke_and_faux_bold_add_ink' (16665) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+failures:
+    a_font_with_bitmaps_draws_as_without_them
+    a_letter_is_slanted_and_then_made_bold_as_in_after_effects
+    a_mask_leaves_the_characters_in_3d
+    a_stroke_is_as_wide_on_a_stretched_character
+    animated_blur_softens_the_selected_characters
+    animated_characters_leave_no_copies
+    character_scales_stretch_the_drawn_text
+    chinese_text_renders_above_the_baseline
+    enormous_text_casts_its_shadow
+    faux_bold_is_as_thick_as_in_after_effects
+    font_axis_weight_thickens_the_selected_characters
+    per_character_3d_turns_each_character_in_3d
+    placed_glyphs_reuse_only_matching_coverage
+    stroke_and_faux_bold_add_ink
+    text_that_is_too_much_for_one_render_is_all_there
+test result: FAILED. 2 passed; 15 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+error: test failed, to rerun pass `-p bae-text --test gpu`
+     Running tests/layout.rs (target/debug/build/bae-text/d9ff89ac62843470/out/layout-d9ff89ac62843470)
+running 20 tests
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+     Running tests/named_instances.rs (target/debug/build/bae-text/0b0dcbf58632cb23/out/named_instances-0b0dcbf58632cb23)
+running 4 tests
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+error: 3 targets failed:
+    `-p bae-text --lib`
+    `-p bae-text --test cpu`
+    `-p bae-text --test gpu`
