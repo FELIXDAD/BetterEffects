@@ -1,0 +1,42 @@
+{
+  "id": "com.loyoi.xfxc",
+  "kind": "ae-plugin",
+  "name": {
+    "en": "XFXConsole",
+    "zh-CN": "玄如意控制台"
+  },
+  "summary": {
+    "en": "Find effects by Chinese name or pinyin. Free to use, with an optional paid edition.",
+    "zh-CN": "用中文或拼音搜效果。免费可用，另有收费版。"
+  },
+  "about": {
+    "en": "XFXConsole 0.16.5 lets you put common effects and scripts on shortcut buttons. The author tested it on Windows in BAE 0.2.12. On Mac it has not been tested in BAE. Visit the official website to get it.",
+    "zh-CN": "玄如意控制台 0.16.5 可以把常用效果和脚本放在快捷按钮上。作者在 Windows 的 BAE 0.2.12 里试过。Mac 在 BAE 里没有试过。请到官网获取。"
+  },
+  "author": {
+    "name": "LoYoi"
+  },
+  "license": "LicenseRef-Proprietary",
+  "category": "tool",
+  "shelves": [
+    "ae-plugin/tool"
+  ],
+  "sealed": true,
+  "site": "https://loyoi.com/xfxc",
+  "tags": [
+    "XFXC",
+    "XFXConsole",
+    "玄如意",
+    "控制台",
+    "拼音",
+    "搜索",
+    "pinyin",
+    "search"
+  ],
+  "cover": {
+    "url": "pictures/com.loyoi.xfxc-cc9be399.jpg",
+    "size": 63905,
+    "sha256": "cc9be3996676b27991623772375ed616b67cc4f4e786408088b8089e390373f6"
+  },
+  "versions": []
+}
