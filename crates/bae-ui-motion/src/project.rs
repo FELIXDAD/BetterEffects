@@ -861,9 +861,7 @@ impl ProjectPanel {
             .bool("appearance.disable_thumbnails_in_project_panel");
         let unavailable = self.unavailable.contains_key(path);
         // AE: a missing item's thumbnail is its colour bars.
-        let tick = std::time::Instant::now();
         let view = (self.pictures).of(ui.ctx(), cx, path, pictures && !unavailable);
-        eprintln!("PROBE thumbnail lookup={:?}",tick.elapsed());
         let (picture, facts) = view.map_or((None, None), |(p, f)| (p, Some(f)));
         let mut x = rect.left() + 8.0;
         if pictures {

@@ -119,6 +119,42 @@ impl Run {
 }
 
 #[test]
+fn prepared_import_is_consumed_once_on_the_original_stage() {
+    let source = golden("ae26-fixture.bae-interchange.json");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("input.bae-interchange.json");
+    std::fs::copy(source, &file).unwrap();
+    let mut reg = CommandRegistry::with_builtins();
+    let command = bae_interop_ae::ImportAe::new(Arc::new(effects));
+    reg.register(command.clone()).unwrap();
+    let mut stage = Stage::new();
+    let author = AuthorId::new("user:test").unwrap();
+    let work = command.prepare(&stage, file.to_string_lossy().into_owned(), None);
+    let prepared = std::thread::spawn(work).join().unwrap().unwrap();
+    std::fs::remove_file(file).unwrap();
+    let (params, report) = command.queue(prepared);
+    let mut other = Stage::new();
+    assert!(
+        reg.execute(&mut other, &author, "ae.import", params.clone())
+            .is_err()
+    );
+    assert!(other.children(&PrimPath::root()).is_empty());
+    let result = reg
+        .execute(&mut stage, &author, "ae.import", params.clone())
+        .unwrap();
+    let report = report.try_recv().unwrap();
+    assert_eq!(report.counts.layers, 9);
+    assert_eq!(result.output, serde_json::to_value(&report).unwrap());
+    assert!(stage.has_prim(&report.folder));
+    assert!(stage.undo(&author).is_some());
+    assert!(!stage.has_prim(&report.folder));
+    assert!(
+        reg.execute(&mut stage, &author, "ae.import", params)
+            .is_err()
+    );
+}
+
+#[test]
 fn real_ae_export_imports_into_one_folder_as_one_step() {
     let mut r = Run::new();
     let report = r.import(&golden("ae26-fixture.bae-interchange.json"));

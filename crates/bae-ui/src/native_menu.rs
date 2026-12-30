@@ -224,32 +224,34 @@ pub fn in_os_window(ctx: &Context) -> bool {
 
 /// Whether something `size` points big fits in this pass's window.
 pub fn fits(ctx: &Context, size: Vec2) -> bool {
-    let room = ctx.content_rect().size() - vec2(2.0 * EDGE, 2.0 * EDGE);
+    let room = room(ctx);
     size.x <= room.x && size.y <= room.y
 }
 
-/// The room a popup has in this pass's window: a floating panel's OS window
-/// less a small edge; unbounded in the main window.
+/// Space for a popup, in logical points in the current viewport.
 pub fn room(ctx: &Context) -> Vec2 {
-    if in_os_window(ctx) {
-        ctx.content_rect().size() - vec2(2.0 * EDGE, 2.0 * EDGE)
-    } else {
-        Vec2::INFINITY
-    }
+    ctx.content_rect().size() - vec2(2.0 * EDGE, 2.0 * EDGE)
 }
 
-/// A menu egui draws itself (not described as [`Item`]s) in a floating
-/// panel's OS window too small for it: it scrolls inside the window instead
-/// of running past its edge. Elsewhere drawn as is.
+/// The same height limit for context menus, submenus and dropdowns.
+/// egui shrinks the scroll area to its contents for a short menu.
 pub fn scroll_within_window<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    if !in_os_window(ui.ctx()) {
-        return add(ui);
-    }
     let max = (room(ui.ctx()).y - ui.spacing().menu_margin.sum().y).max(40.0);
     egui::ScrollArea::vertical()
         .max_height(max)
+        .min_scrolled_height(max.min(64.0))
         .show(ui, add)
         .inner
+}
+
+/// Keep the popup and scroll area code shared across menu call sites.
+pub fn show_popup(popup: egui::Popup<'_>, add: &mut dyn FnMut(&mut Ui)) {
+    popup.show(|ui| scroll_within_window(ui, add));
+}
+
+/// A scrollable context menu at the pointer.
+pub fn context_menu(resp: &Response, add: &mut dyn FnMut(&mut Ui)) {
+    show_popup(egui::Popup::context_menu(resp), add);
 }
 
 /// About how big `items` are drawn as an egui menu in `ui`'s style.
@@ -389,7 +391,7 @@ pub fn menu(ui: &mut Ui, at: Pos2, items: Vec<Item>) -> Option<Vec<usize>> {
     let shown = ui.data(|d| d.get_temp::<bool>(everywhere_id()));
     let lines = || items.clone();
     match unless(ui, ui.id(), at, lines, |_, _| shown != Some(true)) {
-        Outcome::Draw => draw(ui, &items, &mut Vec::new()),
+        Outcome::Draw => scroll_within_window(ui, |ui| draw(ui, &items, &mut Vec::new())),
         Outcome::Waiting => None,
         Outcome::Dismissed => {
             ui.close();
@@ -567,6 +569,51 @@ mod tests {
             }
             assert!(height > 0.0 && height < size.y, "menu height {height}");
         }
+    }
+
+    #[test]
+    fn wheel_reaches_the_last_menu_row_at_150_percent() {
+        let ctx = Context::default();
+        let size = vec2(320.0, 180.0);
+        let mut visible = false;
+        for frame in 0..15 {
+            let mut input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                time: Some(frame as f64 / 60.0),
+                events: vec![egui::Event::PointerMoved(Pos2::new(50.0, 50.0))],
+                ..Default::default()
+            };
+            input
+                .viewports
+                .get_mut(&ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(1.5);
+            if frame > 2 {
+                input.events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -180.0),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                });
+            }
+            let _ = ctx.run_ui(input, |ui| {
+                egui::Area::new(Id::new("wheel"))
+                    .fixed_pos(Pos2::new(4.0, 4.0))
+                    .show(ui.ctx(), |ui| {
+                        scroll_within_window(ui, |ui| {
+                            for _ in 0..40 {
+                                let (_, rect) = ui.allocate_space(vec2(120.0, 20.0));
+                                visible = ui.clip_rect().contains(rect.center())
+                                    && ui.ctx().content_rect().contains(rect.center());
+                            }
+                        });
+                    });
+            });
+            if frame == 2 {
+                assert!(!visible);
+            }
+        }
+        assert!(visible);
     }
 
     #[test]

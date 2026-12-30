@@ -1454,7 +1454,7 @@ fn combo(
     egui::Popup::menu(&resp)
         .id(ui.id().with(id_salt))
         .width(width)
-        .show(items);
+        .show(|ui| crate::native_menu::scroll_within_window(ui, items));
     resp
 }
 

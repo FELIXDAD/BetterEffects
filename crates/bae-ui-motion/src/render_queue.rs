@@ -347,7 +347,7 @@ fn template_menu(
 ) -> Option<TemplatePick> {
     let resp = chrome::chevron_box(ui, label);
     let mut picked = None;
-    egui::Popup::menu(&resp).id(id).show(|ui| {
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id), &mut |ui| {
         let current = items.iter().find(|(name, _)| Some(*name) == selected);
         let others = items.iter().filter(|(name, _)| Some(*name) != selected);
         if let Some(&(name, _)) = current {
@@ -3778,7 +3778,7 @@ fn item_ui(
                     10.0,
                     bae_ui::theme::label_color(item.label),
                 );
-                egui::Popup::menu(&resp).show(|ui| {
+                bae_ui::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
                     for i in 0..bae_ui::theme::LABELS.len() {
                         if ui
                             .selectable_value(&mut item.label, i, bae_ui::theme::label_name(i))

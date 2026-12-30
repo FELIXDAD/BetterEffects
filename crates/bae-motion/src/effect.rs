@@ -1614,14 +1614,31 @@ impl bae_model::Command for AudioAmplitude {
 /// The effect commands, reading definitions from `defs` (the app's
 /// `Registry<EffectDef>`).
 pub fn effect_commands(defs: Arc<Registry<EffectDef>>) -> Vec<Arc<dyn DynCommand>> {
+    commands_with_import(defs).0
+}
+
+pub(crate) fn commands_with_import(
+    defs: Arc<Registry<EffectDef>>,
+) -> (Vec<Arc<dyn DynCommand>>, bae_interop_ae::ImportAe) {
     let mut r = CommandRegistry::new();
-    register_effect_commands(&mut r, defs);
+    let import = register(&mut r, defs);
     let ids: Vec<String> = r.infos().map(|i| i.id.clone()).collect();
-    ids.iter().filter_map(|id| r.get(id).cloned()).collect()
+    (
+        ids.iter().filter_map(|id| r.get(id).cloned()).collect(),
+        import,
+    )
 }
 
 /// Registers the effect commands into `r`.
 pub fn register_effect_commands(r: &mut CommandRegistry, defs: Arc<Registry<EffectDef>>) {
+    register(r, defs);
+}
+
+fn register(r: &mut CommandRegistry, defs: Arc<Registry<EffectDef>>) -> bae_interop_ae::ImportAe {
+    let effects = defs.clone();
+    let import = bae_interop_ae::ImportAe::new(Arc::new(move |m| {
+        find_def(&effects, m).map(|d| (*d).clone())
+    }));
     let results = [
         r.register(ApplyEffect::new(defs.clone())),
         r.register(crate::roto::Stroke(defs.clone())),
@@ -1636,17 +1653,16 @@ pub fn register_effect_commands(r: &mut CommandRegistry, defs: Arc<Registry<Effe
         r.register(ResetEffects::new(defs.clone())),
         r.register(crate::stereo_rig::CreateStereoRig { defs: defs.clone() }),
         r.register(crate::light_background::CreateEnvironmentBackground { defs: defs.clone() }),
-        r.register(crate::layer_instance::Create3dInstance { defs: defs.clone() }),
+        r.register(crate::layer_instance::Create3dInstance { defs }),
         r.register(DuplicateEffects),
         r.register(crate::renumber::RenumberParams(defs.clone())),
         r.register(PasteEffects),
         // File ▸ Import ▸ AE Project: effects BAE has get their parameter
         // types; the others import as placeholders.
-        r.register(bae_interop_ae::ImportAe::new(Arc::new(move |m: &str| {
-            find_def(&defs, m).map(|d| (*d).clone())
-        }))),
+        r.register(import.clone()),
     ];
     for res in results {
         res.expect("effect command IDs are unique");
     }
+    import
 }

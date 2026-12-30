@@ -9289,6 +9289,12 @@ fn importing_a_project_defers_the_file_read_and_the_command() {
     );
     crate::dialogs::ae_import::import_path(&mut cx, &file);
     assert!(
+        crate::dialogs::shared(&h.resources)
+            .lock()
+            .ae_import
+            .is_some()
+    );
+    assert!(
         requests.invocations.is_empty(),
         "the input frame must not run ae.import"
     );
