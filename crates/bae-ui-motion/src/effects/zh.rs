@@ -2,6 +2,9 @@
 //! see `bae_ui::i18n`; AE's Simplified Chinese UI terms).
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Use effect translations", "使用效果词库译文"),
+    ("Show original effect text", "显示效果原文"),
+    ("Restore effect translations", "恢复效果词库译文"),
     (
         "Click to select, Shift-click to add, Alt-click to remove",
         "单击选择，Shift 加选，Alt 移除",

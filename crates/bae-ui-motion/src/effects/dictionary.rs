@@ -1,6 +1,7 @@
 //! Effect dictionaries and per-vendor language settings. Only the legacy format
 //! explicitly opts into sharing translations between unrelated effects.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, RwLock};
 
 use bae_model::EffectDef;
@@ -17,6 +18,22 @@ pub enum Category {
 }
 
 const CC: &str = "cc";
+
+// The panel switch temporarily bypasses the dictionary for this session.
+// Keep the settings table intact, including each vendor's exclusions.
+static SHOW_TRANSLATIONS: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn showing_translations() -> bool {
+    SHOW_TRANSLATIONS.load(Ordering::Relaxed)
+}
+
+pub(crate) fn toggle_translations() {
+    SHOW_TRANSLATIONS.fetch_xor(true, Ordering::Relaxed);
+}
+
+fn selected(vendor: &str, category: Category) -> bool {
+    showing_translations() && enabled(vendor, category)
+}
 
 type Selections = HashMap<String, HashMap<Category, bool>>;
 static SELECTIONS: LazyLock<RwLock<Selections>> = LazyLock::new(RwLock::default);
@@ -87,36 +104,41 @@ fn valid(s: &str, limit: usize) -> bool {
 
 #[derive(Default)]
 struct Titles {
-    exact: HashMap<String, String>,
+    exact: HashMap<String, Label>,
     folded: HashMap<String, Option<String>>,
 }
 
 impl Titles {
-    fn insert(&mut self, key: &str, text: &str) {
+    fn insert(&mut self, label: Label) {
+        let key = &label.source;
+        let text = &label.value;
         if !valid(key, 256) || !valid(text, 128) {
             return;
         }
-        self.exact.insert(key.to_owned(), text.to_owned());
         self.folded
             .entry(key.to_ascii_lowercase())
             .and_modify(|v| {
-                if v.as_deref() != Some(text) {
+                if v.as_ref()
+                    .and_then(|key| self.exact.get(key))
+                    .is_none_or(|old| old.value != *text)
+                {
                     *v = None;
                 }
             })
-            .or_insert_with(|| Some(text.to_owned()));
+            .or_insert_with(|| Some(key.to_owned()));
+        self.exact.insert(key.to_owned(), label);
     }
 
-    fn title(&self, name: &str) -> Option<&str> {
-        self.exact
-            .get(name)
-            .map(String::as_str)
-            .or_else(|| self.folded.get(&name.to_ascii_lowercase())?.as_deref())
+    fn title(&self, name: &str) -> Option<&Label> {
+        self.exact.get(name).or_else(|| {
+            self.exact
+                .get(self.folded.get(&name.to_ascii_lowercase())?.as_ref()?)
+        })
     }
 
-    fn caption(&self, name: &str) -> Option<String> {
+    fn caption(&self, name: &str) -> Option<Caption<'_>> {
         if let Some(text) = self.title(name) {
-            return Some(text.to_owned());
+            return Some(Caption::translated(text));
         }
         // An ambiguous full title must not fall through to an unnumbered one.
         if self.folded.contains_key(&name.to_ascii_lowercase()) {
@@ -126,15 +148,56 @@ impl Titles {
         if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        Some(format!("{number}. {}", self.title(title)?))
+        let term = self.title(title)?;
+        Some(Caption {
+            value: format!("{number}. {}", term.value),
+            term: Some(term),
+        })
+    }
+}
+
+// Keep the matched entry with its display value. Hover must obey exactly
+// the same version, type, dynamic-state and language checks as the row.
+struct Caption<'a> {
+    value: String,
+    term: Option<&'a Label>,
+}
+
+impl<'a> Caption<'a> {
+    fn original(source: &str) -> Self {
+        Self {
+            value: source.into(),
+            term: None,
+        }
+    }
+    fn translated(term: &'a Label) -> Self {
+        Self {
+            value: term.value.clone(),
+            term: Some(term),
+        }
+    }
+
+    fn tooltip(&self, source: &str) -> Option<String> {
+        let term = self.term?;
+        if term.note.is_empty() {
+            return Some(source.to_owned());
+        }
+        let original = if source.split_once(". ").is_some_and(|(n, rest)| {
+            !n.is_empty()
+                && n.bytes().all(|b| b.is_ascii_digit())
+                && rest.eq_ignore_ascii_case(&term.source)
+        }) {
+            source
+        } else {
+            &term.source
+        };
+        Some(format!("{original}\n{}", term.note))
     }
 }
 
 struct Label {
     source: String,
     value: String,
-    // Retain the explanation for the original-name tooltip.
-    #[allow(dead_code)]
     note: String,
 }
 
@@ -248,7 +311,7 @@ impl Effect {
                 if let Some(label) = Label::read(term)
                     && &label.source == source
                 {
-                    fallback.insert(source, &label.value);
+                    fallback.insert(label);
                 }
             }
         }
@@ -261,11 +324,11 @@ impl Effect {
         })
     }
 
-    fn translate(&self, def: &EffectDef, key: Text, source: &str) -> Option<String> {
+    fn translate(&self, def: &EffectDef, key: Text, source: &str) -> Option<Caption<'_>> {
         let id = match key {
             Text::Name | Text::OptionsButton => {
                 let label = self.terms.get(&key)?;
-                return (source == label.source).then(|| label.value.clone());
+                return (source == label.source).then(|| Caption::translated(label));
             }
             Text::Parameter(id) | Text::Caption(id) | Text::Checkbox(id) | Text::Option(id, _) => {
                 id
@@ -281,7 +344,7 @@ impl Effect {
             return if same {
                 self.fallback.caption(source)
             } else {
-                self.fallback.exact.get(source).cloned()
+                self.fallback.exact.get(source).map(Caption::translated)
             };
         };
         let actual = if def.plugin.is_none() {
@@ -305,7 +368,7 @@ impl Effect {
             && same
             && source == param.name
             && param.flags.former_id.is_none();
-        (by_id || label.source == source).then(|| label.value.clone())
+        (by_id || label.source == source).then(|| Caption::translated(label))
     }
 }
 
@@ -328,7 +391,11 @@ impl Dictionary {
             let mut titles = Titles::default();
             for (name, value) in data["titles"].as_object()? {
                 if let Some(text) = value.as_str() {
-                    titles.insert(name, text);
+                    titles.insert(Label {
+                        source: name.clone(),
+                        value: text.into(),
+                        note: String::new(),
+                    });
                 }
             }
             return Some(Self::Legacy(titles));
@@ -361,7 +428,7 @@ impl Dictionary {
         key: Text,
         source: &str,
         selected: impl Fn(&str, Category) -> bool,
-    ) -> Option<String> {
+    ) -> Option<Caption<'_>> {
         let builtin_cc = def.plugin.is_none() && CC_EFFECTS.contains_key(def.match_name.as_str());
         if !builtin_cc && def.plugin.as_ref()?.id != bae_aex::catalog::OWNER {
             return None;
@@ -372,7 +439,7 @@ impl Dictionary {
                     return None;
                 }
                 if !selected("legacy", key.category()) {
-                    return Some(source.to_owned());
+                    return Some(Caption::original(source));
                 }
                 titles.caption(source)
             }
@@ -382,7 +449,7 @@ impl Dictionary {
                 }
                 let effect = effects.get(&def.match_name)?;
                 if !selected(vendor, key.category()) {
-                    return Some(source.to_owned());
+                    return Some(Caption::original(source));
                 }
                 effect.translate(def, key, source)
             }
@@ -392,26 +459,41 @@ impl Dictionary {
     #[cfg(test)]
     fn caption(&self, def: &EffectDef, id: u32, name: &str) -> Option<String> {
         self.translate(def, Text::Parameter(id), name, default_enabled)
+            .map(|c| c.value)
     }
 }
 
 const CC_FILE: &[u8] = include_bytes!("../../../../dictionaries/locales/zh-CN/cc.json");
 
-pub(super) fn lookup(match_name: &str, key: Text, source: &str) -> Option<String> {
+static LOCAL: LazyLock<Option<Dictionary>> = LazyLock::new(|| {
+    let path = std::env::var_os("BAE_AEX_PARAMETER_DICTIONARY")?;
+    Dictionary::parse(&std::fs::read(path).ok()?)
+});
+
+pub(crate) fn can_switch() -> bool {
+    super::chinese()
+        && (LOCAL.is_some()
+            || [
+                Category::EffectName,
+                Category::ParameterName,
+                Category::PopupOption,
+                Category::ButtonAndLabel,
+            ]
+            .into_iter()
+            .any(|category| enabled(CC, category)))
+}
+
+fn resolve(match_name: &str, key: Text, source: &str) -> Option<Caption<'static>> {
     if !super::chinese() {
         return None;
     }
-    static LOCAL: LazyLock<Option<Dictionary>> = LazyLock::new(|| {
-        let path = std::env::var_os("BAE_AEX_PARAMETER_DICTIONARY")?;
-        Dictionary::parse(&std::fs::read(path).ok()?)
-    });
     static BUILTIN: LazyLock<Option<Dictionary>> = LazyLock::new(|| Dictionary::parse(CC_FILE));
 
     if let Some(def) = CC_EFFECTS.get(match_name) {
         // Keep CC's English even when general UI strings (e.g. "Color")
         // have their own translations. A local CC file may supply newer terms.
-        if !enabled(CC, key.category()) {
-            return Some(source.to_owned());
+        if !selected(CC, key.category()) {
+            return Some(Caption::original(source));
         }
         if super::definition(match_name)
             .is_some_and(|d| d.plugin.is_some() || d.match_name != match_name)
@@ -420,9 +502,9 @@ pub(super) fn lookup(match_name: &str, key: Text, source: &str) -> Option<String
         }
         let translated = LOCAL
             .as_ref()
-            .and_then(|d| d.translate(def, key, source, enabled))
-            .or_else(|| BUILTIN.as_ref()?.translate(def, key, source, enabled));
-        return Some(translated.unwrap_or_else(|| source.to_owned()));
+            .and_then(|d| d.translate(def, key, source, selected))
+            .or_else(|| BUILTIN.as_ref()?.translate(def, key, source, selected));
+        return Some(translated.unwrap_or_else(|| Caption::original(source)));
     }
 
     let dictionary = LOCAL.as_ref()?;
@@ -435,7 +517,7 @@ pub(super) fn lookup(match_name: &str, key: Text, source: &str) -> Option<String
     if def.match_name != match_name {
         return None;
     }
-    let translated = dictionary.translate(&def, key, source, enabled);
+    let translated = dictionary.translate(&def, key, source, selected);
     // An absent or rejected scoped term must not be replaced by an unrelated
     // translation from the general UI table.
     if let Dictionary::Scoped { vendor, .. } = dictionary
@@ -445,15 +527,44 @@ pub(super) fn lookup(match_name: &str, key: Text, source: &str) -> Option<String
             .as_ref()
             .is_some_and(|p| p.id == bae_aex::catalog::OWNER)
     {
-        return Some(translated.unwrap_or_else(|| source.to_owned()));
+        return Some(translated.unwrap_or_else(|| Caption::original(source)));
     }
     translated
+}
+
+pub(super) fn lookup(match_name: &str, key: Text, source: &str) -> Option<String> {
+    resolve(match_name, key, source).map(|caption| caption.value)
+}
+
+pub(super) fn hover(response: &egui::Response, match_name: &str, key: Text, source: &str) {
+    if response.contains_pointer()
+        && showing_translations()
+        && let Some(tip) =
+            resolve(match_name, key, source).and_then(|caption| caption.tooltip(source))
+    {
+        response.clone().on_hover_text(tip);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn hover_uses_the_matched_original_and_never_explains_an_unmatched_state() {
+        let d = read(&sample());
+        let mut def = glow();
+        def.params[0].name = "???".into();
+        let help = |key, source: &str| {
+            d.translate(&def, key, source, default_enabled)
+                .and_then(|caption| caption.tooltip(source))
+        };
+        let tip = help(Text::Parameter(50), "???").unwrap();
+        assert!(tip.starts_with("Brightness\n") && tip.lines().count() == 2);
+        assert!(help(Text::Parameter(50), "Changed").is_none());
+        assert!(help(Text::Name, "S_Glow").is_none());
+    }
 
     #[test]
     fn settings_apply_live_without_mutating_other_vendors_or_columns() {
@@ -499,16 +610,20 @@ mod tests {
         ] {
             let only = |vendor: &str, category| vendor == "boris-fx" && category == column;
             assert_eq!(
-                d.translate(&def, key, source, only).as_deref(),
+                d.translate(&def, key, source, only)
+                    .map(|c| c.value)
+                    .as_deref(),
                 Some("译文")
             );
             assert_eq!(
                 d.translate(&def, key, source, |_, c| c != column)
+                    .map(|c| c.value)
                     .as_deref(),
                 Some(source)
             );
             assert_eq!(
                 d.translate(&def, key, source, |v, _| v == "other")
+                    .map(|c| c.value)
                     .as_deref(),
                 Some(source)
             );
@@ -518,7 +633,11 @@ mod tests {
             (Text::Option(100, 1), "Threshold"),
             (Text::Option(100, 2), "Result"),
         ] {
-            assert_eq!(d.translate(&def, key, source, default_enabled), None);
+            assert_eq!(
+                d.translate(&def, key, source, default_enabled)
+                    .map(|c| c.value),
+                None
+            );
         }
     }
 
@@ -547,24 +666,31 @@ mod tests {
             (&sweep, Text::Option(3, 2), "Smooth", "平滑"),
         ] {
             assert_eq!(
-                d.translate(def, key, en, default_enabled).as_deref(),
+                d.translate(def, key, en, default_enabled)
+                    .map(|c| c.value)
+                    .as_deref(),
                 Some(en)
             );
             assert_eq!(
-                d.translate(def, key, en, |v, _| v == CC).as_deref(),
+                d.translate(def, key, en, |v, _| v == CC)
+                    .map(|c| c.value)
+                    .as_deref(),
                 Some(zh)
             );
         }
         let mut impostor = sweep.clone();
         impostor.plugin = glow().plugin;
         assert_eq!(
-            d.translate(&impostor, Text::Name, "CC Light Sweep", |_, _| true),
+            d.translate(&impostor, Text::Name, "CC Light Sweep", |_, _| true)
+                .map(|c| c.value),
             None
         );
         let mut data = sample();
         data["effects"]["CC Light Sweep"] = json!({"version":"1","paramCount":9,"params":{},"name":{"source":"CC Light Sweep","value":"错误","note":"说明"}});
         assert_eq!(
-            read(&data).translate(&sweep, Text::Name, "CC Light Sweep", |_, _| true),
+            read(&data)
+                .translate(&sweep, Text::Name, "CC Light Sweep", |_, _| true)
+                .map(|c| c.value),
             None
         );
     }
@@ -592,7 +718,7 @@ mod tests {
                 };
                 assert_eq!(source, &label.source);
                 assert_eq!(
-                    fx.translate(&def, *key, source).as_ref(),
+                    fx.translate(&def, *key, source).as_ref().map(|c| &c.value),
                     Some(&label.value)
                 );
             }
@@ -738,11 +864,20 @@ mod tests {
         let Dictionary::Legacy(titles) = Dictionary::parse(data.as_bytes()).unwrap() else {
             panic!()
         };
-        assert_eq!(titles.caption("Color").as_deref(), Some("颜色"));
-        assert_eq!(titles.caption("1. Color").as_deref(), Some("1. 颜色"));
-        assert_eq!(titles.caption("2. Color").as_deref(), Some("第二色"));
-        assert_eq!(titles.caption("A. Color"), None);
-        assert_eq!(titles.caption("Unknown"), None);
+        assert_eq!(
+            titles.caption("Color").map(|c| c.value).as_deref(),
+            Some("颜色")
+        );
+        assert_eq!(
+            titles.caption("1. Color").map(|c| c.value).as_deref(),
+            Some("1. 颜色")
+        );
+        assert_eq!(
+            titles.caption("2. Color").map(|c| c.value).as_deref(),
+            Some("第二色")
+        );
+        assert_eq!(titles.caption("A. Color").map(|c| c.value), None);
+        assert_eq!(titles.caption("Unknown").map(|c| c.value), None);
     }
 
     #[test]
@@ -753,8 +888,8 @@ mod tests {
         let Dictionary::Legacy(titles) = Dictionary::parse(data).unwrap() else {
             panic!()
         };
-        assert_eq!(titles.caption("XY"), None);
-        assert_eq!(titles.caption("xY").as_deref(), Some("a"));
-        assert_eq!(titles.caption("z"), None);
+        assert_eq!(titles.caption("XY").map(|c| c.value), None);
+        assert_eq!(titles.caption("xY").map(|c| c.value).as_deref(), Some("a"));
+        assert_eq!(titles.caption("z").map(|c| c.value), None);
     }
 }

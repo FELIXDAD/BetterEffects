@@ -3809,6 +3809,81 @@ fn click(at: Pos2) -> [Vec<egui::Event>; 2] {
     [down, vec![press(false)]]
 }
 
+/// Isolate process-wide language and dictionary preferences from other tests.
+#[test]
+fn effect_translation_switch_and_tooltip() {
+    use dictionary::Category;
+    const CHILD: &str = "BAE_TEST_EFFECT_TRANSLATIONS";
+    if std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "effects::tests::effect_translation_switch_and_tooltip",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env_remove("BAE_AEX_PARAMETER_DICTIONARY")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    fx.apply(&layer, "CC Light Sweep");
+    let mut panel = crate::EffectControlsPanel::default();
+    bae_ui::i18n::set_lang(bae_ui::Lang::Zh);
+    assert!(!dictionary::can_switch());
+    dictionary::set_enabled("cc", Category::ParameterName, true);
+    let revision = fx.stage.revision();
+    seen(&fx, &mut panel, Vec::new());
+    let (_, widgets) = seen(&fx, &mut panel, Vec::new());
+    let switch = widgets
+        .iter()
+        .find(|w| w.1 == bae_ui::tr("Use effect translations"))
+        .expect("switch")
+        .3
+        .center();
+    // Width's name is just to the right of its stopwatch.
+    let watch = widgets
+        .iter()
+        .find(|w| w.1.contains("宽度") && w.1.contains(bae_ui::tr("Time-Vary Stopwatch")))
+        .expect("width stopwatch")
+        .3;
+    let at = pos2(watch.right() + 10.0, watch.center().y);
+    seen(&fx, &mut panel, vec![egui::Event::PointerMoved(at)]);
+    let mut tip = false;
+    for _ in 0..60 {
+        if drawn_texts(&fx, &mut panel)
+            .iter()
+            .any(|s| s.contains("Width\n") && s.contains("亮带"))
+        {
+            tip = true;
+            break;
+        }
+    }
+    assert!(tip, "translated name has its original and note");
+    for (label, on) in [("Width", false), ("宽度", true)] {
+        for events in click(switch) {
+            seen(&fx, &mut panel, events);
+        }
+        assert_eq!(dictionary::showing_translations(), on);
+        assert_eq!(param_label_of("CC Light Sweep", 4).as_deref(), Some(label));
+        let texts = drawn_texts(&fx, &mut panel);
+        assert!(texts.iter().any(|s| s == label), "{texts:?}");
+        assert!(dictionary::enabled("cc", Category::ParameterName));
+        assert!(!dictionary::enabled("cc", Category::EffectName));
+        assert_eq!(fx.stage.revision(), revision);
+    }
+    bae_ui::i18n::set_lang(bae_ui::Lang::En);
+    assert!(!dictionary::can_switch());
+}
+
 /// Alt+click on a stopwatch in Effect Controls: an expression, not a keyframe, and
 /// the Timeline is open for it to be written (AE); again takes it away.
 #[test]

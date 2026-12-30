@@ -374,6 +374,48 @@ impl EffectControlsPanel {
             .cloned()
             .or_else(|| selected_layer(stage, session))
     }
+    fn language_switch(ui: &Ui, header: Rect) {
+        use crate::effects::dictionary;
+        let rect = Rect::from_min_size(pos2(header.right() - 51.0, header.top()), vec2(48.0, 15.0));
+        let response = ui.interact(rect, ui.id().with("effect-language"), Sense::click());
+        if response.clicked() {
+            dictionary::toggle_translations();
+            ui.ctx().request_repaint();
+        }
+        let on = dictionary::showing_translations();
+        let response = response
+            .labeled_toggle(
+                egui::WidgetType::Checkbox,
+                tr("Use effect translations"),
+                on,
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(if on {
+                tr("Show original effect text")
+            } else {
+                tr("Restore effect translations")
+            });
+        let p = ui.painter();
+        let accent = if response.hovered() {
+            p.rect_filled(rect, 2.0, color::HOVER);
+            color::ACCENT_HOVER
+        } else {
+            color::ACCENT
+        };
+        let draw = |x, text: &str, ink| {
+            p.text(
+                pos2(rect.left() + x, rect.center().y - 0.5),
+                Align2::CENTER_CENTER,
+                text,
+                theme::body(),
+                ink,
+            );
+        };
+        draw(10.0, "中", if on { accent } else { color::TEXT });
+        draw(22.0, "/", color::TEXT_DIM);
+        draw(36.0, "En", if on { color::TEXT } else { accent });
+    }
+
     /// AE 26's line under the tab: "<comp> • <layer>" over a dark rule (the
     /// lock is on the tab).
     fn layer_header(ui: &mut Ui, stage: &Stage, layer: &PrimPath) {
@@ -385,6 +427,12 @@ impl EffectControlsPanel {
         // under BAE's 28 pt tab bar), its text a little above center.
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
         resp.labeled(egui::WidgetType::Label, &text);
+        let switch = if r.width() >= 56.0 && crate::effects::dictionary::can_switch() {
+            Self::language_switch(ui, r);
+            50.0
+        } else {
+            0.0
+        };
         let p = ui.painter();
         widgets::clipped_text(
             p,
@@ -392,7 +440,7 @@ impl EffectControlsPanel {
             &text,
             theme::body(),
             color::TEXT,
-            r.width() - 8.0,
+            (r.width() - 8.0 - switch).max(0.0),
         );
         p.rect_filled(
             Rect::from_min_max(pos2(r.left(), r.bottom() - 1.0), r.max),
