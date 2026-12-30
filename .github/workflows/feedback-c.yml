@@ -1,4 +1,4 @@
-name: Resident idle state and menu refresh
+name: Save, menu and viewer checks
 on:
   push:
     branches: [tmp/feedback-c-idle]
@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 40
+          fetch-depth: 80
           persist-credentials: false
       - run: |
           rustup show
@@ -36,7 +36,11 @@ jobs:
           set -eo pipefail
           failed=0
           git restore --source=04881c9fc84 -- crates/bae-aex/src/stay.rs
-          for entry in "bae-aex --lib idle_menu_changes_ask_for_one_refresh"; do
+          git restore --source=c36d0c5690d -- crates/bae-ui/src/skin/tests.rs crates/bae-ui/src/theme.rs crates/bae-ui/src/dialog.rs crates/bae-ui/src/color_picker.rs assets/skins crates/bae-ui/src/workbench/shortcuts/mod.rs
+          git restore --source=e953f70787a -- crates/bae-script/src/puppet.js crates/bae-motion/src/puppet.rs crates/bae-ui-motion/src/viewer/puppet_tool.rs crates/bae-ui-motion/src/viewer/overlay.rs crates/bae-ui-motion/src/viewer/motion_path.rs crates/bae-ui-motion/src/viewer/path_edit.rs
+          git restore --source=e92eed13b9b -- crates/bae-ui-motion/src/session.rs crates/bae-script/src/prelude.js
+          cat timing.rs >> crates/bae-ui-motion/src/viewer/tests/puppet.rs
+          for entry in "bae-aex --lib idle_menu_changes_ask_for_one_refresh" "bae-ui --lib primary_buttons_selections" "bae-ui-motion --features bae-gpu/vulkan --lib -- puppet_pins_can_be_grabbed_nine feedback_puppet_overlay_cost --nocapture --test-threads=1"; do
             log=before-${entry%% *}.txt
             cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
           done
@@ -46,8 +50,8 @@ jobs:
         run: |
           set -eo pipefail
           failed=0
-          git restore -- crates
-          for entry in "bae-aex --lib idle_menu_changes_ask_for_one_refresh"; do
+          git restore -- crates assets
+          for entry in "bae-aex --lib idle_menu_changes_ask_for_one_refresh" "bae-ui-motion --features bae-gpu/vulkan --lib -- a_selected_pin_shows_its_motion_path pins_show_with_other_tools_while --test-threads=1"; do
             log=after-${entry%% *}.txt
             cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
           done
@@ -57,7 +61,7 @@ jobs:
         run: |
           set -eo pipefail
           cargo fmt --all -- --check > format.txt
-          cargo clippy --locked -q -p bae-aex -p bae-aex-host --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee lint.txt
+          cargo clippy --locked -q -p bae-ui -p bae-ui-motion -p bae-script -p bae-catalog -p bae-motion -p bae-aex-host -p bae-aex -p bae-host --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee lint.txt
       - name: Check desktop integration
         if: success() || failure()
         run: |
@@ -68,7 +72,7 @@ jobs:
           mkdir -p /tmp/no-sdk
           export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
           for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
-            cargo clippy --locked --keep-going --target "$target" -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "after-$target.txt" | tail -70
+            cargo clippy --locked --keep-going --target "$target" -p bae-shell -p bae-aex-runner --all-targets --no-deps -- -D warnings 2>&1 | tee "after-$target.txt" | tail -70
           done
       - uses: actions/upload-artifact@v4
         if: success() || failure()
