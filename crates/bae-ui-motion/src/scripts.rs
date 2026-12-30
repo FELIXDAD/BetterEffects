@@ -255,9 +255,52 @@ pub struct ScriptMenus {
     pub(crate) windows: bae_script::ScriptWindows,
     /// One search at a time.
     pub(crate) turn: Arc<parking_lot::Mutex<()>>,
+    /// Those plug-ins bring.
+    pub(crate) plugged: Arc<parking_lot::Mutex<Vec<Plugged>>>,
+}
+
+/// A script made for After Effects that a plug-in brings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plugged {
+    /// `<plug-in>/<script>`.
+    pub id: String,
+    /// What the menu and the panel call it.
+    pub name: String,
+    pub path: PathBuf,
+    /// It draws a panel, which is in the Window menu.
+    pub panel: bool,
 }
 
 impl ScriptMenus {
+    /// `scripts` are what plug-ins bring now: those there were before and are no more leave the
+    /// menus. A panel that is open goes on.
+    pub fn set_plugged(&self, scripts: Vec<Plugged>) {
+        let mut there = self.plugged.lock();
+        for old in there.iter().filter(|old| !scripts.contains(old)) {
+            match old.panel {
+                true => crate::scriptui::remove_panel(self, &crate::scriptui::plugged_key(&old.id)),
+                false => _ = self.menu.unregister(&format!("{PLUGGED}{}", old.id)),
+            }
+        }
+        for new in scripts.iter().filter(|new| !there.contains(new)) {
+            if new.panel {
+                crate::scriptui::register_plugged(self, new);
+                continue;
+            }
+            // (After BAE's own, in the same group.)
+            let spec = MenuItemSpec::new(&["File", "Scripts"], &new.name, RUN_INSTALLED)
+                .params(json!({ "path": new.path }))
+                .workspace(crate::menus::WORKSPACE)
+                .at(vec![
+                    MenuPos::new(i32::MAX, i32::MAX),
+                    MenuPos::new(1, i32::MAX),
+                ]);
+            let id = format!("{PLUGGED}{}", new.id);
+            let _ = self.menu.replace(self.owner.clone(), id, Arc::new(spec));
+        }
+        *there = scripts;
+    }
+
     /// Those in `folders` now; how many there are. Reads the disk, off the UI thread: the menus
     /// have what they had until all is read.
     pub fn search(&self, folders: impl FnOnce() -> Vec<(Whose, PathBuf)>) -> usize {
@@ -285,6 +328,8 @@ impl ScriptMenus {
 
 /// How the ids of the scripts' menu items begin.
 const ITEM: &str = "motion.file.script.";
+/// Those of the scripts of plug-ins.
+const PLUGGED: &str = "motion.file.plugged_script.";
 
 /// What of a folder of scripts is not for the Scripts menu: panels are in the Window menu, and
 /// what After Effects runs when it starts and ends is its own business.

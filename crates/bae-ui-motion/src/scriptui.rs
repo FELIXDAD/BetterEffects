@@ -50,10 +50,9 @@ pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PathBuf]
     let gone = there
         .iter()
         .map(|e| e.id())
-        .filter(|id| id.starts_with(KEY));
+        .filter(|id| id.starts_with(KEY) && !id.starts_with(PLUGGED));
     for id in gone.filter(|id| !keys.iter().any(|k| k[..] == ***id)) {
-        menus.panels.unregister(id);
-        menus.menu.unregister(&format!("menu.window.{id}"));
+        remove_panel(menus, id);
     }
     for (file, key) in files.iter().zip(&keys) {
         if !menus.panels.contains(key) {
@@ -65,6 +64,36 @@ pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PathBuf]
 
 /// How the ids of scripts' panels begin.
 const KEY: &str = "scriptui.";
+/// Those of the panels plug-ins bring. (The others go on with a file name in hexadecimal.)
+const PLUGGED: &str = "scriptui.market:";
+
+/// The panel of the script `<plug-in>/<script>`.
+pub fn plugged_key(id: &str) -> String {
+    format!("{PLUGGED}{id}")
+}
+
+/// The panel of a script that a plug-in brings, with its Window menu item.
+pub(crate) fn register_plugged(
+    menus: &crate::scripts::ScriptMenus,
+    script: &crate::scripts::Plugged,
+) {
+    let (key, name) = (plugged_key(&script.id), script.name.as_str());
+    let (panels, menu, owner) = (&menus.panels, &menus.menu, &menus.owner);
+    register(
+        panels,
+        menu,
+        owner,
+        &menus.windows,
+        key,
+        [name; 2],
+        &script.path,
+    );
+}
+
+pub(crate) fn remove_panel(menus: &crate::scripts::ScriptMenus, key: &str) {
+    menus.panels.unregister(key);
+    menus.menu.unregister(&format!("menu.window.{key}"));
+}
 
 /// The panel of the script `path`, wherever its file is.
 pub fn key(path: &Path) -> String {
@@ -86,28 +115,40 @@ pub(crate) fn register_panel(
     windows: &ScriptWindows,
     path: &Path,
 ) {
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let key = key(path);
+    // As in AE: the Window menu names the file, the panel's tab its name
+    // without the extension.
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let title = path.file_stem().unwrap_or_default().to_string_lossy();
+    register(
+        panels,
+        menu,
+        owner,
+        windows,
+        key(path),
+        [&name, &title],
+        path,
+    );
+}
+
+/// The panel `key` of the script at `path`; `names`: in the Window menu, and on its tab.
+fn register(
+    panels: &bae_app::Registry<PanelKind>,
+    menu: &bae_app::Registry<bae_ui::MenuItemSpec>,
+    owner: &bae_app::Owner,
+    windows: &ScriptWindows,
+    key: String,
+    [name, title]: [&str; 2],
+    path: &Path,
+) {
     let panel = key.clone();
     let program = Arc::new(bae_script::PanelProgram::new(path.to_owned()));
     windows.register_panel(key.clone(), program.clone());
-    let item = bae_ui::MenuItemSpec::new(&["Window"], &name, bae_ui::action::ids::OPEN_PANEL)
+    let item = bae_ui::MenuItemSpec::new(&["Window"], name, bae_ui::action::ids::OPEN_PANEL)
         .params(json!({"id": key}))
         .workspace(crate::menus::WORKSPACE);
     let _ = menu.replace(owner.clone(), format!("menu.window.{key}"), Arc::new(item));
     let windows = windows.clone();
     let file = path.to_owned();
-    // As in AE: the Window menu names the file, the panel's tab its name
-    // without the extension.
-    let title = path
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
     let kind = PanelKind::new(title, move |_| {
         Box::new(Dock {
             windows: windows.clone(),

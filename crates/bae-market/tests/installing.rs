@@ -318,11 +318,11 @@ fn what_does_not_belong_into_a_plug_in_is_not_installed() {
     let newer = format!("host = \">=99\"\n{EFFECT}");
     assert!(matches!(as_id(TINT, &newer), Problem::Misfit(_)));
     // What only a later BAE knows is no mistake: it says which one it is for.
-    let later = format!("host = \">=99.1\"\n[[skin]]\nid = \"dusk\"\n{EFFECT}");
+    let later = format!("host = \">=99.1\"\n[[sticker]]\nid = \"dusk\"\n{EFFECT}");
     let problem = as_id(TINT, &later);
     assert!(problem.sentence().contains("needs BAE 99.1 or newer"));
     assert!(matches!(problem, Problem::Misfit(_)));
-    let later = manifest(TINT, "1.0.0", "[[skin]]\nid = \"dusk\"");
+    let later = manifest(TINT, "1.0.0", "[[sticker]]\nid = \"dusk\"");
     let later = later.replace("api = \"1.0\"", "api = \"1.99\"");
     let later = place.folder("later", &[("bae-plugin.toml", &later)]);
     assert_eq!(place.install(&later), Err(Problem::NewerPackage));
@@ -330,7 +330,7 @@ fn what_does_not_belong_into_a_plug_in_is_not_installed() {
         "wrong",
         &[(
             "bae-plugin.toml",
-            &manifest(TINT, "1.0.0", "[[skin]]\nid = \"dusk\""),
+            &manifest(TINT, "1.0.0", "[[sticker]]\nid = \"dusk\""),
         )],
     );
     assert!(matches!(place.install(&wrong), Err(Problem::Invalid(_))));

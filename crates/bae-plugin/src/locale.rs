@@ -123,14 +123,10 @@ impl Locale {
                 }
             }
         }
-        for (table, files) in [
-            ("preset", &manifest.presets),
-            ("template", &manifest.templates),
-            ("skin", &manifest.skins),
-        ] {
-            for f in files {
-                say(&f.name, &[table, &f.id, "name"]);
-                say(&f.description, &[table, &f.id, "description"]);
+        for table in manifest.file_tables() {
+            for f in table.files {
+                say(&f.name, &[table.name, &f.id, "name"]);
+                say(&f.description, &[table.name, &f.id, "description"]);
             }
         }
         words

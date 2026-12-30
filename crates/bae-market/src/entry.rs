@@ -5,28 +5,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use bae_model::ColdSort as _;
-use bae_plugin::{PluginManifest, advice};
+use bae_plugin::advice;
 use bae_update::signature::measure;
 
 use crate::catalog::{Author, Kind, Listing, MOST_SHELVES, Remote, Shelf, Words};
 use crate::github::Address;
-use crate::{Level, Problem, Staged, files};
+use crate::{Problem, Staged, files};
 
 /// Where the files of one plug-in go, in the folder of the market.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub file: PathBuf,
     pub listing: Listing,
-}
-
-fn kind(manifest: &PluginManifest) -> Kind {
-    match () {
-        () if Level::of(manifest) != Level::Content => Kind::Script,
-        () if !manifest.effects.is_empty() => Kind::Effect,
-        () if !manifest.templates.is_empty() => Kind::Template,
-        () if manifest.presets.is_empty() && !manifest.skins.is_empty() => Kind::Skin,
-        () => Kind::Preset,
-    }
 }
 
 /// What the catalog needs and the package does not say.
@@ -124,7 +114,7 @@ pub fn enter(
     versions.cold_sort_by(|a, b| b.version.cmp(&a.version));
     let listing = Listing {
         id: id.to_owned(),
-        kind: kind(manifest),
+        kind: Kind::of(manifest),
         name: words(&plugin.name, &["plugin", "name"]),
         summary: words(&plugin.description, &["plugin", "description"]),
         about: words(&about.about, &["market", "about"]),

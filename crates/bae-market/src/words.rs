@@ -227,6 +227,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "启动这台电脑上的其他程序：你能做的它们都能做",
     ),
     (
+        "Read the files on this computer; if Preferences let scripts write files and use the network, also do that and start other programs",
+        "读取这台电脑上的文件；首选项里允许脚本写文件和上网的话，还能写文件、上网、启动其他程序",
+    ),
+    (
         "Use the graphics card directly, past BAE",
         "绕过 BAE 直接使用显卡",
     ),

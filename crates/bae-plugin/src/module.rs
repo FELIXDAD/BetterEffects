@@ -16,6 +16,7 @@
 //! entries.
 
 use bae_model::ColdSort as _;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -60,12 +61,16 @@ pub struct PluginFile {
     pub plugin: String,
     /// The plug-in's name.
     pub plugin_name: String,
+    /// Its id in the plug-in.
+    pub id: String,
     /// The name of what is in the file.
     pub name: String,
     /// What the plug-in says of it.
     pub description: String,
     /// Where the file is.
     pub path: PathBuf,
+    /// It is a script with a panel.
+    pub panel: bool,
 }
 
 impl PluginRuntime {
@@ -124,12 +129,19 @@ impl PluginRuntime {
             files.extend(which(manifest).iter().map(|file| PluginFile {
                 plugin: manifest.plugin.id.clone(),
                 plugin_name: manifest.plugin.name.clone(),
+                id: file.id.clone(),
                 name: file.name.clone(),
                 description: file.description.clone(),
                 path: file.file.split('/').fold(root.clone(), |p, s| p.join(s)),
+                panel: file.panel,
             }));
         }
         files
+    }
+
+    /// The scripts made for After Effects in the loaded plug-ins.
+    pub fn ae_scripts(&self) -> Vec<PluginFile> {
+        self.files(|m| &m.ae_scripts)
     }
 
     /// The animation presets of the loaded plug-ins.
@@ -142,28 +154,19 @@ impl PluginRuntime {
         self.files(|m| &m.templates)
     }
 
-    /// Their skins, each with its id in the interface: `<plug-in>/<skin>`.
-    pub fn skins(&self) -> Vec<(String, PluginFile)> {
-        let ids = {
-            let host = self.host.lock();
-            let ids = host.plugins().flat_map(|plugin| {
-                let manifest = &plugin.package.manifest;
-                let root = plugin.package.root.is_some();
-                let skins = manifest.skins.iter().filter(move |_| root);
-                skins.map(|skin| {
-                    let name = plugin.package.locale.get(&["skin", &skin.id, "name"]);
-                    let name = name.unwrap_or(&skin.name).to_owned();
-                    (format!("{}/{}", manifest.plugin.id, skin.id), name)
-                })
-            });
-            ids.collect::<Vec<_>>()
-        };
-        let files = self.files(|m| &m.skins).into_iter();
-        let named = ids.into_iter().zip(files).map(|((id, name), mut file)| {
-            file.name = name;
-            (id, file)
-        });
-        named.collect()
+    /// Their skins, called what they are in the user's language.
+    pub fn skins(&self) -> Vec<PluginFile> {
+        let mut skins = self.files(|m| &m.skins);
+        let host = self.host.lock();
+        for skin in &mut skins {
+            let mut plugins = host.plugins();
+            let locale = plugins.find(|p| p.id() == skin.plugin);
+            let locale = locale.map(|p| &p.package.locale);
+            if let Some(name) = locale.and_then(|l| l.get(&["skin", &skin.id, "name"])) {
+                skin.name = name.to_owned();
+            }
+        }
+        skins
     }
 
     /// The scripts of the loaded plug-ins that are in a menu.
@@ -472,11 +475,9 @@ struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     isolation: Option<&'static str>,
     effects: Vec<String>,
-    /// Animation presets and project templates, by name.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    presets: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    templates: Vec<String>,
+    /// Animation presets, project templates and the like, by name: `presets`, `ae_scripts`.
+    #[serde(flatten)]
+    files: BTreeMap<String, Vec<String>>,
     problems: Vec<String>,
 }
 
@@ -561,11 +562,12 @@ fn list(
                     .iter()
                     .map(|e| c.manifest.effect_full_id(e))
                     .collect(),
-                presets: (c.manifest.presets.iter())
-                    .map(|f| f.name.clone())
-                    .collect(),
-                templates: (c.manifest.templates.iter())
-                    .map(|f| f.name.clone())
+                files: (c.manifest.file_tables().iter())
+                    .filter(|table| !table.files.is_empty())
+                    .map(|table| {
+                        let names = table.files.iter().map(|f| f.name.clone());
+                        (format!("{}s", table.name), names.collect())
+                    })
                     .collect(),
                 problems,
             }
@@ -579,8 +581,7 @@ fn list(
         status: "failed",
         isolation: None,
         effects: Vec::new(),
-        presets: Vec::new(),
-        templates: Vec::new(),
+        files: BTreeMap::new(),
         problems: diags.iter().map(ToString::to_string).collect(),
     }));
     rows.cold_sort_by(|a, b| (&a.id, &a.version).cmp(&(&b.id, &b.version)));
@@ -624,9 +625,9 @@ fn list(
         for e in &r.effects {
             println!("            effect {e}");
         }
-        for (what, names) in [("preset", &r.presets), ("template", &r.templates)] {
+        for (what, names) in &r.files {
             for name in names {
-                println!("            {what} {name}");
+                println!("            {} {name}", what.trim_end_matches('s'));
             }
         }
         for p in &r.problems {

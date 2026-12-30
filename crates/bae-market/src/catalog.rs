@@ -67,10 +67,31 @@ pub enum Kind {
     Preset,
     Template,
     Script,
+    #[serde(rename = "ae-script")]
+    AeScript,
     Skin,
 }
 
 impl Kind {
+    const ALL: [Kind; 6] = [
+        Kind::Effect,
+        Kind::Preset,
+        Kind::Template,
+        Kind::Script,
+        Kind::AeScript,
+        Kind::Skin,
+    ];
+
+    /// What `manifest` mainly is.
+    pub fn of(manifest: &bae_plugin::PluginManifest) -> Self {
+        let market = manifest.market.as_ref();
+        let main = market.and_then(|market| market.kind.as_deref());
+        let main = main.or_else(|| manifest.kinds().first().copied());
+        let kind = Self::ALL.into_iter().find(|kind| main == Some(kind.id()));
+        // (A transition.)
+        kind.unwrap_or(Kind::Effect)
+    }
+
     /// Its id in [`Catalog::groups`].
     pub fn id(self) -> &'static str {
         match self {
@@ -78,6 +99,7 @@ impl Kind {
             Kind::Preset => "preset",
             Kind::Template => "template",
             Kind::Script => "script",
+            Kind::AeScript => "ae-script",
             Kind::Skin => "skin",
         }
     }
@@ -207,7 +229,12 @@ impl Release {
     pub fn fits(&self) -> bool {
         let version = semver::Version::parse(bae_platform::VERSION).expect("BAE's own version");
         let here = bae_plugin::id::current_platform();
-        self.level != Level::Native
+        // (Of what can do everything, only this is installed.)
+        let script = self
+            .permissions
+            .iter()
+            .any(|key| key == crate::ask::AE_SCRIPT);
+        (self.level != Level::Native || script)
             && self
                 .bae
                 .as_ref()

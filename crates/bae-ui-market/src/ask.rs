@@ -14,7 +14,7 @@ const WIDTH: f32 = 440.0;
 const WARNING: Color32 = Color32::from_rgb(0xf2, 0x8c, 0x1a);
 
 pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
-    let (name, id, version, grants, whose, draws) = {
+    let (name, id, version, grants, whose, draws, script) = {
         let state = service.state();
         let Some(asked) = state.asked.front() else {
             return;
@@ -28,6 +28,7 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
             asked.ask.grants.clone(),
             asked.staged.repository().map(ToString::to_string),
             !asked.staged.manifest().effects.is_empty(),
+            !asked.staged.manifest().ae_scripts.is_empty(),
         )
     };
     let window = egui::Id::new("market ask");
@@ -62,7 +63,11 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
             }
         }
         ui.add_space(2.0);
-        let hint = tr("BAE lets it do nothing else. Another version that wants more asks again.");
+        let hint = match script {
+            true => "Install it only from somebody you trust. Another version asks again.",
+            false => "BAE lets it do nothing else. Another version that wants more asks again.",
+        };
+        let hint = tr(hint);
         ui.add(egui::Label::new(RichText::new(hint).color(color::TEXT_DIM)).wrap());
         ui.label(RichText::new(&id).color(color::TEXT_DISABLED));
         ui.add_space(8.0);

@@ -401,6 +401,7 @@ pub(crate) fn kind_title(listing: &Listing) -> &'static str {
         Kind::Preset => "Animation Presets",
         Kind::Template => "Project Template",
         Kind::Script => "Script",
+        Kind::AeScript => "AE Script",
         Kind::Skin => "Skin",
     })
 }

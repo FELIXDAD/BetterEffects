@@ -157,7 +157,7 @@ impl Staged {
         if id::is_first_party(self.id()) {
             return Err(Problem::Reserved(self.id().to_owned()));
         }
-        if self.level() == Level::Native {
+        if crate::ask::has_library(self.manifest()) {
             return Err(Problem::Native);
         }
         let version = semver::Version::parse(bae_platform::VERSION).expect("BAE's own version");

@@ -44,6 +44,7 @@ pub(crate) fn of_kind(kind: Kind) -> String {
         Kind::Preset => way(&["Effects & Presets", "Animation Presets"]),
         Kind::Script => way(&["Animation", "Script Tools"]),
         Kind::Template => way(&["File", "New", "From Template"]),
+        Kind::AeScript => way(&["File", "Scripts"]),
         Kind::Skin => way(&["Preferences", "Appearance", "Skin"]),
     }
 }
@@ -98,6 +99,37 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
                 ),
             },
             name,
+        });
+    }
+    for script in &manifest.ae_scripts {
+        let button = match script.panel {
+            true => (
+                "Open",
+                Invocation::with_params(
+                    bae_ui::action::ids::OPEN_PANEL,
+                    json!({ "id": format!("scriptui.market:{id}/{}", script.id) }),
+                ),
+            ),
+            false => (
+                "Run",
+                Invocation::with_params(
+                    "motion.file.run_script",
+                    json!({ "path": file(&script.file) }),
+                ),
+            ),
+        };
+        all.push(Place {
+            name: name("ae_script", &script.id, &script.name),
+            at: match script.panel {
+                true => way(&["Window"]),
+                false => of_kind(Kind::AeScript),
+            },
+            shows: None,
+            button: Button {
+                text: button.0,
+                wants_layers: false,
+                does: button.1,
+            },
         });
     }
     for skin in &manifest.skins {

@@ -679,7 +679,7 @@ fn quoted(path: &Path) -> String {
 
 /// What it asks for, and how to say yes.
 fn approve(about: &str, ask: &Ask, again: &str) -> Answer {
-    let mut text = format!("{about}\n{}\n", tr(asks(ask.level)));
+    let mut text = format!("{about}\n{}\n", tr(asks(ask)));
     for grant in &ask.grants {
         let mark = if grant.serious { '!' } else { '-' };
         text += &format!("  {mark} {}\n", grant.sentence());
@@ -697,9 +697,10 @@ fn approve(about: &str, ask: &Ask, again: &str) -> Answer {
 }
 
 /// How what it asks for begins.
-fn asks(level: Level) -> &'static str {
-    match level {
-        Level::Native => {
+fn asks(ask: &Ask) -> &'static str {
+    let script = ask.grants.iter().any(|g| g.key == crate::ask::AE_SCRIPT);
+    match ask.level {
+        Level::Native if !script => {
             "It is a program of its own and can do everything you can. It says that it will:"
         }
         _ => "It carries a script, which could:",
@@ -947,7 +948,7 @@ fn info_package(staged: &Staged) -> Answer {
     }
     match staged.ask() {
         Some(ask) => {
-            text += &format!("\n{}", tr(asks(ask.level)));
+            text += &format!("\n{}", tr(asks(&ask)));
             for grant in &ask.grants {
                 text += &format!("\n  - {}", grant.sentence());
             }
