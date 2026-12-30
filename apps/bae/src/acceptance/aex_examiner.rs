@@ -80,7 +80,7 @@ fn the_examiner_is_answered_while_the_user_works() {
     gui.app.insert_resource(dirs);
     assert!(bae_aex::runner_exe().is_some(), "no bae-aex-runner");
     bae_anim::set_source_bounds(bae_text::render::TextProvider::shared());
-    bae_aex::load_installed(&mut gui.app, true);
+    bae_aex::load_installed(&mut gui.app, bae_aex::Reading::First);
     let (woken, wakes) = channel();
     let woken = std::sync::Mutex::new(woken);
     scripts::run_here(move || woken.lock().unwrap().send(()).unwrap());

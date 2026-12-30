@@ -1,15 +1,127 @@
 //! Aliases: the files that Finder makes to stand for a file or folder somewhere else (macOS).
 //! (A symbolic link is none: the system follows those by itself.)
 
+use std::cell::OnceCell;
+use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Whether the file at `path` is an alias.
+/// The aliases in a folder. The system is asked for those of the whole folder at once, when the
+/// first of its files is looked at: asked for each of thousands of files, that takes long.
+pub struct Aliases<'a> {
+    folder: &'a Path,
+    /// `None`: the system does not say it of this folder at once, each file is asked for.
+    names: OnceCell<Option<HashSet<OsString>>>,
+}
+
+impl<'a> Aliases<'a> {
+    pub fn of(folder: &'a Path) -> Self {
+        let names = OnceCell::new();
+        Aliases { folder, names }
+    }
+
+    /// Whether the file at `path`, which is in the folder, is one.
+    pub fn has(&self, path: &Path) -> bool {
+        match self.names.get_or_init(|| names_in(self.folder)) {
+            Some(names) => path.file_name().is_some_and(|name| names.contains(name)),
+            None => is_one(path),
+        }
+    }
+}
+
+/// The names of the aliases in `folder`; `None` where the system does not say it of all of them.
+///
+/// Only disks of Apple's kinds are asked. On an ExFAT or MS-DOS disk (macOS 27) the system says
+/// that it tells Finder's flags of each file, and they are none, also of an alias: they are in
+/// a file beside it there. What a server says is not known.
+#[cfg(target_os = "macos")]
+fn names_in(folder: &Path) -> Option<HashSet<OsString>> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStringExt;
+
+    // What is said of a file, all of it whether it has it or not, so that each is at its place:
+    // the length of it all, which of these it has (five numbers), where its name is from there
+    // and how long, its kind, and what Finder keeps of it.
+    const ASKED: u32 = libc::ATTR_CMN_RETURNED_ATTRS
+        | libc::ATTR_CMN_NAME
+        | libc::ATTR_CMN_OBJTYPE
+        | libc::ATTR_CMN_FNDRINFO;
+    const TOLD: usize = 4;
+    const NAME: usize = 24;
+    const KIND: usize = 32;
+    const FINDER: usize = 36;
+    const A_FILE: u32 = 1;
+
+    let open = std::fs::File::open(folder).ok()?;
+    // SAFETY: numbers, and an open folder.
+    let disk = unsafe {
+        let mut disk: libc::statfs = std::mem::zeroed();
+        (libc::fstatfs(open.as_raw_fd(), &raw mut disk) == 0).then_some(disk)
+    }?;
+    let kind = disk.f_fstypename.map(|c| c as u8);
+    if !kind.starts_with(b"apfs\0") && !kind.starts_with(b"hfs\0") {
+        return None;
+    }
+    // SAFETY: numbers.
+    let mut asked: libc::attrlist = unsafe { std::mem::zeroed() };
+    (asked.bitmapcount, asked.commonattr) = (libc::ATTR_BIT_MAP_COUNT, ASKED);
+    let (mut names, mut room) = (HashSet::new(), vec![0u8; 1 << 16]);
+    loop {
+        // SAFETY: an open folder, what is asked of it, and a buffer of `room.len()` bytes.
+        let count = unsafe {
+            libc::getattrlistbulk(
+                open.as_raw_fd(),
+                (&raw mut asked).cast(),
+                room.as_mut_ptr().cast(),
+                room.len(),
+                libc::FSOPT_PACK_INVAL_ATTRS.into(),
+            )
+        };
+        if count <= 0 {
+            return (count == 0).then_some(names);
+        }
+        let mut rest = &room[..];
+        for _ in 0..count {
+            let number = |of: &[u8], at: usize| {
+                let bytes = of.get(at..at + 4)?.try_into().ok()?;
+                Some(u32::from_ne_bytes(bytes))
+            };
+            let (one, others) = rest.split_at_checked(number(rest, 0)? as usize)?;
+            rest = others;
+            if number(one, KIND)? != A_FILE {
+                continue;
+            }
+            let told = number(one, TOLD)? & libc::ATTR_CMN_FNDRINFO != 0;
+            let flags = one.get(FINDER..FINDER + 32)?[FLAGS];
+            if told && flags & IS_ALIAS == 0 {
+                continue;
+            }
+            let from = NAME + number(one, NAME)? as usize;
+            let name = one.get(from..from + number(one, NAME + 4)? as usize)?;
+            let name = OsString::from_vec(name.strip_suffix(b"\0")?.to_vec());
+            if told || is_one(&folder.join(&name)) {
+                names.insert(name);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn names_in(_: &Path) -> Option<HashSet<OsString>> {
+    Some(HashSet::new())
+}
+
+/// Finder's flags of a file are in the ninth and tenth byte of what it keeps of it; this one
+/// says that it is an alias.
+#[cfg(target_os = "macos")]
+const FLAGS: usize = 8;
+#[cfg(target_os = "macos")]
+const IS_ALIAS: u8 = 0x80;
+
+/// Whether the file at `path` is an alias. (Of a whole folder: [`Aliases`].)
 #[cfg(target_os = "macos")]
 pub fn is_one(path: &Path) -> bool {
-    /// Finder's flags of a file are in the ninth and tenth byte; this one says it.
-    const FLAGS: usize = 8;
-    const IS_ALIAS: u8 = 0x80;
     let Some(path) = c_path(path) else {
         return false;
     };
@@ -188,6 +300,17 @@ mod tests {
         ] {
             assert_eq!(is_one(&at(name)), is, "{name}");
         }
+        // Of the folder at once, too, however many are in it.
+        for n in 0..1500 {
+            std::fs::write(at(&format!("one of many files {n}")), "").unwrap();
+        }
+        let aliases = Aliases::of(&root);
+        for name in std::fs::read_dir(&root).unwrap() {
+            let path = name.unwrap().path();
+            assert_eq!(aliases.has(&path), is_one(&path), "{path:?}");
+        }
+        assert_eq!(names_in(&root).unwrap().len(), 3);
+        assert_eq!(names_in(&at("none")), None);
         assert_eq!(leads_to(&at("to folder"), LONG), Some(at("folder 辉光")));
         assert_eq!(leads_to(&at("to file"), LONG), Some(at("file")));
         // It goes with what it stands for, and says when that is gone.

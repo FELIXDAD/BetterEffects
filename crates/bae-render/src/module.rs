@@ -100,6 +100,7 @@ impl AppModule for RenderModule {
         )
         .with_args(args)
         .uses_plugins()
+        .asks_for_plugins()
         .with_run(|ctx| {
             let desc = ctx
                 .app
@@ -144,9 +145,14 @@ impl AppModule for RenderModule {
                     .cloned()
                     .unwrap_or_default(),
             };
-            // Effects (07's built-ins, plugin effects).
-            let mut effects = crate::EffectLibrary::new();
-            effects.sync(&ctx.app.registry::<dyn crate::Effect>());
+            // Effects (07's built-ins, plugin effects): once the project is open, which brings
+            // those of the installed AE plug-ins it uses ([`ProjectOpener`]).
+            let registry = ctx.app.registry::<dyn crate::Effect>();
+            let effects = move || {
+                let mut effects = crate::EffectLibrary::new();
+                effects.sync(&registry);
+                effects
+            };
             run(
                 ctx.matches,
                 move || GpuContext::new_headless(desc),
@@ -332,8 +338,9 @@ fn args(cmd: clap::Command) -> clap::Command {
             .help(
                 "Print a machine-readable JSON report (with per-stage timings). The exit \
                  code is 2 when an effect could not render some frames (they show the layer \
-                 without it; `failed_effects` lists them) or footage could not be read \
-                 (colour bars were drawn; `failed_footage` lists it). `missing_fonts` lists \
+                 without it; `failed_effects` lists them), footage could not be read \
+                 (colour bars were drawn; `failed_footage` lists it) or characters are missing \
+                 in a text (`undrawn_text` lists them). `missing_fonts` lists \
                  fonts this computer does not have (text was drawn in others)",
             ),
     )
@@ -377,7 +384,8 @@ impl std::fmt::Debug for FontCheck {
 /// How `bae render` opens its project, installed by the app as a resource:
 /// a project folder being shared was last saved when sharing started, and
 /// everyone's edits since are in its logs, which the app reads too (sync
-/// spec 4.9). Without it (no app), `Project::open`.
+/// spec 4.9). It also has the installed plug-ins read whose effects the project
+/// uses, for which nobody waited until then. Without it (no app), `Project::open`.
 #[derive(Clone)]
 pub struct ProjectOpener(pub OpenProject);
 
@@ -586,7 +594,7 @@ fn run(
     media: Option<MediaHandle>,
     encoders: Option<Encoders>,
     providers: &[std::sync::Arc<dyn SourceProvider>],
-    effects: crate::EffectLibrary,
+    effects: impl FnOnce() -> crate::EffectLibrary,
     wording: &Wording,
 ) -> anyhow::Result<ExitCode> {
     let entered = Instant::now();
@@ -739,7 +747,7 @@ fn run(
     }
     #[cfg(not(feature = "media"))]
     let _ = media;
-    *renderer.effects_mut() = effects;
+    *renderer.effects_mut() = effects();
     for provider in providers {
         renderer.providers_mut().register(provider.clone());
     }
@@ -900,6 +908,15 @@ fn run(
                         "frames": f.frames,
                     }))
                     .collect::<Vec<_>>(),
+                "undrawn_text": report
+                    .undrawn_text
+                    .iter()
+                    .map(|t| serde_json::json!({
+                        "layer": t.layer.as_str(),
+                        "font": t.font,
+                        "characters": t.characters,
+                    }))
+                    .collect::<Vec<_>>(),
             }))?
         );
     } else {
@@ -934,10 +951,13 @@ fn run(
             );
         }
     }
-    // Frames written without an effect that failed, or with colour bars for
-    // footage that could not be read, are not a clean render: a batch tells
-    // it from the exit code.
-    if report.failed_effects.is_empty() && report.failed_footage.is_empty() {
+    // Frames written without an effect that failed, with colour bars for
+    // footage that could not be read, or without some characters of a text,
+    // are not a clean render: a batch tells it from the exit code.
+    let clean = report.failed_effects.is_empty()
+        && report.failed_footage.is_empty()
+        && report.undrawn_text.is_empty();
+    if clean {
         Ok(ExitCode::SUCCESS)
     } else {
         Ok(ExitCode::from(2))
@@ -1141,7 +1161,7 @@ mod tests {
                     None,
                     None,
                     &[],
-                    Default::default(),
+                    crate::EffectLibrary::new,
                     &Wording::default()
                 )
                 .unwrap(),
@@ -1263,7 +1283,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                Default::default(),
+                crate::EffectLibrary::new,
                 &Wording::default()
             )
             .unwrap(),
@@ -1344,7 +1364,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                Default::default(),
+                crate::EffectLibrary::new,
                 &Wording::default(),
             )
             .unwrap()
@@ -1417,7 +1437,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                Default::default(),
+                crate::EffectLibrary::new,
                 &Wording::default()
             )
             .unwrap(),
@@ -1582,7 +1602,7 @@ mod tests {
             None,
             None,
             &[],
-            Default::default(),
+            crate::EffectLibrary::new,
             &Wording::default(),
         )
     }

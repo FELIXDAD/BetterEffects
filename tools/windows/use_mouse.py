@@ -850,6 +850,19 @@ def _(d):
     d.hand.click(d.middle("Fill · Effect$"))
 
 
+@case("effects", "the fx switch of one of two selected effects clicked in the timeline", "both are off, and selected as before", "project", select=picked("Red"))
+def _(d):
+    row = d.show("Red", "E", "Fill · Effect$")[0]
+    d.hand.click(d.middle("“Red” · Brightness & Contrast · Select$", TIMELINE))
+    d.hand.click(d.middle("“Red” · Fill · Select$", TIMELINE), keys=("Ctrl",))
+    d.settle(3)
+    d.hand.click(((row[0] + row[2]) / 2, (row[1] + row[3]) / 2))
+    d.settle(3)
+    layer = 'app.project.activeItem.layer("Red").property("Effects")'
+    said = d.script(f'var e = {layer}, s = []; for (var i = 1; i <= e.numProperties; i++) s.push(e.property(i).enabled + "/" + e.property(i).selected); s.join(" ")')
+    assert "false/true false/true" in said, said
+
+
 # ---- The Composition panel
 
 
@@ -1056,6 +1069,76 @@ OFTEN = {
     "a color swatch clicked, a color typed", "a layer dragged", "a text layer double-clicked and typed",
     "the wheel", "Space held and dragged", "the middle button dragged", "Layer ▸ New ▸ Null Object",
 }
+
+
+# ---- The panels: their borders and tabs
+
+
+def project_in_front(d):
+    """The Project panel, whatever was in front of it before."""
+    d.hand.click(d.middle("^Project$", (0, 62, 320, 110)))
+    d.settle(3)
+    assert d.rects("^Project Columns · Name$"), "the Project panel does not come to the front"
+
+
+def borders(d):
+    """Where each border between two panels is, by the names of the two."""
+    named = [n for n in d.panels.read() if n[0].startswith("Resize Panels · ")]
+    return {n[0].split(" · ", 1)[1]: ((n[1] + n[3]) / 2, (n[2] + n[4]) / 2) for n in named}
+
+
+@case("panels", "the border beside the Project panel dragged", "only the panels beside it change", "itself")
+def _(d):
+    project_in_front(d)
+    was = borders(d)
+    # (Those below and to the right are named by the Project panel, too.)
+    mine = next(n for n in was if n.startswith("Project / Composition"))
+    (x, y), wide = was[mine], 35 * d.bae.scale()
+    said = []
+    # A little, to its least width and on, a little back from there, and to where it was.
+    for to, stays in ((x + 90, x + 90), (4, wide + 4), (x - 60, x - 60), (x, x)):
+        d.hand.drag(borders(d)[mine], (to, y))
+        d.settle(3)
+        now = borders(d)
+        said.append(f"to {to:.0f}: {now[mine][0]:.0f}")
+        assert abs(now[mine][0] - stays) <= 4 * d.bae.scale(), f"{said}, not {stays:.0f}"
+        moved = [n for n in was if n != mine and max(abs(a - b) for a, b in zip(was[n], now[n])) > 2]
+        assert not moved, f"{said}: so did {moved}"
+    return said
+
+
+@case("panels", "the wheel turned over a group's tabs", "the next panel, and no farther than the last", "itself")
+def _(d):
+    project_in_front(d)
+    tab = d.rects("^Effect Controls", (0, 62, 320, 110))[0]
+    # (Beside the tabs, in the free part of their row.)
+    at = d.part((300, 62, 310, 110))[0], (tab[1] + tab[3]) / 2
+    front = lambda: "Project" if d.rects("^Project Columns · Name$") else "Effect Controls"  # noqa: E731
+    said = [front()]
+    for notches in (-1, -1, 1, 1, -1, 1):
+        d.hand.wheel(at, notches)
+        d.settle(3)
+        said.append(front())
+    other = "Effect Controls"
+    assert said == ["Project", other, other, "Project", "Project", other, "Project"], said
+    return said
+
+
+@case("panels", "the wheel turned over the comps' tabs", "the comp beside it", "itself")
+def _(d):
+    front = lambda: re.sub("\\W", "", d.script("app.project.activeItem.name"))  # noqa: E731
+    d.script('app.project.items.addComp("Beside", 200, 100, 1, 2, 25).openInViewer(); "made"')
+    d.settle(3)
+    left, top, right, bottom = d.rect("^Timeline Beside$")
+    said = [front()]
+    for notches in (1, -1, -1, 1):
+        d.hand.wheel(((left + right) / 2, (top + bottom) / 2), notches)
+        d.settle(3)
+        said.append(front())
+    gone = 'for (var i = app.project.numItems; i > 0; i--) if (app.project.item(i).name == "Beside") app.project.item(i).remove(); "gone"'
+    d.script(gone)
+    assert [("Beside" in s, "MOUSE" in s) for s in said] == [(True, False), (False, True), (True, False), (True, False), (False, True)], said
+    return said
 
 
 # (The last: its comps stay in the project.)

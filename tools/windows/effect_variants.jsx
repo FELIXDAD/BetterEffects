@@ -36,7 +36,7 @@ function moved(e) {
   every(e, function (p) {
     try {
       var v = p.value, t = p.propertyValueType, r;
-      if (t === PropertyValueType.OneD && !menu(p)) { r = p.hasMin && p.hasMax ? p.maxValue - p.minValue : 1e9; if (/Threshold/.test(p.name)) r = r > 1 ? 10 : 0.05; r = STEP * (r > 400 ? Math.max(12, Math.abs(v) * 0.5) : r > 1 ? r * 0.3 : r * 0.4); p.setValue(p.hasMax && v + r > p.maxValue ? Math.max(p.minValue, v - r) : v + r); }
+      if (t === PropertyValueType.OneD && !menu(p)) { r = p.hasMin && p.hasMax ? p.maxValue - p.minValue : 1e9; if (/Threshold/.test(p.name)) r = r > 1 ? 10 : 0.05; r = STEP * (r > 400 ? Math.max(12, Math.abs(v) * 0.5) : (r > 1 ? r * 0.3 : r * 0.4)); p.setValue(p.hasMax && v + r > p.maxValue ? Math.max(p.minValue, v - r) : v + r); }
       else if (t === PropertyValueType.TwoD_SPATIAL || t === PropertyValueType.TwoD) p.setValue([v[0] - (v[0] * 0.2 + 5) * STEP, v[1] + 11 * STEP]);
       else if (t === PropertyValueType.COLOR) p.setValue([1 - v[0] * 0.7, 0.4 + 0.3 * v[1], 0.05 + 0.1 * v[2], 1]);
     } catch (x) {}

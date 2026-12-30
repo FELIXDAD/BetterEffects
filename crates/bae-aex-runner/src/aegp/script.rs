@@ -509,12 +509,16 @@ pub(super) fn item_id(item: ae::AEGP_ItemH) -> Option<u32> {
     }
 }
 
-/// Runs `source` in BAE as the idle hooks' scripts run (`None` outside
-/// idle time).
+/// `bae_extendscript::OWN`: a script of BAE's own, not one of a plug-in's.
+const OWN: &str = "/*BAE*/";
+
+/// Runs `source`, one of BAE's own, as the idle hooks' scripts run (`None` outside idle time).
+/// After Effects reads conditions without parentheses from left to right, and so do plug-ins'
+/// scripts here ([`execute_script`]); this one is read by the standard.
 pub(super) fn run_script(source: &str) -> Option<Result<String, String>> {
     let script = SCRIPT.with(|s| *s.borrow())?;
     // SAFETY: set for the duration of what runs, on this thread.
-    Some(unsafe { (*script)(source) })
+    Some(unsafe { (*script)(&format!("{OWN}{source}")) })
 }
 
 /// AEGP_GetCurrentTimestamp: changes when the project does (for a frame: the

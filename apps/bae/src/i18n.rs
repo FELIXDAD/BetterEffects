@@ -362,6 +362,7 @@ const ZH: &[(&str, &str)] = &[
         "显卡驱动停了，BAE 只能退出。上次保存以后的改动没能存下来：{why}",
     ),
     (crate::shell::GPU_GONE, "显卡驱动停了，BAE 只能退出。"),
+    (crate::shell::STYLES_LACK, "没有显卡：部分图层样式没有画。"),
     (
         crate::shell::NO_CARD,
         "没有找到能用的显卡，BAE 打不开。请更新显卡驱动，或者重启电脑再试。",
@@ -668,6 +669,10 @@ const ZH: &[(&str, &str)] = &[
     (
         crate::plugin_failures::GAVE_UP,
         "BAE 每次读取它的效果时它都崩溃，所以不再载入。更新这个插件或更新 BAE 后会再试；也可以到“首选项 > 插件和脚本文件夹”里点“重新查找”。",
+    ),
+    (
+        crate::plugin_failures::SILENT,
+        "BAE 读取它的效果时它一直没有回应，可能在等自己的授权，或者在等系统里卡住的部分。下次启动时会再试，排在别的插件后面。",
     ),
     (
         crate::plugin_failures::LACKS,
@@ -1035,6 +1040,7 @@ mod tests {
                 p::BLOCKED,
                 p::CRASHED,
                 p::GAVE_UP,
+                p::SILENT,
                 p::LACKS,
                 p::RUNNER,
                 p::RUNTIME,

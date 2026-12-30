@@ -869,3 +869,48 @@ fn animated_characters_leave_no_copies() {
     let faded = light(&column(Some([0., 100.]))) / light(&moved);
     assert!((faded - 0.25).abs() < 0.08, "{faded}");
 }
+
+/// A font with black and white bitmaps for small text (as SimSun has) draws as the same font
+/// without them, at any size and however it is set (AE draws outlines).
+#[test]
+fn a_font_with_bitmaps_draws_as_without_them() {
+    let Some(gpu) = gpu() else { return };
+    let mut fonts = FontSystem::without_system_fonts();
+    let mut font = |data: &[u8]| {
+        let faces = fonts.register_font_data(data.to_vec());
+        faces[0].postscript_name.clone()
+    };
+    let names = [
+        font(include_bytes!("fonts/bitmaps.ttf")),
+        font(include_bytes!("fonts/outlines.ttf")),
+    ];
+    // (Not both bold and italic: Vello slants what it has made bold, ours is slanted first,
+    // a fifth of a pixel apart at 200 px.)
+    type Way = (&'static str, fn(&mut TextDocument));
+    let ways: [Way; 5] = [
+        ("plain", |_| {}),
+        ("stroked", |d| {
+            d.style.stroke_color = Some([1.0, 1.0, 1.0, 1.0]);
+            d.style.stroke_width = 3.0;
+        }),
+        ("bold", |d| d.style.faux_bold = true),
+        ("italic", |d| d.style.faux_italic = true),
+        ("scaled", |d| d.style.horizontal_scale = 150.0),
+    ];
+    for (way, set) in ways {
+        for size in [9.0, 12.0, 16.0, 40.0, 200.0] {
+            let sources = names.each_ref().map(|name| {
+                let mut doc = TextDocument::new("AB DA", name.clone(), size);
+                set(&mut doc);
+                TextSource::new(Arc::new(layout_text(&mut fonts, &doc)))
+            });
+            let bounds = sources[1].bounds();
+            assert_eq!(sources[0].bounds(), bounds, "{way} at {size}");
+            let [with, without] = sources.each_ref().map(|s| render(&gpu, s, bounds).0);
+            assert!(coverage(&without) > 0.05, "{way} at {size}: nothing drawn");
+            let apart = with.iter().zip(&without).map(|(a, b)| (a[3] - b[3]).abs());
+            let most = apart.fold(0.0, f32::max);
+            assert!(most <= 8.0 / 255.0, "{way} at {size}: {most} apart");
+        }
+    }
+}
