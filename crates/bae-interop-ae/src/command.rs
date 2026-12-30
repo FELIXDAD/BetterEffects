@@ -53,16 +53,22 @@ impl Command for ImportAe {
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<ImportReport, CommandError> {
         let path = Path::new(&p.file);
+        let t=std::time::Instant::now();
         let doc = crate::read_project(path)?;
+        eprintln!("PROBE read={:?}",t.elapsed());
+        let t=std::time::Instant::now();
         let effects = self.effects.clone();
         let lookup = move |m: &str| effects(m);
         let plan = plan_import(&doc, path, tx.stage(), &lookup, &p.options)?;
+        eprintln!("PROBE plan={:?}",t.elapsed());
+        let t=std::time::Instant::now();
         tx.apply(Op::RestorePrim {
             path: plan.folder.clone(),
             tree: plan.tree,
             index: None,
         })?;
         crate::import::set_project(tx, plan.settings, plan.definitions)?;
+        eprintln!("PROBE restore={:?}",t.elapsed());
         Ok(plan.report)
     }
 }
