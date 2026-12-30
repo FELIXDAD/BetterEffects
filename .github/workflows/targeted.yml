@@ -1,0 +1,37 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  handles:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          sed -i.bak '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+          python3 make.py
+          cargo build --locked -p bae-aex-runner --example examiner 2>&1 | tee results/build.txt
+          cp target/debug/examples/libexaminer.dylib results/
+          shasum -a 256 results/libexaminer.dylib > results/sha256.txt
+      - run: |
+          set -o pipefail
+          python3 addtests.py
+          if cargo test --locked -p bae-aex-runner --lib smart_render_replans_missing_times_before_drawing -- --nocapture 2>&1 | tee results/before-host.txt; then exit 1; fi
+          grep -q 'smart_render_replans_missing_times_before_drawing.*FAILED' results/before-host.txt
+        if: always()
+      - run: |
+          set -o pipefail
+          if cargo test --locked -p bae-plugin --lib repeated_render_errors_are_announced_once_per_plugin -- --nocapture 2>&1 | tee results/before-notice.txt; then exit 1; fi
+          grep -q 'repeated_render_errors_are_announced_once_per_plugin.*FAILED' results/before-notice.txt
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: temporal-kit, path: results, retention-days: 2 }
