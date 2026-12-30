@@ -1373,6 +1373,17 @@ pub struct FrameMemory {
     pub mapping: *mut std::ffi::c_void,
 }
 
+/// `shm` as the frame memory `id`.
+pub fn memory_of(shm: &mut Shm, id: u64) -> FrameMemory {
+    FrameMemory {
+        ptr: shm.map.as_mut_ptr(),
+        len: shm.map.len(),
+        id,
+        #[cfg(windows)]
+        mapping: shm.map.section(),
+    }
+}
+
 /// What an effect is, after its global and parameter setup.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EffectInfo {
@@ -1649,6 +1660,9 @@ pub enum Request {
         /// Which.
         instance: u64,
     },
+    /// The frame memory goes: its mapping, without which it would stay
+    /// ([`Runner::give_frame_memory_back`]).
+    Unmap,
 }
 
 /// The runner's answer.
@@ -2049,6 +2063,8 @@ pub struct Runner {
     shm_id: u64,
     /// The runner mapped the current `shm`.
     mapped: bool,
+    /// It was told where that is, and may have mapped it whatever it said then.
+    told_where: bool,
     alive: bool,
     /// Tells whether it works on a frame ([`Runner::watch_cpu`]).
     cpu: Option<CpuTime>,
@@ -2214,6 +2230,7 @@ impl Runner {
             shm: None,
             shm_id: 0,
             mapped: false,
+            told_where: false,
             alive: true,
             cpu: None,
             patience: Patience::FRAME,
@@ -2813,20 +2830,43 @@ impl Runner {
         let fits = self.frame_memory_fits(len);
         let len = len.next_multiple_of(REGION_ALIGN).max(REGION_ALIGN);
         if !fits {
+            // (Or there would be both until the runner maps the new one.)
+            self.unmap()?;
             let shm = Shm::create(len)
                 .map_err(|e| RunnerError::Failed(format!("cannot make frame memory: {e}")))?;
             self.shm = Some(shm);
             self.shm_id += 1;
             self.mapped = false;
         }
-        let shm = self.shm.as_mut().unwrap();
-        Ok(FrameMemory {
-            ptr: shm.map.as_mut_ptr(),
-            len: shm.map.len(),
-            id: self.shm_id,
-            #[cfg(windows)]
-            mapping: shm.map.section(),
-        })
+        Ok(memory_of(self.shm.as_mut().unwrap(), self.shm_id))
+    }
+
+    /// `shm` is the frame memory from now on, whose number this is: a frame's pictures are in
+    /// it already. (What BAE has of the one before on the GPU has to be gone.)
+    pub fn set_frame_memory(&mut self, shm: Shm) -> Result<u64, RunnerError> {
+        self.unmap()?;
+        self.shm = Some(shm);
+        self.shm_id += 1;
+        Ok(self.shm_id)
+    }
+
+    /// Bytes of frame memory there are.
+    pub fn frame_memory_len(&self) -> usize {
+        self.shm.as_ref().map_or(0, |shm| shm.map.len())
+    }
+
+    /// The frame memory goes, for BAE and for the runner. (What BAE has of it on the GPU
+    /// has to be gone.) The next frame gets a new one.
+    pub fn give_frame_memory_back(&mut self) -> Result<(), RunnerError> {
+        self.unmap()
+    }
+
+    fn unmap(&mut self) -> Result<(), RunnerError> {
+        (self.shm, self.mapped) = (None, false);
+        if std::mem::take(&mut self.told_where) {
+            self.exchange(&Request::Unmap, LOAD_TIMEOUT)?;
+        }
+        Ok(())
     }
 
     /// Whether the frame memory there is stays for a frame of `len` bytes (0:
@@ -2871,6 +2911,7 @@ impl Runner {
                 comp,
                 context,
             };
+            self.told_where = true;
             let reply = self.exchange_frame(&request)?;
             // (All of these come from a runner that has the frame memory.)
             self.mapped |= matches!(

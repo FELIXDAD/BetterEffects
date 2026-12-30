@@ -514,6 +514,25 @@ impl TexturePool {
         self.slots.retain(|_| !gone.next().unwrap_or(false));
     }
 
+    /// No frame was drawn for some seconds: what the last one used is held to `most` bytes
+    /// too. One of a plug-in that reads two hundred others, or of a comp far larger than the
+    /// rest, would hold the graphics card until the next.
+    pub fn rest(&mut self, most: u64) {
+        self.set_continuous(false);
+        let mut order: Vec<usize> = (0..self.slots.len()).collect();
+        order.retain(|&i| self.slots[i].is_free());
+        order.sort_by_key(|&i| (std::cmp::Reverse(self.slots[i].last_used), i));
+        let mut left = most;
+        let mut gone = vec![false; self.slots.len()];
+        for i in order {
+            let bytes = self.slots[i].bytes;
+            gone[i] = bytes > left;
+            left -= if gone[i] { 0 } else { bytes };
+        }
+        let mut gone = gone.into_iter();
+        self.slots.retain(|_| !gone.next().unwrap_or(false));
+    }
+
     /// An interactive preview (the viewer, playback) takes a free texture
     /// larger than asked for when none has the bucketed size, up to
     /// [`MAX_REUSE_AREA`] times the area: frames whose working images change
@@ -614,6 +633,34 @@ mod tests {
         assert!(matches!(acquire(), Err(RenderError::NoMemory(_))));
         acquire().unwrap();
         assert_eq!((pool.stats().textures, pool.stats().created), (1, 1));
+    }
+
+    /// What a frame with hundreds of pictures used stays for the next, but not once none comes.
+    #[test]
+    fn a_rest_leaves_only_so_much_of_the_last_frame() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let mut pool = TexturePool::new(0);
+        let format = wgpu::TextureFormat::Rgba16Float;
+        let frame = |pool: &mut TexturePool, most: Option<u64>| {
+            let rect = IRect::from_size(256, 256);
+            let mut acquire = || pool.acquire(gpu.device(), format, rect, 1.0).unwrap();
+            let shown = acquire();
+            let read: Vec<_> = (0..8).map(|_| acquire()).collect();
+            drop(read);
+            pool.end_frame();
+            if let Some(most) = most {
+                pool.rest(most);
+            }
+            (shown, pool.stats().textures)
+        };
+        let one = 256 * 256 * 8;
+        assert_eq!(frame(&mut pool, None).1, 9);
+        // The picture that is shown is no spare one.
+        assert_eq!(frame(&mut pool, Some(3 * one)).1, 4);
+        assert_eq!(frame(&mut pool, Some(0)).1, 1);
+        assert_eq!(frame(&mut pool, Some(u64::MAX)).1, 9);
     }
 
     /// Layers that move ask for other large sizes every frame, and final output takes only the

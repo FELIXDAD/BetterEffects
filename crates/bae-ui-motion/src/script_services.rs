@@ -403,7 +403,10 @@ impl Desktop {
         if let Some(effects) = self.0.effects.lock().unwrap().as_ref() {
             engine.renderer.sync_effects(effects);
         }
-        f(engine).map_err(|e| e.to_string())
+        let done = f(engine).map_err(|e| e.to_string());
+        // (The next one comes when it comes.)
+        engine.renderer.rest();
+        done
     }
 
     /// Draws the first frame of a comp of `stage`, any stage; on any thread.

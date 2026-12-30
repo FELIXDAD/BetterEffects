@@ -775,6 +775,18 @@ impl Renderer {
         }
     }
 
+    /// How long after the last frame [`Self::rest`] is due.
+    pub const RESTS: std::time::Duration = std::time::Duration::from_secs(3);
+
+    /// No frame was asked for in [`Self::RESTS`]: the textures of the last one go, but for as
+    /// many as most frames use, which the next one finds.
+    pub fn rest(&mut self) {
+        self.mask_buffers.release();
+        self.pool.rest(crate::exec::at_rest());
+        // (What a frame drew with is only given up once somebody looks whether it is done.)
+        self.gpu.poll();
+    }
+
     pub fn set_layer_times(&mut self, on: bool) {
         self.layer_times = on;
         if on && self.gpu_timer.is_none() {

@@ -1028,6 +1028,10 @@ impl State {
             | Request::ScriptDone { .. } => {
                 Reply::Failed("idle time is served by the runner's loop".into())
             }
+            Request::Unmap => {
+                self.shm = None;
+                Reply::Done
+            }
             Request::Forget { instance } => {
                 self.kept.0.remove(&instance);
                 if let (Some(module), Some(i)) =

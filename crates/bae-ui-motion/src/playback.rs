@@ -2473,7 +2473,14 @@ fn render_worker(
                     Err(RecvTimeoutError::Timeout) => {
                         engine.renderer.set_continuous_preview(false);
                         last = None;
-                        let Ok(job) = rx.recv() else {
+                        let job = match rx.recv_timeout(bae_render::Renderer::RESTS) {
+                            Err(RecvTimeoutError::Timeout) => {
+                                engine.renderer.rest();
+                                rx.recv().ok()
+                            }
+                            job => job.ok(),
+                        };
+                        let Some(job) = job else {
                             return;
                         };
                         engine.renderer.set_continuous_preview(true);
