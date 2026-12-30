@@ -128,6 +128,8 @@ pub unsafe extern "C" fn GeneralMain(
         let mut calls: ae::AEIO_FunctionBlock4 = std::mem::zeroed();
         calls.AEIO_VerifyFileImportable = Some(verify);
         calls.AEIO_InitInSpecFromFile = Some(open);
+        calls.AEIO_FlattenOptions = Some(flatten);
+        calls.AEIO_InflateOptions = Some(inflate);
         calls.AEIO_GetInSpecInfo = Some(describe);
         calls.AEIO_CountUserData = Some(count);
         calls.AEIO_InqNextFrameTime = Some(next);
@@ -246,42 +248,130 @@ unsafe extern "C" fn open(data: Basic, path: *const u16, spec: Spec) -> i32 {
             if err == 0 && !filename.is_null() {
                 mem.AEGP_FreeMemHandle.unwrap()(filename);
             }
-            let mut h = null_mut();
-            let err = mem.AEGP_NewMemHandle.unwrap()(
-                (*data).aegp_plug_id,
-                c"BAE Three".as_ptr(),
-                LENGTH as _,
-                0,
-                &mut h,
-            );
-            if err != 0 {
-                return err;
+            attach(data, io, mem, spec, "InitInSpecFromFile", bytes, null_mut())
+        })
+    }
+}
+
+// Both the project copy and the live options contain just the file's 16
+// bytes. Their handles have independent lifetimes, even on an undo snapshot.
+unsafe fn make(data: Basic, mem: &Memory, bytes: [u8; LENGTH]) -> Result<ae::AEIO_Handle, i32> {
+    let mut h = null_mut();
+    let mut dst = null_mut();
+    // SAFETY: this is a fresh block; only the locked 16 bytes are written.
+    unsafe {
+        let err = mem.AEGP_NewMemHandle.unwrap()(
+            (*data).aegp_plug_id,
+            c"BAE Three".as_ptr(),
+            LENGTH as _,
+            0,
+            &mut h,
+        );
+        if err != 0 {
+            return Err(err);
+        }
+        let mut err = mem.AEGP_LockMemHandle.unwrap()(h, &mut dst);
+        if err == 0 {
+            dst.cast::<[u8; LENGTH]>().write(bytes);
+            err = mem.AEGP_UnlockMemHandle.unwrap()(h);
+        }
+        if err != 0 {
+            mem.AEGP_FreeMemHandle.unwrap()(h);
+            return Err(err);
+        }
+    }
+    Ok(h)
+}
+
+unsafe fn palette(mem: &Memory, h: ae::AEIO_Handle) -> Result<[u8; LENGTH], i32> {
+    let mut size = 0;
+    let mut src = null_mut();
+    // SAFETY: read only our payload while the checked block is locked.
+    unsafe {
+        if h.is_null()
+            || mem.AEGP_GetMemHandleSize.unwrap()(h, &mut size) != 0
+            || size < LENGTH as _
+        {
+            return Err(BAD);
+        }
+        let err = mem.AEGP_LockMemHandle.unwrap()(h, &mut src);
+        if err != 0 {
+            return Err(err);
+        }
+        let bytes = src.cast::<[u8; LENGTH]>().read();
+        let err = mem.AEGP_UnlockMemHandle.unwrap()(h);
+        if err != 0 {
+            return Err(err);
+        }
+        if !bytes.starts_with(b"BAE3") {
+            return Err(BAD);
+        }
+        Ok(bytes)
+    }
+}
+
+unsafe fn attach(
+    data: Basic,
+    io: &Input,
+    mem: &Memory,
+    spec: Spec,
+    who: &str,
+    bytes: [u8; LENGTH],
+    flat: ae::AEIO_Handle,
+) -> i32 {
+    // SAFETY: the input holds our new block on success. A borrowed project
+    // handle, if present, is still owned by the caller.
+    unsafe {
+        let h = match make(data, mem, bytes) {
+            Ok(h) => h,
+            Err(err) => return err,
+        };
+        let mut old = null_mut();
+        log::at("AEGP_SetInSpecOptionsHandle");
+        let err = io.AEGP_SetInSpecOptionsHandle.unwrap()(spec, h.cast(), &mut old);
+        log::note(
+            "AEGP IO In Suite",
+            "AEGP_SetInSpecOptionsHandle",
+            who,
+            err,
+            if old.is_null() { "none" } else { "previous" },
+        );
+        if err != 0 {
+            mem.AEGP_FreeMemHandle.unwrap()(h);
+        } else if !old.is_null() && old != flat.cast() {
+            mem.AEGP_FreeMemHandle.unwrap()(old.cast());
+        }
+        err
+    }
+}
+
+unsafe extern "C" fn flatten(data: Basic, spec: Spec, output: *mut ae::AEIO_Handle) -> i32 {
+    event("FlattenOptions", "");
+    // SAFETY: the host supplies the spec and a writable handle slot.
+    unsafe {
+        *output = null_mut();
+        options(data, spec, "FlattenOptions", |mem, h| {
+            if h.is_null() {
+                return 0;
             }
-            let mut dst = null_mut();
-            let mut err = mem.AEGP_LockMemHandle.unwrap()(h, &mut dst);
-            if err == 0 {
-                dst.cast::<[u8; LENGTH]>().write(bytes);
-                err = mem.AEGP_UnlockMemHandle.unwrap()(h);
-            }
-            if err == 0 {
-                let mut old = null_mut();
-                log::at("AEGP_SetInSpecOptionsHandle");
-                err = io.AEGP_SetInSpecOptionsHandle.unwrap()(spec, h.cast(), &mut old);
-                log::note(
-                    "AEGP IO In Suite",
-                    "AEGP_SetInSpecOptionsHandle",
-                    "InitInSpecFromFile",
-                    err,
-                    if old.is_null() { "none" } else { "previous" },
-                );
-                if err == 0 && !old.is_null() {
-                    mem.AEGP_FreeMemHandle.unwrap()(old.cast());
+            match palette(mem, h).and_then(|b| make(data, mem, b)) {
+                Ok(copy) => {
+                    *output = copy;
+                    0
                 }
+                Err(err) => err,
             }
-            if err != 0 {
-                mem.AEGP_FreeMemHandle.unwrap()(h);
-            }
-            err
+        })
+    }
+}
+
+unsafe extern "C" fn inflate(data: Basic, spec: Spec, flat: ae::AEIO_Handle) -> i32 {
+    event("InflateOptions", "");
+    // SAFETY: the host lends the flat block; attach creates a new live one.
+    unsafe {
+        input(data, |io, mem| match palette(mem, flat) {
+            Ok(bytes) => attach(data, io, mem, spec, "InflateOptions", bytes, flat),
+            Err(err) => err,
         })
     }
 }
@@ -398,24 +488,11 @@ unsafe extern "C" fn draw(
         }
         *flags = 0;
         options(data, spec, "DrawSparseFrame", |mem, h| {
-            let mut size = 0;
-            if h.is_null()
-                || mem.AEGP_GetMemHandleSize.unwrap()(h, &mut size) != 0
-                || size < LENGTH as _
-            {
-                return BAD;
-            }
-            let mut ptr = null_mut();
-            let err = mem.AEGP_LockMemHandle.unwrap()(h, &mut ptr);
-            if err != 0 {
-                return err;
-            }
-            let palette = ptr.cast::<[[u8; 4]; 4]>().read();
-            let err = mem.AEGP_UnlockMemHandle.unwrap()(h);
-            if err != 0 {
-                return err;
-            }
-            let [red, green, blue, a] = palette[1 + index as usize];
+            let palette = match palette(mem, h) {
+                Ok(bytes) => bytes,
+                Err(err) => return err,
+            };
+            let [red, green, blue, a] = palette.as_chunks::<4>().0[1 + index as usize];
             let clipped = r.right > r.left && r.bottom > r.top;
             for y in 0..height {
                 if clipped && !(r.top..r.bottom).contains(&y) {
@@ -439,6 +516,10 @@ unsafe extern "C" fn draw(
         })
     }
 }
+
+#[cfg(test)]
+#[path = "examiner/reader_options.rs"]
+mod reader_options;
 
 #[cfg(test)]
 mod tests {
