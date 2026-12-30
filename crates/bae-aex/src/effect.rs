@@ -42,6 +42,7 @@ mod excess;
 mod idle;
 mod moments;
 mod own_blur;
+pub mod scene;
 pub mod scripts;
 
 pub use idle::idle;
@@ -2656,56 +2657,10 @@ impl AexEffect {
     fn comp_layers(
         &self,
         params: &EffectParams<'_>,
-        layers: &[bae_render::effect::SceneLayer],
+        layers: &[SceneLayer],
         placed: bool,
     ) -> Vec<CompLayer> {
-        let one = |l: &bae_render::effect::SceneLayer| {
-            let mut definitions = Vec::new();
-            let tree = l.tree.as_deref().map(|t| {
-                let kind = l.facts.as_deref().map_or("", |f| f.kind.as_str());
-                let definition = |name: &str| {
-                    let registry = &self.registries.as_ref()?.definitions;
-                    registry.get(&bae_render::effect::registry_id(name))
-                };
-                let id = |layer: &PrimPath| ae_layer_id(layers, layer);
-                let (tree, effects) = crate::tree::stream_tree(kind, t, &definition, &id);
-                definitions = effects;
-                Arc::new(tree)
-            });
-            CompLayer {
-                id: l.ae_id.unwrap_or_else(|| layer_id(&l.path)),
-                start: l.start_time.as_seconds(),
-                in_point: l.in_point.as_seconds(),
-                out_point: l.out_point.as_seconds(),
-                stretch: l.time_scale,
-                adjustment: l.adjustment,
-                three_d: l.three_d,
-                kind: match l.facts.as_deref().map(|f| f.kind.as_str()) {
-                    Some("camera") => LayerKind::Camera,
-                    Some("light") => LayerKind::Light,
-                    None if l.sound => LayerKind::Sound,
-                    _ => kind_of(l.kind),
-                },
-                to_world: placed.then(|| l.world.to_cols_array_2d()),
-                effects: l.effects.iter().map(|(_, e)| e.clone()).collect(),
-                streams: l.properties.iter().filter_map(layer_stream).collect(),
-                keys: l.curves.as_deref().map(key_set),
-                facts: l.facts.as_deref().map(|f| layer_facts(layers, l, f)),
-                tree,
-                definitions,
-                text_outlines: l
-                    .text_outlines
-                    .iter()
-                    .flat_map(|paths| paths.iter().map(crate::tree::outline))
-                    .collect(),
-                nested: l.nested.as_ref().map(|n| NestedComp {
-                    info: comp_info(&n.comp, params.scale),
-                    time: n.time.as_seconds(),
-                    layers: self.comp_layers(params, &n.layers, placed),
-                }),
-            }
-        };
-        layers.iter().map(one).collect()
+        told_layers(self.registries.as_ref(), params.scale, layers, placed)
     }
 
     /// What BAE renders for a layer render the plug-in asks for: the
@@ -3946,6 +3901,66 @@ fn key_set(curves: &bae_render::effect::LayerCurves) -> bae_aex_host::keys::KeyS
     }
 }
 
+/// The `layers` of a comp as AEGP's layer queries see them; `placed`: with where they are.
+/// `registries`: what the effects on them are; `scale`: of the frame.
+fn told_layers(
+    registries: Option<&bae_plugin::AppEffectRegistries>,
+    scale: f64,
+    layers: &[SceneLayer],
+    placed: bool,
+) -> Vec<CompLayer> {
+    let one = |l: &SceneLayer| {
+        let mut definitions = Vec::new();
+        let tree = l.tree.as_deref().map(|t| {
+            let kind = l.facts.as_deref().map_or("", |f| f.kind.as_str());
+            let definition = |name: &str| {
+                let registry = &registries?.definitions;
+                registry.get(&bae_render::effect::registry_id(name))
+            };
+            let id = |layer: &PrimPath| ae_layer_id(layers, layer);
+            let (tree, effects) = crate::tree::stream_tree(kind, t, &definition, &id);
+            definitions = effects;
+            Arc::new(tree)
+        });
+        CompLayer {
+            id: l.ae_id.unwrap_or_else(|| layer_id(&l.path)),
+            start: l.start_time.as_seconds(),
+            in_point: l.in_point.as_seconds(),
+            out_point: l.out_point.as_seconds(),
+            stretch: l.time_scale,
+            adjustment: l.adjustment,
+            three_d: l.three_d,
+            kind: match l.facts.as_deref().map(|f| f.kind.as_str()) {
+                Some("camera") => LayerKind::Camera,
+                Some("light") => LayerKind::Light,
+                // (Where nothing of it is drawn, its content does not say.)
+                Some("text") => LayerKind::Text,
+                Some("shape") => LayerKind::Shape,
+                None if l.sound => LayerKind::Sound,
+                _ => kind_of(l.kind),
+            },
+            to_world: placed.then(|| l.world.to_cols_array_2d()),
+            effects: l.effects.iter().map(|(_, e)| e.clone()).collect(),
+            streams: l.properties.iter().filter_map(layer_stream).collect(),
+            keys: l.curves.as_deref().map(key_set),
+            facts: l.facts.as_deref().map(|f| layer_facts(layers, l, f)),
+            tree,
+            definitions,
+            text_outlines: l
+                .text_outlines
+                .iter()
+                .flat_map(|paths| paths.iter().map(crate::tree::outline))
+                .collect(),
+            nested: l.nested.as_ref().map(|n| NestedComp {
+                info: comp_info(&n.comp, scale),
+                time: n.time.as_seconds(),
+                layers: told_layers(registries, scale, &n.layers, placed),
+            }),
+        }
+    };
+    layers.iter().map(one).collect()
+}
+
 /// The layer's masks. Their numbers: AE's are 1, 2, … on every layer, and plug-ins keep
 /// them in 16 bits (Sapphire).
 fn masks(params: &EffectParams<'_>) -> Vec<MaskPath> {
@@ -4234,11 +4249,25 @@ fn layer_facts(
             has_audio: s.has_audio,
             label: s.label as i32,
             comment: s.comment.clone(),
+            footage: s.footage.as_ref().map(footage),
         }),
         light: f.light.as_ref().map(|(kind, source)| {
             let source = source.as_ref().map(|path| ae_layer_id(layers, path));
             (kind.clone(), source)
         }),
+    }
+}
+
+/// What footage is made of, for AE's Footage suite.
+fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
+    bae_aex_host::ipc::Footage {
+        file: f.file.clone(),
+        color: f.color,
+        rates: f.rates.map(|r| r.map_or(0.0, |r| r.as_f64())),
+        alpha: f.alpha.clone(),
+        inverted: f.inverted,
+        matte: f.matte.map(|v| (v * 255.0).round() as u8),
+        loops: f.loops.round() as i32,
     }
 }
 

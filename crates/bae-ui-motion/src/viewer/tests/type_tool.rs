@@ -1368,7 +1368,13 @@ fn the_axes_of_a_variable_font_are_set_in_the_character_panel() {
     h.frame(Vec::new(), Modifiers::NONE);
     h.frame(Vec::new(), Modifiers::NONE);
     h.choose("Variable Font");
+    // (Other tests lay out text too: where the font is on its axes can take a moment.)
+    let start = std::time::Instant::now();
     h.frame(Vec::new(), Modifiers::NONE);
+    while h.labeled("Weight").is_none() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(15));
+        h.frame(Vec::new(), Modifiers::NONE);
+    }
     let r = h.choose("Weight");
     assert!(r.invocations.is_empty(), "the number is open to be typed");
     // (Its field has the keyboard from the next frame on.)

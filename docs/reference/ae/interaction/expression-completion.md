@@ -34,6 +34,12 @@
 
 **有哪些词**：表达式语言自己的名字，加上 JavaScript 的关键字（`function`、`return`、`typeof`、`while`、`undefined`……）和文字、数组、数字、日期的方法（`charCodeAt`、`toLowerCase`、`padStart`、`forEach`、`toFixed`、`getDate`……）。
 
+## 清空、重复一行、没有关键帧的循环（2026-12-29，AE 26.2.1，macOS，中文界面）
+
+- 把表达式清空，点别处或按小键盘的回车：表达式去掉，撤消一次回来。只剩空格也一样。脚本把 `expression` 设成空格不一样：表达式还在，开着，报“表达式中使用了未定义值”。
+- 在框里按 Cmd+D（Windows 是 Ctrl+D）：光标那一行往下复制一行。选着图层也不会复制图层。
+- 没有关键帧的属性写 `loopOut`、`loopIn`、`loopOutDuration`、`loopInDuration`，四种方式都报“此属性没有关键帧”（英文 `This property has no keyframes`），表达式停用，画面用原来的值。写 `transform.position.loopOut()` 也一样。只有一个关键帧不报错，值不变。
+
 ## BAE 和它不一样的地方
 
 - 开头对得上的排在最前面，中间含有的跟在后面。停在哪个词、往下一项是哪个，和 AE 一样；不同的是它上面没有别的词，选中的总是第一行。

@@ -53,7 +53,7 @@ fn repeat_bounds(v: crate::params::Params<'_>, r: bae_render::IRect) -> bae_rend
 }
 
 fn source_bounds(v: crate::params::Params<'_>, roi: bae_render::IRect) -> bae_render::IRect {
-    let bounds = crate::effects::image_grid::layer_rect(v.p);
+    let bounds = crate::effects::image_grid::extent(v.p, crate::effects::sampled::goes_by(v.def));
     if bounds.is_empty() { roi } else { bounds }
 }
 

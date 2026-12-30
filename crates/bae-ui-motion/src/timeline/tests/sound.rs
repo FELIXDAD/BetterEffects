@@ -326,3 +326,74 @@ fn the_audio_panel_sets_the_levels_of_the_selected_layer() {
         assert!(r.invocations.is_empty());
     }
 }
+
+/// The waveform is as high as the sound is loud: Audio Levels, their keyframes, each side its
+/// own; with the sound off nothing is drawn, the rows stay (AE 26.2.1).
+#[test]
+fn the_waveform_follows_the_levels() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, layer) = with_sound(dir.path());
+    let color = crate::timeline::waveform::tint(&h.stage, &layer);
+    let mut tl = TimelinePanel::default();
+    // How high the first channel is at the left end and at the right one.
+    let drawn = |h: &mut H, tl: &mut TimelinePanel| -> Option<(f32, f32)> {
+        h.painted_meshes = Some(Vec::new());
+        h.frame(tl, vec![], Modifiers::NONE);
+        let mut found = h.painted_meshes.take().unwrap().into_iter();
+        let (_, mesh) = found.find(|(_, m)| m.vertices.iter().any(|v| v.color == color))?;
+        let whole = mesh.calc_bounds();
+        // (Half of the four rows are the first channel's.)
+        let height = |x: f32| {
+            let first = whole.bottom() - 2.0 * crate::timeline::ROW_H + 0.5;
+            let near = mesh.vertices.iter().map(|v| v.pos);
+            let near = near.filter(|p| (p.x - x).abs() < 2.0 && p.y < first);
+            let (top, bottom) =
+                near.fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.y), b.max(p.y)));
+            bottom - top
+        };
+        Some((height(whole.left() + 3.0), height(whole.right() - 3.0)))
+    };
+    press_l(&h, &mut tl);
+    press_l(&h, &mut tl);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let (plain, _) = loop {
+        if let Some(found) = drawn(&mut h, &mut tl) {
+            break found;
+        }
+        assert!(std::time::Instant::now() < until, "no waveform");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let set = |h: &mut H, time: f64, db: [f64; 2]| {
+        h.run(
+            "attr.set_at",
+            json!({"path": layer, "attr": LEVELS, "time": Time::from_seconds(time),
+                "value": {"type": "vec2", "value": db}}),
+        );
+    };
+    // A quarter as loud is half as high.
+    set(&mut h, 0.0, [-12.041, 0.0]);
+    let (quiet, end) = drawn(&mut h, &mut tl).unwrap();
+    assert!((quiet - plain / 2.0).abs() < 1.0, "{quiet} of {plain}");
+    assert!((end - quiet).abs() < 0.5);
+    // Keyframes: up to 0 dB at the end.
+    h.run(
+        "attr.set_animated",
+        json!({"path": layer, "attr": LEVELS, "animated": true, "time": 0}),
+    );
+    set(&mut h, 1.0, [0.0, 0.0]);
+    let (start, end) = drawn(&mut h, &mut tl).unwrap();
+    assert!((start - quiet).abs() < 1.0, "{start} of {quiet}");
+    assert!((end - plain).abs() < 1.5, "{end} of {plain}");
+    let off =
+        json!({"path": layer, "attr": "audio_enabled", "value": {"type": "bool", "value": false}});
+    h.run("attr.set", off);
+    assert!(drawn(&mut h, &mut tl).is_none(), "off");
+    let s = h.session();
+    let layers = tl.layer_list(&h.stage, &h.comp);
+    let rows = tl.rows(&h.stage, &layers, &s.lock());
+    assert!(
+        rows.iter()
+            .any(|r| matches!(r.kind, crate::timeline::RowKind::Waveform { .. })),
+        "its rows stay"
+    );
+}

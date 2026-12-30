@@ -38,7 +38,44 @@ const RESTS_AFTER: Duration = Duration::from_secs(1);
 /// How long the plug-in has to come to an end once BAE is gone.
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
 
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) use app::Window;
+
+/// Windows of panels are only where BAE runs.
+#[cfg(not(any(target_os = "macos", windows)))]
+#[derive(Clone, Copy)]
+pub(crate) struct Window;
+
+#[cfg(not(any(target_os = "macos", windows)))]
+impl Window {
+    pub(crate) fn new(_: &str) -> Option<Window> {
+        None
+    }
+    pub(crate) fn handle(self) -> *mut std::ffi::c_void {
+        std::ptr::null_mut()
+    }
+    pub(crate) fn view(self) -> *mut std::ffi::c_void {
+        std::ptr::null_mut()
+    }
+    pub(crate) fn set_title(self, _: &str) {}
+    pub(crate) fn show(self, _: bool) {}
+    pub(crate) fn is_shown(self) -> bool {
+        false
+    }
+    pub(crate) fn has_keys(self) -> bool {
+        false
+    }
+    pub(crate) fn float(self, _: bool) {}
+}
+
+/// How large a panel's window is at first.
+const PANEL: [i32; 2] = [420, 520];
+
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
+/// The commands the user chose that did not run yet.
+static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+/// BAE or the plug-in was in front at the last tick.
+static FRONT: AtomicBool = AtomicBool::new(true);
 /// BAE said something new.
 static NEW: AtomicBool = AtomicBool::new(false);
 /// BAE is gone.
@@ -70,6 +107,12 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
                 Ok(Request::Now(now)) => {
                     *NOW.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
                     NEW.store(true, Ordering::Relaxed);
+                    app::wake();
+                }
+                Ok(Request::Command(id)) => {
+                    let mut chosen = CHOSEN.lock().unwrap_or_else(PoisonError::into_inner);
+                    chosen.push(id);
+                    drop(chosen);
                     app::wake();
                 }
                 Ok(answer) => {
@@ -145,8 +188,20 @@ fn tick() -> Next {
             aegp::in_chinese(now.chinese);
             aegp::now(now.active_comp, now.stamp);
         }
+        aegp::by_itself(aegp::asked);
+    }
+    let chosen = std::mem::take(&mut *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner));
+    for command in chosen {
+        aegp::called();
+        aegp::chosen(command);
+    }
+    if let Some(all) = aegp::changed() {
+        general::turn().say(&Reply::Commands(all));
     }
     let front = bae_in_front() || app::in_front();
+    if FRONT.swap(front, Ordering::Relaxed) != front {
+        aegp::float(front);
+    }
     let mut quiet = QUIET.lock().unwrap_or_else(PoisonError::into_inner);
     let next = match (front, *quiet) {
         (true, _) => {

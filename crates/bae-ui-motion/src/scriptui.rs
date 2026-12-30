@@ -19,33 +19,44 @@ pub(crate) fn install(app: &mut AppBuilder, folders: &[(Whose, PathBuf)]) {
     let owner = app.current_owner();
     let panels = app.registry::<PanelKind>();
     let menu = app.registry::<bae_ui::MenuItemSpec>();
-    for path in panel_files(folders) {
-        register_panel(&panels, &menu, &owner, &windows, &path);
+    for file in panel_files(folders) {
+        register_panel(&panels, &menu, &owner, &windows, &file);
     }
 }
 
 /// Panels that come with After Effects and that BAE has itself (Window menu).
 const BAES_OWN: &[&str] = &["Create Nulls From Paths.jsx", "VR Comp Editor.jsx"];
 
+/// The script of a panel.
+pub(crate) struct PanelFile {
+    pub path: PathBuf,
+    /// In the folder of After Effects itself: AE lists these before the user's own.
+    pub with_ae: bool,
+}
+
 /// The panels in `folders`, of each name the first.
-pub(crate) fn panel_files(folders: &[(Whose, PathBuf)]) -> Vec<PathBuf> {
+pub(crate) fn panel_files(folders: &[(Whose, PathBuf)]) -> Vec<PanelFile> {
     let mut names = std::collections::HashSet::new();
     let all = folders.iter().flat_map(|(whose, dir)| {
         let files = super::scripts::installed_scripts(&dir.join(PANELS_FOLDER));
-        files.into_iter().map(|file| (*whose, file))
+        // (The user's own are beside AE's preferences, by version: `26.2/Scripts`.)
+        let of = dir.parent().and_then(Path::file_name).unwrap_or_default();
+        let is_version = |name: &str| name.split('.').all(|n| n.parse::<u32>().is_ok());
+        let with_ae = *whose == Whose::AfterEffects && !is_version(&of.to_string_lossy());
+        files.into_iter().map(move |file| (*whose, with_ae, file))
     });
-    all.filter_map(|(whose, file)| {
-        let name = file.file_name()?.to_string_lossy().into_owned();
+    all.filter_map(|(whose, with_ae, path)| {
+        let name = path.file_name()?.to_string_lossy().into_owned();
         let own = whose == Whose::AfterEffects && BAES_OWN.contains(&name.as_str());
-        (!own && names.insert(name)).then_some(file)
+        (!own && names.insert(name)).then_some(PanelFile { path, with_ae })
     })
     .collect()
 }
 
 /// The panels of `files` and no others: what is there already stays, a panel that is open goes
 /// on.
-pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PathBuf]) {
-    let keys: Vec<String> = files.iter().map(|f| key(f)).collect();
+pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PanelFile]) {
+    let keys: Vec<String> = files.iter().map(|f| key(&f.path)).collect();
     let there = menus.panels.snapshot();
     let gone = there
         .iter()
@@ -84,8 +95,9 @@ pub(crate) fn register_panel(
     menu: &bae_app::Registry<bae_ui::MenuItemSpec>,
     owner: &bae_app::Owner,
     windows: &ScriptWindows,
-    path: &Path,
+    file: &PanelFile,
 ) {
+    let path = &file.path;
     let name = path
         .file_name()
         .unwrap_or_default()
@@ -97,6 +109,7 @@ pub(crate) fn register_panel(
     windows.register_panel(key.clone(), program.clone());
     let item = bae_ui::MenuItemSpec::new(&["Window"], &name, bae_ui::action::ids::OPEN_PANEL)
         .params(json!({"id": key}))
+        .at(vec![crate::menus::place_of_script_panel(file.with_ae)])
         .workspace(crate::menus::WORKSPACE);
     let _ = menu.replace(owner.clone(), format!("menu.window.{key}"), Arc::new(item));
     let windows = windows.clone();
@@ -563,6 +576,10 @@ mod look {
     /// A panel's 1 pt border.
     pub const PANEL_BORDER: Color32 = Color32::from_rgb(0x30, 0x30, 0x30);
     pub const PANEL_RADIUS: f32 = 4.;
+    /// The ground of a list, and how high its rows and its titles are.
+    pub const FIELD: Color32 = Color32::from_rgb(0x0e, 0x0e, 0x0e);
+    pub const ROW: f32 = 24.;
+    pub const TITLES: f32 = 32.;
     /// A button's 2 pt outline; also its fill under the pointer.
     pub const BUTTON: Color32 = Color32::from_rgb(0x4b, 0x4b, 0x4b);
     /// The outline under the pointer.
@@ -831,29 +848,31 @@ fn row(
     active: bool,
     title: bool,
 ) -> egui::Response {
-    let size = egui::vec2(widths.iter().sum::<f32>().max(ui.available_width()), 20.);
+    let width = widths.iter().sum::<f32>().max(ui.available_width());
+    let size = egui::vec2(width, if title { look::TITLES } else { look::ROW });
     let sense = if title {
         egui::Sense::hover()
     } else {
         egui::Sense::click()
     };
     let (rect, r) = ui.allocate_exact_size(size, sense);
-    let look = ui.style().interact_selectable(&r, active);
+    let style = ui.style().interact_selectable(&r, active);
     if !title && (active || r.hovered()) {
         ui.painter()
-            .rect_filled(rect, look.corner_radius, look.weak_bg_fill);
+            .rect_filled(rect, style.corner_radius, style.weak_bg_fill);
     }
     let ink = if title {
-        ui.visuals().weak_text_color()
+        ui.visuals().text_color()
     } else {
-        look.text_color()
+        style.text_color()
     };
-    let font = egui::TextStyle::Body.resolve(ui.style());
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
+    let font = script_font(ui.ctx(), body, title);
     let mut x = rect.left();
     for (cell, width) in cells.iter().zip(widths) {
         let place = egui::Rect::from_x_y_ranges(x..=x + width, rect.y_range());
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(place));
-        let at = place.left_center() + egui::vec2(4., 0.);
+        let at = place.left_center() + egui::vec2(6., 0.);
         let text = cell.as_str().unwrap_or_default();
         painter.text(at, egui::Align2::LEFT_CENTER, text, font.clone(), ink);
         x += width;
@@ -861,47 +880,81 @@ fn row(
     r
 }
 
-/// `tell`s the script's listeners when the pointer comes over `rect` and goes, and with `presses`
-/// when its button goes down there and up again, with the place in the control.
+/// What the script's listeners of a control hear of the pointer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Pointer {
+    over: bool,
+    /// Its button went down over the control and is not up yet.
+    held: bool,
+    /// Where it was last, in the control.
+    at: egui::Vec2,
+}
+
+impl Pointer {
+    /// What there is to tell now, in order: the pointer is at `at` (`over` the control or beside
+    /// it), its button `down`, and `pressed` just now. Between two of these it may have been in
+    /// many places: only the last one is told, so a script that is slower than the hand is not
+    /// behind it. A button that is up is told whenever that is seen, also when it happened while
+    /// the script was away: nothing stays in the hand.
+    fn news(
+        &mut self,
+        (over, at): (bool, egui::Vec2),
+        (pressed, down): (bool, bool),
+    ) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if over != self.over {
+            out.push(if over { "mouseover" } else { "mouseout" });
+        }
+        // Held, it is followed beside the control too: a handle is dragged that way.
+        if at != self.at && (over || self.held) {
+            out.push("mousemove");
+        }
+        if over && pressed {
+            self.held = true;
+            out.push("mousedown");
+        }
+        if self.held && !down {
+            self.held = false;
+            out.push("mouseup");
+        }
+        (self.over, self.at) = (over, at);
+        out
+    }
+}
+
+/// `tell`s the script's listeners what the pointer does over `rect` (`presses`, `moves`: they
+/// listen to its button, to each place it is at), with the place in the control.
 fn follow(
     ui: &egui::Ui,
     rect: egui::Rect,
-    presses: bool,
+    (presses, moves): (bool, bool),
     clicked: bool,
     mut tell: impl FnMut(&str, Value),
 ) {
     let key = ui.id().with("scriptui follow");
-    let (was, held) = ui
-        .ctx()
-        .data(|d| d.get_temp::<(bool, bool)>(key))
-        .unwrap_or_default();
+    let was: Pointer = ui.ctx().data(|d| d.get_temp(key)).unwrap_or_default();
     let over = ui.rect_contains_pointer(rect);
-    let (down, up, at) = ui.input(|i| {
+    let (pressed, down, at) = ui.input(|i| {
         let pointer = &i.pointer;
-        (
-            pointer.primary_pressed(),
-            pointer.primary_released(),
-            pointer.interact_pos(),
-        )
+        // (Pressed and let go between two frames is both.)
+        let down = pointer.primary_down() && !pointer.primary_released();
+        (pointer.primary_pressed(), down, pointer.interact_pos())
     });
-    let at = at.map(|p| p - rect.min).unwrap_or_default();
-    let place = || json!([at.x.round(), at.y.round()]);
-    let mut now = (over, held);
-    if over != was {
-        tell(if over { "mouseover" } else { "mouseout" }, place());
-    }
-    if presses && over && down {
-        now.1 = true;
-        tell("mousedown", place());
-    }
-    if now.1 && up {
-        now.1 = false;
-        // (A click says so, too, and may close the window.)
-        if !clicked {
-            tell("mouseup", place());
+    let at = at.map_or(was.at, |p| (p - rect.min).round());
+    let mut now = was;
+    for kind in now.news((over, at), (pressed, down)) {
+        let wanted = match kind {
+            "mousemove" => moves,
+            "mousedown" => presses,
+            // (A click says so, too, and may close the window.)
+            "mouseup" => presses && !clicked,
+            _ => true,
+        };
+        if wanted {
+            tell(kind, json!([at.x, at.y]));
         }
     }
-    if now != (was, held) {
+    if now != was {
         ui.ctx().data_mut(|d| d.insert_temp(key, now));
     }
 }
@@ -1056,6 +1109,8 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                 let event = json!({"id": id, "kind": kind, "value": value, "modifiers": modifiers});
                 send(cx, window, event);
             };
+            let listens = (node["presses"] == true, node["moves"] == true);
+            let hears = node["hover"] == true || listens.0 || listens.1;
             // (A script's 12 is the size of the texts around it.)
             let body = egui::TextStyle::Body.resolve(ui.style()).size;
             let font = node["font"]["size"].as_f64().map(|size| {
@@ -1150,10 +1205,8 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         let has = node["type"] == "dialog" || focus_inside(ui, rect);
                         tell_keys(ui, has, |kind, key| event(cx, kind, key));
                     }
-                    if node["hover"] == true || node["presses"] == true {
-                        follow(ui, rect, node["presses"] == true, false, |kind, at| {
-                            event(cx, kind, at)
-                        });
+                    if hears {
+                        follow(ui, rect, listens, false, |kind, at| event(cx, kind, at));
                     }
                     return;
                 }
@@ -1281,6 +1334,7 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         true => egui::Align::Min,
                         false => egui::Align::Center,
                     })
+                    .margin(egui::Margin::symmetric(8, 2))
                     .password(node["password"] == true)
                     .interactive(node["readonly"] != true);
                     if let Some(s) = fixed {
@@ -1326,11 +1380,8 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         .chain(node["columns"]["titles"].as_array())
                         .map(Vec::len)
                         .max();
-                    let choices = |ui: &mut egui::Ui| {
-                        let widths = column_widths(node, count.unwrap_or(1), ui.available_width());
-                        if let Some(titles) = node["columns"]["titles"].as_array() {
-                            row(ui, titles, &widths, false, true);
-                        }
+                    let widths = column_widths(node, count.unwrap_or(1), ui.available_width());
+                    let mut choices = |ui: &mut egui::Ui| {
                         for (i, item) in items.iter().enumerate() {
                             if item.is_null() {
                                 ui.separator();
@@ -1376,18 +1427,51 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         }
                     };
                     if node["type"] != "dropdownlist" {
-                        egui::ScrollArea::vertical()
-                            .auto_shrink(false)
-                            .show(ui, choices);
+                        // The titles are above the box with the rows (AE).
+                        if node["columns"].is_object() {
+                            ui.spacing_mut().item_spacing.y = 0.;
+                        }
+                        if let Some(titles) = node["columns"]["titles"].as_array() {
+                            row(ui, titles, &widths, false, true);
+                        }
+                        let well = ui.available_rect_before_wrap();
+                        ui.painter().rect(
+                            well,
+                            look::PANEL_RADIUS,
+                            look::FIELD,
+                            egui::Stroke::new(1., look::PANEL_BORDER),
+                            egui::StrokeKind::Inside,
+                        );
+                        let inside = egui::UiBuilder::new().max_rect(well.shrink(1.));
+                        ui.scope_builder(inside, |ui| {
+                            egui::ScrollArea::vertical()
+                                .auto_shrink(false)
+                                .show(ui, &mut choices)
+                        });
                     } else {
-                        let value = selected
-                            .and_then(|i| items.get(i))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        egui::ComboBox::from_id_salt("choices")
-                            .width(ui.available_width())
-                            .selected_text(value)
-                            .show_ui(ui, choices);
+                        // (A line between items counts among them for the script.)
+                        let shown: Vec<usize> =
+                            (0..items.len()).filter(|i| !items[*i].is_null()).collect();
+                        let of = |i: usize| shown.iter().position(|n| *n == i);
+                        let mut chosen = selected.and_then(of).unwrap_or(usize::MAX);
+                        let entries: Vec<_> = (items.iter())
+                            .map(|item| match item.as_str() {
+                                Some(text) => bae_ui::dialog::Choice::Item(text),
+                                None => bae_ui::dialog::Choice::Separator,
+                            })
+                            .collect();
+                        let size = fixed.unwrap_or(egui::vec2(ui.available_width(), 27.));
+                        let r = bae_ui::dialog::dropdown_sized(
+                            ui,
+                            "choices",
+                            &mut chosen,
+                            &entries,
+                            size,
+                        );
+                        if r.changed() {
+                            event(cx, "onChange", json!(shown[chosen]));
+                        }
+                        response = Some(r);
                     }
                 }
                 "slider" | "scrollbar" | "progressbar" => {
@@ -1417,12 +1501,10 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                 _ => {}
             }
             paint(ui, window, place, own.map_or(&[][..], Vec::as_slice));
-            if enabled && (node["hover"] == true || node["presses"] == true) {
+            if enabled && hears {
                 let rect = response.as_ref().map_or(place, |r| r.rect);
                 let clicked = response.as_ref().is_some_and(egui::Response::clicked);
-                follow(ui, rect, node["presses"] == true, clicked, |kind, at| {
-                    event(cx, kind, at)
-                });
+                follow(ui, rect, listens, clicked, |kind, at| event(cx, kind, at));
             }
             let Some(r) = response else {
                 return;
@@ -1497,6 +1579,33 @@ mod tests {
             dragged(|size| size, vec2(100., 100.)),
             (0, vec2(100., 100.))
         );
+    }
+
+    /// A handle dragged out of its control and let go there; one let go while the script was
+    /// away; a hand faster than the window.
+    #[test]
+    fn a_control_hears_where_the_pointer_is_until_it_lets_go() {
+        let mut p = Pointer::default();
+        let mut hears = |x: f32, y: f32, pressed: bool, down: bool| {
+            let over = (0. ..120.).contains(&x) && (0. ..40.).contains(&y);
+            p.news((over, vec2(x, y)), (pressed, down)).join(" ")
+        };
+        assert_eq!(hears(-5., 10., false, false), "");
+        assert_eq!(hears(5., 10., false, false), "mouseover mousemove");
+        assert_eq!(hears(5., 10., false, false), "");
+        assert_eq!(hears(30., 10., true, true), "mousemove mousedown");
+        assert_eq!(hears(30., 10., false, true), "");
+        assert_eq!(hears(90., 12., false, true), "mousemove");
+        assert_eq!(hears(-20., -8., false, true), "mouseout mousemove");
+        assert_eq!(hears(-30., -8., false, true), "mousemove");
+        assert_eq!(hears(-31., -8., false, false), "mousemove mouseup");
+        assert_eq!(hears(-40., -8., false, false), "");
+        // Pressed beside it, and dragged over it: not its own.
+        assert_eq!(hears(-40., -8., true, true), "");
+        assert_eq!(hears(10., 10., false, true), "mouseover mousemove");
+        assert_eq!(hears(10., 10., false, false), "");
+        // Pressed and let go between two frames.
+        assert_eq!(hears(10., 10., true, false), "mousedown mouseup");
     }
 
     /// The script of a docked panel hears of its place at first, too.
@@ -1595,5 +1704,63 @@ mod tests {
         let most = if cfg!(debug_assertions) { 40 } else { 2 };
         assert!(first.as_millis() < most && again.as_millis() < most);
         assert_eq!(ctx.memory_mut(|m| m.caches.cache::<Cuts>().len()), 1);
+    }
+
+    /// The panels of scripts are below everything else in the Window menu: those in the folder of
+    /// After Effects by their names among the two that come with it, then the user's own by theirs
+    /// (AE 26.2.1); what a plug-in puts at the top stays there.
+    #[test]
+    fn scripts_panels_are_last_in_the_window_menu() {
+        use bae_ui::menu::{MenuEntry, MenuPos};
+
+        let (panels, menu) = (bae_app::Registry::new(), bae_app::Registry::new());
+        let (owner, windows) = (bae_app::Owner::Core, ScriptWindows::default());
+        // (Theirs are there before the program's own.)
+        for (name, with_ae) in [
+            ("a2.jsx", false),
+            ("a10.jsx", false),
+            ("B.jsx", false),
+            ("Zoom.jsx", true),
+            ("Motion Tools 2.jsxbin", true),
+        ] {
+            let path = name.into();
+            let file = PanelFile { path, with_ae };
+            register_panel(&panels, &menu, &owner, &windows, &file);
+        }
+        let top = bae_ui::MenuItemSpec::new(&["Window"], "A plug-in's", "plugin.command");
+        let top = top.at(vec![MenuPos::new(0, -10_000)]);
+        for (id, item) in crate::menus::items()
+            .into_iter()
+            .chain([("top".into(), top)])
+        {
+            menu.register(owner.clone(), id, item).unwrap();
+        }
+        let tree = bae_ui::menu::build_menus_localized(
+            &menu.snapshot(),
+            crate::menus::WORKSPACE,
+            &str::to_owned,
+        );
+        let window = &tree
+            .menus
+            .iter()
+            .find(|(top, _)| top == "Window")
+            .unwrap()
+            .1;
+        let titles = window.iter().map(|entry| match entry {
+            MenuEntry::Item { spec, .. } => &spec.title[..],
+            MenuEntry::Separator => "---",
+            MenuEntry::Submenu { title, .. } => title,
+        });
+        let titles: Vec<&str> = titles.collect();
+        assert_eq!(titles[..2], ["A plug-in's", "Workspace"]);
+        let last = titles.iter().rposition(|t| *t == "---").unwrap();
+        assert_eq!(titles[last - 1], "Timeline");
+        let mut scripts = vec!["Motion Tools 2.jsxbin", "Zoom.jsx"];
+        if !cfg!(target_os = "macos") {
+            scripts.extend(["Create Nulls From Paths.jsx", "VR Comp Editor.jsx"]);
+            scripts.sort_unstable();
+        }
+        scripts.extend(["B.jsx", "a10.jsx", "a2.jsx"]);
+        assert_eq!(titles[last + 1..], scripts);
     }
 }

@@ -61,6 +61,7 @@ mod color;
 mod default_camera;
 mod ffx;
 mod ffx_write;
+mod font_axes;
 mod font_records;
 mod footage_colors;
 mod found;
@@ -68,6 +69,7 @@ mod legacy;
 mod liquify;
 pub(crate) mod lumetri;
 mod open_comps;
+mod packet;
 mod paint;
 mod pard;
 mod path_names;
@@ -88,10 +90,12 @@ pub use ffx::{
     is_ffx, read_ffx,
 };
 pub use ffx_write::{FfxPart, write_ffx};
+pub(crate) use font_axes::kept as kept_font_axis;
 pub use font_records::{FontRecord, FontRecords, plainly_named_texts, with_font_records};
 pub use found::FoundFootage;
 pub use lumetri::place_luts;
 pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
+pub use packet::with_packet;
 pub use pard::is_pseudo;
 pub use update::{mended, patch, save_aep};
 pub use verify::{Missing, ReadBack, missing};
@@ -952,6 +956,7 @@ pub fn effect_definitions(bytes: &[u8]) -> Result<HashMap<String, bae_model::Eff
 pub fn read_aep(bytes: &[u8], file_name: &str) -> Result<Interchange, Error> {
     let mut doc = read_as_named(bytes, file_name)?;
     path_names::restore(&mut doc, bytes);
+    packet::restore(&mut doc, bytes);
     Ok(doc)
 }
 
@@ -2295,6 +2300,10 @@ fn text_animator(
                     }
                     at.member(&p, pc, &[&m], &mut spec, report);
                     let key = names::encode_names(&[m.as_str(), p.as_str()]);
+                    if p.starts_with(font_axes::PROPERTY) {
+                        font_axes::read(&key, &p, pc, c, &mut spec);
+                        continue;
+                    }
                     if pc.child(b"tdsb").is_none()
                         && let Some(a) = spec.attrs.get(&key)
                         && let Some(map) = names::decode(&key)
@@ -3621,7 +3630,8 @@ const PARAM_NO_VALUE: &[u8] = &[9, 13, 14, 15];
 /// An effect parameter stream's number and BAE attribute: "<effect
 /// matchName>-0007" is parameter 7, "…--9999990" (a plug-in's hidden
 /// parameter) -9999990, and numbers of any length. Negative numbers key as
-/// their 32 bits, as the plug-in runner keys AE's ids.
+/// their 32 bits, as the plug-in runner keys AE's ids. (An effect's name can
+/// end with a `-`, too: "…--0007" is 7, -7 would be "…--007".)
 fn param_key(mn: &str) -> Option<(i32, String)> {
     let mut named = (puppet::PARAMS.iter())
         .chain(&paint::PARAMS)
@@ -3634,7 +3644,11 @@ fn param_key(mn: &str) -> Option<(i32, String)> {
         return None;
     }
     let n: i64 = digits.parse().ok()?;
-    let id = i32::try_from(if head.ends_with('-') { -n } else { n }).ok()?;
+    let id = if head.ends_with('-') && !(digits.len() == 4 && digits.starts_with('0')) {
+        i32::try_from(-n).ok()?
+    } else {
+        u32::try_from(n).ok()? as i32
+    };
     Some((id, bae_model::effect::param_attr(id as u32)))
 }
 

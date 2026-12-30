@@ -33,6 +33,12 @@ impl AppModule for UpdateCliModule {
                         .action(ArgAction::SetTrue)
                         .help("Only say whether there is one"),
                 )
+                .arg(
+                    Arg::new("official")
+                        .long("official")
+                        .action(ArgAction::SetTrue)
+                        .help("Also replace a copy that was changed, and keep that one"),
+                )
             })
             .with_run(move |ctx| {
                 let downloads = ctx.app.resource::<AppDirs>();
@@ -41,6 +47,7 @@ impl AppModule for UpdateCliModule {
                     &product(),
                     downloads.join("updates"),
                     ctx.matches.get_flag("check"),
+                    ctx.matches.get_flag("official"),
                 );
                 done.map_err(|problem| anyhow::anyhow!(problem.sentence()))?;
                 Ok(ExitCode::SUCCESS)
@@ -51,7 +58,12 @@ impl AppModule for UpdateCliModule {
     }
 }
 
-fn update(product: &Product, downloads: PathBuf, check: bool) -> Result<(), Problem> {
+fn update(
+    product: &Product,
+    downloads: PathBuf,
+    check: bool,
+    official: bool,
+) -> Result<(), Problem> {
     let say = |text: &str, version: crate::Version| {
         println!(
             "{}",
@@ -67,6 +79,14 @@ fn update(product: &Product, downloads: PathBuf, check: bool) -> Result<(), Prob
         return Ok(());
     };
     say("{name} {version} is there. What is new: {page}", version);
+    let own = crate::Place::of(product, &exe).ok();
+    let own = own.filter(|place| place.changed().is_some());
+    if own.is_some() && !official {
+        println!(
+            "{}",
+            tr("This copy was changed. `bae update --official` replaces it and keeps yours.")
+        );
+    }
     if check {
         return Ok(());
     }
@@ -83,8 +103,17 @@ fn update(product: &Product, downloads: PathBuf, check: bool) -> Result<(), Prob
         }
     };
     let go_on = crate::Go::default();
-    crate::ready(product, &exe, &downloads, version, &go_on, &progress)?;
+    crate::ready(
+        product, &exe, &downloads, version, official, &go_on, &progress,
+    )?;
+    let kept = own.map(|place| place.free(&crate::own::name(product)));
     crate::install_now(product, &exe, &Then::Try)?;
+    if let Some(kept) = kept {
+        println!(
+            "{}",
+            tr("Yours is kept in {folder}.").replace("{folder}", &kept.display().to_string())
+        );
+    }
     say(
         "It is checked. {name} {version} is in place in a moment, when this command has ended.",
         version,
@@ -93,6 +122,11 @@ fn update(product: &Product, downloads: PathBuf, check: bool) -> Result<(), Prob
 }
 
 const ZH: &[(&str, &str)] = &[
+    ("Yours is kept in {folder}.", "原来的留在 {folder}。"),
+    (
+        "This copy was changed. `bae update --official` replaces it and keeps yours.",
+        "你这份是改过的。用 `bae update --official` 换成官方版，原来的会留一份。",
+    ),
     (
         "{name} {version} is the newest version.",
         "{name} {version} 已经是最新版。",

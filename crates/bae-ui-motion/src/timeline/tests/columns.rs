@@ -119,7 +119,7 @@ fn column_menu_shows_the_actual_out_frame_and_header_drag_changes_layout() {
     assert!((locate(&h, "0:00:02:29").x - cell.x).abs() < 1.0);
     // Narrow just the outline, then move its scrollbar: the ruler and bars stay put.
     let boundary = tl.last_axis.unwrap().left;
-    let split = pos2(boundary - 1.0, 340.0);
+    let split = pos2(boundary - 1.0, header.y);
     h.drag(&mut tl, split, split - vec2(190.0, 0.0), Modifiers::NONE);
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     let axis = tl.last_axis.unwrap();
@@ -324,6 +324,37 @@ fn a_click_on_a_layers_times_opens_their_dialogs() {
             _ => "TimeStretch(",
         };
         assert!(open.contains(wanted), "{column:?}: {open}");
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    }
+}
+
+/// Left of the line to the time graph a press in a layer's row does nothing, right of it a layer
+/// that begins there is trimmed: the width of the columns is not in the way (AE 26.2.1).
+#[test]
+fn the_line_is_not_in_the_way_of_an_in_point() {
+    let mut h = H::new();
+    let mut tl = TimelinePanel {
+        zoom: 0.5,
+        ..Default::default()
+    };
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let (axis, first) = (tl.last_axis.unwrap(), Time::from_seconds(4.0));
+    let span = json!({"layers": [h.layer.clone()], "in_point": first});
+    h.run("layer.trim", span);
+    tl.scroll = first + Time((7.0 * axis.per_point()) as i64);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert!((tl.last_bars[0].1.left() - axis.left).abs() < 0.1);
+    let row = tl.last_bars[0].1.center().y;
+    for (x, trims) in [(-3.0, false), (0.5, true), (3.0, true)] {
+        let from = pos2(axis.left + x, row);
+        let made = h.drag(&mut tl, from, from + vec2(60.0, 0.0), Modifiers::NONE);
+        assert_eq!(tl.last_axis.unwrap().left, axis.left, "at {x}");
+        assert_eq!(
+            !made.invocations.is_empty(),
+            trims,
+            "at {x}: {:?}",
+            made.invocations
+        );
         h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     }
 }

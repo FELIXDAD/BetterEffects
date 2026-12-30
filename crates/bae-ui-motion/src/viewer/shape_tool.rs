@@ -24,7 +24,7 @@ use super::overlay;
 use crate::common;
 use crate::render::View;
 use crate::session::{Pending, SharedSession};
-use crate::tools::{FillRequest, PaintKind, SharedTools, Tool, ToolOptions};
+use crate::tools::{FillRequest, SharedTools, Tool, ToolOptions};
 
 /// Where a drawn shape goes (AE-SHP-051).
 #[derive(Clone, Debug, PartialEq)]
@@ -355,10 +355,6 @@ impl ShapeDrag {
     }
 }
 
-fn paint_json(p: &crate::tools::Paint) -> Option<serde_json::Value> {
-    (p.kind != PaintKind::None).then(|| json!({"color": p.color, "opacity": p.opacity}))
-}
-
 /// Create the shape or mask `g` (target space) for `target`; new shape layers are
 /// selected once they exist. Returns the layer that gets it (for a new layer, the
 /// path it will have).
@@ -461,13 +457,11 @@ fn add_paint(
     options: &ToolOptions,
 ) {
     obj.insert("bezier".into(), json!(bezier));
-    if let Some(f) = paint_json(&options.fill) {
-        obj.insert("fill".into(), f);
-    }
-    if let Some(mut s) = paint_json(&options.stroke) {
-        s["width"] = json!(options.stroke_width);
-        obj.insert("stroke".into(), s);
-    }
+    // (With None both are there, but off, as in AE.)
+    let mut stroke = options.stroke.of_new_shape();
+    stroke["width"] = json!(options.stroke_width);
+    obj.insert("fill".into(), options.fill.of_new_shape());
+    obj.insert("stroke".into(), stroke);
 }
 
 /// Size of a layer's own pixels (solid, footage, pre-comp source) in layer space;

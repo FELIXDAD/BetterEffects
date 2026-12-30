@@ -2,10 +2,11 @@
 
 use bae_anim::glam::DVec3;
 use bae_anim::{
-    EvalError, EvaluatedComp, Evaluator, LayerSource, TrackMatte, evaluate_attribute, evaluate_comp,
+    EvalError, EvaluatedComp, Evaluator, LayerSource, Sampled, TrackMatte, evaluate_attribute,
+    evaluate_comp,
 };
 use bae_model::{
-    AttrSpec, AuthorId, BezierPath, FrameRate, Keyframe, Op, PrimPath, PrimType, Stage,
+    AttrSpec, AuthorId, BezierPath, Expression, FrameRate, Keyframe, Op, PrimPath, PrimType, Stage,
     TextDocument, Time, Transaction, Value,
 };
 
@@ -404,6 +405,77 @@ fn motion_sample_preserves_layer_transforms_without_expanding_children() {
             ..
         }
     ));
+}
+
+/// A shutter sample has what it is asked for as it is then, with the places of parents and what
+/// expressions read of other layers, and nothing of the layers it is not for.
+#[test]
+fn a_shutter_sample_has_what_it_is_for() {
+    let written = |source: &str| AttrSpec {
+        expression: Some(Expression::new(source)),
+        ..AttrSpec::with_value(Value::Float(0.0))
+    };
+    let stage = stage(|b| {
+        let still = |b: &mut B<'_, '_>, name: &str, kind: &str| b.layer("/comps/main", name, kind);
+        let carrier = still(b, "carrier", "null");
+        let child = still(b, "child", "solid");
+        let words = still(b, "words", "text");
+        let said = Value::TextDocument(Box::new(TextDocument::new("said", "Arial", 20.0)));
+        let idle = still(b, "idle", "solid");
+        b.set(&carrier, "enabled", false)
+            .set(&idle, "enabled", false)
+            .set(&child, "parent", Value::PrimRef(p(&carrier)))
+            .set(&words, "text:source", said);
+        let turn = |from: f32| {
+            let end = Value::Float(90.0);
+            vec![
+                (0.0, Keyframe::linear(Value::Float(from.into()))),
+                (1.0, Keyframe::linear(end)),
+            ]
+        };
+        b.keys(&carrier, "transform:rotation", turn(0.0)).keys(
+            &idle,
+            "transform:rotation",
+            turn(30.0),
+        );
+        let reads = "thisComp.layer(\"idle\").transform.rotation + time";
+        b.0.apply(Op::SetAttr {
+            path: p(&child),
+            attr: "transform:rotation".into(),
+            spec: Some(written(reads)),
+        })
+        .unwrap();
+    });
+    let (mut eval, path) = (Evaluator::new(), p("/comps/main"));
+    let (at, frame) = (secs(0.5), secs(0.4));
+    let mut sample = |only: Option<&[Sampled]>| {
+        eval.evaluate_shutter(&stage, &path, (at, frame), &[], &[], only, None)
+            .unwrap()
+    };
+    let all = sample(None);
+    let place = Sampled {
+        place: true,
+        drawing: false,
+    };
+    let nothing = Sampled::default();
+    let some = sample(Some(&[nothing, place, Sampled::ALL, nothing]));
+    assert_eq!(
+        sample(Some(&[Sampled::ALL; 4])).layers[1].transform,
+        all.layers[1].transform
+    );
+    let [carrier, child, words, idle] = [0, 1, 2, 3].map(|i| (&some.layers[i], &all.layers[i]));
+    assert_eq!(child.0.world_matrix, child.1.world_matrix);
+    assert_eq!(child.0.transform.rotation.z, 60.5);
+    // Its parent is where it is then, asked for or not.
+    assert_eq!(carrier.0.world_matrix, carrier.1.world_matrix);
+    assert_eq!(
+        (&words.0.text, words.0.world_matrix),
+        (&words.1.text, words.1.world_matrix)
+    );
+    assert!(words.0.text.is_some());
+    assert_eq!(idle.0.transform.rotation.z, 0.0);
+    assert_ne!(idle.1.transform.rotation.z, 0.0);
+    assert!(!some.circular);
 }
 
 #[test]

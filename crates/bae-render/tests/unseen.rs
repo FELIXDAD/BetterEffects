@@ -376,6 +376,73 @@ fn a_hidden_precomp_is_there_for_whoever_uses_it() {
     }
 }
 
+/// With motion blur: what is hidden and used in some way is sampled while the shutter is open as
+/// ever, a parent moves what follows it, and nothing is sampled that nobody uses.
+#[test]
+fn a_hidden_layer_is_blurred_for_whoever_uses_it() {
+    fn find(comp: &RenderComp) -> Option<&bae_render::RenderLayer> {
+        comp.layers.iter().find_map(|l| match &l.content {
+            _ if l.path.as_str() == PRE => Some(l),
+            bae_render::LayerContent::Comp(inner) => find(inner),
+            _ => None,
+        })
+    }
+    for (what, make, needed) in USES {
+        let mut scene = Scene::new();
+        let [main, top, pre] = [&scene.main, &scene.top, &scene.pre].map(Clone::clone);
+        for prim in [&main, &top, &pre] {
+            scene.set(prim, "motion_blur", Value::Bool(true));
+        }
+        for (layer, from, to) in [(&pre, 20.0, 52.0), (&top, 25.0, 40.0)] {
+            for (seconds, x) in [(1.9, from), (2.1, to)] {
+                let at = Value::Vec3([x, 32.0, 0.0]);
+                let time = Time::from_seconds(seconds);
+                scene.b.key(layer, "transform:position", time, at).unwrap();
+            }
+        }
+        make(&mut scene);
+        let seen = Drawer::new(true).draw(&scene);
+        let whole = Drawer::new(false).draw(&scene);
+        assert!(seen.1 == whole.1, "{what}: another picture");
+        for (a, b) in seen.0.layers.iter().zip(&whole.0.layers) {
+            if a.path.as_str() != PRE {
+                assert_eq!(a.motion_samples, b.motion_samples, "{what}: {}", a.path);
+            }
+        }
+        let [seen, whole] = [&seen.0, &whole.0].map(|comp| find(comp).unwrap());
+        match needed {
+            true => assert_eq!(seen.motion_samples, whole.motion_samples, "{what}"),
+            false => assert!(seen.motion_samples.is_empty(), "{what}"),
+        }
+    }
+}
+
+/// What a circle of expressions gives goes by the layer it is asked of first: one that is
+/// hidden counts in the samples of the shutter as it does in the frame.
+#[test]
+fn expressions_in_a_circle_are_sampled_as_in_the_frame() {
+    let mut scene = Scene::new();
+    let [main, top, pre] = [&scene.main, &scene.top, &scene.pre].map(Clone::clone);
+    for prim in [&main, &top, &pre] {
+        scene.set(prim, "motion_blur", Value::Bool(true));
+    }
+    for (layer, other, by) in [(&top, "pre", 90.0), (&pre, "top", 40.0)] {
+        let circle = format!("thisComp.layer(\"{other}\").transform.rotation + {by} * time");
+        scene
+            .b
+            .expression(layer, "transform:rotation", &circle)
+            .unwrap();
+    }
+    let place = |only_seen| {
+        let (comp, _) = Drawer::new(only_seen).draw(&scene);
+        let top = comp.layers.iter().find(|l| l.path == top).unwrap();
+        (top.transform, top.motion_samples.clone())
+    };
+    let (seen, whole) = (place(true), place(false));
+    assert_eq!(seen, whole);
+    assert!(seen.1.len() > 1, "it turns while the shutter is open");
+}
+
 /// The very next frame after an edit is right, and what is not used any more is left out again.
 #[test]
 fn a_hidden_precomp_comes_and_goes_with_the_edit_that_says_so() {

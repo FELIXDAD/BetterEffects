@@ -2,6 +2,7 @@
 //! how far it is. The interface shows it, the command prints it.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -21,6 +22,9 @@ pub enum Status {
     /// Asked for, and there is none.
     Newest,
     Found(Version),
+    /// The same, and this copy is the user's own ([`Place::changed`]): nothing is downloaded
+    /// before they say so ([`Updater::replace`]).
+    OwnCopy(Version),
     /// `size` is 0 until it is known.
     Downloading {
         version: Version,
@@ -58,6 +62,8 @@ pub struct Updater {
     downloads: PathBuf,
     memory: PathBuf,
     status: Mutex<Status>,
+    /// The user wants BAE's own in the place of the copy they changed.
+    official: AtomicBool,
     go: Go,
     changed: Box<dyn Fn() + Send + Sync>,
 }
@@ -100,21 +106,30 @@ fn url_of(releases: &str, version: Version, file: &str) -> String {
 
 /// Downloads `version`, checks it and has it wait beside `exe`: what differs from the version
 /// that is installed, where there is such a package, or else the whole. `at` hears how far it is.
+/// A copy the user changed is left alone ([`Problem::OwnCopy`]), or with `official` kept beside.
 /// Which place it came from ([`Remembered::from`]); none where it was here already.
 pub fn ready(
     product: &Product,
     exe: &Path,
     downloads: &Path,
     version: Version,
+    official: bool,
     go: &Go,
     at: &dyn Fn(Status),
 ) -> Result<Option<String>, Problem> {
     let place = Place::of(product, exe)?;
+    let keep = place.changed().map(|what| {
+        tracing::info!("this copy was changed: {what}");
+        crate::own::name(product)
+    });
+    if keep.is_some() && !official {
+        return Err(Problem::OwnCopy);
+    }
     // It is there already: another BAE of this folder got it (`bae update`, or the one with the
     // window in the background).
     let there = |state: State| {
         let (from, to) = (product.version.to_string(), version.to_string());
-        state.phase == Phase::Ready && (state.from, state.to) == (from, to)
+        state.phase == Phase::Ready && (state.from, state.to) == (from, to) && state.keep == keep
     };
     if place.read_state().is_ok_and(|s| s.is_some_and(there)) {
         return Ok(None);
@@ -149,7 +164,14 @@ pub fn ready(
         tracing::info!("{file}: {size} bytes in {took:.1?} from {from}");
         at(Status::Checking(version));
         let began = Instant::now();
-        let unpacked = stage::unpack(product, &place, (&package, delta), version, go);
+        let unpacked = stage::unpack(
+            product,
+            &place,
+            (&package, delta),
+            version,
+            keep.as_deref(),
+            go,
+        );
         match &unpacked {
             Ok(()) => tracing::info!("{version} waits, {:.1?} later", began.elapsed()),
             Err(_) => place.clear(),
@@ -158,6 +180,10 @@ pub fn ready(
         unpacked.map(|()| Some(from))
     };
     let [delta, whole] = &names;
+    // (What differs from BAE's own is made for that.)
+    if keep.is_some() {
+        return one(whole, false);
+    }
     match one(delta, true) {
         Ok(from) => Ok(from),
         // (The whole one would not go better.)
@@ -240,8 +266,16 @@ fn fetch_signed(
 pub fn install_now(product: &Product, exe: &Path, then: &Then) -> Result<(), Problem> {
     let place = Place::of(product, exe)?;
     let state = place.state().map_err(|e| Problem::of(&e, &place.root))?;
-    if state.is_none_or(|s| s.phase != Phase::Ready) {
+    if state.as_ref().is_none_or(|s| s.phase != Phase::Ready) {
         return Err(Problem::Other("no version waits".into()));
+    }
+    // It was changed since: nobody was asked about that.
+    if state.is_some_and(|s| s.keep.is_none())
+        && let Some(what) = place.changed()
+    {
+        tracing::info!("this copy was changed: {what}");
+        place.clear();
+        return Err(Problem::OwnCopy);
     }
     // (Its own processes for plug-ins end with it.)
     let running = bae_platform::process::run_from(&place.root);
@@ -284,6 +318,7 @@ impl Updater {
             downloads: dirs.cache.join("updates"),
             memory: dirs.state_file("updates.json"),
             status: Mutex::default(),
+            official: AtomicBool::new(false),
             go: Go::default(),
             changed: Box::new(changed),
         })
@@ -354,6 +389,7 @@ impl Updater {
         }
         let before = self.status();
         self.set(Status::Looking);
+        self.official.store(false, Ordering::Relaxed);
         let this = self.clone();
         self.thread("bae-update-look", move || {
             let found = newest_from(&this.product, &this.exe);
@@ -370,6 +406,11 @@ impl Updater {
                     if skipped && !asked {
                         return this.set(Status::Idle);
                     }
+                    let place = Place::of(&this.product, &this.exe).ok();
+                    if let Some(what) = place.and_then(|place| place.changed()) {
+                        tracing::info!("{version} is there; this copy was changed: {what}");
+                        return this.set(Status::OwnCopy(version));
+                    }
                     this.set(Status::Found(version));
                     if install {
                         this.download(version);
@@ -384,7 +425,7 @@ impl Updater {
                     tracing::info!("no look for a new version: {problem:?}");
                     // (What was there to see stays.)
                     this.set(match before {
-                        Status::Found(_) => before,
+                        Status::Found(_) | Status::OwnCopy(_) => before,
                         _ => Status::Idle,
                     });
                 }
@@ -395,6 +436,12 @@ impl Updater {
     /// While `hold`, nothing is downloaded, unpacked or made: BAE plays, renders or saves.
     pub fn hold(&self, hold: bool) {
         self.go.hold(hold);
+    }
+
+    /// [`Self::download`] for a copy the user changed: they want BAE's own. Theirs is kept.
+    pub fn replace(self: &Arc<Self>, version: Version) {
+        self.official.store(true, Ordering::Relaxed);
+        self.download(version);
     }
 
     /// Downloads `version` and has it wait.
@@ -413,6 +460,7 @@ impl Updater {
                 &this.exe,
                 &this.downloads,
                 version,
+                this.official.load(Ordering::Relaxed),
                 &this.go,
                 &at,
             );
@@ -422,6 +470,7 @@ impl Updater {
             this.set(match done {
                 Ok(_) => Status::Ready(version),
                 Err(Problem::Stopped) => Status::Idle,
+                Err(Problem::OwnCopy) => Status::OwnCopy(version),
                 Err(problem) => {
                     tracing::warn!("{version} is not installed: {problem:?}");
                     Status::Failed {
@@ -471,4 +520,7 @@ impl Updater {
     }
 }
 
-pub(crate) const ZH: &[(&str, &str)] = &[("it does not answer", "没有反应")];
+pub(crate) const ZH: &[(&str, &str)] = &[
+    ("it does not answer", "没有反应"),
+    ("{name} {version} (changed)", "{name} {version}（改过的）"),
+];

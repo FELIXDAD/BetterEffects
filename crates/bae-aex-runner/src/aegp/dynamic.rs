@@ -2,8 +2,10 @@
 //! trees of the comp's layers as BAE sent them with the frame
 //! ([`bae_aex_host::ipc::CompLayer::tree`]). A plug-in that walks a layer
 //! BAE sent no tree for makes the frame render again with the trees
-//! (BAE learns the plug-in walks layers). Trees change only through AE's
-//! own edits, which BAE does not take from plug-ins: those are refused.
+//! (BAE learns the plug-in walks layers). In idle time and while the user
+//! works with the plug-in any layer's tree is there, and changed through
+//! BAE's scripting ([`super::scene`]); while a frame is drawn that is
+//! refused, as AE does.
 
 // SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
 #![allow(clippy::unnecessary_cast)]
@@ -14,8 +16,8 @@ use std::sync::Mutex;
 use after_effects_sys as ae;
 use bae_aex_host::ipc::{LayerDetail, StreamGroup};
 
-use super::streams::{StreamRef, new_stream, stream};
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, ok};
+use super::streams::{StreamRef, new_stream, on_stream, stream};
+use super::{STUB_SLOTS, Stub, bad, by_name, draws, fresh, idle, locked, ok, scene};
 use crate::host::tree::{HIDDEN_TOO, TreeEntry};
 use crate::host::{FrameCall, When, running};
 
@@ -43,10 +45,11 @@ pub(super) fn entry(frame: &FrameCall, layer: u32, index: u32) -> Option<&TreeEn
 /// runner gave out.
 unsafe fn node<'a>(h: ae::AEGP_StreamRefH) -> Option<(&'a TreeEntry, u32, u32)> {
     // SAFETY: as the caller accepts.
-    let (frame, s) = unsafe { (frame()?, stream(h)?) };
-    let StreamRef::Tree { layer, index } = s else {
+    let StreamRef::Tree { layer, index } = (unsafe { stream(h) })? else {
         return None;
     };
+    // SAFETY: as the caller accepts.
+    let frame = unsafe { scene::frame_of(layer) }?;
     Some((entry(frame, layer, index)?, layer, index))
 }
 
@@ -117,12 +120,15 @@ unsafe extern "C" fn for_layer(
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(out) };
-    // SAFETY: called in a command; layer handles are `When`s first.
-    let (Some(frame), Some(when)) = (unsafe { frame() }, unsafe { layer.cast::<When>().as_ref() })
-    else {
+    // SAFETY: layer handles are `When`s first.
+    let Some(when) = (unsafe { layer.cast::<When>().as_ref() }) else {
         return bad();
     };
     let id = when.layer.id;
+    // SAFETY: called in a command or an idle hook.
+    let Some(frame) = (unsafe { scene::frame_of(id) }) else {
+        return bad();
+    };
     if tree(frame, id).is_none_or(<[TreeEntry]>::is_empty) {
         frame.want_layers(LayerDetail::Trees);
         return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
@@ -146,7 +152,7 @@ unsafe extern "C" fn depth(h: ae::AEGP_StreamRefH, out: *mut ae::A_long) -> ae::
         return bad();
     };
     // SAFETY: as above.
-    let Some(tree) = (unsafe { frame() }).and_then(|f| tree(f, layer)) else {
+    let Some(tree) = (unsafe { scene::frame_of(layer) }).and_then(|f| tree(f, layer)) else {
         return bad();
     };
     let mut d = 0;
@@ -259,7 +265,7 @@ unsafe extern "C" fn by_match_name(
     // SAFETY: as above.
     let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
     // SAFETY: as above.
-    let Some(tree) = (unsafe { frame() }).and_then(|f| tree(f, layer)) else {
+    let Some(tree) = (unsafe { scene::frame_of(layer) }).and_then(|f| tree(f, layer)) else {
         return bad();
     };
     let found = e
@@ -323,7 +329,7 @@ unsafe extern "C" fn parent(
 }
 
 /// AEGP_GetStreamIndexInParent: of a member of an indexed group; AE (26.2.1) says error 3
-/// for others.
+/// for others, and 0.
 unsafe extern "C" fn index_in_parent(h: ae::AEGP_StreamRefH, out: *mut ae::A_long) -> ae::A_Err {
     // SAFETY: called in a command; the plug-in's handle.
     let Some((e, layer, index)) = (unsafe { placed(h) }) else {
@@ -332,8 +338,10 @@ unsafe extern "C" fn index_in_parent(h: ae::AEGP_StreamRefH, out: *mut ae::A_lon
     // SAFETY: as above.
     let siblings = e
         .parent
-        .and_then(|p| unsafe { frame() }.and_then(|f| entry(f, layer, p)));
-    if siblings.is_some_and(|p| p.group != StreamGroup::Indexed) {
+        .and_then(|p| unsafe { scene::frame_of(layer) }.and_then(|f| entry(f, layer, p)));
+    if siblings.is_none_or(|p| p.group != StreamGroup::Indexed) {
+        // SAFETY: the plug-in's out value.
+        unsafe { put(out, 0) };
         return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err);
     }
     match siblings.and_then(|p| p.children.iter().position(|&c| c == index)) {
@@ -353,14 +361,324 @@ unsafe extern "C" fn is_modified(h: ae::AEGP_StreamRefH, out: *mut ae::A_Boolean
     }
 }
 
-/// AEGP_CanAddStream: plug-ins change no layer's properties in BAE.
+/// The ASCII name at `name`.
+///
+/// # Safety
+/// It is null or ends in NUL.
+unsafe fn named(name: *const c_char) -> Option<String> {
+    // SAFETY: as the caller accepts.
+    let name = (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) })?;
+    Some(name.to_string_lossy().into_owned())
+}
+
+/// Runs the ExtendScript `body` with `p` the property (or group) stream `h` is: what it
+/// returns. Refused while a frame is drawn.
+///
+/// # Safety
+/// `h` is null or a stream the plug-in has; called in a command or an idle hook.
+unsafe fn on(h: ae::AEGP_StreamRefH, body: &str) -> Result<String, ae::A_Err> {
+    if draws() {
+        return Err(locked());
+    }
+    // SAFETY: as the caller accepts.
+    let s = unsafe { stream(h) }.ok_or_else(bad)?;
+    on_stream(s, body)
+}
+
+/// [`on`], for what says a place in the group: a number.
+///
+/// # Safety
+/// As [`on`].
+unsafe fn place_of(h: ae::AEGP_StreamRefH, body: &str) -> Result<u32, ae::A_Err> {
+    // SAFETY: as the caller accepts.
+    let said = unsafe { on(h, body) }?;
+    said.trim().parse().map_err(|_| bad())
+}
+
+/// Whether stream `h` is a group whose members count: AE (26.2.1) adds to no other.
+///
+/// # Safety
+/// As [`on`].
+unsafe fn counts(h: ae::AEGP_StreamRefH) -> bool {
+    // SAFETY: as the caller accepts.
+    unsafe { node(h) }.is_some_and(|(e, ..)| e.group == StreamGroup::Indexed)
+}
+
+/// AEGP_CanAddStream: never while a frame is drawn.
 unsafe extern "C" fn can_add(
-    _: ae::AEGP_StreamRefH,
-    _: *const c_char,
+    group: ae::AEGP_StreamRefH,
+    name: *const c_char,
     out: *mut ae::A_Boolean,
 ) -> ae::A_Err {
+    // SAFETY: the plug-in's stream and out value.
+    if draws() || !unsafe { counts(group) } {
+        // SAFETY: as above.
+        return unsafe { put(out, 0) };
+    }
+    // SAFETY: the plug-in's name.
+    let Some(name) = (unsafe { named(name) }) else {
+        return bad();
+    };
+    let body = format!(
+        "return String(!!p.canAddProperty({}));",
+        idle::quoted(&name)
+    );
+    // SAFETY: the plug-in's stream.
+    match unsafe { on(group, &body) } {
+        // SAFETY: the plug-in's out value.
+        Ok(text) => unsafe { put(out, (text.trim() == "true").into()) },
+        Err(e) => e,
+    }
+}
+
+/// AEGP_AddStream: a member of an indexed group.
+unsafe extern "C" fn add(
+    _: ae::AEGP_PluginID,
+    group: ae::AEGP_StreamRefH,
+    name: *const c_char,
+    out: *mut ae::AEGP_StreamRefH,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's out value (or null) and name.
+    let (out, name) = unsafe { (fresh(out), named(name)) };
+    let Some(name) = name else { return bad() };
+    // SAFETY: the plug-in's stream.
+    if !draws() && !unsafe { counts(group) } {
+        return bad();
+    }
+    let body = format!(
+        "return String(p.addProperty({}).propertyIndex - 1);",
+        idle::quoted(&name)
+    );
+    // SAFETY: the plug-in's stream.
+    let place = match unsafe { place_of(group, &body) } {
+        Ok(place) => place,
+        Err(e) => return e,
+    };
+    let Some(out) = out else { return ok() };
+    // SAFETY: as above.
+    let Some((group, layer, _)) = (unsafe { node(group) }) else {
+        return bad();
+    };
+    // SAFETY: as above.
+    let tree = unsafe { scene::frame_of(layer) }.and_then(|f| tree(f, layer));
+    let there = |c: &&u32| tree.is_some_and(|t| t[**c as usize].match_name == *name.as_str());
+    let at = group.children.get(place as usize).filter(there);
+    match at.or_else(|| group.children.iter().rfind(there)) {
+        Some(&index) => {
+            *out = new_stream(StreamRef::Tree { layer, index });
+            ok()
+        }
+        None => bad(),
+    }
+}
+
+/// AEGP_DeleteStream.
+unsafe extern "C" fn delete(h: ae::AEGP_StreamRefH) -> ae::A_Err {
+    // SAFETY: the plug-in's stream.
+    let (done, node) = unsafe { (on(h, "p.remove();"), super::streams::node(h)) };
+    if let Err(e) = done {
+        return e;
+    }
+    if let Some((node, (_, at))) = node.and_then(|n| Some((n, scene::place(n)?))) {
+        scene::taken(node, at as u32);
+    }
+    ok()
+}
+
+/// AEGP_ReorderStream.
+unsafe extern "C" fn reorder(h: ae::AEGP_StreamRefH, to: ae::A_long) -> ae::A_Err {
+    let Ok(to) = u32::try_from(to) else {
+        return bad();
+    };
+    // SAFETY: the plug-in's stream.
+    let (done, node) = unsafe {
+        let body = format!("p.moveTo({});", to + 1);
+        (on(h, &body), super::streams::node(h))
+    };
+    if let Err(e) = done {
+        return e;
+    }
+    if let Some((node, (_, from))) = node.and_then(|n| Some((n, scene::place(n)?))) {
+        scene::carried(node, from as u32, to);
+    }
+    ok()
+}
+
+/// AEGP_DuplicateStream: the copy's place.
+unsafe extern "C" fn duplicate(
+    _: ae::AEGP_PluginID,
+    h: ae::AEGP_StreamRefH,
+    out: *mut ae::A_long,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's stream.
+    let made = unsafe { place_of(h, "return String(p.duplicate().propertyIndex - 1);") };
+    let place = match made {
+        Ok(place) => place,
+        Err(e) => return e,
+    };
+    // SAFETY: the plug-in's stream and out value (or null).
+    unsafe {
+        if let Some(node) = super::streams::node(h) {
+            scene::put_in(node, place);
+        }
+        if let Some(out) = fresh(out) {
+            *out = place as ae::A_long;
+        }
+    }
+    ok()
+}
+
+/// AEGP_GetNewStreamRefForMask.
+unsafe extern "C" fn for_mask(
+    _: ae::AEGP_PluginID,
+    mask: ae::AEGP_MaskRefH,
+    out: *mut ae::AEGP_StreamRefH,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's mask and out value.
+    match unsafe { (super::masks::property(mask, None), fresh(out)) } {
+        (Some(s), Some(out)) => {
+            *out = new_stream(s);
+            ok()
+        }
+        _ => bad(),
+    }
+}
+
+/// How the parts of a separated position are called in the tree.
+const PARTS: [&str; 3] = ["ADBE Position_0", "ADBE Position_1", "ADBE Position_2"];
+
+/// The streams with parts of their own: a layer's position (AEGP_IsSeparationLeader), and the
+/// parts (AEGP_IsSeparationFollower, `PART`). AE (26.2.1) says error 3 of a group.
+unsafe extern "C" fn separates<const PART: bool>(
+    h: ae::AEGP_StreamRefH,
+    out: *mut ae::A_Boolean,
+) -> ae::A_Err {
+    // SAFETY: called in a command; the plug-in's handle.
+    let name = unsafe { placed(h) }.map(|(e, ..)| &e.match_name);
+    // SAFETY: as above.
+    let layers = matches!(
+        unsafe { stream(h) },
+        Some(StreamRef::Layer { which: 1, .. })
+    );
+    // SAFETY: as above.
+    if unsafe { node(h) }.is_some_and(|(e, ..)| e.group != StreamGroup::Leaf) {
+        return crate::gaps::refused(ae::A_Err_PARAMETER as ae::A_Err);
+    }
+    let is = match name {
+        Some(name) if PART => PARTS.iter().any(|p| *name == *p),
+        Some(name) => *name == *"ADBE Position",
+        // SAFETY: as above.
+        None if unsafe { stream(h) }.is_some() => layers && !PART,
+        None => return bad(),
+    };
     // SAFETY: the plug-in's out value.
-    unsafe { put(out, 0) }
+    unsafe { put(out, is.into()) }
+}
+
+/// The layer of position `h`, and its parts in the layer's tree.
+///
+/// # Safety
+/// `h` is null or a stream the plug-in has; called in a command or an idle hook.
+unsafe fn parts(h: ae::AEGP_StreamRefH) -> Option<(u32, [u32; 3])> {
+    // SAFETY: as the caller accepts.
+    let (stream, node) = unsafe { (stream(h)?, node(h)) };
+    let place = node.is_some_and(|(e, ..)| e.match_name == *"ADBE Position");
+    let layer = match stream {
+        StreamRef::Layer { layer, which: 1 } => layer,
+        StreamRef::Tree { layer, .. } if place => layer,
+        _ => return None,
+    };
+    // SAFETY: as the caller accepts.
+    let tree = tree(unsafe { scene::frame_of(layer) }?, layer)?;
+    let part = |name: &str| tree.iter().position(|e| e.match_name == *name);
+    let [x, y, z] = PARTS.map(part);
+    Some((layer, [x? as u32, y? as u32, z? as u32]))
+}
+
+/// AEGP_AreDimensionsSeparated.
+unsafe extern "C" fn separated(h: ae::AEGP_StreamRefH, out: *mut ae::A_Boolean) -> ae::A_Err {
+    let is = match draws() {
+        // SAFETY: called in a command; the plug-in's handle.
+        true => unsafe { parts(h) }.and_then(|(layer, [x, ..])| {
+            // SAFETY: as above.
+            let part = entry(unsafe { frame() }?, layer, x)?;
+            // (The parts of one that is whole are hidden.)
+            Some(part.flags & ae::AEGP_DynStreamFlag_HIDDEN as u32 == 0)
+        }),
+        // SAFETY: as above.
+        false => match unsafe { on(h, "return String(p.dimensionsSeparated === true);") } {
+            Ok(text) => Some(text.trim() == "true"),
+            Err(e) => return e,
+        },
+    };
+    match is {
+        // SAFETY: the plug-in's out value.
+        Some(is) => unsafe { put(out, is.into()) },
+        None => bad(),
+    }
+}
+
+/// AEGP_SetDimensionsSeparated.
+unsafe extern "C" fn separate(h: ae::AEGP_StreamRefH, apart: ae::A_Boolean) -> ae::A_Err {
+    let body = format!("p.dimensionsSeparated = {};", apart != 0);
+    // SAFETY: the plug-in's stream.
+    unsafe { on(h, &body) }.map_or_else(|e| e, |_| ok())
+}
+
+/// AEGP_GetSeparationFollower: 0 for X, 1 for Y, 2 for Z.
+unsafe extern "C" fn follower(
+    h: ae::AEGP_StreamRefH,
+    dimension: ae::A_short,
+    out: *mut ae::AEGP_StreamRefH,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's stream and out value.
+    let (parts, out) = unsafe { (parts(h), fresh(out)) };
+    let part = parts.and_then(|(layer, parts)| {
+        let index = *parts.get(usize::try_from(dimension).ok()?)?;
+        Some(StreamRef::Tree { layer, index })
+    });
+    match (part, out) {
+        (Some(part), Some(out)) => {
+            *out = new_stream(part);
+            ok()
+        }
+        _ => bad(),
+    }
+}
+
+/// AEGP_GetSeparationLeader.
+unsafe extern "C" fn leader(h: ae::AEGP_StreamRefH, out: *mut ae::AEGP_StreamRefH) -> ae::A_Err {
+    // SAFETY: called in a command; the plug-in's stream and out value.
+    let (node, out) = unsafe { (node(h), fresh(out)) };
+    let part = node.filter(|(e, ..)| PARTS.iter().any(|p| e.match_name == *p));
+    let whole = part.and_then(|(_, layer, _)| {
+        // SAFETY: as above.
+        let tree = tree(unsafe { scene::frame_of(layer) }?, layer)?;
+        let index = tree.iter().position(|e| e.match_name == *"ADBE Position")?;
+        Some(StreamRef::Tree {
+            layer,
+            index: index as u32,
+        })
+    });
+    match (whole, out) {
+        (Some(whole), Some(out)) => {
+            *out = new_stream(whole);
+            ok()
+        }
+        _ => bad(),
+    }
+}
+
+/// AEGP_GetSeparationDimension.
+unsafe extern "C" fn dimension(h: ae::AEGP_StreamRefH, out: *mut ae::A_short) -> ae::A_Err {
+    // SAFETY: called in a command; the plug-in's stream.
+    let node = unsafe { node(h) };
+    let part = node.and_then(|(e, ..)| PARTS.iter().position(|p| e.match_name == *p));
+    match part {
+        // SAFETY: the plug-in's out value.
+        Some(part) => unsafe { put(out, part as ae::A_short) },
+        None => bad(),
+    }
 }
 
 /// # Safety
@@ -413,7 +731,12 @@ unsafe extern "C" fn set_flag(
 ) -> ae::A_Err {
     // SAFETY: the plug-in's stream, only for this call.
     let Some(u) = (unsafe { parameter(h) }) else {
-        return bad();
+        if flag as u32 != ae::AEGP_DynStreamFlag_ACTIVE_EYEBALL as u32 {
+            return bad();
+        }
+        let body = format!("p.enabled = {};", set != 0);
+        // SAFETY: as above.
+        return unsafe { on(h, &body) }.map_or_else(|e| e, |_| ok());
     };
     match flag as u32 {
         f if f == ae::AEGP_DynStreamFlag_HIDDEN as u32 => u.hidden = set != 0,
@@ -442,22 +765,51 @@ unsafe extern "C" fn set_name<const WIDE: bool>(
             u.name = name;
             ok()
         }
+        // SAFETY: the plug-in's stream.
+        (None, Some(name)) => unsafe { on(h, &format!("p.name = {};", idle::quoted(&name))) }
+            .map_or_else(|e| e, |_| ok()),
         _ => bad(),
     }
-}
-
-/// Adding, deleting, reordering and duplicating properties: refused.
-unsafe extern "C" fn change() -> ae::A_Err {
-    eprintln!("bae-aex-runner: a plug-in tried to change a layer's properties");
-    super::locked()
 }
 
 fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
     type S = ae::AEGP_StreamRefH;
     type E = ae::A_Err;
     type P = ae::AEGP_PluginID;
-    let change = slot!(change, unsafe extern "C" fn() -> E);
+    type Whether = unsafe extern "C" fn(S, *mut ae::A_Boolean) -> E;
     vec![
+        (
+            "AEGP_GetNewStreamRefForMask",
+            slot!(
+                for_mask,
+                unsafe extern "C" fn(P, ae::AEGP_MaskRefH, *mut S) -> E
+            ),
+        ),
+        (
+            "AEGP_IsSeparationLeader",
+            slot!(separates::<false>, Whether),
+        ),
+        (
+            "AEGP_IsSeparationFollower",
+            slot!(separates::<true>, Whether),
+        ),
+        ("AEGP_AreDimensionsSeparated", slot!(separated, Whether)),
+        (
+            "AEGP_SetDimensionsSeparated",
+            slot!(separate, unsafe extern "C" fn(S, ae::A_Boolean) -> E),
+        ),
+        (
+            "AEGP_GetSeparationFollower",
+            slot!(follower, unsafe extern "C" fn(S, ae::A_short, *mut S) -> E),
+        ),
+        (
+            "AEGP_GetSeparationLeader",
+            slot!(leader, unsafe extern "C" fn(S, *mut S) -> E),
+        ),
+        (
+            "AEGP_GetSeparationDimension",
+            slot!(dimension, unsafe extern "C" fn(S, *mut ae::A_short) -> E),
+        ),
         (
             "AEGP_GetNewStreamRefForLayer",
             slot!(
@@ -549,9 +901,18 @@ fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
                 )
             },
         ),
-        ("AEGP_DeleteStream", change),
-        ("AEGP_ReorderStream", change),
-        ("AEGP_DuplicateStream", change),
+        (
+            "AEGP_DeleteStream",
+            slot!(delete, unsafe extern "C" fn(S) -> E),
+        ),
+        (
+            "AEGP_ReorderStream",
+            slot!(reorder, unsafe extern "C" fn(S, ae::A_long) -> E),
+        ),
+        (
+            "AEGP_DuplicateStream",
+            slot!(duplicate, unsafe extern "C" fn(P, S, *mut ae::A_long) -> E),
+        ),
         (
             "AEGP_SetStreamName",
             if version >= ae::kAEGPDynamicStreamSuiteVersion4 as i32 {
@@ -566,7 +927,10 @@ fn implemented(version: i32) -> Vec<(&'static str, Stub)> {
                 )
             },
         ),
-        ("AEGP_AddStream", change),
+        (
+            "AEGP_AddStream",
+            slot!(add, unsafe extern "C" fn(P, S, *const c_char, *mut S) -> E),
+        ),
     ]
 }
 
@@ -584,14 +948,18 @@ pub(super) fn suite(version: i32) -> Option<*const std::ffi::c_void> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::host::{Call, World};
     use bae_aex_host::ipc::{
         CompLayer, Depth, FrameTime, IDENTITY, LayerInfo, LayerKind, StreamKind, StreamNode,
     };
 
-    fn node(match_name: &str, group: StreamGroup, children: Vec<StreamNode>) -> StreamNode {
+    pub(in crate::aegp) fn node(
+        match_name: &str,
+        group: StreamGroup,
+        children: Vec<StreamNode>,
+    ) -> StreamNode {
         StreamNode {
             match_name: match_name.into(),
             name: match_name.trim_start_matches("ADBE ").into(),
@@ -601,7 +969,7 @@ mod tests {
         }
     }
 
-    fn layer(id: u32, tree: Option<StreamNode>) -> CompLayer {
+    pub(in crate::aegp) fn layer(id: u32, tree: Option<StreamNode>) -> CompLayer {
         CompLayer {
             id,
             start: 0.0,

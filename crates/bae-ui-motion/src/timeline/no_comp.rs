@@ -3,8 +3,9 @@
 
 use super::*;
 
-/// The ruler's row under its ticks, where the work area bar would be.
-const RULER: Color32 = Color32::from_rgb(0x21, 0x21, 0x21);
+/// The ruler's row under its ticks, where the work area bar would be, and the ruler beside the
+/// first and the last frame shown.
+pub(super) const RULER: Color32 = Color32::from_rgb(0x21, 0x21, 0x21);
 
 /// The ruler is in so many equal parts.
 const PARTS: u16 = 15;
@@ -15,10 +16,15 @@ const RULER_EDGE: Color32 = Color32::from_rgb(0x1a, 0x1a, 0x1a);
 /// The line between the layers and the time graph of the panel `full`, over the rows and down
 /// to the footer (`body`), as AE 26.2.1 draws it with layers, without any and without a comp.
 pub(super) fn divider(p: &egui::Painter, full: Rect, body: Rect, graph_left: f32) {
-    let x = graph_left - 1.5;
-    let ruler = full.top() + 1.0..=body.top();
-    p.vline(x, ruler, Stroke::new(1.0, RULER_EDGE));
-    p.vline(x, body.y_range(), Stroke::new(1.0, color::APP_BG));
+    // The time graph begins right at it: nothing of a row's color is between them.
+    let ruler = egui::Rangef::new(full.top() + 1.0, body.top());
+    for (y, line) in [(ruler, RULER_EDGE), (body.y_range(), color::APP_BG)] {
+        p.rect_filled(
+            Rect::from_x_y_ranges(graph_left - LINE..=graph_left, y),
+            0.0,
+            line,
+        );
+    }
 }
 
 /// The ground of the time graph `graph`, under the rows and below them: as wide as the comp

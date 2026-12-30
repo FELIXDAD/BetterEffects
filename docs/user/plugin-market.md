@@ -60,4 +60,6 @@ bae plugin rollback org.bae.halftone
 bae plugin remove org.bae.halftone
 ```
 
-自己做插件，见[把插件放进插件市场](../plugins/market.md)。
+## 提交插件
+
+自己做的插件，可以交到市场给大家用：[插件市场提交指南](../plugins/market.md)（[English](../plugins/market.en.md)）。

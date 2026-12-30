@@ -2778,19 +2778,71 @@ fn text_animators_animate_add_selector_and_remove() {
     );
 }
 
+/// The tests' variable font: Weight 400 to 700 (`-Regular`, `-Bold`) and eight other axes.
+fn with_variable_font() {
+    let data = include_bytes!("../../bae-text/tests/fonts/axes.ttf").to_vec();
+    let fonts = bae_text::system_fonts();
+    let mut fonts = fonts.lock();
+    let fonts = fonts.get_or_insert_with(bae_text::FontSystem::new);
+    fonts.register_font_data(data);
+}
+
+/// Text in `font`.
+fn text_in(fx: &mut Fx, layer: &PrimPath, font: &str) {
+    let doc = bae_model::TextDocument::new("Hello", font, 60.0);
+    let value = serde_json::to_value(Value::TextDocument(Box::new(doc))).unwrap();
+    fx.run(
+        "attr.set",
+        json!({"path": layer, "attr": "text:source", "value": value}),
+    );
+}
+
+/// Animate Text > Variable Font Axes, as After Effects 26.2.1 has them: a new one is where the font is,
+/// and its number stops at the ends the font had then, however it is set.
 #[test]
 fn text_animators_animate_font_axes_up_to_eight_per_layer() {
     use bae_motion::text_animators::animators_of;
+    with_variable_font();
     let mut fx = Fx::new();
     let comp = fx.comp();
     let text = fx.layer(&comp, "text", json!({"text": "Hello"}));
-    // Animate Text > Variable Font Axes > Weight: Font Axis wght at 0.
-    let out = fx.run(
-        "text.animate",
-        json!({"layers": [text], "property": "font_axes", "axes": ["wght"]}),
-    );
+    // Its font has none, or no such: nothing is made.
+    text_in(&mut fx, &text, "BAEFixtureNone-Regular");
+    let weight = json!({"layers": [text], "property": "font_axes", "axes": ["wght"]});
+    assert!(fx.try_run("text.animate", weight.clone()).is_err());
+    text_in(&mut fx, &text, "BAEFixtureAxes-Bold");
+    let slab = json!({"layers": [text], "property": "font_axes", "axes": ["wght", "SRIF"]});
+    assert!(fx.try_run("text.animate", slab).is_err());
+    assert!(animators_of(&fx.stage, &text).is_empty());
+
+    let out = fx.run("text.animate", weight);
     let a = p(out["animators"][0].as_str().unwrap());
-    assert_eq!(fx.value(&a, "animator:axis:wght"), Some(Value::Float(0.0)));
+    const WEIGHT: &str = "animator:font_axis:wght";
+    assert_eq!(fx.value(&a, WEIGHT), Some(Value::Float(700.0)));
+    let axis = |fx: &Fx, a: &PrimPath, tag: &str| {
+        let said = fx.value(a, &format!("font_axis_of:{tag}"));
+        bae_model::font_axis::Axis::read(&said.unwrap()).unwrap()
+    };
+    let said = axis(&fx, &a, "wght");
+    assert_eq!((said.min, said.max, said.slot), (400.0, 700.0, 1));
+    assert_eq!(said.name, "Weight");
+    // The numbers stop there, also with keyframes and expressions, and with another font.
+    let set = |fx: &mut Fx, value: f64| {
+        fx.run(
+            "attr.set",
+            json!({"path": a, "attr": WEIGHT, "value": {"type": "float", "value": value}}),
+        );
+        fx.value(&a, WEIGHT)
+    };
+    assert_eq!(set(&mut fx, 1200.0), Some(Value::Float(700.0)));
+    text_in(&mut fx, &text, "BAEFixtureNone-Regular");
+    assert_eq!(set(&mut fx, -50.0), Some(Value::Float(400.0)));
+    assert_eq!(
+        bae_anim::value_range(&fx.stage.prim(&a).unwrap(), WEIGHT),
+        Some((400.0, 700.0))
+    );
+    text_in(&mut fx, &text, "BAEFixtureAxes-Regular");
+
     // Line Anchor comes in at 50 % (AE).
     fx.run(
         "text.animate",
@@ -2819,7 +2871,11 @@ fn text_animators_animate_font_axes_up_to_eight_per_layer() {
         "text.animate",
         json!({"layers": [text], "property": "font_axes", "axes": seven}),
     );
-    assert_eq!(animators_of(&fx.stage, &text).len(), 2);
+    let all = animators_of(&fx.stage, &text);
+    assert_eq!(all.len(), 2);
+    assert_eq!(axis(&fx, &all[1], "GRAD").name, "Grade");
+    let places: Vec<u8> = seven.map(|tag| axis(&fx, &all[1], tag).slot).into();
+    assert_eq!(places, [1, 2, 3, 4, 5, 6, 7, 8]);
     for target in [json!({"layers": [text]}), json!({"animator": a})] {
         let mut params = target.clone();
         params["property"] = json!("font_axes");
@@ -3988,6 +4044,51 @@ fn import_replace_usage_swaps_every_user_in_one_step() {
             json!({"file": {"path": movie}, "item": "/comps/nope"}),
         )
         .is_err()
+    );
+}
+
+/// Alt/Option-drag of a project item onto another one (AE 26.2.1): every layer of that shows the
+/// dragged one, in every comp and locked ones too; a layer named after its source takes the new
+/// name; both items stay. One undo step.
+#[test]
+fn replace_usage_shows_the_other_item_in_every_layer() {
+    let mut fx = Fx::new();
+    let (b, c) = (fx.comp(), fx.comp());
+    let plate = |fx: &mut Fx, name: &str| {
+        let solid = json!({"kind": "solid", "name": name, "width": 8, "height": 8});
+        p(fx.run("item.new", solid)["item"].as_str().unwrap())
+    };
+    let (old, new) = (plate(&mut fx, "Old"), plate(&mut fx, "New"));
+    let named = fx.layer(&b, "solid", json!({"source": old, "name": "Mine"}));
+    let plain = fx.layer(&c, "solid", json!({"source": old}));
+    let lock = json!({"path": plain, "attr": "locked", "value": {"type": "bool", "value": true}});
+    fx.run("attr.set", lock);
+    let source = |fx: &Fx, l: &PrimPath| {
+        let value = fx.value(l, "source");
+        value.as_ref().and_then(Value::as_prim_ref).cloned()
+    };
+    let out = fx.run("item.replace_usage", json!({"item": old, "source": new}));
+    assert_eq!(out["paths"].as_array().unwrap().len(), 2);
+    for l in [&named, &plain] {
+        assert_eq!(source(&fx, l), Some(new.clone()));
+    }
+    let name = |fx: &Fx, l: &PrimPath| query::display_name_of(&fx.stage, l);
+    assert_eq!([name(&fx, &named), name(&fx, &plain)], ["Mine", "New"]);
+    assert!(fx.stage.has_prim(&old) && fx.stage.has_prim(&new));
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(source(&fx, &named), Some(old.clone()));
+    assert_eq!([name(&fx, &named), name(&fx, &plain)], ["Mine", "Old"]);
+    // A comp takes the place of footage, footage not that of a comp.
+    let a = fx.comp();
+    fx.run("item.replace_usage", json!({"item": old, "source": a}));
+    assert_eq!(source(&fx, &named), Some(a.clone()));
+    assert_eq!(
+        query::layer_kind(&fx.stage, &named).as_deref(),
+        Some("pre_comp")
+    );
+    assert!(
+        fx.try_run("item.replace_usage", json!({"item": a, "source": old}))
+            .is_err()
     );
 }
 
@@ -5208,6 +5309,57 @@ fn keylights_balance_follows_its_screen_colour() {
     assert_eq!(balance(&fx, &keylight), Some(Value::Float(95.)));
     fx.stage.undo(&fx.author).unwrap();
     assert_eq!(balance(&fx, &keylight), Some(Value::Float(50.)));
+}
+
+/// The channels of Levels when a command sets the menu, by whomever (AE 26.2.1): each keeps its
+/// own numbers, and one undo takes back all that came along.
+#[test]
+fn a_channel_of_levels_keeps_its_numbers() {
+    let mut fx = Fx::new();
+    let defs = std::sync::Arc::new(bae_app::Registry::<bae_model::EffectDef>::new());
+    let def = bae_model::EffectDef {
+        match_name: "ADBE Easy Levels2".into(),
+        name: "Levels".into(),
+        category: String::new(),
+        plugin: None,
+        params: Vec::new(),
+        thread_safe: true,
+        gpu: false,
+    };
+    let owner = bae_app::Owner::plugin("test");
+    defs.register(owner, "levels", def).unwrap();
+    bae_motion::effect::register_effect_commands(&mut fx.reg, defs);
+    let comp = fx.comp();
+    let layer = fx.layer(&comp, "solid", json!({}));
+    let start = json!({"param:0001": Value::Float(1.), "param:0003": Value::Float(0.)});
+    let preset = json!([{"match_name": "ADBE Easy Levels2", "values": start}]);
+    let out = fx.run(
+        "effect.apply_preset",
+        json!({"layers": [layer], "time": 0, "effects": preset}),
+    );
+    let levels = p(out["effects"][0].as_str().unwrap());
+    for command in ["attr.set_at", "attr.set"] {
+        let set = |fx: &mut Fx, id: u32, v: f64| {
+            let mut edit =
+                json!({"path": levels, "attr": format!("param:{id:04}"), "value": Value::Float(v)});
+            if command == "attr.set_at" {
+                edit["time"] = json!(0);
+            }
+            fx.run(command, edit);
+        };
+        let black = |fx: &Fx| fx.value(&levels, "param:0003").and_then(|v| v.as_f64());
+        set(&mut fx, 3, 0.2);
+        set(&mut fx, 1, 2.);
+        assert_eq!(black(&fx), Some(0.), "{command}");
+        set(&mut fx, 3, 0.1);
+        set(&mut fx, 1, 1.);
+        assert_eq!(black(&fx), Some(0.2), "{command}");
+        fx.stage.undo(&fx.author).unwrap();
+        assert_eq!(black(&fx), Some(0.1), "{command}");
+        // (As it was, for the other command.)
+        set(&mut fx, 3, 0.);
+        set(&mut fx, 1, 1.);
+    }
 }
 
 /// What a plug-in keeps besides its parameters (`state`) goes wherever its
