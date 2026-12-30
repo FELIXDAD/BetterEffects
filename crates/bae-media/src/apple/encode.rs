@@ -332,11 +332,8 @@ impl AudioFile {
             let kind = objc2_av_foundation::AVFileTypeAppleM4A.expect("M4A");
             let writer =
                 AVAssetWriter::assetWriterWithURL_fileType_error(&url, kind).map_err(|e| {
-                    platform_error(
-                        Some(&e),
-                        Some(path.to_owned()),
-                        e.localizedDescription().to_string(),
-                    )
+                    let message = e.localizedDescription().to_string();
+                    platform_error(Some(&e), Some(path.to_owned()), message)
                 })?;
             let audio = super::audio_input::AudioInput::add(&writer, settings)?;
             if !writer.startWriting() {
@@ -364,7 +361,7 @@ impl AudioFile {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
-        self.audio.append(&self.writer, pcm)
+        objc2::rc::autoreleasepool(|_| self.audio.append(&self.writer, pcm))
     }
     pub(crate) fn finish(self, path: &Path) -> Result<(), MediaError> {
         // SAFETY: all samples were appended synchronously.

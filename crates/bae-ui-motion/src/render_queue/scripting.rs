@@ -155,7 +155,8 @@ fn format_number(format: ExportFormat) -> i64 {
         ExportFormat::Targa => 13,
         ExportFormat::Aiff => 0,
         ExportFormat::Mp3 => 5,
-        ExportFormat::M4a | ExportFormat::Wav => 14,
+        ExportFormat::M4a => -1, // No AE format number for standalone AAC.
+        ExportFormat::Wav => 14,
         _ => 9,
     }
 }

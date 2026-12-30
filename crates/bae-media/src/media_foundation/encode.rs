@@ -526,11 +526,16 @@ fn add_audio(
             &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
             settings.sample_rate * channels * 2,
         )?;
-        let mono_mp3 = codec == MFAudioFormat_MP3 && channels == 1;
-        encoded.SetUINT32(
-            &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
-            if mono_mp3 { 16000 } else { 24000 },
-        )?;
+        let mp3 = codec == MFAudioFormat_MP3;
+        let rate = if mp3 && channels == 1 { 16000 } else { 24000 };
+        encoded.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate)?;
+        if mp3 {
+            // MPEGLAYER3WAVEFORMAT extension: MPEG, ISO padding, one frame per block.
+            let mut extra = [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+            let block = (rate * 1152 / settings.sample_rate) as u16;
+            extra[6..8].copy_from_slice(&block.to_le_bytes());
+            encoded.SetBlob(&MF_MT_USER_DATA, &extra)?;
+        }
         let stream = writer.AddStream(&encoded)?;
         writer.SetInputMediaType(stream, &pcm, None)?;
         Ok(stream)
