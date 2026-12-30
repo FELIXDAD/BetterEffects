@@ -1,6 +1,7 @@
 name: Optional FFmpeg decoder for macOS
 on:
-  workflow_dispatch:
+  push:
+    branches: [tmp/formats-mac-component]
 permissions:
   contents: read
 jobs:
@@ -29,3 +30,18 @@ jobs:
             tools/media/ffmpeg-macos-notices.md
             tools/media/build-ffmpeg-macos.sh
           if-no-files-found: error
+      - name: Load the offline zip in the unmodified signed 0.2.13 app
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/python" -m pip install --only-binary=:all: imageio-ffmpeg
+          curl --fail --location --retry 3 -o bae.dmg https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.13/BAE-0.2.13-aarch64-macos.dmg
+          echo "a9e27000f4b266406a281d074387b0b55eeb9aaa8ca540c618d48606b715307c  bae.dmg" | shasum -a 256 -c -
+          mount="$RUNNER_TEMP/bae-image"
+          mkdir "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" bae.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          bae="$mount/BAE.app/Contents/MacOS/bae"
+          codesign --verify --strict "$bae"
+          codesign -dv "$bae"
+          "$RUNNER_TEMP/py/bin/python" offline.py "$bae"
