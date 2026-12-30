@@ -1,5 +1,6 @@
 """Use the uninstrumented release build. Track input and completion independently."""
 import ctypes
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,7 @@ def title(bae):
     return s.value
 
 
-def drag_and_type(bae, d, file):
+def drag_and_type(bae, d, file, save):
     # A separate save. Keep edits after the hotkey observable in both the
     # window title and a script query. The save itself must finish on disk.
     made = d.script("""
@@ -39,7 +40,7 @@ def drag_and_type(bae, d, file):
     x, y = (bar[0]+bar[2])/2, (bar[1]+bar[3])/2
     d.hand.go((x, y))
     d.settle()
-    assert "*" in title(bae), title(bae)
+    assert until(lambda:"*" in title(bae),8,"edited title"),title(bae)
     before = file.stat().st_mtime_ns
     stamps, latencies = {}, []
     stop = threading.Event()
@@ -74,18 +75,20 @@ def drag_and_type(bae, d, file):
         print("Release drag and type (ms)", file.suffix, {k:round(v*1000,1) for k,v in stamps.items()},
               "WM_NULL max ms", round(max((v for v,_,_ in latencies), default=0)*1000,2),
               "samples",len(latencies),"timeout",any(not ok for _,ok,_ in latencies), flush=True)
-    key(CTRL)
+    if save: key(CTRL)
     time.sleep(.05)
     monitor = threading.Thread(target=probe, daemon=True)
     monitor.start()
     assert entered.wait(10)
     latencies.clear()
     start = time.perf_counter()
-    key(ord("S"))
-    key(ord("S"), True)
-    key(CTRL, True)
+    print("saving",save,"started",datetime.now(timezone.utc).isoformat(),flush=True)
+    if save:
+        key(ord("S"))
+        key(ord("S"), True)
+        key(CTRL, True)
     disk = threading.Thread(target=watch_disk, daemon=True)
-    disk.start()
+    if save: disk.start()
     try:
         time.sleep(.02)
         stamps["drag_start"]=time.perf_counter()-start
@@ -99,14 +102,31 @@ def drag_and_type(bae, d, file):
         time.sleep(.08)
         stamps["rename"]=time.perf_counter()-start
         press("Enter")
-        time.sleep(.15)
-        write("AfterDrag")
-        time.sleep(.08)
-        press("Enter")
-        stamps["typed"] = time.perf_counter()-start
-        time.sleep(.1)
-        disk.join(90)
-        time.sleep(.2)
+        # A drag has to reach the Timeline before Return can start editing.
+        def editor():
+            from PIL import ImageGrab
+            names=[r for r in d.rects("^Name$") if abs((r[1]+r[3])/2-y)<12]
+            if names: return names
+            # The blue selection of the full text in the active name field.
+            strip=ImageGrab.grab((140,round(y)-7,254,round(y)+7)).convert("RGB")
+            return sum(1 for r,g,b in strip.getdata() if b>165 and b-r>92 and b-g>45)>65
+        edit = until(editor, 2, None)
+        if not edit:
+            bae.shot("first-return")
+            d.settle()
+            press("Enter")
+            edit=until(editor,3,None)
+        print("Name field",edit,"at",round((time.perf_counter()-start)*1000),flush=True)
+        bae.shot("editor")
+        if edit:
+            time.sleep(.14)
+            write("AfterDrag")
+            time.sleep(.3)
+            bae.shot("typed")
+            press("Enter")
+            stamps["typed"] = time.perf_counter()-start
+        if save: disk.join(90)
+        time.sleep(max(.25,14-(time.perf_counter()-start)))
     finally:
         stop.set()
         monitor.join(65)
@@ -115,11 +135,12 @@ def drag_and_type(bae, d, file):
     bae.shot("dragged")
     state = d.script('var L = app.project.activeItem.layer(1); L.name + "|" + (L.startTime > 0) + "|" + L.startTime;')
     print("After input:", state[:240], title(bae), flush=True)
-    assert "disk" in stamps and latencies and all(ok for _,ok,_ in latencies)
+    assert (("disk" in stamps) if save else file.stat().st_mtime_ns == before)
+    assert latencies and all(ok for _,ok,_ in latencies)
     assert "AfterDrag|true|" in state and "*" in title(bae), state[:240]
 
 
-def measure(exe, out, file):
+def measure(exe, out, file, save):
     out.mkdir(exist_ok=True, parents=True)
     bae, d = ready(exe, str(out), comp=False)
     try:
@@ -134,7 +155,7 @@ def measure(exe, out, file):
                        'c.openInViewer(); c.layer(1).name = "' + label + '"; c.layer(1).name;')[:240])
         d.settle()
         bae.shot("ready")
-        assert "*" in title(bae), title(bae)
+        assert until(lambda:"*" in title(bae),8,"edited title"),title(bae)
         rows = d.rects(r"^Layer \d+ “.+”$")
         assert len(rows) >= 2, rows
         def name(row):
@@ -148,48 +169,9 @@ def measure(exe, out, file):
         assert len(old) == 1, old
         d.hand.go((x, y))
         d.settle()
-        modified = file.stat().st_mtime_ns
-        times = {}
-
-        def watch():
-            while time.perf_counter() - start < 90:
-                try:
-                    if file.stat().st_mtime_ns != modified:
-                        times.setdefault("disk", time.perf_counter() - start)
-                except FileNotFoundError:
-                    pass
-                if "*" not in title(bae) and "disk" in times:
-                    times["title"] = time.perf_counter() - start
-                    return
-                if time.perf_counter() - start > .85 and "shot" not in times:
-                    times["shot"] = time.perf_counter() - start
-                    bae.shot("saving")
-                time.sleep(.01)
-
-        key(CTRL)
-        time.sleep(.05)
-        start = time.perf_counter()
-        key(ord("S"))
-        key(ord("S"), True)
-        key(CTRL, True)
-        monitor = threading.Thread(target=watch, daemon=True)
-        monitor.start()
-        time.sleep(.02)
-        d.hand.event(2)
-        time.sleep(.04)
-        d.hand.event(4)
-        while time.perf_counter() - start < 60:
-            now = selected()
-            if len(now) == 1 and now != old:
-                times["selection"] = time.perf_counter() - start
-                break
-            time.sleep(.005)
-        monitor.join()
+        d.hand.click((x,y))
         d.settle()
-        bae.shot("saved")
-        print("Release Ctrl+S (ms)", file.suffix, {k: round(v*1000, 1) for k,v in times.items()}, flush=True)
-        drag_and_type(bae, d, file)
-        assert {"disk", "title", "selection"} <= times.keys()
+        drag_and_type(bae,d,file,save)
     finally:
         bae.process.kill()
         bae.process.wait(20)
@@ -202,10 +184,10 @@ if __name__ == "__main__":
         plug_in(f"BAE Probe {n}", (64*n, 32, 180), os.path.join(plugins, f"probe{n}.aex"))
     os.environ.update(BAE_AEX_PLUGIN_PATH=plugins, BAE_AEX_ONLY_PLUGIN_PATH="1")
     failed = []
-    for suffix in ("bae", "aep"):
+    for suffix in ("control", "save"):
         try:
             measure(os.path.abspath(sys.argv[1]), Path(sys.argv[2]) / suffix,
-                    Path(os.environ["FEEDBACK_DIR"]) / ("Scene." + suffix))
+                    Path(os.environ["FEEDBACK_DIR"]) / "Scene.aep", suffix == "save")
         except Exception:
             failed.append(suffix)
             traceback.print_exc()

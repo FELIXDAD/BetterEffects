@@ -26,7 +26,7 @@ PANELS = ("Project", "Effect Controls", "Composition", "Info", "Audio", "Preview
 
 
 def ready(exe, out, home=None, comp=True):
-    bae = Bae(exe, out, SETTINGS, home=home)
+    bae = Bae(exe, out, SETTINGS, home=home, log="info,bae_frame=debug")
     until(bae.endpoint, 60, "endpoint")
     bae.prepared()
     bae.front()
