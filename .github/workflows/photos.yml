@@ -25,7 +25,7 @@ jobs:
           echo 'opt-level = 0' >> .cargo/config.toml
       - name: Confirm regression on old code
         run: |
-          git restore --source=8acd52baeb3 -- crates/bae-media/src crates/bae-import/src
+          git restore --source=e953f70787a -- crates/bae-media/src crates/bae-import/src
           if cargo test --locked -p bae-media --test images heif_and_avif_use_still_readers >old.log 2>&1; then exit 1; fi
           tail -24 old.log
           grep -F 'must use the still reader' old.log
