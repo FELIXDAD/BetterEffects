@@ -69,8 +69,7 @@ pub fn current(file: &[u8]) -> Option<Vec<u8>> {
             let head = [&FORMAT.to_be_bytes()[..], &VERSION.to_be_bytes(), own].concat();
             out.leaf(b"head", &head);
         } else if c.is_list(b"LRdr") {
-            out.0
-                .extend_from_slice(super::queue::in_body(inside).ok()??);
+            out.0.extend_from_slice(super::queue::in_body(inside)?);
         } else {
             write(c, &mut out, 0);
         }
@@ -287,7 +286,7 @@ pub fn for_older(file: &[u8], to: Older) -> Result<(Vec<u8>, Vec<NotThere>), Err
             out.leaf(b"head", &[&format[..], &version, own].concat());
         } else if c.is_list(b"LRdr") {
             let raw =
-                super::queue::in_body(inside)?.ok_or_else(|| format_error("no render queue"))?;
+                super::queue::in_body(inside).ok_or_else(|| format_error("no render queue"))?;
             out.0.extend_from_slice(raw);
         } else {
             copy.write(c, &mut out);

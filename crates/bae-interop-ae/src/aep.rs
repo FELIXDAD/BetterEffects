@@ -101,8 +101,8 @@ pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
 pub use packet::with_packet;
 pub use pard::is_pseudo;
 pub(crate) use queue::ATTR as RENDER_QUEUE;
-pub use queue::check_render_queue;
-pub use update::{mended, patch, save_aep};
+pub use queue::{QueueChange, reconcile_render_queue, with_original_queue};
+pub use update::{back_up_aep, mended, patch, save_aep};
 pub use verify::{Missing, ReadBack, missing};
 pub use versions::{Newer, NotThere, Older, current, for_older, older};
 
@@ -273,7 +273,7 @@ fn parse_chunks(data: &[u8], depth: usize) -> Result<Vec<Chunk<'_>>, Error> {
         let body = &data[start..end];
         let chunk = if &id == b"LIST" && body.len() >= 4 {
             let ty: [u8; 4] = body[..4].try_into().expect("4 bytes");
-            let children = if &ty == b"btdk" {
+            let children = if &ty == b"btdk" || (depth == 0 && &ty == b"LRdr") {
                 Vec::new()
             } else {
                 parse_chunks(&body[4..], depth + 1)?
@@ -296,32 +296,6 @@ fn parse_chunks(data: &[u8], depth: usize) -> Result<Vec<Chunk<'_>>, Error> {
         at = end + (len & 1);
     }
     Ok(out)
-}
-
-/// A chunk with the bytes it takes in the file.
-struct RawChunk<'a> {
-    tag: &'a [u8],
-    data: &'a [u8],
-    whole: &'a [u8],
-}
-
-/// The chunks of a list.
-struct Raw<'a>(&'a [u8]);
-
-impl<'a> Iterator for Raw<'a> {
-    type Item = RawChunk<'a>;
-
-    fn next(&mut self) -> Option<RawChunk<'a>> {
-        let len = Fields(self.0).u32(4)? as usize;
-        let data = self.0.get(8..len.checked_add(8)?)?;
-        let (whole, rest) = self.0.split_at((8 + len + (len & 1)).min(self.0.len()));
-        self.0 = rest;
-        Some(RawChunk {
-            tag: &whole[..4],
-            data,
-            whole,
-        })
-    }
 }
 
 fn show_id(id: &[u8; 4]) -> String {
@@ -1040,7 +1014,7 @@ fn read_as_named(bytes: &[u8], file_name: &str, keep_queue: bool) -> Result<Inte
     });
     let mut spec = project_settings(&root);
     // ReadBack checks the final bytes in place. Only opening needs a copy.
-    if keep_queue && let Some(raw) = queue::in_body(body)? {
+    if keep_queue && let Some(raw) = queue::in_body(body) {
         set(&mut spec, queue::ATTR, Value::Bytes(raw.to_vec().into()));
     }
     for (name, kept) in pard::plug_ins(&root)

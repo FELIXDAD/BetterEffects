@@ -2512,10 +2512,9 @@ pub fn encode(doc: &Interchange, defs: &dyn EffectDefs) -> Result<Vec<u8>> {
     let missing = missing_footage();
     let index = Index::new(doc, &defs, &missing, &HashMap::new(), 1);
     let effects = index.effect_definitions()?;
-    super::verify::sound(essential::define_effects(
-        encode_index(doc, index)?,
-        effects,
-    )?)
+    let mut bytes = essential::define_effects(encode_index(doc, index)?, effects)?;
+    super::queue::reconcile_render_queue(None, doc, &mut bytes)?;
+    super::verify::sound(bytes)
 }
 
 /// `original`, which was opened as `before`, with the changes since: `after`.
@@ -2578,12 +2577,26 @@ pub fn encode_edits(
     if edited.windows(MARK.len()).any(|w| w == MARK) {
         return Err(format_error("a changed part cannot be written"));
     }
-    let edited = essential::define_effects(edited, effects)?;
+    let mut edited = essential::define_effects(edited, effects)?;
+    super::queue::reconcile_render_queue(Some(original), after, &mut edited)?;
     // Not one made worse. (A file of an old AE may be without the records.)
     if super::verify::unsound(original)?.is_some() {
         return Ok(edited);
     }
     super::verify::sound(edited)
+}
+
+pub(super) fn empty_queue() -> Vec<u8> {
+    let mut out = Chunks::default();
+    let mut queue = Chunks::default();
+    let mut rh = [0; 20];
+    word(&mut rh, 0, 65538);
+    word(&mut rh, 16, 1);
+    queue.leaf(b"Rhed", &rh);
+    queue.number(b"Rout", 0);
+    queue.records(2246, 1, &[]);
+    out.list(b"LRdr", queue);
+    out.0
 }
 
 fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
@@ -2687,14 +2700,7 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
         if let Some(original) = super::queue::saved(doc)? {
             out.0.extend_from_slice(original);
         } else {
-            let mut queue = Chunks::default();
-            let mut rh = [0; 20];
-            word(&mut rh, 0, 65538);
-            word(&mut rh, 16, 1);
-            queue.leaf(b"Rhed", &rh);
-            queue.number(b"Rout", 0);
-            queue.records(2246, 1, &[]);
-            out.list(b"LRdr", queue);
+            out.0.extend(empty_queue());
         }
     }
     let len = u32::try_from(out.0.len() - 8).map_err(|_| format_error("RIFX exceeds 4 GiB"))?;

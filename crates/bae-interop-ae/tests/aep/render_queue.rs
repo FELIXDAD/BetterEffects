@@ -1,9 +1,7 @@
 //! Synthetic RIFX fixture. Keep unknown data, even non-zero alignment
 //! bytes. No AE file or output plug-in needed.
-use bae_interop_ae::{
-    Interchange, aep, export, format::Generator, open_document_into, plan_import,
-};
-use bae_model::{AttrSpec, FrameRate, PrimSpec, PrimTree, PrimType, Project, Stage, Time, Value};
+use bae_interop_ae::{aep, export, open_document_into, plan_import};
+use bae_model::{AttrSpec, Project, Stage, Value};
 use std::path::Path;
 
 const NONE: fn(&str) -> Option<bae_model::EffectDef> = |_| None;
@@ -19,38 +17,31 @@ fn chunk(tag: &[u8; 4], bytes: &[u8]) -> Vec<u8> {
 }
 
 fn fixture(ids: &[u32]) -> (Vec<u8>, Vec<u8>) {
-    let mut doc = Interchange::new(Generator {
-        name: "test".into(),
-        version: "1".into(),
-    });
-    let mut comps = PrimTree {
-        name: "comps".into(),
-        spec: PrimSpec::default(),
-        children: vec![],
-    };
+    let mut doc = super::example();
+    let comps = &mut doc
+        .prims
+        .iter_mut()
+        .find(|t| t.name == "comps")
+        .unwrap()
+        .children;
+    let mut comp = comps.pop().unwrap();
+    comp.children.clear();
     for id in [13, 25] {
-        let mut spec = PrimSpec::def(PrimType::COMP);
-        for (attr, value) in [
-            ("ae:id", Value::Int(id)),
-            ("width", Value::Int(65)),
-            ("height", Value::Int(33)),
-            ("frame_rate", Value::FrameRate(FrameRate::FPS_24)),
-            ("duration", Value::Time(Time::from_seconds(0.125))),
-        ] {
-            spec.attrs.insert(attr.into(), AttrSpec::with_value(value));
-        }
-        comps.children.push(PrimTree {
-            name: format!("Comp{id}"),
-            spec,
-            children: vec![],
-        });
+        comp.name = format!("Comp{id}");
+        comp.spec
+            .attrs
+            .insert("ae:id".into(), AttrSpec::with_value(Value::Int(id)));
+        comps.push(comp.clone());
     }
-    doc.prims.push(comps);
     let mut file = aep::encode(&doc, &NONE).unwrap();
     let at = file.windows(4).position(|w| w == b"LRdr").unwrap() - 8;
     let len = u32::from_be_bytes(file[at + 4..at + 8].try_into().unwrap()) as usize;
     let mut header = [0; 52];
-    header[8..12].copy_from_slice(&(ids.len() as u32).to_be_bytes());
+    let n = ids.len() as u32;
+    header[8..12].copy_from_slice(&n.to_be_bytes());
+    for at in [12, 24, 28] {
+        header[at..at + 4].copy_from_slice(&n.max(1).to_be_bytes());
+    }
     header[16..20].copy_from_slice(&2246u32.to_be_bytes());
     let mut list = b"list".to_vec();
     list.extend(chunk(b"lhd3", &header));
@@ -63,14 +54,28 @@ fn fixture(ids: &[u32]) -> (Vec<u8>, Vec<u8>) {
     }
     let mut queue = b"LRdr".to_vec();
     queue.extend(chunk(b"Rhed", &[0; 20]));
-    queue.extend(chunk(b"Rout", &[0; 4]));
-    queue.extend(chunk(b"LIST", &list));
-    for _ in ids {
-        let mut item = b"LItm".to_vec();
-        item.extend(chunk(b"xopt", b"\0\xffLRdr\0"));
-        item.extend(chunk(b"xopt", b"second.mov\0"));
-        queue.extend(chunk(b"LIST", &item));
+    let mut routes = (n * 5).to_be_bytes().to_vec();
+    let mut item = b"LItm".to_vec();
+    for (i, id) in ids.iter().enumerate() {
+        let flags = if i == 0 { 20u32 } else { 0x40000014 };
+        routes.extend(
+            [flags, 0x80000014, 0xa000008f, 0x80000014, 0xa00000a1]
+                .into_iter()
+                .flat_map(u32::to_be_bytes),
+        );
+        let mut settings = b"list".to_vec();
+        let mut h = [0; 52];
+        h[11] = 1;
+        settings.extend(chunk(b"lhd3", &h));
+        item.extend(chunk(b"LIST", &settings));
+        let mut module = b"LOm ".to_vec();
+        module.extend(chunk(b"xopt", b"\0\xffLRdr\0"));
+        module.extend(chunk(b"xopt", &id.to_be_bytes()));
+        item.extend(chunk(b"LIST", &module));
     }
+    queue.extend(chunk(b"Rout", &routes));
+    queue.extend(chunk(b"LIST", &list));
+    queue.extend(chunk(b"LIST", &item));
     queue.extend(chunk(b"junk", b"unrecognised\0"));
     let queue = chunk(b"LIST", &queue);
     file.splice(at..at + 8 + len, queue.iter().copied());
@@ -133,31 +138,55 @@ fn importing_items_does_not_replace_the_project_queue() {
     assert!(plan.settings.iter().all(|(k, _)| k != "ae:renderQueue"));
 }
 
-#[test]
-fn queued_comp_must_still_exist() {
-    let (file, _) = fixture(&[25, 13]);
+fn changed_comp(ids: &[u32], delete: bool) {
+    let (file, _) = fixture(ids);
     let doc = aep::read_aep(&file, "queue.aep").unwrap();
     let mut after = doc.clone();
-    after
+    let comps = &mut after
         .prims
         .iter_mut()
         .find(|t| t.name == "comps")
         .unwrap()
-        .children
-        .clear();
-    assert!(aep::encode(&after, &NONE).is_err());
-    assert!(aep::encode_edits(&file, &doc, &after, &NONE).is_err());
+        .children;
+    if delete {
+        comps.retain(|c| c.name != "Comp25");
+    }
+    for c in comps {
+        c.spec
+            .attrs
+            .insert("width".into(), AttrSpec::with_value(Value::Int(102)));
+    }
+    let (_, expected) = fixture(&[13]);
+    for mut bytes in [
+        aep::encode(&after, &NONE).unwrap(),
+        aep::encode_edits(&file, &doc, &after, &NONE).unwrap(),
+    ] {
+        let change = aep::reconcile_render_queue(Some(&file), &after, &mut bytes).unwrap();
+        assert_eq!(change, aep::QueueChange::Removed(ids.len() - 1));
+        assert_kept(&bytes, &expected);
+        let back = aep::read_aep(&bytes, "result.aep").unwrap();
+        let comps = &back.root("comps").unwrap().children;
+        assert_eq!(comps.len(), if delete { 1 } else { 2 });
+        assert_eq!(comps[0].spec.attrs["width"].value, Some(Value::Int(102)));
+    }
 }
 
 #[test]
-fn saved_queue_cannot_add_another_root_chunk() {
-    let (file, mut queue) = fixture(&[13]);
-    let mut doc = aep::read_aep(&file, "queue.aep").unwrap();
-    queue.extend(chunk(b"fake", b"unexpected"));
-    let project = doc.prims.iter_mut().find(|t| t.name == "project").unwrap();
-    project.spec.attrs.insert(
-        "ae:renderQueue".into(),
-        AttrSpec::with_value(Value::Bytes(queue.into())),
-    );
-    assert!(aep::encode(&doc, &NONE).is_err());
+fn remove_the_deleted_comp_but_keep_the_other_output_byte_for_byte() {
+    changed_comp(&[25, 13], true);
+}
+
+#[test]
+fn an_already_missing_comp_does_not_prevent_saving() {
+    changed_comp(&[99, 13, 99], false);
+}
+
+#[test]
+fn a_change_to_an_intact_queue_is_an_error() {
+    let (file, _) = fixture(&[13]);
+    let doc = aep::read_aep(&file, "queue.aep").unwrap();
+    let mut damaged = file.clone();
+    let at = damaged.windows(4).position(|s| s == b"xopt").unwrap();
+    damaged[at + 15] ^= 1;
+    assert!(aep::reconcile_render_queue(Some(&file), &doc, &mut damaged).is_err());
 }

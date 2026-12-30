@@ -18,7 +18,7 @@
 
 use super::update::body;
 use super::write::{OWN_ID, id_in, time_pair};
-use super::{Fields, Raw, RawChunk, parse_chunks};
+use super::{Fields, parse_chunks};
 use crate::Interchange;
 
 /// The comps that are open, by their ids in the AE project.
@@ -145,6 +145,32 @@ pub fn with_open_comps(file: &[u8], open: &OpenComps) -> Option<Vec<u8>> {
     out[4..8].copy_from_slice(&size.to_be_bytes());
     out.extend_from_slice(&file[12 + whole.len()..]);
     Some(out)
+}
+
+/// A chunk with the bytes it takes in the file.
+pub(super) struct RawChunk<'a> {
+    pub(super) tag: &'a [u8],
+    pub(super) data: &'a [u8],
+    pub(super) whole: &'a [u8],
+}
+
+/// The chunks of a list.
+pub(super) struct Raw<'a>(pub(super) &'a [u8]);
+
+impl<'a> Iterator for Raw<'a> {
+    type Item = RawChunk<'a>;
+
+    fn next(&mut self) -> Option<RawChunk<'a>> {
+        let len = Fields(self.0).u32(4)? as usize;
+        let data = self.0.get(8..len.checked_add(8)?)?;
+        let (whole, rest) = self.0.split_at((8 + len + (len & 1)).min(self.0.len()));
+        self.0 = rest;
+        Some(RawChunk {
+            tag: &whole[..4],
+            data,
+            whole,
+        })
+    }
 }
 
 fn leaf(out: &mut Vec<u8>, tag: &[u8], data: &[u8]) {

@@ -222,6 +222,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("the strokes drawn in After Effects", "在 AE 里画的笔触"),
     (
+        "Removed {count} render queue items whose compositions were deleted.",
+        "队列里有 {count} 项的合成已经删掉，一起去掉了。",
+    ),
+    (
+        "The render queue could not be preserved. The backup is at “{file}”.",
+        "渲染队列没法保留，原件已备份到“{file}”。",
+    ),
+    (
         "Saved. The folders of these image sequences could not be read, so the AE file has only their first frame. Save once more when they can: {files}",
         "已保存。这几个图片序列的文件夹现在读不到，AE 文件里只写进了第一帧，能读到以后再存一次就补全：{files}",
     ),
