@@ -1,0 +1,128 @@
+name: AEIO shared draw and media playback
+on: { push: { branches: ['tmp/aeio-draw-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 34
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+      - run: rustup toolchain install || rustup show
+      - name: AEIO draw and media tests with team one's headless Linux window and GPU stand-ins
+        run: |
+          # Linux-only scaffolding for the platform loop, following the interface team's test job.
+          set -euo pipefail
+          src=crates/bae-aex-runner/src
+          sed -i 's/match \&self.backend {/match self.backend {/' "$src/gpu.rs"
+          printf '\nmod app {\n    pub(super) fn begin(_: usize) {}\n    pub(super) fn wake() {}\n    pub(super) fn in_front() -> bool { true }\n    pub(super) fn hand_over() {}\n    pub(super) fn run() {}\n}\n' >> "$src/stay.rs"
+          printf '\nmod system {\n    use super::*;\n    pub(super) fn program(is: &Path) -> Program { Program { text: is.as_os_str().as_encoded_bytes().to_vec() } }\n    pub(super) unsafe fn lead(_: *const c_void) {}\n}\n' >> "$src/stay/program.rs"
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo fmt -p bae-media -p bae-aex -- --check
+          sed -i 's/let _ = INSTALLED.set(readers);/drop(readers);/' crates/bae-media/src/source.rs
+          if cargo test --locked -p bae-media --test late_reader > "$RUNNER_TEMP/registry.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/registry.log"
+          grep -q 'import_and_preview_pick_up_the_scan_without_claiming_builtin_files .*FAILED' "$RUNNER_TEMP/registry.log"
+          git restore --worktree -- crates/bae-media/src/source.rs
+          cargo test --locked -p bae-media --test late_reader
+          sed -n '/^mod draw_tests {/,/^}/p' "$src/aeio.rs" > "$RUNNER_TEMP/fixture.rs"
+          git restore --source=e5a282058f5 --worktree -- "$src/aeio.rs"
+          printf '\nuse bae_aex_host::ipc::{FileTime, WORLD_SLACK};\n#[cfg(test)]\n' >> "$src/aeio.rs"
+          cat "$RUNNER_TEMP/fixture.rs" >> "$src/aeio.rs"
+          if cargo test --locked -p bae-aex-runner --lib -- aeio::draw_tests:: > "$RUNNER_TEMP/old.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/old.log"
+          grep -q 'no method named .draw.' "$RUNNER_TEMP/old.log"
+          git restore --worktree -- "$src/aeio.rs"
+          cargo test --locked -p bae-aex-runner --lib -- aeio::draw_tests::
+          cargo test --locked -p bae-aex-runner --lib -- interface::what_was_compared_is_there
+          cargo test --locked -p bae-aex --lib -- reader::tests::
+          cargo clippy --locked -p bae-media --all-targets --no-deps -- -D warnings
+      - name: Check packaging and build the reader alone
+        run: |
+          set -eu
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs crates/bae-aex-runner/examples/examiner/reader_options.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          sed -i '/calls.AEIO_GetSound = Some(sound);/d' crates/bae-aex-runner/examples/examiner/reader_audio.rs
+          if cargo test --manifest-path bare/Cargo.toml --lib -- a_partial_read_of_the_registered_audio_probe_crosses_a_video_boundary > "$RUNNER_TEMP/pulse.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -28 "$RUNNER_TEMP/pulse.log"
+          grep -q 'missing sound callback' "$RUNNER_TEMP/pulse.log"
+          git restore --worktree -- crates/bae-aex-runner/examples/examiner/reader_audio.rs
+          cd bare
+          cargo test --lib -- a_partial_read_of_the_registered_audio_probe_crosses_a_video_boundary
+          cargo clippy --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 48
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - name: Native AEIO movie with padded rows and GPU upload
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo build --locked -p bae-aex-runner --example aeio_reader
+          cargo test --locked -p bae-media --test late_reader
+          cargo test --locked -p bae-aex-runner --test aeio_draw
+          export BAE_AEX_RUNNER="$(cygpath -aw target/debug/bae-aex-runner.exe)"
+          export BAE_AEX_TEST_READER="$(cygpath -aw "$RUNNER_TEMP/aeio/aeio_reader.aex")"
+          printf '%s\n' 'mod install;' '#[test]' 'fn make_modules() {' 'let file = std::path::PathBuf::from(std::env::var_os("BAE_AEX_TEST_READER").unwrap());' 'assert_eq!(install::install(file.parent().unwrap(),"aeio_reader",true),file);' '}' > crates/bae-aex-runner/tests/aeio_fixture.rs
+          cargo test --locked -p bae-aex-runner --test aeio_fixture
+          cargo test --locked -p bae-aex --lib -- --ignored the_registered_reader_draws_into_the_media_library
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-aex -p bae-media --all-targets --keep-going --no-deps -- -D warnings
+  mac:
+    needs: windows
+    runs-on: macos-15
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - name: Check packaging and build the reader alone
+        run: |
+          set -eu
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs crates/bae-aex-runner/examples/examiner/reader_options.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          cd bare
+          cargo clippy --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+          cargo build --lib
+      - name: Sign and verify the arm64 bundle and put it with the fixture
+        run: |
+          set -eu
+          python3 tools/aex-examiner/run.py pack-pulse bare/target/debug/libaeio_reader.dylib kit
+          bundle="kit/plug-ins/BAE Pulse.plugin"
+          lipo "$bundle/Contents/MacOS/BAE Pulse" -verify_arch arm64
+          codesign --verify --strict --verbose=2 "$bundle"
+          ditto -c -k --keepParent kit aeio-pulse.zip
+          shasum -a 256 aeio-pulse.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aeio-pulse-mac
+          path: aeio-pulse.zip
+          retention-days: 7
+          if-no-files-found: error
+      - name: Check reader and frame code in the three native libraries
+        run: |
+          set -eu
+          perl -0pi -e 's/\[profile.dev.package."\*"\]\nopt-level = 2/[profile.dev.package."*"]\nopt-level = 0/' Cargo.toml
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-aex --lib --keep-going --no-deps -- -D warnings
