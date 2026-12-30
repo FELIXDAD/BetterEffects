@@ -260,6 +260,10 @@ const ZH: &[(&str, &str)] = &[
         "插件“{name}”的窗口没有响应，它开着的时候 BAE 也用不了。\n\n要结束这个插件吗？在它窗口里改的会丢掉，工程不受影响，可以接着保存。",
     ),
     (
+        "The plug-in “{name}” does not respond, and BAE gets no clicks or keys until it does.\n\nEnd the plug-in? Your project stays as it is and can be saved.",
+        "插件“{name}”没有响应，它不动，BAE 就收不到点击和按键。\n\n要结束这个插件吗？工程不受影响，可以接着保存。",
+    ),
+    (
         "“{layer}” has too many shapes to be drawn: it is missing in the picture.",
         "“{layer}”的图形太多，画不出来，画面里没有这一层。",
     ),

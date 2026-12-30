@@ -3,7 +3,7 @@
 
 mod publish;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -68,13 +68,14 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
     let plugins = entries(&dir)?;
     let withdrawn = read_withdrawn(&dir)?;
+    let groups = read_groups(&dir, &plugins)?;
     println!("{} plug-ins", plugins.len());
     if check {
         return Ok(());
     }
     let to = dir.join("catalog.signed");
     let before = fs::read_to_string(&to).ok().and_then(|text| read(&text));
-    if let Some(text) = compose(before.as_ref(), plugins, withdrawn, key.as_deref())? {
+    if let Some(text) = compose(before.as_ref(), groups, plugins, withdrawn, key.as_deref())? {
         fs::write(&to, text)?;
         println!("{}", to.display());
     }
@@ -88,19 +89,63 @@ fn read_withdrawn(dir: &Path) -> Result<Value> {
     }
 }
 
-fn same(before: &Value, plugins: &Value, withdrawn: &Value) -> bool {
-    before["plugins"] == *plugins && before["withdrawn"] == *withdrawn
+/// The kinds and categories (`kinds.json`), and that every plug-in is listed where there are any.
+fn read_groups(dir: &Path, plugins: &[Value]) -> Result<Value> {
+    let Ok(text) = fs::read(dir.join("kinds.json")) else {
+        return Ok(json!([]));
+    };
+    let groups: Value = serde_json::from_slice(&text).context("kinds.json")?;
+    let mut there = BTreeSet::new();
+    let array = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    for kind in array(&groups)
+        .iter()
+        .flat_map(|group| array(&group["kinds"]))
+    {
+        let id = kind["id"]
+            .as_str()
+            .context("kinds.json: a kind without an id")?;
+        there.insert(id.to_owned());
+        for category in array(&kind["categories"]) {
+            let category = category["id"].as_str().context("kinds.json: no id")?;
+            there.insert(format!("{id}/{category}"));
+        }
+    }
+    for plugin in plugins {
+        let shelves = array(&plugin["shelves"]);
+        ensure!(
+            shelves.len() <= 4,
+            "{}: it is listed at more than 4 places",
+            plugin["id"]
+        );
+        for shelf in &shelves {
+            ensure!(
+                shelf.as_str().is_some_and(|shelf| there.contains(shelf)),
+                "{}: there is no place {shelf} (market/kinds.json)",
+                plugin["id"]
+            );
+        }
+    }
+    Ok(groups)
+}
+
+fn same(before: &Value, groups: &Value, plugins: &Value, withdrawn: &Value) -> bool {
+    // (`null` in a catalog from before there were any.)
+    before["groups"].as_array().map_or(&[][..], Vec::as_slice)
+        == groups.as_array().map_or(&[][..], Vec::as_slice)
+        && before["plugins"] == *plugins
+        && before["withdrawn"] == *withdrawn
 }
 
 /// The signed catalog that follows `before`. `None`: it would be the same.
 fn compose(
     before: Option<&(u64, Value)>,
+    groups: Value,
     plugins: Vec<Value>,
     withdrawn: Value,
     key: Option<&Path>,
 ) -> Result<Option<String>> {
     let plugins = Value::from(plugins);
-    if let Some((number, _)) = before.filter(|(_, b)| same(b, &plugins, &withdrawn)) {
+    if let Some((number, _)) = before.filter(|(_, b)| same(b, &groups, &plugins, &withdrawn)) {
         println!("nothing new since number {number}");
         return Ok(None);
     }
@@ -109,6 +154,7 @@ fn compose(
         "format": 1,
         "number": number,
         "published": today()?,
+        "groups": groups,
         "plugins": plugins,
         "withdrawn": withdrawn,
     });
@@ -179,10 +225,12 @@ fn entries(dir: &Path) -> Result<Vec<Value>> {
             file.file_stem().is_some_and(|s| s == id),
             "{shown} is about {id}: the file has to be called {id}.json"
         );
-        for language in ["en", "zh-CN"] {
-            let Some(name) = entry["name"][language].as_str() else {
-                continue;
-            };
+        // (In every language it has a name in: people search in all of them.)
+        let called = entry["name"]
+            .as_object()
+            .into_iter()
+            .flat_map(|all| all.values());
+        for name in called.filter_map(Value::as_str) {
             let other = names.insert(name.to_lowercase(), id.to_owned());
             if let Some(other) = other.filter(|o| o != id) {
                 bail!("{shown}: {other} is called “{name}”, too");
@@ -190,7 +238,11 @@ fn entries(dir: &Path) -> Result<Vec<Value>> {
         }
         let versions = entry["versions"].as_array();
         let versions = versions.with_context(|| format!("{shown}: no versions"))?;
-        ensure!(!versions.is_empty(), "{shown}: no versions");
+        // (One that is had from its own page only has none.)
+        ensure!(
+            !versions.is_empty() || entry["site"].is_string(),
+            "{shown}: no versions"
+        );
         let pictures = (entry.get("cover").into_iter())
             .chain(entry["screenshots"].as_array().into_iter().flatten());
         for remote in versions.iter().map(|v| &v["package"]).chain(pictures) {
@@ -264,6 +316,15 @@ mod tests {
             Statement::read(&text[..text.find("\n{").unwrap() + 1], &[public_key(seed)]);
         assert_eq!(statement.unwrap().version, "4");
         assert_eq!(read(&text).unwrap().0, 4);
+        // It is listed only where there is a place.
+        let kinds =
+            json!([{"id": "g", "kinds": [{"id": "effect", "categories": [{"id": "stylize"}]}]}]);
+        fs::write(dir.join("kinds.json"), kinds.to_string()).unwrap();
+        let places = |shelves: Value| read_groups(&dir, &[json!({"id": "a", "shelves": shelves})]);
+        assert_eq!(places(json!(["effect/stylize", "effect"])).unwrap(), kinds);
+        assert!(places(json!(null)).is_ok());
+        assert!(places(json!(["effect/later"])).is_err());
+        assert!(places(json!(vec!["effect"; 5])).is_err());
         // Another file than the entry says, another name than the id, the same name twice.
         entry("org.test.a", "Dots", "00");
         assert!(run(options(&["--check"])).is_err());
