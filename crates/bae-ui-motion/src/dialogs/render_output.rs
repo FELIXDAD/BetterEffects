@@ -2405,6 +2405,22 @@ pub(crate) const STRINGS: &[&str] = &[
 mod tests {
     use super::*;
 
+    #[test]
+    fn hevc_follows_h264_even_without_an_encoder() {
+        let label = "H.265 (HEVC)";
+        let hevc = ExportFormat::Hevc;
+        let target = render_queue::ui_format_available(hevc).then_some(hevc);
+        for current in [ExportFormat::H264, ExportFormat::Png, hevc] {
+            let menu = format_menu(current);
+            let h264 = menu.iter().position(|e| e.0 == "H.264").unwrap();
+            assert_eq!(menu[h264 + 1], (label, target));
+            assert_eq!(menu.iter().filter(|e| e.0 == label).count(), 1);
+        }
+        assert_eq!(ae_format_label(hevc), label);
+        assert_eq!(hevc.extension(), "mp4");
+        assert!(QT_CODECS.contains(&(ExportFormat::QuickTimeHevc, label)));
+    }
+
     /// H.264 Options ▸ Bitrate Encoding: a click on CBR picks it, a click on
     /// VBR, 1 pass picks that again, and the summary line says which.
     #[test]
