@@ -2283,7 +2283,7 @@ impl Document {
     /// never copies footage): copying them into every version multiplied the
     /// disk use.
     pub fn copy_job(&self) -> CopyJob {
-        CopyJob(self.contents().with_files_of(None).pinned())
+        CopyJob(self.contents().with_files_of(None))
     }
 
     /// [`Document::copy_job`], written here.

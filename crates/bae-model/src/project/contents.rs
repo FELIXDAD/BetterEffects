@@ -133,11 +133,10 @@ impl Saved {
 
 /// What a save writes, taken from an open project ([`super::Project::contents`]).
 /// `Send`: handles to its documents, not copies. What is written is each
-/// document as it is when its turn comes, unless [`Self::pinned`] was used.
+/// document as it is when its turn comes, [`Saved::versions`] says which.
 #[derive(Clone, Debug)]
 pub struct ProjectContents {
     pub(super) manifest: ProjectManifest,
-    pub(super) requested: BTreeMap<String, loro::Frontiers>,
     pub(super) layers: Vec<(SublayerId, LoroDoc)>,
     pub(super) skipped: Vec<SublayerId>,
     pub(super) origin: Option<Origin>,
@@ -152,17 +151,6 @@ pub struct ProjectContents {
 }
 
 impl ProjectContents {
-    /// Remember the desktop's save point, without copying or encoding on
-    /// the editor thread. Call after attaching the branch and history docs.
-    #[must_use]
-    pub fn pinned(mut self) -> Self {
-        self.requested = self
-            .docs()
-            .map(|(name, doc)| (name.into_owned(), doc.state_frontiers()))
-            .collect();
-        self
-    }
-
     /// Write these too. Without it the ones in the project's file stay as
     /// they are (they could not be read, or the writer does not know them).
     #[must_use]
@@ -211,15 +199,12 @@ impl ProjectContents {
         edit: impl FnOnce(&mut crate::Stage) -> Result<(), E>,
     ) -> Result<Self, E> {
         let layers = self.layers.iter().map(|(id, doc)| {
-            let (bytes, _) = export_at(doc, None, self.requested.get(&sublayer_file(id)))?;
+            let (bytes, _) = export(doc, None)?;
             Ok(crate::Sublayer::from_snapshot(id.clone(), &bytes)?)
         });
         let layers = layers.collect::<Result<Vec<_>, ProjectError>>()?;
         let mut stage = crate::Stage::from_sublayers(layers).map_err(ProjectError::from)?;
         edit(&mut stage)?;
-        for (id, _) in &self.layers {
-            self.requested.remove(&sublayer_file(id));
-        }
         self.layers = stage
             .sublayers()
             .map(|l| (l.id().clone(), l.doc().clone()))
@@ -500,7 +485,7 @@ impl ProjectContents {
                 for (name, doc) in self.docs() {
                     job.check()?;
                     let theirs = theirs.docs.get(&*name).map(Vec::as_slice);
-                    let (bytes, version) = export_at(doc, theirs, self.requested.get(&*name))?;
+                    let (bytes, version) = export(doc, theirs)?;
                     put(&name, &bytes)?;
                     versions.insert(name.into_owned(), version);
                 }
@@ -571,7 +556,7 @@ impl ProjectContents {
                         .map(Path::to_owned),
                 );
             }
-            let (bytes, version) = export_at(doc, None, self.requested.get(&name))?;
+            let (bytes, version) = export(doc, None)?;
             replace_file(&file, |f| std::io::Write::write_all(f, &bytes))?;
             versions.insert(name, version);
             changed.insert(folder);
@@ -1064,25 +1049,7 @@ fn related(ours: &ProjectContents, theirs: &BTreeMap<String, Vec<u8>>) -> bool {
 /// `doc`'s snapshot and its version, with what `theirs` (a snapshot of the
 /// same document) has and it lacks (not in the version: [`Theirs::not_in`]).
 fn export(doc: &LoroDoc, theirs: Option<&[u8]>) -> Result<(Vec<u8>, VersionVector), ProjectError> {
-    export_at(doc, theirs, None)
-}
-
-fn export_at(
-    doc: &LoroDoc,
-    theirs: Option<&[u8]>,
-    requested: Option<&loro::Frontiers>,
-) -> Result<(Vec<u8>, VersionVector), ProjectError> {
-    let (mut bytes, mut version) = crate::sublayer::export_in_steps(doc)?;
-    if let Some(at) = requested
-        && &doc.state_frontiers() != at
-    {
-        // A concurrent edit reached the encoder. Rewind a private copy,
-        // never the live document. Merge other writers only after rewinding.
-        let copy = LoroDoc::new();
-        copy.import(&bytes).map_err(ModelError::from)?;
-        let pinned = copy.fork_at(at).map_err(ModelError::from)?;
-        (bytes, version) = crate::sublayer::export_in_steps(&pinned)?;
-    }
+    let (bytes, version) = crate::sublayer::export_in_steps(doc)?;
     let Some(theirs) = theirs else {
         return Ok((bytes, version));
     };

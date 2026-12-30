@@ -331,7 +331,6 @@ impl Project {
         manifest.layer_stack = stage.layer_stack().to_vec();
         ProjectContents {
             manifest,
-            requested: Default::default(),
             layers: stage
                 .sublayers()
                 .map(|l| (l.id().clone(), l.doc().clone()))

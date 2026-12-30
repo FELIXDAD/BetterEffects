@@ -164,28 +164,6 @@ fn saving_a_large_package_writes_only_its_end() {
     assert_eq!(names(tmp.path()), ["Film.baez", "clip.mov"]);
 }
 
-#[test]
-fn a_desktop_save_keeps_the_requested_revision_and_concurrent_writes() {
-    let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("Film.bae");
-    project(&path, "/A");
-    let mut alice = Project::open(&path).unwrap();
-    let mut bob = Project::open(&path).unwrap();
-    make(&mut alice, "root", "/AtSave");
-    let requested = alice.contents().pinned();
-    make(&mut alice, "root", "/Later");
-    make(&mut bob, "root", "/OtherEditor");
-    bob.save().unwrap();
-    let saved = requested.write(&path, WriteJob::default()).unwrap();
-    alice.saved(&saved);
-    let file = Project::open(&path).unwrap();
-    for path in ["/A", "/AtSave", "/OtherEditor"] {
-        assert!(has(&file, path), "{path}");
-    }
-    assert!(!has(&file, "/Later"));
-    assert!(has(&alice, "/Later"));
-}
-
 /// Two people have the file open and save one after the other, the second
 /// without having got the first one's edits: the file has both, and the
 /// sublayer the first one made.
