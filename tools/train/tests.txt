@@ -1,0 +1,8 @@
+# 0.2.11: what 313 win-a found red, on the code as it is now
+a | -p bae-agent
+a | -p bae-script
+a | -p bae-interop-ae
+a | -p bae-model
+a | -p bae-motion
+a | -p bae-anim
+a | -p bae-host --lib
