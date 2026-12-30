@@ -1,0 +1,60 @@
+"""Headless tests of the walk itself. Never launch BAE or send input."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import seal_014 as walk
+from seal_queue import chunk, insert, rows, u32
+
+
+class TestSeal(unittest.TestCase):
+    def test_one_failure_does_not_skip_the_next_case(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            command = ["seal", __file__, str(folder), "--group", "1"]
+            with mock.patch.object(walk.sys, "argv", command), mock.patch.object(walk.sys, "platform", "win32"), \
+                    mock.patch.dict(walk.os.environ, GITHUB_ACTIONS="true"), \
+                    mock.patch.object(walk, "run_step", side_effect=[RuntimeError("test fault")] + [("通过", "ok")] * 4):
+                self.assertTrue(walk.main())
+            table = (folder / "result.md").read_text(encoding="utf-8")
+            self.assertIn("test fault", table)
+            self.assertEqual(table.count("通过"), 4)
+            self.assertIn("WebP", table)
+
+    def test_only_a_trial_can_defer_unmerged_work(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            command = ["seal", __file__, str(folder), "--group", "1", "--trial"]
+            with mock.patch.object(walk.sys, "argv", command), mock.patch.object(walk.sys, "platform", "win32"), \
+                    mock.patch.dict(walk.os.environ, GITHUB_ACTIONS="true"), \
+                    mock.patch.object(walk.subprocess, "check_output", return_value="train: test (#3274: accepted)"), \
+                    mock.patch.object(walk, "run_step", return_value=("通过", "read")) as run:
+                self.assertFalse(walk.main())
+                self.assertEqual(run.call_count, 1)
+            self.assertEqual((folder / "result.md").read_text(encoding="utf-8").count("待收"), 4)
+
+    def test_synthetic_queue_must_reference_the_surviving_compositions(self):
+        with tempfile.TemporaryDirectory() as work:
+            file = Path(work) / "Queue.aep"
+            data = b"Egg!" + chunk(b"LIST", b"LRdr")
+            for key in (13, 25):
+                data += chunk(b"idta", b"\0\4" + bytes(14) + u32(key))
+            file.write_bytes(chunk(b"RIFX", data))
+            insert(file)
+            self.assertEqual(rows(file), [13, 25])
+            file.write_bytes(file.read_bytes()[:-28])
+            with self.assertRaises(AssertionError):
+                rows(file)
+
+    def test_coverage(self):
+        import ast
+        tree = ast.parse(Path(__file__).with_name("seal_cases.py").read_text(encoding="utf-8"))
+        methods = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+        self.assertEqual(len(walk.STEPS), 19)
+        self.assertTrue({row[0] for row in walk.STEPS} <= methods)
+        self.assertEqual(sorted(set(row[1] for row in walk.STEPS)), [1, 2, 3])
+
+
+if __name__ == "__main__":
+    unittest.main()
