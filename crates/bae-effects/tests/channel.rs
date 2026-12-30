@@ -208,3 +208,36 @@ fn color_link_averages_all_levels_and_keeps_sampled_alpha() {
         );
     }
 }
+
+#[test]
+fn color_link_uses_premultiplied_difference_and_preserves_uniform_shadows() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(16, 16);
+    let source = Pixels::new(rect, |_, _| [6., 10., 19., 255.].map(|v| v / 255.));
+    let name = "ADBE Color Link";
+    let fx = builtin(name);
+    let input = Pixels::new(rect, |_, _| [0.5, 0., 0., 0.5]).upload(&gpu, F16);
+    for (mode, expected) in [
+        (1, [6, 10, 19, 255]),
+        (15, [122, 10, 19, 255]),
+        (16, [6, 10, 19, 255]),
+    ] {
+        let inst = instance(name, vec![(2, Value::Int(4)), (5, Value::Int(mode))]);
+        let p = bae_render::EffectParams {
+            layer_bounds: rect,
+            whole: true,
+            ..bae_render::EffectParams::new(&inst)
+        };
+        let dep = fx.effect().layer_dependencies(&p).pop().unwrap();
+        let mut target = bae_effects::Standalone::new(gpu.clone(), F16);
+        target.set_effect_inputs(vec![(dep, source.upload(&gpu, F16))], vec![]);
+        let out = fx.render(&mut target, &p, &input, rect).unwrap();
+        target.finish().unwrap();
+        let got = Pixels::download(&gpu, &out).get(0, 0);
+        assert_eq!(
+            got.map(|v| (v * 255.).round() as i32),
+            expected,
+            "mode {mode}"
+        );
+    }
+}
