@@ -1,0 +1,84 @@
+name: HEVC Windows proof
+on:
+  push:
+    branches: [tmp/formats-hevc-native]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  system:
+    runs-on: windows-latest
+    timeout-minutes: 85
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: 'false'
+      - name: System codecs
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $media = Get-WindowsFeature Server-Media-Foundation
+          $media | Select-Object Name,InstallState
+          if ($media -and !$media.Installed) { Install-WindowsFeature Server-Media-Foundation }
+          Get-AppxPackage *HEVC* | Select-Object Name,Version
+          Get-ChildItem "$env:windir\System32\*hevc*" | Select-Object Name,Length
+      - name: Shipping executable
+        run: |
+          mkdir -p evidence
+          cargo xtask size --no-breakdown --json evidence/after.json
+      - name: HEVC 8 bit CLI and independent readback
+        if: always()
+        run: |
+          python -m pip install -q pillow comtypes
+          python -m pip install -q --only-binary=:all: av
+          PYTHONUTF8=1 python -u tools/windows/hevc_cli.py target/release/bae.exe
+      - name: Real Chinese output module
+        if: always()
+        run: PYTHONUTF8=1 python -u tools/windows/hevc_menu.py target/release/bae.exe --zh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menu-Windows
+          path: |
+            evidence/zh/*.png
+            evidence/cli/demo.mp4
+            evidence/cli/readback.json
+            evidence/after.json
+          retention-days: 7
+      - name: AEP after queueing an HEVC item
+        if: always()
+        run: |
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+          cat aeprobe.rs >> apps/bae/src/acceptance/corpus.rs
+          BAE_HOME="$(cygpath -w "$PWD/evidence/probe")" cargo test --locked -p bae-shell --lib hevc_queue_after_saving_aep -- --nocapture
+      - name: Real English QuickTime and format menus
+        if: always()
+        run: PYTHONUTF8=1 python -u tools/windows/hevc_menu.py target/release/bae.exe
+      - name: Same-toolchain baseline
+        if: always()
+        run: |
+          git restore --source=1a09aef9f92 -- crates/bae-media/src crates/bae-ui-motion/src crates/bae-ui/src apps/bae/src/acceptance/corpus.rs .cargo/config.toml
+          cargo xtask size --no-breakdown --json evidence/before.json
+          PYTHONUTF8=1 python -u tools/windows/hevc_menu.py target/release/bae.exe --before
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparison-Windows
+          path: |
+            evidence/en/*.png
+            evidence/before/*.png
+            evidence/*.json
+          retention-days: 7
