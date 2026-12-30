@@ -1599,6 +1599,29 @@
     var short = together(ofList ? name.replace(/ \d+$/, "") : name);
     return isGroup && short === key + "s" || short === key && (ofList || !isGroup || !/s$/.test(short));
   }
+  // The names the members of a group can be asked for whose members are always the same
+  // (`_fixed`: what kind of group it is), so that no member is made for a name none of them has:
+  // scripts ask everything they walk through for something of their own.
+  var FIXED = Object.create(null);
+  // `group`, whose members are always those of the first of its `kind`.
+  function fixed(kind, group) {
+    hide(group, "_fixed", kind);
+    return group;
+  }
+  function canHave(owner, key) {
+    var names = FIXED[owner._fixed];
+    if (!names) {
+      // (The one whose name goes with the layer.)
+      names = Object.create(null);
+      names.rotation = names.zRotation = true;
+      owner._children().forEach(function (member) {
+        var name = String(member.name), short = together(name);
+        names[name] = names[short] = names[short.replace(/s$/, "")] = true;
+      });
+      FIXED[owner._fixed] = names;
+    }
+    return names[key] === true;
+  }
   function shortNamed(owner, key) {
     // (The class itself is asked too: it has no members. And who walks through a layer asks
     // groups what only properties have.)
@@ -1607,6 +1630,7 @@
     if (key === "maskShape") key = "maskPath";
     var ofList = owner._list !== undefined;
     try {
+      if (owner._fixed !== undefined && !canHave(owner, key)) return undefined;
       var list = owner._children();
       for (var i = 0; i < list.length; i++)
         if (calledBy(String(list[i].name), key, list[i] instanceof PropertyGroup, ofList)) return list[i];
@@ -1730,7 +1754,7 @@
     fields.forEach(function (d) {
       Object.defineProperty(g0, d[3], { get: function () { return make(d); } });
     });
-    return g0;
+    return fixed(matchName + "/" + fields[0][0] + "/" + fields.length, g0);
   }
 
   // AE keeps a camera's or light's point of interest where others have the anchor point.
@@ -2453,12 +2477,12 @@
     };
     var ls = group("Layer Styles", "ADBE Layer Styles", layer, function () {
       var blending = styleTable.blending;
-      var options = group("Blending Options", "ADBE Blend Options Group", ls, function () {
-        var advanced = group("Advanced Blending", "ADBE Adv Blend Group", options, function () {
+      var options = fixed("blending", group("Blending Options", "ADBE Blend Options Group", ls, function () {
+        var advanced = fixed("advanced", group("Advanced Blending", "ADBE Adv Blend Group", options, function () {
           return blending.advanced.map(function (f) { return field(f, advanced); });
-        }, namedGroup);
+        }, namedGroup));
         return blending.top.map(function (f) { return field(f, options); }).concat([advanced]);
-      }, namedGroup);
+      }, namedGroup));
       return [options].concat(styleTable.styles.map(function (st) {
         var sg = group(st.name, st.token + "/enabled", ls, function () {
           return st.fields.map(function (f) { return field(f, sg); });
@@ -2468,7 +2492,7 @@
           set enabled(v) { H("setLayerStyles", { layer: layer._p, style: st.token, on: !!v }); },
           _canSetEnabled: true,
         });
-        return sg;
+        return fixed(st.token, sg);
       }));
     }, {
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
@@ -2478,7 +2502,7 @@
         throw new Error("After Effects error: Can not add a property with name \u201c" + name + "\u201d to this PropertyGroup, because this propertyGroup is neither an INDEXED_GROUP nor a text animator property group.");
       },
     });
-    return ls;
+    return fixed("styles", ls);
   }
 
   // ---- layers ---------------------------------------------------------------

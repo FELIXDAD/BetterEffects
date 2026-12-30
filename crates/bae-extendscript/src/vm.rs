@@ -579,14 +579,28 @@ impl Vm {
         }
     }
 
+    /// Where the host's registrations for `o` begin to be looked for: nowhere for the objects,
+    /// lists and functions a script makes.
+    fn first_registered(&self, o: Obj) -> Option<Obj> {
+        let object = self.heap.get(o);
+        let realm = &self.realm;
+        let own = object.proto.is_none_or(|p| {
+            p == realm.object_proto || p == realm.function_proto || p == realm.array_proto
+        });
+        (object.registered || !own).then_some(o)
+    }
+
     fn named_by_host(&self, o: Obj) -> Option<&Str> {
-        let mut from = Some(o);
-        while let Some(object) = from {
-            let named = self.host_lib.members.get(&(object, self.names.class));
-            if let Some(Value::String(name)) = named {
+        let mut from = self.first_registered(o);
+        while let Some(at) = from {
+            let object = self.heap.get(at);
+            if object.registered
+                && let Some(Value::String(name)) =
+                    self.host_lib.members.get(&(at, self.names.class))
+            {
                 return Some(name);
             }
-            from = self.heap.get(object).proto;
+            from = object.proto;
         }
         None
     }
@@ -1030,9 +1044,13 @@ impl Vm {
     /// What the host has for a name `o` does not have (`__lib.missing`); its own code's names
     /// begin with `_`.
     fn ask_host_for(&mut self, o: Obj, name: Atom) -> Result<Value, Value> {
-        let mut from = Some(o);
-        while let Some(object) = from {
-            if let Some((_, asked)) = self.host_lib.asked.iter().find(|(p, _)| *p == object) {
+        let mut from = self.first_registered(o);
+        while let Some(at) = from {
+            let object = self.heap.get(at);
+            from = object.proto;
+            if object.registered
+                && let Some((_, asked)) = self.host_lib.asked.iter().find(|(p, _)| *p == at)
+            {
                 if self.atoms.name(name).units.first() == Some(&u16::from(b'_')) {
                     break;
                 }
@@ -1040,7 +1058,6 @@ impl Vm {
                 let args = vec![Value::Object(o), self.key_value(Key::Atom(name))];
                 return self.call(&asked, Value::Undefined, args);
             }
-            from = self.heap.get(object).proto;
         }
         Ok(Value::Undefined)
     }
