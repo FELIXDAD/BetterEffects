@@ -426,6 +426,69 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn time_display_controls_round_trip_and_undo_together() {
+        use bae_interop_ae as ae;
+        fn no_effects(_: &str) -> Option<bae_model::EffectDef> {
+            None
+        }
+        let mut stage = Stage::new();
+        let mut reg = CommandRegistry::with_builtins();
+        crate::register_commands(&mut reg);
+        ae::register_commands(&mut reg, std::sync::Arc::new(no_effects)).unwrap();
+        let author = AuthorId::new("user:test").unwrap();
+        let path = PrimPath::new(PROJECT).unwrap();
+        reg.execute(&mut stage, &author, "comp.create", json!({"fps":25}))
+            .unwrap();
+        let options = json!({"time_display":"frames","footage_start":"start_0",
+            "default_base":300,"feet_frames":true,"film_type":"mm16","frame_count":"start_1"});
+        reg.execute(&mut stage, &author, "project.set_settings", options)
+            .unwrap();
+        let verify = |stage: &Stage| {
+            let v = stage.prim(&path).unwrap();
+            assert_eq!(
+                v.value("ae:framesCountType").and_then(Value::as_str),
+                Some("start_1")
+            );
+            assert_eq!(v.value("ae:framesUseFeetFrames"), Some(&Value::Bool(true)));
+            assert_eq!(v.value("ae:timeDisplayBase"), Some(&Value::Int(300)));
+            assert_eq!(
+                v.value("ae:feetFramesFilmType").and_then(Value::as_str),
+                Some("mm16")
+            );
+            assert_eq!(
+                v.value("ae:footageTimecodeDisplayStartType")
+                    .and_then(Value::as_str),
+                Some("start_0")
+            );
+        };
+        verify(&stage);
+        stage.undo(&author).unwrap();
+        assert!(
+            !stage
+                .prim(&path)
+                .is_some_and(|v| v.value("ae:framesUseFeetFrames").is_some())
+        );
+        stage.redo(&author).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("time.aep");
+        let doc = ae::export::export(&stage, &Default::default());
+        std::fs::write(&file, ae::aep::encode(&doc, &no_effects).unwrap()).unwrap();
+        let mut reopened = Stage::new();
+        reg.execute(&mut reopened, &author, "ae.import", json!({"file":file}))
+            .unwrap();
+        verify(&reopened);
+        assert!(
+            reg.execute(
+                &mut stage,
+                &author,
+                "project.set_settings",
+                json!({"default_base":1000})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn settings_go_to_the_project_prim_in_one_step() {
         let mut stage = Stage::new();
         let mut reg = CommandRegistry::with_builtins();
