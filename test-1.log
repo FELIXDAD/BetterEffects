@@ -1,0 +1,46 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 48s
+     Running unittests src/lib.rs (target/debug/build/bae-script/76fae5db98511e6b/out/bae_script-76fae5db98511e6b)
+
+running 39 tests
+test callbacks::a_handle_follows_the_pointer_until_it_is_let_go ... ok
+test callbacks::a_script_asks_for_a_color ... ok
+test callbacks::a_script_draws_its_controls ... ok
+test callbacks::a_script_has_several_windows ... ok
+test callbacks::a_script_may_use_much_memory ... ok
+test callbacks::a_script_with_an_error_keeps_its_tasks_and_window ... ok
+test callbacks::a_task_runs_where_it_was_scheduled ... ok
+test callbacks::a_window_hears_keys_and_is_asked_before_it_closes ... ok
+test callbacks::a_script_of_the_user_takes_as_long_as_it_takes ... ok
+test callbacks::a_window_outlives_what_was_stopped ... ok
+test callbacks::scripts_that_wait_for_tasks_are_limited ... ok
+test callbacks::tasks_wait_for_a_dialog_and_outlive_a_panel ... ok
+test callbacks::the_user_stops_a_script ... ok
+test callbacks::a_panel_and_a_window_work_after_their_script_ended ... ok
+test convert::tests::round_trips_in_ae_units ... ok
+test engine::directive_tests::include_lines_run_the_file_and_other_directives_are_blank ... ok
+test jsxbin::tests::a_script_decodes_to_javascript_that_runs ... ok
+test jsxbin::tests::damaged_data_is_an_error_not_a_panic ... ok
+test jsxbin::tests::eval_of_embedded_jsxbin_runs_its_javascript ... ok
+test jsxbin::tests::local_corpus_parses ... ok
+test jsxbin::tests::precedence_is_kept ... ok
+test callbacks::what_a_script_hands_over_is_limited ... ok
+test callbacks::functions_of_an_earlier_run_are_called ... ok
+test lists::tests::comps_in_each_other_have_an_end ... ok
+test lists::tests::items_are_in_the_order_of_their_names ... ok
+test callbacks::a_panel_lays_itself_out_for_the_place_it_has ... ok
+test lists::tests::many_items_are_counted_as_they_are_made ... ok
+test script_file::tests::a_script_in_another_encoding_is_read ... ok
+test tests::a_plug_in_hears_of_what_a_script_sets ... ok
+test tests::a_property_is_found_by_the_name_it_shows ... ok
+test tests::a_run_across_dialogs_is_one_undo_step ... ok
+test tests::a_script_goes_on_in_another_project ... ok
+test lists::tests::members_are_those_of_a_list_made_anew ... ok
+test tests::scripts_that_mind_the_project ... ok
+test tests::scriptui_callbacks_survive_errors_and_edits_commit_on_change ... ok
+test tests::undo_group_names_are_found ... ok
+test tests::properties_have_their_chinese_names_too ... ok
+test lists::tests::members_follow_undo_and_what_others_do ... ok
+test lists::tests::parts_by_number_are_those_of_all ... ok
+
+test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 50.22s
+

@@ -1,0 +1,9 @@
+linux: of 62185a7d0c773e99fc62137457de2a82b5176708 (tmp: train 354 of e4ab85b768c0672d0f1ae9b9f825698d9ddbaa06), 12:09 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.089s
+ok tools/git: Ran 8 tests in 1.689s
+ok tools/merge-train: Ran 70 tests in 11.644s
+ok tools/progress-web: Ran 15 tests in 6.746s
+ok 281s clippy
+ok 219s  -p bae-script --lib: 39 passed, 0 failed, 0 ignored
+linux: done, 8 minutes, 12:18 UTC
