@@ -124,6 +124,18 @@ impl MarketPanel {
         if let Some(notice) = notice {
             notice_ui(ui, service, &notice);
         }
+        let interrupted = service.state().interrupted.clone();
+        if let Some((id, path)) = interrupted {
+            let text = tr("{id}: the last update did not finish. Files are in {folder}.")
+                .replace("{id}", &id)
+                .replace("{folder}", &path.display().to_string());
+            if strip_with_button(ui, &text, true, tr("Try Again")) {
+                service.retry_recovery();
+            }
+            if installed.is_empty() {
+                return;
+            }
+        }
         if installed.is_empty() {
             empty(
                 ui,

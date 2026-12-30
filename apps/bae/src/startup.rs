@@ -122,15 +122,12 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     let menus = app.resource::<bae_ui_motion::scripts::ScriptMenus>();
     let menus = menus.filter(|_| !is_subcommand).cloned();
     crate::folders::begin(menus, dirs.clone(), added);
-    let plugins_ready = !global.safe_mode
-        && cli::loads_plugins(&invocation, &registry)
-        && bae_market::Market::new(&dirs, bae_market::Source::bae())
-            .before_loading()
-            .map_err(|problem| {
-                tracing::error!("plug-in startup: {}", problem.sentence());
-            })
-            .is_ok();
-    if plugins_ready {
+    let mut withdrawn = Vec::new();
+    if !global.safe_mode && cli::loads_plugins(&invocation, &registry) {
+        if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {
+            let market = bae_market::Market::new(&dirs, bae_market::Source::bae());
+            withdrawn = market.before_loading(runtime);
+        }
         bae_plugin::load_installed(&app);
         // (Before anything looks for the fonts, for what is rendered without a window, too.)
         if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {
@@ -145,7 +142,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     }
     if !is_subcommand {
         let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();
-        let runtime = runtime.filter(|_| plugins_ready);
+        let runtime = runtime.filter(|_| !global.safe_mode);
         let presets = bae_ui_motion::presets_changed(app.resources());
         let plugged = crate::plugged::Plugged::new(&app, &prefs);
         if let Some(runtime) = &runtime {
@@ -162,6 +159,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                 }
                 bae_gpu::warm_up::request_redraw();
             });
+        market.show_withdrawn(&withdrawn);
         app.insert_resource(market);
     }
     let packages = app
