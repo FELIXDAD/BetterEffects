@@ -249,24 +249,28 @@ fn vec3(v: &[f64]) -> DVec3 {
     )
 }
 
+fn time_window(now: Time, width: Time, rate: f64) -> std::ops::RangeInclusive<Time> {
+    let half = (width.0.max(0) as f64 / 2.0 * rate.max(1e-9)) as i64;
+    Time(now.0.saturating_sub(half))..=Time(now.0.saturating_add(half))
+}
+
 /// The keyframes of `spec` shown under `mode` with the current keyframe time `now`.
 fn shown_keys(spec: &AttrSpec, mode: PathMode, now: Time, rate: f64) -> Vec<Time> {
-    let all: Vec<Time> = spec.keyframes.keys().copied().collect();
     match mode {
         PathMode::None => Vec::new(),
-        PathMode::All => all,
+        PathMode::All => spec.keyframes.keys().copied().collect(),
         PathMode::Keys(n) => {
+            let all: Vec<Time> = spec.keyframes.keys().copied().collect();
             // The n keyframes around the current time.
             let at = all.iter().position(|t| *t >= now).unwrap_or(all.len());
             let start = at.saturating_sub(n / 2).min(all.len().saturating_sub(n));
             all.into_iter().skip(start).take(n).collect()
         }
-        PathMode::Time(w) => {
-            let half = Time((w.0 as f64 / 2.0 * rate.max(1e-9)) as i64);
-            all.into_iter()
-                .filter(|t| (*t - now).0.abs() <= half.0)
-                .collect()
-        }
+        PathMode::Time(w) => spec
+            .keyframes
+            .range(time_window(now, w, rate))
+            .map(|(&time, _)| time)
+            .collect(),
     }
 }
 
@@ -369,8 +373,24 @@ fn layer_paths(
             .get(&l.path)
             .copied()
             .unwrap_or_else(|| query::key_timing(stage, &l.path));
+        let edited_here = edits.iter().any(|e| e.key.path == l.path);
+        let visible = |spec: &AttrSpec| match mode {
+            PathMode::None | PathMode::Keys(0) => false,
+            PathMode::Time(window) => {
+                let rate = timing.stretch.abs().max(1.0) / 100.0;
+                let range = time_window(timing.layer_time(now), window, 1.0 / rate);
+                spec.keyframes.range(range).next().is_some()
+            }
+            _ => !spec.keyframes.is_empty(),
+        };
         if bae_motion::dimensions::is_separated(stage, &l.path) {
-            if !l.switches.three_d {
+            // Check both time ranges before constructing either component curve.
+            if !l.switches.three_d
+                && (edited_here
+                    || separated::NAMES.into_iter().any(|attr| {
+                        live_spec(stage, overrides, &l.path, attr).is_some_and(visible)
+                    }))
+            {
                 let (spec, axes) = separated::Axes::read(stage, &l.path, overrides, edits);
                 out.push(LayerPath {
                     prim: l.path.clone(),
@@ -388,9 +408,7 @@ fn layer_paths(
             continue;
         };
         // Nothing of it shows at this time: it is not even copied.
-        if !edits.iter().any(|e| e.key.path == l.path)
-            && keys_now(spec, mode, &timing, now).is_empty()
-        {
+        if !edited_here && !visible(spec) {
             continue;
         }
         let spec = edited(spec, &l.path, POSITION, edits);
@@ -1223,6 +1241,55 @@ mod tests {
         let p0 = h.key_pos(0);
         h.click(p0, Modifiers::SHIFT);
         assert_eq!(h.session().lock().selected_keys, vec![h.key(SEC), h.key(0)]);
+    }
+
+    #[test]
+    #[ignore = "benchmark"]
+    fn fifty_position_paths_with_two_hundred_keys() {
+        let mut h = H::new();
+        let comp = query::comps(&h.stage)[0].clone();
+        let mut layers = vec![h.layer.clone()];
+        for _ in 1..50 {
+            let item = h.run(
+                "layer.create",
+                json!({"comp":comp,"kind":"solid","size":[20,20]}),
+            );
+            layers.push(PrimPath::new(item["path"].as_str().unwrap()).unwrap());
+        }
+        let info = query::comp_info(&h.stage, &comp).unwrap();
+        for (i, layer) in layers.iter().enumerate() {
+            let edits: Vec<_> = (0..200).map(|frame| {
+                let value = Value::Vec3([100.0 + frame as f64, 30.0 + i as f64 * 5.0, 0.0]);
+                json!({"path":layer,"attr":POSITION,"time":info.frame_rate.frame_to_time(frame),"value":value})
+            }).collect();
+            h.run("attr.set_many", json!({"edits":edits,"auto_key":true}));
+        }
+        h.session().lock().selected_layers = layers.clone();
+        let mut prefs = bae_prefs::Preferences::default();
+        prefs.set(bae_prefs::keys::MOTION_PATH_MODE, "all_keyframes");
+        h.resources
+            .insert(Arc::new(bae_prefs::PrefsStore::new(prefs)));
+        for separate in [false, true] {
+            if separate {
+                h.run(
+                    "transform.separate_dimensions",
+                    json!({"layers":layers,"separated":true}),
+                );
+            }
+            h.frame(Vec::new(), Modifiers::NONE);
+            assert_eq!(h.drawn().keys.len(), 50 * 200);
+            let mut times = [0.0; 31];
+            for time in &mut times {
+                let start = std::time::Instant::now();
+                h.frame(Vec::new(), Modifiers::NONE);
+                *time = start.elapsed().as_secs_f64() * 1000.0;
+            }
+            times.sort_by(f64::total_cmp);
+            eprintln!(
+                "50 x 200, separated {separate}, {:.3} ms/frame median",
+                times[15]
+            );
+        }
     }
 
     #[test]
