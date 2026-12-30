@@ -8,7 +8,6 @@
 //! outlines.
 
 use std::cell::RefCell;
-use std::sync::Arc;
 
 use kurbo::BezPath;
 use rustc_hash::FxHashMap;
@@ -19,8 +18,8 @@ use skrifa::raw::TableProvider as _;
 use skrifa::string::StringId;
 use skrifa::{FontRef, GlyphId, MetadataProvider as _};
 
-use crate::layout::{GlyphRun, PositionedGlyph, TextLayout};
-use crate::outline::{KurboPen, glyph_outlines, run_of};
+use crate::layout::{GlyphRun, TextLayout};
+use crate::outline::KurboPen;
 
 /// How a glyph gets into the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,16 +40,6 @@ struct Known {
     /// No glyph has anything but an outline.
     plain: bool,
     glyphs: FxHashMap<u32, Look>,
-    outlines: FxHashMap<Set, Option<Arc<BezPath>>>,
-}
-
-/// A glyph as a run sets it: its size and how it is widened, slanted and scaled, by their bits.
-#[derive(PartialEq, Eq, Hash)]
-struct Set {
-    glyph: u32,
-    sizes: [u32; 3],
-    basis: [u64; 6],
-    instance: Vec<i16>,
 }
 
 /// (Animated text asks for every glyph of every frame.)
@@ -69,7 +58,6 @@ fn known<T>(run: &GlyphRun, ask: impl FnOnce(&mut Known) -> T) -> T {
                 !colors && font.bitmap_strikes().is_empty()
             }),
             glyphs: FxHashMap::default(),
-            outlines: FxHashMap::default(),
         }))
     })
 }
@@ -87,35 +75,6 @@ pub(crate) fn look(run: &GlyphRun, glyph: u32) -> Look {
     known(run, |font| match font.plain {
         true => Look::Font,
         false => *(font.glyphs.entry(glyph)).or_insert_with(|| judge(run, glyph)),
-    })
-}
-
-/// The outline of a glyph of `run`, at its place on the baseline ([`glyph_outlines`]). It is
-/// worked out once: a text whose characters move is drawn anew in every frame.
-pub(crate) fn outline(run: &GlyphRun, glyph: u32) -> Option<Arc<BezPath>> {
-    /// Several times the characters of a long text.
-    const MOST: usize = 8192;
-    let set = Set {
-        glyph,
-        sizes: [run.font_size, run.embolden, run.skew_degrees].map(f32::to_bits),
-        basis: run.basis.as_coeffs().map(f64::to_bits),
-        instance: run.normalized_coords.clone(),
-    };
-    known(run, |font| {
-        if font.outlines.len() >= MOST {
-            font.outlines.clear();
-        }
-        let outline = font.outlines.entry(set).or_insert_with(|| {
-            let at_start = PositionedGlyph {
-                id: glyph,
-                x: 0.0,
-                y: 0.0,
-                char_index: 0,
-            };
-            let outline = glyph_outlines(&run_of(run, at_start)).pop().flatten();
-            outline.map(Arc::new)
-        });
-        outline.clone()
     })
 }
 
@@ -246,7 +205,7 @@ mod tests {
         assert!(undrawn(&layout(COLORS, "AB", 40.0), "AB").is_empty());
     }
 
-    /// Vello is given paths, at any size, and no bitmap to choose; the shapes, masks and paths
+    /// Vello receives outline glyph runs, with no image patch. Shapes, masks and paths
     /// made of the text are those of the font without bitmaps.
     #[test]
     fn a_font_with_bitmaps_is_drawn_by_its_outlines() {
@@ -257,14 +216,34 @@ mod tests {
             with.encode(&mut scene, Affine::IDENTITY, all);
             let resources = &scene.encoding().resources;
             let given = resources.glyphs.iter().map(|g| g.id).collect::<Vec<_>>();
-            let d = with.runs[0].glyphs[2].id;
-            assert_eq!(given, [d], "at {size} only D is left to Vello");
-            assert_eq!(scene.encoding().n_paths, 1, "A and B, at {size}");
+            let expected: Vec<_> = with.runs[0].glyphs.iter().map(|g| g.id).collect();
+            assert_eq!(given, expected, "at {size} all glyphs resolve as outlines");
+            assert_eq!(resources.glyph_runs[0].glyphs, 0..2, "A and B, at {size}");
+            assert_eq!(resources.glyph_runs[1].glyphs, 2..3, "D, at {size}");
             assert!(!resources.patches.iter().any(is_image), "at {size}");
             let without = layout(OUTLINES, "ABD", size);
             assert_eq!(char_outlines(&with), char_outlines(&without));
             assert_eq!(with.bounds(true), without.bounds(true));
         }
+    }
+
+    #[test]
+    fn missing_bitmap_glyphs_leave_the_next_run_in_place() {
+        let text = layout(BITMAPS, "ACBD", 16.0);
+        let mut scene = vello::Scene::new();
+        text.encode(
+            &mut scene,
+            Affine::IDENTITY,
+            kurbo::Rect::new(-200., -200., 200., 200.),
+        );
+        let resources = &scene.encoding().resources;
+        let got: Vec<_> = resources.glyphs.iter().map(|g| (g.id, g.x, g.y)).collect();
+        let expected = [0, 2, 3].map(|i| {
+            let g = &text.runs[0].glyphs[i];
+            (g.id, g.x, g.y)
+        });
+        assert_eq!(got, expected);
+        assert!(!resources.patches.iter().any(is_image));
     }
 
     /// The same for the fonts with such bitmaps that come with Windows, those that are there.
