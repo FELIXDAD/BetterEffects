@@ -1,0 +1,52 @@
+name: AEIO output test and options
+on: { push: { branches: ['tmp/aeio-writer-check-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Check standalone option copies and cropped row writes
+        run: |
+          set -eu
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs crates/bae-aex-runner/examples/examiner/reader_options.rs crates/bae-aex-runner/examples/examiner/writer.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          script=crates/bae-aex-runner/examples/examiner/writer.rs
+          sed -i '/f.AEIO_AddFrame = Some(add);/d;s/bytes\[8\] \^ 1/bytes[8]/' "$script"
+          if cargo test --manifest-path bare/Cargo.toml --lib -- output_probe_ > "$RUNNER_TEMP/old.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/old.log"
+          grep -q 'missing writer callback' "$RUNNER_TEMP/old.log"
+          grep -q 'output_probe_toggles_a_live_choice_without_altering_a_flat_copy .*FAILED' "$RUNNER_TEMP/old.log"
+          git restore --worktree -- "$script"
+          cargo test --manifest-path bare/Cargo.toml --lib -- output_probe_
+          cargo clippy --manifest-path bare/Cargo.toml --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Check standalone option copies and cropped row writes
+        run: |
+          set -eu
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs crates/bae-aex-runner/examples/examiner/reader_options.rs crates/bae-aex-runner/examples/examiner/writer.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          cargo test --manifest-path bare/Cargo.toml --lib -- output_probe_
+          cargo clippy --manifest-path bare/Cargo.toml --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
