@@ -1,0 +1,13 @@
+win-b: of bb027189847964df652ada20dc194a2703ed8db7 (Merge aep/roto-text-stays into try/0211e (#3164: a Roto Brush that is renamed ke), 02:58 UTC
+ok 270s clippy
+ok 39s  -p bae-platform --lib curl: 2 passed, 0 failed, 0 ignored
+ok 78s  -p bae-update: 27 passed, 0 failed, 1 ignored
+ok 231s  -p bae-market: 36 passed, 0 failed, 1 ignored
+ok 122s  -p bae-interop-ae: 342 passed, 0 failed, 0 ignored
+ok 178s  -p bae-media --lib: 238 passed, 0 failed, 9 ignored
+ok 11s  -p bae-media --test decoder_component: 0 passed, 0 failed, 6 ignored
+RED nothing was tested: no test is called that ( -p bae-media --test decoder_component)
+ok 19s  -p bae-cep: 34 passed, 0 failed, 0 ignored
+ok 189s  -p bae-ui-market: 8 passed, 0 failed, 0 ignored
+ok 6s  -p bae-platform: 57 passed, 0 failed, 1 ignored
+win-b: done, 21 minutes, 03:19 UTC

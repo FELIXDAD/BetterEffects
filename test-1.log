@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 38.26s
+     Running unittests src\lib.rs (target\debug\build\bae-platform/15b081971aa076b5\out\bae_platform-15b081971aa076b5.exe)
+
+running 2 tests
+test curl::tests::what_it_says_is_read_in_the_code_page_of_the_system ... ok
+test curl::tests::a_curl_gets_the_option_it_knows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 56 filtered out; finished in 0.06s
+
