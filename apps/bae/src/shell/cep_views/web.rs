@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, TrySendError};
 use wry::http::{Request, Response};
 use wry::{RequestAsyncResponder, WebView};
 
@@ -138,7 +138,9 @@ pub(super) fn create(
                 if path == "/__bae" {
                     return match tx.try_send((request.into_body(), responder)) {
                         Ok(()) => wake(),
-                        Err(e) => e.into_inner().1.respond(super::response(None)),
+                        Err(
+                            TrySendError::Full((_, reply)) | TrySendError::Disconnected((_, reply)),
+                        ) => reply.respond(super::response(None)),
                     };
                 }
             }
@@ -204,6 +206,9 @@ impl super::super::Shell {
         event_loop: &winit::event_loop::ActiveEventLoop,
         drawn: bool,
     ) {
+        if self.cep.views.is_empty() {
+            return;
+        }
         #[cfg(windows)]
         let mut keys = Vec::new();
         let stage = self.document.stage().revision();
