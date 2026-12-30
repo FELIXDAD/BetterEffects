@@ -213,7 +213,7 @@ static FONT_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 pub fn fonts_changed(fonts: u64) {
     use std::sync::atomic::Ordering::Relaxed;
     // (Another file with the same names is another font.)
-    let _ = FONT_REVISION.fetch_update(Relaxed, Relaxed, |was| {
+    let _ = FONT_REVISION.try_update(Relaxed, Relaxed, |was| {
         Some(fonts.wrapping_add(u64::from(was == fonts)))
     });
 }
