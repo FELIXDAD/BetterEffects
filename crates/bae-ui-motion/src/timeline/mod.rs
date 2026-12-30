@@ -191,7 +191,7 @@ enum Drag {
     /// held at the start (scale the timing instead of moving).
     Keys {
         origin: f32,
-        keys: Vec<KeyRef>,
+        keys: Arc<keys::KeySelection>,
         grabbed: KeyRef,
         scale: bool,
     },
@@ -570,6 +570,8 @@ pub struct TimelinePanel {
     /// Switches / Modes / Parent & Link columns shown (F4, Shift+F4).
     columns: Columns,
     display: panel_menu::Display,
+    /// The press target, so dragging can start before drawing the first moving frame.
+    pressed_key: Option<(egui::Id, KeyRef, u64)>,
     /// Where a keyframe drag puts the keyframes this frame.
     key_plan: Option<keys::KeyPlan>,
     /// Modifiers held when the primary button last went down (AE decides drag
@@ -2023,6 +2025,7 @@ impl TimelinePanel {
         if let Some(m) = ui.input(|i| i.pointer.primary_pressed().then_some(i.modifiers)) {
             self.press_mods = m;
         }
+        self.start_key_drag(ui, stage, &session);
         self.key_plan = self.plan_key_drag(
             stage,
             &info,

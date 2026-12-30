@@ -91,6 +91,60 @@ pub fn plan_import(
     effects: EffectLookup<'_>,
     options: &ImportOptions,
 ) -> Result<ImportPlan, crate::Error> {
+    plan_for(
+        doc,
+        file,
+        &Destination::of(stage),
+        effects,
+        options,
+        &mut Inputs::default(),
+    )
+}
+
+/// The only parts of the destination an import reads. Capture the real
+/// collaboration tag, without materializing another copy of the whole stage.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Destination {
+    tag: Option<String>,
+    names: HashSet<String>,
+    settings: HashMap<&'static str, Value>,
+}
+
+impl Destination {
+    pub(crate) fn of(stage: &Stage) -> Self {
+        let project = stage.prim(&PrimPath::new("/project").expect("valid"));
+        Self {
+            tag: stage.name_tag(),
+            names: stage
+                .children(&PrimPath::root())
+                .into_iter()
+                .map(|p| p.name().to_owned())
+                .collect(),
+            settings: COMPARED_SETTINGS
+                .iter()
+                .filter_map(|&name| Some((name, project.as_ref()?.value(name)?.clone())))
+                .collect(),
+        }
+    }
+}
+
+/// Results of disk searches, in source order. A new destination changes
+/// neither the source items nor which PSD layer they refer to.
+#[derive(Debug, Default)]
+pub(crate) struct Inputs {
+    pub files: Option<Vec<Option<bae_model::asset::AssetFile>>>,
+    styles: HashMap<PrimPath, BTreeMap<u32, Value>>,
+    luts: HashMap<String, Option<AttrSpec>>,
+}
+
+pub(crate) fn plan_for(
+    doc: &Interchange,
+    file: &Path,
+    target: &Destination,
+    effects: EffectLookup<'_>,
+    options: &ImportOptions,
+    inputs: &mut Inputs,
+) -> Result<ImportPlan, crate::Error> {
     let project_name = doc
         .source
         .as_ref()
@@ -111,10 +165,10 @@ pub fn plan_import(
         (root.clone(), String::new())
     } else {
         let mut name = sanitize(&project_name, "ae_project");
-        if let Some(tag) = stage.name_tag() {
+        if let Some(tag) = &target.tag {
             name = format!("{name}_{tag}");
         }
-        let name = unique_name(&name, |n| root.child(n).is_ok_and(|p| stage.has_prim(&p)));
+        let name = unique_name(&name, |n| target.names.contains(n));
         (root.child(&name)?, name)
     };
     let mut ctx = Importer {
@@ -122,12 +176,15 @@ pub fn plan_import(
         file,
         psd_layers: HashMap::new(),
         psd: None,
+        styles: &mut inputs.styles,
+        luts: &mut inputs.luts,
         effects,
         report: ImportReport::new(folder.clone()),
         moved: Vec::new(),
         def_cache: HashMap::new(),
         fraction_text_scale: ae_script_before(&doc.generator, "0.2.1"),
-        takes_settings: options.at_root || !options.in_use && is_empty_project(stage),
+        takes_settings: options.at_root
+            || !options.in_use && target.names.iter().all(|n| n == PROJECT_PRIM),
         settings: Vec::new(),
     };
     let mut top = PrimTree {
@@ -167,7 +224,7 @@ pub fn plan_import(
         // settings prim's name.
         let names = taken.entry(root.clone()).or_default();
         names.insert(PROJECT_PRIM.to_owned());
-        names.extend(stage.children(&root).iter().map(|p| p.name().to_owned()));
+        names.extend(target.names.iter().cloned());
     }
     fn place(
         item: &PrimPath,
@@ -205,14 +262,15 @@ pub fn plan_import(
     let base_dir = bae_model::project::folder_of(file);
     let project_dir = options.project_dir.as_deref().map(Path::new);
     // The footage files, many at a time: a disk can be slow, or away.
-    let search = crate::relink::ProjectSearch::new(base_dir, project_dir, doc);
     let assets: Vec<_> = items
         .iter()
         .filter(|(_, _, kind)| *kind == "asset")
         .map(|(old, tree, _)| (old, *tree))
         .collect();
-    let files = search.find_all(&assets);
-    for ((old, tree), file) in assets.iter().zip(&files) {
+    let files = inputs.files.get_or_insert_with(|| {
+        crate::relink::ProjectSearch::new(base_dir, project_dir, doc).find_all(&assets)
+    });
+    for ((old, tree), file) in assets.iter().zip(files.iter()) {
         let key = tree.spec.attrs.get(bae_model::psd::LayerImage::KEY);
         if let Some(Value::Int(key)) = key.and_then(|a| a.value.as_ref())
             && let Some(file) = file
@@ -226,7 +284,7 @@ pub fn plan_import(
             }
         }
     }
-    let mut files = files.into_iter();
+    let mut files = files.iter().cloned();
     for (old, tree, kind) in &items {
         let new = &placed[old];
         let mut t = (*tree).clone();
@@ -272,7 +330,7 @@ pub fn plan_import(
     ctx.exporter_report();
     let mut definitions = Vec::new();
     if let Some(project) = doc.root("project") {
-        ctx.project_settings(project, stage);
+        ctx.project_settings(project, target);
         let kept = project
             .spec
             .attrs
@@ -506,6 +564,8 @@ struct Importer<'a> {
     file: &'a Path,
     /// The footage items that are a layer of a PSD: its file here, and which.
     psd_layers: HashMap<PrimPath, (std::path::PathBuf, bae_model::psd::LayerKey)>,
+    styles: &'a mut HashMap<PrimPath, BTreeMap<u32, Value>>,
+    luts: &'a mut HashMap<String, Option<AttrSpec>>,
     /// The last PSD looked into (`None`: it cannot be read).
     psd: Option<(std::path::PathBuf, Option<bae_interop_psd::format::PsdFile>)>,
     effects: EffectLookup<'a>,
@@ -619,15 +679,17 @@ impl Importer<'_> {
         let Some((path, key)) = self.psd_layers.get(source).cloned() else {
             return;
         };
-        if self.psd.as_ref().is_none_or(|(p, _)| *p != path) {
-            let file = std::fs::read(&path).ok();
-            let file = file.and_then(|b| bae_interop_psd::format::PsdFile::from_bytes(&b).ok());
-            self.psd = Some((path, file));
-        }
-        let Some((_, Some(file))) = &self.psd else {
-            return;
-        };
-        let of_file = bae_interop_psd::import::styles(file, key);
+        let of_file = self.styles.entry(source.clone()).or_insert_with(|| {
+            if self.psd.as_ref().is_none_or(|(p, _)| *p != path) {
+                let file = std::fs::read(&path).ok();
+                let file = file.and_then(|b| bae_interop_psd::format::PsdFile::from_bytes(&b).ok());
+                self.psd = Some((path, file));
+            }
+            let Some((_, Some(file))) = &self.psd else {
+                return BTreeMap::new();
+            };
+            bae_interop_psd::import::styles(file, key)
+        });
         let pattern = group("patternFill").then_some(ids::PATTERN_TILE);
         let stroke = group("frameFX").then_some(ids::STROKE_GRADIENT);
         let wanted = pattern.into_iter().chain(stroke);
@@ -903,7 +965,7 @@ impl Importer<'_> {
         if effect.as_deref() == Some(crate::aep::lumetri::EFFECT)
             && let Some(def) = &def
         {
-            for lut in crate::aep::lumetri::choose_luts(&mut out, def, self.file) {
+            for lut in crate::aep::lumetri::choose_luts(&mut out, def, self.file, self.luts) {
                 self.report.add(
                     EntryKind::Property,
                     crumbs,
@@ -1202,13 +1264,12 @@ impl Importer<'_> {
 
     /// AE project settings are not applied to a project with something in it (as
     /// when AE imports a project); differences are reported.
-    fn project_settings(&mut self, project: &PrimTree, stage: &Stage) {
+    fn project_settings(&mut self, project: &PrimTree, target: &Destination) {
         let value = |attr: &str| project.spec.attrs.get(attr).and_then(|s| s.value.clone());
         // What an `.aep` read here does not say is as AE sets it at first; the
         // export script may not know of it.
         let whole = self.doc.generator.name == crate::aep::GENERATOR;
-        let here = stage.prim(&PrimPath::new("/project").expect("valid"));
-        let ours = |attr: &str| here.as_ref().and_then(|v| v.value(attr).cloned());
+        let ours = |attr: &str| target.settings.get(attr).cloned();
         if self.takes_settings {
             for attr in COMPARED_SETTINGS {
                 let first = || ours(attr).filter(|_| whole).and_then(|_| usual(attr));

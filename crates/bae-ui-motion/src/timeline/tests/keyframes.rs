@@ -3,6 +3,49 @@
 use super::*;
 
 #[test]
+fn first_drag_frame_moves_the_mark_and_previews_interleaved_properties() {
+    let mut h = H::new();
+    h.keys(ROT, &[(1.0, float(10.0)), (3.0, float(20.0))]);
+    h.keys(POS, &[(1.0, vec3(10.0, 20.0))]);
+    let keys = vec![h.key(ROT, 1.0), h.key(POS, 1.0), h.key(ROT, 3.0)];
+    let mut tl = h.bars();
+    h.session().lock().selected_keys = keys.clone();
+    let from = bar_key(&tl, &keys[0]);
+    let to = pos2(x_of(&tl, 2.0), from.y);
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+    h.frame(
+        &mut tl,
+        vec![button(from, true, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    let r = h.frame(&mut tl, vec![Event::PointerMoved(to)], Modifiers::NONE);
+    assert!(r.invocations.is_empty());
+    assert!((bar_key(&tl, &keys[0]).x - to.x).abs() < 1.0);
+    {
+        let session = h.session();
+        let s = session.lock();
+        let specs = &s.key_preview.as_ref().unwrap().specs;
+        assert_eq!(specs.len(), 2);
+        assert_eq!(specs[0].attr, ROT);
+        assert!(specs[0].spec.keyframes.contains_key(&Time(4 * SEC)));
+        assert_eq!(specs[1].attr, POS);
+        assert!(specs[1].spec.keyframes.contains_key(&Time(2 * SEC)));
+    }
+    let r = h.frame(
+        &mut tl,
+        vec![button(to, false, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert_eq!(h.times(ROT), [2 * SEC, 4 * SEC]);
+    assert_eq!(h.times(POS), [2 * SEC]);
+    h.undo();
+    assert_eq!(h.times(ROT), [SEC, 3 * SEC]);
+    assert_eq!(h.times(POS), [SEC]);
+}
+
+#[test]
 fn shift_snaps_a_dragged_keyframe_to_the_cti() {
     let mut h = H::new();
     h.keys(ROT, &[(0.0, float(0.0)), (2.0, float(90.0))]);

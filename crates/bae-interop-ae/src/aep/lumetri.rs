@@ -790,7 +790,12 @@ fn folder(project: &Path) -> PathBuf {
 /// hand (`def`), and the files they name, where this computer has them (or the
 /// folder of `project`). Returns the LUTs it has not, all files BAE does not
 /// come with; the name of one that is in no menu stays as it is.
-pub(crate) fn choose_luts(attrs: &mut Attrs, def: &EffectDef, project: &Path) -> Vec<String> {
+pub(crate) fn choose_luts(
+    attrs: &mut Attrs,
+    def: &EffectDef,
+    project: &Path,
+    loaded: &mut std::collections::HashMap<String, Option<AttrSpec>>,
+) -> Vec<String> {
     let mut luts = Vec::new();
     for ((ids, name, path), file) in MENUS.into_iter().zip(FILES) {
         let options = match def.param(ids[0]).map(|p| &p.kind) {
@@ -812,19 +817,24 @@ pub(crate) fn choose_luts(attrs: &mut Attrs, def: &EffectDef, project: &Path) ->
             attrs.remove(&param_attr(name));
         }
         let own = at.filter(|_| named.is_none()).and_then(|at| {
-            // (A path of another system's too.)
-            let name = at.rsplit(['/', '\\']).next()?;
-            [
-                PathBuf::from(&at),
-                folder(project).join(name),
-                project.with_file_name(name),
-            ]
-            .iter()
-            .find_map(|p| bae_color::lutfile::embed(p).ok())
+            loaded
+                .entry(at.clone())
+                .or_insert_with(|| {
+                    // (A path of another system's too.)
+                    let name = at.rsplit(['/', '\\']).next()?;
+                    [
+                        PathBuf::from(&at),
+                        folder(project).join(name),
+                        project.with_file_name(name),
+                    ]
+                    .iter()
+                    .find_map(|p| bae_color::lutfile::embed(p).ok())
+                    .map(|bytes| AttrSpec::with_value(Value::Bytes(bytes.into())))
+                })
+                .clone()
         });
         match own {
             Some(own) => {
-                let own = AttrSpec::with_value(Value::Bytes(own.into()));
                 attrs.insert(param_attr(file).into(), own);
             }
             None => luts.push(lut),
