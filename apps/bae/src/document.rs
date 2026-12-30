@@ -28,6 +28,7 @@
 mod aep;
 pub(crate) use aep::AeRefused;
 mod links;
+mod panels;
 use bae_model::ColdSort as _;
 use links::HowToLeave;
 pub use links::{NotPutAway, PuttingAway};
