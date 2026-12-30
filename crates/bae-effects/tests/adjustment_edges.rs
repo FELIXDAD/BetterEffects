@@ -472,7 +472,7 @@ fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
             "{tiles} % moved by {by:?}"
         );
         // The comp and what comes into it, not ten times that.
-        assert!(got.width() < 480 && got.x0 <= -by[0] as i32, "{got:?}");
+        assert!(got.width() <= 480 && got.x0 <= -by[0] as i32, "{got:?}");
     }
     // One that draws whole pictures, or measures them, gets and draws the same part of them,
     // however little of it comes into the comp. (It is not asked again for a picture that is
