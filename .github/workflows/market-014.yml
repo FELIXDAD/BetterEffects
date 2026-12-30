@@ -1,0 +1,72 @@
+name: Market Mac 014 floating window
+on: { push: { branches: ['tmp/market-014-mac3'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, PYTHONUTF8: '1', BAE_AEX_ONLY_PLUGIN_PATH: '1', BAE_AEX_RUNNERS: '1', BAE_LANG: en }
+jobs:
+  walk:
+    runs-on: macos-15
+    timeout-minutes: 220
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          mkdir -p out
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: market-014-window, cache-on-failure: true }
+      - name: A temporary catalog on the runner
+        run: |
+          umask 077
+          python3 -c "from secrets import token_hex; open('key.txt','w').write(token_hex(32))"
+          test "$(stat -f %Lp key.txt)" = 600
+          umask 022
+          python3 -c "from pathlib import Path; p=Path('Cargo.toml'); p.write_text(p.read_text().replace('version = \"0.2.12\"','version = \"0.2.14\"',1))"
+          cargo update -w -q
+          key=$(cargo run -q -p xtask -- update-key --key key.txt | tail -1 | tr -d '\r')
+          test "${#key}" = 64
+          echo "BAE_MARKET_KEY=$key" >> "$GITHUB_ENV"
+          echo "BAE_MARKET_CATALOG=http://127.0.0.1:9/catalog.signed" >> "$GITHUB_ENV"
+      - name: Package the three samples and include the website-only listing
+        run: |
+          cargo build --release --locked -p bae -p bae-aex-runner
+          export BAE_HOME="$PWD/pack-home"
+          mkdir -p packed
+          for n in night-harbor signal-dots quick-rename; do
+            target/release/bae plugin check plugins/market/$n
+            target/release/bae plugin pack plugins/market/$n -o packed --json
+            target/release/bae plugin release-entry packed/org.bae.$n-1.0.0.baeplugin --market market
+          done
+          cp walk/com.loyoi.xfxc.json market/entries/
+          cp walk/cover.jpg market/pictures/com.loyoi.xfxc-cc9be399.jpg
+          cargo run -q -p xtask -- market --key key.txt
+          cargo xtask dist --no-build
+          app=$(echo target/dist/BAE-*-macos/BAE.app)
+          mkdir -p "$app/Contents/Resources/market/pictures"
+          cp market/pictures/* "$app/Contents/Resources/market/pictures/"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep "$app"
+          "$app/Contents/MacOS/bae" plugin search --json | python3 -c "import json,sys; t=sys.stdin.read(); p=json.loads(t[t.index('{'):])['plugins']; print(len(p), sorted({x['kind'] for x in p}))"
+      - name: Mac window
+        run: |
+          set -o pipefail
+          python3 -m venv .venv
+          .venv/bin/pip install -q pillow
+          for n in mt mbar; do clang -fobjc-arc -framework AppKit -framework Carbon -framework ApplicationServices walk/$n.m -o walk/$n; done
+          clang -framework ApplicationServices -include unistd.h walk/wheel.c -o walk/wheel
+          echo "Trusted $(walk/mt trusted) locked $(walk/mt locked)"
+          mkdir -p out/user out/kinds
+          export RUSTUP_HOME="$(rustup show home)" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          export HOME="$PWD/out/user" BAE_HOME="$PWD/out/kinds/home"
+          export BAE_RUN_EXE="$(realpath target/dist/BAE-*-macos/BAE.app/Contents/MacOS/bae)"
+          .venv/bin/python -u walk/hosted.py target/dist/BAE-*-macos/BAE.app out/kinds 2>&1 | tee out/walk.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          retention-days: 5
+          path: |
+            out/kinds/*.png
+            out/kinds/*.jpg
+            out/kinds/bae*.txt
+            out/walk.txt
