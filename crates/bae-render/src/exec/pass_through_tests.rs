@@ -210,3 +210,24 @@ fn partial_adjustment_layers_and_layers_above_are_still_drawn() {
     // the images below as they are; the comp (two ops) is drawn.
     assert_eq!(handed + 2, drawn, "passes");
 }
+
+/// A single shifted image under an adjustment layer can be copied directly
+/// when its texels line up. Fractional placement still needs the sampler.
+#[test]
+fn a_shifted_image_behind_an_adjustment_skips_only_integer_draws() {
+    for x in [-12.0, -12.5] {
+        let mut main = RenderComp::new(p("/comps/main"), 128, 96);
+        let mut plate = RenderLayer::new(
+            p("/comps/main/layers/plate"),
+            LayerContent::Comp(Arc::new(comp(Vec::new()))),
+        );
+        plate.transform = DAffine2::from_translation(DVec2::new(x, -6.0));
+        main.layers = vec![adjustment("adjust", None), plate];
+        let Some((handed, drawn)) = compare(&main, &RenderRequest::default(), "shifted plate")
+        else {
+            return;
+        };
+        // One draw for the top composite, plus the backdrop if it is texel-aligned.
+        assert_eq!(handed + 1 + usize::from(x.fract() == 0.), drawn, "x={x}");
+    }
+}

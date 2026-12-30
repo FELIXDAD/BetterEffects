@@ -689,3 +689,43 @@ fn time_adjustment_regions_at_4k() {
         );
     }
 }
+
+/// A small turn in a wide comp needs more of the backdrop vertically than horizontally.
+#[test]
+fn a_turn_keeps_the_extra_tiles_close_to_each_axis() {
+    use bae_render::graph::{self, NoSources, NodeKind};
+    let size = [3840, 2160];
+    let mut comp = RenderComp::new(PrimPath::new("/comps/main").unwrap(), size[0], size[1]);
+    let mut library = bae_render::EffectLibrary::default();
+    bae_effects::register(&mut bae_model::EffectRegistry::new(), &mut library);
+    let mut picture = solid("plate", [0.1, 0.2, 0.6, 1.], size, [0.; 2]);
+    picture.effects.push(instance(
+        "ADBE Tile",
+        vec![(4, Value::Float(150.)), (5, Value::Float(150.))],
+    ));
+    let mut top = solid("turn", [1.; 4], size, [0.; 2]);
+    top.adjustment = true;
+    top.effects
+        .push(instance("ADBE Geometry2", vec![(7, Value::Float(15.))]));
+    comp.layers = vec![top, picture];
+    let graph = graph::build(&comp, &RenderRequest::full(), &mut NoSources, &library).unwrap();
+    let mapped = graph
+        .nodes
+        .iter()
+        .find_map(|n| match &n.kind {
+            NodeKind::Effect(fx) if fx.instance.effect == "ADBE Geometry2" => {
+                Some(graph.node(fx.input).rect)
+            }
+            _ => None,
+        })
+        .unwrap();
+    // Inverse mapping the corners needs 215 pixels to the left and right, 461 above and below.
+    assert!(
+        mapped.contains(&IRect::new(-215, -461, 4055, 2621)),
+        "{mapped:?}"
+    );
+    assert!(
+        mapped.width() <= 4320 && mapped.height() <= 3240,
+        "{mapped:?}"
+    );
+}
