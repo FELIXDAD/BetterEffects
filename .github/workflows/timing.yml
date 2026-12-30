@@ -1,0 +1,37 @@
+name: Compare selected 4K effects for release on Metal
+on: { push: { branches: ['tmp/effects-gate-linux-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  probes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, path: candidate }
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, path: previous, ref: v0.2.13 }
+      - run: cd candidate && (rustup toolchain install || rustup show)
+      - run: |
+          set -eo pipefail
+          mkdir output
+          cp candidate/crates/bae-effects/tests/survey.rs previous/crates/bae-effects/tests/
+          cd candidate
+          source .github/cross.sh
+          cd ..
+          opts=(--target aarch64-apple-darwin --locked --release --no-run --message-format=json-render-diagnostics)
+          for mode in previous candidate;do
+            (
+              cd "$mode"
+              export CARGO_TARGET_DIR="$PWD/target" CARGO_BUILD_BUILD_DIR="$PWD/target"
+              cargo-zigbuild test "${opts[@]}" -p bae-effects --test survey | jq -r 'select(.reason=="compiler-artifact" and .executable!=null and .target.name=="survey") | .executable' > program.txt
+              cp "$(cat program.txt)" "../output/$mode"
+            )
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gate-pair
+          path: output/
+          retention-days: 1
