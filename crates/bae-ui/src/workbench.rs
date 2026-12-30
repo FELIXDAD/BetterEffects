@@ -1396,6 +1396,8 @@ impl Workbench {
                 cx.resources,
                 &mut self.requests,
             );
+            // A dialog can defer work to an action, including a script's menu query.
+            pcx.keymap = Some(&self.keymap);
             if pcx.one_step_of(inv, |pcx| h.handle(inv, pcx)) {
                 self.apply_panel_requests(cx);
                 return true;
