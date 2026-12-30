@@ -1,0 +1,6 @@
+# 0.2.11, candidate 4: what fetches (#3162)
+b m | -p bae-platform
+b m | -p bae-update
+b m | -p bae-market
+b m | -p bae-media --lib
+b m | -p bae-cep
