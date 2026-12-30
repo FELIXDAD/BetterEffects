@@ -32,14 +32,22 @@ jobs:
           set -o pipefail
           export BAE_HOME="$PWD/out/gaps-work/bae"
           file=crates/bae-ui-motion/src/render_queue.rs
-          python -c 'from pathlib import Path; p=Path("crates/bae-ui-motion/src/render_queue.rs"); s=p.read_text(); Path("out/added").write_text(s[s.index("    #[test]\n    fn output_linear_light_template"):s.index("    /// Templates saved by the previous version")])'
+          python -c 'from pathlib import Path; p=Path("crates/bae-ui-motion/src/render_queue.rs"); s=p.read_text(); Path("out/added").write_text(s[s.index("    #[test]\n    fn output_linear_light_template"):s.index("    #[test]\n    fn old_movie_templates_keep")])'
           git switch --detach 42b6b8f3fa8
           python -c 'from pathlib import Path; p=Path("crates/bae-ui-motion/src/render_queue.rs"); s=p.read_text(); start=s.index("    /// Templates saved by the previous version"); p.write_text(s[:start]+Path("out/added").read_text()+s[start:])'
           git restore --source "$GITHUB_SHA" --worktree -- crates/bae-media/tests/export.rs
           cargo test --locked -p bae-ui-motion --lib -- output_linear_light_template output_profile_does_not_replace output_embedding_is_opt_in --test-threads=1 2>&1 | tee out/previous.log |tail -40 || true
           cargo test --locked -p bae-media --test export -- embedded_rgb_profiles_round_trip 2>&1 |tee out/previous-media.log|tail -35 || true
           git restore --worktree -- "$file" crates/bae-media/tests/export.rs
+          git switch --detach 6edf9cfce3d
+          cargo test --locked -p bae-render --test footage_color -- embedded_p3_stills_return --nocapture 2>&1 |tee out/previous-import.log|tail -35 || true
+          git switch --detach a90c43e2f31
+          cargo test --locked -p bae-media --lib -- tagged_mov_has_matching_container 2>&1 |tee out/previous-tags.log|tail -35 || true
+          cargo test --locked -p bae-render --lib -- movie_tags_require 2>&1 |tee out/previous-format.log|tail -35 || true
           git switch --detach "$GITHUB_SHA"
+          grep -q '0 passed; 1 failed' out/previous-import.log
+          grep -q '0 passed; 1 failed' out/previous-tags.log
+          grep -q '0 passed; 1 failed' out/previous-format.log
           grep -q '0 passed; 3 failed' out/previous.log
           grep -q '0 passed; 1 failed' out/previous-media.log
       - name: Check the combined UI and encoder changes
@@ -49,12 +57,14 @@ jobs:
           export BAE_HOME="$PWD/out/gaps-work/bae"
           failures=0
           git switch --detach "$GITHUB_SHA"
-          cargo test --locked -p bae-ui-motion --lib -- queue_custom_steps_survive_template_and_duplicate queue_depth_is_per_item_and_independent_of_output paragraph_selection_handles_follow_ink_inside_the_editable_box lumetri_auto_waits_for_the_input_and_sets_six_sliders_together preserve_rgb_overrides_linear_light_until_undone animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers recent_script_shortcut_repeats_only_the_first_available_entry project_audio_tab_reads_the_stored_rate output_preserve_rgb_is_per_module_and_old_templates_keep_their_pixels output_linear_light_template output_profile_does_not_replace output_embedding_is_opt_in --test-threads=1 2>&1 | tee out/combined.log | tail -65 || failures=1
-          grep -q '12 passed' out/combined.log || failures=1
-          cargo test --locked -p bae-render --lib -- unmanaged_half_gray_keeps_its_existing_float_output_gamma output_module_preserves_managed_values_only_when_requested linear_output_uses_the_file_depth_and_keeps_default_pixels linearized_working_space_outputs_by_file_depth output_profile_resolves_before_render_and_keeps_old_pixels aces_empty_output_keeps_the_legacy_transform embedded_profile_follows_output_gamma_and_preserved_samples 2>&1 | tee out/color.log | tail -60 || failures=1
-          grep -q '7 passed' out/color.log || failures=1
+          cargo test --locked -p bae-ui-motion --lib -- queue_custom_steps_survive_template_and_duplicate queue_depth_is_per_item_and_independent_of_output paragraph_selection_handles_follow_ink_inside_the_editable_box lumetri_auto_waits_for_the_input_and_sets_six_sliders_together preserve_rgb_overrides_linear_light_until_undone animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers recent_script_shortcut_repeats_only_the_first_available_entry project_audio_tab_reads_the_stored_rate output_preserve_rgb_is_per_module_and_old_templates_keep_their_pixels output_linear_light_template output_profile_does_not_replace output_embedding_is_opt_in old_movie_templates_keep --test-threads=1 2>&1 | tee out/combined.log | tail -65 || failures=1
+          grep -q '13 passed' out/combined.log || failures=1
+          cargo test --locked -p bae-render --lib -- unmanaged_half_gray_keeps_its_existing_float_output_gamma output_module_preserves_managed_values_only_when_requested linear_output_uses_the_file_depth_and_keeps_default_pixels linearized_working_space_outputs_by_file_depth output_profile_resolves_before_render_and_keeps_old_pixels aces_empty_output_keeps_the_legacy_transform embedded_profile_follows_output_gamma_and_preserved_samples movie_embedding_keeps_legacy movie_tags_require 2>&1 | tee out/color.log | tail -60 || failures=1
+          grep -q '9 passed' out/color.log || failures=1
           cargo test --locked -p bae-motion --lib -- project_audio_rate_round_trips_through_ae_and_defaults_in_old_projects 2>&1 |tee out/audio.log|tail -30 || failures=1
           cargo test --locked -p bae-media --test export -- embedded_rgb_profiles_round_trip 2>&1 |tee out/embedded.log|tail -35 || failures=1
+          cargo test --locked -p bae-media --lib -- tagged_mov_has_matching_container 2>&1 |tee out/mov.log|tail -35 || failures=1
+          cargo test --locked -p bae-render --test footage_color -- embedded_p3_stills_return --nocapture 2>&1 |tee out/import.log|tail -35 || failures=1
           cargo test --locked -p bae-aex-runner -- a_profile_and_back 2>&1 |tee out/plugin.log|tail -35 || failures=1
           cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 |tee out/shell.log|tail -35 || failures=1
           exit "$failures"
@@ -64,3 +74,44 @@ jobs:
           name: gaps-combined
           path: out/*.log
           retention-days: 4
+      - name: Build the integrated window
+        if: always()
+        id: build
+        run: |
+          set -o pipefail
+          cargo build --locked -p bae -p bae-aex-runner 2>&1 | tee out/build.log | tail -50
+      - name: Exercise the menus in a real window
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -o pipefail
+          python -m pip install pillow comtypes --quiet
+          pwsh -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          export HOME="$PWD/out/gaps-work/home"
+          failures=0
+          for name in motion_menus; do
+            mkdir -p "out/$name"
+            script="${name%-*}"
+            lang="${name#*-}"
+            timeout 900 python -u "tools/windows/$script.py" target/debug/bae.exe "out/$name" --animator 2>&1 | tee "out/$name/test.log" || failures=1
+            tail -40 "out/$name/bae.txt" || true
+            taskkill //F //IM bae.exe >/dev/null 2>&1 || true
+          done
+          exit "$failures"
+      - name: Keep BAE errors from Windows Event Reporting
+        if: always()
+        shell: pwsh
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ID=1000,1001; StartTime=(Get-Date).AddHours(-1)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'bae[.]exe' } | Select-Object -ExpandProperty Message | Out-File out/wer.log
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-pictures
+          path: |
+            out/*.log
+            out/*/bae.txt
+            out/*/home/logs/crashes/crash-*.txt
+            out/*/test.log
+            out/*/*.png
+          retention-days: 5
