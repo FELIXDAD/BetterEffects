@@ -1,0 +1,17 @@
+name: Check lazy HEIC metadata
+on:
+  push:
+    branches: [tmp/formats-photo-speed]
+permissions:
+  contents: read
+jobs:
+  photo:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 samples.py
+          swift photo-speed.swift
