@@ -2666,8 +2666,6 @@ fn composition_settings_preview_leaves_no_trace_until_ok() {
     assert_eq!(query::display_name_of(&h.stage, &solid), "Agent");
 }
 
-/// Solid Settings of a layer's solid previews too: the new size shows at
-/// once, Cancel shows the old one and leaves nothing to undo.
 #[test]
 fn null_layer_settings_edit_its_solid_without_changing_layer_kind() {
     let mut h = Harness::new();
@@ -2702,6 +2700,8 @@ fn null_layer_settings_edit_its_solid_without_changing_layer_kind() {
     assert_eq!(width(&h), 100);
 }
 
+/// Solid Settings of a layer's solid previews too: the new size shows at
+/// once, Cancel shows the old one and leaves nothing to undo.
 #[test]
 fn solid_settings_preview_and_cancel() {
     let mut h = Harness::new();
