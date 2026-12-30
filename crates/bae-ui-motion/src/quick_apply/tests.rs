@@ -279,17 +279,8 @@ fn the_console_remains_clickable_after_reopening() {
     fx.click_at(Pos2::new(20.0, 20.0));
     assert!(!fx.is_open());
     open();
-    // The 397-point bar is centered on x=600. Its right edge is at x=799.
-    let top = fx
-        .quick()
-        .open
-        .lock()
-        .unwrap()
-        .as_ref()
-        .unwrap()
-        .at
-        .unwrap();
-    let at = |back| top.round() + vec2(397.0 - back, 22.0);
+    // With no shortcuts the 397 × 45 bar ends just above the pointer.
+    let at = |back: f32| Pos2::new(799.0 - back, 377.0);
     assert!(fx.click_at(at(23.0)).is_empty());
     assert!(fx.is_open());
     let camera = fx.click_at(at(195.0));
