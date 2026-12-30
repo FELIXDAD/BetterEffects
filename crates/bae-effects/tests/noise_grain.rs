@@ -705,3 +705,26 @@ fn match_grain_uses_the_selected_reference_on_the_gpu() {
     let out = Pixels::download(&gpu, &result);
     assert!(max_diff(&out, &flat, rect).0 > 0.02);
 }
+
+#[test]
+fn noise_alpha_scale_starts_from_clear_at_zero_amount() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(16, 8);
+    let input = Pixels::new(rect, |x, _| [x as f32 / 16.; 4]);
+    for mode in [1, 2, 3, 4] {
+        let out = run_depth(
+            &gpu,
+            F16,
+            builtin("ADBE Noise Alpha2"),
+            vec![(3, Value::Int(mode))],
+            &input,
+            rect,
+            1.,
+            false,
+        );
+        for x in 0..16 {
+            let expected = if mode == 3 { [0.; 4] } else { input.get(x, 0) };
+            assert_eq!(out.get(x, 0), expected);
+        }
+    }
+}

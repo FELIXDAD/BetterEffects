@@ -14,7 +14,14 @@ fn vr_color_gradients(@builtin(global_invocation_id) id: vec3u) {
     var rgb = vec3f(0);
     var weights = 0.0;
     for(var i=0; i<params.number_of_points; i++) {
-        let origin = sphere_ray(points[i]/rect_size(frame.layer_bounds),eye.fov);
+        // Keep mono coordinates in layer pixels. Stereo repeats control
+        // points only on the axis along which the eyes are packed.
+        var uv = points[i] / rect_size(frame.layer_bounds);
+        if eye.side != 0. {
+            let per_eye = points[i] / rect_size(eye.rect);
+            uv = select(uv, fract(per_eye), eye.rect.max-eye.rect.min != frame.layer_bounds.max-frame.layer_bounds.min);
+        }
+        let origin = sphere_ray(uv,eye.fov);
         let chord = max(0.0,1.0-dot(ray,origin));
         let w = pow(chord+softness,-power);
         rgb += w*colors[i];

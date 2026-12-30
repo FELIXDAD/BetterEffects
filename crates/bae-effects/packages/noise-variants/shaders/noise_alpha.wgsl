@@ -2,7 +2,10 @@
 // distribution: the points themselves are other ones.
 fn noise_alpha(c:vec4f, px:BaePixel)->vec4f {
     let src=bae_input_straight(c);
-    if params.amount==0. {return bae_premultiply(src);}
+    // Scale starts from zero alpha. At zero amount there is no noise to add.
+    if params.amount==0. {
+        return select(bae_premultiply(src), vec4f(0.), params.original_alpha==3u);
+    }
     // The contextual control picks the random noises' picture; it takes the
     // animated ones a step on every quarter turn. Neither follows the time.
     var turn=params.phase;

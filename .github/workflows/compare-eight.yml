@@ -1,0 +1,41 @@
+name: Check stereo samples and visual cases
+on: { push: { branches: ['tmp/ae-complete-linux-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+  CARGO_PROFILE_RELEASE_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev python3-numpy
+      - name: Format and lint
+        id: lint
+        continue-on-error: true
+        run: |
+          cargo fmt -p bae-effects -- --check
+
+          cargo clippy --locked -p bae-effects --test simulation --test generate --test noise_grain --test immersive -- -D warnings
+      - name: Cross compile the focused Metal programs
+        env: { BASELINE: 'no' }
+        run: python3 .github/dynamic.py && bash .github/cross.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: effects
+          path: output/*.tgz
+          if-no-files-found: warn
+          retention-days: 1
+          compression-level: 0
+      - if: steps.lint.outcome == 'failure'
+        run: exit 1
