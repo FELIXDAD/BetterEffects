@@ -1465,18 +1465,23 @@ fn check_item(ui: &mut Ui, text: &str, checked: bool, enabled: bool) -> egui::Re
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 20.0), sense);
     let resp = resp.labeled_toggle(egui::WidgetType::SelectableLabel, text, checked);
     let p = ui.painter();
-    if enabled && resp.hovered() {
-        p.rect_filled(rect, 2.0, color::ROW_SELECTED);
-    }
-    if checked {
-        let r = Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(10.0, 10.0));
-        crate::widgets::paint_check(p, r, color::TEXT_STRONG);
-    }
-    let fg = if enabled {
+    let fg = if enabled && resp.hovered() {
+        let fill = if theme::active_skin().is_some() {
+            crate::dialog::OK_FILL
+        } else {
+            color::ACCENT_DIM
+        };
+        p.rect_filled(rect, 2.0, fill);
+        theme::on_accent()
+    } else if enabled {
         color::TEXT_STRONG
     } else {
         color::TEXT_DISABLED
     };
+    if checked {
+        let r = Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(10.0, 10.0));
+        crate::widgets::paint_check(p, r, fg);
+    }
     p.text(
         pos2(rect.left() + 24.0, rect.center().y),
         Align2::LEFT_CENTER,

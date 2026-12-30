@@ -97,8 +97,10 @@ pub mod color {
     pub const HOVER: Color32 = rgb(0x2a, 0x2a, 0x2a);
     pub const TIMELINE_BG: Color32 = rgb(0x26, 0x26, 0x26);
     pub const ROW: Color32 = rgb(0x30, 0x30, 0x30);
-    /// One level bluer so skins can distinguish selection from gray borders.
-    pub const ROW_SELECTED: Color32 = rgb(0x43, 0x43, 0x44);
+    /// Selected rows and on toggles: AE's #4b4b4b, one level bluer so skins
+    /// can tell selection from the borders AE draws in the same gray
+    /// (invisible).
+    pub const ROW_SELECTED: Color32 = rgb(0x4b, 0x4b, 0x4c);
     /// Dark text on light colors (labels, collaborators' colors).
     pub const PANEL_DARK_TEXT: Color32 = rgb(0x1e, 0x1e, 0x1e);
     /// AE 26's light field behind a selected item's name: body text gray,
@@ -389,15 +391,35 @@ pub fn shade_text(c: Color32) -> Color32 {
     }
 }
 
-/// Keep egui list and text selections on the same token as painted rows.
+/// Keep the measured blue selection background, with ink that survives
+/// the color transformation applied to both list and text selections.
+pub(crate) fn selection_colors(a: Appearance, custom: bool) -> (Color32, Color32) {
+    if custom {
+        (color::ACCENT_DIM, color::TEXT_STRONG)
+    } else {
+        (
+            color::ACCENT,
+            if a == Appearance::Light {
+                Color32::WHITE
+            } else {
+                color::FIELD
+            },
+        )
+    }
+}
+
 pub fn sync_skin(ui: &mut egui::Ui) {
-    let fill = color::ROW_SELECTED;
-    if ui.visuals().selection.bg_fill == fill {
+    let (fill, ink) = selection_colors(appearance(), active_skin().is_some());
+    let selection = ui.visuals().selection;
+    if selection.bg_fill == fill && selection.stroke.color == ink {
         return;
     }
-    ui.ctx()
-        .all_styles_mut(|style| style.visuals.selection.bg_fill = fill);
-    ui.visuals_mut().selection.bg_fill = fill;
+    let apply = |v: &mut egui::Visuals| {
+        v.selection.bg_fill = fill;
+        v.selection.stroke.color = ink;
+    };
+    ui.ctx().all_styles_mut(|style| apply(&mut style.visuals));
+    apply(ui.visuals_mut());
 }
 
 /// The default appearance skips recoloring entirely. Custom skins and
@@ -488,12 +510,13 @@ pub fn adjust_text(c: Color32, a: Appearance, accessible: bool) -> Color32 {
     {
         return Color32::from_white_alpha(c.a());
     }
-    if c == color::ROW_SELECTED {
-        return if a == Appearance::Light {
-            Color32::from_gray(240)
-        } else {
-            c
-        };
+    if a == Appearance::Light {
+        if c == color::ROW_SELECTED {
+            return Color32::from_gray(240);
+        }
+        if c == crate::dialog::OK_HOVER {
+            return Color32::from_rgb(0x0e, 0x61, 0xcb);
+        }
     }
     map_gray(c, |g| {
         theme_gray(if accessible { contrast_text_gray(g) } else { g }, a)
@@ -986,8 +1009,8 @@ pub fn apply(ctx: &Context) {
         v.extreme_bg_color = color::FIELD;
         v.faint_bg_color = color::ROW;
         v.override_text_color = Some(color::TEXT);
-        v.selection.bg_fill = color::ROW_SELECTED;
-        v.selection.stroke.color = color::TEXT_STRONG;
+        v.selection.bg_fill = color::ACCENT;
+        v.selection.stroke.color = color::FIELD;
         v.hyperlink_color = color::ACCENT;
         v.window_stroke = egui::Stroke::new(1.0, color::DIVIDER);
         v.window_corner_radius = egui::CornerRadius::same(4);

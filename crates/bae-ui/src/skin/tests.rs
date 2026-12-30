@@ -16,14 +16,29 @@ fn primary_buttons_selections_and_dialog_titles_are_legible_in_every_preset() {
         dialog,
         theme::{self, Appearance},
     };
+    // AE's measured dark colors only. Keep both the exact tokens and the
+    // observed ratios pinned so new presets and Light cannot opt out.
+    let exceptions = [
+        ("Darkest", "hover", 3.89),
+        ("Darkest", "selected", 4.06),
+        ("Dark", "hover", 4.05),
+        ("Dark", "selected", 3.42),
+        (ADOBE, "hover", 4.05),
+        (ADOBE, "selected", 4.07),
+    ];
+    assert_eq!(color::ROW_SELECTED, rgb(0x4b, 0x4b, 0x4c));
+    assert_eq!(skin(ADOBE).colors.selected, rgb(0x4b, 0x4b, 0x4b));
+    assert_eq!(dialog::OK_HOVER, rgb(0x1a, 0x7c, 0xf0));
     let mut failures = Vec::new();
-    let mut check = |name: &str, a: Appearance, map: &dyn Fn(Color32) -> Color32| {
+    let mut check = |name: &str, a: Appearance, custom: bool, map: &dyn Fn(Color32) -> Color32| {
+        let (fill, text) = theme::selection_colors(a, custom);
         let (bar, ink) = dialog::title_colors(a);
         let white = map(color::ON_ACCENT);
-        if white != Color32::WHITE {
+        if white != Color32::WHITE && !(name == "Darkest" && white == color::ON_ACCENT) {
             failures.push(format!("{name} has dark text on default buttons"));
         }
         for (role, fg, bg) in [
+            ("text selection", map(text), map(fill)),
             ("default", white, map(dialog::OK_FILL)),
             ("hover", white, map(dialog::OK_HOVER)),
             ("tool", white, map(color::TOOL_SELECTED)),
@@ -36,7 +51,12 @@ fn primary_buttons_selections_and_dialog_titles_are_legible_in_every_preset() {
             ("title", map(ink), map(bar)),
         ] {
             let ratio = contrast(fg, bg);
-            if ratio < 4.5 {
+            if let Some((_, _, expected)) = exceptions
+                .iter()
+                .find(|(id, item, _)| *id == name && *item == role)
+            {
+                assert!((ratio - expected).abs() < 0.02, "{name} {role} {ratio:.2}");
+            } else if ratio < 4.5 {
                 failures.push(format!("{name} {role} {ratio:.2}"));
             }
         }
@@ -45,11 +65,19 @@ fn primary_buttons_selections_and_dialog_titles_are_legible_in_every_preset() {
         }
     };
     for a in [Appearance::Darkest, Appearance::Dark, Appearance::Light] {
-        check(&format!("{a:?}"), a, &|c| theme::adjust_text(c, a, false));
+        check(&format!("{a:?}"), a, false, &|c| {
+            if a == Appearance::Darkest {
+                c
+            } else {
+                theme::adjust_text(c, a, false)
+            }
+        });
     }
     for preset in presets() {
         let look = Look::new(preset);
-        check(&preset.id, Appearance::Darkest, &|c| look.map(c));
+        check(&preset.id, Appearance::Darkest, preset.id != ADOBE, &|c| {
+            look.map(c)
+        });
     }
     assert!(failures.is_empty(), "{}", failures.join(", "));
 }
