@@ -1589,6 +1589,28 @@ fn unmult_removes_the_selected_background_level() {
 }
 
 #[test]
+fn guided_matte_keeps_only_the_filtered_moments() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::new(-8, 3, 104, 67);
+    let image = test_image(rect).upload(&gpu, Rgba16Float);
+    for name in ["ADBE KeyCleaner", "ADBE RefineMatte"] {
+        let inst = instance(name, vec![]);
+        let p = EffectParams::new(&inst);
+        let mut target = Standalone::new(gpu.clone(), Rgba16Float);
+        let result = builtin(name).render(&mut target, &p, &image, rect).unwrap();
+        target.finish().unwrap();
+        assert!(
+            target.allocations <= 10,
+            "{name}: {} images",
+            target.allocations
+        );
+        let out = Pixels::download(&gpu, &result);
+        assert!(out.data.iter().flatten().all(|v| v.is_finite()));
+        assert!(out.data.iter().any(|c| c[3] > 0. && c[3] < 1.));
+    }
+}
+
+#[test]
 fn key_cleaner_contrast_preserves_the_toe_and_shoulder() {
     let Some(gpu) = context() else { return };
     let rect = IRect::from_size(256, 1);
