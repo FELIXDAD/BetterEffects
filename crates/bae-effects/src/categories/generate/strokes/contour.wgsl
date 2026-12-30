@@ -19,6 +19,7 @@ struct TraceParams {
     blocks: u32,
     store: u32,
     output_origin: vec2i,
+    key: vec2u,
 }
 @group(0) @binding(0) var<uniform> u: TraceParams;
 @group(0) @binding(1) var field: texture_2d<f32>;
@@ -27,10 +28,16 @@ struct TraceParams {
 @group(0) @binding(4) var<storage,read_write> arcs: array<f32>;
 @group(0) @binding(5) var<storage,read_write> lengths: array<f32>;
 @group(0) @binding(6) var<storage,read_write> ranks: array<atomic<u32>>;
-@group(0) @binding(7) var<storage,read_write> coverage: array<atomic<u32>>;
-@group(0) @binding(8) var source: texture_2d<f32>;
-@group(0) @binding(9) var dst: texture_storage_2d<WORKING_FORMAT,write>;
+@group(0) @binding(7) var<storage,read_write> last_trace: vec2u;
+@group(0) @binding(8) var<storage,read_write> coverage: array<atomic<u32>>;
+@group(0) @binding(9) var source: texture_2d<f32>;
+@group(0) @binding(10) var dst: texture_storage_2d<WORKING_FORMAT,write>;
 
+
+// Only raster publishes the key, after every path and ordinal is ready.
+fn reuse_trace() -> bool {
+    return any(u.key != vec2u(0)) && all(last_trace == u.key);
+}
 
 // An edge id identifies a horizontal (even) or vertical (odd) grid edge.
 const RANKED: u32 = 0x80000000u;
@@ -73,12 +80,19 @@ fn crosses(id: u32) -> bool {
     }
     return (value(p) >= 0.) != (value(q) >= 0.);
 }
-fn position(id: u32) -> vec2f {
+fn fraction(id: u32) -> f32 {
     let p = origin(id);
-    let q = end_point(p, id);
     let a = value(p);
-    let b = value(q);
-    return (vec2f(p) + vec2f(q - p) * (a / (a - b)) + 0.5) * u.cell;
+    let b = value(end_point(p, id));
+    return a / (a - b);
+}
+fn crossing(id: u32, at: f32) -> vec2f {
+    let p = origin(id);
+    return (vec2f(p) + vec2f(end_point(p, id) - p) * at + 0.5) * u.cell;
+}
+// Only the owner of the component writes its final length, after simplification.
+fn position(id: u32) -> vec2f {
+    return crossing(id, lengths[id]);
 }
 // Resolve the four-crossing saddle from the sign at the cell centre.
 fn paired(cell: vec2i, side: u32) -> u32 {
@@ -112,8 +126,9 @@ fn neighbours(id: u32) -> vec2u {
     return vec2u(paired(p, 3u), paired(p - vec2i(1, 0), 1u));
 }
 fn other(id: u32, previous: u32) -> u32 {
-    let pair = neighbours(id);
-    return select(pair.x, pair.y, pair.x == previous);
+    // Each undirected edge has at most two neighbours. Walking the
+    // path turns their XOR into a forward link after its last read.
+    return links[id] ^ previous;
 }
 fn root_of(id: u32) -> u32 {
     var a = id;
@@ -150,18 +165,30 @@ fn unite(x: u32, y: u32) {
 }
 @compute @workgroup_size(8,8)
 fn initialize(@builtin(global_invocation_id) gid: vec3u) {
+    if reuse_trace() { return; }
     if any(gid.xy >= u.size) {
         return;
     }
+    // Clear the counters on a miss only. The block sums are overwritten.
+    let index = gid.y * u.size.x + gid.x;
+    if index <= u.blocks {
+        atomicStore(&ranks[index], 0u);
+    }
     let h = vertex(gid.xy, 0u);
     for (var id = h; id <= h + 1u; id++) {
-        atomicStore(&parents[id], select(NONE, id, crosses(id)));
-        links[id] = NONE;
+        let active_edge = crosses(id);
+        atomicStore(&parents[id], select(NONE, id, active_edge));
+        if active_edge {
+            let pair = neighbours(id);
+            links[id] = pair.x ^ pair.y;
+            lengths[id] = fraction(id);
+        }
         arcs[id] =  - 1.;
     }
 }
 @compute @workgroup_size(8,8)
 fn connect(@builtin(global_invocation_id) gid: vec3u) {
+    if reuse_trace() { return; }
     if any(gid.xy + 1u >= u.size) {
         return;
     }
@@ -345,6 +372,7 @@ fn trace_path(root: u32) {
 }
 @compute @workgroup_size(8,8)
 fn trace(@builtin(global_invocation_id) gid: vec3u) {
+    if reuse_trace() { return; }
     if any(gid.xy >= u.size) {
         return;
     }
@@ -359,6 +387,7 @@ fn trace(@builtin(global_invocation_id) gid: vec3u) {
 // Two tiers keep the number of sums per block bounded even on large frames.
 @compute @workgroup_size(64)
 fn count_blocks(@builtin(global_invocation_id) gid: vec3u) {
+    if reuse_trace() { return; }
     let groups = (u.blocks + 255u) / 256u;
     if gid.x >= groups {
         return;
@@ -371,6 +400,7 @@ fn count_blocks(@builtin(global_invocation_id) gid: vec3u) {
 }
 @compute @workgroup_size(64)
 fn rank_blocks(@builtin(global_invocation_id) gid: vec3u) {
+    if reuse_trace() { return; }
     let block = gid.x;
     if block >= u.blocks {
         return;
@@ -394,7 +424,7 @@ fn rank_blocks(@builtin(global_invocation_id) gid: vec3u) {
 
 // Each simplified segment writes only its expanded strip. All dashes use
 // the same colour, so maximum coverage is an order-independent reduction.
-fn stroke(a: vec2f, b: vec2f, interval: vec2f, dash_length: f32) {
+fn stroke(a: vec2f, b: vec2f, interval: vec2f, dash_length: f32, lane: i32, workers: i32) {
     let vertical = abs(b.y - a.y) > abs(b.x - a.x);
     let p = select(a, a.yx, vertical);
     let q = select(b, b.yx, vertical);
@@ -404,7 +434,7 @@ fn stroke(a: vec2f, b: vec2f, interval: vec2f, dash_length: f32) {
     let slope = (q.y - p.y) / select(q.x - p.x, 1e-9, abs(q.x - p.x) < 1e-9);
     let xmin = max(lo.x, i32(floor(min(p.x, q.x) - extent)));
     let xmax = min(hi.x, i32(ceil(max(p.x, q.x) + extent)));
-    for (var x = xmin; x < xmax; x++) {
+    for (var x = xmin + lane; x < xmax; x += workers) {
         let fx = clamp(f32(x) + 0.5, min(p.x, q.x), max(p.x, q.x));
         let center = p.y + (fx - p.x) * slope;
         let band = extent * sqrt(1. + slope * slope);
@@ -413,15 +443,13 @@ fn stroke(a: vec2f, b: vec2f, interval: vec2f, dash_length: f32) {
         for (var y = ymin; y < ymax; y++) {
             let xy = select(vec2i(x, y), vec2i(y, x), vertical);
             let alpha = dash_coverage(vec2f(xy) + 0.5, a, b, u.radius, u.hardness, interval, dash_length, u.gradient);
+            if alpha <= 0. { continue; }
             let offset = xy - u.roi.xy;
             atomicMax(&coverage[u32(offset.y * (u.roi.z - u.roi.x) + offset.x)], bitcast < u32 > (alpha));
         }
     }
 }
-fn draw(id: u32) {
-    if arcs[id] < 0. {
-        return;
-    }
+fn draw(id: u32, lane: i32, workers: i32) {
     var root = id;
     var tag = atomicLoad(&parents[root]);
     loop {
@@ -439,8 +467,9 @@ fn draw(id: u32) {
     if len <= 0. || u.fraction <= 0. {
         return;
     }
-    let a = position(id) + vec2f(u.origin);
-    let b = position(links[id]) + vec2f(u.origin);
+    let a = crossing(id, fraction(id)) + vec2f(u.origin);
+    let next = links[id];
+    let b = crossing(next, fraction(next)) + vec2f(u.origin);
     let distance0 = arcs[id];
     let span = distance(a, b);
     if span <= 0. {
@@ -472,19 +501,36 @@ fn draw(id: u32) {
             if hi > lo {
                 let pa = mix(a, b, (lo - distance0) / span);
                 let pb = mix(a, b, (hi - distance0) / span);
-                stroke(pa, pb, (vec2f(lo, hi) - start) / dash_length, dash_length);
+                stroke(pa, pb, (vec2f(lo, hi) - start) / dash_length, dash_length, lane, workers);
             }
         }
     }
 }
+// A tile has at most two outgoing segments per pixel. Share long
+// strokes among the lanes that would otherwise have no segment to draw.
+var<workgroup> segments: array<u32, 128>;
+var<workgroup> segment_count: atomic<u32>;
+
 @compute @workgroup_size(8,8)
-fn raster(@builtin(global_invocation_id) gid: vec3u) {
-    if any(gid.xy >= u.size) {
-        return;
+fn raster(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_index) lane: u32) {
+    if lane == 0u { atomicStore(&segment_count, 0u); }
+    workgroupBarrier();
+    if all(gid.xy < u.size) {
+        let h = vertex(gid.xy, 0u);
+        if h == 0u { last_trace = u.key; }
+        for (var id = h; id <= h + 1u; id++) {
+            if arcs[id] >= 0. {
+                segments[atomicAdd(&segment_count, 1u)] = id;
+            }
+        }
     }
-    let h = vertex(gid.xy, 0u);
-    draw(h);
-    draw(h + 1u);
+    workgroupBarrier();
+    let n = atomicLoad(&segment_count);
+    if n == 0u { return; }
+    let workers = max(1u, 64u / n);
+    for (var i = lane / workers; i < n; i += 64u) {
+        draw(segments[i], i32(lane % workers), i32(workers));
+    }
 }
 @compute @workgroup_size(8,8)
 fn composite(@builtin(global_invocation_id) gid: vec3u) {
