@@ -1201,6 +1201,9 @@ fn choice_dropdown(
         .show(|ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let mut filter = String::new();
+            // The search field owns Enter while the menu is open. Do not OK the dialog.
+            let enter = searchable
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
             if searchable {
                 let key = id.with("search");
                 if open {
@@ -1286,7 +1289,7 @@ fn choice_dropdown(
                         MENU_DISABLED
                     },
                 );
-                if enabled && row.clicked() {
+                if enabled && (row.clicked() || (enter && !filter.is_empty() && picked.is_none())) {
                     picked = Some(i);
                 }
                 if let Choice::Unavailable(_, reason) = choice {

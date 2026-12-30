@@ -4449,10 +4449,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "这台电脑没有 H.265（HEVC）的解码器。",
     ),
     (
-        "A hardware HEVC encoder is required.",
-        "导出 HEVC 需要硬件编码器。",
-    ),
-    (
         "The system H.264 encoder is unavailable.",
         "系统 H.264 编码器不可用。",
     ),
