@@ -35,6 +35,21 @@ use crate::path::PrimPath;
 use crate::stage::Stage;
 use crate::sublayer::Sublayer;
 
+/// File > Project Settings > Audio. Stored as a float in the existing AEP field.
+pub const AUDIO_RATE: &str = "ae:audioSampleRate";
+pub const AUDIO_RATES: [u32; 5] = [22_050, 32_000, 44_100, 48_000, 96_000];
+
+/// Preserve rates imported from other versions, including those outside the menu.
+pub fn audio_rate(stage: &Stage) -> u32 {
+    PrimPath::new("/project")
+        .ok()
+        .and_then(|path| stage.prim(&path))
+        .and_then(|v| v.value(AUDIO_RATE))
+        .and_then(crate::Value::as_f64)
+        .filter(|rate| (8000.0..=192000.0).contains(rate))
+        .map_or(48_000, |rate| rate.round() as u32)
+}
+
 mod container;
 mod contents;
 mod tail;
