@@ -339,6 +339,9 @@ pub(crate) mod tests {
         pub(crate) static USED: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
         /// Rasters drawn on their own, outside the frame's batch.
         pub(crate) static ALONE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        /// Nothing is taken from the frames before. What those keep is shared by all tests:
+        /// how much of it is still there depends on the ones that run at the same time.
+        pub(crate) static DRAWN_ANEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     /// Turning squares that take each other's angle a frame later (so their
@@ -632,6 +635,7 @@ pub(crate) mod tests {
     ) -> (Vec<u8>, u32, u32) {
         use crate::load::tests::FILLED;
         let before = FILLED.with(|f| f.replace(full));
+        DRAWN_ANEW.with(|d| d.set(true));
         DRAWN.with(|n| n.set(0));
         ALONE.with(|n| n.set(0));
         let request = bae_render::RenderRequest {
@@ -643,6 +647,7 @@ pub(crate) mod tests {
             .read_rgba8(&frame, bae_render::OutputAlpha::Straight)
             .unwrap();
         FILLED.with(|f| f.set(before));
+        DRAWN_ANEW.with(|d| d.set(false));
         let count =
             |n: &'static std::thread::LocalKey<std::cell::Cell<u32>>| n.with(std::cell::Cell::get);
         (picture.data, count(&DRAWN), count(&ALONE))
