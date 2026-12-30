@@ -8526,6 +8526,7 @@ fn settings_of_ae_go_both_ways() {
                     "ae:parentFolder",
                     "ae:comment",
                     "ae:eventCuePoint",
+                    "ae:renderQueue",
                     bae_model::FONT_KINDS,
                 ];
                 if !(a.starts_with("ae:") || own.contains(&a))

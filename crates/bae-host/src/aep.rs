@@ -2453,6 +2453,11 @@ mod tests {
     /// missing there). A copy for an older After Effects too.
     #[test]
     fn footage_found_beside_the_project_is_known_in_another_folder() {
+        fn queue(file: &[u8]) -> &[u8] {
+            let at = file.windows(4).position(|w| w == b"LRdr").unwrap();
+            let size = u32::from_be_bytes(file[at - 4..at].try_into().unwrap()) as usize;
+            &file[at - 8..at + size.next_multiple_of(2)]
+        }
         let dir = tempfile::tempdir().unwrap();
         let here = std::fs::canonicalize(dir.path()).unwrap().join("Here");
         let there = here.with_file_name("There");
@@ -2465,6 +2470,21 @@ mod tests {
         let mut bytes = Vec::new();
         let mut packed = flate2::read::GzDecoder::new(std::fs::File::open(fixture).unwrap());
         std::io::Read::read_to_end(&mut packed, &mut bytes).unwrap();
+        // Private records that would trigger list repair and padding changes
+        // if a whole-file pass walked into the queue.
+        let at = bytes.windows(4).position(|w| w == b"LRdr").unwrap();
+        let end = at - 8 + queue(&bytes).len();
+        let mut private = b"lhd3\0\0\0\x20".to_vec();
+        private.resize(40, 0);
+        private[19] = 1;
+        private[31] = 1;
+        private.extend(b"LIST\0\0\0\x05xopt!\x9b");
+        for offset in [4, at - 4] {
+            let size = &mut bytes[offset..offset + 4];
+            let len = u32::from_be_bytes(size[..].try_into().unwrap());
+            size.copy_from_slice(&(len + private.len() as u32).to_be_bytes());
+        }
+        bytes.splice(end..end, private);
         let film = here.join("Film.aep");
         std::fs::write(&film, &bytes).unwrap();
         let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
@@ -2498,11 +2518,23 @@ mod tests {
 
         let (opened, (source, _)) = load_ae(&film, &defs).unwrap();
         assert_eq!(files(&opened.project)[item], shown(&moved));
-        let project = opened.project;
+        let mut project = opened.project;
         let at = |path: &Path| {
             let (opened, _) = load_ae(path, &defs).unwrap();
+            assert_eq!(
+                queue(&std::fs::read(path).unwrap()),
+                queue(&bytes),
+                "{path:?}"
+            );
             files(&opened.project)[item].clone()
         };
+        let what = Saving::of(&project, None);
+        let copy = there.join("Copy.aep");
+        write_ae_copy(what, Some(&source), true, &copy, None, &|_| {}).unwrap();
+        assert_eq!(at(&copy), shown(&moved));
+        let v25 = there.join("V25.aep");
+        write_aep_25(what, Some(&source), true, &v25, &|_| {}).unwrap();
+        assert_eq!(at(&v25), shown(&moved));
         let older = there.join("Older.aep");
         save_older_ae(&project, Some(&source), &older, aep::Older::V24).unwrap();
         assert_eq!(at(&older), shown(&moved));
@@ -2514,6 +2546,13 @@ mod tests {
         let far = there.join("Far.aep");
         save_ae(&project, &mut source, &far).unwrap();
         assert_eq!(at(&far), shown(&moved));
+        save_ae(&project, &mut source, &far).unwrap();
+        assert_eq!(at(&far), shown(&moved));
+        let bridge = here.join("Bridge.bae");
+        project.save_as(&bridge).unwrap();
+        let fresh = there.join("Fresh.aep");
+        save_ae(&Project::open(bridge).unwrap(), &mut None, &fresh).unwrap();
+        assert_eq!(at(&fresh), shown(&moved));
         // The other files are where they were said to be.
         let (opened, _) = load_ae(&far, &defs).unwrap();
         for (name, file) in files(&opened.project).iter().filter(|(n, _)| *n != item) {

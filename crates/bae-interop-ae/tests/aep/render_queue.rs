@@ -70,6 +70,8 @@ fn fixture(ids: &[u32]) -> (Vec<u8>, Vec<u8>) {
         item.extend(chunk(b"LIST", &settings));
         let mut module = b"LOm ".to_vec();
         module.extend(chunk(b"xopt", b"\0\xffLRdr\0"));
+        // Even BAE's private error marker is just data in an output module.
+        module.extend(chunk(b"xopt", b"!bae\0\0\0\x16cannot be written here"));
         module.extend(chunk(b"xopt", &id.to_be_bytes()));
         item.extend(chunk(b"LIST", &module));
     }
