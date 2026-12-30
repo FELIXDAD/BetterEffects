@@ -1,11 +1,10 @@
 //! What a plug-in sets up for later when it starts: its hooks (the Register suite), and what it
-//! asks about itself then. AE takes all of it from general plug-ins and effects alike. BAE
-//! does too, so that they start; of the hooks it runs the idle ones ([`super::script`]), those
-//! for menus ([`super::menus`]) and, when the runner ends, those for the end.
+//! asks about itself then. The runner runs idle hooks ([`super::script`]), menu hooks
+//! ([`super::menus`]) and, when it ends, the hooks for the end. Renderer and tracker
+//! registrations must fail until the host can use those entry points.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use after_effects_sys as ae;
@@ -60,7 +59,7 @@ unsafe extern "C" fn about_hook(
 }
 
 /// A 3D renderer.
-unsafe extern "C" fn artisan(
+unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
     _: ae::A_Version,
     _: ae::A_Version,
     _: ae::AEGP_PluginID,
@@ -72,8 +71,11 @@ unsafe extern "C" fn artisan(
     if entries.is_null() {
         return bad();
     }
-    not_yet("3D renderers");
-    ok()
+    crate::gaps::unavailable(if INTERACTIVE {
+        "AEGP_RegisterInteractiveArtisan"
+    } else {
+        "AEGP_RegisterArtisan"
+    })
 }
 
 /// A kind of file it reads or writes, or (Stardust) a way to be asked at the start. (AE 26.2.1
@@ -104,8 +106,7 @@ unsafe extern "C" fn tracker(
     if entries.is_null() {
         return bad();
     }
-    not_yet("trackers");
-    ok()
+    crate::gaps::unavailable("AEGP_RegisterTracker")
 }
 
 unsafe extern "C" fn preset_text(english: *const c_char, own: *const c_char) -> ae::A_Err {
@@ -175,17 +176,20 @@ pub(super) static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(
             (3, slot!(about_hook, About)),
             (4, slot!(about_hook, About)),
             (5, slot!(about_hook, About)),
-            (6, slot!(artisan, Artisan)),
+            (6, slot!(artisan::<false>, Artisan)),
             (7, slot!(file_kind, FileKind)),
             (8, slot!(register_idle_hook, Idle)),
             (9, slot!(tracker, Tracker)),
-            (10, slot!(artisan, Artisan)),
+            (10, slot!(artisan::<true>, Artisan)),
             (11, slot!(preset_text, Text)),
         ],
     )
 });
 
-/// AEGP_RegisterImportFlavor: a kind of file it imports by itself, by a number from 1.
+/// The names registered with the File Import Manager. A flavor is a positive
+/// index for the life of this runner. It does not by itself install an importer.
+static FLAVORS: Mutex<Vec<CString>> = Mutex::new(Vec::new());
+
 unsafe extern "C" fn import_flavor(
     name: *const c_char,
     out: *mut ae::AE_FIM_ImportFlavorRef,
@@ -193,29 +197,45 @@ unsafe extern "C" fn import_flavor(
     // SAFETY: the plug-in's out value.
     match (name.is_null(), unsafe { fresh(out) }) {
         (false, Some(out)) => {
-            not_yet("kinds of files");
-            *out = FLAVORS.fetch_add(1, Ordering::Relaxed) + 1;
+            // SAFETY: the name is NUL-terminated and owned by the plug-in.
+            let name = unsafe { CStr::from_ptr(name) }.to_owned();
+            let mut names = FLAVORS.lock().unwrap_or_else(PoisonError::into_inner);
+            let Ok(index) = i32::try_from(names.len() + 1) else {
+                return bad();
+            };
+            names.push(name);
+            *out = index;
             ok()
         }
         _ => bad(),
     }
 }
 
-/// How many kinds of files plug-ins said they import.
-static FLAVORS: AtomicI32 = AtomicI32::new(0);
-
 fn is_flavor(flavor: ae::AE_FIM_ImportFlavorRef) -> bool {
-    (1..=FLAVORS.load(Ordering::Relaxed)).contains(&flavor)
+    flavor > 0
+        && FLAVORS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get((flavor - 1) as usize)
+            .is_some()
 }
 
 unsafe extern "C" fn flavor_types(
     flavor: ae::AE_FIM_ImportFlavorRef,
-    _: ae::A_long,
-    _: *const ae::AEIO_FileKind,
-    _: ae::A_long,
-    _: *const ae::AEIO_FileKind,
+    n_kinds: ae::A_long,
+    kinds: *const ae::AEIO_FileKind,
+    n_exts: ae::A_long,
+    exts: *const ae::AEIO_FileKind,
 ) -> ae::A_Err {
-    if is_flavor(flavor) { ok() } else { bad() }
+    if !is_flavor(flavor)
+        || n_kinds < 0
+        || n_exts < 0
+        || (n_kinds != 0 && kinds.is_null())
+        || (n_exts != 0 && exts.is_null())
+    {
+        return bad();
+    }
+    crate::gaps::unavailable("AEGP_RegisterImportFlavorFileTypes")
 }
 
 unsafe extern "C" fn flavor_callbacks(
@@ -223,15 +243,14 @@ unsafe extern "C" fn flavor_callbacks(
     _: ae::AE_FIM_ImportFlags,
     callbacks: *const ae::AE_FIM_ImportCallbacks,
 ) -> ae::A_Err {
-    if is_flavor(flavor) && !callbacks.is_null() {
-        ok()
-    } else {
-        bad()
+    if !is_flavor(flavor) || callbacks.is_null() {
+        return bad();
     }
+    crate::gaps::unavailable("AEGP_RegisterImportFlavorImportCallbacks")
 }
 
-/// The File Import Manager suite: BAE imports nothing through a plug-in, but those that say
-/// they could do more than that (Cineware's exporter and OpenEXR have menu commands).
+/// Keep the suite and name registration available to multi-purpose plug-ins.
+/// Refuse the operations requiring a working importer.
 pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
     type Flavor = unsafe extern "C" fn(*const c_char, *mut ae::AE_FIM_ImportFlavorRef) -> ae::A_Err;

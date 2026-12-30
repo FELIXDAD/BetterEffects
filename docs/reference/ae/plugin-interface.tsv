@@ -180,9 +180,9 @@
 接口函数	AEGP Effect Suite	4 5	AEGP_RemoveEffectMask	做了		aegp/idle_effects.rs:367	有	量过
 接口函数	AEGP Effect Suite	4 5	AEGP_SetEffectMask	一半	BAE 的效果只能限在一张蒙版里；不给那个属性的流	aegp/idle_effects.rs:379	有	量过
 接口函数	AEGP Effect Suite	5	AEGP_GetIsInternalEffect	做了		aegp.rs:1826	有	量过
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	假装成功	收下，这种文件导入不了（日志写一句）	aegp/register.rs:189	有	量过
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	假装成功	收下，这种文件导入不了	aegp/register.rs:211		
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	假装成功	收下，这种文件导入不了，回调永远不会被叫	aegp/register.rs:221		
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	一半	保存名称，分配独立的正编号，不能据此导入文件	aegp/register.rs:193	有	量过
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	没做	不能注册文件类型，返回 515，日志写函数名	aegp/register.rs:223	有	
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	没做	不能使用导入回调，返回 515，日志写函数名	aegp/register.rs:241	有	
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_SetImportedItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Footage Suite	11	AEGP_GetMainFootageFromItem	做了		aegp/footage.rs:188	有	量过
@@ -556,16 +556,16 @@
 接口函数	AEGP QueryXform Suite	4	AEGP_QuerySetData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	一半	通用插件的会叫；效果自己登记的不叫（日志说一次）	aegp/menus.rs:131	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	一半	通用插件的会叫；效果自己登记的不叫（日志说一次）	aegp/menus.rs:154	有	
-接口函数	AEGP Register Suite	6	AEGP_RegisterDeathHook	做了		aegp/register.rs:37		
-接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
-接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
-接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
-接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
-接口函数	AEGP Register Suite	6	AEGP_RegisterIO	假装成功	收下，它认识的文件格式导入不了、导不出（日志写一句）	aegp/register.rs:82		
+接口函数	AEGP Register Suite	6	AEGP_RegisterDeathHook	做了		aegp/register.rs:36		
+接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:53		
+接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:53		
+接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:53		
+接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	没做	不能注册三维渲染器，返回 515，日志写函数名	aegp/register.rs:62	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterIO	假装成功	收下，它认识的文件格式导入不了、导不出（日志写一句）	aegp/register.rs:84		
 接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑	aegp/script.rs:191	有	
-接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:95		
-接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
-接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:111		
+接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	没做	不能注册跟踪器，返回 515，日志写函数名	aegp/register.rs:97	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	没做	不能注册交互式三维渲染器，返回 515，日志写函数名	aegp/register.rs:62	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:112		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/dynamic.rs:26		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/render.rs:505	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_NewFromItem	做了		aegp/dynamic.rs:26	有	量过
@@ -707,17 +707,17 @@
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_ConvertFpLongToHSFRatio	做了		aegp/application.rs:190	有	量过
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_ConvertHSFRatioToFpLong	做了		aegp/application.rs:206	有	量过
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_CauseIdleRoutinesToBeCalled	做了		aegp/application.rs:225	有	量过
-接口函数	AEGP Utility Suite	7 10 11 13	AEGP_GetSuppressInteractiveUI	做了		aegp/register.rs:323	有	量过
+接口函数	AEGP Utility Suite	7 10 11 13	AEGP_GetSuppressInteractiveUI	做了		aegp/register.rs:342	有	量过
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_WriteToOSConsole	做了		aegp/application.rs:230	有	量过
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_WriteToDebugLog	做了		aegp/application.rs:235	有	量过
 接口函数	AEGP Utility Suite	10 11 13	AEGP_GetLastErrorMessage	做了		aegp/application.rs:49	有	量过
 接口函数	AEGP Utility Suite	10 11 13	AEGP_IsScriptingAvailable	做了		aegp/application.rs:124	有	量过
 接口函数	AEGP Utility Suite	10 11 13	AEGP_ExecuteScript	做了		aegp/script.rs:418	有	量过
 接口函数	AEGP Utility Suite	10 11 13	AEGP_HostIsActivated	做了		aegp/application.rs:140	有	量过
-接口函数	AEGP Utility Suite	10 11 13	AEGP_GetPluginPlatformRef	做了		aegp/register.rs:301		
+接口函数	AEGP Utility Suite	10 11 13	AEGP_GetPluginPlatformRef	做了		aegp/register.rs:320		
 接口函数	AEGP Utility Suite	11 13	AEGP_UpdateFontList	做了	不用做事：BAE 自己会看到新装的字体	aegp/application.rs:251	有	量过
 接口函数	AEGP Utility Suite	13	AEGP_ReportInfoUnicode	做了		aegp/application.rs:41		
-接口函数	AEGP Utility Suite	13	AEGP_GetPluginPaths	做了		aegp/register.rs:266		
+接口函数	AEGP Utility Suite	13	AEGP_GetPluginPaths	做了		aegp/register.rs:285		
 接口函数	AEGP World Suite	1 2 3	AEGP_New	做了			有	量过
 接口函数	AEGP World Suite	1 2 3	AEGP_Dispose	做了		aegp/pictures.rs:104	有	量过
 接口函数	AEGP World Suite	1 2 3	AEGP_GetType	做了			有	

@@ -116,6 +116,10 @@ name = "offers_suite"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "registration_answers"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "ends_at_start"
 crate-type = ["cdylib"]
 

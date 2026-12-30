@@ -2,13 +2,13 @@
 # pretends: says that it is done, and is not. nothing: the same, and nothing is lost by it. part: some of it. other: not what AE says. none: not there.
 AEGP Register Suite	AEGP_RegisterCommandHook	part	通用插件的会叫；效果自己登记的不叫（日志说一次）
 AEGP Register Suite	AEGP_RegisterUpdateMenuHook	part	通用插件的会叫；效果自己登记的不叫（日志说一次）
-AEGP Register Suite	AEGP_RegisterArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
-AEGP Register Suite	AEGP_RegisterInteractiveArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
+AEGP Register Suite	AEGP_RegisterArtisan	none	不能注册三维渲染器，返回 515，日志写函数名
+AEGP Register Suite	AEGP_RegisterInteractiveArtisan	none	不能注册交互式三维渲染器，返回 515，日志写函数名
 AEGP Register Suite	AEGP_RegisterIO	pretends	收下，它认识的文件格式导入不了、导不出（日志写一句）
-AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	pretends	收下，这种文件导入不了（日志写一句）
-AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	pretends	收下，这种文件导入不了
-AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	pretends	收下，这种文件导入不了，回调永远不会被叫
-AEGP Register Suite	AEGP_RegisterTracker	pretends	收下，跟踪器不出现（日志写一句）
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	part	保存名称，分配独立的正编号，不能据此导入文件
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	none	不能注册文件类型，返回 515，日志写函数名
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	none	不能使用导入回调，返回 515，日志写函数名
+AEGP Register Suite	AEGP_RegisterTracker	none	不能注册跟踪器，返回 515，日志写函数名
 AEGP Register Suite	AEGP_RegisterVersionHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterAboutStringHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterAboutHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
