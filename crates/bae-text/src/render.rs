@@ -289,7 +289,10 @@ fn draw_run(
     }
     // Keep colour pictures on the normal path. Never ask Vello for the
     // unsupported bitmap of a character which has no outline.
-    let route = |g: &PositionedGlyph| look(run, g.id);
+    let route = |g: &PositionedGlyph| match look(run, g.id) {
+        Look::Font if both => Look::Outline,
+        look => look,
+    };
     for batch in glyphs.chunk_by(|a, b| route(a) == route(b)) {
         match route(&batch[0]) {
             Look::Outline if both => draw_paths(scene, run, transform, batch, paint),
@@ -1594,7 +1597,9 @@ mod fragment_tests {
                 let mut appended = vello::Scene::new();
                 before(&mut appended);
                 appended.append(&fragment, Some(transform));
-                assert!(!drawn.encoding().resources.glyph_runs.is_empty() || layout.is_empty());
+                // (Bold and italic together it is paths, besides the one before.)
+                let e = drawn.encoding();
+                assert!(!e.resources.glyph_runs.is_empty() || e.n_paths > 1 || layout.is_empty());
                 assert_eq!(
                     bits(appended.encoding()),
                     bits(drawn.encoding()),
