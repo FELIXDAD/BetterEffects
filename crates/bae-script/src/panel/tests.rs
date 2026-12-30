@@ -202,7 +202,7 @@ fn panel_tools_accept_only_reviewed_fields_and_keep_text_styles() {
     let comp = make("comp.create", json!({}))["path"].clone();
     let layer = make(
         "text.create",
-        json!({"comp":comp,"text":"a-b","font_size":30.0}),
+        json!({"comp":comp,"text":"a-b","position":[0.,0.],"font_size":30.0}),
     )["path"]
         .clone();
     make(
@@ -216,7 +216,9 @@ fn panel_tools_accept_only_reviewed_fields_and_keep_text_styles() {
         _ => panic!(),
     };
     let before = source(&doc);
-    doc.call(Write,json!({"op":"run","steps":[{"id":"text.set_text","params":{"layer":layer,"text":"a新字b"}}]})).unwrap();
+    let params = json!({"layer":layer,"text":"a新字b"});
+    let step = json!({"id":"text.set_text","params":params});
+    doc.call(Write, json!({"op":"run","steps":[step]})).unwrap();
     let after = source(&doc);
     assert_eq!(after.style_at(0), before.style_at(0));
     assert_eq!(after.style_at(2), before.style_at(1));
