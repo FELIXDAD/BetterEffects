@@ -55,7 +55,21 @@ impl Shell {
             event_loop,
             watched: true,
         };
-        script_commands::run(&mut host, inv.clone(), false)
+        let (outcome, output) = script_commands::run(&mut host, inv.clone(), false);
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(id) = inv.params["window"].as_u64()
+            && output["dialog"].is_null()
+            && let Some((panel, callback)) = self.cep_dialogs.remove(&id)
+        {
+            let value = output
+                .get("result")
+                .filter(|_| output["error"].is_null())
+                .ok_or(());
+            let text = bae_cep::bridge::eval_result(value);
+            self.cep
+                .run(&panel, &bae_cep::bridge::reply(callback, &text));
+        }
+        (outcome, output)
     }
 
     /// Runs a script of an extension's page (`in_page`) or an AE plug-in with the menu

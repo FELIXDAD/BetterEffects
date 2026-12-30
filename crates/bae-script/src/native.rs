@@ -63,7 +63,16 @@ fn call_host(vm: &mut Vm, method: &str, args: Json) -> Result<Json, String> {
         vm.before_alert();
     }
     flush_output(vm)?;
-    send(vm, method, args)
+    let result = send(vm, method, args);
+    if method == "sessionDialog"
+        && let Bridge::Channel { runs, limit, .. } = bridge(vm)
+    {
+        // Time at the dialog is the user's, as in ui_wait.
+        *runs += 1;
+        let deadline = limit.map(|d| Instant::now() + d);
+        vm.begin(deadline);
+    }
+    result
 }
 
 fn send(vm: &mut Vm, method: &str, args: Json) -> Result<Json, String> {

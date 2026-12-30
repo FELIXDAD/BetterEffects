@@ -22,6 +22,7 @@ use crate::{ScriptEnv, ScriptReport};
 /// State of one run, reachable from the host function.
 pub(crate) struct RunState<'a, 'e, 't> {
     pub sessions: Option<&'a crate::ScriptSessions>,
+    pub windows: Option<&'a crate::ScriptWindows>,
     pub engine_name: Option<&'a str>,
     /// The interactive run ([`crate::ScriptWindows`]) this is a part of.
     pub window: Option<u64>,

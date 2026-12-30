@@ -104,6 +104,10 @@ pub struct ScriptReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub waits: Option<Waits>,
+    /// A session's modal ScriptUI window. Its caller gets the result on close.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub dialog: Option<u64>,
 }
 
 /// The menu command a script chose (`app.executeCommand`), as AE does it: at once, with the
@@ -389,6 +393,7 @@ fn new_state<'a, 'e, 't>(
         env,
         access,
         sessions: None,
+        windows: None,
         engine_name: None,
         window: None,
         by_user: false,
@@ -751,8 +756,24 @@ impl bae_model::Command for RunScript {
     fn run(
         &self,
         tx: &mut Transaction<'_>,
-        p: RunScriptParams,
+        mut p: RunScriptParams,
     ) -> Result<ScriptReport, CommandError> {
+        if !p.by_agent
+            && let Some((name, dialog)) = p
+                .window
+                .and_then(|id| self.windows.as_ref()?.session_of(id))
+        {
+            p.session = Some(name);
+            if !p.goes_on {
+                p.goes_on = dialog;
+                if !dialog {
+                    let event = serde_json::to_string(&p.event).expect("JSON event");
+                    p.source = format!("__sessionUI(JSON.parse({}))", serde_json::json!(event));
+                }
+            } else {
+                p.event = None;
+            }
+        }
         let commands = |id: &str| self.command(id);
         let effects = |name: &str| self.effect(name);
         // (A session's are a panel's own.)
@@ -802,6 +823,9 @@ impl bae_model::Command for RunScript {
         state.selected_items = selection.items;
         state.application = self.application.as_deref();
         state.sessions = Some(&self.sessions);
+        if !p.by_agent {
+            state.windows = self.windows.as_ref();
+        }
         state.engine_name = p.session.as_deref();
         let installed = self.installed.clone();
         state.installed = Some(installed.unwrap_or_else(|| registered(self.defs.clone())));
@@ -811,7 +835,7 @@ impl bae_model::Command for RunScript {
         state.waits = p.waits;
         let result = if let Some(session) = &p.session {
             match p.goes_on {
-                true => self.sessions.go_on(&mut state, session),
+                true => self.sessions.go_on(&mut state, session, p.event),
                 false => self.sessions.run(&mut state, session, p.source),
             }
         } else if let Some(windows) = self

@@ -87,6 +87,51 @@ fn scripts_can_walk_pins_selected_with_the_puppet_tool() {
 }
 
 #[test]
+fn a_cep_dialog_holds_three_queries_until_it_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    let sessions = h
+        .state()
+        .app
+        .resource::<bae_script::ScriptSessions>()
+        .unwrap()
+        .clone();
+    let mut pending = bae_cep::bridge::EvalQueue::default();
+    let mut run = |params| h.state_mut().run_script(params, true).1;
+    let source = "var seq=['open']; var w=new Window('dialog','Test'); w.show(); seq.push('after'); seq.join();";
+    let open = run(json!({"session":"main","source":source}));
+    let id = open["dialog"].as_u64().unwrap();
+    for n in 1..=3 {
+        assert!(
+            pending
+                .push(bae_cep::bridge::QueuedEval {
+                    panel: "tools".into(),
+                    engine: "main".into(),
+                    id: n,
+                    source: format!("seq.push({n});seq.join();"),
+                })
+                .is_none()
+        );
+        assert!(pending.take_ready(|s| sessions.in_dialog(s)).is_none());
+    }
+    let closed = run(json!({"window":id,"event":{"close":true}}));
+    assert_eq!(closed["result"], "open,after", "{closed}");
+    let mut answers = Vec::new();
+    while let Some(call) = pending.take_ready(|s| sessions.in_dialog(s)) {
+        let report = run(json!({"session":call.engine,"source":call.source}));
+        answers.push((call.id, report["result"].clone()));
+    }
+    assert_eq!(
+        answers,
+        [
+            (1, json!("open,after,1")),
+            (2, json!("open,after,1,2")),
+            (3, json!("open,after,1,2,3"))
+        ]
+    );
+}
+
+#[test]
 fn script_locale_follows_the_desktop_in_file_and_session_runs() {
     let dir = tempfile::tempdir().unwrap();
     let mut ui = desktop_with(dir.path(), false);

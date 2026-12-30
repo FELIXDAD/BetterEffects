@@ -225,6 +225,51 @@ pub fn eval_result(value: Result<&Value, ()>) -> String {
     }
 }
 
+/// One page call that arrived while its shared engine was in a modal dialog.
+pub struct QueuedEval {
+    pub panel: String,
+    pub engine: String,
+    pub id: u64,
+    pub source: String,
+}
+
+/// Keep the order within each engine, without delaying unrelated panels.
+#[derive(Default)]
+pub struct EvalQueue(std::collections::VecDeque<QueuedEval>);
+
+impl EvalQueue {
+    /// Returns the discarded call, if any, so the page can release its callback.
+    pub fn push(&mut self, call: QueuedEval) -> Option<QueuedEval> {
+        let mut discarded = None;
+        if self.0.len() == 256 {
+            let mut seen = std::collections::HashSet::new();
+            seen.insert((&call.panel, &call.source));
+            let mut first = None;
+            for (index, queued) in self.0.iter().enumerate().rev() {
+                if !seen.insert((&queued.panel, &queued.source)) {
+                    first = Some(index);
+                }
+            }
+            // If all are distinct, preserve the actions already accepted.
+            let Some(index) = first else {
+                return Some(call);
+            };
+            discarded = self.0.remove(index);
+        }
+        self.0.push_back(call);
+        discarded
+    }
+
+    pub fn take_ready(&mut self, busy: impl Fn(&str) -> bool) -> Option<QueuedEval> {
+        let index = self.0.iter().position(|call| !busy(&call.engine))?;
+        self.0.remove(index)
+    }
+
+    pub fn forget(&mut self, panel: &str) {
+        self.0.retain(|call| call.panel != panel);
+    }
+}
+
 /// Script answering `evalScript` callback `id` with `result`.
 pub fn reply(id: u64, result: &str) -> String {
     format!("window.__bae_cep.reply({id}, {});", json!(result))
@@ -303,6 +348,26 @@ pub fn set_environment(environment: &str, extension_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_dialog_queue_keeps_distinct_clicks_and_discards_the_oldest_duplicate() {
+        let mut pending = EvalQueue::default();
+        let ask = |id, source: &str| QueuedEval {
+            panel: "tools".into(),
+            engine: "main".into(),
+            id,
+            source: source.into(),
+        };
+        pending.push(ask(1, "click"));
+        for id in 2..=256 {
+            assert!(pending.push(ask(id, "timer")).is_none());
+        }
+        assert_eq!(pending.push(ask(257, "click two")).unwrap().id, 2);
+        assert_eq!(pending.take_ready(|_| false).unwrap().id, 1);
+        assert_eq!(pending.take_ready(|_| false).unwrap().id, 3);
+        pending.forget("tools");
+        assert!(pending.take_ready(|_| false).is_none());
+    }
 
     #[test]
     fn messages_from_the_page() {

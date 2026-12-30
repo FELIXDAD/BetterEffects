@@ -1002,3 +1002,105 @@ fn a_script_asks_for_a_color() {
         assert_eq!(report.alerts, [says]);
     }
 }
+
+/// A linked script runs once in the extension's engine. A palette lets the
+/// page continue, a dialog answers after its button closes it (AE 26.2.1).
+#[test]
+fn linked_script_windows_keep_their_session() {
+    let _turn = COLLECTING.read().unwrap_or_else(|e| e.into_inner());
+    let mut desk = Desk::new(false);
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("中文 (1)");
+    std::fs::create_dir(&dir).unwrap();
+    for kind in ["palette", "dialog"] {
+        let path = dir.join(format!("{kind}.jsx"));
+        std::fs::write(
+            &path,
+            format!(
+                r#"
+            var called = $.fileName, trace = "before";
+            var w = new Window("{kind}", "Test");
+            w.add("button", undefined, "Done").onClick = function() {{
+                trace += "|click";
+                w.close(1);
+            }};
+            w.onClose = function() {{ trace += "|close"; }};
+            var answer = w.show();
+            trace += "|after|" + answer + "|" + typeof answer;
+            trace;
+        "#
+            ),
+        )
+        .unwrap();
+        let uri = path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replace(' ', "%20")
+            .replace("中文", "%E4%B8%AD%E6%96%87");
+        let uri = format!("file:///{}", uri.trim_start_matches('/'));
+        for file in [
+            json!(path).to_string(),
+            format!("new File({})", json!(path)),
+            json!(uri).to_string(),
+        ] {
+            let code = format!("$.evalFile({file}); trace;");
+            let report = desk.run(json!({"source":code, "session":"main"}));
+            assert_eq!(report.error, None, "{file}");
+            let window = desk.windows.windows().remove(0);
+            assert_eq!(window.tree["type"], kind);
+            if kind == "palette" {
+                assert_eq!(report.result, "before|after|0|number");
+                let check = desk.run(json!({"source":"trace", "session":"main"}));
+                assert_eq!(check.result, report.result);
+            } else {
+                assert!(report.result.is_null());
+            }
+            let id = desk.control("button")["id"].clone();
+            let clicked = desk.run(json!({"window":window.id,"event":{"kind":"onClick","id":id}}));
+            assert_eq!(clicked.error, None);
+            let want = if kind == "palette" {
+                "before|after|0|number|click|close"
+            } else {
+                assert_eq!(clicked.result, "before|click|close|after|1|number");
+                "before|click|close|after|1|number"
+            };
+            assert!(desk.windows.windows().is_empty());
+            let check = desk.run(json!({"source":"called + '|' + trace", "session":"main"}));
+            assert!(
+                check
+                    .result
+                    .as_str()
+                    .unwrap()
+                    .ends_with(&format!("{kind}.jsx|{want}")),
+                "{check:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn linked_script_dialog_can_choose_a_menu_and_a_closed_session_loses_its_windows() {
+    let _turn = COLLECTING.read().unwrap_or_else(|e| e.into_inner());
+    let mut desk = Desk::new(false);
+    let source = r#"
+        var w = new Window("dialog","Test");
+        w.add("button",undefined,"Done").onClick = function(){app.executeCommand(7);w.close(1);};
+        w.show();
+    "#;
+    let report = desk.run(json!({"source":source,"session":"main","waits":true}));
+    assert_eq!(report.error, None);
+    let w = desk.windows.windows().remove(0);
+    let id = desk.control("button")["id"].clone();
+    let mut args = json!({"window":w.id,"event":{"kind":"onClick","id":id},"waits":true});
+    let waits = desk.run(args.clone()).waits.unwrap();
+    assert_eq!(waits.menu, 7);
+    waits.goes_on(&mut args);
+    assert_eq!(desk.run(args).result.as_f64(), Some(1.0));
+    assert!(desk.windows.windows().is_empty());
+    let report =
+        desk.run(json!({"session":"main","source":"new Window('palette','Test').show();"}));
+    assert_eq!(report.error, None);
+    assert_eq!(desk.windows.windows().len(), 1);
+    desk.sessions.close("main");
+    assert!(desk.windows.windows().is_empty());
+}
