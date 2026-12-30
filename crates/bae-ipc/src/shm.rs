@@ -12,6 +12,19 @@ pub struct ShmSpec {
 
 pub use platform::{Mapping, Shm};
 
+impl Shm {
+    /// Set a one-way signal in the last byte, reserved by the frame protocol.
+    /// While a frame is in flight the other side only reads that byte atomically.
+    pub fn signal(&mut self) {
+        use std::sync::atomic::{AtomicU8, Ordering};
+
+        let last = self.map.last_mut().expect("nonempty frame mapping");
+        // SAFETY: AtomicU8 has alignment one. The borrow keeps the mapping
+        // alive and excludes any other local access until the store completes.
+        unsafe { AtomicU8::from_ptr(last) }.store(1, Ordering::Relaxed);
+    }
+}
+
 #[cfg(unix)]
 mod platform {
     use std::fs::File;

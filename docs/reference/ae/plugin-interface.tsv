@@ -1271,7 +1271,7 @@
 回调	in_data->inter		checkout_param	做了			有	
 回调	in_data->inter		checkin_param	做了			有	
 回调	in_data->inter		add_param	做了			有	
-回调	in_data->inter		abort	和 AE 不同	永远答“继续”：用户取消时插件不会停（BAE 直接不要这一帧）			
+回调	in_data->inter		abort	一半	渲染时可收到宿主的取消信号，其他命令仍答继续		有	量过
 回调	in_data->inter		progress	做了	BAE 没有单帧的进度条			
 回调	in_data->inter		register_ui	做了			有	
 回调	in_data->inter		checkout_layer_audio	做了			有	量过

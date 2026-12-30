@@ -850,6 +850,7 @@ impl State {
                 mut frame,
                 others,
                 shm,
+                cancellable,
                 comp: _,
                 mut context,
             } => {
@@ -871,10 +872,17 @@ impl State {
                     None => return Reply::Failed("no frame memory".into()),
                 };
                 let layout = FrameLayout::new(&frame, &others);
-                let reply = if shm.len() < layout.len {
+                let needed = layout.output.end + WORLD_SLACK + usize::from(cancellable);
+                let reply = if shm.len() < needed {
                     Reply::Failed("the frame does not fit the frame memory".into())
                 } else {
-                    let mut regions = regions(&mut shm, &layout).into_iter();
+                    let (pixels, signal) = if cancellable {
+                        let (byte, pixels) = shm.split_last_mut().unwrap();
+                        (pixels, Some(byte))
+                    } else {
+                        (&mut shm[..], None)
+                    };
+                    let mut regions = regions(pixels, &layout).into_iter();
                     let input = regions.next().unwrap();
                     let mut input = World {
                         width: frame.width,
@@ -926,26 +934,29 @@ impl State {
                         context: &context,
                         depth: frame.depth,
                     };
-                    let rendered = match self
-                        .instance(instance, &when, size, kept, around)
-                        .and_then(|(module, instance)| {
-                            module.render(
-                                instance,
-                                &when,
-                                &values,
-                                &mut input,
-                                &mut other_worlds,
-                                &mut renders,
-                                &comp,
-                                &context,
-                                &mut output,
-                            )?;
-                            Ok((
-                                instance.take_asked_values(),
-                                instance.take_unheard(),
-                                instance.take_moments(),
-                            ))
-                        }) {
+                    let result = bae_aex_runner::interrupt::during(signal, || {
+                        self.instance(instance, &when, size, kept, around).and_then(
+                            |(module, instance)| {
+                                module.render(
+                                    instance,
+                                    &when,
+                                    &values,
+                                    &mut input,
+                                    &mut other_worlds,
+                                    &mut renders,
+                                    &comp,
+                                    &context,
+                                    &mut output,
+                                )?;
+                                Ok((
+                                    instance.take_asked_values(),
+                                    instance.take_unheard(),
+                                    instance.take_moments(),
+                                ))
+                            },
+                        )
+                    });
+                    let rendered = match result {
                         Ok((asked, unheard, moments))
                             if asked.is_empty() && unheard.is_empty() && moments.is_empty() =>
                         {

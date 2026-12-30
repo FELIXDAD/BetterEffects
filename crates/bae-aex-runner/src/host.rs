@@ -3028,7 +3028,7 @@ unsafe extern "C" fn const_sequence_data(
 }
 
 unsafe extern "C" fn abort(_: ae::PF_ProgPtr) -> ae::PF_Err {
-    ae::PF_Err_NONE as ae::PF_Err
+    crate::interrupt::abort()
 }
 
 unsafe extern "C" fn progress(_: ae::PF_ProgPtr, _: ae::A_long, _: ae::A_long) -> ae::PF_Err {

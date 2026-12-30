@@ -1341,7 +1341,8 @@ const KEPT_FRAME_MEMORY: usize = 512 << 20;
 
 /// Where a frame's pixels are in the frame memory: the input, the other
 /// frames in their order, the output; each region aligned, with at least
-/// [`WORLD_SLACK`] bytes after it.
+/// [`WORLD_SLACK`] bytes after it. The last byte of the mapping, past the
+/// output's slack, is reserved for a preview's cancellation signal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameLayout {
     /// The input.
@@ -1366,11 +1367,12 @@ impl FrameLayout {
         let input = region(frame.input_len());
         let others = others.iter().map(|o| region(o.len(frame.depth))).collect();
         let output = region(frame.output_len());
+        let len = (output.end + WORLD_SLACK + 1).next_multiple_of(REGION_ALIGN);
         FrameLayout {
             input,
             others,
             output,
-            len: at.max(REGION_ALIGN),
+            len,
         }
     }
 }
@@ -1657,6 +1659,9 @@ pub enum Request {
         others: Vec<OtherFrame>,
         /// Shared memory to map first (the first frame, or after growing).
         shm: Option<ShmSpec>,
+        /// The last byte is an atomic cancellation flag. Older hosts have none.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cancellable: bool,
         /// The layers of the effect's comp.
         #[serde(default)]
         comp: ListTold,
@@ -1833,6 +1838,8 @@ pub enum RunnerError {
     NeedsSounds(Vec<SoundAsk>),
     /// The plug-in cancelled the frame ([`Reply::Cancelled`]).
     Cancelled,
+    /// The plug-in acknowledged a stale preview. Its runner can be reused.
+    Superseded,
     /// NVIDIA's CUDA driver crashed under the plug-in, as it does when the
     /// graphics card has no memory left: the plug-in's runners start without CUDA
     /// from now on ([`Runner::start_for`]), and it renders on the processor. Try
@@ -1896,6 +1903,7 @@ impl std::fmt::Display for RunnerError {
             RunnerError::Unseen => {
                 write!(f, "the plug-in opened a window; it starts again to show it")
             }
+            RunnerError::Superseded => write!(f, "the preview has moved on"),
             RunnerError::Abandoned => write!(
                 f,
                 "the frame was no longer wanted; the plug-in working on it was stopped"
@@ -2357,10 +2365,9 @@ impl Runner {
         self.load_timeout = 2 * LOAD_TIMEOUT;
     }
 
-    /// A frame past [`Patience::min`] that `wanted` says nobody wants any
-    /// more (a preview moved on) is given up: the runner is stopped
-    /// ([`RunnerError::Abandoned`]). `None`: every frame is waited for (an
-    /// export).
+    /// Ask a plug-in to cancel a preview nobody wants any more. If it does
+    /// not respond by [`Patience::min`], stop the runner ([`RunnerError::Abandoned`]).
+    /// With `None` (an export) wait for every frame.
     pub fn set_wanted(&mut self, wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) {
         self.wanted = wanted;
     }
@@ -2761,17 +2768,39 @@ impl Runner {
 
     /// The runner's reply to a frame, waited for with [`Patience`]: as long
     /// as the runner works on it.
-    fn receive_frame(&mut self) -> Result<Reply, RunnerError> {
+    fn receive_frame(&mut self, cancellable: bool) -> Result<Reply, RunnerError> {
+        let mut signalled = false;
         let p = self.patience;
         let asked = std::time::Instant::now();
         let mut last = (asked, self.cpu.and_then(|f| f(&self.child)));
         let mut working = asked;
         let mut watch = Watch::default();
         loop {
-            if let Some(message) = self.message(last.0 + p.every, &mut watch)? {
-                return self.reply(message);
+            // Reuse the memory watch's wakeups. Keep the CPU sampling interval
+            // and the hard stop for plug-ins which never poll the host.
+            let check = last.0 + p.every;
+            let until = if cancellable && !signalled {
+                check.min(std::time::Instant::now() + memory::EVERY)
+            } else {
+                check
+            };
+            if let Some(message) = self.message(until, &mut watch)? {
+                let reply = self.reply(message);
+                if signalled && matches!(reply, Err(RunnerError::Cancelled)) {
+                    // Only a runner that mapped this frame can have polled its flag.
+                    self.mapped = true;
+                    return Err(RunnerError::Superseded);
+                }
+                return reply;
             }
             let now = std::time::Instant::now();
+            if cancellable && !signalled && self.wanted.as_ref().is_some_and(|wanted| !wanted()) {
+                self.shm.as_mut().unwrap().signal();
+                signalled = true;
+            }
+            if now < check {
+                continue;
+            }
             let cpu = self.cpu.and_then(|f| f(&self.child));
             let quiet = match (last.1, cpu) {
                 (Some(before), Some(after)) => {
@@ -2817,8 +2846,23 @@ impl Runner {
     fn exchange_frame(&mut self, request: &Request) -> Result<Reply, RunnerError> {
         let renders = matches!(request, Request::Render { .. });
         let _turn = renders.then(|| self.turn());
+        let cancellable = matches!(
+            request,
+            Request::Render {
+                cancellable: true,
+                ..
+            }
+        );
+        if cancellable {
+            let last = self
+                .shm
+                .as_mut()
+                .and_then(|s| s.map.last_mut())
+                .ok_or_else(|| RunnerError::Failed("no frame memory to render in".into()))?;
+            *last = 0;
+        }
         self.send(request)?;
-        self.receive_frame()
+        self.receive_frame(cancellable)
     }
 
     /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
@@ -3015,6 +3059,7 @@ impl Runner {
                 frame,
                 others: others.to_vec(),
                 shm: (!self.mapped).then(|| shm.spec()),
+                cancellable: self.wanted.is_some(),
                 comp,
                 context,
             };
@@ -3425,7 +3470,13 @@ mod tests {
         assert_eq!(layout.input, 0..16384);
         assert!(layout.output.start >= layout.input.end + WORLD_SLACK);
         assert_eq!(layout.output.start % REGION_ALIGN, 0);
-        assert!(layout.len >= layout.output.end + WORLD_SLACK);
+        assert!(layout.len > layout.output.end + WORLD_SLACK);
+        // 64 x 48 x 4 plus exactly one slack region fills a page.
+        let mut exact = frame;
+        exact.output = Rect::sized(64, 48);
+        let layout = FrameLayout::new(&exact, &[]);
+        assert!(layout.len > layout.output.end + WORLD_SLACK);
+        assert_eq!(layout.len % REGION_ALIGN, 0);
     }
 
     /// A crash in CUDA's driver is not the plug-in's: its next runners have no CUDA,
@@ -3479,7 +3530,7 @@ mod tests {
     fn a_hang_is_told_from_a_crash() {
         let mut blind = script("blind-hang", "exec sleep 30");
         blind.set_patience(quick());
-        let e = blind.receive_frame().unwrap_err();
+        let e = blind.receive_frame(false).unwrap_err();
         assert!(e.timed_out(), "{e:?}");
         let mut killed = script("killed-hang", "head -c 1 >/dev/null; kill -KILL $$");
         let e = killed.describe(Path::new("x.plugin")).unwrap_err();
@@ -3697,7 +3748,7 @@ done"#;
             "while [ $SECONDS -lt 2 ]; do :; done\nprintf '\\012\\000\\000\\000\"Rendered\"'\nexec sleep 30",
         ));
         let asked = std::time::Instant::now();
-        let reply = slow.receive_frame();
+        let reply = slow.receive_frame(false);
         assert!(matches!(reply, Ok(Reply::Rendered)), "{reply:?}");
         assert!(asked.elapsed() >= Duration::from_millis(1000));
         assert!(slow.alive());
@@ -3719,7 +3770,7 @@ done"#;
             std::thread::sleep(Duration::from_millis(100));
             wanted.store(false, std::sync::atomic::Ordering::Relaxed);
         });
-        let e = busy.receive_frame().unwrap_err();
+        let e = busy.receive_frame(false).unwrap_err();
         flip.join().unwrap();
         let took = asked.elapsed();
         assert!(matches!(e, RunnerError::Abandoned), "{e:?}");
@@ -3737,7 +3788,7 @@ done"#;
     fn a_stuck_runner_is_stopped() {
         let mut idle = watched(script("idle", "exec sleep 30"));
         let asked = std::time::Instant::now();
-        let e = idle.receive_frame().unwrap_err();
+        let e = idle.receive_frame(false).unwrap_err();
         let took = asked.elapsed();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("stopped working")),
@@ -3751,7 +3802,7 @@ done"#;
 
         let mut busy = watched(script("busy", "while :; do :; done"));
         let asked = std::time::Instant::now();
-        let e = busy.receive_frame().unwrap_err();
+        let e = busy.receive_frame(false).unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("still not done")),
             "{e:?}"
@@ -3761,7 +3812,7 @@ done"#;
         let mut blind = script("blind", "exec sleep 30");
         blind.set_patience(quick());
         let asked = std::time::Instant::now();
-        let e = blind.receive_frame().unwrap_err();
+        let e = blind.receive_frame(false).unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("did not answer")),
             "{e:?}"
