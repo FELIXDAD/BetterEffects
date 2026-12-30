@@ -1,4 +1,8 @@
 //! The reader announces an AEIO file type, but no effect, menu or idle hook.
+//! AE 26.2.1 arm64, first reader (one extension, no Mac file kind):
+//! AcquireSuite("AEGP Register Suite", 6) = 0, AEGP_RegisterIO(B3fr) = 0.
+//! AE rejected three.b3f before VerifyFileImportable. BAE still accepts
+//! an extension-only candidate. Success here only tests registration.
 mod install;
 
 use bae_aex_host::ipc::Runner;

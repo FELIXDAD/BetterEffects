@@ -587,6 +587,11 @@ pub(crate) fn is_guest(id: ae::AEGP_PluginID) -> bool {
     of(id, |p| p.guest).unwrap_or(false)
 }
 
+/// A general plug-in started in its own right, not an effect or a guest.
+pub(crate) fn is_primary(id: ae::AEGP_PluginID) -> bool {
+    of(id, |p| !p.guest && p.library.is_some()).unwrap_or(false)
+}
+
 /// The code of general plug-in `id`.
 pub(crate) fn library_of(id: ae::AEGP_PluginID) -> Option<PathBuf> {
     of(id, |p| p.library.clone())?

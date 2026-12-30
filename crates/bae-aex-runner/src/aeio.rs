@@ -187,5 +187,11 @@ mod tests {
         assert!(describe(&info).is_none());
         info.num_clips = 14;
         assert!(describe(&info).is_none());
+        // The extension-only probe is intentionally still discoverable.
+        info.num_filetypes = 0;
+        info.num_clips = 0;
+        info.num_extensions = 1;
+        info.read_kinds[0] = info.read_kinds[1];
+        assert_eq!(describe(&info).unwrap().extensions, ["b3f"]);
     }
 }

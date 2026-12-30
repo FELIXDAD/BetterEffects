@@ -88,7 +88,7 @@ unsafe extern "C" fn file_kind(
     }
     // An effect's dependencies (e.g. Stardust) register for startup only.
     // Their modules must not compete with the dedicated plug-in process.
-    if general::is_guest(id) || general::library_of(id).is_none() {
+    if !general::is_primary(id) {
         return ok();
     }
     // SAFETY: v6 provides both records for the duration of this call.
