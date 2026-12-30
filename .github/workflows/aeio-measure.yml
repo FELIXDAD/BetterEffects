@@ -1,0 +1,38 @@
+name: AEIO signed output probe
+on: { push: { branches: ['tmp/aeio-cells-mac-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Build the standalone output module for an isolated host
+        run: |
+          set -eu
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs crates/bae-aex-runner/examples/examiner/reader_options.rs crates/bae-aex-runner/examples/examiner/writer.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          cargo clippy --manifest-path bare/Cargo.toml --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+          cargo build --manifest-path bare/Cargo.toml --lib
+      - name: Sign and verify the arm64 bundle and put it with the fixture
+        run: |
+          set -eu
+          python3 tools/aex-examiner/run.py pack-writer bare/target/debug/libaeio_reader.dylib kit
+          bundle="kit/plug-ins/BAE Cells.plugin"
+          lipo "$bundle/Contents/MacOS/BAE Cells" -verify_arch arm64
+          codesign --verify --strict --verbose=2 "$bundle"
+          ditto -c -k --keepParent kit aeio-writer.zip
+          shasum -a 256 aeio-writer.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aeio-writer-mac
+          path: aeio-writer.zip
+          retention-days: 7
+          if-no-files-found: error
