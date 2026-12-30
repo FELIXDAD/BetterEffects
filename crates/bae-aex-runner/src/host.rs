@@ -11172,6 +11172,55 @@ pub(crate) mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn fallback_main_window_can_host_a_plugins_own_gl_context() {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
+        use windows_sys::Win32::Graphics::OpenGL::*;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, IsWindowVisible};
+
+        let window = main_window().unwrap();
+        let mut area = RECT::default();
+        let format = PIXELFORMATDESCRIPTOR {
+            nSize: size_of::<PIXELFORMATDESCRIPTOR>() as u16,
+            nVersion: 1,
+            dwFlags: PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL,
+            iPixelType: PFD_TYPE_RGBA,
+            cColorBits: 24,
+            ..Default::default()
+        };
+        // SAFETY: this test thread owns the fallback and the DC and context used here.
+        unsafe {
+            assert_eq!(IsWindowVisible(window), 0);
+            assert_ne!(GetClientRect(window, &mut area), 0);
+            eprintln!(
+                "client {}x{}, current {:?}",
+                area.right,
+                area.bottom,
+                wglGetCurrentContext()
+            );
+            let dc = GetDC(window);
+            assert!(!dc.is_null());
+            let index = ChoosePixelFormat(dc, &format);
+            assert_ne!(index, 0);
+            assert_ne!(SetPixelFormat(dc, index, &format), 0);
+            let gl = wglCreateContext(dc);
+            assert!(!gl.is_null());
+            assert_ne!(wglMakeCurrent(dc, gl), 0);
+            let version = glGetString(GL_VERSION);
+            assert!(!version.is_null());
+            eprintln!("OpenGL {:?}", std::ffi::CStr::from_ptr(version.cast()));
+            assert_ne!(
+                wglMakeCurrent(std::ptr::null_mut(), std::ptr::null_mut()),
+                0
+            );
+            assert_ne!(wglDeleteContext(gl), 0);
+            ReleaseDC(window, dc);
+        }
+        assert!(area.right > 0 && area.bottom > 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn resource_instance_is_the_loaded_dll() {
         use libloading::os::windows::Library;
 

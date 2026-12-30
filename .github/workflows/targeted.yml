@@ -1,0 +1,167 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 85
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+          pip install -q pillow comtypes
+          curl --retry 3 -fLsS "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.2.13/BAE-0.2.13-x86_64-windows.zip" -o pkg.zip
+          python -m zipfile -e pkg.zip kit
+          python -u guards_test.py 2>&1 | tee results/safety.txt
+      - run: |
+          set -o pipefail
+          cargo build --locked -p bae-aex-runner --example stays 2>&1 | tee results/build.txt
+          exe=$(find kit -iname bae.exe | head -1)
+          python -u visible.py "$exe" fixture --plugin target/debug/examples/stays.dll 2>&1 | tee results/fixture.txt
+      - run: |
+          set -o pipefail
+          exe=$(find kit -iname bae.exe | head -1)
+          python -u visible.py "$exe" baseline 2>&1 | tee results/baseline.txt
+        if: always()
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for p in Path("results").rglob("*.bmp"):
+              Image.open(p).save(p.with_suffix(".png"))
+          PY
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visible
+          path: |
+            results/**/*.txt
+            results/**/*.png
+            results/*/runner.log
+            !results/**/home/**
+          retention-days: 2
+      - run: |
+          set -o pipefail
+          mkdir -p results
+          git fetch --depth 1 origin refs/heads/aex/bokeh-speed
+          git checkout FETCH_HEAD -- crates/bae-aex/src/effect.rs crates/bae-aex/src/effect/idle.rs
+          cargo test --locked -p bae-aex --lib -- slow_plugin idle_runners_are_stopped_and_start_again_when_needed --nocapture --test-threads=1 2>&1 | tee results/bokeh.txt
+        if: always()
+      - run: |
+          set -o pipefail
+          git fetch --depth 1 origin refs/heads/aex/hidden-popup
+          git checkout FETCH_HEAD -- crates/bae-aex-host/src/binary.rs crates/bae-aex-host/src/testing.rs crates/bae-aex-runner/examples/stays.rs crates/bae-aex-runner/tests/stays.rs
+          cargo build --locked -p bae-aex-runner --example stays 2>&1 | tee results/example.txt
+          cargo test --locked -p bae-aex-runner --test stays its_window_gets_the_keys -- --nocapture 2>&1 | tee results/keys.txt
+        if: always()
+      - run: |
+          set -o pipefail
+          if cargo test --locked -p bae-aex-runner --lib fallback_main_window_can_host -- --nocapture 2>&1 | tee results/wgl-red.txt; then exit 1; fi
+          grep -q 'client ' results/wgl-red.txt
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-before
+          path: results/*.txt
+          retention-days: 2
+  symbols:
+    needs: windows
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 85
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() }}
+        with:
+          ref: cb5ce61477607495d0d343464214cf97e6571f65
+          persist-credentials: false
+          path: release-source
+      - name: Identify the release runner's handle callbacks
+        if: ${{ !cancelled() }}
+        working-directory: release-source
+        run: |
+          set -o pipefail
+          mkdir -p trace
+          export BAE_BUILD_SHA=$(git rev-parse HEAD)
+          rustup toolchain install || rustup show
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          python - <<'PY'
+          from pathlib import Path
+          import os, subprocess
+          home=Path(os.environ.get("CARGO_HOME",Path.home()/".cargo"))
+          flags=",".join(f"'--remap-path-prefix={p}='" for p in (home/"registry"/"src").iterdir())
+          config=f"target.x86_64-pc-windows-msvc.rustflags=[{flags}]"
+          subprocess.run(["cargo","build","--release","--locked","-p","bae","-p","bae-aex-runner","--bin","bae-aex-runner","--config",config],check=True)
+          PY
+          exe=target/release/bae-aex-runner.exe
+          sha256sum "$exe" | tee trace/fingerprint.txt
+          python - "$exe" <<'PY' | tee -a trace/fingerprint.txt
+          """Fingerprint our own release's executable section for symbol lookup."""
+          from pathlib import Path
+          import struct,hashlib,sys
+          def text(file):
+              d=Path(file).read_bytes()
+              pe=struct.unpack_from('<I',d,60)[0]
+              assert d[pe:pe+4]==b'PE\x00\x00'
+              n=struct.unpack_from('<H',d,pe+6)[0]
+              start=pe+24+struct.unpack_from('<H',d,pe+20)[0]
+              for i in range(start,start+40*n,40):
+                  if d[i:i+8].rstrip(b'\x00')==b'.text':
+                      length,rva,sz,pos=struct.unpack_from('<4I',d,i+8)
+                      data=d[pos:pos+length]
+                      print(length,hex(rva),hashlib.sha256(data).hexdigest())
+                      return data
+              raise RuntimeError('missing executable section')
+          if __name__=='__main__': text(sys.argv[1])
+          PY
+          tool='/c/Program Files/LLVM/bin/llvm-symbolizer.exe'
+          if [[ ! -x "$tool" ]]; then
+            rustup component add llvm-tools
+            tool="$(cygpath -u "$(rustc --print sysroot)")/lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-symbolizer.exe"
+          fi
+          "$tool" --obj="$exe" --relative-address --inlines --demangle --print-address 0x17d440 0x17d4a0 0x17d4a5 0x17d4b0 0x17f300 0x17fbd0 | tee trace/locations.txt
+          grep -q 74579cde11d565ac90d7000d2b9ce3c834fa15fb1c5be120903dc55ba21d3b07 trace/fingerprint.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: handle-symbols
+          path: |
+            release-source/trace/*.txt
+            release-source/target/release/bae-aex-runner.exe
+            release-source/target/release/*runner.pdb
+          retention-days: 2
+      - run: |
+          set -o pipefail
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          git fetch --depth 1 origin refs/heads/aex/plugin-main-window
+          git checkout FETCH_HEAD -- crates/bae-aex-runner/src/host.rs
+          git fetch --depth 1 origin refs/heads/aex/bokeh-speed
+          git checkout FETCH_HEAD -- crates/bae-aex/src/effect.rs crates/bae-aex/src/effect/idle.rs
+          git fetch --depth 1 origin refs/heads/aex/hidden-popup
+          git checkout FETCH_HEAD -- crates/bae-aex-host/src/binary.rs crates/bae-aex-host/src/testing.rs crates/bae-aex-runner/examples/stays.rs crates/bae-aex-runner/tests/stays.rs
+          cargo test --locked -p bae-aex-runner --lib main_window -- --nocapture --test-threads=1 2>&1 | tee results/wgl-green.txt
+          cargo clippy --locked -p bae-aex-runner -p bae-aex -p bae-aex-host --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-after
+          path: results/*.txt
+          retention-days: 2
