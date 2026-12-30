@@ -28,7 +28,7 @@
 
 调色交接选 **DPX/Cineon 序列**（`.dpx`）或 **Cineon 序列**（`.cin`）。两种都写 10 位 RGB，保留输出码值，不自动套用胶片对数曲线。导入 CIN 支持每个 32 位字存一个 RGB 像素的左对齐 10 位正片。
 
-**Photoshop 序列**每帧一份 8 位 PSD，合并成一层，可以带透明。Windows 的 **AVI** 写未压缩的 24 位 RGB，不带声音，大文件用 OpenDML 分段。命令行对应 `--format dpx`、`cin`、`psd`、`avi`。
+**Photoshop 序列**每帧一份 8 位 PSD，合并成一层，可以带透明。Windows 的 **AVI** 写未压缩的 24 位 RGB 和 16 位 PCM 声音，大文件用 OpenDML 分段。音频输出默认“自动”，合成有声音才写音轨。选“开”时即使合成无声也有静音轨，选“关”只写画面。命令行对应 `--format dpx`、`cin`、`psd`、`avi`。
 
 ## 怎么改格式
 

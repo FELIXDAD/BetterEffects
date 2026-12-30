@@ -1,5 +1,5 @@
-//! One uncompressed bottom-up DIB stream. Each RIFF has an ix00 index;
-//! the first RIFF also has idx1 for legacy readers and a directory of ix00s.
+//! Interleaved bottom-up DIB and optional 16-bit PCM. Every RIFF has a
+//! standard index per stream. The first RIFF also has idx1 and the directories.
 use crate::export::{check_frame_size, convert_frame_cow};
 use crate::{
     AlphaMode, CpuFrame, EncodeOutput, EncodeSettings, Encoder, EncoderFormat, MediaError,
@@ -11,6 +11,11 @@ use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 const SLOTS: usize = 1024;
 const HEADER: u32 = 512 + 16 * SLOTS as u32;
 const LIMIT: u32 = 1 << 30;
+const SOUND_HEADER: u32 = 132 + 16 * SLOTS as u32;
+
+fn header(s: &EncodeSettings) -> u32 {
+    HEADER + if s.audio.is_some() { SOUND_HEADER } else { 0 }
+}
 
 pub(crate) struct Avi;
 impl EncoderFormat for Avi {
@@ -26,7 +31,7 @@ impl EncoderFormat for Avi {
         let size = stride * s.height;
         let mut file =
             BufWriter::new(File::create(&s.path).map_err(|e| MediaError::write(&s.path, e))?);
-        file.seek(SeekFrom::Start(u64::from(HEADER + 12)))
+        file.seek(SeekFrom::Start(u64::from(header(s) + 12)))
             .map_err(|e| MediaError::write(&s.path, e))?;
         Ok(Box::new(Writer {
             settings: s.clone(),
@@ -34,9 +39,12 @@ impl EncoderFormat for Avi {
             stride,
             size,
             total: 0,
-            count: 0,
+            samples: 0,
+            pcm: Vec::new(),
+            entries: Vec::new(),
+            length: 0,
             start: 0,
-            directory: Vec::new(),
+            directory: Default::default(),
             pixels: vec![0; size as usize],
         }))
     }
@@ -48,9 +56,13 @@ struct Writer {
     stride: u32,
     size: u32,
     total: u32,
-    count: u32,
+    samples: u32,
+    pcm: Vec<u8>,
+    // Position of each video payload from LIST, and size of the PCM following it.
+    entries: Vec<[u32; 2]>,
+    length: u32,
     start: u64,
-    directory: Vec<[u32; 4]>,
+    directory: [Vec<[u32; 4]>; 2],
     pixels: Vec<u8>,
 }
 
@@ -66,32 +78,58 @@ impl Writer {
         Ok(())
     }
 
+    fn chunk(&self, index: usize, stream: usize) -> [u32; 2] {
+        let [offset, bytes] = self.entries[index];
+        if stream == 0 {
+            [offset, self.size]
+        } else {
+            [offset + self.size + 8, bytes]
+        }
+    }
+
     fn close_segment(&mut self) -> io::Result<()> {
         let first = self.start == 0;
-        let base = self.start + if first { u64::from(HEADER) } else { 12 };
-        let (size, n) = (self.size, self.count);
-        let step = size + 8;
-        let pos = base + 12 + u64::from(n * step);
-        let chunk = tag(b"00db");
-        self.words(&[
-            tag(b"ix00"),
-            24 + n * 8,
-            0x01000002,
-            n,
-            chunk,
-            base as u32,
-            (base >> 32) as u32,
-            0,
-        ])?;
-        for i in 0..n {
-            self.words(&[20 + i * step, size])?;
+        let base = self.start
+            + if first {
+                u64::from(header(&self.settings))
+            } else {
+                12
+            };
+        let n = self.entries.len() as u32;
+        let ids = [tag(b"00db"), tag(b"01wb")];
+        let streams = 1 + usize::from(self.settings.audio.is_some());
+        for (stream, &id) in ids[..streams].iter().enumerate() {
+            let pos = self.file.stream_position()?;
+            let ix = tag(if stream == 0 { b"ix00" } else { b"ix01" });
+            self.words(&[
+                ix,
+                24 + n * 8,
+                0x01000002,
+                n,
+                id,
+                base as u32,
+                (base >> 32) as u32,
+                0,
+            ])?;
+            let mut duration = 0;
+            for i in 0..self.entries.len() {
+                let entry = self.chunk(i, stream);
+                self.words(&entry)?;
+                duration += if stream == 0 {
+                    1
+                } else {
+                    entry[1] / self.align()
+                };
+            }
+            self.directory[stream].push([pos as u32, (pos >> 32) as u32, 32 + n * 8, duration]);
         }
-        self.directory
-            .push([pos as u32, (pos >> 32) as u32, 32 + n * 8, n]);
         if first {
-            self.words(&[tag(b"idx1"), 16 * n])?;
-            for i in 0..n {
-                self.words(&[chunk, 16, 4 + i * step, size])?;
+            self.words(&[tag(b"idx1"), 16 * n * streams as u32])?;
+            for i in 0..self.entries.len() {
+                for (stream, &id) in ids[..streams].iter().enumerate() {
+                    let [offset, bytes] = self.chunk(i, stream);
+                    self.words(&[id, 16, offset - 16, bytes])?;
+                }
             }
         }
         let end = self.file.stream_position()?;
@@ -103,9 +141,35 @@ impl Writer {
             tag(if first { b"AVI " } else { b"AVIX" }),
         ])?;
         self.file.seek(SeekFrom::Start(base))?;
-        self.words(&[tag(b"LIST"), 4 + n * step, tag(b"movi")])?;
+        self.words(&[tag(b"LIST"), 4 + self.length, tag(b"movi")])?;
         self.start = end;
-        self.count = 0;
+        self.length = 0;
+        self.entries.clear();
+        Ok(())
+    }
+
+    fn align(&self) -> u32 {
+        self.settings
+            .audio
+            .as_ref()
+            .map_or(1, |a| u32::from(a.channels) * 2)
+    }
+
+    fn superindex(&mut self, stream: usize, id: u32) -> io::Result<()> {
+        self.words(&[
+            tag(b"indx"),
+            24 + SLOTS as u32 * 16,
+            4,
+            self.directory[stream].len() as u32,
+            id,
+            0,
+            0,
+            0,
+        ])?;
+        for i in 0..self.directory[stream].len() {
+            let entry = self.directory[stream][i];
+            self.words(&entry)?;
+        }
         Ok(())
     }
 
@@ -117,17 +181,20 @@ impl Writer {
         let micros = (1e6 / r.as_f64()).round() as u32;
         let speed = (size as f64 * r.as_f64()).ceil() as u32;
         let frames = self.total;
-        self.words(&[tag(b"LIST"), HEADER - 20, tag(b"hdrl")])?;
+        let head = header(s);
+        let audio = s.audio.clone();
+        let streams = 1 + u32::from(audio.is_some());
+        self.words(&[tag(b"LIST"), head - 20, tag(b"hdrl")])?;
         self.words(&[
             tag(b"avih"),
             56,
             micros,
-            speed,
+            speed.saturating_add(audio.as_ref().map_or(0, |a| a.sample_rate * self.align())),
             0,
-            16,
-            self.directory[0][3],
+            if streams == 2 { 0x110 } else { 16 },
+            self.directory[0][0][3],
             0,
-            1,
+            streams,
             size,
             w,
             h,
@@ -156,29 +223,52 @@ impl Writer {
             w | (h << 16),
         ])?;
         self.words(&[tag(b"strf"), 40, 40, w, h, 0x00180001, 0, size, 0, 0, 0, 0])?;
-        self.words(&[
-            tag(b"indx"),
-            24 + SLOTS as u32 * 16,
-            4,
-            self.directory.len() as u32,
-            tag(b"00db"),
-            0,
-            0,
-            0,
-        ])?;
-        for i in 0..self.directory.len() {
-            let entry = self.directory[i];
-            self.words(&entry)?;
+        self.superindex(0, tag(b"00db"))?;
+        if let Some(a) = audio {
+            let (align, rate) = (self.align(), a.sample_rate);
+            self.file.seek(SeekFrom::Start(u64::from(HEADER - 268)))?;
+            self.words(&[tag(b"LIST"), SOUND_HEADER - 8, tag(b"strl")])?;
+            self.words(&[
+                tag(b"strh"),
+                56,
+                tag(b"auds"),
+                0,
+                0,
+                0,
+                0,
+                align,
+                align * rate,
+                0,
+                self.samples,
+                rate * align,
+                u32::MAX,
+                align,
+                0,
+                0,
+            ])?;
+            self.words(&[
+                tag(b"strf"),
+                16,
+                1 | (u32::from(a.channels) << 16),
+                rate,
+                rate * align,
+                align | (16 << 16),
+            ])?;
+            self.superindex(1, tag(b"01wb"))?;
         }
-        self.file.seek(SeekFrom::Start(u64::from(HEADER - 268)))?;
+        self.file.seek(SeekFrom::Start(u64::from(head - 268)))?;
         self.words(&[tag(b"LIST"), 260, tag(b"odml"), tag(b"dmlh"), 248, frames])?;
         self.file.flush()
     }
 
     fn append(&mut self) -> io::Result<()> {
-        // Bound both the RIFF size and the time spent emitting a tiny frame's index.
-        if self.count >= (LIMIT - HEADER - 64) / (self.size + 32) || self.count >= 1_000_000 {
-            if self.directory.len() + 1 == SLOTS {
+        let audio = self.settings.audio.is_some();
+        let len = self.pcm.len() as u32;
+        let added = 8 + self.size + if audio { 8 + len } else { 0 };
+        // At most two standard indexes, two legacy entries per frame.
+        let n = self.entries.len() as u32 + 1;
+        if n > 1_000_000 || header(&self.settings) + 128 + self.length + added + 48 * n > LIMIT {
+            if self.directory[0].len() + 1 == SLOTS {
                 return Err(io::Error::other("AVI index full"));
             }
             self.close_segment()?;
@@ -186,7 +276,17 @@ impl Writer {
         }
         self.words(&[tag(b"00db"), self.size])?;
         self.file.write_all(&self.pixels)?;
-        self.count += 1;
+        if audio {
+            self.words(&[tag(b"01wb"), len])?;
+            self.file.write_all(&self.pcm)?;
+            self.pcm.clear();
+            self.samples = self
+                .samples
+                .checked_add(len / self.align())
+                .ok_or_else(|| io::Error::other("AVI audio stream too long"))?;
+        }
+        self.entries.push([20 + self.length, len]);
+        self.length += added;
         self.total += 1;
         Ok(())
     }
@@ -198,6 +298,17 @@ impl Encoder for Writer {
     }
     fn frames_written(&self) -> u64 {
         self.total.into()
+    }
+    fn push_audio(&mut self, input: &crate::AudioBuffer) -> Result<(), MediaError> {
+        let Some(a) = &self.settings.audio else {
+            return Err(MediaError::Unsupported("no AVI audio stream".into()));
+        };
+        a.validate_input(input)?;
+        if self.pcm.len() + input.samples.len() * 2 > 64 << 20 {
+            return Err(MediaError::Unsupported("AVI audio chunk too large".into()));
+        }
+        crate::pcm::Pcm::Int16.write(&input.samples, &mut self.pcm);
+        Ok(())
     }
     fn push_frame(&mut self, frame: &CpuFrame) -> Result<(), MediaError> {
         check_frame_size(&self.settings, frame)?;
@@ -215,6 +326,11 @@ impl Encoder for Writer {
             .map_err(|e| MediaError::write(&self.settings.path, e))
     }
     fn finish(mut self: Box<Self>) -> Result<EncodeOutput, MediaError> {
+        if !self.pcm.is_empty() {
+            return Err(MediaError::Unsupported(
+                "AVI sound without a video frame".into(),
+            ));
+        }
         self.finish_file()
             .map_err(|e| MediaError::write(&self.settings.path, e))?;
         Ok(EncodeOutput {
@@ -226,5 +342,55 @@ impl Encoder for Writer {
     fn abort(self: Box<Self>) {
         drop(self.file);
         let _ = std::fs::remove_file(self.settings.path);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn avi_interleaves_pcm_with_video_and_indexes_both() {
+    use crate::{AudioBuffer, ColorInfo, FrameRate, PixelAspect, export::AudioEncodeSettings};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clip.avi");
+    let mut s = EncodeSettings::new(&path, VideoCodec::Avi, 3, 2, FrameRate::FPS_25);
+    s.audio = Some(AudioEncodeSettings {
+        sample_rate: 48000,
+        channels: 2,
+        codec: "pcm_s16le".into(),
+    });
+    let mut enc = Avi.create(&s).expect("AVI PCM");
+    let frame = CpuFrame {
+        width: 3,
+        height: 2,
+        format: PixelFormat::Rgba8,
+        alpha: AlphaMode::Opaque,
+        data: vec![255; 24],
+        color: ColorInfo::srgb(),
+        pixel_aspect: PixelAspect::SQUARE,
+    };
+    for _ in 0..3 {
+        enc.push_audio(&AudioBuffer {
+            sample_rate: 48000,
+            channels: 2,
+            samples: [0.5, -0.5].repeat(1920),
+        })
+        .unwrap();
+        enc.push_frame(&frame).unwrap();
+    }
+    enc.finish().unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    let at = |tag: &[u8]| bytes.windows(4).position(|s| s == tag).unwrap();
+    let get = |i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    assert_eq!(get(at(b"idx1") + 4), 6 * 16);
+    for stream in [b"ix00", b"ix01"] {
+        assert_eq!(get(at(stream) + 12), 3);
+    }
+    let mut p = at(b"movi") + 4;
+    for _ in 0..3 {
+        assert_eq!(&bytes[p..p + 4], b"00db");
+        p += 8 + get(p + 4) as usize;
+        assert_eq!(&bytes[p..p + 4], b"01wb");
+        assert_eq!(get(p + 4), 1920 * 4);
+        assert_eq!(&bytes[p + 8..p + 12], &[0, 64, 0, 192]);
+        p += 8 + 1920 * 4;
     }
 }

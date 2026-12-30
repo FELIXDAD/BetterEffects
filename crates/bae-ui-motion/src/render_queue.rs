@@ -1055,6 +1055,9 @@ impl QueueOutput {
         } else if from == ExportFormat::Wav {
             self.audio.output = OutputAudio::Auto;
         }
+        if format == ExportFormat::Avi {
+            self.audio.bits = 16;
+        }
         if !audio_rates(format, self.pcm_audio).contains(&self.audio.rate) {
             self.audio.rate = 48_000;
         }

@@ -441,6 +441,16 @@ impl EncodeSettings {
         {
             return bad("AVI frame too large".into());
         }
+        if self.codec == VideoCodec::Avi {
+            if let Some(a) = &self.audio
+                && (a.codec != "pcm_s16le"
+                    || !(1..=2).contains(&a.channels)
+                    || !PCM_SAMPLE_RATES.contains(&a.sample_rate))
+            {
+                return bad("AVI requires 16-bit mono or stereo PCM".into());
+            }
+            return Ok(());
+        }
         if self.codec == VideoCodec::Animation {
             if !mov {
                 return bad("Animation movies are QuickTime (.mov) files".into());
