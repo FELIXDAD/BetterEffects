@@ -182,7 +182,7 @@ impl ProjectSettings {
                     "default_base": self.time.base,
                     "feet_frames": self.time.feet,
                     "film_type": if self.time.mm16 { "mm16" } else { "mm35" },
-                    "frame_count": ["timecode_conversion", "start_0", "start_1"][self.time.count],
+                    "frame_count": (["timecode_conversion", "start_0", "start_1"][self.time.count]),
                     "bit_depth": self.depth,
                     "color_engine": if self.colors.is_ocio() { "ocio" } else { "adobe" },
                     "working_space": self.space,
