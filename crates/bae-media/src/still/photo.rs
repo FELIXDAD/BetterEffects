@@ -2,7 +2,11 @@
 //! as one still even if the container has auxiliary images or a timeline.
 use super::*;
 
-#[derive(Clone, Copy)]
+pub(crate) fn is_photo(head: &[u8]) -> bool {
+    Photo::Heif.sniff(head) || Photo::Avif.sniff(head)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Photo {
     Avif,
     Heif,
@@ -62,60 +66,28 @@ impl MediaFormat for Photo {
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
-        let frame = self.read(path)?;
-        let bits = if frame.format == PixelFormat::Rgba16 {
-            16
+        let (codec, video) = if let Some((picture, icc)) = crate::small::photo(path, true) {
+            let [w, h] = picture.size;
+            let mut video = still_video(w, h, 8, SampleType::UInt, self.id());
+            video.color = ColorInfo::srgb();
+            video.color.icc_profile = icc;
+            video.alpha = AlphaMode::Premultiplied;
+            (StillCodec::Photo(*self), video)
+        } else if *self == Self::Avif && crate::component::installed() {
+            let movie = crate::component::Movies.open(path)?;
+            let mut video = movie.info().video.clone().ok_or_else(|| self.error())?;
+            video.frame_count = None;
+            video.frame_rate = None;
+            (StillCodec::AvifComponent, video)
         } else {
-            8
+            return Err(self.error());
         };
-        let mut video = still_video(frame.width, frame.height, bits, SampleType::UInt, self.id());
-        video.color = frame.color.clone();
-        video.alpha = frame.alpha;
-        let info = MediaInfo {
-            path: path.to_owned(),
-            kind: MediaKind::Still,
-            format: self.id().into(),
-            video: Some(video),
-            audio: Vec::new(),
-            timecode: None,
-            sequence: None,
-        };
-        Ok(Box::new(Source {
-            info,
-            codec: *self,
-            first: Some(frame),
-        }))
+        Ok(Box::new(StillSource::new(path, self.id(), codec, video)))
     }
 }
 
 impl Photo {
-    fn read(self, path: &Path) -> Result<CpuFrame, MediaError> {
-        if let Some(crate::small::Small {
-            size: [width, height],
-            rgba,
-        }) = crate::small::photo(path)
-        {
-            let alpha = if rgba.chunks_exact(4).any(|p| p[3] < 255) {
-                AlphaMode::Premultiplied
-            } else {
-                AlphaMode::Opaque
-            };
-            return Ok(CpuFrame {
-                width,
-                height,
-                format: PixelFormat::Rgba8,
-                data: rgba,
-                alpha,
-                color: ColorInfo::srgb(),
-                pixel_aspect: PixelAspect::SQUARE,
-            });
-        }
-        // Keep the existing AV1 decoder usable without exposing movie timing.
-        if matches!(self, Self::Avif) && crate::component::installed() {
-            return crate::component::Movies
-                .open(path)?
-                .decode_cpu(&FrameRequest::new(0));
-        }
+    pub(super) fn error(self) -> MediaError {
         let message = match self {
             Self::Avif if cfg!(windows) => {
                 "Cannot read AVIF. Check the file and install HEIF Image Extensions and AV1 Video Extension from Microsoft Store."
@@ -126,27 +98,6 @@ impl Photo {
             Self::Avif => "Cannot read AVIF. Check the file or convert the image to PNG.",
             Self::Heif => "Cannot read HEIC or HEIF. Check the file or convert the image to PNG.",
         };
-        Err(MediaError::Photo(message))
-    }
-}
-
-struct Source {
-    info: MediaInfo,
-    codec: Photo,
-    // Move the decoded pixels into the library's cache on the first request.
-    first: Option<CpuFrame>,
-}
-
-impl MediaSource for Source {
-    fn info(&self) -> &MediaInfo {
-        &self.info
-    }
-    fn decode_cpu(&mut self, _: &FrameRequest) -> Result<CpuFrame, MediaError> {
-        self.first
-            .take()
-            .map_or_else(|| self.codec.read(&self.info.path), Ok)
-    }
-    fn decode_picture(&mut self, _: bool) -> Option<Result<CpuFrame, MediaError>> {
-        Some(self.decode_cpu(&FrameRequest::new(0)))
+        MediaError::Photo(message)
     }
 }
