@@ -19,7 +19,7 @@ from use_mouse import FIND, RIGHT, TIMELINE, Mouse, press
 
 
 def home(d):
-    d.tool("Home")
+    d.tool("Home Screen")
     d.bae.shot("home")
     assert d.rects("^Open project$"), "the start page did not open"
     press("Esc")

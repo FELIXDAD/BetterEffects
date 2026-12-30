@@ -158,11 +158,7 @@ impl Toolbar for AeToolbar {
         // AE 26: 25 pt per tool, 7 more around each separator (after Home
         // and between the groups of tools).
         ui.spacing_mut().item_spacing.x = 1.0;
-        // "Home" alone translates to the Media Browser's home folder.
-        let home = match bae_ui::i18n::lang() {
-            bae_ui::i18n::Lang::Zh => "主页",
-            _ => "Home",
-        };
+        let home = tr("Home Screen");
         if icons::button(ui, Icon::Home, BUTTON, false)
             .labeled(egui::WidgetType::Button, home)
             .on_hover_text(home)
