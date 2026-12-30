@@ -1,0 +1,57 @@
+name: Expand precomps
+on:
+  push:
+    branches: ['tmp/icons-fmt-verify']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Validate command schemas with the new optional field
+        run: |
+          cargo xtask schemas
+          grep '^layer.unprecompose' crates/bae-model/command-schemas.txt | tee unprecompose.txt
+          git diff --stat
+          cargo test --locked -p bae-agent --test command_schemas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: schema
+          path: unprecompose.txt
+          retention-days: 7
+      - name: Lint updated command and its panel
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-motion -p bae-ui-motion --all-targets --no-deps -- -D warnings
+  shell:
+    runs-on: macos-15
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt-mac
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Check the real shell with the new script menu calls
+        run: cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
