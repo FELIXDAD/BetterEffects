@@ -355,7 +355,7 @@ impl Builder {
                             self.push(id, spec);
                         }
                     } else if sub.children.is_empty() {
-                        // AE shows the submenu (History, Team Project) greyed.
+                        // The native shell fills dynamic submenus such as History.
                         self.placeholder(path, &at);
                     } else {
                         self.level(path, &at, sub.children);

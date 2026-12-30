@@ -964,6 +964,22 @@ impl Stage {
         self.redo.get(author).is_some_and(|s| !s.is_empty())
     }
 
+    /// One author's steps in replay order, starting at the current state.
+    pub fn history_labels(
+        &self,
+        author: &AuthorId,
+        undo: bool,
+    ) -> impl ExactSizeIterator<Item = &str> + DoubleEndedIterator {
+        let stack = if undo { &self.undo } else { &self.redo };
+        stack
+            .get(author)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .map(|entry| entry.label.as_str())
+    }
+
     /// Label of the step [`Stage::undo`] would revert.
     pub fn undo_label(&self, author: &AuthorId) -> Option<&str> {
         self.undo.get(author)?.last().map(|e| e.label.as_str())
