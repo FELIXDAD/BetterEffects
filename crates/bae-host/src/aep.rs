@@ -964,11 +964,14 @@ fn plug_in_note(names: &str, existing: bool) -> String {
     text.replace("{names}", names)
 }
 
+fn save_workers(_cores: usize) -> usize {
+    4
+}
+
 /// Asks the plug-ins of the effects that have nothing of their plug-in's own
 /// yet what a new one has, a few at once: one after another, the first save with
 /// ten of Sapphire's took seconds.
 fn ask_plug_ins(stage: &bae_model::Stage, effects: &(impl aep::EffectDefs + Sync)) {
-    const AT_ONCE: usize = 4;
     let mut names = std::collections::BTreeSet::new();
     for path in stage.traverse() {
         if let Some(effect) = stage.prim(&path)
@@ -979,7 +982,8 @@ fn ask_plug_ins(stage: &bae_model::Stage, effects: &(impl aep::EffectDefs + Sync
             names.insert(name.to_owned());
         }
     }
-    let workers = names.len().min(AT_ONCE);
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let workers = names.len().min(save_workers(cores));
     let names = std::sync::Mutex::new(names.into_iter());
     std::thread::scope(|scope| {
         for _ in 0..workers {
@@ -1283,6 +1287,11 @@ fn style_name(english: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_workers_leave_room_for_the_display() {
+        assert_eq!([1, 2, 3, 4, 5, 6, 32].map(save_workers), [1, 1, 1, 2, 3, 4, 4]);
+    }
 
     #[test]
     fn a_new_effect_must_not_claim_to_have_kept_private_data() {
