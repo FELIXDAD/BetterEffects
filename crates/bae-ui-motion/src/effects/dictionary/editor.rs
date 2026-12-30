@@ -350,19 +350,19 @@ impl Editor {
                 self.message.clear();
             }
         });
-        if self.reset {
-            ui.label(tr("Save to remove this personal translation."));
-        } else if self.draft != self.initial && !self.draft.valid() {
-            ui.label(tr(
-                "Enter a translation without blank lines or control characters.",
-            ));
-        } else if !super::selected(
-            personal::vendor(def).unwrap_or_default(),
-            Category::ParameterName,
-        ) {
-            ui.label(tr(
-                "Parameter translations are off. Saving will not enable them.",
-            ));
+        if !self.reset {
+            if self.draft != self.initial && !self.draft.valid() {
+                ui.label(tr(
+                    "Enter a translation without blank lines or control characters.",
+                ));
+            } else if !super::selected(
+                personal::vendor(def).unwrap_or_default(),
+                Category::ParameterName,
+            ) {
+                ui.label(tr(
+                    "Parameter translations are off. Saving will not enable them.",
+                ));
+            }
         }
         ui.separator();
         let dirty = self.reset || self.initial != self.draft;
@@ -387,12 +387,18 @@ impl Editor {
         if !self.message.is_empty() {
             ui.label(&self.message);
         }
-        dialog::buttons_labeled(
-            ui,
-            self.reset || (dirty && self.draft.valid()),
-            tr("Save"),
-            tr("Cancel"),
-        )
+        ui.add_space(9.0);
+        dialog::line(ui, dialog::CONTROL_H, |ui| {
+            if self.reset {
+                ui.label(tr("Save to remove this personal translation."));
+            }
+            dialog::button_row(
+                ui,
+                self.reset || (dirty && self.draft.valid()),
+                tr("Save"),
+                tr("Cancel"),
+            )
+        })
     }
 
     pub(crate) fn ui(&mut self, ctx: &egui::Context, cx: &PanelContext<'_>) -> bool {
