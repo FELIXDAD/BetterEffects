@@ -210,6 +210,11 @@ pub struct ProjectSettingsParams {
     /// `timecode` or `frames`.
     #[serde(default)]
     pub time_display: Option<String>,
+    pub footage_start: Option<String>,
+    pub default_base: Option<u16>,
+    pub frame_count: Option<String>,
+    pub feet_frames: Option<bool>,
+    pub film_type: Option<String>,
     /// `javascript` or `extendscript`.
     #[serde(default)]
     pub expression_engine: Option<String>,
@@ -241,6 +246,20 @@ impl Command for SetProjectSettings {
         choice(&p.bit_depth, &["8", "16", "32"], "bit_depth")?;
         choice(&p.time_display, &["timecode", "frames"], "time_display")?;
         choice(
+            &p.footage_start,
+            &["use_source_media", "start_0"],
+            "footage_start",
+        )?;
+        choice(
+            &p.frame_count,
+            &["timecode_conversion", "start_0", "start_1"],
+            "frame_count",
+        )?;
+        choice(&p.film_type, &["mm16", "mm35"], "film_type")?;
+        if p.default_base.is_some_and(|n| !(1..=999).contains(&n)) {
+            return Err(fail("default_base must be between 1 and 999"));
+        }
+        choice(
             &p.expression_engine,
             &["javascript", "extendscript"],
             "expression_engine",
@@ -259,7 +278,18 @@ impl Command for SetProjectSettings {
         if !tx.stage().has_prim(&path) {
             create(tx, &path, PrimType::PROJECT, None)?;
         }
-        let edits: [(&str, Option<Value>); 10] = [
+        let edits = [
+            (
+                "ae:footageTimecodeDisplayStartType",
+                p.footage_start.map(Value::Enum),
+            ),
+            (
+                "ae:timeDisplayBase",
+                p.default_base.map(|n| Value::Int(i64::from(n))),
+            ),
+            ("ae:framesCountType", p.frame_count.map(Value::Enum)),
+            ("ae:framesUseFeetFrames", p.feet_frames.map(Value::Bool)),
+            ("ae:feetFramesFilmType", p.film_type.map(Value::Enum)),
             (COLORS, colors.json.map(Value::String)),
             (DISPLAY, colors.display.map(Value::String)),
             ("bit_depth", p.bit_depth.map(Value::Enum)),

@@ -152,13 +152,21 @@ impl Footage {
         self.frame_rate.unwrap_or(FrameRate::FPS_30)
     }
 
-    /// As AE and the rest of BAE write it, 0:00:00:00, drop frame 0;00;00;00; counted from
-    /// frame `start`.
-    fn timecode(&self, t: Time, start: u64) -> String {
-        let rate = self.rate();
-        let frame = start.saturating_add(rate.time_to_frame(t).max(0) as u64);
-        bae_ui::widgets::TimeFormat::timecode_drop(rate.as_f64(), self.drop_frame)
-            .format(i64::try_from(frame).unwrap_or(i64::MAX))
+    fn timecode(&self, style: crate::common::TimeStyle, t: Time, duration: bool) -> String {
+        let rate = self
+            .frame_rate
+            .unwrap_or_else(|| FrameRate::from_fps(f64::from(style.base)));
+        let start = if style.zero_media {
+            0
+        } else {
+            self.start_frame as i64
+        };
+        style.format(
+            rate.as_f64(),
+            rate.time_to_frame(t),
+            (!duration).then_some(start),
+            self.drop_frame,
+        )
     }
 }
 
@@ -790,11 +798,12 @@ impl FootagePanel {
         ui.painter_at(r).rect_filled(r, 0.0, color::PANEL);
         let frame = f.rate().frame_to_time(1);
         let (first, end) = self.shown_marks(f);
+        let style = crate::common::TimeStyle::read(cx.stage);
         let times = [
-            f.timecode(first, f.start_frame),
-            f.timecode((end - frame).max(first), f.start_frame),
+            f.timecode(style, first, false),
+            f.timecode(style, (end - frame).max(first), false),
         ];
-        let long = format!("Δ {}", f.timecode(end - first, 0));
+        let long = format!("Δ {}", f.timecode(style, end - first, true));
         let width = |ui: &Ui, text: &str| {
             let p = ui.painter();
             let galley = p.layout_no_wrap(text.to_owned(), theme::body(), color::TEXT);
@@ -915,7 +924,7 @@ impl FootagePanel {
             p.text(
                 pos2(r.left() + 84.0, y),
                 Align2::LEFT_CENTER,
-                f.timecode(self.time, f.start_frame),
+                f.timecode(crate::common::TimeStyle::read(cx.stage), self.time, false),
                 font.clone(),
                 color::ACCENT,
             );
