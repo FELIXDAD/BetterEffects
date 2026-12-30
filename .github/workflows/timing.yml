@@ -1,0 +1,86 @@
+name: 4K timing, AV sync and MP3 packet boundaries
+on:
+  push:
+    branches: [tmp/formats-timing-win]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+jobs:
+  quality:
+    runs-on: ${{ endsWith(github.ref, '-mac') && 'macos-15' || endsWith(github.ref, '-win') && 'windows-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $media = Get-WindowsFeature Server-Media-Foundation
+          if ($media -and !$media.Installed) { Install-WindowsFeature Server-Media-Foundation }
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+      - if: runner.os == 'macOS'
+        run: command -v ffmpeg || brew install ffmpeg
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libasound2-dev libudev-dev
+      - name: Measure 4K writer and verify flash and sound position
+        run: |
+          rustup toolchain install || rustup show
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+          echo '[profile.dev.package.bae-media]' >> .cargo/config.toml
+          echo 'opt-level = 2' >> .cargo/config.toml
+          cp quality/timing.rs crates/bae-media/tests/
+          export CHART="$(python -c 'from pathlib import Path; print(Path.cwd()/"quality")')"
+          export BAE_HOME="$(python -c 'from pathlib import Path; print(Path.cwd()/"home")')"
+          python -m pip install -q --only-binary=:all: numpy
+          file=crates/bae-media/src/media_foundation/encode.rs
+          git restore --source=f1ae6da5c7f -- "$file"
+          TAG=before cargo test --locked -p bae-media --test timing -- --nocapture
+          git restore --source=HEAD -- "$file"
+          TAG=after cargo test --locked -p bae-media --test timing -- --nocapture
+          cd quality
+          python timing.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing
+          retention-days: 3
+          path: |
+            quality/*.mp4
+            quality/*.f32
+      - uses: actions/checkout@v4
+        if: always()
+        with:
+          persist-credentials: false
+          ref: 31119302e4b7867bc2ff3e71c7879aef70c44b42
+          path: audio-test
+      - name: Test final blocks of mono and stereo MP3
+        if: always()
+        working-directory: audio-test
+        run: |
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+          export BAE_HOME="$(python -c 'from pathlib import Path; print(Path.cwd()/"home")')"
+          cargo fmt -p bae-media --check || (cargo fmt -p bae-media && git diff)
+          cp ../format-check/length.rs crates/bae-media/tests/
+          python -m pip install -q --only-binary=:all: 'av>=17,<18' numpy
+          cargo test --locked -p bae-media --test length -- --nocapture
+          (cd crates/bae-media && python ../../../format-check/length.py)
+      - name: Lint the audio writer
+        if: always()
+        working-directory: audio-test
+        run: |
+          rm -f crates/bae-media/tests/length.rs
+          cargo clippy --locked -p bae-media --all-targets --no-deps -- -D warnings
