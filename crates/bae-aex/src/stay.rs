@@ -98,7 +98,7 @@ static MENU_CHANGED: AtomicBool = AtomicBool::new(false);
 
 /// One pending refresh for the native menu bar, including state-only changes.
 pub fn take_menu_change() -> bool {
-    MENU_CHANGED.swap(false, Ordering::AcqRel)
+    MENU_CHANGED.load(Ordering::Acquire) && MENU_CHANGED.swap(false, Ordering::AcqRel)
 }
 
 /// The commands of plug-ins in the menus, with a number that changes when they do: not when
@@ -128,13 +128,14 @@ fn show(plugin: &Path, commands: Vec<MenuCommand>) {
     };
     let before = menus.1.iter_mut().find(|m| m.plugin == plugin);
     match before {
+        Some(m) if m.commands == commands => return,
         Some(m) => {
             let other = m.commands.len() != commands.len()
                 || m.commands.iter().zip(&commands).any(|(a, b)| !same(a, b));
             m.commands = commands;
             menus.0 += u64::from(other);
         }
-        None if commands.is_empty() => {}
+        None if commands.is_empty() => return,
         None => {
             menus.1.push(Menu {
                 plugin: plugin.to_owned(),
@@ -144,6 +145,12 @@ fn show(plugin: &Path, commands: Vec<MenuCommand>) {
             menus.1.sort_by(|a, b| a.plugin.cmp(&b.plugin));
             menus.0 += 1;
         }
+    }
+    // The command list may be unchanged while an idle callback enables
+    // a command. Do not wait for the user to move the pointer to repaint.
+    drop(menus);
+    if !MENU_CHANGED.swap(true, Ordering::AcqRel) {
+        crate::effect::scripts::wake();
     }
 }
 
@@ -157,6 +164,10 @@ pub fn choose(plugin: &Path, id: i32) {
     }
     drop(bae);
     let Some(starts) = STARTS.get().cloned() else {
+        tracing::warn!(
+            id,
+            "AE plug-in command unavailable: plug-in discovery has not started"
+        );
         return;
     };
     let path = plugin.to_owned();

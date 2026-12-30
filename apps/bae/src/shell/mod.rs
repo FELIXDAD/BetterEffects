@@ -525,7 +525,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         muda::MenuEvent::set_event_handler(Some(move |event| {
             let keys = menu::key_equivalent_press();
             menu::picked();
-            let _ = proxy.send_event(UserEvent::Menu(event, keys));
+            if proxy.send_event(UserEvent::Menu(event, keys)).is_err() {
+                menu::arrived();
+                tracing::warn!("menu command not delivered: the window event loop has ended");
+            }
         }));
     }
     // Whether this version is new, waits for a newer one, or has to make room for the old one
@@ -3712,6 +3715,10 @@ impl Shell {
                 hash.finish()
             };
             bae_aex::stay::tell(owner, front, facts.as_ref(), stamp, selected);
+            if bae_aex::stay::take_menu_change() {
+                self.menu_items.asked();
+                self.request_redraw();
+            }
             if let Some(menu) = self.app.get_registry::<bae_ui::MenuItemSpec>() {
                 let owner = bae_app::Owner::plugin("bae-aex");
                 bae_ui_motion::plugin_menus::refresh(&menu, &owner);
@@ -6004,6 +6011,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.workspace
                         .accepts_native_menu(self.app.resources(), &inv)
                 }) {
+                    tracing::warn!(action = %inv.id, "menu command blocked by a modal dialog");
                     return;
                 }
                 // A CEP page with the keyboard gets them (macOS: the menu
