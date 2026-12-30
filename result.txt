@@ -1,0 +1,36 @@
+mac: of dd0ebdd2f1066c223918349e5eb965cbdbb61bab (Merge size/vello-packed into next/0.2.13 (#3278: the shaders of vello are packed), 13:50 UTC
+ok 438s clippy
+ok 224s  -p bae-ui --lib: 229 passed, 0 failed, 0 ignored
+ok 539s  -p bae-ui-motion --lib: 1263 passed, 0 failed, 21 ignored
+test acceptance::ae_moves::a_deleted_comp_leaves_nothing_behind has been running for over 60 seconds
+test acceptance::ae_moves::items_dragged_into_a_folder_keep_what_ae_wrote has been running for over 60 seconds
+test acceptance::ae_moves::pre_composed_layers_keep_what_ae_wrote has been running for over 60 seconds
+test acceptance::one_undo::what_is_done_once_to_several_layers_is_undone_once has been running for over 60 seconds
+test acceptance::release_001::every_enabled_menu_item_does_something has been running for over 60 seconds
+test acceptance::release_001::every_implemented_ae_shortcut_runs_its_command_once has been running for over 60 seconds
+test acceptance::release_001::new_dialogs_and_tools_fifty_times_in_a_row has been running for over 60 seconds
+test acceptance::render_queue::closing_the_project_while_rendering_stops_and_empties_the_queue has been running for over 60 seconds
+test acceptance::shortcut_sweep::every_ae_shortcut_runs_its_catalog_action has been running for over 60 seconds
+RED 101 1152s  -p bae-shell --lib: 750 passed, 2 failed, 21 ignored
+test acceptance::activity_log::the_log_names_everything_in_chinese ... FAILED
+test acceptance::activity_log::the_log_names_everything_in_english ... ok
+test acceptance::ae_import::import_ae_project_from_the_file_menu ... ok
+test acceptance::a11y_focus::a_press_or_focus_on_a_font_size_field_takes_the_keyboard ... ok
+thread 'acceptance::activity_log::the_log_names_everything_in_chinese' (111688) panicked at crates/bae-shell/../../apps/bae/src/acceptance/mod.rs:1260:5:
+child test acceptance::activity_log::the_log_names_everything_in_chinese failed:
+
+running 1 test
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 771 filtered out; finished in 6.35s
+
+
+
+thread 'acceptance::activity_log::the_log_names_everything_in_chinese' (111692) panicked at crates/bae-shell/../../apps/bae/src/acceptance/activity_log.rs:200:5:
+[
+    "c.layer('S1').property('ADBE Effect Parade').property(1).remove() changed nothing: Unchanged {\"error\":\"TypeError at line 9: null is not an object\",\"name\":\"script\",\"result\":null}",
+    "c.layer('S1').property('ADBE Effect Parade').property(1).remove() changed nothing: Unchanged {\"error\":\"TypeError at line 9: null is not an object\",\"name\":\"script\",\"result\":null}",
+test result: FAILED. 750 passed; 1 failed; 21 ignored; 0 measured; 0 filtered out; finished in 777.87s
+
+error: test failed, to rerun pass `-p bae-shell --lib`
+error: 1 target failed:
+    `-p bae-shell --lib`
+mac: done, 39 minutes, 14:29 UTC
