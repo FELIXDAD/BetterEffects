@@ -31,6 +31,7 @@ mod playback_sequence;
 mod playback_survey;
 mod playback_views;
 mod playback_worker;
+mod project_cells;
 mod project_columns;
 mod project_drops;
 mod project_list;

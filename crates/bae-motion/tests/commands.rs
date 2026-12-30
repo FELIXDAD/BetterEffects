@@ -5858,3 +5858,21 @@ fn a_keyframe_beside_the_frame_is_the_one_a_value_edit_changes() {
         }
     }
 }
+
+#[test]
+fn unprecompose_only_replaces_the_selected_instance() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    let inner = fx.layer(&source, "solid", json!({"name":"Blue"}));
+    let other = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    fx.run("layer.unprecompose", json!({"layers":[instance]}));
+    let after = query::comp_layers(&fx.stage,&parent);
+    assert_eq!(after.len(),2);
+    assert_eq!(after[1],other);
+    assert_eq!(query::display_name_of(&fx.stage,&after[0]),"Blue");
+    assert_eq!(query::comp_layers(&fx.stage,&source),[inner]);
+    assert_eq!(query::precomp_source(&fx.stage,&other),Some(source));
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(query::comp_layers(&fx.stage,&parent),[instance,other]);
+}

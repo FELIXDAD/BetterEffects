@@ -283,3 +283,12 @@ fn a_box_scrolls_through_a_long_list() {
         times[300], times[599]
     );
 }
+
+#[test]
+fn icon_view_is_optional_and_stored_with_the_panel() {
+    let h = folders(["Shots".into()]);
+    let mut panel = ProjectPanel::default();
+    let labels = h.labels("project", &mut panel);
+    assert!(labels.iter().any(|label| label == "Icon View"));
+    assert_eq!(panel.save_state().unwrap()["icon_view"], false);
+}

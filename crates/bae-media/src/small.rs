@@ -16,6 +16,90 @@ pub struct Small {
     pub rgba: Vec<u8>,
 }
 
+impl Small {
+    /// It inside `room`: each pixel is the mean of what it covers. As it is where there is room.
+    pub fn inside(&self, room: [u32; 2]) -> Small {
+        let size = fit(self.size, room);
+        if size == self.size {
+            return self.clone();
+        }
+        let [width, height] = self.size.map(|side| side as usize);
+        let [w, h] = size.map(|side| side as usize);
+        let mut rgba = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            let rows = y * height / h..((y + 1) * height).div_ceil(h);
+            for x in 0..w {
+                let columns = x * width / w..((x + 1) * width).div_ceil(w);
+                let count = (rows.len() * columns.len()) as u32;
+                let mut sum = [0_u32; 4];
+                for row in rows.clone() {
+                    let row = &self.rgba[(row * width + columns.start) * 4..];
+                    for pixel in row.as_chunks::<4>().0.iter().take(columns.len()) {
+                        for (sum, value) in sum.iter_mut().zip(pixel) {
+                            *sum += u32::from(*value);
+                        }
+                    }
+                }
+                rgba.extend(sum.map(|v| ((v + count / 2) / count) as u8));
+            }
+        }
+        Small { size, rgba }
+    }
+
+    /// Writes it to `path`, whole or not at all: as a JPEG, or where something of it is
+    /// transparent as a PNG (of the premultiplied pixels: for [`Small::read`]).
+    pub fn write(&self, path: &Path) -> std::io::Result<()> {
+        let bytes = self.packed().ok_or(std::io::ErrorKind::InvalidData)?;
+        let part = path.with_extension(format!("{}.part", std::process::id()));
+        std::fs::write(&part, bytes)?;
+        std::fs::rename(&part, path).inspect_err(|_| _ = std::fs::remove_file(&part))
+    }
+
+    fn packed(&self) -> Option<Vec<u8>> {
+        let ([width, height], mut out) = (self.size, Vec::new());
+        let pixels = self.rgba.as_chunks::<4>().0;
+        if pixels.iter().all(|[.., alpha]| *alpha == 255) {
+            let rgb: Vec<u8> = pixels
+                .iter()
+                .flat_map(|[r, g, b, _]| [*r, *g, *b])
+                .collect();
+            let mut jpeg = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
+            let color = image::ExtendedColorType::Rgb8;
+            jpeg.encode(&rgb, width, height, color).ok()?;
+        } else {
+            let mut png = png::Encoder::new(&mut out, width, height);
+            png.set_color(png::ColorType::Rgba);
+            png.set_compression(png::Compression::Fast);
+            let mut writer = png.write_header().ok()?;
+            writer.write_image_data(&self.rgba).ok()?;
+            writer.finish().ok()?;
+        }
+        Some(out)
+    }
+
+    /// What [`Small::write`] wrote.
+    pub fn read(path: &Path) -> Option<Small> {
+        let bytes = std::fs::read(path).ok()?;
+        if bytes.starts_with(&[0xff, 0xd8]) {
+            let format = image::ImageFormat::Jpeg;
+            let picture = image::load_from_memory_with_format(&bytes, format).ok()?;
+            let picture = picture.into_rgba8();
+            let size = [picture.width(), picture.height()];
+            let rgba = picture.into_raw();
+            return Some(Small { size, rgba });
+        }
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .ok()?;
+        let mut rgba = vec![0; reader.output_buffer_size()?];
+        let info = reader.next_frame(&mut rgba).ok()?;
+        rgba.truncate(info.buffer_size());
+        let size = [info.width, info.height];
+        let whole = rgba.len() == size[0] as usize * size[1] as usize * 4;
+        whole.then_some(Small { size, rgba })
+    }
+}
+
 /// The picture of the file `path` inside `room`. `None`: it has none that is there without
 /// decoding it whole.
 pub fn of(path: &Path, room: [u32; 2]) -> Option<Small> {
@@ -526,5 +610,36 @@ mod tests {
         assert_eq!(small.rgba[..4], [0; 4]);
         let last = &small.rgba[small.rgba.len() - 4..];
         assert!(last[2].abs_diff(220) < 6 && last[3] == 255, "{last:?}");
+    }
+
+    /// Smaller by the mean of what a pixel covers, never larger; written and read again: exactly
+    /// where something is transparent, else as good as a JPEG is.
+    #[test]
+    fn small_pictures_are_scaled_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let ramp = |alpha: u8| {
+            let pixel = |i: u32| [(i % 90) as u8 * 2, (i / 90) as u8 * 3, 90, alpha];
+            Small {
+                size: [90, 60],
+                rgba: (0..90 * 60).flat_map(pixel).collect(),
+            }
+        };
+        let half = ramp(200).inside([45, 45]);
+        assert_eq!(half.size, [45, 30]);
+        assert_eq!(half.rgba[..4], [1, 2, 90, 200]);
+        assert_eq!(ramp(200).inside([200, 200]), ramp(200));
+        assert_eq!(ramp(255).inside([7, 60]).size, [7, 5]);
+
+        let file = dir.path().join("a");
+        ramp(200).write(&file).unwrap();
+        assert_eq!(Small::read(&file), Some(ramp(200)));
+        ramp(255).write(&file).unwrap();
+        let read = Small::read(&file).unwrap();
+        assert_eq!(read.size, [90, 60]);
+        let pairs = read.rgba.iter().zip(ramp(255).rgba);
+        assert!(pairs.clone().all(|(a, b)| a.abs_diff(b) < 24));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        std::fs::write(&file, [0xff, 0xd8, 1, 2]).unwrap();
+        assert_eq!(Small::read(&file), None);
     }
 }
