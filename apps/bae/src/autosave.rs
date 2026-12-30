@@ -319,6 +319,11 @@ impl AutoSave {
             let running = self.running.take().expect("just looked at");
             return Some(self.done(result, running.of));
         }
+        // A manual save resets the interval on success. Keep a due copy
+        // pending until then, so a failed manual save still gets its copy.
+        if doc.is_saving() {
+            return None;
+        }
         let started = queue.is_some_and(|q| q.lock().take_render_start());
         let on_render = started && prefs.bool("project.auto_save_on_render_queue");
         if !on_render && self.deadline(prefs).is_none_or(|d| now < d) {

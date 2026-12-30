@@ -2497,6 +2497,10 @@ impl Runner {
         before: SoundBefore<'_>,
     ) -> Result<DialogResult, RunnerError> {
         let within = (!dialog.action.may_take_long()).then_some(self.answer_within);
+        // A save asks for default state in the background. No window or
+        // intermediate reply should renew its wait indefinitely.
+        let state_deadline = (dialog.action == DialogAction::New)
+            .then(|| std::time::Instant::now() + self.answer_within.min(Duration::from_secs(3)));
         let _turn = within.map(|_| self.turn());
         let instance = dialog.instance;
         self.serves = serves(&plugin, effect);
@@ -2509,9 +2513,18 @@ impl Runner {
             dialog: Box::new(dialog),
         })?;
         loop {
-            let reply = match within {
-                Some(within) => self.receive_while(within, crate::windows::Open::any)?,
-                None => {
+            let reply = match (state_deadline, within) {
+                (Some(deadline), _) => {
+                    let Some(left) = deadline.checked_duration_since(std::time::Instant::now())
+                    else {
+                        return Err(
+                            self.not_answering(self.answer_within.min(Duration::from_secs(3)))
+                        );
+                    };
+                    self.receive(left)?
+                }
+                (_, Some(within)) => self.receive_while(within, crate::windows::Open::any)?,
+                (_, None) => {
                     let mut watch = Watch::default();
                     loop {
                         let look = std::time::Instant::now() + memory::EVERY;
@@ -3544,6 +3557,7 @@ mod tests {
             })
         };
         for action in [
+            DialogAction::New,
             DialogAction::Update,
             event(UiEventKind::Draw),
             event(UiEventKind::Hover),

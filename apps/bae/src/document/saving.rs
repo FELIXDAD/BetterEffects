@@ -443,6 +443,13 @@ impl Document {
         self.saves.running.is_some()
     }
 
+    pub(crate) fn saving_current_project(&self) -> bool {
+        self.saves
+            .running
+            .as_ref()
+            .is_some_and(|r| r.begun.generation == self.generation)
+    }
+
     pub(super) fn saves_on_worker(&self) -> bool {
         self.saves.wake.is_some()
     }
@@ -1044,7 +1051,7 @@ impl Document {
             && self.unread.first().is_none()
             && self.alone();
         let job = Job {
-            contents: self.contents(),
+            contents: self.contents().pinned(),
             target: target.to_owned(),
             in_place,
             copy: kind == Kind::Copy,

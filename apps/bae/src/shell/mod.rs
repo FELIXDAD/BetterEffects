@@ -107,7 +107,7 @@ use bae_ui::dialog::{Alert, AlertButton, AlertKind};
 /// The status bar's Cancel while a save runs.
 const CANCEL_SAVE: &str = "file.cancel_save";
 const CONFIRM_AE_SAVE: &str = "file.confirm_ae_save";
-const SHOW_SAVE_AFTER: Duration = Duration::from_millis(500);
+const SHOW_SAVE_AFTER: Duration = Duration::from_millis(300);
 /// The alert after a failed GPU allocation.
 pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.";
 /// `BAE_DEBUG_LOSE_CARD=<file>`: once the file is there the device is removed as by the
@@ -1865,14 +1865,43 @@ impl Shell {
         }
     }
 
+    fn saved_notice(&mut self, automatic: bool, notes: &[String]) {
+        let when = chrono::Local::now().format("%H:%M").to_string();
+        let text = if automatic {
+            tr("Auto-saved {time}")
+        } else {
+            tr("Saved {time}")
+        };
+        let mut text = text.replace("{time}", &when);
+        for note in notes {
+            text.push_str("  ");
+            text.push_str(note);
+        }
+        self.set_notice(text);
+        // Keep warnings up for the full reading time.
+        if notes.is_empty()
+            && let Some(view) = &mut self.view
+        {
+            view.status.saved = true;
+        }
+        self.request_redraw();
+    }
+
     /// A save written on another thread that is done: what follows a save,
     /// or the alert if it failed. Returns when to look again (the status bar
     /// says so when a save takes longer than a moment).
     fn poll_save(&mut self) -> Option<Instant> {
         const PROGRESS_EVERY: Duration = Duration::from_millis(250);
         while self.document.is_saving() {
+            let current = self.document.saving_current_project();
             let before = self.document.location().map(std::path::Path::to_owned);
             let Some(done) = self.document.poll_save() else {
+                if !current {
+                    if self.saving.take().is_some_and(|(_, shown)| shown) {
+                        self.set_notice(String::new());
+                    }
+                    return None;
+                }
                 if let Some(question) = self.document.save_question() {
                     let reply = |accept: bool| {
                         Some(Invocation::with_params(
@@ -1921,8 +1950,23 @@ impl Shell {
                     // Stays up as long as the save goes on.
                     view.status.notice_at = Some(Instant::now());
                 }
+                if let Some(view) = &mut self.view {
+                    let phase = self.document.save_phase();
+                    view.status.save_progress = Some(match self.document.save_progress() {
+                        Some((copied, total)) if total > 0 => copied as f32 / total as f32,
+                        _ => f32::from(phase.max(1)) / 4.0,
+                    });
+                }
                 return Some(Instant::now() + PROGRESS_EVERY);
             };
+            if !current {
+                if self.saving.take().is_some_and(|(_, shown)| shown) {
+                    self.set_notice(String::new());
+                }
+                if done.result.is_ok() {
+                    continue;
+                }
+            }
             let after = if done.result.is_ok() && self.document.is_saving() {
                 None
             } else {
@@ -1944,9 +1988,9 @@ impl Shell {
                     tracing::info!("saved {}", done.target.display());
                     self.after_file_command(!done.copy, before.as_deref());
                     let notes = self.document.take_save_notes();
-                    if !notes.is_empty() {
+                    if !notes.is_empty() || !self.document.is_saving() {
                         self.saving = None;
-                        self.set_notice(notes.join("  "));
+                        self.saved_notice(false, &notes);
                     }
                     // Not between the user and what they are closing.
                     let left_out = self.document.take_left_out().filter(|_| after.is_none());
@@ -1974,9 +2018,6 @@ impl Shell {
                 menu.set_undo_state(self.document.undo_state());
             }
             self.request_redraw();
-        }
-        if self.saving.take().is_some_and(|(_, shown)| shown) {
-            self.set_notice(tr("Project saved.").to_owned());
         }
         None
     }
@@ -3204,6 +3245,8 @@ impl Shell {
         let mut next = self.autosave.deadline(&prefs);
         if self.document.is_saving() {
             self.auto_save_seconds = None;
+            // The save thread wakes us. Do not spin on an overdue auto-save.
+            next = None;
         } else if let Some(started) = self.autosave.running_since(&self.document) {
             let elapsed = started.elapsed();
             let seconds = elapsed.as_secs();
@@ -3223,12 +3266,11 @@ impl Shell {
                 );
                 self.request_redraw();
             }
-        } else if self.auto_save_seconds.take().is_some()
-            && told.is_none()
-            && matches!(result, Some(Ok(_)))
-        {
-            self.set_notice(tr("Auto-saved.").to_owned());
-            self.request_redraw();
+        } else {
+            self.auto_save_seconds = None;
+            if told.is_none() && matches!(result, Some(Ok(_))) {
+                self.saved_notice(true, &[]);
+            }
         }
         if self.autosave.looked_at_left()
             && std::mem::take(&mut self.ask_about_left)

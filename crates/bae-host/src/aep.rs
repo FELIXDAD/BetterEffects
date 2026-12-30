@@ -204,7 +204,7 @@ pub fn write_aep_reporting(
 pub fn write_preset(
     what: bae_motion::preset_save::ToWrite,
 ) -> Result<(Vec<u8>, Vec<String>), String> {
-    let effects = AppEffects(ae_effect_lookup(&bae_app::Resources::default()));
+    let effects = AppEffects::new(ae_effect_lookup(&bae_app::Resources::default()));
     let mut model = aep::with_ids(what.doc, None);
     {
         let fonts = bae_text::system_fonts();
@@ -262,7 +262,7 @@ pub fn write_ae_copy(
         whole.bytes = copy.bytes;
         whole
     } else {
-        let effects = AppEffects(ae_effect_lookup(&bae_app::Resources::default()));
+        let effects = AppEffects::new(ae_effect_lookup(&bae_app::Resources::default()));
         made(what, source, without, path, &effects, phase)?
     };
     whole.write_luts(path)?;
@@ -294,7 +294,7 @@ fn for_older(
     to: aep::Older,
     phase: &dyn Fn(u8),
 ) -> anyhow::Result<(Made, OlderFile)> {
-    let effects = AppEffects(ae_effect_lookup(&bae_app::Resources::default()));
+    let effects = AppEffects::new(ae_effect_lookup(&bae_app::Resources::default()));
     let made = |without| made(what, source, without, path, &effects, phase);
     // What no AE file can have is asked about together with what this one cannot.
     let (mut lines, mut whole) = match made(false) {
@@ -444,7 +444,14 @@ fn write_aep_with(
     effects: impl Fn(&str) -> Option<bae_model::EffectDef> + Sync,
     phase: &dyn Fn(u8),
 ) -> anyhow::Result<(AepSource, Vec<String>)> {
-    let made = made(what, source, without, path, &AppEffects(effects), phase)?;
+    let made = made(
+        what,
+        source,
+        without,
+        path,
+        &AppEffects::new(effects),
+        phase,
+    )?;
     commit_aep(made, source, path, None)
 }
 
@@ -714,6 +721,13 @@ fn made(
                 .replace("{files}", &names.join(", ")),
         );
     }
+    let failed = effects.unanswered.lock().unwrap();
+    if !failed.is_empty() {
+        let names = failed.iter().cloned().collect::<Vec<_>>().join(", ");
+        notes.push(
+            tr("No reply from {names}. Existing plug-in data was kept.").replace("{names}", &names),
+        );
+    }
     Ok(Made {
         written: written.unwrap_or_else(|| model.clone()),
         bytes,
@@ -854,11 +868,40 @@ pub fn each_text(
 /// BAE's effect definitions (the registries the effect crates published),
 /// and the names AE shows for each of its effects that is not renamed (in
 /// English and in Chinese).
-struct AppEffects<F>(F);
+struct AppEffects<F> {
+    lookup: F,
+    unanswered: std::sync::Mutex<std::collections::BTreeSet<String>>,
+}
+
+impl<F> AppEffects<F> {
+    fn new(lookup: F) -> Self {
+        Self {
+            lookup,
+            unanswered: Default::default(),
+        }
+    }
+
+    fn state_or_keep<E>(
+        &self,
+        name: &str,
+        ask: impl FnOnce() -> Result<Option<Vec<u8>>, E>,
+    ) -> Option<Vec<u8>> {
+        if self.unanswered.lock().unwrap().contains(name) {
+            return None;
+        }
+        match ask() {
+            Ok(state) => state,
+            Err(_) => {
+                self.unanswered.lock().unwrap().insert(name.to_owned());
+                None
+            }
+        }
+    }
+}
 
 impl<F: Fn(&str) -> Option<bae_model::EffectDef>> aep::EffectDefs for AppEffects<F> {
     fn def(&self, match_name: &str) -> Option<bae_model::EffectDef> {
-        (self.0)(match_name)
+        (self.lookup)(match_name)
     }
     fn default_names(&self, match_name: &str) -> Vec<String> {
         bae_catalog::ae_effects()
@@ -876,7 +919,9 @@ impl<F: Fn(&str) -> Option<bae_model::EffectDef>> aep::EffectDefs for AppEffects
     fn new_state(&self, match_name: &str) -> Option<Vec<u8>> {
         // (Read by now, wherever the scan is.)
         self.def(match_name)?;
-        bae_aex::effect::dialog::new_state(match_name)
+        self.state_or_keep(match_name, || {
+            bae_aex::effect::dialog::try_new_state(match_name)
+        })
     }
     fn as_ae_keeps(
         &self,
@@ -1210,6 +1255,23 @@ fn style_name(english: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_unanswered_state_request_is_not_repeated_for_every_layer() {
+        let effects = AppEffects::new(());
+        assert_eq!(effects.state_or_keep("Slow", || Err(())), None);
+        assert_eq!(
+            effects.state_or_keep::<()>("Slow", || panic!("retried")),
+            None
+        );
+        assert_eq!(effects.state_or_keep::<()>("Empty", || Ok(None)), None);
+        assert_eq!(effects.unanswered.lock().unwrap().len(), 1);
+        let next = AppEffects::new(());
+        assert_eq!(
+            next.state_or_keep::<()>("Slow", || Ok(Some(vec![7]))),
+            Some(vec![7])
+        );
+    }
+
     /// Each of AE's own effects BAE has can be written as AE's: BAE's
     /// definition has each parameter AE has, of a kind that carries AE's
     /// (`aep::missing_ae_params`).
@@ -1345,7 +1407,7 @@ mod tests {
         // AE always has a colour there; nobody picked it.
         assert_eq!(param("neutral", 1017), Some(Value::Bool(false)));
         // A new project of it.
-        let effects = AppEffects(defs);
+        let effects = AppEffects::new(defs);
         let model = export::export(stage, &Default::default());
         let left_out = aep::unwritable(&model, &effects);
         let left_out: Vec<String> = left_out.iter().map(|i| i.to_string()).collect();
@@ -1459,7 +1521,7 @@ mod tests {
         }
 
         // A new project of it: all is there again.
-        let app = AppEffects(defs);
+        let app = AppEffects::new(defs);
         let model = export::export(&stage, &Default::default());
         let left_out = aep::unwritable(&model, &app);
         let left_out: Vec<String> = left_out.iter().map(|i| i.to_string()).collect();
