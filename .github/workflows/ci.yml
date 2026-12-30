@@ -102,7 +102,7 @@ jobs:
 
       - name: Mark the start of the tests (crash reports)
         if: (env.PACKAGES_ONLY != 'true' && runner.os == 'macOS')
-        run: touch "$RUNNER_TEMP/tests-started"
+        run: python3 tools/ci/mac_crashes.py mark
 
       - name: Test
         id: test
@@ -141,20 +141,7 @@ jobs:
         id: crash-reports
         if: failure() && runner.os == 'macOS' && (steps.test.outcome == 'failure' || steps.test-ui.outcome == 'failure')
         continue-on-error: true
-        run: |
-          reports="$HOME/Library/Logs/DiagnosticReports"
-          out="$RUNNER_TEMP/crash-reports"
-          mkdir -p "$out"
-          new() { find "$reports" -name '*.ips' -newer "$RUNNER_TEMP/tests-started" 2>/dev/null || true; }
-          # ReportCrash writes the report a few seconds after the process died.
-          for _ in $(seq 30); do
-            [ -n "$(new)" ] && break
-            sleep 1
-          done
-          sleep 3
-          new | while IFS= read -r f; do cp "$f" "$out/"; done
-          ls -l "$out"
-          echo "count=$(find "$out" -name '*.ips' | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
+        run: python3 tools/ci/mac_crashes.py collect "$RUNNER_TEMP/crash-reports" --wait 30
 
       - name: Upload the system crash reports of the tests
         if: failure() && steps.crash-reports.outputs.count > 0
