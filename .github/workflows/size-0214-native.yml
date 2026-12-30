@@ -41,12 +41,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: windows-log, path: '${{ runner.temp }}/sizes/log', retention-days: 10 }
-      - name: separate
-        if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" separate 2cdc2cb121b2eb3f14803e095f9f2404f106ae00
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: windows-separate, path: '${{ runner.temp }}/sizes/separate', retention-days: 10 }
       - name: selected
         if: ${{ !cancelled() }}
         run: bash "$RUNNER_TEMP/size-native.sh" selected cc710794de4ea28a84b40d6caccef0ccbea2f9ec
@@ -93,12 +87,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: macos-log, path: '${{ runner.temp }}/sizes/log', retention-days: 10 }
-      - name: separate
-        if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" separate 2cdc2cb121b2eb3f14803e095f9f2404f106ae00
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: macos-separate, path: '${{ runner.temp }}/sizes/separate', retention-days: 10 }
       - name: selected
         if: ${{ !cancelled() }}
         run: bash "$RUNNER_TEMP/size-native.sh" selected cc710794de4ea28a84b40d6caccef0ccbea2f9ec
