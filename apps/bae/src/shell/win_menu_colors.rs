@@ -41,9 +41,97 @@ pub(super) fn attach(hwnd: HWND) {
 }
 
 pub(super) fn detach(hwnd: HWND) {
+    close_tip();
     // SAFETY: removal uses the same callback and ID as attachment.
     unsafe {
         let _ = RemoveWindowSubclass(hwnd, Some(paint_menu), 1);
+    }
+}
+
+// Native menus run a modal loop, so an egui tooltip cannot follow them.
+thread_local! {
+    static MENU_TIP: std::cell::Cell<Option<(HWND, Vec<u16>)>> = const {std::cell::Cell::new(None)};
+}
+
+fn close_tip() {
+    if let Some((tip, _text)) = MENU_TIP.take() {
+        // SAFETY: a tracking tooltip created on this UI thread. Keep its
+        // text alive until the window no longer references it.
+        unsafe {
+            let _ = DestroyWindow(tip);
+        }
+    }
+}
+
+fn menu_tip(hwnd: HWND, w: WPARAM, l: LPARAM) {
+    use windows::Win32::UI::Controls::*;
+    use windows_core::{PCWSTR, PWSTR};
+    close_tip();
+    let flags = (w.0 >> 16) as u32;
+    if l.0 == 0 || flags & (MF_POPUP.0 | MF_SEPARATOR.0) != 0 {
+        return;
+    }
+    // SAFETY: WM_MENUSELECT supplies a live HMENU and command id. All
+    // messages here are synchronous. The owner and tooltip share a thread.
+    unsafe {
+        // Use the row under the pointer. A disabled command need not have
+        // MF_MOUSESELECT, and WM_MENUSELECT only carries a 16-bit ID.
+        let menu = HMENU(l.0 as _);
+        let mut pos = POINT::default();
+        if GetCursorPos(&mut pos).is_err() {
+            return;
+        }
+        let row = MenuItemFromPoint(None, menu, pos);
+        if row < 0 || GetMenuItemID(menu, row) & 0xffff != w.0 as u32 & 0xffff {
+            return;
+        }
+        let state = GetMenuState(menu, row as u32, MF_BYPOSITION);
+        if state & (MF_DISABLED.0 | MF_GRAYED.0) == 0 {
+            return;
+        }
+        let mut title = [0u16; 160];
+        let count = GetMenuStringW(menu, row as u32, Some(&mut title), MF_BYPOSITION);
+        let Some(tip) =
+            super::menu::encoder_tip(&String::from_utf16_lossy(&title[..count as usize]))
+        else {
+            return;
+        };
+        let Ok(window) = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+            TOOLTIPS_CLASSW,
+            PCWSTR::null(),
+            WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP | TTS_NOPREFIX),
+            0,
+            0,
+            0,
+            0,
+            Some(hwnd),
+            None,
+            None,
+            None,
+        ) else {
+            return;
+        };
+        let mut text: Vec<u16> = tip.encode_utf16().chain([0]).collect();
+        let info = TTTOOLINFOW {
+            // The common-controls v5 and v6 layouts agree through lParam.
+            cbSize: std::mem::offset_of!(TTTOOLINFOW, lpReserved) as u32,
+            hwnd,
+            uId: 1,
+            uFlags: TTF_TRACK | TTF_ABSOLUTE,
+            lpszText: PWSTR(text.as_mut_ptr()),
+            ..Default::default()
+        };
+        let tool = LPARAM(std::ptr::from_ref(&info) as isize);
+        if SendMessageW(window, TTM_ADDTOOLW, None, Some(tool)).0 == 0 {
+            let _ = DestroyWindow(window);
+            return;
+        }
+        let coords =
+            LPARAM((((pos.y + 24) as u16 as usize) << 16 | pos.x as u16 as usize) as isize);
+        SendMessageW(window, TTM_TRACKPOSITION, None, Some(coords));
+        SendMessageW(window, TTM_TRACKACTIVATE, Some(WPARAM(1)), Some(tool));
+        MENU_TIP.set(Some((window, text)));
     }
 }
 
@@ -59,6 +147,8 @@ unsafe extern "system" fn paint_menu(
     // synchronous menu paint. The callback owns no GDI objects or Rust pointers.
     unsafe {
         match message {
+            WM_MENUSELECT => menu_tip(hwnd, w, l),
+            WM_EXITMENULOOP | WM_UNINITMENUPOPUP | WM_DESTROY => close_tip(),
             WM_NCPAINT | WM_NCACTIVATE => {
                 let result = DefSubclassProc(hwnd, message, w, l);
                 fill_below_menu(hwnd);

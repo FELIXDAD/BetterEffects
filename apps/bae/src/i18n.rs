@@ -11,6 +11,10 @@ use bae_ui::i18n::{self, Lang};
 pub const LANG_ENV: &str = "BAE_LANG";
 
 const ZH: &[(&str, &str)] = &[
+    (
+        "Export with BAE's Render Queue. Media Encoder is not required.",
+        "BAE 自己的渲染队列能导出，不需要 Media Encoder。",
+    ),
     ("Import from After Effects", "从 After Effects 导入"),
     ("Settings of:", "从:"),
     (
