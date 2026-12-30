@@ -97,16 +97,23 @@ jobs:
         run: |
           git restore --source=4e8464ca317 -- crates/bae-ui-motion/src/import.rs crates/bae-ui-motion/src/import
           cargo xtask size --no-breakdown --json evidence/no-svg.json
-      - name: Revisit native readers
-        if: always()
+      - name: Mac HEIC and JPEG fields
+        if: always() && runner.os == 'macOS'
         run: |
-          git restore --source=59f4547e3ef -- crates Cargo.lock
-          echo '[profile.dev.package."*"]' >> .cargo/config.toml
-          echo 'opt-level = 0' >> .cargo/config.toml
-      - name: Windows UI availability
+          git restore --source=236f6a963f8 -- crates Cargo.lock
+          cp native/photo_directions.rs crates/bae-media/tests/
+          mkdir -p evidence/photos
+          (cd evidence/photos && python ../../native/samples.py)
+          cargo test --release --locked -p bae-media --test photo_directions -- --nocapture
+      - name: Windows MP3 and AAC final matrix
         if: always() && runner.os == 'Windows'
         run: |
-          BAE_HOME="$BAE_HOME-empty" cargo test --locked -p bae-ui-motion --lib -- h264_422_10_import standalone_audio_formats_have_file_extensions
+          git restore --source=59f4547e3ef -- crates Cargo.lock
+          cp native/sound_native.rs crates/bae-media/tests/
+          cargo test --release --locked -p bae-media --test sound_native -- --nocapture
+      - name: Independent Windows compressed sound reader
+        if: always() && runner.os == 'Windows'
+        run: python native/sound.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -42,7 +42,28 @@ fn compare(f: &CpuFrame, r: &CpuFrame, what: &str) -> bool {
     let mean = diff.iter().map(|&d| d as f64).sum::<f64>() / diff.len() as f64;
     let max = *diff.iter().max().unwrap();
     eprintln!("{what}: RGB max {max}, mean {mean:.3} /255");
-    mean <= 3.0 && max <= 24
+    if !what.contains("JPEG") {
+        return mean <= 3.0 && max <= 24;
+    }
+    // JPEG subsampling spreads chroma across these hard patch edges. Record
+    // the whole image above, separately check all four flat fields and ICC.
+    let mut interior = 0;
+    let mut exceeded = 0;
+    for (i, &e) in diff.iter().enumerate() {
+        let x = i / 3 % 96;
+        let y = i / 3 / 96;
+        if !(44..52).contains(&x) && !(28..36).contains(&y) {
+            interior = interior.max(e);
+        }
+        if e > 24 {
+            exceeded += 1;
+        }
+    }
+    let same_icc = f.color.icc_profile == r.color.icc_profile;
+    eprintln!(
+        "HEIC vs JPEG, identical ICC {same_icc}, field max {interior}, channels exceeding 24 across full image {exceeded}"
+    );
+    mean <= 3.0 && interior <= 5 && same_icc
 }
 #[test]
 fn photo_directions() {
