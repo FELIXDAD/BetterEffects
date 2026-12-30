@@ -1,0 +1,3 @@
+# 0.2.11: the interface and the program once more, on the code as it is when the machine comes
+b | -p bae-ui-motion --lib
+b | -p bae-shell --lib
