@@ -1,0 +1,250 @@
+name: AEIO Mac type probe and AEP render queue
+on: { push: { branches: ['tmp/aeio-queue-reader-3'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 4, persist-credentials: false }
+      - name: Check packaging and build the reader alone
+        run: |
+          set -eu
+          python3 -m unittest discover -s tools/aex-examiner -p 'test_aeio.py' -v
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          cd bare
+          cargo test --lib
+          cargo clippy --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+          cargo build --lib
+  mac:
+    needs: linux
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 4, persist-credentials: false }
+      - name: Check packaging and build the reader alone
+        run: |
+          set -eu
+          python3 -m unittest discover -s tools/aex-examiner -p 'test_aeio.py' -v
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          cd bare
+          cargo test --lib
+          cargo clippy --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+          cargo build --lib
+      - name: Sign and verify the arm64 bundle and put it with the fixture
+        run: |
+          set -eu
+          python3 tools/aex-examiner/run.py pack-reader bare/target/debug/libaeio_reader.dylib kit
+          bundle="kit/plug-ins/BAE Three.plugin"
+          lipo "$bundle/Contents/MacOS/BAE Three" -verify_arch arm64
+          codesign --verify --strict --verbose=2 "$bundle"
+          ditto -c -k --keepParent kit aeio-reader.zip
+          shasum -a 256 aeio-reader.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aeio-reader-mac
+          path: aeio-reader.zip
+          retention-days: 7
+          if-no-files-found: error
+  windows:
+    needs: mac
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 4, persist-credentials: false }
+      - name: Check packaging and build the reader alone
+        run: |
+          set -eu
+          rustup toolchain install || rustup show
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-aex-runner/examples/aeio_reader.rs
+          src="$PWD/crates/bae-aex-runner/examples/aeio_reader.rs"
+          if [ "$RUNNER_OS" = "Windows" ]; then src=$(cygpath -m "$src"); fi
+          mkdir bare
+          printf '[package]\nname = "aeio_reader"\nversion = "0.0.0"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\npath = "%s"\n[dependencies]\nafter-effects-sys = "=0.4.0"\n[workspace]\n' "$src" > bare/Cargo.toml
+          cd bare
+          cargo test --lib
+          cargo clippy --all-targets -- -D warnings -W clippy::undocumented_unsafe_blocks
+          cargo build --lib
+  queue_linux:
+    needs: windows
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+      - run: rustup toolchain install || rustup show
+      - name: The old writer replaces a queue with an empty one
+        run: |
+          set -eu
+          git diff --exit-code e85d755e4a7 -- crates/bae-host crates/bae-interop-ae
+          git restore --source=d739b8b1f94 --worktree -- crates/bae-aex-runner crates/bae-aex-host crates/bae-aex
+          git restore --source=d739b8b1f94 --worktree -- crates/bae-interop-ae/src
+          if cargo test --locked -p bae-interop-ae --test render_queue unchanged_queue_survives_rewrite_patch_and_native_project > "$RUNNER_TEMP/red.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/red.log"
+          grep -q 'render queue changed' "$RUNNER_TEMP/red.log"
+          git restore --worktree -- crates/bae-interop-ae/src
+      - name: Save as AEP and round trip via .bae
+        run: |
+          set -eu
+          cargo fmt -p bae-interop-ae -p bae-host -- --check
+          cargo test --locked -p bae-interop-ae --test render_queue
+          cargo test --locked -p bae-interop-ae --lib aep::queue::
+          cargo test --locked -p bae-interop-ae --test write_aep binary_project_has_no_external_template
+          cargo clippy --locked -p bae-interop-ae --all-targets --no-deps -- -D warnings
+  registry_linux:
+    needs: [queue_linux, linux]
+    if: always() && needs.linux.result == 'success' && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+      - run: rustup toolchain install || rustup show
+      - name: Descriptor and slot tests with team one's headless Linux window and GPU stand-ins
+        run: |
+          # Linux-only scaffolding for the platform loop, following the interface team's test job.
+          set -euo pipefail
+          src=crates/bae-aex-runner/src
+          sed -i 's/match \&self.backend {/match self.backend {/' "$src/gpu.rs"
+          printf '\nmod app {\n    pub(super) fn begin(_: usize) {}\n    pub(super) fn wake() {}\n    pub(super) fn in_front() -> bool { true }\n    pub(super) fn hand_over() {}\n    pub(super) fn run() {}\n}\n' >> "$src/stay.rs"
+          printf '\nmod system {\n    use super::*;\n    pub(super) fn program(is: &Path) -> Program { Program { text: is.as_os_str().as_encoded_bytes().to_vec() } }\n    pub(super) unsafe fn lead(_: *const c_void) {}\n}\n' >> "$src/stay/program.rs"
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo test --locked -p bae-aex-runner --lib -- aeio::tests aegp::register::tests interface::what_was_compared_is_there
+  registry_mac:
+    needs: [registry_linux, mac]
+    if: always() && needs.mac.result == 'success' && !cancelled()
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - name: Run the same reader and startup test before registration
+        run: |
+          set -eu
+          base=fefb80a9916
+          git restore --source="$base" --worktree -- crates/bae-aex-runner/src crates/bae-aex-host/src crates/bae-aex/src
+          cargo build --locked -p bae-aex-runner --example aeio_reader
+          if cargo test --locked -p bae-aex-runner --test aeio > "$RUNNER_TEMP/red.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/red.log"
+          grep -q 'missing registered file formats' "$RUNNER_TEMP/red.log"
+          git restore --worktree -- crates/bae-aex-runner/src crates/bae-aex-host/src crates/bae-aex/src
+      - name: Verify the registry, version split and reusable reader
+        run: |
+          set -eu
+          cargo fmt -p bae-aex-host -p bae-aex-runner -p bae-aex -- --check
+          cargo test --locked -p bae-aex-runner --test aeio --test aeio_verify
+          cargo test --locked -p bae-aex-runner --lib -- aeio::tests aegp::register::tests interface::a_versions_functions_take_what_they_take_in_ae
+          cargo test --locked -p bae-aex --lib those_that_ask_for_idle_time_are_started
+          cargo test --locked -p bae-aex-host --lib scanning_finds_bundles_in_subfolders_and_skips_what_ae_skips
+      - name: Rebuild the table from the runner
+        run: |
+          set -eu
+          cargo test --locked -p bae-aex-runner --lib interface::list -- --ignored --nocapture > "$RUNNER_TEMP/suites.txt"
+          python3 crates/bae-aex-runner/gen/interface.py "$HOME"/.cargo/registry/src/*/after-effects-sys-0.4.0 "$RUNNER_TEMP/suites.txt"
+          python3 crates/bae-aex-runner/gen/table.py
+          git diff --stat -- docs/reference/ae/plugin-interface.tsv
+          git diff --stat -- docs/spec/aex-interface.tsv
+          git show HEAD:docs/reference/ae/plugin-interface.tsv | grep -w AEGP_RegisterIO > expected.txt
+          grep -w AEGP_RegisterIO docs/reference/ae/plugin-interface.tsv > actual.txt
+          diff -u expected.txt actual.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aeio-registry-table
+          path: |
+            target/aex-interface-bae.tsv
+            docs/reference/ae/plugin-interface.tsv
+          retention-days: 7
+      - run: cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-aex --all-targets -- -D warnings
+  registry_windows:
+    needs: [registry_mac, registry_linux]
+    if: always() && needs.registry_mac.result == 'success' && needs.registry_linux.result == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - name: Test AEIO loading and existing dependency-only registration
+        run: |
+          set -eu
+          cargo build --locked -p bae-aex-runner --example aeio_reader --example asks_for_suites --example offers_suite --example ends_at_start
+          cargo test --locked -p bae-aex-runner --test aeio --test aeio_verify
+          cargo test --locked -p bae-aex-runner --test suites a_plugin_gets_the_suite_another_offers
+          cargo test --locked -p bae-aex-runner --lib -- aeio::tests aegp::register::tests
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-aex --all-targets -- -D warnings
+  queue_windows:
+    needs: [queue_linux, registry_windows]
+    if: always() && needs.queue_linux.result == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - name: Queue tests, including a real project folder
+        run: |
+          set -eu
+          git restore --source=d739b8b1f94 --worktree -- crates/bae-aex-runner crates/bae-aex-host crates/bae-aex
+          cargo test --locked -p bae-interop-ae --test render_queue
+          cargo test --locked -p bae-interop-ae --lib aep::queue::
+          cargo test --locked -p bae-host --lib aep::tests::a_file_written_anew_says_where_the_old_one_is
+          cargo test --locked -p bae-host --lib aep::tests::a_copy_for_an_older_ae_says_what_is_not_in_it
+          cargo clippy --locked -p bae-interop-ae -p bae-host --all-targets -- -D warnings
+  size_windows:
+    needs: queue_windows
+    if: always() && needs.queue_windows.result == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - name: Release size before and after the render queue change
+        run: |
+          set -eu
+          git restore --source=d739b8b1f94 --worktree -- crates/bae-aex-runner crates/bae-aex-host crates/bae-aex crates/bae-interop-ae/src crates/bae-host/src/aep.rs
+          cargo xtask size --no-breakdown --json size-before.json || test -s size-before.json
+          git restore --worktree -- crates/bae-interop-ae/src crates/bae-host/src/aep.rs
+          cargo xtask size --no-breakdown --json size-after.json || test -s size-after.json
+          cargo build --locked --release -p bae-aex-runner --bin bae-aex-runner
+          wc -c target/release/bae-aex-runner.exe > size-before-runner.txt
+          git restore --source=d739b8b1f94 --worktree -- crates/bae-interop-ae/src crates/bae-host/src/aep.rs
+          git restore --worktree -- crates/bae-aex-runner crates/bae-aex-host crates/bae-aex
+          cargo build --locked --release -p bae-aex-runner --bin bae-aex-runner
+          wc -c target/release/bae-aex-runner.exe > size-after-runner.txt
+          cargo xtask size --no-breakdown --json size-registry.json || test -s size-registry.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aeio-queue-size
+          path: |
+            size-*.json
+            size-*.txt
+          retention-days: 7
