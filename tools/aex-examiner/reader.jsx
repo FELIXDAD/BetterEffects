@@ -11,7 +11,10 @@
     }
     p.bitsPerChannel = 8;
     var file = new File(dir + "three.b3f");
+    say([app.version, file.name, file.exists, file.length].join("\t"));
+    if (!file.exists || file.length !== 16) throw Error("Invalid fixture");
     var opts = new ImportOptions(file);
+    say("footage\t" + opts.canImportAs(ImportAsType.FOOTAGE));
     opts.sequence = false;
     var item = p.importFile(opts);
     say([app.version, item.width, item.height, item.duration, item.frameRate, item.mainSource.hasAlpha].join("\t"));

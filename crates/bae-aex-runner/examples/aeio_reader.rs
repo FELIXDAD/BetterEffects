@@ -110,11 +110,21 @@ pub unsafe extern "C" fn GeneralMain(
         info.flags = (ae::AEIO_MFlag_INPUT | ae::AEIO_MFlag_FILE | ae::AEIO_MFlag_VIDEO) as _;
         info.max_width = 65;
         info.max_height = 33;
+        // Probe both Macintosh file kinds and file-name matching. An
+        // extension alone registered successfully but never reached verify
+        // on AE 26.2.1 / arm64.
+        info.num_filetypes = 1;
         info.num_extensions = 1;
-        info.read_kinds[0].ext = ae::AEIO_FileExt {
-            pad: 0,
+        info.create_kind = ae::PFILE_FileKind {
+            type_: SIG,
+            creator: i32::from_be_bytes(*b"BAET"),
+        };
+        info.create_ext = ae::AEIO_FileExt {
+            pad: b'.' as _,
             extension: b"b3f".map(|b| b as _),
         };
+        info.read_kinds[0].mac = info.create_kind;
+        info.read_kinds[1].ext = info.create_ext;
         let mut calls: ae::AEIO_FunctionBlock4 = std::mem::zeroed();
         calls.AEIO_VerifyFileImportable = Some(verify);
         calls.AEIO_InitInSpecFromFile = Some(open);
@@ -122,6 +132,11 @@ pub unsafe extern "C" fn GeneralMain(
         calls.AEIO_CountUserData = Some(count);
         calls.AEIO_InqNextFrameTime = Some(next);
         calls.AEIO_DrawSparseFrame = Some(draw);
+        calls.AEIO_GetDimensions = Some(dimensions);
+        calls.AEIO_GetActiveExtent = Some(extent);
+        calls.AEIO_GetTime = Some(time);
+        calls.AEIO_GetDuration = Some(duration);
+        calls.AEIO_SynchInSpec = Some(sync);
         calls.AEIO_CloseSourceFiles = Some(close);
         calls.AEIO_DisposeInSpec = Some(dispose);
         log::at("AEGP_RegisterIO");
@@ -136,6 +151,32 @@ pub unsafe extern "C" fn GeneralMain(
         err
     }
 }
+
+// These callbacks explicitly request the host's default processing.
+macro_rules! host_default {
+    ($name:ident, $event:literal, $($arg:ty),+) => {
+        unsafe extern "C" fn $name(_: Basic, _: Spec, $(_: $arg),+) -> i32 {
+            event($event, "default");
+            DEFAULT
+        }
+    };
+}
+host_default!(
+    dimensions,
+    "GetDimensions",
+    *const ae::AEIO_RationalScale,
+    *mut i32,
+    *mut i32
+);
+host_default!(
+    extent,
+    "GetActiveExtent",
+    *const ae::A_Time,
+    *mut ae::A_LRect
+);
+host_default!(time, "GetTime", *mut ae::A_Time);
+host_default!(duration, "GetDuration", *mut ae::A_Time);
+host_default!(sync, "SynchInSpec", *mut u8);
 
 unsafe fn read(path: *const u16) -> Option<[u8; LENGTH]> {
     if path.is_null() {
