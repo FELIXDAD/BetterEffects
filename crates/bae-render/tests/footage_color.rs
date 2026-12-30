@@ -933,3 +933,101 @@ fn embedded_p3_stills_return_to_the_working_space_within_one_level() {
         }
     }
 }
+
+/// AE 26.2.1, 32 bpc. Read the file itself before footage interpretation.
+#[test]
+fn measured_gray_in_the_output_modules_matches_ae() {
+    use bae_render::export::{ExportFormat, ExportJob, ExportSettings, export_frames};
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = Renderer::new(gpu);
+    let dir = tempfile::tempdir().unwrap();
+    let rate = FrameRate::FPS_24;
+    let mut scene = SceneBuilder::new();
+    let project = scene.prim("/project", "Project").unwrap();
+    let comp = scene
+        .comp("gray", 8, 8, rate, rate.frame_to_time(1))
+        .unwrap();
+    scene
+        .solid_layer(&comp, "gray", [0.5, 0.5, 0.5, 1.], [8, 8], [0., 0.])
+        .unwrap();
+    for (i, (space, linearize, format, mode, target, want)) in [
+        (
+            SRGB_NAME,
+            false,
+            ExportFormat::Png,
+            Some(false),
+            "Rec.709 Gamma 2.4",
+            135.,
+        ),
+        (
+            SRGB_NAME,
+            false,
+            ExportFormat::Png,
+            Some(true),
+            "Rec.709 Gamma 2.4",
+            55.,
+        ),
+        (
+            SRGB_NAME,
+            false,
+            ExportFormat::Tiff,
+            None,
+            "Rec.709 Gamma 2.4",
+            0.21405,
+        ),
+        (SRGB_NAME, true, ExportFormat::Png, None, "", 188.),
+        ("", false, ExportFormat::Exr, None, "", 0.18946537),
+        ("", false, ExportFormat::Tiff, None, "", 0.5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        scene
+            .set(&project, "working_space", Value::String(space.into()))
+            .unwrap();
+        scene
+            .set(&project, "linearize", Value::Bool(linearize))
+            .unwrap();
+        let path = dir.path().join(format!("patch{i}.{}", format.extension()));
+        let mut settings = ExportSettings::new(format, &path);
+        let png = format == ExportFormat::Png;
+        settings.bits = Some(if png { 8 } else { 32 });
+        settings.linear_light = mode;
+        settings.output_profile = target.into();
+        export_frames(
+            &mut renderer,
+            &mut AnimEvaluator::new(None),
+            &ExportJob {
+                stage: scene.stage(),
+                comp: &comp,
+                times: &[(Some(0), bae_model::Time::ZERO)],
+                rate,
+                request: &RenderRequest {
+                    purpose: bae_render::RenderPurpose::Final,
+                    depth: BitDepth::Float32,
+                    ..Default::default()
+                },
+                settings: &settings,
+                encoders: None,
+                preview: None,
+            },
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
+        let mut file = bae_media::MediaFormats::builtin()
+            .open(&path, &Default::default())
+            .unwrap();
+        let frame = file
+            .decode_cpu(&bae_media::FrameRequest {
+                full_floats: true,
+                ..bae_media::FrameRequest::new(0)
+            })
+            .unwrap();
+        let got = frame.pixel_f32(4, 4)[0] * if png { 255. } else { 1. };
+        eprintln!("gray case {i}: BAE {got}, AE {want}");
+        assert!((got - want).abs() <= if png { 1.0001 } else { 0.00005 });
+    }
+}

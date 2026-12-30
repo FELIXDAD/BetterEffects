@@ -3459,6 +3459,31 @@ mod ahead_tests {
     use super::*;
 
     #[test]
+    fn unmanaged_float_tiff_keeps_samples_but_exr_decodes_the_working_gamma() {
+        let stage = Stage::new();
+        let gray = [0.18, 0.5, 0.9];
+        for (format, bits, reference) in [
+            (ExportFormat::Tiff, 32, gray),
+            (ExportFormat::Exr, 16, [0.01631165, 0.18945313, 0.7763672]),
+            (ExportFormat::Exr, 32, [0.01631770, 0.18946537, 0.776573]),
+        ] {
+            let mut out = ExportSettings::new(format, "image");
+            out.bits = Some(bits);
+            let written = out
+                .output_transform(&stage)
+                .unwrap()
+                .map_or(gray, |t| t.apply(gray));
+            let tolerance = if bits == 16 { 0.00025 } else { 0.00001 };
+            for (sample, expected) in written.into_iter().zip(reference) {
+                assert!(
+                    (sample - expected).abs() < tolerance,
+                    "{format:?} {bits}: {written:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn unmanaged_half_gray_keeps_its_existing_float_output_gamma() {
         let stage = Stage::new();
         assert!(output_color(&stage, false).is_none());
