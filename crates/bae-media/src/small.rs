@@ -259,7 +259,7 @@ mod system {
             } else {
                 [width, height]
             };
-            let rotator;
+            let (cached, rotator);
             let source: &IWICBitmapSource = if !probe && (2..=8).contains(&orientation) {
                 let transform = match orientation {
                     2 => WICBitmapTransformFlipHorizontal,
@@ -275,7 +275,15 @@ mod system {
                     _ => WICBitmapTransformRotate270,
                 };
                 rotator = codecs.CreateBitmapFlipRotator()?;
-                rotator.Initialize(source, transform)?;
+                // A quarter turn can read the source repeatedly by column.
+                // Cache after scaling so an icon only needs a small bitmap.
+                let pixels: &IWICBitmapSource = if swap {
+                    cached = codecs.CreateBitmapFromSource(source, WICBitmapCacheOnLoad)?;
+                    &cached
+                } else {
+                    source
+                };
+                rotator.Initialize(pixels, transform)?;
                 &rotator
             } else {
                 source
@@ -430,7 +438,10 @@ mod system {
 
     impl Owned {
         fn new(object: Ref) -> Option<Self> {
-            (!object.is_null()).then_some(Self(object))
+            if object.is_null() {
+                return None;
+            }
+            Some(Self(object))
         }
     }
 
