@@ -1614,21 +1614,28 @@ pub type RunScript<'a> = &'a mut dyn FnMut(&PluginScript) -> ScriptOutcome;
 /// File alpha interpretation as given by the reader, including the matte colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileAlpha {
+    /// Version of the reader's alpha label.
     pub version: i16,
+    /// Label flags, including inversion.
     pub flags: u32,
+    /// RGB matte in byte order.
     pub color: [u8; 3],
+    /// Reader's alpha interpretation code.
     pub kind: u8,
 }
 
 /// Metadata returned by an AEIO file reader. Keep the original time bases.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileInfo {
+    /// Stored width and height in pixels.
     pub size: [i32; 2],
+    /// Source depth as supplied by the file module.
     pub depth: i16,
     /// Frames per second in signed 16.16 fixed point.
     pub fps: i32,
     /// Ticks and ticks per second.
     pub duration: (i32, u32),
+    /// Absent until the reader supplies an alpha label.
     pub alpha: Option<FileAlpha>,
 }
 
