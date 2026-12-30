@@ -1,0 +1,40 @@
+name: Mac full HEIF exact pixels
+on:
+  push:
+    branches: [tmp/formats-heif-native-pixels]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  photo:
+    runs-on: macos-15-intel
+    timeout-minutes: 36
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: |
+          echo "PHOTO_DIR=$PWD/photo-input" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/isolated" >> "$GITHUB_ENV"
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+          echo '[profile.dev.package.bae-media]' >> .cargo/config.toml
+          echo 'opt-level = 2' >> .cargo/config.toml
+      - name: Record previous pixels and timing
+        run: |
+          git restore --source=8d3678dcd88 -- crates/bae-media/src/small.rs crates/bae-media/src/orientation.rs
+          cargo test --locked -p bae-media --test full_photo --no-run
+          /usr/bin/time -l "$(find target/debug/deps -name 'full_photo-*' -type f ! -name '*.d' | head -1)" --nocapture > old.log 2>&1 || true
+          cat old.log
+          grep -q 'Unexpected interpolated pixels for EXIF' old.log
+      - name: Compare exact pixels in all eight orientations
+        if: always()
+        run: |
+          git restore --source=HEAD -- crates/bae-media/src/small.rs crates/bae-media/src/orientation.rs
+          cargo test --locked -p bae-media --test full_photo --no-run
+          /usr/bin/time -l "$(find target/debug/deps -name 'full_photo-*' -type f ! -name '*.d' | head -1)" --nocapture
+          cargo test --locked -p bae-media --lib -- exif_moves_pixels_without_changing_samples
