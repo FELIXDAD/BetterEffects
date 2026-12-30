@@ -27,7 +27,7 @@ struct Session {
     scope: Arc<crate::RunScope>,
 }
 
-/// A session whose script waits for a menu command ([`Waits`]).
+/// A session whose script waits for a menu command or a modal dialog.
 struct Waiting {
     session: Session,
     /// Tells the script to go on.
@@ -37,6 +37,7 @@ struct Waiting {
     undo: UndoRun,
     report: ScriptReport,
     output_bytes: usize,
+    dialog: Option<u64>,
 }
 
 /// How serving a run ended.
@@ -44,6 +45,7 @@ enum Served {
     Done(Reply),
     /// It chose the menu command of this number.
     Waits(u64, mpsc::SyncSender<(Reply, Versions)>),
+    Dialog(u64, mpsc::SyncSender<(Reply, Versions)>),
 }
 
 /// The open sessions, by name (an app resource).
@@ -204,7 +206,10 @@ impl ScriptSessions {
         source: String,
     ) -> Reply {
         // (A menu command that runs a script in the engine of the script that chose it.)
-        if self.waiting.lock().unwrap().contains_key(name) {
+        if let Some(waiting) = self.waiting.lock().unwrap().get(name) {
+            if waiting.dialog.is_some() {
+                return Err("a script of this session waits for a dialog".into());
+            }
             return Err("a script of this session waits for a menu command".into());
         }
         let limit = state.env.time_limit.unwrap_or(crate::TIME_LIMIT);
@@ -219,9 +224,13 @@ impl ScriptSessions {
         self.part(state, name, session, limit)
     }
 
-    /// The menu command the script of session `name` waits for is done: goes on with it, in
-    /// the same undo step.
-    pub(crate) fn go_on(&self, state: &mut RunState<'_, '_, '_>, name: &str) -> Reply {
+    /// Resume a modal event or a menu command in the same undo step.
+    pub(crate) fn go_on(
+        &self,
+        state: &mut RunState<'_, '_, '_>,
+        name: &str,
+        event: Option<Value>,
+    ) -> Reply {
         let Some(waiting) = self.waiting.lock().unwrap().remove(name) else {
             return Err(ENDED.into());
         };
@@ -232,7 +241,7 @@ impl ScriptSessions {
         state.output_bytes = waiting.output_bytes;
         // The host code's caches start over.
         state.resume(waiting.versions);
-        let answer = (Ok(Value::Null), state.versions());
+        let answer = (Ok(event.unwrap_or_default()), state.versions());
         waiting.reply.send(answer).map_err(|_| ENDED)?;
         let limit = state.env.time_limit.unwrap_or(crate::TIME_LIMIT);
         self.part(state, name, waiting.session, limit)
@@ -246,7 +255,7 @@ impl ScriptSessions {
         session: Session,
         limit: Duration,
     ) -> Reply {
-        let (menu, reply) = match session.serve(state, limit)? {
+        let (menu, dialog, reply) = match session.serve(state, limit)? {
             Served::Done(result) => {
                 if result.as_ref().err().is_none_or(|e| e != ENDED) {
                     let mut sessions = self.sessions.lock().unwrap();
@@ -254,12 +263,14 @@ impl ScriptSessions {
                 }
                 return result;
             }
-            Served::Waits(menu, reply) => (menu, reply),
+            Served::Waits(menu, reply) => (Some(menu), None, reply),
+            Served::Dialog(id, reply) => (None, Some(id), reply),
         };
         let step = state.step();
         let so_far = ScriptReport {
             name: state.report.name.clone(),
-            waits: Some(Waits {
+            dialog,
+            waits: menu.map(|menu| Waits {
                 menu,
                 window: None,
                 step,
@@ -268,6 +279,7 @@ impl ScriptSessions {
         };
         let waiting = Waiting {
             session,
+            dialog,
             reply,
             versions: state.versions(),
             step,
@@ -312,6 +324,28 @@ impl Session {
                 Request::Location(at) => state.report.error_at = Some(at),
                 Request::Done(result) => return Ok(Served::Done(result)),
                 Request::Host(method, args, reply) => {
+                    if matches!(method.as_str(), "sessionDialog" | "sessionPalette") {
+                        let dialog = method == "sessionDialog";
+                        let valid = match args["type"].as_str() {
+                            Some("dialog") => dialog,
+                            Some("palette" | "window") | None => !dialog,
+                            _ => false,
+                        };
+                        let result = state
+                            .windows
+                            .filter(|_| valid)
+                            .ok_or_else(|| "ScriptUI needs an interactive script host".to_owned())
+                            .and_then(|windows| windows.publish(state, args));
+                        if let Ok(id) = result
+                            && dialog
+                        {
+                            return Ok(Served::Dialog(id, reply));
+                        }
+                        reply
+                            .send((result.map(|_| Value::Null), state.versions()))
+                            .map_err(|_| ENDED)?;
+                        continue;
+                    }
                     if state.waits
                         && method == "desktopDialog"
                         && args["op"] == "menu"
@@ -322,7 +356,7 @@ impl Session {
                     let result = host::call(state, &method, &args);
                     reply.send((result, state.versions())).map_err(|_| ENDED)?;
                 }
-                // Sessions have no ScriptUI windows (the engine refuses them).
+                // Session windows use Host so the same engine can answer again.
                 Request::Display(_) => {}
             }
         }

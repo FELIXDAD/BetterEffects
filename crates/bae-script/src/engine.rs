@@ -369,7 +369,7 @@ pub(crate) fn interactive_file(
     context.with(|ctx| {
         let version = std::rc::Rc::new(Version::default());
         let run = || -> rquickjs::Result<Json> {
-            host_bridge(&ctx, endpoint.requests.clone(), version.clone())?;
+            host_bridge(&ctx, endpoint.requests.clone(), version.clone(), None)?;
             ctx.globals().set("__uiWait", Function::new(ctx.clone(), move |ctx: Ctx<'_>, tree: String| {
                 let tree: Json = serde_json::from_str(&tree).map_err(|e| rquickjs::Exception::throw_message(&ctx, &format!("{e}")))?;
                 if !attended && tree["type"] != "application" {
@@ -430,6 +430,7 @@ fn host_bridge<'js>(
     ctx: &Ctx<'js>,
     requests: std::sync::mpsc::SyncSender<crate::interactive::Request>,
     version: std::rc::Rc<Version>,
+    session_timer: Option<(std::sync::Arc<std::sync::Mutex<Instant>>, Duration)>,
 ) -> rquickjs::Result<()> {
     use crate::interactive::Request;
     use std::sync::mpsc;
@@ -451,11 +452,16 @@ fn host_bridge<'js>(
                 let (reply, receive) = mpsc::sync_channel(0);
                 let args = serde_json::from_str(&args)
                     .map_err(|e| rquickjs::Exception::throw_message(&ctx, &format!("{e}")))?;
+                let dialog = method == "sessionDialog";
                 if requests.send(Request::Host(method, args, reply)).is_err() {
                     return throw(&ctx, "script closed");
                 }
                 match receive.recv() {
                     Ok((result, n)) => {
+                        if dialog && let Some((deadline, limit)) = &session_timer {
+                            *deadline.lock().unwrap() = Instant::now() + *limit;
+                            version.next_run();
+                        }
                         version.1.set(n);
                         result
                             .map(|v| v.to_string())
@@ -502,7 +508,12 @@ pub(crate) fn session(
     context.with(|ctx| {
         let version = std::rc::Rc::new(Version::default());
         let setup = || -> rquickjs::Result<&'static HostCode> {
-            host_bridge(&ctx, requests.clone(), version.clone())?;
+            host_bridge(
+                &ctx,
+                requests.clone(),
+                version.clone(),
+                Some((deadline.clone(), limit)),
+            )?;
             // A session (a CEP page's `evalScript`) has no ScriptUI windows,
             // but the system's file and folder dialogs open, as in AE: the
             // thread waiting for the session shows them (`desktopDialog`).

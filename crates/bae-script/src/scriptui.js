@@ -822,7 +822,7 @@
   }
   // Waits for what the user does with `root` and the other windows there are: until a dialog is
   // closed, else until the last palette is. `error`: one to tell with the window.
-  function interact(root, error) {
+  function interact(root, error, single) {
     if (typeof __uiWait !== "function") throw new Error("ScriptUI needs an interactive script host");
     var dialog = root.type === "dialog";
     function open() {
@@ -839,7 +839,15 @@
       tree.images = newImages();
       // A callback error is reported for that event; the window stays usable, as in AE.
       if (error !== null) { tree.error = error; error = null; }
-      var event = JSON.parse(__uiWait(JSON.stringify(tree)));
+      // The session keeps the controls and their closures. A palette handles
+      // one event per invocation, leaving the engine free for evalScript.
+      var event;
+      if (single !== undefined) {
+        if (!single) return __lib.host("sessionPalette", tree);
+        event = single;
+        single = null;
+      } else if (session()) event = __lib.host("sessionDialog", tree);
+      else event = JSON.parse(__uiWait(JSON.stringify(tree)));
       if (event.close) { (nodes[event.id] || root).close(2); continue; }
       if (event.task !== undefined) {
         try { (0, eval)(event.task); } catch (e) {
@@ -916,8 +924,17 @@
         if (name === "ok" || name === "cancel") c.window.close(name === "ok" ? 1 : 2);
       }
     }
+    if (session()) g.__sessionUI();
     return root._result;
   }
+  function session() {
+    return typeof __uiWait === "function" && !g.__interactive && !g.__unattended;
+  }
+  g.__sessionUI = function (event) {
+    palettes = palettes.filter(function (w) { return w.visible; });
+    if (palettes.length) interact(palettes[0], null, event || null);
+    else __lib.host("sessionPalette", {});
+  };
   Panel.prototype.show = function () {
     this.visible = true;
     this.layout.layout(false);
@@ -928,6 +945,7 @@
     if (this.type === "dialog") return interact(this);
     if (palettes.indexOf(this) < 0) palettes.push(this);
     this.visible = true;
+    if (session()) { g.__sessionUI(); return 0; }
   };
   Control.prototype.show = function () { this.visible = true; };
   Control.prototype.hide = function () { this.visible = false; };

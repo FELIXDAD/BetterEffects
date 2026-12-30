@@ -97,6 +97,19 @@ pub struct ScriptWindow {
 }
 
 impl ScriptWindow {
+    fn take_images(&mut self, tree: &mut Value) {
+        if let Some(Value::Object(new)) = tree.as_object_mut().and_then(|t| t.remove("images"))
+            && !new.is_empty()
+        {
+            let all = Arc::make_mut(&mut self.images);
+            for (n, source) in new {
+                if let Ok(n) = n.parse() {
+                    all.insert(n, source);
+                }
+            }
+        }
+    }
+
     /// The script is at work: it goes on with the event [`go_on`], and ends with
     /// [`ScriptWindows::stop`].
     pub fn is_running(&self) -> bool {
@@ -148,6 +161,15 @@ const MOST: usize = 32;
 pub const TOO_MANY_TASKS: &str = "The tasks this script scheduled (app.scheduleTask) do not run: 32 scripts already wait for theirs.";
 
 impl Sessions {
+    fn visible(&self) -> usize {
+        self.pending.len() - self.waiting_for_tasks()
+            + self
+                .linked
+                .values()
+                .filter(|(_, w)| !w.tree.is_null())
+                .count()
+    }
+
     fn waiting_for_tasks(&self) -> usize {
         let all = self.pending.values();
         all.filter(|w| w.window.tree["type"] == BACKGROUND).count()
@@ -159,6 +181,8 @@ struct Sessions {
     next: u64,
     programs: BTreeMap<String, Arc<crate::PanelProgram>>,
     pending: BTreeMap<u64, Waiting>,
+    // Each persistent engine publishes one tree, including any other palettes.
+    linked: BTreeMap<u64, (String, ScriptWindow)>,
 }
 
 #[derive(Default, Clone)]
@@ -182,8 +206,72 @@ impl ScriptWindows {
         let sessions = self.0.lock().unwrap();
         let all = sessions.pending.values().map(|w| &w.window);
         all.filter(|w| w.tree["type"] != BACKGROUND)
+            .chain(
+                sessions
+                    .linked
+                    .values()
+                    .map(|(_, w)| w)
+                    .filter(|w| !w.tree.is_null()),
+            )
             .cloned()
             .collect()
+    }
+
+    pub(crate) fn session_of(&self, id: u64) -> Option<(String, bool)> {
+        let all = self.0.lock().unwrap();
+        let (name, w) = all.linked.values().find(|(_, w)| w.id == id)?;
+        Some((name.clone(), w.tree["type"] == "dialog"))
+    }
+
+    pub(crate) fn publish(
+        &self,
+        state: &mut RunState<'_, '_, '_>,
+        mut tree: Value,
+    ) -> Result<u64, String> {
+        let name = state.engine_name.ok_or("no script session")?;
+        let scope = state.scope.id();
+        let mut all = self.0.lock().unwrap();
+        let closing = tree["type"].is_null();
+        if !closing
+            && all.linked.get(&scope).is_none_or(|(_, w)| w.tree.is_null())
+            && all.visible() >= MOST
+        {
+            return Err("close a script window before opening another".into());
+        }
+        if !all.linked.contains_key(&scope) {
+            if closing {
+                return Ok(0);
+            }
+            all.next += 1;
+            let windows = Arc::downgrade(&self.0);
+            state.scope.on_end(move || {
+                if let Some(windows) = windows.upgrade() {
+                    windows.lock().unwrap().linked.remove(&scope);
+                }
+            });
+        }
+        let id = all.next;
+        let step = state.step();
+        let (_, window) = all.linked.entry(scope).or_insert_with(|| {
+            (
+                name.to_owned(),
+                ScriptWindow {
+                    id,
+                    panel: None,
+                    tree: Arc::default(),
+                    behind: None,
+                    images: Arc::default(),
+                    script: state.report.name.as_str().into(),
+                    since: Instant::now(),
+                    step,
+                },
+            )
+        });
+        window.step = step;
+        window.take_images(&mut tree);
+        window.tree = Arc::new(if closing { Value::Null } else { tree });
+        window.since = Instant::now();
+        Ok(window.id)
     }
 
     /// The panel was closed. Its script ends; with tasks that are to come
@@ -262,7 +350,7 @@ impl ScriptWindows {
     ) -> Reply {
         let (id, source) = {
             let mut s = self.0.lock().unwrap();
-            if s.pending.len() - s.waiting_for_tasks() >= MOST {
+            if s.visible() >= MOST {
                 return Err("close a script window before opening another".into());
             }
             s.next += 1;
@@ -460,17 +548,7 @@ impl ScriptWindows {
                         return Err(format!("{told}{TOO_MANY_TASKS}"));
                     }
                     let window = &mut script.window;
-                    if let Some(Value::Object(new)) =
-                        tree.as_object_mut().and_then(|t| t.remove("images"))
-                        && !new.is_empty()
-                    {
-                        let all = Arc::make_mut(&mut window.images);
-                        for (n, source) in new {
-                            if let Ok(n) = n.parse() {
-                                all.insert(n, source);
-                            }
-                        }
-                    }
+                    window.take_images(&mut tree);
                     if tree["type"] != "application" {
                         window.behind = None;
                     }

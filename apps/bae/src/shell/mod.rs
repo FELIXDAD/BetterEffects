@@ -855,6 +855,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         cep_sessions: Default::default(),
         #[cfg(any(target_os = "macos", windows))]
         cep_last_caught: Default::default(),
+        #[cfg(any(target_os = "macos", windows))]
+        cep_dialogs: Default::default(),
     };
     shell.pending.extend(startup_ae.flatten());
     shell.workspace.updates = updates.map(|mut updates| {
@@ -1210,6 +1212,9 @@ struct Shell {
     /// A page can ask the same failing question on every timer tick.
     #[cfg(any(target_os = "macos", windows))]
     cep_last_caught: std::collections::HashMap<bae_ui::PanelId, String>,
+    /// evalScript callbacks waiting for a ScriptUI dialog to close.
+    #[cfg(any(target_os = "macos", windows))]
+    cep_dialogs: std::collections::HashMap<u64, (bae_ui::PanelId, u64)>,
 }
 
 /// Everything tied to the window and the current GPU device.
@@ -3610,6 +3615,7 @@ impl Shell {
         for panel in closed {
             frame.forget(&panel);
             self.cep_last_caught.remove(&panel);
+            self.cep_dialogs.retain(|_, (owner, _)| *owner != panel);
             if let Some(session) = self.cep_sessions.remove(&panel)
                 && session != "main"
                 && !self.cep_sessions.values().any(|s| *s == session)
@@ -3777,8 +3783,10 @@ impl Shell {
         for (panel, loaded, message) in self.cep.take(posted.unwrap_or_default()) {
             match message {
                 Message::Eval { id, script } => {
-                    let result = self.cep_eval(event_loop, &panel, &loaded, &script);
-                    if id != 0 {
+                    let result = self.cep_eval(event_loop, &panel, &loaded, &script, id);
+                    if let Some(result) = result
+                        && id != 0
+                    {
                         self.cep.run(&panel, &bridge::reply(id, &result));
                     }
                 }
@@ -3915,7 +3923,8 @@ impl Shell {
         panel: &bae_ui::PanelId,
         loaded: &crate::cep::Loaded,
         code: &str,
-    ) -> String {
+        callback: u64,
+    ) -> Option<String> {
         let session = self.cep_session(event_loop, panel, loaded);
         let params = serde_json::json!({
             "session": session,
@@ -3931,7 +3940,14 @@ impl Shell {
             }
             self.request_redraw();
         }
-        match report.ok() {
+        if let Some(id) = report.as_ref().ok().and_then(|r| r.dialog) {
+            if callback != 0 {
+                self.cep_dialogs.insert(id, (panel.clone(), callback));
+            }
+            self.request_redraw();
+            return None;
+        }
+        Some(match report.ok() {
             Some(report) if report.error.is_none() => {
                 if let Some(at) = report.error_at
                     && self.cep_last_caught.get(panel) != Some(&at)
@@ -3943,6 +3959,19 @@ impl Shell {
                 bae_cep::bridge::eval_result(Ok(&report.result))
             }
             report => {
+                if code.contains("evalFile") || code.contains(".show(") {
+                    let detail = report
+                        .as_ref()
+                        .and_then(|r| r.error.as_deref())
+                        .unwrap_or_default();
+                    self.set_notice(format!(
+                        "{} · {}: {}",
+                        loaded.extension.id,
+                        tr("Script error"),
+                        detail
+                    ));
+                    self.request_redraw();
+                }
                 let located = report.as_ref().is_some_and(|r| r.error_at.is_some());
                 if let Some(error) = report.and_then(said_where) {
                     // (What the page asked for: the functions are the host script's. Cut
@@ -3962,7 +3991,7 @@ impl Shell {
                 }
                 bae_cep::bridge::eval_result(Err(()))
             }
-        }
+        })
     }
 
     /// The ExtendScript session of `panel`'s extension, its host script

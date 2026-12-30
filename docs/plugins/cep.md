@@ -51,7 +51,8 @@ BAE 画的菜单、对话框或浮动面板盖住 CEP 面板的一部分时，�
 | 接口 | 说明 |
 |---|---|
 | `getHostEnvironment()` | `appName` 为 `AEFT`，`appVersion` 为 `26.2.0`，语言跟 BAE 的界面语言；`appSkinInfo` 的面板颜色、高亮色来自 BAE 的界面主题 |
-| `evalScript(script, callback)` | 在 BAE 的 ExtendScript 引擎里对当前工程执行，回调拿到结果的字符串；出错时是 `EvalScript error.`，和 AE 一样。扩展的主机脚本（manifest 的 `ScriptPath`）在第一次调用前执行一次，之后的调用共用同一个环境：主机脚本和之前的调用定义的函数、全局变量都还在。各扩展默认共用 AE 的 main 引擎；主机脚本写了 `#targetengine "名字"` 的进同名的独立引擎，最后一个用它的面板关掉时释放。每次调用是一个撤销步骤，`app.beginUndoGroup` 的名字照用。`alert()` 显示成 BAE 的提示框 |
+| `evalScript(script, callback)` | 在 BAE 的 ExtendScript 引擎里对当前工程执行，回调拿到结果的字符串；BAE 出错时返回 `EvalScript error.`。AE 26.2.1 中文 Mac 版实测返回空字符串。扩展的主机脚本（manifest 的 `ScriptPath`）在第一次调用前执行一次，之后的调用共用同一个环境：主机脚本和之前的调用定义的函数、全局变量都还在。各扩展默认共用 AE 的 main 引擎；主机脚本写了 `#targetengine "名字"` 的进同名的独立引擎，最后一个用它的面板关掉时释放。每次调用是一个撤销步骤，`app.beginUndoGroup` 的名字照用。`alert()` 显示成 BAE 的提示框 |
+| `$.evalFile(path)` 打开 ScriptUI 窗口 | 支持本机路径、`file:///` 地址和 `File` 对象。浮窗的 `show()` 立即返回 0，页面可以继续调用脚本。对话框关闭后才调用页面回调。窗口按钮和面板脚本共用同一个引擎。 |
 | `addEventListener` / `removeEventListener` / `dispatchEvent` | CSXS 事件，在所有打开的 CEP 面板之间传递 |
 | 主题变化事件 | `com.adobe.csxs.events.ThemeColorChanged`：BAE 的界面语言变化时，新的主机环境连同这个事件一起发给每个面板 |
 | 面板显示、隐藏事件 | `com.adobe.csxs.events.WindowVisibilityChanged`：面板因为换了标签、折叠、所在的面板组关闭而看不见时发 `data` 为 `false`，重新显示时发 `true`（`appId` 是 `CSXS`，`data` 是布尔值，同 AE 26.2）。BAE 自己的菜单、弹出框临时盖住面板时不发。 |

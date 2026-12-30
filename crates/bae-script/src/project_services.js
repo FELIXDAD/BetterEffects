@@ -35,7 +35,10 @@
       }
       return host("absolute", {path:s.replace(/\//g,"\\")});
     }
-    s = decode(s);
+    if (/^file:\/\/\//i.test(s)) {
+      s = s.slice(7);
+      try { s = decodeURIComponent(s); } catch (e) { /* A literal percent in a filename. */ }
+    } else s = decode(s);
     s = s.replace(/(.)\/+$/, "$1");
     return /^(?:[A-Za-z]:[\\/]|[\\/])/.test(s) && !/(^|[\\/])\.\.?([\\/]|$)/.test(s) ? s : host("absolute", {path:s});
   }
@@ -532,7 +535,8 @@
     g.$.evalFile = function (file) {
       if (file instanceof File) return evalFile(file.fsName);
       var path = String(file);
-      return evalFile(File.fs === "Windows" && /^(?:file:|\/|~)/i.test(path) ? absolute(path) : path);
+      var uri = /^file:\/\/\//i.test(path);
+      return evalFile(uri || (File.fs === "Windows" && /^(?:file:|\/|~)/i.test(path)) ? absolute(path) : path);
     };
   }
   var project = g.app.project;
