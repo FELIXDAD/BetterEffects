@@ -1,0 +1,68 @@
+name: Panel lifecycle on Linux
+on:
+  push:
+    branches: [tmp/feedback-ext-shell]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+      - name: Check both desktop targets from one machine
+        run: |
+          set -o pipefail
+          for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do
+            for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done
+          done
+          mkdir -p /tmp/no-sdk
+          export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
+          status=0
+          for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
+            cargo clippy --locked --keep-going --target "$target" -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/$target.log" | tail -100 || status=1
+          done
+          exit "$status"
+      - name: Confirm the market test rejects an unlisted panel kind
+        if: always()
+        run: |
+          set -eo pipefail
+          file=crates/bae-plugin/src/manifest.rs
+          trap 'git restore --source=HEAD -- "$file"' EXIT
+          sed -i '/("panel", self.panels.len()),/d' "$file"
+          if cargo test --locked -p bae-plugin --test manifest -- panel_kind_uses_the_market_1_1_rules 2>&1 | tee "$RUNNER_TEMP/results/red.log" | tail -27; then exit 1; fi
+          grep -F 'panel_kind_uses_the_market_1_1_rules ... FAILED' "$RUNNER_TEMP/results/red.log"
+      - name: Check real sample package and command table
+        if: always()
+        run: |
+          set -eo pipefail
+          out="$RUNNER_TEMP/results"
+          cat sample.rs >> crates/bae-plugin/tests/host.rs
+          cargo test --locked -p bae-plugin --test host --test manifest -- panel_kind_uses_the_market_1_1_rules stagger_can_be_loaded_again a_project_does_not_install_its_own_page 2>&1 | tee "$out/example.log" | tail -40
+          cargo test --locked -p bae-market --lib --test installing -- a_panel_alone_requires_approval a_package_has_nothing_that_runs_by_itself 2>&1 | tee "$out/market.log" | tail -40
+          cargo test --locked -p bae-agent --test command_schemas -- classify_every_registered_command_for_panels 2>&1 | tee "$out/registry.log" | tail -40
+          cargo clippy --locked -p bae-plugin -p bae-market --all-targets --no-deps -- -D warnings 2>&1 | tee "$out/plugin.log" | tail -60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-shell
+          path: ${{ runner.temp }}/results
+          retention-days: 3
