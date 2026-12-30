@@ -132,8 +132,76 @@ fn labeled(x: f32, y: f32, w: f32, h: f32, cap: Cap, en: &'static str, zh: &'sta
     }
 }
 
+// Unshifted legends for the four printable rows, in physical key order.
+// AE changes the keycaps only. Key events and stored chords stay untouched.
+fn legends(code: &str) -> [&'static str; 4] {
+    match code {
+        "sv" => [
+            "§1234567890+´",
+            "QWERTYUIOPÅ¨'",
+            "ASDFGHJKLÖÄ",
+            "ZXCVBNM,.-",
+        ],
+        "nb" => [
+            "|1234567890+\\",
+            "QWERTYUIOPÅ¨'",
+            "ASDFGHJKLØÆ",
+            "ZXCVBNM,.-",
+        ],
+        "ru" => [
+            "Ё1234567890-=",
+            "ЙЦУКЕНГШЩЗХЪ\\",
+            "ФЫВАПРОЛДЖЭ",
+            "ЯЧСМИТЬБЮ.",
+        ],
+        "pt" => [
+            "\\1234567890'«",
+            "QWERTYUIOP+´~",
+            "ASDFGHJKLÇº",
+            "ZXCVBNM,.-",
+        ],
+        "ko" => [
+            "`1234567890-=",
+            "ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ[]₩",
+            "ㅁㄴㅇㄹㅎㅗㅓㅏㅣ;'",
+            "ㅋㅌㅊㅍㅠㅜㅡ,./",
+        ],
+        "de" => [
+            "^1234567890ß´",
+            "QWERTZUIOPÜ+#",
+            "ASDFGHJKLÖÄ",
+            "YXCVBNM,.-",
+        ],
+        "it" => [
+            "\\1234567890'ì",
+            "QWERTYUIOPÈ+Ù",
+            "ASDFGHJKLÒÀ",
+            "ZXCVBNM,.-",
+        ],
+        "es" => [
+            "º1234567890'¡",
+            "QWERTYUIOP`+Ç",
+            "ASDFGHJKLÑ´",
+            "ZXCVBNM,.-",
+        ],
+        "fr" => [
+            "²&é\"'(-è_çà)=",
+            "AZERTYUIOP^$*",
+            "QSDFGHJKLMÙ",
+            "WXCVBN,;:!",
+        ],
+        "ja" => [
+            "半ぬふあうえおやゆよわほへ",
+            "たていすかんなにらせ゛゜む",
+            "ちとしはきくまのりれけ",
+            "つさそひこみもねるめ",
+        ],
+        _ => [""; 4],
+    }
+}
+
 /// The keys of the platform's keyboard, in drawing order.
-pub fn layout() -> Vec<KeyCap> {
+pub fn layout(code: &str) -> Vec<KeyCap> {
     use Key::*;
     let mut v = Vec::with_capacity(110);
     // Function row.
@@ -162,6 +230,20 @@ pub fn layout() -> Vec<KeyCap> {
             v.push(cap(xs[i], 0.0, SIDE, Cap::Key(*k)));
         }
     }
+    let rows = legends(code);
+    let printed = |key: Key, x: f32, row: usize, i: usize| {
+        let mut item = cap(x, (row + 1) as f32 * PITCH, SIDE, Cap::Key(key));
+        let letters = rows[row];
+        if let Some((start, ch)) = letters.char_indices().nth(i) {
+            let name = if code == "ja" && key == Backtick {
+                "半/全"
+            } else {
+                &letters[start..start + ch.len_utf8()]
+            };
+            item.label = Some((name, name));
+        }
+        item
+    };
     // Number row.
     for (i, k) in [
         Backtick, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, Num0, Minus, Equals,
@@ -169,7 +251,7 @@ pub fn layout() -> Vec<KeyCap> {
     .iter()
     .enumerate()
     {
-        v.push(cap(i as f32 * PITCH, PITCH, SIDE, Cap::Key(*k)));
+        v.push(printed(*k, i as f32 * PITCH, 0, i));
     }
     v.push(cap(845.0, PITCH, 114.0, Cap::Key(Backspace)));
     // Tab row.
@@ -192,12 +274,7 @@ pub fn layout() -> Vec<KeyCap> {
     .iter()
     .enumerate()
     {
-        v.push(cap(
-            119.0 + i as f32 * PITCH,
-            2.0 * PITCH,
-            SIDE,
-            Cap::Key(*k),
-        ));
+        v.push(printed(*k, 119.0 + i as f32 * PITCH, 1, i));
     }
     // Home row.
     v.push(labeled(
@@ -213,12 +290,7 @@ pub fn layout() -> Vec<KeyCap> {
         .iter()
         .enumerate()
     {
-        v.push(cap(
-            124.0 + i as f32 * PITCH,
-            3.0 * PITCH,
-            SIDE,
-            Cap::Key(*k),
-        ));
+        v.push(printed(*k, 124.0 + i as f32 * PITCH, 2, i));
     }
     v.push(cap(839.0, 3.0 * PITCH, 120.0, Cap::Key(Enter)));
     // Shift row.
@@ -241,12 +313,7 @@ pub fn layout() -> Vec<KeyCap> {
         .iter()
         .enumerate()
     {
-        v.push(cap(
-            157.0 + i as f32 * PITCH,
-            4.0 * PITCH,
-            SIDE,
-            Cap::Key(*k),
-        ));
+        v.push(printed(*k, 157.0 + i as f32 * PITCH, 3, i));
     }
     v.push(labeled(
         807.0,
@@ -510,7 +577,7 @@ mod tests {
 
     #[test]
     fn keys_do_not_overlap_and_fit() {
-        let caps = layout();
+        let caps = layout("en");
         for (i, a) in caps.iter().enumerate() {
             assert!(a.x >= 0.0 && a.y >= 0.0, "{a:?}");
             assert!(
@@ -545,6 +612,51 @@ mod tests {
             .filter(|c| matches!(c.cap, Cap::Modifier(_)))
             .count();
         assert_eq!(mods, if MAC { 8 } else { 6 });
+    }
+
+    #[test]
+    fn regional_layouts_change_keycaps_without_rebinding_shortcuts() {
+        let us = layout("en");
+        let samples = [
+            ("fr", Key::Q, "A"),
+            ("de", Key::Y, "Z"),
+            ("ru", Key::A, "Ф"),
+            ("sv", Key::Quote, "Ä"),
+            ("nb", Key::Quote, "Æ"),
+            ("pt", Key::Semicolon, "Ç"),
+            ("es", Key::Semicolon, "Ñ"),
+            ("it", Key::Semicolon, "Ò"),
+            ("ko", Key::A, "ㅁ"),
+            ("ja", Key::A, "ち"),
+        ];
+        assert_eq!(
+            samples.len() + 1,
+            super::super::presets::KEYBOARD_LAYOUTS.len()
+        );
+        for (code, key, expected) in samples {
+            assert_eq!(
+                legends(code).map(|row| row.chars().count()),
+                [13, 13, 11, 10]
+            );
+            let caps = layout(code);
+            assert_eq!(us.len(), caps.len());
+            for (base, cap) in us.iter().zip(&caps) {
+                assert_eq!(base.cap, cap.cap, "{code}");
+                assert_eq!(base.key(), cap.key(), "{code}");
+                if cap.cap == Cap::Key(key) {
+                    assert_eq!(cap.name(), expected, "{code}");
+                }
+            }
+            assert!(caps.iter().any(|c| c.cap == Cap::Key(key)));
+        }
+        assert_eq!(
+            layout("en")
+                .iter()
+                .find(|c| c.cap == Cap::Key(Key::Q))
+                .unwrap()
+                .name(),
+            "Q"
+        );
     }
 
     #[test]
