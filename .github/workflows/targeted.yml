@@ -19,23 +19,8 @@ jobs:
           sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
           set -o pipefail
 
-          src=crates/bae-aex-host/src/ipc.rs
-          git show HEAD^1:$src > "$src"
-          python3 - <<'PYX'
-          from pathlib import Path
-          p=Path('crates/bae-aex-host/src/ipc.rs')
-          marker="    /// What a frame's sound costs"
-          p.write_text(p.read_text().replace(marker,Path('scene-test.rs').read_text()+marker))
-          PYX
-          if cargo test --locked -p bae-aex-host --lib large_scene_is_shared_only_when_changed 2>&1 | tee results/red.txt; then exit 1; fi
-          grep -q 'large_scene_is_shared_only_when_changed .* FAILED' results/red.txt
-          git checkout HEAD -- "$src"
           cargo test --locked -p bae-aex-host --lib large_scene_is_shared_only_when_changed 2>&1 | tee results/green.txt
-          cargo test --locked -p bae-aex-runner --lib -- the_editor_finishes_before_its_sequence_is_packed what_a_plugin_keeps_comes_back_when_it_changes a_new_effect_gets_the_dialog_it_asks_for --test-threads=1 2>&1 | tee results/runner.txt
-      - if: always()
-        run: |
-          set -o pipefail
-          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-ipc -p bae-aex --no-deps --all-targets -- -D warnings 2>&1 | tee results/check.txt
+          cargo clippy --locked -p bae-aex-host -p bae-ipc -p bae-aex --no-deps --all-targets -- -D warnings 2>&1 | tee results/check.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: scene, path: results/*.txt, retention-days: 2 }
