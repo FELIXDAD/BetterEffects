@@ -160,6 +160,26 @@ fn parse_errors_in_lists_name_the_key() {
 }
 
 #[test]
+fn pixel_roi_names_the_conflicting_settings() {
+    let pixel = |roi: &str| effect_with(&format!("[effect.roi]\n{roi}\n"));
+    assert!(errors(&pixel("whole_input = false")).is_empty());
+    for (roi, remove) in [
+        ("whole_input = true", "whole_input"),
+        ("read_left = \"1\"", "the read margins"),
+        (
+            "whole_input = true\nread = \"4\"",
+            "whole_input and the read margins",
+        ),
+    ] {
+        assert_error(&pixel(roi), &format!("remove {remove} or use"));
+    }
+    let crt = load("plugins/market/crt-screen");
+    let effect = &crt.effects[0].decl;
+    assert_eq!(effect.shader_style(), ShaderStyle::Compute);
+    assert!(effect.roi.as_ref().unwrap().whole_input);
+}
+
+#[test]
 fn validation_errors() {
     assert_error(&HEADER.replace("com.example.t", "Example"), "plugin id");
     // (One for a later BAE says so before anything else in it is looked at.)

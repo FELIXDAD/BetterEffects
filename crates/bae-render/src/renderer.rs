@@ -794,6 +794,29 @@ impl Renderer {
         &mut self.effects
     }
 
+    /// Whether an effect in `comp` goes by what is heard: it listens to a layer, or asks about
+    /// the comp's layers, of which some are only heard ([`crate::RenderLayer::sound`]).
+    pub fn listens(&self, comp: &RenderComp) -> bool {
+        let asks = |e: &Arc<dyn crate::Effect>| {
+            let any = crate::effect::LayerDetail::Placement;
+            e.listens() || e.uses_comp_layers() && e.layer_detail() > any
+        };
+        let hears = |e: &crate::RenderEffect| {
+            // (The evaluator reads the sound for these two.)
+            let given = matches!(e.effect.as_str(), "ADBE AudSpect" | "ADBE AudWave");
+            e.enabled && (given || self.effects.get(&e.effect).is_some_and(asks))
+        };
+        comp.layers.iter().any(|l| {
+            let nested = match &l.content {
+                crate::LayerContent::Comp(nested) => self.listens(nested),
+                _ => false,
+            };
+            nested
+                || l.effects.iter().any(hears)
+                || l.read_precomps.iter().any(|(_, comp)| self.listens(comp))
+        })
+    }
+
     /// Takes the effects of the app's `Registry<dyn Effect>` (built-in and
     /// plugin effects, see [`EffectLibrary::sync`]); cached frames are dropped
     /// when the set changed. Cheap when nothing changed: call every frame.
@@ -1521,7 +1544,7 @@ impl Renderer {
             let output = output.map(|out| self.submit_output(&image, out, false));
             return Ok((
                 RenderedFrame {
-                    effect_failures: image.failures(),
+                    effect_failures: [image.failures(), comp.lacking_styles()].concat(),
                     image,
                     comp: comp.path.clone(),
                     time: comp.time,
@@ -1619,7 +1642,7 @@ impl Renderer {
             });
             return Ok((
                 RenderedFrame {
-                    effect_failures: image.failures(),
+                    effect_failures: [image.failures(), comp.lacking_styles()].concat(),
                     image,
                     comp: comp.path.clone(),
                     time: comp.time,
@@ -1701,6 +1724,7 @@ impl Renderer {
         )?;
         let mut effect_failures = crate::effect::take_effect_failures();
         effect_failures.extend(executed.image.failures());
+        effect_failures.extend(comp.lacking_styles());
         let effect_shortages = crate::effect::take_effect_shortages();
         footage_failures.extend(crate::footage::take_footage_failures());
         // (What is missing from the frame may be missing from the effect's input.)

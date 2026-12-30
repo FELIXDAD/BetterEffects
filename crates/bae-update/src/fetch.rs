@@ -33,12 +33,8 @@ const SILENT_FOR: Duration = Duration::from_secs(10 * 60);
 const NOWHERE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 fn curl(url: &str) -> Command {
-    let mut command = if cfg!(windows) {
-        let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        Command::new(Path::new(&system).join(r"System32\curl.exe"))
-    } else {
-        Command::new("/usr/bin/curl")
-    };
+    let program = bae_platform::curl::program();
+    let mut command = Command::new(&program);
     // (The tests' pages are on this computer.)
     let only = match url.starts_with("http://127.0.0.1:") {
         true => "=http,https",
@@ -51,6 +47,9 @@ fn curl(url: &str) -> Command {
         .args(["--user-agent", "BAE-update", "--connect-timeout", connects])
         .args(["--speed-limit", "1", "--speed-time", silent])
         .stdin(Stdio::null());
+    if let Some(option) = bae_platform::curl::without_answer(&program) {
+        command.arg(format!("--{option}"));
+    }
     if let Some(proxy) = system_proxy() {
         command.args(["--proxy", &proxy]);
     }
@@ -123,7 +122,7 @@ fn proxy_of_mac(said: &str) -> Option<String> {
 
 /// What curl's exit code and its words mean.
 fn failed(code: Option<i32>, said: &[u8]) -> Problem {
-    let said = String::from_utf8_lossy(said);
+    let said = bae_platform::curl::words(said);
     let why = said.trim().strip_prefix("curl: ").unwrap_or(said.trim());
     // (The code is 22, or over HTTP/2 also 56, as where the connection broke. The words are the
     // same: "The requested URL returned error: 404".)
@@ -422,6 +421,15 @@ fn bring(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// For a page on the net, on a computer whose way there is not as it should be: what the updater is
+    /// told (`BAE_ASK=https://github.com/…/releases`).
+    #[test]
+    #[ignore = "asks the net"]
+    fn a_page_on_the_net() {
+        let releases = std::env::var("BAE_ASK").unwrap();
+        println!("SAID {:?}", latest(&releases));
+    }
 
     #[test]
     fn a_file_that_is_not_there_is_an_answer() {

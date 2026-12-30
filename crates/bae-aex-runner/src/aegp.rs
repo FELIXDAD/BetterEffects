@@ -1403,7 +1403,7 @@ unsafe extern "C" fn layer_object_type(
                 let _ = layers::sent(layer);
             }
             *out = match when.layer.kind {
-                LayerKind::Av => ae::AEGP_ObjectType_AV,
+                LayerKind::Av | LayerKind::Sound => ae::AEGP_ObjectType_AV,
                 LayerKind::Text => ae::AEGP_ObjectType_TEXT,
                 LayerKind::Shape => ae::AEGP_ObjectType_VECTOR,
                 LayerKind::Model => ae::AEGP_ObjectType_3D_MODEL,

@@ -26,6 +26,7 @@ pub mod clipboard;
 pub mod code_page;
 pub mod console;
 pub mod crash;
+pub mod curl;
 pub mod dirs;
 pub mod disk;
 pub mod links;
