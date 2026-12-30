@@ -1,0 +1,111 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.18s
+     Running tests/cc.rs (target/debug/build/bae-effects/a1cedd3a01630dde/out/cc-a1cedd3a01630dde)
+
+running 19 tests
+test a_pulse_goes_out_as_in_ae ... ok
+test bends_splits_and_tiles_read_where_ae_does ... ok
+test every_tiling_repeats_as_in_ae ... ok
+test every_kaleidoscope_mirrors_as_in_ae ... ok
+test flo_motion_reads_where_ae_does ... ok
+test glass_smears_what_it_moves_as_in_ae ... ok
+test hexagons_fold_as_in_ae ... ok
+test lens_and_smear_read_where_ae_does ... ok
+test a_long_light_burst_is_as_a_short_one ... ok
+test light_and_vignette_shade_as_in_ae ... ok
+test plastic_leaves_out_what_its_cuts_say ... ok
+test smoothie_follows_a_flow_of_any_size ... ok
+test light_burst_draws_what_ae_does ... ok
+test spheres_and_cylinders_show_what_ae_does ... ok
+test surfaces_end_where_ae_cuts_them ... ok
+test smoothie_takes_the_mean_of_four_steps ... ok
+test the_back_of_the_page_is_paper_or_a_layer_stretched ... ok
+test threshold_offset_and_tiler_draw_what_ae_does ... ok
+test extreme_controls_draw_finite_pixels ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.48s
+
+     Running tests/cc_exact.rs (target/debug/build/bae-effects/64ee2cb3c307fc1b/out/cc_exact-64ee2cb3c307fc1b)
+
+running 2 tests
+test a_step_below_opaque_is_opaque ... ok
+test pixels_are_what_the_plug_ins_draw ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.32s
+
+     Running tests/generate.rs (target/debug/build/bae-effects/cbb3e124c13a6be3/out/generate-cbb3e124c13a6be3)
+
+running 22 tests
+test audio_effects_draw_silence ... ok
+test a_picture_drawn_in_bands_is_the_same ... ok
+test eyedropper_fills_a_distant_tile_with_the_sample_disk_mean ... ok
+test eyedropper_reduces_to_one_texel_at_supersampled_resolution ... ok
+test a_circle_without_a_hole_is_still_feathered_inside ... ok
+test fill_respects_project_depth ... ok
+test beam_is_after_effects_capsule ... ok
+test four_color_gradient_jitters_each_channel_by_itself ... ok
+test gradient_points_stay_with_layer_across_tiles ... ok
+test layer_and_mask_controls_are_enabled ... ok
+test generated_sets_weave_and_brush_respond_to_controls ... ok
+test glue_gun_follows_its_brush_as_in_ae ... ok
+test many_audio_effects_in_one_submission_keep_their_lines ... ok
+test paint_bucket_connectivity_and_jump_flood_stroke ... ok
+test radio_waves_batches_birth_controls_without_evaluating_other_frames ... ok
+test radio_waves_match_ae ... ok
+test stroke_reaches_past_the_layers_pixels ... ok
+test lens_flare_is_after_effects_flare ... ok
+test write_on_evaluates_subframe_history_from_the_layer_in_point ... ok
+test write_on_over_hours_takes_every_so_many_moments ... ok
+test vegas_selects_connected_image_contours_in_scan_order ... ok
+test paths_out_of_all_bounds_are_drawn_where_they_are_seen ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.02s
+
+     Running tests/matte.rs (target/debug/build/bae-effects/dfe19d5d7691fef8/out/matte-dfe19d5d7691fef8)
+
+running 17 tests
+test fill_uses_visible_temporal_samples_or_spatial_boundaries_and_keeps_the_exterior_clear ... ok
+test reference_frame_screenshots ... ok
+test reference_frames_are_whole_and_guide_the_fill ... ok
+test roto_bake_without_strokes_keeps_the_whole_layer ... ok
+test refine_edge_brush_recovers_partial_coverage_on_a_colour_ramp ... ok
+test roto_connects_a_multicolour_subject_without_selecting_the_backdrop ... ok
+test roto_corrections_follow_each_arrow_and_stop_at_the_next_span ... ok
+test roto_foreground_and_background_propagate_on_both_sides_of_a_seed ... ok
+test roto_frames_before_the_first_stroke_render_again ... ok
+test roto_follows_a_moving_subject_from_frame_to_frame ... ok
+test roto_view_screenshots ... ok
+test roto_takes_a_person_out_of_a_rough_place ... ok
+test roto_views_show_the_whole_layer_with_the_boundary_or_an_overlay ... ok
+test roto_without_its_seed_frame_still_renders ... ok
+test roto_waits_for_the_picture_it_selects_on ... ok
+test a_roto_correction_beside_a_person_leaves_the_person ... ok
+test the_refine_edge_brush_brings_loose_hair_back ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.91s
+
+     Running tests/stylize.rs (target/debug/build/bae-effects/80e7c29f74a38259/out/stylize-80e7c29f74a38259)
+
+running 8 tests
+test burn_and_progressive_scans_reach_their_endpoints ... ok
+test input_region_matches_the_sampling_operation ... ok
+test plastic_requests_scene_data_only_for_comp_lights ... ok
+test honeycomb_relief_and_flow_use_their_sample_coordinates ... ok
+test brush_strokes_run_along_their_angle ... ok
+test scatter_changes_from_frame_to_frame_when_asked_to ... ok
+test stylize_repeat_and_rgb_threshold ... ok
+test scatter_takes_whole_pixels_as_far_away_as_in_ae ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+
+     Running tests/text.rs (target/debug/build/bae-effects/20021728c198ab4f/out/text-20021728c198ab4f)
+
+running 6 tests
+test changing_numbers_changes_only_the_stamp ... ok
+test characters_in_3d_around_the_comp_are_blurred_into_it ... ok
+test characters_in_3d_stay_there_with_effects_and_mattes ... ok
+test editable_text_and_paths_draw_shaped_glyphs_on_the_layer ... ok
+test letters_that_grow_are_blurred ... ok
+test the_obsolete_texts_stand_where_aes_do ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.42s
+

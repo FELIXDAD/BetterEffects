@@ -1,0 +1,121 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 15s
+     Running tests/blur.rs (target/debug/build/bae-effects/38c0c4ad4e21adbf/out/blur-38c0c4ad4e21adbf)
+
+running 8 tests
+test fast_box_blur_that_repeats_the_edges_leaves_out_what_is_beside_the_layer ... ok
+test a_tile_is_the_same_as_in_the_whole ... ok
+test gaussian_direct ... ok
+test gaussian_half_resolution ... ok
+test wide_blurs_are_the_same_as_with_the_surroundings_drawn ... ok
+test zero_blur_is_identity ... ok
+test fast_box_blur has been running for over 60 seconds
+test gaussian_pyramid has been running for over 60 seconds
+test gaussian_pyramid ... ok
+test fast_box_blur ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 208.64s
+
+     Running tests/blur_sharpen.rs (target/debug/build/bae-effects/02bf4fcc533b5f78/out/blur_sharpen-02bf4fcc533b5f78)
+
+running 12 tests
+test a_lens_blur_map_gives_every_pixel_an_iris_of_its_own ... ok
+test ae_bilateral_blur_without_colorize_returns_gray_at_both_scales ... ok
+test a_point_of_light_becomes_the_iris_as_in_after_effects ... ok
+test a_picture_without_room_is_drawn_coarser ... ok
+test ae_smart_blur_threshold_is_per_channel_and_edges_face_right_and_down ... ok
+test ae_channel_blur_filters_alpha_before_premultiplied_color ... ok
+test lens_map_at_the_focal_distance_keeps_detail ... ok
+test cross_blur_lays_one_blur_over_the_other_as_in_ae ... ok
+test smart_blur_edge_only_keeps_full_resolution_edges_at_wide_radii ... ok
+test wide_smart_blur_does_not_repeat_a_thin_line ... ok
+test channel_blur_tiles_and_footage_keep_their_phase ... ok
+test optics_render_an_offset_tile_and_channel_blur_preserves_other_channels ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.61s
+
+     Running tests/deep_glow.rs (target/debug/build/bae-effects/1e9aae35b8eb3bd6/out/deep_glow-1e9aae35b8eb3bd6)
+
+running 8 tests
+test half_floats_are_enough ... ok
+test an_exposure_of_nothing_still_glows_a_little ... ok
+test light_falls_off_with_the_square_of_the_distance ... ok
+test the_first_deep_glow_is_masked_by_a_layer ... ok
+test values_above_white_glow_more ... ok
+test a_moving_point_does_not_flicker ... ok
+test what_is_around_an_image_does_not_show ... ok
+test the_first_deep_glow_has_a_look_of_its_own ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.87s
+
+     Running tests/distort.rs (target/debug/build/bae-effects/c90e692997ffdd27/out/distort-c90e692997ffdd27)
+
+running 22 tests
+test bezier_warp_resolves_partial_coverage_outside_the_pixel_center ... ok
+test ae_bezier_warp_draws_the_folded_sheet_over_the_front ... ok
+test blobbylize_requests_scene_data_only_for_comp_lights ... ok
+test a_displacement_map_of_floats_moves_no_further_than_set ... ok
+test collapsed_transform_has_zero_coverage_and_integer_output_is_premultiplied ... ok
+test definitions_follow_the_ae26_dump ... ok
+test blobbylize_draws_a_square_in_from_its_edges ... ok
+test calibrated_warps_filter_premultiplied_color_and_alpha_together ... ok
+test magnify_feathers_both_ways_and_goes_over_the_layer ... ok
+test measured_translation_cancels_camera_pan_in_every_warp_method ... ok
+test mirror_trims_grown_bounds_without_clipping_reflected_texels ... ok
+test ripple_pulse_reads_the_level_history_it_asks_for ... ok
+test editable_mesh_translates_pixels_and_other_warps_dispatch ... ok
+test split_can_open_each_side_independently ... ok
+test transform_blurs_over_its_own_shutter ... ok
+test transform_uses_the_comp_shutter_only_on_a_blurred_layer ... ok
+test translated_corners_and_transform_bounds ... ok
+test turbulence_locks_motion_to_the_selected_axis_and_cycles ... ok
+test rolling_shutter_reverses_readout_for_opposite_scan_directions ... ok
+test distortions_reach_past_the_layer_as_far_as_in_after_effects ... ok
+test wrap_reflection_and_hdr_opacity ... ok
+test warps_sample_the_same_source_for_tiles ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.76s
+
+     Running tests/perspective.rs (target/debug/build/bae-effects/f49866f2475742f5/out/perspective-f49866f2475742f5)
+
+running 13 tests
+test basic_3d_back_face_mirrors_the_layer_without_losing_alpha ... ok
+test ae_basic_3d_reflects_a_point_light_in_layer_pixels ... ok
+test basic_3d_turns_a_layer_as_ae_does ... ok
+test camera_points_over_each_other_keep_their_order ... ok
+test camera_points_render_the_selected_observations_into_the_image ... ok
+test bevel_edges_light_angle_zero_is_up_and_turns_clockwise ... ok
+test environment_filter_is_as_wide_as_in_ae ... ok
+test cylinders_and_balls_are_seen_by_the_comp_s_camera ... ok
+test environment_tracks_the_comp_camera_and_needs_one ... ok
+test input_region_matches_the_sampling_operation ... ok
+test glasses_combine_the_views ... ok
+test projection_silhouettes_and_spotlight ... ok
+test environment_looks_where_ae_does ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.70s
+
+     Running tests/spatial.rs (target/debug/build/bae-effects/0fb77ebc0518b9e1/out/spatial-0fb77ebc0518b9e1)
+
+running 19 tests
+test catalog_matches_ae_dump ... ok
+test mosaic_averages_premultiplied_rgba_and_posterize_preserves_alpha ... ok
+test motion_tile_can_repeat_mirror_and_extend_around_layer_center ... ok
+test a_shadow_ends_where_ae_s_does ... ok
+test radial_shadow_resize_preserves_projection_outside_the_layer ... ok
+test rough_edges_blur_the_colors_near_them ... ok
+test rough_edges_grow_within_the_input ... ok
+test rough_edge_types_without_noise_are_after_effects ... ok
+test roughen_edges_follow_the_measured_curve ... ok
+test sampled_blurs_are_the_same_in_part_as_in_whole ... ok
+test shadow_bounds_and_shifted_alpha ... ok
+test all_spatial_filters_render_consistent_tiles ... ok
+test roughen_cycle_and_cartoon_use_the_same_pixels_in_cropped_roi ... ok
+test strobe_respects_layer_time_and_scales_premultiplied_pixels ... ok
+test threshold_and_emboss_preserve_premultiplied_alpha ... ok
+test unsharp_of_an_opaque_picture_has_the_same_bits ... ok
+test unsharp_retains_hdr_only_in_float_projects ... ok
+test strobe_is_on_for_the_rest_of_the_period ... ok
+test shadow_of_an_opaque_picture_is_the_blurred_one ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.32s
+

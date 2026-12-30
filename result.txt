@@ -1,0 +1,14 @@
+mac: of dd0ebdd2f1066c223918349e5eb965cbdbb61bab (Merge size/vello-packed into next/0.2.13 (#3278: the shaders of vello are packed), 13:18 UTC
+no clippy asked for
+ok 143s  -p bae-gpu: 55 passed, 0 failed, 0 ignored
+ok 354s  -p bae-render --lib: 194 passed, 0 failed, 4 ignored
+ok 68s  -p bae-render --test render --test effect_inputs --test effect_failures --test masks --test ae_golden --test three_d --test small_card: 119 passed, 0 failed, 0 ignored
+ok 15s  -p bae-render --test unseen --test motion_blur --test eval --test collapse --test layer_cache --test pictures --test layer_quality: 59 passed, 0 failed, 1 ignored
+test fast_box_blur has been running for over 60 seconds
+test gaussian_pyramid has been running for over 60 seconds
+ok 569s  -p bae-effects --test blur_sharpen --test blur --test distort --test perspective --test spatial --test deep_glow: 82 passed, 0 failed, 0 ignored
+ok 56s  -p bae-effects --test effect_names --test registries --test pseudo_names --test adjustment_edges --test adjustment_modes --test grown_pictures --test too_large --test endless_values --test huge_controls: 27 passed, 0 failed, 0 ignored
+ok 64s  -p bae-effects --test generate --test matte --test cc --test cc_exact --test stylize --test text: 74 passed, 0 failed, 0 ignored
+test random_comps_are_the_same_as_drawn_whole has been running for over 60 seconds
+ok 155s  -p bae-effects --test whole_layers: 20 passed, 0 failed, 3 ignored
+mac: done, 23 minutes, 13:42 UTC
