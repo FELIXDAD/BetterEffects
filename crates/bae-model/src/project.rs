@@ -42,7 +42,8 @@ mod tail;
 pub use container::{CopyProgress, ProjectDocs, file_id, project_zip, tidy};
 use contents::Origin;
 pub use contents::{
-    ProjectContents, Saved, SideDocs, SideFolder, Upgrade, WriteJob, files_not_in, write_side_docs,
+    Look, ProjectContents, Saved, SideDocs, SideFolder, Upgrade, WriteJob, files_not_in,
+    write_side_docs,
 };
 pub use tail::{ProjectZip, SavingLock, open_zip, write_at_end_from};
 
@@ -90,6 +91,9 @@ pub enum ProjectError {
     FilesGone(PathBuf),
     #[error("cancelled")]
     Cancelled,
+    /// [`WriteJob::look`]: more is in the file than should be.
+    #[error("the new file was not kept: {0}")]
+    NotKept(String),
     #[error("invalid project.json: {0}")]
     Manifest(String),
     #[error(

@@ -12,7 +12,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use bae_model::{ModelError, ProjectError};
-use bae_package::PackageError;
+use bae_package::{NOT_KEPT, PackageError};
 
 use bae_i18n::tr;
 
@@ -132,7 +132,8 @@ fn from_project_error(path: &Path, error: &ProjectError) -> Problem {
         ProjectError::NoLocation
         | ProjectError::OtherProject(_)
         | ProjectError::FilesGone(_)
-        | ProjectError::Cancelled => Problem::Other,
+        | ProjectError::Cancelled
+        | ProjectError::NotKept(_) => Problem::Other,
     }
 }
 
@@ -278,9 +279,24 @@ fn io_error<'a>(
     })
 }
 
+/// Where more is in the new file than should be, if that is why it is not there.
+fn not_kept<'a>(
+    mut causes: impl Iterator<Item = &'a (dyn std::error::Error + 'static)>,
+) -> Option<String> {
+    let what = causes.find_map(|cause| match cause.downcast_ref::<ProjectError>() {
+        Some(ProjectError::NotKept(what)) => Some(what.as_str()),
+        _ => cause.downcast_ref::<PackageError>()?.not_kept(),
+    })?;
+    tracing::error!("a new file was not kept: {what}");
+    Some(tr(NOT_KEPT).replace("{what}", what))
+}
+
 /// The message for a failed save to `path` (the cause goes to the log).
 pub fn describe_save(path: &Path, error: &anyhow::Error) -> String {
     tracing::debug!("cannot save {}: {error:#}", path.display());
+    if let Some(sentence) = not_kept(error.chain()) {
+        return sentence;
+    }
     save_sentence(
         path,
         refused_name(path, error.chain()),
@@ -306,6 +322,9 @@ fn refused_name<'a>(
 pub fn describe_save_error(path: &Path, error: &(dyn std::error::Error + 'static)) -> String {
     tracing::debug!("cannot save {}: {error}", path.display());
     let chain = std::iter::successors(Some(error), |e| e.source());
+    if let Some(sentence) = not_kept(chain.clone()) {
+        return sentence;
+    }
     save_sentence(
         path,
         refused_name(path, chain.clone()),
@@ -629,6 +648,22 @@ mod tests {
         );
     }
 
+    /// A new file with more in it than should go along: where, whoever wrote it.
+    #[test]
+    fn a_file_that_was_not_kept_says_what_is_in_it() {
+        let path = Path::new("/x/a.baez");
+        let refused = || ProjectError::NotKept("project.json".into());
+        let packed = PackageError::from(refused());
+        let errors = [
+            describe_save_error(path, &packed),
+            describe_save(path, &anyhow::Error::new(packed).context("saving")),
+            describe_save(path, &anyhow::Error::new(refused())),
+        ];
+        for said in errors {
+            assert_eq!(said, tr(NOT_KEPT).replace("{what}", "project.json"));
+        }
+    }
+
     #[test]
     fn every_sentence_has_chinese() {
         crate::register_words();
@@ -649,6 +684,7 @@ mod tests {
             "There is not enough space to save “{file}”.",
             "“{file}” could not be saved.",
             super::LAST_COPY,
+            NOT_KEPT,
             "“{file}” is in use by another program. Close it there, then save again.",
             "The name “{name}” is too long. Save the project under a shorter name.",
             "The path “{file}” is too long. Save it in a shorter folder or under a shorter name.",

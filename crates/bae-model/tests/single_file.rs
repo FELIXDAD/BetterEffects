@@ -493,6 +493,7 @@ fn copying_footage_in_reports_and_can_be_stopped() {
     let job = WriteJob {
         progress: Some(&progress),
         cancel: Some(&stop),
+        ..WriteJob::default()
     };
     let contents = p.contents().embed(assets);
     assert!(matches!(

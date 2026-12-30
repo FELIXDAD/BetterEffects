@@ -12,6 +12,15 @@ fn key(parent: &PrimPath) -> String {
     format!("{PREFIX}{parent}")
 }
 
+/// Gives the children of `parent` the order they have in `children`.
+pub(crate) fn in_order(parent: &PrimPath, children: &[PrimPath]) -> Op {
+    let names: Vec<&str> = children.iter().map(PrimPath::name).collect();
+    Op::SetMeta {
+        key: key(parent),
+        value: Some(serde_json::to_string(&names).expect("child names")),
+    }
+}
+
 /// Decoded once on write or load, shared with playback. The usual case
 /// (no interleaved parents) needs no allocation or parsing in Stage::children.
 #[derive(Clone, Default)]

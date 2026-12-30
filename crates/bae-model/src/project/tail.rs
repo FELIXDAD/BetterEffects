@@ -1478,8 +1478,8 @@ pub(super) mod tests {
             cancel: Option<&AtomicBool>,
         ) -> Result<(), ProjectError> {
             let job = WriteJob {
-                progress: None,
                 cancel,
+                ..WriteJob::default()
             };
             let saved = self.project.contents().embed(assets).write(path, job)?;
             self.project.saved(&saved);
@@ -2025,6 +2025,7 @@ pub(super) mod tests {
             let job = WriteJob {
                 progress: Some(&sleep),
                 cancel: Some(&stop),
+                ..WriteJob::default()
             };
             let saved = contents.write(&path, job);
             assert!(slept.load(Ordering::Acquire));

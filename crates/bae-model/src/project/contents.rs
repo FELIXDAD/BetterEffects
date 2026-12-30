@@ -69,6 +69,9 @@ pub(super) struct Origin {
     pub inode: Option<super::Inode>,
 }
 
+/// Looks at a file that was written ([`WriteJob::look`]).
+pub type Look<'a> = &'a (dyn Fn(&Path) -> Result<(), ProjectError> + Sync);
+
 /// How a write reports and is stopped.
 #[derive(Clone, Copy, Default)]
 pub struct WriteJob<'a> {
@@ -76,6 +79,9 @@ pub struct WriteJob<'a> {
     pub progress: Option<CopyProgress<'a>>,
     /// Set to stop: nothing is replaced, [`ProjectError::Cancelled`].
     pub cancel: Option<&'a AtomicBool>,
+    /// Looks at a new file, complete but under another name, before it takes its own. With an
+    /// error nothing is replaced.
+    pub look: Option<Look<'a>>,
 }
 
 impl WriteJob<'_> {
@@ -347,7 +353,8 @@ impl ProjectContents {
             }
             let written = self
                 .write_container(Target::New(&tmp), &id, &theirs, job)
-                .and_then(|w| fault_point().map(|()| w));
+                .and_then(|w| fault_point().map(|()| w))
+                .and_then(|w| job.look.map_or(Ok(()), |look| look(&tmp)).map(|()| w));
             let written = match written {
                 Ok(w) => w,
                 Err(e) => {

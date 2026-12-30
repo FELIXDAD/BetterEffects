@@ -32,6 +32,7 @@
 //!
 //! This crate has no GPU, window or platform dependencies.
 
+mod clean;
 pub mod collect;
 pub mod commands;
 mod companions;
@@ -49,7 +50,7 @@ mod usage;
 pub use collect::{AssetEntry, AssetKind, CollectOptions, FontUse, Inventory, SequencePattern};
 pub use container::{EntryReader, PackageReader, PackagedEntry};
 pub use embed::LeftOut;
-pub use error::PackageError;
+pub use error::{NOT_KEPT, PackageError};
 pub use fonts::{Embedding, FontFile, FontFinder, install_font_finder, installed_font_finder};
 pub use pack::{
     FontPolicy, OpenedProject, PackOptions, PackSource, TrimMode, TrimOptions, UnpackReport,
@@ -57,7 +58,7 @@ pub use pack::{
 };
 pub use report::{
     AssetReport, AssetStatus, FontReport, FontStatus, PackageReport, PackageStats, ReportKind,
-    TrimReport, Warning, WarningCode,
+    SaysFolder, TrimReport, Warning, WarningCode,
 };
 pub use resolve::{
     AssetLocation, AssetLocator, FileSource, FoundVia, Relink, RelinkPlan, plan_relink,

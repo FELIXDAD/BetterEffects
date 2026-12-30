@@ -190,6 +190,7 @@ impl Job {
         write(WriteJob {
             progress: Some(&copied),
             cancel: Some(&self.progress.cancel),
+            ..WriteJob::default()
         })
     }
 

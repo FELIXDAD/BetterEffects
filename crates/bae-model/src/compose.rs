@@ -477,6 +477,61 @@ impl Stage {
         }
     }
 
+    /// What the sublayers that are shown say, as if one of them said it all: every prim that
+    /// is seen, with the strongest opinion about each thing. Not what that covers, nor what is
+    /// said about prims that are gone. A reference stays one ([`Stage::flatten`] resolves it),
+    /// and with it what changes something that comes through it: an `over`, a property that is
+    /// to have nothing.
+    pub(crate) fn as_one(&self) -> Vec<PrimTree> {
+        self.children_as_one(&PrimPath::root(), false)
+    }
+
+    /// `refers`: the prims come through a reference, or may.
+    fn children_as_one(&self, parent: &PrimPath, refers: bool) -> Vec<PrimTree> {
+        let mut children = self.children(parent);
+        children.retain(|c| self.shown_sublayers().any(|l| l.spec(c).is_some()));
+        if refers {
+            // (What they change may be in a project that is not there now.)
+            for over in self.shown_sublayers().flat_map(|l| l.children(parent)) {
+                if !children.contains(&over) {
+                    children.push(over);
+                }
+            }
+        }
+        let one = |path: &PrimPath| self.prim_as_one(path, refers);
+        children.iter().map(one).collect()
+    }
+
+    fn prim_as_one(&self, path: &PrimPath, refers: bool) -> PrimTree {
+        let specs: Vec<&PrimSpec> = self
+            .shown_sublayers()
+            .filter_map(|layer| layer.spec(path))
+            .collect();
+        let references = self.local_references(path.as_str()).unwrap_or_default();
+        let refers = refers || !references.is_empty();
+        let mut attrs = crate::AttrMap::new();
+        for spec in &specs {
+            for (name, said) in &spec.attrs {
+                attrs.entry(name.clone()).or_insert_with(|| said.clone());
+            }
+        }
+        if !refers {
+            attrs.retain(|_, said| !said.is_nothing());
+        }
+        let def = specs.iter().any(|s| s.specifier == Specifier::Def);
+        PrimTree {
+            name: path.name().to_owned(),
+            // (Every field by name: whoever adds one decides whether it goes along.)
+            spec: PrimSpec {
+                specifier: if def { Specifier::Def } else { Specifier::Over },
+                prim_type: specs.iter().find_map(|s| s.prim_type.clone()),
+                attrs,
+                references: references.to_vec(),
+            },
+            children: self.children_as_one(path, refers),
+        }
+    }
+
     // ---- change propagation ----
 
     /// Add the changes that referencing prims see (same-project references, nested).
