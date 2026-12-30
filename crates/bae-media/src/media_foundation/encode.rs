@@ -128,6 +128,10 @@ impl EncoderFormat for MfWriterFormat {
         }
         let input = if settings.bit_depth > 8 {
             VideoInput::P010
+        } else if settings.codec == VideoCodec::H264 {
+            // Use the same matrix and rounding as VideoToolbox. Letting
+            // the sink convert RGB loses levels even on a grey ramp.
+            VideoInput::LimitedNv12
         } else {
             VideoInput::Bgra
         };
@@ -149,6 +153,7 @@ pub(super) struct Writer {
     stream: u32,
     settings: EncodeSettings,
     video_input: VideoInput,
+    nv12: Vec<u8>,
     frames: u64,
 }
 
@@ -273,7 +278,19 @@ impl Writer {
             if let Some(dir) = settings.path.parent().filter(|p| !p.as_os_str().is_empty()) {
                 std::fs::create_dir_all(dir).map_err(|e| MediaError::io(dir, e))?;
             }
-            let open = |constant: bool| -> Result<_, MediaError> {
+            let hd = settings.width <= 1920
+                && settings.height <= 1080
+                && settings.frame_rate.as_f64() <= 30.0
+                && bit_rate <= 50_000_000;
+            let start_writer = |constant: bool, high: bool| -> Result<_, MediaError> {
+                if high {
+                    output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+                    // Match the HD preset. For larger pictures, rates or unusual
+                    // aspect ratios the MFT selects the required level (Annex A).
+                    if hd {
+                        output.SetUINT32(&MF_MT_MPEG2_LEVEL, eAVEncH264VLevel4_1.0 as u32)?;
+                    }
+                }
                 let writer: IMFSinkWriter = platform
                     .open_url(&CLSID_MFSinkWriter, &settings.path, &attrs)
                     .map_err(|e| write_error(&settings.path, e))?;
@@ -299,6 +316,27 @@ impl Writer {
                         Err(write_error(&settings.path, error))
                     }
                 }
+            };
+            // The sink caches the parameter sets as soon as the encoder is
+            // connected. Changing entropy coding or B pictures afterwards
+            // can leave stale headers. Keep the profile's negotiated settings
+            // and retry with device defaults if High cannot be opened.
+            let open = |constant| -> Result<_, MediaError> {
+                if settings.codec == VideoCodec::H264 {
+                    match start_writer(constant, true) {
+                        Ok(writer) => return Ok(writer),
+                        Err(error) => {
+                            tracing::warn!(
+                                "H.264 High unavailable ({error}), using device defaults"
+                            );
+                            let _ = output.DeleteItem(&MF_MT_MPEG2_PROFILE);
+                            if hd {
+                                let _ = output.DeleteItem(&MF_MT_MPEG2_LEVEL);
+                            }
+                        }
+                    }
+                }
+                start_writer(constant, false)
             };
             // AE's Bitrate Encoding ▸ CBR.
             let mut constant = settings.constant_bit_rate && settings.bit_rate.is_some();
@@ -330,6 +368,7 @@ impl Writer {
                     ..settings.clone()
                 },
                 video_input,
+                nv12: Vec::new(),
                 frames: 0,
             })
         }
@@ -568,6 +607,28 @@ impl Encoder for Writer {
             return self.write_video(&data);
         }
         let frame = convert_frame_cow(frame, PixelFormat::Bgra8, AlphaMode::Opaque);
+        if self.video_input == VideoInput::LimitedNv12 {
+            let stride = frame.width as usize;
+            let pixels = stride * frame.height as usize;
+            let mut data = std::mem::take(&mut self.nv12);
+            data.resize(pixels * 3 / 2, 0);
+            let (luma, chroma) = data.split_at_mut(pixels);
+            crate::yuv::nv12_from_bgra(
+                &frame.data,
+                stride * 4,
+                [frame.width, frame.height],
+                self.settings.color.movie_matrix(),
+                crate::yuv::Nv12 {
+                    luma,
+                    chroma,
+                    luma_stride: stride,
+                    chroma_stride: stride,
+                },
+            );
+            let result = self.write_video(&data);
+            self.nv12 = data;
+            return result;
+        }
         self.write_video(&frame.data)
     }
 
@@ -586,14 +647,22 @@ impl Encoder for Writer {
             self.abort();
             return Err(error);
         }
+        let path = self.settings.path.clone();
+        let frames = self.frames;
+        let h264 = self.settings.codec == VideoCodec::H264;
+        drop(self);
+        if h264 && frames > 0 {
+            crate::mp4::add_reorder_edit(&path).map_err(|e| MediaError::write(&path, e))?;
+        }
+        let bytes = std::fs::metadata(&path)
+            .map_err(|e| MediaError::io(&path, e))?
+            .len();
         Ok(EncodeOutput {
-            files: vec![self.settings.path.clone()],
-            frames: self.frames,
+            files: vec![path],
+            frames,
             stats: crate::EncodeStats {
                 threads: 1,
-                bytes: std::fs::metadata(&self.settings.path)
-                    .map_err(|e| MediaError::io(&self.settings.path, e))?
-                    .len(),
+                bytes,
                 ..Default::default()
             },
         })
@@ -695,6 +764,35 @@ mod tests {
         settings.bit_rate = Some(16_000_000);
         settings.constant_bit_rate = true;
         Some(settings)
+    }
+
+    #[test]
+    fn h264_high_keeps_the_first_and_last_presentation_times() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("high.mp4");
+        let Some(mut settings) = held(path.clone(), 640, 360) else {
+            return;
+        };
+        settings.constant_bit_rate = false;
+        settings.frame_rate = crate::FrameRate::new(25, 1);
+        settings.bit_rate = Some(15_000_000);
+        let mut writer = Writer::new(&settings, VideoInput::Bgra).unwrap();
+        // End between anchor frames so that finalization has to drain the encoder.
+        for n in 0..11 {
+            writer.write_video(&vec![n * 20; 640 * 360 * 4]).unwrap();
+        }
+        Box::new(writer).finish().unwrap();
+        let moov = crate::mp4::read_moov(&path).unwrap();
+        let mut times: Vec<_> = crate::mp4::video_samples(&moov)
+            .unwrap()
+            .map(|s| s.presentation)
+            .collect();
+        times.sort_unstable();
+        assert_eq!(times, (0..11).map(|i| i * 400_000).collect::<Vec<_>>());
+        let stsd =
+            crate::mp4::find_path(&moov, &[b"trak", b"mdia", b"minf", b"stbl", b"stsd"]).unwrap();
+        let avcc = crate::mp4::find(&stsd[8 + 8 + 78..], b"avcC").unwrap();
+        assert_eq!(avcc[1], eAVEncH264VProfile_High.0 as u8);
     }
 
     #[test]
