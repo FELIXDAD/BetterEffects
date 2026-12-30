@@ -5897,6 +5897,25 @@ mod tests {
         assert_eq!(log.entries()[1].origin, bae_model::EventOrigin::Undo);
     }
 
+    #[test]
+    fn history_jumps_preserve_each_undo_and_discard_a_redo_branch() {
+        let mut doc = Document::new(None);
+        for name in ["/A", "/B", "/C", "/D"] {
+            create(&mut doc, name);
+        }
+        let jump = |id: &str| Invocation::with_params(id, serde_json::json!({"history_steps": 3}));
+        doc.run(&jump(ids::UNDO));
+        assert!(has(&doc, "/A") && !has(&doc, "/B"));
+        doc.run(&jump(ids::REDO));
+        assert!(has(&doc, "/D"));
+        doc.run(&Invocation::new(ids::UNDO));
+        assert!(has(&doc, "/C") && !has(&doc, "/D"));
+        create(&mut doc, "/E");
+        assert!(doc.undo_state().1.is_none());
+        doc.run(&Invocation::new(ids::REDO));
+        assert!(!has(&doc, "/D"));
+    }
+
     /// Edit ▸ Purge ▸ Undo: nothing left to undo or redo, the project stays.
     #[test]
     fn clear_undo_forgets_the_steps_and_the_history() {
