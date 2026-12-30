@@ -1,0 +1,10 @@
+# 0.2.11, candidate 2: updates (#3162), the two .aep places, the downloads
+l b m | -p bae-platform --lib curl
+l b m | -p bae-update
+l b m | -p bae-market
+l b m | -p bae-interop-ae
+l b m | -p bae-media --lib
+l b m | -p bae-media --test decoder_component
+l b m | -p bae-cep
+l b m | -p bae-ui-market
+l b m | -p bae-platform
