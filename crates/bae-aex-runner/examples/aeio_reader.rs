@@ -347,6 +347,9 @@ unsafe fn attach(
 
 unsafe extern "C" fn flatten(data: Basic, spec: Spec, output: *mut ae::AEIO_Handle) -> i32 {
     event("FlattenOptions", "");
+    if output.is_null() {
+        return BAD;
+    }
     // SAFETY: the host supplies the spec and a writable handle slot.
     unsafe {
         *output = null_mut();
@@ -463,11 +466,14 @@ unsafe extern "C" fn draw(
         let (p, w) = (&*params, &mut *world);
         let t = p.tr;
         let r = p.required_region;
+        let (quality, scale, duration) = (p.qual, p.rs, p.duration);
+        let (abort, progress) = (p.inter.abort0.is_some(), p.inter.progress0.is_some());
+        let world_flags = w.world_flags;
         let (width, height, stride) = (w.width, w.height, w.rowbytes);
         event(
             "DrawSparseFrame",
             &format!(
-                "{}/{} {width}x{height} stride={stride} region={r:?}",
+                "{}/{} {width}x{height} stride={stride} region={r:?} quality={quality} scale={scale:?} duration={duration:?} abort={abort} progress={progress} flags={world_flags}",
                 t.value, t.scale
             ),
         );
