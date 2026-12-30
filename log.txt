@@ -1,0 +1,278 @@
+OF f9e973866c88d1717c64ac919913bb2de640ad17
+warning: unused variable: `now`
+    --> crates\bae-render\src\export.rs:2831:33
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates\bae-render\src\export.rs:2831:45
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates\bae-render\src\color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates\bae-render\src\color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates\bae-render\src\source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates\bae-render\src\source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8m 58s
+     Running unittests src\lib.rs (target\debug\build\bae-text/561639cf11006893\out\bae_text-561639cf11006893.exe)
+
+running 46 tests
+test look::tests::animated_text_costs ... ignored, benchmark
+
+test result: ok. 45 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 8.51s
+
+     Running tests\ae_layouts.rs (target\debug\build\bae-text/1ca352ce671a03af\out\ae_layouts-1ca352ce671a03af.exe)
+
+running 4 tests
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests\ae_styles.rs (target\debug\build\bae-text/571e3247ca52ccd3\out\ae_styles-571e3247ca52ccd3.exe)
+
+running 1 test
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+
+     Running tests\animators.rs (target\debug\build\bae-text/0af6a0c75606a8e9\out\animators-0af6a0c75606a8e9.exe)
+
+running 12 tests
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\cpu.rs (target\debug\build\bae-text/18c7de28f9d1f411\out\cpu-18c7de28f9d1f411.exe)
+
+running 5 tests
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+
+     Running tests\font_fallback.rs (target\debug\build\bae-text/1e4d2b78f31505b3\out\font_fallback-1e4d2b78f31505b3.exe)
+
+running 3 tests
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests\fonts_later.rs (target\debug\build\bae-text/a39b7136a9c39f92\out\fonts_later-a39b7136a9c39f92.exe)
+
+running 1 test
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests\gpu.rs (target\debug\build\bae-text/af7437d21402b2d6\out\gpu-af7437d21402b2d6.exe)
+
+running 17 tests
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+
+     Running tests\layout.rs (target\debug\build\bae-text/7b0352e2fcbc0c8b\out\layout-7b0352e2fcbc0c8b.exe)
+
+running 20 tests
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests\named_instances.rs (target\debug\build\bae-text/7465f434f13e6652\out\named_instances-7465f434f13e6652.exe)
+
+running 4 tests
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src\lib.rs (target\debug\build\bae-vector/fc2b4d4a4b64c308\out\bae_vector-fc2b4d4a4b64c308.exe)
+
+running 60 tests
+
+test result: ok. 60 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests\cpu.rs (target\debug\build\bae-vector/d3e3f8b45f554999\out\cpu-d3e3f8b45f554999.exe)
+
+running 5 tests
+test vello_gpu_stages ... ignored, diagnostic: may crash the process on software adapters
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests\cuts.rs (target\debug\build\bae-vector/fa32ace98a6ac87e\out\cuts-fa32ace98a6ac87e.exe)
+
+running 3 tests
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+
+     Running tests\direction.rs (target\debug\build\bae-vector/057860cf8fd31cec\out\direction-057860cf8fd31cec.exe)
+
+running 2 tests
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\effect_parts.rs (target\debug\build\bae-vector/446b82e574caf720\out\effect_parts-446b82e574caf720.exe)
+
+running 4 tests
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests\evaluated.rs (target\debug\build\bae-vector/a9429c1f18c3648f\out\evaluated-a9429c1f18c3648f.exe)
+
+running 3 tests
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+     Running tests\gpu.rs (target\debug\build\bae-vector/2b410fdaa00c47a7\out\gpu-2b410fdaa00c47a7.exe)
+
+running 14 tests
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests\graph.rs (target\debug\build\bae-vector/12bda0b628f4a12c\out\graph-12bda0b628f4a12c.exe)
+
+running 2 tests
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\package.rs (target\debug\build\bae-vector/bfd32b912bc5b400\out\package-bfd32b912bc5b400.exe)
+
+running 1 test
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.06s
+
+     Running tests\plug_in_ink.rs (target\debug\build\bae-vector/ec226623781f9c05\out\plug_in_ink-ec226623781f9c05.exe)
+
+running 1 test
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+     Running tests\shape_operators.rs (target\debug\build\bae-vector/3b38e1e73e5954ee\out\shape_operators-3b38e1e73e5954ee.exe)
+
+running 9 tests
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+   Doc-tests bae_text
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests bae_vector
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+### EXIT 0
+total 69580
+-rwxr-xr-x 1 runneradmin 197121 21041152 Dec 30 02:25 bae_vector.exe
+-rwxr-xr-x 1 runneradmin 197121 37016064 Dec 30 02:25 gpu-1.exe
+-rwxr-xr-x 1 runneradmin 197121 13187584 Dec 30 02:25 gpu-2.exe
+284d14cf4774a6f41bd5ab467c999e431bee7d707b7c54b744a1f3142a8541ff *bae_vector.exe
+0bc7c2562ad815172e493a55c04eab45d61dd2909c665c6f111267491ee71a81 *gpu-1.exe
+18bf9cd58b7ec5c5afbaa22b7cbbc01e13a56e90aa1f696874c33c94d3937593 *gpu-2.exe
+### cargo test --locked --no-fail-fast -p bae-effects --test adjustment_edges --test adjustment_modes --test grown_pictures --test distort --test covered --test ink --test whole_layers
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 47s
+     Running tests\adjustment_edges.rs (target\debug\build\bae-effects/73e4e44367018763\out\adjustment_edges-73e4e44367018763.exe)
+
+running 5 tests
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.79s
+
+     Running tests\adjustment_modes.rs (target\debug\build\bae-effects/e0c898d317a0f0f0\out\adjustment_modes-e0c898d317a0f0f0.exe)
+
+running 6 tests
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.83s
+
+     Running tests\covered.rs (target\debug\build\bae-effects/b6db1ffd263193e8\out\covered-b6db1ffd263193e8.exe)
+
+running 1 test
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.33s
+
+     Running tests\distort.rs (target\debug\build\bae-effects/2328f1b09a850689\out\distort-2328f1b09a850689.exe)
+
+running 21 tests
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.47s
+
+     Running tests\grown_pictures.rs (target\debug\build\bae-effects/2c16c371fb0433e0\out\grown_pictures-2c16c371fb0433e0.exe)
+
+running 2 tests
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.48s
+
+     Running tests\ink.rs (target\debug\build\bae-effects/13602ce73d831e69\out\ink-13602ce73d831e69.exe)
+
+running 9 tests
+test a_part_is_that_part_of_the_whole has been running for over 60 seconds
+test a_part_is_that_part_of_the_whole_2 has been running for over 60 seconds
+test a_part_is_that_part_of_the_whole_3 has been running for over 60 seconds
+test an_input_cropped_to_the_ink_draws_the_same has been running for over 60 seconds
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 190.33s
+
+     Running tests\whole_layers.rs (target\debug\build\bae-effects/19bcbf24a9235ad3\out\whole_layers-19bcbf24a9235ad3.exe)
+
+running 23 tests
+test what_is_still_is_not_drawn_again ... ignored, timing
+test what_it_saves ... ignored, timing
+test what_the_usual_blurs_save ... ignored, timing
+
+test result: ok. 20 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 85.58s
+
+### EXIT 0
+### cargo test --locked --no-fail-fast -p bae-render --lib --test render --test effect_inputs
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 15s
+     Running unittests src\lib.rs (target\debug\build\bae-render/a851778b962476d5\out\bae_render-a851778b962476d5.exe)
+
+running 197 tests
+test assets::tests::comp_sound_cost ... ignored, a measurement
+test cache::tests::finding_the_frames_an_edit_changes ... ignored, timing
+test large_data_tests::large_data_costs ... ignored, a measurement
+test mask::tests::feather_outlines_cost ... ignored, benchmark
+survey frame, 8-bit premultiplied: 0 of 8294400 pixels (0.0000 %) differ, by up to 0/255
+survey frame, 8-bit straight: 0 of 8294400 pixels (0.0000 %) differ, by up to 0/255
+survey frame: 0 of 8294400 pixels differ, by up to 0
+
+test result: ok. 193 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 62.46s
+
+     Running tests\effect_inputs.rs (target\debug\build\bae-render/18fc7498a7fade33\out\effect_inputs-18fc7498a7fade33.exe)
+
+running 20 tests
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.49s
+
+     Running tests\render.rs (target\debug\build\bae-render/f85cfb45af24061a\out\render-f85cfb45af24061a.exe)
+
+running 34 tests
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.15s
+
+### EXIT 0
+DONE
