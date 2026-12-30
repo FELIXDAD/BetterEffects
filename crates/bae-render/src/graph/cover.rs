@@ -157,7 +157,7 @@ impl Builder<'_, '_> {
             cover.hidden[index] = !cover.parts.is_empty()
                 && (placed.extent(layer))
                     .is_some_and(|extent| cover.hides(index, &extent.intersect(&region)))
-                && !self.draws_around(comp, layer, placed.size, scale);
+                && !self.draws_around(comp, layer, &placed, scale);
             if !fills || cover.hidden[index] {
                 continue;
             }
@@ -336,7 +336,7 @@ impl Builder<'_, '_> {
     /// Where `layer` lies, if it is a plain picture that is not turned and its
     /// effects leave each pixel in its place; `None` when that is only known once
     /// it is planned.
-    fn placed(&mut self, layer: &RenderLayer, scale: f64) -> Option<Placed> {
+    pub(super) fn placed(&mut self, layer: &RenderLayer, scale: f64) -> Option<Placed> {
         let m = layer.transform.matrix2;
         if layer.quality != bae_anim::LayerQuality::Best
             || layer.bicubic
@@ -390,15 +390,16 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// Whether an effect of `layer`, a picture of `size`, also draws outside it, like
+    /// Whether an effect of `layer`, which lies at `placed`, also draws outside it, like
     /// a shadow.
-    fn draws_around(
+    pub(super) fn draws_around(
         &self,
         comp: &RenderComp,
         layer: &RenderLayer,
-        size: [u32; 2],
+        placed: &Placed,
         scale: f64,
     ) -> bool {
+        let size = placed.size;
         let content = Rect::from_size(f64::from(size[0]), f64::from(size[1]));
         let frame = self.effect_frame(comp, layer, content.round_out(), scale);
         let rect = units(&content, scale);
@@ -439,9 +440,9 @@ impl Builder<'_, '_> {
 }
 
 /// A plain picture in the texels of the composite ([`Builder::placed`]).
-struct Placed {
+pub(super) struct Placed {
     /// In the layer's pixels.
-    size: [u32; 2],
+    pub(super) size: [u32; 2],
     /// Its corners, from the centre of the first texel.
     from: [f64; 2],
     to: [f64; 2],
@@ -461,7 +462,7 @@ impl Placed {
 
     /// The texels `layer` draws into at most, without what its effects draw around
     /// it; `None` when that is only known once it is planned.
-    fn extent(&self, layer: &RenderLayer) -> Option<IRect> {
+    pub(super) fn extent(&self, layer: &RenderLayer) -> Option<IRect> {
         let collapsed = matches!(layer.content, LayerContent::Comp(_)) && collapses(layer);
         if layer.blend_mode.is_stencil() || collapsed {
             return None;
@@ -487,7 +488,7 @@ fn whole(size: [u32; 2], scale: f64) -> bool {
 }
 
 /// Whether the layer is drawn in the frame at all.
-fn shows(layer: &RenderLayer) -> bool {
+pub(super) fn shows(layer: &RenderLayer) -> bool {
     layer.visible && layer.active
 }
 

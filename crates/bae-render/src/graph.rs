@@ -56,6 +56,8 @@ mod cover;
 pub use cover::{Layers, ShownSoon, Upcoming};
 pub mod layer_styles;
 mod model_samples;
+mod shared;
+mod shown;
 mod under;
 
 use std::hash::{Hash, Hasher};
@@ -1304,6 +1306,12 @@ pub trait SourceResolver {
     fn is_still(&mut self, _layer: &PrimPath, _content: u64, _shown: IRect) -> bool {
         false
     }
+
+    /// The bytes a picture may take that stays from where an effect reads it until its layer
+    /// is drawn. The same from frame to frame, so that they look the same.
+    fn room_for_whole(&self) -> u64 {
+        u64::MAX
+    }
 }
 
 /// A resolver without footage or providers (solids and nested comps only).
@@ -2251,6 +2259,10 @@ struct Builder<'a, 'f> {
     soon: Option<Option<ShownSoon>>,
     /// The layer the matte planned next is for.
     cut: Option<Cut>,
+    /// Of the comp whose layers are planned.
+    readers: shown::Readers,
+    /// Of the same comp.
+    mattes: shared::Shared,
     /// How the layer is drawn whose effects are planned.
     drawing: Option<Drawing>,
     /// Plan up to this effect only: what it gets.
@@ -2475,6 +2487,8 @@ impl<'a, 'f> Builder<'a, 'f> {
             ahead: None,
             soon: None,
             cut: None,
+            readers: Default::default(),
+            mattes: Default::default(),
             drawing: None,
             until: None,
             ready: Vec::new(),
@@ -2782,8 +2796,11 @@ impl Builder<'_, '_> {
     ) -> Result<NodeId, RenderError> {
         let (entire, reach, measured) = (self.entire, self.reach, self.measured);
         (self.entire, self.reach, self.measured) = (false, IRect::EMPTY, drawn_only);
+        let readers = std::mem::take(&mut self.readers);
+        let mattes = std::mem::take(&mut self.mattes);
         let node =
             self.plan_composite(comp, first_layer, rect, scale, depth, cacheable, drawn_only);
+        (self.readers, self.mattes) = (readers, mattes);
         (self.entire, self.reach, self.measured) = (entire, reach, measured);
         node
     }
@@ -2909,6 +2926,8 @@ impl Builder<'_, '_> {
         let split_hairs = split_hairs.map(|i| i + first_layer);
         let gentle = |index: usize| split_hairs.is_none_or(|top| index <= top);
         let cover = self.cover(comp, first_layer, region, scale);
+        self.readers = self.readers(comp, &cover.hidden, region, scale);
+        self.mattes = self.shared_mattes(comp, &cover.hidden, region, scale);
         if cover.all.is_none()
             && let Some(sky) = self.sky_op(comp, region, scale, depth)?
         {
@@ -4606,6 +4625,8 @@ impl Builder<'_, '_> {
             false => ink,
         }];
         let mut input_all = Vec::with_capacity(effects.len());
+        // Whether one gets less than all of the layer, and makes another picture of that.
+        let mut of_less = false;
         for (effect, instance) in &effects {
             input_all.push(uncropped);
             let table = effect
@@ -4641,6 +4662,7 @@ impl Builder<'_, '_> {
             let under = support.is_some() && under(effect);
             let alone = effect.gets_only_ink() && !under
                 || within && effect.ink_output(&params, *input).is_none();
+            of_less |= alone && *input != uncropped;
             let from_ink = if *input == uncropped || under {
                 None
             } else if alone || within {
@@ -4782,6 +4804,7 @@ impl Builder<'_, '_> {
         // What never changes and moves across the edge of the frame is drawn up to the next
         // lines of a coarse grid: that is the same for many frames, and kept. (On the frame
         // goes no more of it than before.)
+        let all_px = content_px;
         let mut content_px = content_px;
         if roi != layer_bounds
             && (exact || between)
@@ -4823,16 +4846,8 @@ impl Builder<'_, '_> {
             roi = effect.required_input(&params, roi, bounds_chain[i]);
             rois[i] = roi;
         }
-        let has_effects = !effects.is_empty();
-        let roi_px = Rect::new(
-            f64::from(roi.x0) * scale,
-            f64::from(roi.y0) * scale,
-            f64::from(roi.x1) * scale,
-            f64::from(roi.y1) * scale,
-        )
-        .round_out();
-        // Texels per layer pixel the content should be rendered at.
-        let density = match &placement {
+        // Texels per layer pixel the content should be rendered at, for `roi_px` of it.
+        let density_for = |roi_px: IRect| match &placement {
             // Without Continuously Rasterize, AE rasterizes vector footage at
             // its own size, like any footage, and transforms the pixels.
             _ if matches!(&layer.content, LayerContent::Custom(c)
@@ -4844,6 +4859,70 @@ impl Builder<'_, '_> {
             Placement::Affine(t) => source_density(t, scale, roi_px),
             Placement::General { .. } => clamp_density(magnification / scale, scale, roi_px),
         };
+        // An effect of another layer reads all of this one in this frame: shown from that
+        // picture, its effects do not draw a second time.
+        // (In an export each is drawn for itself: that stays the same to the last bit.)
+        let preview = self.purpose == crate::RenderPurpose::Preview;
+        let shown_as = (preview && self.is_read(comp, index, pass)).then(|| {
+            let sight = units(&comp.rect(), scale);
+            shown::Shown {
+                own: units(&content_rect, scale),
+                seen: match &placement {
+                    Placement::Affine(t) if is_invertible(t) => {
+                        units(&comp.rect().transformed_bounds(&t.inverse()), scale)
+                    }
+                    general => placed_bounds(general, layer_bounds, sight, scale)
+                        .and_then(|(_, seen, _)| seen)
+                        .unwrap_or(layer_bounds),
+                },
+                all: layer_bounds,
+                // (Not of a pre-comp: what is drawn of that is cut below to where it has
+                // anything, which the one that is read is not.)
+                same: !matches!(content, Content::Comp(_))
+                    && rois == bounds_chain
+                    && bounds_chain[..effects.len()] == input_all[..],
+                on_texels: at_whole.is_some(),
+                between,
+            }
+        });
+        let framed = !matches!(content, Content::Comp(_)) || !collapses(layer);
+        let decoded = matches!(content, Content::Source(..) | Content::Mix(..));
+        // (Not where it is another picture that shows: of a source as small as it is shown,
+        // or of what the masks leave of the layer.)
+        let another = compact
+            || of_less
+            || !framed
+            || kept.last.is_some()
+            || masked_after.or(hidden_for).is_some()
+            || decoded && density_for(content_rect.round_out()) != 1.0 / scale;
+        // (The two are one node as it is.)
+        let one = |shown: &shown::Shown| shown.same && masks.is_none() && !decoded;
+        let as_read = match &shown_as {
+            Some(shown) if !effects.is_empty() && !another && !one(shown) => {
+                self.as_it_is_read(comp, index, &effects, shown, scale, depth)?
+            }
+            _ => None,
+        };
+        let all_of_comp = as_read.is_none()
+            && framed
+            && matches!(content, Content::Comp(_))
+            && (shown_as.as_ref())
+                .is_some_and(|shown| self.is_read_whole(comp, index, &effects, shown));
+        let (mut effects, mut masks) = (effects, masks);
+        if as_read.is_some() {
+            (effects, masks) = (Vec::new(), None);
+            kept = KeptColors::new(&effects, &frame);
+            content_px = all_px;
+        }
+        let has_effects = !effects.is_empty();
+        let roi_px = Rect::new(
+            f64::from(roi.x0) * scale,
+            f64::from(roi.y0) * scale,
+            f64::from(roi.x1) * scale,
+            f64::from(roi.y1) * scale,
+        )
+        .round_out();
+        let density = density_for(roi_px);
         let placed_stack = placed_source
             .as_ref()
             .and(placed_masks.as_deref())
@@ -4863,7 +4942,8 @@ impl Builder<'_, '_> {
                 })
         };
 
-        let nested = matches!(content, Content::Comp(_)) && collapsed.is_none();
+        let nested =
+            matches!(content, Content::Comp(_)) && collapsed.is_none() && as_read.is_none();
         let nested_input = nested;
         // (One that starts or ends inside a texel leaves it partly transparent.)
         let whole = |size: f64| size % scale == 0.0;
@@ -4888,6 +4968,7 @@ impl Builder<'_, '_> {
         let picture = match &content {
             Content::Source(source, time)
                 if known
+                    && as_read.is_none()
                     && !on_the_comp
                     && placed_source.is_none()
                     && !self.whole_layers
@@ -4909,6 +4990,7 @@ impl Builder<'_, '_> {
             _ => None,
         };
         let mut input = match content {
+            _ if let Some(node) = as_read => OpInput::Image(node),
             Content::Solid { color, rect } => OpInput::Solid { color, rect },
             // The masked layer-space composite draws the solid itself.
             Content::Fill { color, rect } if masked_first => OpInput::Solid { color, rect },
@@ -4969,7 +5051,12 @@ impl Builder<'_, '_> {
                     // (Between texels one of comps in comps is cut, not each: what they
                     // differ by would add up.)
                     let whole = matches!(&placement, Placement::Affine(t) if whole_texels(t, scale).is_some());
-                    let gentle = whole && effects.iter().all(|(e, _)| e.is_gentle());
+                    let gentle =
+                        whole && !all_of_comp && effects.iter().all(|(e, _)| e.is_gentle());
+                    let roi = match all_of_comp {
+                        true => units(&content_rect, scale),
+                        false => roi,
+                    };
                     self.gently(gentle, |b| {
                         b.composited(&nested, Some(&nested), 0, roi, scale, depth + 1, true)
                     })?
@@ -4986,7 +5073,7 @@ impl Builder<'_, '_> {
         };
         let ink = ink.map(|ink| ink.inflate(1).intersect(&bounds_chain[0]));
         let whole = rois.clone();
-        let ink = if exact || between {
+        let ink = if as_read.is_none() && (exact || between) {
             // (In an export a frame does not depend on which one was drawn before, to the
             // last bit. Where a part is not the same it would: only what is another picture
             // in every frame, of which nothing is ever found again, is cut there.)
@@ -5565,7 +5652,8 @@ impl Builder<'_, '_> {
         }))
     }
 
-    /// The matte composite for matte layer `index`, covering at most `needed`.
+    /// The matte composite for matte layer `index`, covering at most `needed`, or what the
+    /// layers that use it need of it together ([`shared::Shared`]).
     fn matte(
         &mut self,
         comp: &RenderComp,
@@ -5591,6 +5679,9 @@ impl Builder<'_, '_> {
         if !matte_layer.active {
             return Ok(None);
         }
+        // For several layers at once, where that is less to draw.
+        let part = self.mattes.part(comp, index, needed);
+        let needed = part.unwrap_or(needed);
         visiting.push(index);
         let before = std::mem::replace(&mut self.reach, IRect::EMPTY);
         // (What the matte differs by adds to what the layer does.)
