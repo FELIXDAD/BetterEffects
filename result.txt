@@ -1,0 +1,5 @@
+win-b: of c6930a6c51d740aa574d4fc30f91ce5dbb892266 (tmp: train 364 of e953f70787a6ddf92c7d4d8197001d8282806c3e), 13:58 UTC
+ok 376s clippy
+ok 238s  -p bae-ui --lib: 229 passed, 0 failed, 0 ignored
+ok 452s  -p bae-ui-motion --lib: 1273 passed, 0 failed, 21 ignored
+win-b: done, 20 minutes, 14:18 UTC
