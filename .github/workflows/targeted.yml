@@ -1,0 +1,46 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  handles:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          sed -i.bak '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+          cat >>Cargo.toml <<'EOF'
+          [profile.test.package.bae-aex-runner]
+          opt-level=3
+          EOF
+          cargo test --locked -p bae-aex-runner --lib -- host_locks_a_readable_plugin_pointer host_rejects_an_unreadable_handle host_handles_ignore a_handle_of_nothing lock_million --nocapture --test-threads=1 2>&1 | tee results/after.txt
+          grep -q 'million 4 current' results/after.txt
+          test "$(grep -ic '0x2e72' results/after.txt)" = 1
+      - run: |
+          set -o pipefail
+          git checkout HEAD^1 -- crates/bae-aex-runner/src/host.rs
+          git fetch --depth 1 origin e2bd24e226fdca4aad68b1c857efde5c82dde821
+          git checkout FETCH_HEAD -- crates/bae-aex-runner/tests/stays.rs
+          cargo clippy --locked -p bae-aex-runner --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+        if: always()
+      - run: |
+          set -o pipefail
+          git restore --source=HEAD --staged --worktree -- Cargo.toml crates
+          git fetch --depth 1 origin ad812d7d2ae1499c1efe3329bdede19958d22878
+          git switch --detach FETCH_HEAD
+          git checkout e2bd24e226fdca4aad68b1c857efde5c82dde821 -- crates/bae-aex-runner/tests/stays.rs
+          git diff --stat HEAD
+          sed -i.bak '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo clippy --locked -p bae-aex-runner -p bae-plugin -p bae-render --no-deps --all-targets -- -D warnings 2>&1 | tee results/clippy-temporal.txt
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: foreign-mac, path: results/*.txt, retention-days: 2 }
