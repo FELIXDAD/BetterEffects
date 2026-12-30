@@ -1,0 +1,21 @@
+name: tmp the window on a mac
+on: { push: { branches: ['tmp/tm-macwalk'] } }
+permissions: { contents: write }
+concurrency: { group: tmp-tm-macwalk, cancel-in-progress: true }
+jobs:
+  walk:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: walks, tells, and waits a while for the next
+        env: { TOKEN: '${{ github.token }}' }
+        run: |
+          set +e; at=$(git rev-parse HEAD); W=/private/tmp/bae-text-mask
+          for round in 1 2 3 4 5 6; do
+            rm -rf $W/keep; bash walk/gm.sh > said.txt 2>&1; tail -60 said.txt
+            rm -rf ../r; mkdir -p ../r; echo "$at" > ../r/of; for f in said.txt $W/keep $W/bae.log $W/mac.out; do cp -r "$f" ../r/ 2>/dev/null; done
+            (cd ../r && git init -q -b out . && git add -A . && git -c user.name=ci -c user.email=ci@example.invalid commit -qm "round $round" && git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" out:refs/heads/tmp/tm-macwalk-out)
+            new=; for i in $(seq 1 150); do new=$(git ls-remote origin refs/heads/tmp/tm-macsrc | cut -f1); [ -n "$new" ] && [ "$new" != "$at" ] && break; new=; sleep 10; done
+            [ -n "$new" ] || break; at=$new; git fetch -q --depth 1 origin "$new" && git checkout -q -f FETCH_HEAD; [ -e walk/stop ] && break
+          done; true
