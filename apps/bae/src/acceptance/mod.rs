@@ -543,7 +543,10 @@ impl Gui {
             _ => {
                 // As `Shell::dispatch`: a failure is explained in the status bar
                 // until the next change.
-                let outcome = match self.doc.run(&inv) {
+                let result = self
+                    .workspace
+                    .run_command(&mut self.doc, self.app.resources(), &inv);
+                let outcome = match result {
                     Outcome::Changed => {
                         // What the step tells its author (a take-over, a
                         // hidden edit), else nothing.
