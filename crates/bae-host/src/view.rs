@@ -14,6 +14,9 @@ use std::sync::Arc;
 /// `project.json` key of the saved view.
 pub const MANIFEST_KEY: &str = "view";
 
+/// Non-rendering cameras indexed by composition path and view slot.
+pub type ViewCameras = Vec<(PrimPath, aep::ViewLens)>;
+
 /// The saved view.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ViewState {
@@ -26,6 +29,9 @@ pub struct ViewState {
     /// Project panel folders. Absent in older files, empty when all are open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_folders: Option<Arc<BTreeSet<PrimPath>>>,
+    /// Current user first. AE files have no user key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cameras: Vec<(Option<u64>, ViewCameras)>,
 }
 
 /// One open composition.
@@ -70,7 +76,17 @@ impl ViewState {
                 })
             })
             .collect();
-        (!shown.is_empty()).then(|| Self {
+        let cameras: ViewCameras = open
+            .cameras
+            .iter()
+            .filter_map(|(id, view)| Some((path(*id)?, *view)))
+            .collect();
+        (!shown.is_empty() || !cameras.is_empty()).then(|| Self {
+            cameras: if cameras.is_empty() {
+                vec![]
+            } else {
+                vec![(None, cameras)]
+            },
             comps: shown,
             active: open.active.and_then(path),
             closed_folders: None,
@@ -87,6 +103,13 @@ impl ViewState {
                 .filter_map(|c| Some((id(&c.path)?, c.time.as_seconds())))
                 .collect(),
             active: self.active.as_ref().and_then(id),
+            cameras: self
+                .cameras
+                .first()
+                .into_iter()
+                .flat_map(|(_, c)| c)
+                .filter_map(|(path, lens)| Some((id(path)?, *lens)))
+                .collect(),
         }
     }
 }
