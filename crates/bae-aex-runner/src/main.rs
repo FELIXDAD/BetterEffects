@@ -858,6 +858,25 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
+            Request::ReadFileFrame { id, size, at, shm } => {
+                // Consume the accompanying descriptor even on a stale input.
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(m) => self.shm = Some(m),
+                        Err(e) => return Reply::Failed(format!("cannot map frame memory: {e}")),
+                    }
+                }
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                let Some(map) = self.shm.as_mut() else {
+                    return Reply::Failed("no frame memory".into());
+                };
+                match files.draw(id, size, at, map) {
+                    Ok(()) => Reply::Rendered,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
             Request::CloseFile(id) => {
                 let Some(files) = &mut self.files else {
                     return Reply::Failed("no file plug-in loaded".into());

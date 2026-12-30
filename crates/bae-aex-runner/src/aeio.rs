@@ -6,15 +6,17 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
 use after_effects_sys as ae;
-use bae_aex_host::ipc::FileInfo;
+use bae_aex_host::ipc::{Depth, FileInfo, FileTime, WORLD_SLACK};
 use bae_aex_host::stay::FileFormat;
 
 use crate::aegp::input::Spec;
+use crate::host::World;
 use crate::{aegp, gaps, general};
 
 // Signed constants on Windows, unsigned on macOS and Linux.
 const INPUT: u32 = ae::AEIO_MFlag_INPUT as _;
 const OUTPUT: u32 = ae::AEIO_MFlag_OUTPUT as _;
+const ALPHA_CONVERTED: i32 = ae::AEIO_DFlags_DID_ALPHA_CONV as _;
 
 struct Module {
     id: ae::AEGP_PluginID,
@@ -211,6 +213,56 @@ impl Formats {
         Ok((id, info))
     }
 
+    /// Read a whole 8-bit frame straight into the caller's mapping.
+    pub fn draw(
+        &self,
+        id: usize,
+        size: [i32; 2],
+        at: FileTime,
+        mapping: &mut [u8],
+    ) -> Result<(), String> {
+        let (index, spec) = self.inputs.get(&id).ok_or("no such AEIO input")?;
+        let module = &self.modules[*index];
+        let draw = module
+            .calls
+            .AEIO_DrawSparseFrame
+            .ok_or("no AEIO_DrawSparseFrame")?;
+        let info = spec.info();
+        let len = info.argb_bytes().ok_or("invalid AEIO frame dimensions")?;
+        if size != info.size || len + WORLD_SLACK > mapping.len() {
+            return Err("AEIO input does not fit the requested world".into());
+        }
+        let params = full_frame(size, at)?;
+        let mut world = World {
+            width: size[0] as u32,
+            height: size[1] as u32,
+            depth: Depth::Eight,
+            origin: [0; 2],
+            pixels: &mut mapping[..len],
+        }
+        .layer();
+        let mut flags = 0;
+        let _doing = crate::crash::doing("AEIO_DrawSparseFrame");
+        // SAFETY: the module and its options stay live and the output has
+        // the described height and padded stride. Only this call writes it.
+        let err = unsafe {
+            draw(
+                &mut module.basic(),
+                spec.handle(),
+                &params,
+                &mut world,
+                &mut flags,
+            )
+        };
+        if err != 0 {
+            return Err(format!("AEIO_DrawSparseFrame failed ({err})"));
+        }
+        if flags & ALPHA_CONVERTED != 0 {
+            return Err("unsupported AEIO alpha conversion".into());
+        }
+        Ok(())
+    }
+
     /// Let the module release its own private options before removing the spec.
     pub fn close(&mut self, id: usize) -> Result<(), String> {
         let (index, spec) = self.inputs.remove(&id).ok_or("no such AEIO input")?;
@@ -234,6 +286,52 @@ impl Formats {
     }
 }
 
+// The parent watches this process and stops an abandoned read. These
+// callbacks do not retain the reader's thread or send progress messages.
+unsafe extern "C" fn keep_reading(_: *mut std::ffi::c_void) -> i32 {
+    0
+}
+
+unsafe extern "C" fn progress(_: *mut std::ffi::c_void, _: i32, _: i32) -> i32 {
+    0
+}
+
+// AE 26.2.1: original dimensions on both sides of each ratio, an empty
+// required region for the full picture, and separate clocks for tr and duration.
+fn full_frame(
+    [width, height]: [i32; 2],
+    at: FileTime,
+) -> Result<ae::AEIO_DrawSparseFramePB, String> {
+    if at.start.0 < 0 || at.start.1 == 0 || at.duration.0 <= 0 || at.duration.1 == 0 {
+        return Err("invalid AEIO frame time".into());
+    }
+    let time = |(value, scale)| ae::A_Time { value, scale };
+    let ratio = |num| ae::A_Ratio {
+        num,
+        den: num as u32,
+    };
+    Ok(ae::AEIO_DrawSparseFramePB {
+        qual: ae::AEIO_Qual_HIGH as _,
+        rs: ae::AEIO_RationalScale {
+            x: ratio(width),
+            y: ratio(height),
+        },
+        tr: time(at.start),
+        duration: time(at.duration),
+        required_region: ae::A_LRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        inter: ae::AEIO_InterruptFuncs {
+            refcon: std::ptr::null_mut(),
+            abort0: Some(keep_reading),
+            progress0: Some(progress),
+        },
+    })
+}
+
 fn file_name(path: &Path) -> Result<(&str, Vec<u16>), String> {
     let path = path
         .to_str()
@@ -247,6 +345,84 @@ impl Drop for Formats {
         while let Some(&id) = self.inputs.keys().next() {
             let _ = self.close(id);
         }
+    }
+}
+
+#[cfg(test)]
+mod draw_tests {
+    use super::*;
+
+    unsafe extern "C" fn measured(
+        _: *mut ae::AEIO_BasicData,
+        _: ae::AEIO_InSpecH,
+        params: *const ae::AEIO_DrawSparseFramePB,
+        world: *mut ae::PF_EffectWorld,
+        flags: *mut i32,
+    ) -> i32 {
+        // SAFETY: this test is called with the runner's borrowed world.
+        unsafe {
+            let (p, w) = (&*params, &mut *world);
+            let r = p.required_region;
+            if (p.tr.value, p.tr.scale) != (2, 24)
+                || (p.duration.value, p.duration.scale) != (1024, 24576)
+                || (p.rs.x.num, p.rs.x.den) != (65, 65)
+                || (p.rs.y.num, p.rs.y.den) != (33, 33)
+                || [r.left, r.top, r.right, r.bottom] != [0; 4]
+                || p.qual != 1
+                || p.inter.abort0.is_none()
+                || p.inter.progress0.is_none()
+                || (w.width, w.height, w.rowbytes, w.world_flags) != (65, 33, 320, 0)
+            {
+                return 1;
+            }
+            *flags = 0;
+            w.data.byte_add(32 * 320).add(64).write(ae::PF_Pixel {
+                alpha: 192,
+                red: 0,
+                green: 0,
+                blue: 255,
+            });
+        }
+        0
+    }
+
+    #[test]
+    fn full_picture_matches_the_request_for_frame_two_in_ae_26() {
+        let spec = Spec::new("three.b3f");
+        let id = spec.handle() as usize;
+        // SAFETY: the same v8 suite as the opener uses. Blank callback
+        // entries are optional. No global registration is needed.
+        let (info, mut calls): (ae::AEIO_ModuleInfo, ae::AEIO_FunctionBlock4) = unsafe {
+            let suite = aegp::suite(b"AEGP IO In Suite\0", 8).unwrap();
+            let io = &*suite.cast::<ae::AEGP_IOInSuite7>();
+            assert_eq!(
+                io.AEGP_SetInSpecDimensions.unwrap()(spec.handle(), 65, 33),
+                0
+            );
+            std::mem::zeroed()
+        };
+        calls.AEIO_DrawSparseFrame = Some(measured);
+        let files = Formats {
+            modules: vec![Module {
+                id: 1,
+                refcon: 0,
+                format: describe(&info).unwrap(),
+                calls,
+            }],
+            inputs: BTreeMap::from([(id, (0, spec))]),
+        };
+        let at = FileTime {
+            start: (2, 24),
+            duration: (1024, 24576),
+        };
+        let mut pixels = vec![37; 320 * 33 + WORLD_SLACK];
+        assert!(files.draw(id, [65, 33], at, &mut pixels[1..]).is_err());
+        files
+            .draw(id, [65, 33], at, &mut pixels)
+            .expect("draw frame two");
+        let offset = 32 * 320 + 64 * 4;
+        assert_eq!(&pixels[offset..offset + 4], &[192, 0, 0, 255]);
+        assert!(pixels[offset + 4..].iter().all(|&b| b == 37));
     }
 }
 
