@@ -2224,7 +2224,8 @@ fn value_control(
             };
             let chosen = popup_field(ui, id, label, text, &options, current);
             if let Some(slot) = lut {
-                let needs_file = current > 4 || current == 2 && filename.is_none();
+                let needs_file = current > 4 && slot.missing_preset(current)
+                    || current == 2 && filename.is_none();
                 if needs_file {
                     ui.label(tr("Load your own LUT"));
                 }
