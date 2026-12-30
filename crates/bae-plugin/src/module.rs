@@ -117,6 +117,7 @@ impl PluginRuntime {
         self.withdrawn.lock().insert(id.to_owned())
     }
 
+    /// Whether this session is blocking the installed version, even with read-only settings.
     pub fn is_withdrawn(&self, id: &str) -> bool {
         self.withdrawn.lock().contains(id)
     }
