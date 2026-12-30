@@ -14,6 +14,7 @@ pub struct WavWriter {
     /// Header bytes before the samples.
     header: u32,
     bytes: u32,
+    aiff: bool,
     scratch: Vec<u8>,
 }
 
@@ -24,6 +25,10 @@ impl WavWriter {
     }
 
     pub fn create_with(path: &Path, rate: u32, channels: u16, pcm: Pcm) -> io::Result<Self> {
+        Self::pcm_file(path,rate,channels,pcm,false)
+    }
+
+    pub(crate) fn pcm_file(path: &Path,rate:u32,channels:u16,pcm:Pcm,aiff:bool)->io::Result<Self>{
         let dir = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -44,6 +49,20 @@ impl WavWriter {
             .checked_mul(u32::from(align))
             .filter(|r| *r > 0)
             .ok_or_else(|| io::Error::other("Invalid WAV sample rate"))?;
+        if aiff {
+            if pcm.is_float() { return Err(io::Error::other("AIFF needs integer PCM")); }
+            out.write_all(b"FORM\0\0\0\0AIFFCOMM\0\0\0\x12")?;
+            out.write_all(&channels.to_be_bytes())?;
+            out.write_all(&[0;4])?;
+            out.write_all(&pcm.bits().to_be_bytes())?;
+            // AIFF stores the sample rate as an 80-bit extended float.
+            let exp = 31 - rate.leading_zeros();
+            out.write_all(&(16383 + exp as u16).to_be_bytes())?;
+            out.write_all(&(u64::from(rate) << (63-exp)).to_be_bytes())?;
+            out.write_all(b"SSND")?;
+            out.write_all(&[0;12])?;
+            return Ok(Self{out,path:path.to_owned(),channels,pcm,header:54,bytes:0,aiff,scratch:Vec::new()});
+        }
         out.write_all(b"RIFF\0\0\0\0WAVEfmt ")?;
         // Float data: WAVE_FORMAT_IEEE_FLOAT with an empty extension and the
         // `fact` chunk it requires.
@@ -67,6 +86,7 @@ impl WavWriter {
             pcm,
             header: if float { 58 } else { 44 },
             bytes: 0,
+            aiff,
             scratch: Vec::new(),
         })
     }
@@ -87,12 +107,17 @@ impl WavWriter {
             return Err(io::Error::other("PCM data exceeds the RIFF size limit"));
         }
         self.scratch.clear();
-        if self.pcm == Pcm::Int8 {
+        if self.pcm == Pcm::Int8 && !self.aiff {
             // WAV's 8-bit samples are unsigned.
             self.scratch
                 .extend(samples.iter().map(|&s| (pcm::int(s, 8) + 128) as u8));
         } else {
             self.pcm.write(samples, &mut self.scratch);
+            if self.aiff {
+                for sample in self.scratch.chunks_exact_mut(self.pcm.bytes() as usize) {
+                    sample.reverse();
+                }
+            }
         }
         self.out.write_all(&self.scratch)?;
         self.bytes = bytes as u32;
@@ -100,6 +125,18 @@ impl WavWriter {
     }
 
     pub fn finish(mut self) -> io::Result<u64> {
+        if self.aiff {
+            let pad = self.bytes % 2;
+            if pad != 0 { self.out.write_all(&[0])?; }
+            let frames = self.bytes / u32::from(self.channels * self.pcm.bytes());
+            self.out.seek(SeekFrom::Start(4))?;
+            self.out.write_all(&(self.bytes + self.header + pad - 8).to_be_bytes())?;
+            self.out.seek(SeekFrom::Start(22))?;
+            self.out.write_all(&frames.to_be_bytes())?;
+            self.out.seek(SeekFrom::Start(42))?;
+            self.out.write_all(&(self.bytes+8).to_be_bytes())?;
+            self.bytes += pad;
+        } else {
         self.out.seek(SeekFrom::Start(4))?;
         self.out
             .write_all(&(self.bytes + self.header - 8).to_le_bytes())?;
@@ -110,6 +147,7 @@ impl WavWriter {
         }
         self.out.seek(SeekFrom::Start(u64::from(self.header) - 4))?;
         self.out.write_all(&self.bytes.to_le_bytes())?;
+        }
         self.out.flush()?;
         let temp = self.out.into_inner().map_err(|e| e.into_error())?;
         temp.persist(&self.path)?;
