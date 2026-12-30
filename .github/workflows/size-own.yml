@@ -1,0 +1,37 @@
+name: size naga speed
+on: { push: { branches: ['tmp/linux-naga'] } }
+concurrency: { group: size-naga, cancel-in-progress: true }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  naga:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: size/vello-packed }
+      - uses: actions/checkout@v4
+        with: { path: tmp-tools }
+      - run: |
+          mv tmp-tools ../t; rustup toolchain install || rustup show; rustup target add aarch64-apple-darwin; pip install -q --break-system-packages ziglang cargo-zigbuild
+          mkdir -p ../n/src ../out; cp ../t/naga_main.rs ../n/src/main.rs; F="$PWD"
+          # vello's shaders as they are after its own #import and #ifdef: from its build script.
+          cargo build -q -p vello_shaders; mkdir -p ../out/w/vello; python3 - <<'P'
+          import glob,re,zlib
+          for p in glob.glob("target/debug/build/vello_shaders*/**/shaders.deflate",recursive=True):
+              t=zlib.decompress(open(p,"rb").read(),-15).decode(); r=open(p.replace("shaders.deflate","shaders.rs")).read()
+              for n,a,b in re.findall(r'name: Cow::Borrowed\("(\w+)"\).*?text\[(\d+)\.\.(\d+)\]',r,re.S):
+                  if a!=b: open(f"../out/w/vello/{n}.wgsl","w").write(t[int(a):int(b)])
+          P
+          for f in $(git ls-files 'crates/*.wgsl'); do mkdir -p "../out/w/$(dirname $f)"; cp "$f" "../out/w/$f"; done
+          cd ../n; printf '[package]\nname = "n"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\nnaga = { version = "=30.0.2", features = ["wgsl-in", "hlsl-out", "msl-out"] }\n[profile.release]\nlto = "fat"\ncodegen-units = 1\npanic = "abort"\nstrip = true\n[workspace]\n' > Cargo.toml
+          for l in 3 '"s"' 2 '"z"'; do
+            k=${l//\"/}; cargo build --release -q --config "profile.release.package.naga.opt-level=$l" && cp target/release/n ../out/lin-$k
+            RUSTFLAGS="-Clink-arg=-undefined -Clink-arg=dynamic_lookup" cargo-zigbuild build --release -q --target aarch64-apple-darwin --config "profile.release.package.naga.opt-level=$l" && cp target/aarch64-apple-darwin/release/n ../out/mac-$k
+          done; ls -l ../out
+          for r in 1 2 3; do for k in 3 s 2 z; do echo "$k: $(../out/lin-$k ../out/w)"; done; done
+          cp -r ../out "$RUNNER_TEMP/o"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: naga, path: '${{ runner.temp }}/o', retention-days: 5 }
