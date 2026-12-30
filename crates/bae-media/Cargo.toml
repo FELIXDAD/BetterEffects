@@ -41,9 +41,11 @@ tracing.workspace = true
 weezl.workspace = true
 zune-jpeg.workspace = true
 
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+sha2 = { version = "0.11.1", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 zip.workspace = true
-sha2 = { version = "0.11.1", default-features = false }
 windows = { workspace = true, features = [
     "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
@@ -76,6 +78,8 @@ windows = { workspace = true, features = ["Win32_System_Threading"] }
 objc2-av-foundation = { workspace = true, features = ["AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "objc2-core-media", "objc2-core-video"] }
 
 [dev-dependencies]
+zip.workspace = true
+sha2 = { version = "0.11.1", default-features = false }
 # Test fixtures are generated in code: JPEG / WebP encoders (tests only).
 image = { workspace = true, features = ["jpeg", "tiff", "webp"] }
 

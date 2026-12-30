@@ -39,7 +39,7 @@ enum For {
 /// A download on its thread.
 #[derive(Clone, Debug, Default)]
 struct Installing {
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(any(windows, target_os = "macos"))]
     progress: Arc<component::Progress>,
     /// Whether the component is there now.
     done: Arc<OnceLock<bool>>,
@@ -143,7 +143,7 @@ impl DecoderDialog {
         }
     }
 
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(any(windows, target_os = "macos"))]
     fn download(&mut self, ctx: &egui::Context) {
         let installing = Installing::default();
         let (progress, done) = (installing.progress.clone(), installing.done.clone());
@@ -183,12 +183,12 @@ impl DecoderDialog {
     /// False: closed.
     pub(crate) fn ui(&mut self, ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
         if let Some(&ok) = self.installing.as_ref().and_then(|i| i.done.get()) {
-            #[cfg(all(windows, target_arch = "x86_64"))]
+            #[cfg(any(windows, target_os = "macos"))]
             let canceled = self
                 .installing
                 .as_ref()
                 .is_some_and(|i| i.progress.canceled());
-            #[cfg(not(all(windows, target_arch = "x86_64")))]
+            #[cfg(not(any(windows, target_os = "macos")))]
             let canceled = false;
             self.installing = None;
             if ok {
@@ -216,9 +216,15 @@ impl DecoderDialog {
             }
             ui.add_space(6.0);
             if self.failed {
-                ui.strong(tr(
-                    "That did not work. Try again: a download goes on where it stopped.",
-                ));
+                #[cfg(any(windows, target_os = "macos"))]
+                let online = component::DOWNLOAD != 0;
+                #[cfg(not(any(windows, target_os = "macos")))]
+                let online = false;
+                ui.strong(if online {
+                    tr("That did not work. Try again: a download goes on where it stopped.")
+                } else {
+                    tr("Could not load the decoder. Check the files in the folder below and retry.")
+                });
             }
             self.offer(ui, ctx);
             ui.add_space(6.0);
@@ -283,9 +289,12 @@ impl DecoderDialog {
     }
 
     /// Download decoder component, or how far it is.
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(any(windows, target_os = "macos"))]
     fn offer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         const MB: f64 = 1_000_000.0;
+        if component::DOWNLOAD == 0 {
+            return;
+        }
         let total = component::DOWNLOAD as f64;
         let Some(installing) = &self.installing else {
             let size = format!("{:.0}", total / MB);
@@ -293,7 +302,11 @@ impl DecoderDialog {
             if dialog::pill(ui, &label, true, true).clicked() {
                 self.download(ctx);
             }
-            ui.label(tr("Free: FFmpeg, from the FFmpeg-Builds project on GitHub. The files appear by themselves when it is there."));
+            if cfg!(windows) {
+                ui.label(tr("Free: FFmpeg, from the FFmpeg-Builds project on GitHub. The files appear by themselves when it is there."));
+            } else {
+                ui.label(tr("Free FFmpeg decoder from BetterEffects on GitHub. Files open automatically after installation."));
+            }
             return;
         };
         let have = installing.progress.have() as f64;
@@ -312,12 +325,12 @@ impl DecoderDialog {
         });
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }
-    #[cfg(not(all(windows, target_arch = "x86_64")))]
-    #[allow(clippy::needless_pass_by_ref_mut)] // (Windows downloads.)
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[allow(clippy::needless_pass_by_ref_mut)] // Offline-only platforms.
     fn offer(&mut self, _: &mut egui::Ui, _: &egui::Context) {}
 
     fn cancel(&self) {
-        #[cfg(all(windows, target_arch = "x86_64"))]
+        #[cfg(any(windows, target_os = "macos"))]
         if let Some(installing) = &self.installing {
             installing.progress.cancel();
         }

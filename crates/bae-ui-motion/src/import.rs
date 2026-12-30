@@ -837,6 +837,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "免费。这是 FFmpeg-Builds 编译的 FFmpeg，从 GitHub 下载。装好以后画面自己出来，不用重开工程。",
     ),
     (
+        "Free FFmpeg decoder from BetterEffects on GitHub. Files open automatically after installation.",
+        "从 BetterEffects 的 GitHub 页面免费下载 FFmpeg 解码组件。装好后会自动打开素材。",
+    ),
+    (
+        "Could not load the decoder. Check the files in the folder below and retry.",
+        "无法加载解码组件。请检查下方文件夹里的文件，再点“重试”。",
+    ),
+    (
         "Downloading: {have} of {total} MB",
         "正在下载：{have} / {total} MB",
     ),

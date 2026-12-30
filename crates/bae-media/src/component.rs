@@ -14,14 +14,14 @@ const LOOKAHEAD: usize = 2;
 mod admission;
 #[cfg(windows)]
 mod cuda;
-#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+#[cfg(any(test, windows, target_os = "macos"))]
 mod download;
 mod ffi;
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(test, windows, target_os = "macos"))]
 mod install;
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(test, windows, target_os = "macos"))]
 pub use download::Progress;
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(any(test, windows, target_os = "macos"))]
 pub use install::{DOWNLOAD, install};
 mod pixels;
 mod queue;
