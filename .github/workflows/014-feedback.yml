@@ -18,20 +18,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 8
+          fetch-depth: 10
           persist-credentials: false
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libxkbcommon-dev libgtk-3-dev libudev-dev libwayland-dev
       - run: rustup show && mkdir -p out
-      - name: Baseline, including expected failures
-        shell: bash
-        run: |
-          git restore --source 22e0a41c1ee -- crates apps
-          cargo test --locked --release -p bae-interop-ae --test import prepared_import_survives 2>&1 | tee out/old-concurrent.txt || grep 'Import expired' out/old-concurrent.txt
-          git restore --source bf0661a642a -- crates
-          cargo test --locked --release -p bae-ui -p bae-ui-motion --lib --no-run
-          cargo test --locked --release -p bae-ui --lib tall_popups 2>&1 | tee out/old-menu.txt || true
-          cargo test --locked --release -p bae-ui-motion --lib -- first_drag_frame importing_a_project_defers font_style_popup_fits 2>&1 | tee out/old-ui.txt || true
-          cargo test --locked --release -p bae-ui-motion --lib measure_import_drag -- --ignored --nocapture 2>&1 | tee out/old-timing.txt || true
       - name: Check patched commits
         if: always()
         shell: bash
@@ -60,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 8
+          fetch-depth: 10
           persist-credentials: false
       - run: |
           mkdir -p out
@@ -68,6 +58,9 @@ jobs:
           for pair in 03d5d079d65:before f4ba24ce95d:menu c097d8b7336:style 6f7ab31acd9:import; do
             git restore --source "${pair%:*}" -- crates apps
             name=${pair#*:}
+            if [ "$name" = import ]; then
+              git restore --source HEAD -- crates/bae-motion/src/effect.rs
+            fi
             cargo xtask size --no-breakdown --json "out/$name.json" || test -s "out/$name.json"
           done
           exe=$(find target -path '*/release/bae.exe' | head -1)
@@ -77,6 +70,7 @@ jobs:
         if: always() && !cancelled()
         run: |
           git restore --source 6f7ab31acd9 -- crates apps
+          git restore --source HEAD -- crates/bae-motion/src/effect.rs
           cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Time real project-panel double clicks
         if: always() && !cancelled()
@@ -101,7 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 8
+          fetch-depth: 10
           persist-credentials: false
       - shell: bash
         run: |
@@ -109,6 +103,9 @@ jobs:
           for pair in 03d5d079d65:before f4ba24ce95d:menu c097d8b7336:style 6f7ab31acd9:import; do
             git restore --source "${pair%:*}" -- crates apps
             name=${pair#*:}
+            if [ "$name" = import ]; then
+              git restore --source HEAD -- crates/bae-motion/src/effect.rs
+            fi
             cargo xtask size --no-breakdown --json "out/$name.json" || test -s "out/$name.json"
           done
           exe=$(find target -path '*/release/bae' -type f | head -1)

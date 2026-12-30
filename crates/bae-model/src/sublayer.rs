@@ -1441,7 +1441,10 @@ impl Sublayer {
                 })
             }
             Op::RestorePrim { path, tree, index } => {
+                let timers=[&JSON_TIME,&ATTR_TIME,&CLONE_TIME,&VALIDATION_TIME];
+                for t in timers { t.store(0,std::sync::atomic::Ordering::Relaxed); }
                 self.insert_tree(path, &tree.spec, &tree.children, *index)?;
+                eprintln!("PROBE JSON,write-with-JSON,clone,validation in ms {:?}",timers.map(|t|t.load(std::sync::atomic::Ordering::Relaxed) as f64/1e6));
                 Ok(Applied {
                     inverse: Op::DeletePrim { path: path.clone() },
                     changes: vec![Change::PrimCreated { path: path.clone() }],
@@ -1780,7 +1783,7 @@ impl Sublayer {
             validate_attr_name(name)?;
             let _ = a;
         }
-        validate_tree(children)?;
+        let at0=std::time::Instant::now(); validate_tree(children)?; VALIDATION_TIME.fetch_add(at0.elapsed().as_nanos() as u64,std::sync::atomic::Ordering::Relaxed);
 
         let siblings = self.child_ids(parent).len();
         let at = index.map_or(siblings, |i| i.min(siblings));
@@ -1796,7 +1799,7 @@ impl Sublayer {
         self.kids.entry(parent).or_default().insert(at, id);
         if self.preview.is_none() {
             let meta = self.tree.get_meta(id)?;
-            write_spec(&meta, path.name(), spec)?;
+            let at0=std::time::Instant::now(); write_spec(&meta, path.name(), spec)?; ATTR_TIME.fetch_add(at0.elapsed().as_nanos() as u64,std::sync::atomic::Ordering::Relaxed);
         }
         self.by_path.insert(path.clone(), id);
         self.may_refer |= !spec.references.is_empty();
@@ -1804,7 +1807,7 @@ impl Sublayer {
             id,
             Arc::new(Node {
                 path: path.clone(),
-                spec: prune(spec.clone()),
+                spec: { let at0=std::time::Instant::now(); let v=prune(spec.clone()); CLONE_TIME.fetch_add(at0.elapsed().as_nanos() as u64,std::sync::atomic::Ordering::Relaxed); v },
             }),
         );
         for child in children {
@@ -2265,8 +2268,15 @@ fn time_key(t: Time) -> String {
     t.flicks().to_string()
 }
 
+static JSON_TIME: std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+static ATTR_TIME: std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+static CLONE_TIME: std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+static VALIDATION_TIME: std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
 fn to_json<T: Serialize + ?Sized>(v: &T) -> String {
-    serde_json::to_string(v).expect("model types always serialize")
+    let at=std::time::Instant::now();
+    let out=serde_json::to_string(v).expect("model types always serialize");
+    JSON_TIME.fetch_add(at.elapsed().as_nanos() as u64,std::sync::atomic::Ordering::Relaxed);
+    out
 }
 
 fn from_json<T: DeserializeOwned>(s: &str) -> Option<T> {
