@@ -385,7 +385,7 @@ pub struct Catalog {
     pub number: u64,
     /// When: `2026-12-28`.
     pub published: String,
-    /// Empty in one from before 0.2.13.
+    /// Empty in one from before 0.2.14.
     pub groups: Vec<Group>,
     pub plugins: Vec<Listing>,
     /// By the id of a plug-in, or by a whole repository ([`Repository::key`]).

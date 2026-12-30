@@ -4,7 +4,7 @@ schema_version = 1
 id = "org.bae.signal-dots"
 version = "1.0.0"
 api = "1.1"
-host = ">=0.2.13"
+host = ">=0.2.14"
 name = "Signal Dots"
 description = "A font of round dots, as on a departure board. Letters, digits and signs; regular and bold."
 authors = ["BAE"]

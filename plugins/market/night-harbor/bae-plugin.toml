@@ -4,7 +4,7 @@ schema_version = 1
 id = "org.bae.night-harbor"
 version = "1.0.0"
 api = "1.1"
-host = ">=0.2.13"
+host = ">=0.2.14"
 name = "Night Harbor"
 description = "A dark skin in the blue of a harbor at night."
 authors = ["BAE"]
