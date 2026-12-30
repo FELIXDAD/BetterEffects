@@ -1,0 +1,70 @@
+name: Main window version
+on:
+  push:
+    branches: ['tmp/icons-gpt-title']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Require the old title to fail the new assertions
+        run: |
+          git apply -R title.patch
+          if cargo test --locked -p bae-shell --lib -- chinese_ui_names_new_items_in_chinese save_as_bae_and_baez_round_trip_exactly >red.txt 2>&1; then
+            exit 1
+          fi
+          tail -70 red.txt
+          grep -F 'BAE - ' red.txt
+          grep -F 'BAE '$(grep '^version =' Cargo.toml | head -1 | cut -d'"' -f2)' - ' red.txt
+          git apply title.patch
+      - name: Test untitled, saved, modified, branch and read-only titles
+        run: |
+          cargo test --locked -p bae-shell --lib -- chinese_ui_names_new_items_in_chinese save_as_bae_and_baez_round_trip_exactly dirty_follows_the_model_versions a_branch_is_made_merged_and_undone_through_the_ui save_version_view_and_restore_through_the_ui
+      - run: cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
+  window:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo xtask size --json size-report.json
+      - name: Verify the native title at first show and after startup
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow --quiet
+          python tools/windows/check_title.py (Get-Content size-report.json | ConvertFrom-Json).binary
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: title
+          path: |
+            shots/*/*.png
+            size-report.json
+          retention-days: 7

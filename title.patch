@@ -1,0 +1,37 @@
+diff --git a/apps/bae/src/document.rs b/apps/bae/src/document.rs
+index 9f0b7a1dc26..def314d3ba3 100644
+--- a/apps/bae/src/document.rs
++++ b/apps/bae/src/document.rs
+@@ -1087,7 +1087,7 @@ impl Document {
+     }
+ 
+     /// Window title: project name, with AE's `*` after it while there are unsaved
+-    /// changes ("BAE - MyFilm.bae *").
++    /// changes ("BAE <version> - MyFilm.bae *").
+     /// A version shown read-only follows ("… - Version 2 (Read Only)").
+     pub fn title(&self) -> String {
+         let mark = if self.is_dirty() { " *" } else { "" };
+@@ -1104,8 +1104,9 @@ impl Document {
+             format!(" - {}", tr("{name} (Read Only)").replace("{name}", &v.name))
+         });
+         format!(
+-            "{} - {}{mark}{branch}{viewing}",
++            "{} {} - {}{mark}{branch}{viewing}",
+             bae_platform::APP_NAME,
++            bae_platform::VERSION,
+             self.display_name()
+         )
+     }
+diff --git a/apps/bae/src/shell/mod.rs b/apps/bae/src/shell/mod.rs
+index a1eab16cbf7..87dfcf4cba5 100644
+--- a/apps/bae/src/shell/mod.rs
++++ b/apps/bae/src/shell/mod.rs
+@@ -1235,7 +1235,7 @@ impl Shell {
+         // resizing, rounded corners and shadow.
+         let attributes = egui_winit::create_winit_window_attributes(
+             &egui::Context::default(),
+-            bae_ui::titlebar::viewport_builder(bae_platform::APP_NAME),
++            bae_ui::titlebar::viewport_builder(&self.document.title()),
+         );
+         // Hidden until the accesskit adapter exists (it must be created before
+         // the window is first shown); `resumed` shows it.
