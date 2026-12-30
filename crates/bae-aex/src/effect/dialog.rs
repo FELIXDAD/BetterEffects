@@ -653,7 +653,7 @@ impl AexEffect {
                 attr: STATE_ATTR.to_owned(),
                 name: self.def.name.clone(),
                 before: source.attr(STATE_ATTR).cloned(),
-                value: Value::Bytes(data.into()),
+                value: Value::Bytes(data),
             });
         }
         let mut controls = ParamControls::new();
@@ -728,7 +728,7 @@ pub fn try_new_state(name: &str) -> Result<Option<Vec<u8>>, RunnerError> {
     }
     match asked {
         Ok(result) => {
-            let state = result.kept.map(|KeptData(data)| data);
+            let state = result.kept.map(|KeptData(data)| data.into_vec());
             Ok(fx.new_state.get_or_init(|| state).clone())
         }
         Err(e) => {
@@ -885,7 +885,7 @@ fn run_with<'r>(
     };
     let mut context = fx.context(&params);
     if let Some(Value::Bytes(kept)) = stage.prim(&effect).and_then(|p| p.value(STATE_ATTR)) {
-        context.kept = Kept::new(kept.to_vec());
+        context.kept = Kept::new(kept.clone());
     }
     let dialog = Dialog {
         action,

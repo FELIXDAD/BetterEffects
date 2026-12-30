@@ -839,6 +839,7 @@ impl State {
                 Err(e) => Reply::Failed(e.to_string()),
             },
             Request::Dialog { .. }
+            | Request::KeptSpace(_)
             | Request::DialogPixels { .. }
             | Request::Picked(_)
             | Request::SoundIs(_) => Reply::Failed("unexpected dialog request".into()),
@@ -1146,6 +1147,19 @@ fn serve() -> u8 {
                 return 1;
             }
         };
+        let scene = match &mut request {
+            Request::Render { context, .. } | Request::Bounds { context, .. } => {
+                Some(&mut context.kept)
+            }
+            Request::Dialog { dialog, .. } => Some(&mut dialog.context.kept),
+            _ => None,
+        };
+        if let Some(kept) = scene
+            && let Err(e) = kept.receive()
+        {
+            eprintln!("bae-aex-runner: cannot read the scene: {e}");
+            return 1;
+        }
         match &mut request {
             Request::Render { comp, .. } | Request::Bounds { comp, .. } => {
                 state.layers = bae_aex_runner::host::receive_list(comp);
@@ -1256,10 +1270,10 @@ fn serve() -> u8 {
                 effect,
                 dialog,
             } => {
-                let Ok(pipe) = output.try_clone() else {
+                let (Ok(pipe), Ok(answers)) = (output.try_clone(), input.try_clone()) else {
                     return 1;
                 };
-                let line = Arc::new(Mutex::new((pipe, input)));
+                let line = Arc::new(Mutex::new((pipe, answers)));
                 let pick = pick_through(line.clone());
                 let mut script = scripts_through(line.clone());
                 let frames = frames_through(line, pictures.clone());
@@ -1280,7 +1294,7 @@ fn serve() -> u8 {
                 };
                 // Before the plug-in is set down: when it crashes in that, what the user
                 // did in its window is not lost.
-                let written = send(&mut output, &reply);
+                let written = answer_with_scene(&mut output, &mut input, reply);
                 bae_aex_runner::ending();
                 return u8::from(written.is_err());
             }
@@ -1298,7 +1312,7 @@ fn serve() -> u8 {
             }
             request => state.handle(request),
         };
-        if send(&mut output, &reply).is_err() {
+        if answer_with_scene(&mut output, &mut input, reply).is_err() {
             return 0;
         }
     }
@@ -1349,6 +1363,36 @@ fn serve_editor(comp: Option<CompInfo>, script: &mut bae_aex_runner::Script<'_>)
         }
         std::thread::sleep(Duration::from_millis(16));
     }
+}
+
+/// A scene is sent after the plug-in is done and before the final reply releases
+/// the host to read it. Both directions use mappings allocated by the host.
+fn answer_with_scene(
+    output: &mut impl io::Write,
+    input: &mut impl io::Read,
+    mut reply: Reply,
+) -> io::Result<()> {
+    if let Reply::Dialog(answer) = &mut reply
+        && let Some(KeptData(data)) = answer
+            .kept
+            .take_if(|d| d.0.len() >= bae_aex_host::ipc::SHARE_AT)
+    {
+        // Idle hooks use the same pipe. Keep the grant with its request.
+        let _turn = general::turn();
+        write_message(output, &Reply::KeptSize(data.len()))?;
+        let message = read_message(input)?;
+        let Request::KeptSpace(spec) =
+            serde_json::from_slice(&message).map_err(io::Error::other)?
+        else {
+            return Err(io::Error::other("missing scene memory"));
+        };
+        let mut space = spec.open()?;
+        if space.len() != data.len() {
+            return Err(io::Error::other("wrong scene size"));
+        }
+        space.copy_from_slice(&data);
+    }
+    send(output, &reply)
 }
 
 /// Writes the reply to a request: what the plug-in's threads ask BAE after it goes

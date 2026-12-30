@@ -676,25 +676,50 @@ pub struct Kept {
     pub id: u64,
     /// `None`: nothing, or the runner has it already.
     pub data: Option<KeptData>,
+    /// Only on the wire, for a scene too large for the control channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<ShmSpec>,
 }
 
 /// The bytes of [`Kept`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct KeptData(#[serde(with = "bae_model::base64_bytes")] pub Vec<u8>);
+pub struct KeptData(pub bae_model::Bytes);
+
+/// Small settings fit in the message. Larger scenes use their own mapping, separate
+/// from the frame: a plug-in can ask for pixels while its editor is open.
+pub const SHARE_AT: usize = 256 << 10;
 
 impl Kept {
     /// These bytes.
-    pub fn new(data: Vec<u8>) -> Self {
+    pub fn new(data: impl Into<bae_model::Bytes>) -> Self {
+        let data = data.into();
         Kept {
             id: Self::id(&data),
             data: Some(KeptData(data)),
+            shared: None,
         }
     }
 
-    fn id(data: &[u8]) -> u64 {
-        use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
-        let id = BuildHasherDefault::<DefaultHasher>::default().hash_one(data);
-        id.max(1)
+    fn id(data: &bae_model::Bytes) -> u64 {
+        data.digest().max(1)
+    }
+
+    /// Keep a small value inline, also if the system has no mapping available.
+    fn share(&mut self) -> Option<Shm> {
+        let KeptData(bytes) = self.data.as_ref().filter(|d| d.0.len() >= SHARE_AT)?;
+        let mut shm = Shm::create(bytes.len()).ok()?;
+        shm.map.copy_from_slice(bytes);
+        self.shared = Some(shm.spec());
+        self.data = None;
+        Some(shm)
+    }
+
+    /// The host waits until the first reply. Keep the scene past that reply.
+    pub fn receive(&mut self) -> io::Result<()> {
+        if let Some(spec) = self.shared.take() {
+            self.data = Some(KeptData(spec.open()?.to_vec().into()));
+        }
+        Ok(())
     }
 }
 
@@ -1642,6 +1667,8 @@ pub enum Request {
         /// State when the user pressed the button.
         dialog: Box<Dialog>,
     },
+    /// Host-owned space for the scene the editor is returning.
+    KeptSpace(ShmSpec),
     /// The requested upstream frame, premultiplied ARGB8 in shared memory.
     DialogPixels {
         /// Frame size, zero on failure.
@@ -1741,6 +1768,8 @@ pub enum Reply {
     Described(Vec<Result<EffectInfo, String>>),
     /// [`Request::Load`].
     Loaded(EffectInfo),
+    /// The editor needs this many bytes for its answer.
+    KeptSize(usize),
     /// The editor wants its input at this comp time and downsample factor.
     DialogFrame(LayerTime, u32),
     /// The plug-in wants the user to pick a colour ([`PickColor`]).
@@ -2137,6 +2166,8 @@ pub struct Runner {
     stdin: Option<RunnerInput>,
     replies: Receiver<io::Result<Vec<u8>>>,
     shm: Option<Shm>,
+    /// Kept alive until the first reply so the runner can open it by name.
+    scene: Option<Shm>,
     /// Counts the frame memories made.
     shm_id: u64,
     /// The runner mapped the current `shm`.
@@ -2306,6 +2337,7 @@ impl Runner {
             replies,
             shm: None,
             shm_id: 0,
+            scene: None,
             mapped: false,
             told_where: false,
             alive: true,
@@ -2347,6 +2379,7 @@ impl Runner {
             context.kept.data = None;
         } else {
             self.restores = Some(id).filter(|id| *id != 0);
+            self.scene = context.kept.share();
         }
         context
     }
@@ -2516,6 +2549,7 @@ impl Runner {
         let left_out = self.leaves_out(&dialog.context.kept);
         dialog.context = self.told(instance, &dialog.context);
         dialog.comp = self.told_layers(&dialog.comp);
+        let mut returned = None;
         self.send(&Request::Dialog {
             plugin,
             effect,
@@ -2547,10 +2581,26 @@ impl Runner {
                     state_timeout = self.answer_within.min(Duration::from_secs(20));
                     state_deadline = Some(std::time::Instant::now() + state_timeout);
                 }
+                Reply::KeptSize(size) => {
+                    // A runner can be faulty. Grant one bounded mapping per call
+                    // and never open a name supplied by the plug-in process.
+                    if returned.is_some() || !(SHARE_AT..=bae_ipc::MAX_MESSAGE).contains(&size) {
+                        return Err(self.stop("invalid scene size".into()));
+                    }
+                    let shm = Shm::create(size).map_err(|e| self.stop(e.to_string()))?;
+                    self.send(&Request::KeptSpace(shm.spec()))?;
+                    #[cfg(unix)]
+                    if let Err(e) = shm.send_fd(self.stdin.as_ref().expect("open until dropped")) {
+                        return Err(self.stop(e.to_string()));
+                    }
+                    returned = Some(shm);
+                }
                 Reply::Dialog(mut result) => {
                     if left_out {
                         // The project keeps what it has.
                         result.kept = None;
+                    } else if let Some(shm) = returned {
+                        result.kept = Some(KeptData(shm.map.to_vec().into()));
                     }
                     if let Some(KeptData(data)) = &result.kept {
                         self.kept.insert(instance, Kept::id(data));
@@ -2688,6 +2738,17 @@ impl Runner {
         let stdin = self.stdin.as_mut().expect("open until dropped");
         if let Err(e) = write_message(stdin, request) {
             return Err(self.stop(format!("the plug-in runner is gone: {e}")));
+        }
+        // The runner opens a new scene before it opens any frame.
+        #[cfg(unix)]
+        if let Some(scene) = &self.scene
+            && matches!(
+                request,
+                Request::Dialog { .. } | Request::Bounds { .. } | Request::Render { .. }
+            )
+            && let Err(e) = scene.send_fd(stdin)
+        {
+            return Err(self.stop(format!("cannot share the scene: {e}")));
         }
         #[cfg(unix)]
         if let (
@@ -2827,6 +2888,7 @@ impl Runner {
 
     /// A message read from the runner as its reply.
     fn reply(&mut self, message: io::Result<Vec<u8>>) -> Result<Reply, RunnerError> {
+        self.scene = None;
         let reply = match message {
             Ok(bytes) => bae_model::read_json::<Reply>(&bytes)
                 .map_err(|e| self.stop(format!("bad reply from the plug-in runner: {e}")))?,
@@ -3414,6 +3476,35 @@ mod idle_tests {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_scene_is_shared_only_when_changed() {
+        let mut runner = script("scene", "head -c 1 >/dev/null");
+        let context = FrameContext {
+            kept: Kept::new(vec![37; 1 << 20]),
+            ..FrameContext::default()
+        };
+        let again = context.clone();
+        let data = |c: &FrameContext| c.kept.data.as_ref().unwrap().0.as_ptr();
+        assert_eq!(data(&context), data(&again));
+        let sent = runner.told(1, &context);
+        assert!(serde_json::to_vec(&sent.kept).unwrap().len() < 256);
+        assert!(sent.kept.data.is_none() && sent.kept.shared.is_some());
+        assert_eq!(
+            &runner.scene.take().unwrap().map[..],
+            &context.kept.data.as_ref().unwrap().0[..]
+        );
+        let next = runner.told(1, &again);
+        assert_eq!(next.kept.id, context.kept.id);
+        assert!(next.kept.data.is_none() && next.kept.shared.is_none() && runner.scene.is_none());
+        let mut changed = context;
+        changed.kept = Kept::new(vec![38; 1 << 20]);
+        let updated = runner.told(1, &changed);
+        assert_ne!(next.kept.id, updated.kept.id);
+        assert_eq!(runner.scene.as_ref().unwrap().map[0], 38);
+        let small = Kept::new(vec![1, 2, 3]);
+        assert_eq!(serde_json::to_value(small).unwrap()["data"], "AQID");
+    }
 
     /// What a frame's sound costs on its way: a fifth of a second. `cargo test
     /// -p bae-aex-host --lib sound_cost -- --ignored --nocapture`, optimized.

@@ -324,7 +324,7 @@ impl Module {
             let kept = self.flattened(&mut instance);
             self.forget(instance);
             return Ok(DialogResult {
-                kept: kept?.map(bae_aex_host::ipc::KeptData),
+                kept: kept?.map(|data| bae_aex_host::ipc::KeptData(data.into())),
                 ..Default::default()
             });
         }
@@ -366,7 +366,7 @@ impl Module {
             }
             Ok(result) if first && !result.refused => {
                 let kept = self.flattened(&mut instance).ok().flatten();
-                result.kept = kept.map(bae_aex_host::ipc::KeptData);
+                result.kept = kept.map(|data| bae_aex_host::ipc::KeptData(data.into()));
             }
             _ => {}
         }
@@ -927,7 +927,7 @@ pub(super) mod tests {
         assert!(!ask(DialogAction::Update, 0.0).unwrap().asks_dialog);
         let done = ask(DialogAction::First, 0.0).unwrap();
         assert!(!done.refused && done.values.is_empty());
-        assert_eq!(done.kept.unwrap().0, [2]);
+        assert_eq!(done.kept.unwrap().0[..], [2]);
         let cancelled = ask(DialogAction::First, 1.0).unwrap();
         assert!(cancelled.refused && cancelled.message.is_empty() && cancelled.kept.is_none());
         let failed = ask(DialogAction::First, 2.0).unwrap();
