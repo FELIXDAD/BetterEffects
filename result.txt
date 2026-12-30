@@ -1,0 +1,26 @@
+linux: of b955dbce1808a2372a6c2b0252fa5802b0690762 (Merge remote-tracking branch 'origin/main' into next-0212), 08:32 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.058s
+ok tools/git: Ran 8 tests in 1.135s
+ok tools/merge-train: Ran 70 tests in 13.094s
+ok tools/progress-web: Ran 15 tests in 5.808s
+ok 206s clippy
+ok 106s  -p bae-model: 247 passed, 0 failed, 1 ignored
+ok 83s  -p bae-anim: 233 passed, 0 failed, 1 ignored
+ok 136s  -p bae-motion: 282 passed, 0 failed, 1 ignored
+ok 63s  -p bae-script: 157 passed, 0 failed, 1 ignored
+ok 17s  -p bae-extendscript: 65 passed, 0 failed, 1 ignored
+ok 62s  -p bae-interop-ae: 346 passed, 0 failed, 0 ignored
+ok 17s  -p bae-cep: 47 passed, 0 failed, 0 ignored
+ok 1s  -p bae-catalog: 2 passed, 0 failed, 0 ignored
+ok 59s  -p bae-update -p bae-delta: 35 passed, 0 failed, 1 ignored
+ok 158s  -p bae-host: 34 passed, 0 failed, 0 ignored
+ok 98s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 20s  -p bae-platform: 55 passed, 0 failed, 1 ignored
+ok 91s   -p bae-text  --features bae-gpu/vulkan: 112 passed, 0 failed, 1 ignored
+ok 65s   -p bae-aex --lib  --features bae-gpu/vulkan: 86 passed, 0 failed, 4 ignored
+ok 13s  -p bae-aex-host --lib: 95 passed, 0 failed, 1 ignored
+ok 4s  -p bae-package: 44 passed, 0 failed, 0 ignored
+ok 25s   -p bae-plugin  --features bae-gpu/vulkan: 84 passed, 0 failed, 2 ignored
+ok 37s   -p bae-effects --test effect_names --test registries --test pseudo_names  --features bae-gpu/vulkan: 6 passed, 0 failed, 0 ignored
+linux: done, 21 minutes, 08:54 UTC
