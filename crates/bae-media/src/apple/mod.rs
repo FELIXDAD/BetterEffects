@@ -33,6 +33,7 @@ pub(crate) mod sound;
 mod timecode;
 mod trim;
 
+pub(crate) use encode::AudioFile;
 pub use encode::{AvWriterEncoder, AvWriterFormat, EncoderWarmUp, default_movie_path};
 pub use objc2::rc::autoreleasepool;
 pub use trim::AvTrimmer;

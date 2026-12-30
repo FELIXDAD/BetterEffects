@@ -607,6 +607,8 @@ impl CustomSpan {
 }
 
 const HEVC: &str = "H.265 (HEVC)";
+const NO_ENCODER: &str = "No system encoder is available.";
+const MISSING: &str = "This format is not supported yet.";
 const NO_HEVC: &str = "No H.265 encoder is available. The graphics card may not support it.";
 
 fn format_choice(label: &'static str, available: bool) -> Choice<'static> {
@@ -615,7 +617,11 @@ fn format_choice(label: &'static str, available: bool) -> Choice<'static> {
     } else if label == HEVC {
         Choice::Unavailable(HEVC, tr(NO_HEVC))
     } else {
-        Choice::Disabled(tr(label))
+        let why = match label {
+            "MP3" | "AAC (M4A)" | "H.264" => NO_ENCODER,
+            _ => MISSING,
+        };
+        Choice::Unavailable(tr(label), tr(why))
     }
 }
 
@@ -646,7 +652,8 @@ enum AeFormat {
 
 /// AE 26's Format menu (macOS; Windows adds AVI after AIFF).
 const AE_FORMATS: &[(&str, AeFormat)] = &[
-    ("AIFF", AeFormat::Missing),
+    ("AIFF", AeFormat::Is(ExportFormat::Aiff)),
+    ("AAC (M4A)", AeFormat::Is(ExportFormat::M4a)),
     #[cfg(windows)]
     ("AVI", AeFormat::Missing),
     ("DPX/Cineon Sequence", AeFormat::Missing),
@@ -654,7 +661,7 @@ const AE_FORMATS: &[(&str, AeFormat)] = &[
     (HEVC, AeFormat::Is(ExportFormat::Hevc)),
     ("IFF Sequence", AeFormat::Missing),
     ("JPEG Sequence", AeFormat::Is(ExportFormat::Jpeg)),
-    ("MP3", AeFormat::Missing),
+    ("MP3", AeFormat::Is(ExportFormat::Mp3)),
     ("OpenEXR Sequence", AeFormat::Is(ExportFormat::Exr)),
     ("PNG Sequence", AeFormat::Is(ExportFormat::Png)),
     ("Photoshop Sequence", AeFormat::Missing),
@@ -675,6 +682,9 @@ fn ae_format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Targa => "Targa Sequence",
         ExportFormat::Exr => "OpenEXR Sequence",
         ExportFormat::Wav => "WAV",
+        ExportFormat::Aiff => "AIFF",
+        ExportFormat::Mp3 => "MP3",
+        ExportFormat::M4a => "AAC (M4A)",
         ExportFormat::H264 => "H.264",
         ExportFormat::Hevc => HEVC,
         _ => "QuickTime",
@@ -741,7 +751,7 @@ fn depth_choices(format: ExportFormat, channels: Channels) -> Vec<(usize, u8)> {
 
 /// Whether the output is sound only (its Video Output is off).
 fn audio_only(format: ExportFormat) -> bool {
-    format == ExportFormat::Wav
+    format.is_audio()
 }
 
 /// Whether the output can carry sound.
@@ -769,7 +779,7 @@ fn video_options(format: ExportFormat, channels: Channels) -> Option<SubDialog> 
 fn audio_options(format: ExportFormat) -> Option<SubDialog> {
     match format {
         ExportFormat::H264 | ExportFormat::Hevc => Some(SubDialog::H264 { tab: 1 }),
-        ExportFormat::Wav => Some(SubDialog::Wav),
+        f if f.is_audio() => Some(SubDialog::Wav),
         f if f.is_quicktime() => Some(SubDialog::QuickTime { tab: 1 }),
         _ => None,
     }
@@ -923,9 +933,12 @@ impl Opts {
     /// A new format: its default depth and compression; a sound file always
     /// writes sound.
     fn set_format(&mut self, format: ExportFormat) {
-        if format == ExportFormat::Wav {
+        if format.is_audio() {
+            if format != ExportFormat::Wav {
+                self.audio.bits = 16;
+            }
             self.audio.output = render_queue::OutputAudio::On;
-        } else if self.format == ExportFormat::Wav {
+        } else if self.format.is_audio() {
             self.audio.output = render_queue::OutputAudio::Auto;
         }
         self.format = format;
@@ -1538,7 +1551,15 @@ impl OutputModule {
                                 let mut i = bits.iter().position(|b| *b == a.bits).unwrap_or(1);
                                 let choices =
                                     [tr("8 Bit"), tr("16 Bit"), tr("32 Bit")].map(Choice::Item);
-                                if dialog::dropdown(ui, "om-bits", &mut i, &choices, 90.0).changed()
+                                let choices = if format == ExportFormat::Aiff {
+                                    &choices[..2]
+                                } else {
+                                    &choices[..]
+                                };
+                                if matches!(format, ExportFormat::M4a | ExportFormat::Mp3) {
+                                    dialog::fixed_dropdown(ui, "om-bits", "", 90.0);
+                                } else if dialog::dropdown(ui, "om-bits", &mut i, choices, 90.0)
+                                    .changed()
                                 {
                                     a.bits = bits[i];
                                 }
@@ -1549,6 +1570,9 @@ impl OutputModule {
                                     .changed()
                                 {
                                     a.channels = if i == 0 { 1 } else { 2 };
+                                    if format == ExportFormat::M4a && cfg!(target_os = "macos") {
+                                        self.o.compression = None;
+                                    }
                                 }
                             } else {
                                 dialog::fixed_dropdown(ui, "om-rate", "", 90.0);
@@ -1765,7 +1789,7 @@ fn sub_dialog(
         SubDialog::Targa { .. } => tr("Targa Options"),
         SubDialog::Png => tr("PNG Options"),
         SubDialog::Exr => "OpenEXR Options",
-        SubDialog::Wav => "WAV Options",
+        SubDialog::Wav => ae_format_label(opts.format),
     };
     let [w, h] = size.unwrap_or([0, 0]);
     let fps = mbps(fps.unwrap_or(30.0));
@@ -1798,9 +1822,27 @@ fn sub_dialog(
                     ui.set_min_height(PAGE_H + 176.0);
                     dialog::group_box(ui, GroupTitle::Text(tr("Basic Audio Settings")), |ui| {
                         option_row(ui, 70.0, tr("Audio Codec:"), |ui| {
-                            ui.label(tr("Uncompressed"));
+                            ui.label(match opts.format {
+                                ExportFormat::Mp3 => "MP3",
+                                ExportFormat::M4a => "AAC",
+                                _ => tr("Uncompressed"),
+                            });
                         });
                     });
+                    let rates = bae_media::wav::bitrates(opts.format.name(), opts.audio.channels);
+                    if !rates.is_empty() {
+                        option_row(ui, 120.0, tr("Bitrate [kbps]:"), |ui| {
+                            let choices: Vec<_> = rates.iter().map(|r| Choice::Item(r)).collect();
+                            let mut i = rates
+                                .iter()
+                                .position(|&s| Some(s) == opts.compression.as_deref())
+                                .unwrap_or(rates.len() - 1);
+                            if dialog::dropdown(ui, "audio-rate", &mut i, &choices, 90.0).changed()
+                            {
+                                opts.compression = Some(rates[i].to_owned());
+                            }
+                        });
+                    }
                 });
             }
             SubDialog::H264 { tab } | SubDialog::QuickTime { tab } => {
@@ -2368,6 +2410,8 @@ pub(crate) const STRINGS: &[&str] = &[
     "H.264 Options",
     "H.265 (HEVC) Options",
     NO_HEVC,
+    NO_ENCODER,
+    MISSING,
     "This encoder only supports 8-bit HEVC.",
     "QuickTime Options",
     "Export Settings",
@@ -2415,6 +2459,20 @@ pub(crate) const STRINGS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_audio_formats_have_file_extensions() {
+        let menu = format_menu(ExportFormat::H264);
+        for (name, ext) in [("AIFF", "aiff"), ("AAC (M4A)", "m4a"), ("MP3", "mp3")] {
+            let f = ExportFormat::parse(ext).expect("audio format missing");
+            assert!(audio_only(f));
+            assert_eq!(f.extension(), ext);
+            assert_eq!(
+                menu.iter().find(|e| e.0 == name).unwrap().1,
+                render_queue::ui_format_available(f).then_some(f)
+            );
+        }
+    }
 
     #[test]
     fn hevc_follows_h264_even_without_an_encoder() {

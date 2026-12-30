@@ -48,7 +48,7 @@ use audio_blocks::ExportAudio;
 pub use replaced::existing_files;
 
 #[cfg(feature = "media")]
-fn export_wav(
+fn export_sound(
     evaluator: &dyn CompEvaluator,
     job: &ExportJob<'_>,
     cancel: Option<&AtomicBool>,
@@ -57,26 +57,27 @@ fn export_wav(
     let started = Instant::now();
     let mut report = ExportReport::default();
     let mut audio = ExportAudio::new(job, evaluator);
-    let io_error = |source: std::io::Error| RenderError::Write {
-        path: job.settings.path.clone(),
-        source,
-    };
     let format = job.settings.audio;
     let pcm = bae_media::pcm::Pcm::from_bits(format.bits).unwrap_or(bae_media::pcm::Pcm::Int16);
-    let mut wav = bae_media::wav::WavWriter::create_with(
+    let mut wav = bae_media::wav::SoundWriter::create(
         &job.settings.path,
+        job.settings.format.name(),
         format.rate,
         format.channels.clamp(1, 2),
         pcm,
+        job.settings
+            .compression
+            .as_deref()
+            .filter(|v| !matches!(*v, "none" | "default")),
     )
-    .map_err(io_error)?;
+    .map_err(media_error)?;
     for (index, &(frame, time)) in job.times.iter().enumerate() {
         if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
             report.stopped = true;
             return Ok(report);
         }
         audio.frame(index, |samples| {
-            wav.write_interleaved(samples).map_err(io_error)
+            wav.write_interleaved(samples).map_err(media_error)
         })?;
         let entry = ExportedFrame {
             index,
@@ -97,7 +98,7 @@ fn export_wav(
         report.stopped = true;
         return Ok(report);
     }
-    report.stats.bytes = wav.finish().map_err(io_error)?;
+    report.stats.bytes = wav.finish().map_err(media_error)?;
     report.stats.files = 1;
     report.stats.frames = report.frames.len();
     report.stats.wall = started.elapsed();
@@ -917,6 +918,12 @@ pub enum ExportFormat {
     Exr,
     /// Stereo 48 kHz PCM WAV.
     Wav,
+    /// Uncompressed big-endian audio.
+    Aiff,
+    /// AAC-LC audio in an MPEG-4 container.
+    M4a,
+    /// MPEG audio layer III.
+    Mp3,
     /// H.264 movie.
     H264,
     /// HEVC movie.
@@ -948,7 +955,7 @@ const JPEG_QUALITY: u8 = 90;
 
 impl ExportFormat {
     /// Names accepted by [`Self::parse`] (`bae render --format`).
-    pub const NAMES: [&'static str; 17] = [
+    pub const NAMES: [&'static str; 20] = [
         "png",
         "tiff",
         "jpeg",
@@ -966,12 +973,18 @@ impl ExportFormat {
         "prores4444-xq",
         "mov-animation",
         "wav",
+        "aiff",
+        "m4a",
+        "mp3",
     ];
 
     /// From a name in [`Self::NAMES`] or a file extension.
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "wav" => Self::Wav,
+            "aif" | "aiff" => Self::Aiff,
+            "m4a" => Self::M4a,
+            "mp3" => Self::Mp3,
             "png" => Self::Png,
             "tiff" | "tif" => Self::Tiff,
             "jpeg" | "jpg" => Self::Jpeg,
@@ -1002,6 +1015,9 @@ impl ExportFormat {
     pub fn name(self) -> &'static str {
         match self {
             Self::Wav => "wav",
+            Self::Aiff => "aiff",
+            Self::M4a => "m4a",
+            Self::Mp3 => "mp3",
             Self::Png => "png",
             Self::Tiff => "tiff",
             Self::Jpeg => "jpeg",
@@ -1024,7 +1040,7 @@ impl ExportFormat {
     /// File extension.
     pub fn extension(self) -> &'static str {
         match self {
-            Self::Wav => "wav",
+            Self::Wav | Self::Aiff | Self::M4a | Self::Mp3 => self.name(),
             Self::Png => "png",
             Self::Tiff => "tif",
             Self::Jpeg => "jpg",
@@ -1054,6 +1070,9 @@ impl ExportFormat {
             #[cfg(not(feature = "media"))]
             Self::QuickTimeHevc => false,
             Self::Wav
+            | Self::Aiff
+            | Self::M4a
+            | Self::Mp3
             | Self::Jpeg
             | Self::H264
             | Self::Hevc
@@ -1088,6 +1107,11 @@ impl ExportFormat {
     /// The output module writes a QuickTime container.
     pub fn is_quicktime(self) -> bool {
         self.extension() == "mov"
+    }
+
+    /// One sound file, no video frames.
+    pub fn is_audio(self) -> bool {
+        matches!(self, Self::Wav | Self::Aiff | Self::M4a | Self::Mp3)
     }
 
     /// One file per frame.
@@ -1448,7 +1472,7 @@ impl ExportSettings {
             constant_bit_rate: false,
             pcm_audio: format.is_quicktime(),
             audio: ExportAudioFormat {
-                output: if format == ExportFormat::Wav {
+                output: if format.is_audio() {
                     AudioOutput::On
                 } else {
                     AudioOutput::Auto
@@ -1503,19 +1527,24 @@ impl ExportSettings {
         #[cfg(feature = "media")]
         {
             let pcm = |bits: u16| bae_media::pcm::Pcm::from_bits(bits).is_some();
-            if self.format == ExportFormat::Wav {
+            if self.format.is_audio() {
                 if self.bits.is_some_and(|b| !pcm(u16::from(b)))
                     || !pcm(self.audio.bits)
                     || !(1..=2).contains(&self.audio.channels)
                     || self.audio.rate == 0
-                    || self
-                        .compression
-                        .as_deref()
-                        .is_some_and(|c| !matches!(c, "none" | "default"))
+                    || self.format == ExportFormat::Aiff && self.audio.bits == 32
+                    || matches!(self.format, ExportFormat::M4a | ExportFormat::Mp3)
+                        && !matches!(self.audio.rate, 44100 | 48000)
+                    || self.compression.as_deref().is_some_and(|c| {
+                        !matches!(c, "none" | "default")
+                            && !bae_media::wav::bitrates(self.format.name(), self.audio.channels)
+                                .contains(&c)
+                    })
                 {
-                    return Err(RenderError::Other(
-                        "WAV is mono or stereo 8, 16, 24 or 32-bit uncompressed PCM".into(),
-                    ));
+                    return Err(RenderError::Other(format!(
+                        "invalid {} audio settings",
+                        self.format.name()
+                    )));
                 }
                 return Ok(());
             }
@@ -1657,7 +1686,9 @@ fn encode_settings(
     };
     let format = settings.format;
     let codec = match format {
-        ExportFormat::Wav => return Err(RenderError::Other("WAV uses the audio encoder".into())),
+        ExportFormat::Wav | ExportFormat::Aiff | ExportFormat::Mp3 | ExportFormat::M4a => {
+            return Err(RenderError::Other("audio only".into()));
+        }
         ExportFormat::Png => VideoCodec::Png,
         ExportFormat::Tiff => VideoCodec::Tiff(match level {
             None | Some("none") => TiffCompression::None,
@@ -2891,9 +2922,9 @@ fn export_continuous(
     let started = Instant::now();
     replaced::check_sources(&*evaluator, job)?;
     #[cfg(feature = "media")]
-    if job.settings.format == ExportFormat::Wav {
+    if job.settings.format.is_audio() {
         job.settings.validate(job.rate, job.request)?;
-        return export_wav(&*evaluator, job, cancel.map(|c| &**c), on_frame);
+        return export_sound(&*evaluator, job, cancel.map(|c| &**c), on_frame);
     }
     // More than one frame, or one comp frame whose image file name has a `#`
     // run (AE numbers it too, #207); otherwise a single still image.

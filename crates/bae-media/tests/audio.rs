@@ -143,6 +143,26 @@ fn wav_decodes_exactly_with_random_access() {
 }
 
 #[test]
+fn standalone_pcm_keeps_every_sample() {
+    let dir = tempfile::tempdir().unwrap();
+    use bae_media::{pcm::Pcm, wav::SoundWriter};
+    let samples = quantized(&signal(48001));
+    for kind in ["wav", "aiff"] {
+        let path = dir.path().join(format!("clip.{kind}"));
+        let mut writer = SoundWriter::create(&path, kind, RATE, 2, Pcm::Int16, None).unwrap();
+        for part in samples.chunks(2048) {
+            writer.write_interleaved(part).unwrap();
+        }
+        writer.finish().unwrap();
+        let mut file = FileAudio::open(&path).unwrap();
+        assert_eq!(file.info().frame_count, Some(48001));
+        let out = file.read(0, 48002).unwrap();
+        assert_eq!(out.frames(), 48001);
+        assert_samples_close(&out.samples, &samples, 0.0);
+    }
+}
+
+#[test]
 fn waveform_from_file_matches_memory() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("wave.wav");
