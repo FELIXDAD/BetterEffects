@@ -93,6 +93,19 @@ function box(x) {
 mask.setValueAtTime(0, box(10));
 mask.setValueAtTime(2, box(110));
 
+// Motion blur, of a layer that has it and of one that has not.
+var blurred = comp("blurred", 25, 4);
+blurred.motionBlur = true;
+blurred.shutterAngle = 90;
+blurred.shutterPhase = -30;
+blurred.motionBlurSamplesPerFrame = 5;
+blurred.motionBlurAdaptiveSampleLimit = 40;
+for (var b = 0; b < 2; b += 1) {
+    var swift = examined(blurred, 4 + b).propertyGroup(2);
+    swift.motionBlur = b === 0;
+    swift.position.setValueAtTime(0, [40, 90]);
+    swift.position.setValueAtTime(2, [280, 90]);
+}
 // A shape with a mask, which a parameter of the effect has. (Half as large the second time.)
 var shaped = comp("shaped", 25, 4);
 var drawn = shaped.layers.addShape();
@@ -147,10 +160,89 @@ app.project.bitsPerChannel = 8;
 // What changes the project comes last.
 CHANGE(fx, 20);
 CHANGE(fx, 21);
+CHANGE(fx, 22);
+
+// A comp of layers with all kinds of properties.
+function TRY(what, f) {
+    try { f(); } catch (e) { say(what + ": " + e.message); }
+}
+var trees = comp("trees", 25, 4);
+var drawn = trees.layers.addShape();
+drawn.name = "shapes";
+TRY("shapes", function () {
+    var contents = drawn.property("ADBE Root Vectors Group"), group = contents.addProperty("ADBE Vector Group");
+    group.name = "a group";
+    var inner = group.property("ADBE Vectors Group");
+    inner.addProperty("ADBE Vector Shape - Rect").property("ADBE Vector Rect Size").setValue([60, 40]);
+    inner.addProperty("ADBE Vector Shape - Group").property("ADBE Vector Shape").setValue(box(10));
+    inner.addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue([1, 0, 0, 1]);
+    var trim = contents.addProperty("ADBE Vector Filter - Trim").property("ADBE Vector Trim End");
+    trim.setValueAtTime(0, 0);
+    trim.setValueAtTime(2, 100);
+});
+var said = trees.layers.addText("Abc");
+said.name = "words";
+TRY("words", function () {
+    var animator = said.property("ADBE Text Properties").property("ADBE Text Animators").addProperty("ADBE Text Animator");
+    animator.name = "a mover";
+    animator.property("ADBE Text Animator Properties").addProperty("ADBE Text Position 3D").setValue([10, 0, 0]);
+    animator.property("ADBE Text Selectors").addProperty("ADBE Text Selector");
+    said.property("ADBE Transform Group").property("ADBE Position").dimensionsSeparated = true;
+});
+var masked = solid(trees, "masked", [1, 0, 1]);
+TRY("masks", function () {
+    var masks = masked.property("ADBE Mask Parade");
+    masks.addProperty("ADBE Mask Atom");
+    masks.addProperty("ADBE Mask Atom");
+    // (What there was before the second one is another object then.)
+    var one = masks.property(1), two = masks.property(2);
+    one.name = "a path that moves";
+    one.property("ADBE Mask Shape").setValueAtTime(0, box(10));
+    one.property("ADBE Mask Shape").setValueAtTime(2, box(110));
+    two.property("ADBE Mask Shape").setValue(box(60));
+    two.property("ADBE Mask Feather").setValue([12, 6]);
+    two.property("ADBE Mask Offset").setValue(3);
+    two.maskMode = MaskMode.SUBTRACT;
+    var blur = masked.property("ADBE Effect Parade").addProperty("ADBE Gaussian Blur 2");
+    blur.name = "a blur";
+    blur.property(1).setValue(7);
+    masked.rotation.expression = "time * 45";
+});
+var watching = trees.layers.addCamera("a camera", [W / 2, H / 2]);
+watching.zoom.setValueAtTime(0, 200);
+watching.zoom.setValueAtTime(2, 400);
+trees.layers.addLight("a light", [W / 2, H / 2]).property("ADBE Light Options Group").property("ADBE Light Intensity").setValue(80);
+CHANGE(fx, 23);
+CHANGE(fx, 24);
+CHANGE(fx, 25);
+// Every kind of shape and of text selector there is, as it is made.
+var every = comp("all kinds", 25, 4);
+var made = every.layers.addShape();
+made.name = "shapes";
+var items = ["Group", "Shape - Rect", "Shape - Ellipse", "Shape - Star", "Shape - Group", "Graphic - Fill", "Graphic - Stroke",
+    "Graphic - G-Fill", "Graphic - G-Stroke", "Filter - Merge", "Filter - Offset", "Filter - PB", "Filter - Repeater", "Filter - RC",
+    "Filter - Trim", "Filter - Twist", "Filter - Roughen", "Filter - Wiggler", "Filter - Zigzag"];
+function MAKE(item) {
+    TRY(item, function () { made.property("ADBE Root Vectors Group").addProperty("ADBE Vector " + item); });
+}
+for (var i = 0; i < items.length; i += 1) MAKE(items[i]);
+var spoken = every.layers.addText("Abc");
+spoken.name = "words";
+var selectors = ["Selector", "Wiggly Selector", "Expressible Selector"];
+function SELECT(selector) {
+    TRY(selector, function () {
+        var animators = spoken.property("ADBE Text Properties").property("ADBE Text Animators");
+        var animator = animators.numProperties ? animators.property(1) : animators.addProperty("ADBE Text Animator");
+        animator.property("ADBE Text Selectors").addProperty("ADBE Text " + selector);
+    });
+}
+for (var j = 0; j < selectors.length; j += 1) SELECT(selectors[j]);
+CHANGE(fx, 26);
 CHANGE(fx, 27);
 drop.dropFrame = true;
 DRAW("first", first, [0, 1]);
 DRAW("moving", moving, [1]);
+DRAW("blurred", blurred, [1]);
 DRAW("shaped", shaped, [0.5]);
 shaped.resolutionFactor = [2, 2];
 DRAW("small", shaped, [1]);

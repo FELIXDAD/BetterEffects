@@ -42,7 +42,10 @@ pub(crate) fn check(stage: &Stage, command: &str, params: &Json) -> Result<(), S
                 .is_some_and(|t| schema::attr_def(t, attr).is_some())
             || (is_effect
                 && effect::param_id(attr).is_some_and(|id| effect::param_attr(id) == attr));
-        if known {
+        // (A font the computer does not have cannot be asked for its axes: `text.animate`.)
+        let axis = attr.strip_prefix(bae_model::font_axis::PREFIX);
+        let axis = axis.and_then(bae_model::font_axis::number_of).is_some();
+        if known || (axis && prim.is_a(&PrimType::TEXT_ANIMATOR)) {
             continue;
         }
         let hint = if is_effect {
@@ -87,6 +90,10 @@ mod tests {
             json!({"path": "/fx", "attr": "match_name", "value": {"type": "string", "value": "ADBE Grid"}}),
         );
         run("prim.create", json!({"path": "/c", "prim_type": "Comp"}));
+        run(
+            "prim.create",
+            json!({"path": "/a", "prim_type": "TextAnimator"}),
+        );
         stage
     }
 
@@ -105,6 +112,10 @@ mod tests {
         assert!(set("/fx", "param:0002").is_ok());
         assert!(set("/fx", "match_name").is_ok());
         assert!(set("/c", "width").is_ok());
+        // A font axis of a font the computer does not have.
+        assert!(set("/a", "animator:font_axis:wght").is_ok());
+        assert!(set("/a", "animator:font_axis:weight").is_err());
+        assert!(set("/a", "animator:axis:wght").is_err(), "no new offsets");
         let short = set("/fx", "param:2").unwrap_err();
         assert!(short.contains("param:0001"), "{short}");
         assert!(

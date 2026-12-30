@@ -46,6 +46,7 @@ macro_rules! shader {
 }
 mod aperture;
 mod channels;
+mod iris;
 mod radial_fast;
 mod vector;
 
@@ -56,6 +57,7 @@ pub(crate) fn prewarm(
     for shader in [shader!("lens"), shader!("bilateral"), shader!("cross")] {
         shader.kernel(rt, format)?;
     }
+    iris::prewarm(rt, format)?;
     radial_fast::prewarm(rt, format)?;
     vector::prewarm(rt, format)?;
     channels::prewarm(rt, format)
@@ -164,13 +166,13 @@ impl Optics {
     }
     /// How far around a pixel its colour comes from.
     fn margin(&self, v: Params<'_>) -> i32 {
-        // A half-resolution neighborhood also reads the downsample and reconstruction footprints.
-        let padding = if matches!(self.mode, Mode::Lens | Mode::Bilateral | Mode::Smart)
-            && v.f(1) * v.p.scale >= aperture::HALF_RADIUS
-        {
-            6
-        } else {
-            2
+        // A neighborhood at a smaller size also reads the downsample and reconstruction
+        // footprints.
+        let wide = v.f(1) * v.p.scale >= aperture::HALF_RADIUS;
+        let padding = match self.mode {
+            Mode::Lens => iris::padding(v, self.dependency(v.p).is_some()),
+            Mode::Bilateral | Mode::Smart if wide => 6,
+            _ => 2,
         };
         self.radius(v).ceil() as i32 + padding
     }
@@ -342,9 +344,8 @@ impl Optics {
             .cloned();
         let input = common::premultiplied(target, input)?;
         match self.mode {
-            Mode::Lens | Mode::Bilateral | Mode::Smart => {
-                aperture::render(target, v, self.mode, &input, map.as_ref(), roi)
-            }
+            Mode::Lens => iris::lens(target, v, &input, map.as_ref(), roi),
+            Mode::Bilateral | Mode::Smart => aperture::render(target, v, self.mode, &input, roi),
             Mode::Vector => {
                 if v.f(2) == 0. {
                     return Ok(input);

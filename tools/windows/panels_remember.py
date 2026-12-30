@@ -54,7 +54,7 @@ def places(d):
 
 def list_there(d):
     """Effects & Presets shows its list."""
-    if not d.rects(f"^{OPEN}$|^{BELOW[0]}$|Animation Presets"):
+    if not d.rects(f"^{OPEN}$|^{BELOW[0]}$|Animation Presets|^Find More in the Plug-in Market"):
         d.hand.click(middle(head(d)))
         d.settle()
 
@@ -109,8 +109,8 @@ def moves(exe, out, results):
         d.hand.click((row[0] - 11 * bae.scale(), (row[1] + row[3]) / 2))
         d.settle()
         results.add(is_open(d), f"{OPEN} is opened")
-        # (Not farther: over all others the panel is higher, and the end of the list would hold it.)
-        d.hand.wheel((row[0] + 60, row[3] + 60), -2)
+        # (Scrolled while something is found below and above what is seen.)
+        d.hand.wheel((row[0] + 60, row[3] + 60), -3)
         d.settle()
         before = remembered(d)
         bae.shot("docked")
@@ -133,7 +133,7 @@ def moves(exe, out, results):
                 # (What was found was at the top: scrolled as before.)
                 row = d.rect(f"^{OPEN}$")
                 d.hand.wheel((row[0] + 60, row[3] + 60), 30)
-                d.hand.wheel((row[0] + 60, row[3] + 60), -2)
+                d.hand.wheel((row[0] + 60, row[3] + 60), -3)
                 d.settle()
                 before = remembered(d)
         types(d, results, "docked")

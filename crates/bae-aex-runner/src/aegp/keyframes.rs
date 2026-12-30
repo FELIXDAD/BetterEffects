@@ -1,6 +1,6 @@
 //! The AEGP Keyframe suite for the effect's own parameters while a frame
 //! renders: how many keyframes, when, their values and interpolations, from the
-//! keyframes BAE sent. Keyframes are changed in idle time only, through scripts.
+//! keyframes BAE sent. Outside of frames they are those of the project ([`keys_idle`]).
 
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -10,7 +10,7 @@ use bae_aex_host::ipc::ParamKeys;
 use bae_model::Interpolation;
 
 use super::streams::{self, StreamRef};
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, in_comp, ok};
+use super::{STUB_SLOTS, Stub, bad, by_name, fresh, in_comp, keys_idle, ok};
 use crate::host::{FrameCall, running, unsupported};
 
 type Stream = ae::AEGP_StreamRefH;
@@ -49,6 +49,10 @@ unsafe extern "C" fn count(h: Stream, out: *mut ae::A_long) -> ae::A_Err {
             }
             Err(e) => e,
         };
+    }
+    // SAFETY: the plug-in's stream, in a command or idle hook.
+    if let Some(s) = unsafe { keys_idle::here(h) } {
+        return keys_idle::count(s, out);
     }
     // SAFETY: the plug-in's stream, in a command.
     if let Some((frame, index)) = unsafe { parameter(h) } {
@@ -168,6 +172,10 @@ unsafe extern "C" fn time(
             _ => bad(),
         };
     }
+    // SAFETY: the plug-in's stream and out value, in a command or idle hook.
+    if let (Some(s), Some(out)) = unsafe { (keys_idle::here(h), fresh(out)) } {
+        return keys_idle::time(s, at, mode, out);
+    }
     // SAFETY: the plug-in's stream, in a command.
     if let Some(found) = unsafe { layer_key(h, at) } {
         // SAFETY: the plug-in's out value.
@@ -223,6 +231,10 @@ unsafe extern "C" fn value<const OLD: bool>(
             (Err(e), _) => e,
             _ => bad(),
         };
+    }
+    // SAFETY: the plug-in's stream and out value, in a command or idle hook.
+    if let (Some(s), Some(out)) = unsafe { (keys_idle::here(h), out.as_mut()) } {
+        return keys_idle::value(s, h, at, out);
     }
     // SAFETY: the plug-in's stream, in a command.
     if let Some(found) = unsafe { layer_key(h, at) } {
@@ -314,6 +326,21 @@ unsafe extern "C" fn interpolation(
         Interpolation::Bezier => ae::AEGP_KeyInterp_BEZIER,
         Interpolation::Hold => ae::AEGP_KeyInterp_HOLD,
     } as ae::AEGP_KeyframeInterpolationType;
+    // SAFETY: the plug-in's stream, in a command or idle hook.
+    if let Some(s) = unsafe { keys_idle::here(h) } {
+        return match keys_idle::interpolation(s, at) {
+            Ok([before, after]) => {
+                for (to, v) in [(into, before), (out, after)] {
+                    // SAFETY: the plug-in's out values, or null.
+                    if let Some(to) = unsafe { fresh(to) } {
+                        *to = v;
+                    }
+                }
+                ok()
+            }
+            Err(e) => e,
+        };
+    }
     // SAFETY: the plug-in's stream, in a command.
     let key = match unsafe { layer_key(h, at) } {
         Some(Ok((_, _, k))) => Some(k),
@@ -361,7 +388,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         true => slot!(value::<true>, Value),
         false => slot!(value::<false>, Value),
     };
-    let fns = vec![
+    let mut fns = vec![
         ("AEGP_GetNewKeyframeValue", value),
         (
             "AEGP_GetStreamNumKFs",
@@ -401,6 +428,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
             ),
         ),
     ];
+    fns.extend(keys_idle::given(version));
     by_name(ae::kAEGPKeyframeSuite, version, &fns, &TABLES)
 }
 
@@ -536,9 +564,19 @@ mod tests {
                 assert_eq!(interpolation(place, 0, &mut a, &mut b), ok());
                 assert_eq!(a as u32, ae::AEGP_KeyInterp_LINEAR as u32);
             }
+            // A marker holds until the next one, and the first is there before.
+            let held = |t| streams::tests::marker_at(marks, t);
+            assert_eq!(held(0.0), ["at 0.3", "at 0.3"]);
+            assert_eq!(held(0.8), ["at 0.8", "at 0.8"]);
+            assert_eq!(held(1.2), ["at 0.8", "at 0.8"]);
+            assert_eq!(held(9.0), ["at 1.3", "at 1.3"]);
             // Halfway between them, in comp time.
             let halfway = streams::tests::value_of(1, comp, 2.5);
             assert_eq!([halfway.x, halfway.y].map(f64::round), [30.0, 10.0]);
+            // Without any it is an empty one. (Deep Glow asks so, and did not draw the frame when
+            // it was told of an error.)
+            frame.comp[0].keys = Some(Arc::default());
+            assert_eq!(streams::tests::marker_at(marks, 1.0), ["", ""]);
         });
     }
 

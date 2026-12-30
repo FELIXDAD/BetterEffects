@@ -39,7 +39,10 @@ Tasks:
   dist    Build the release app and package it into <target-dir>/dist/
             --target <triple>   package for this target (default: host)
             --no-build          package the existing release binary, do not build
+            --official          for everybody, by who publishes BAE: it updates itself
             --for-trying-updates  also one built with BAE_UPDATE_KEY or BAE_UPDATE_RELEASES
+  list    Write files.json into a folder that is packed otherwise (see dist)
+            --check             whether packages, or what is installed, are BAE's own and complete
   bench   Run the workspace benchmarks (criterion)
             cargo xtask bench [<cargo bench options>] [-- <criterion args>]
   icons   Render the application icon into assets/icons/app/ (icns, ico, res, svg)
@@ -66,6 +69,7 @@ fn main() -> ExitCode {
         }
         Some("size") => size::run(rest),
         Some("dist") => dist::run(rest),
+        Some("list") => dist::list(rest),
         Some("bench") => bench::run(rest),
         Some("icons") => icon::run(rest),
         Some("schemas") => schemas(),

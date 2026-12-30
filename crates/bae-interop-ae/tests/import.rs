@@ -8593,6 +8593,238 @@ fn what_the_controls_of_levels_and_hue_saturation_show_is_in_their_data() {
     }
 }
 
+/// A text animator's font axis, both ways (`tests/aep/build_font_axis.jsx`): the number, its keyframes
+/// and its expression are BAE's, how far it goes and what After Effects calls it stay beside it, and it
+/// is written as After Effects wrote it, to the byte.
+#[test]
+fn a_font_axis_is_after_effects_own() {
+    use bae_interop_ae::{aep, export};
+    use bae_model::font_axis::Axis;
+    let bytes = fixture_bytes("font_axis");
+    let open = |bytes: &[u8]| {
+        let doc = aep::read_aep(bytes, "p.aep").unwrap();
+        let mut stage = Stage::new();
+        let report =
+            bae_interop_ae::open_document_into(&doc, Path::new("p.aep"), &mut stage, &effects);
+        (stage, format!("{:?}", report.unwrap()))
+    };
+    let axis = |stage: &Stage| -> (bae_model::AttrSpec, Axis) {
+        let mut all = stage.traverse().into_iter();
+        let path = all.find(|p| {
+            let view = stage.prim(p);
+            view.is_some_and(|v| v.prim_type() == Some(&bae_model::PrimType::TEXT_ANIMATOR))
+        });
+        let view = stage.prim(&path.unwrap()).unwrap();
+        let number = view.attr("animator:font_axis:wght").unwrap().clone();
+        let said = bae_model::font_axis::of(&view, "animator:font_axis:wght").unwrap();
+        (number, said)
+    };
+    let (stage, report) = open(&bytes);
+    assert!(!report.contains("does not apply yet"), "{report}");
+    let (number, said) = axis(&stage);
+    assert_eq!((said.min, said.max, said.slot), (400.0, 700.0, 1));
+    assert_eq!((&*said.title, &*said.name), ("字体轴 Weight", "Weight"));
+    assert_eq!(number.expression.as_ref().unwrap().source, "value+50");
+    let keys: Vec<_> = number
+        .keyframes
+        .iter()
+        .map(|(t, k)| (t.as_seconds(), k.value.clone()))
+        .collect();
+    assert_eq!(
+        keys,
+        [(0.0, Value::Float(400.0)), (1.0, Value::Float(700.0))]
+    );
+    let first = &number.keyframes.values().next().unwrap();
+    assert_eq!((first.ease_out.len(), first.ease_out[0].speed), (1, 10.0));
+    assert!((first.ease_out[0].influence - 50.0).abs() < 1e-9);
+
+    // The property as it lies in a file: from its name to the next one.
+    let lies = |bytes: &[u8]| -> Vec<u8> {
+        let name = b"ADBE Text VF Axis 1";
+        let at = bytes.windows(name.len()).position(|w| w == name).unwrap();
+        let rest = &bytes[at..];
+        let end = rest.windows(4).position(|w| w == b"tdmn").unwrap();
+        let mut lies = rest[..end].to_vec();
+        // (Its second key is linear and then holds: the influence it would have, were it eased,
+        // is 0 in what a script made and After Effects' usual one in what BAE writes.)
+        let keys = lies.windows(4).position(|w| w == b"ldat").unwrap() + 8;
+        lies[keys + 88 + 40..keys + 2 * 88].fill(0);
+        lies
+    };
+    let now = export::export(&stage, &Default::default());
+    let anew = aep::encode(&now, &ae_defs(&bytes)).unwrap();
+    assert_eq!(lies(&anew), lies(&bytes));
+    let (again, _) = open(&anew);
+    assert_eq!(axis(&again), (number.clone(), said));
+
+    // A project an older BAE made of that file has only the pairs: they come out as the same axis, as
+    // far as numbers go where the font is not there to say how far it does.
+    let mut older = stage;
+    let mut all = older.traverse().into_iter();
+    let animator = all.find(|p| {
+        let view = older.prim(p);
+        view.is_some_and(|v| v.prim_type() == Some(&bae_model::PrimType::TEXT_ANIMATOR))
+    });
+    let animator = animator.unwrap();
+    let mut pairs = number.clone();
+    for key in pairs.keyframes.values_mut() {
+        let number = key.value.as_f64().unwrap();
+        key.value = Value::Vec2([number, 2_003_265_652.0]);
+        for eases in [&mut key.ease_in, &mut key.ease_out] {
+            eases.extend(eases.first().cloned());
+        }
+    }
+    let attr = |attr: &str, spec: Option<bae_model::AttrSpec>| bae_model::Op::SetAttr {
+        path: animator.clone(),
+        attr: attr.into(),
+        spec,
+    };
+    let kept = "ae:ADBE_Text_Animator_Properties:ADBE_Text_VF_Axis_1";
+    older
+        .transact(&AuthorId::system(), "Older", |tx| {
+            tx.apply(attr("animator:font_axis:wght", None))?;
+            tx.apply(attr("font_axis_of:wght", None))?;
+            tx.apply(attr(kept, Some(pairs)))
+        })
+        .unwrap();
+    let now = export::export(&older, &Default::default());
+    let (again, _) = open(&aep::encode(&now, &ae_defs(&bytes)).unwrap());
+    let (after, said) = axis(&again);
+    assert_eq!(after, number);
+    assert_eq!((said.min, said.max, said.slot), (0.0, 1000.0, 1));
+}
+
+/// A font axis of BAE up to 0.2.11 is an offset from where the text's font is. An `.aep` has it as After
+/// Effects' number where there is one for it.
+#[test]
+fn an_older_font_axis_is_written_as_the_number_it_comes_to() {
+    use bae_interop_ae::export::{self, ExportOptions};
+    use bae_model::font_axis::Axis;
+    fn place(font: &str, tag: &str) -> Option<(Axis, f64)> {
+        let at = match font {
+            "Var-Regular" => 400.0,
+            "Var-Bold" => 700.0,
+            _ => return None,
+        };
+        let axis = Axis {
+            min: 400.0,
+            max: 700.0,
+            name: "Weight".into(),
+            title: String::new(),
+            slot: 0,
+        };
+        (tag == "wght").then_some((axis, at))
+    }
+    // The text in one font or two, its animators' attributes; what the file has of them.
+    let written = |fonts: [&str; 2], animators: &[&[(&str, bae_model::AttrSpec)]]| {
+        let mut doc = bae_model::TextDocument::new("HHHH", fonts[0], 50.0);
+        doc.edit_styles(2..4, |s| s.font = fonts[1].into());
+        let mut stage = Stage::new();
+        let mut put = |path: &str, ty: &str, attrs: Vec<(String, bae_model::AttrSpec)>| {
+            let path = PrimPath::new(path).unwrap();
+            stage
+                .transact(&AuthorId::system(), "Make", |tx| {
+                    let prim_type = bae_model::PrimType::new(ty.to_owned());
+                    tx.apply(bae_model::Op::CreatePrim {
+                        path: path.clone(),
+                        specifier: Default::default(),
+                        prim_type: Some(prim_type),
+                        index: None,
+                    })?;
+                    attrs.into_iter().try_for_each(|(attr, spec)| {
+                        let spec = Some(spec);
+                        tx.apply(bae_model::Op::SetAttr {
+                            path: path.clone(),
+                            attr,
+                            spec,
+                        })
+                    })
+                })
+                .unwrap();
+        };
+        put("/comps", "Folder", vec![]);
+        put("/comps/C", "Comp", vec![]);
+        put("/comps/C/layers", "Folder", vec![]);
+        let text = bae_model::AttrSpec::with_value(Value::TextDocument(Box::new(doc)));
+        let kind = bae_model::AttrSpec::with_value(Value::Enum("text".into()));
+        put(
+            "/comps/C/layers/T",
+            "Layer",
+            vec![("kind".into(), kind), ("text:source".into(), text)],
+        );
+        put("/comps/C/layers/T/animators", "Folder", vec![]);
+        for (i, attrs) in animators.iter().enumerate() {
+            let attrs = attrs
+                .iter()
+                .map(|(name, spec)| ((*name).to_owned(), spec.clone()));
+            put(
+                &format!("/comps/C/layers/T/animators/a{i}"),
+                "TextAnimator",
+                attrs.collect(),
+            );
+        }
+        let options = ExportOptions {
+            place_on_axis: Some(place),
+            ..Default::default()
+        };
+        let doc = export::export(&stage, &options);
+        let told = doc.report.unsupported.iter();
+        let told = told
+            .filter(|item| item.attr.as_deref() == Some("animator:axis:wght"))
+            .count();
+        fn find(trees: &[bae_model::PrimTree], out: &mut Vec<bae_model::AttrSpec>) {
+            for tree in trees {
+                out.extend(tree.spec.attrs.get("animator:font_axis:wght").cloned());
+                find(&tree.children, out);
+            }
+        }
+        let mut found = Vec::new();
+        find(&doc.prims, &mut found);
+        (found, told)
+    };
+    let by = |value: f64| bae_model::AttrSpec::with_value(Value::Float(value));
+    let (regular, axis) = (["Var-Regular"; 2], "animator:axis:wght");
+    assert_eq!(
+        written(regular, &[&[(axis, by(200.0))]]),
+        (vec![by(600.0)], 0)
+    );
+    assert_eq!(
+        written(["Var-Bold"; 2], &[&[(axis, by(-300.0))]]),
+        (vec![by(400.0)], 0)
+    );
+    let mut keyed = bae_model::AttrSpec::default();
+    for (seconds, value) in [(0.0, 0.0), (1.0, 300.0)] {
+        let key = bae_model::Keyframe::hold(Value::Float(value));
+        keyed
+            .keyframes
+            .insert(bae_model::Time::from_seconds(seconds), key);
+    }
+    let (found, told) = written(regular, &[&[(axis, keyed)]]);
+    let values: Vec<_> = found[0]
+        .keyframes
+        .values()
+        .map(|k| k.value.clone())
+        .collect();
+    assert_eq!(
+        (values, told),
+        (vec![Value::Float(400.0), Value::Float(700.0)], 0)
+    );
+    // Characters in two weights, a number beyond the font's, two animators, an expression, no such font.
+    assert_eq!(
+        written(["Var-Regular", "Var-Bold"], &[&[(axis, by(0.0))]]),
+        (vec![], 1)
+    );
+    assert_eq!(written(regular, &[&[(axis, by(301.0))]]), (vec![], 1));
+    assert_eq!(
+        written(regular, &[&[(axis, by(10.0))], &[(axis, by(10.0))]]),
+        (vec![], 2)
+    );
+    let mut told = by(10.0);
+    told.expression = Some(bae_model::Expression::new("time"));
+    assert_eq!(written(regular, &[&[(axis, told)]]), (vec![], 1));
+    assert_eq!(written(["Other"; 2], &[&[(axis, by(10.0))]]), (vec![], 1));
+}
+
 /// A text animator's font axis (AE 26, `tests/aep/build_font_axis.jsx`), which BAE keeps: a project that
 /// is written anew has After Effects' name of the property after it. Without that After Effects 26.2.1
 /// says that the file is damaged, and opens nothing of it.
@@ -8613,7 +8845,7 @@ fn a_kept_font_axis_does_not_damage_the_aep() {
         let end = rest.windows(4).position(|w| w == b"tdmn").unwrap();
         rest[..end].to_vec()
     };
-    for (bytes, name) in [(&bytes, "字体轴 Weight"), (&anew, "Font Axis wght")] {
+    for (bytes, name) in [(&bytes, "字体轴 Weight"), (&anew, "字体轴 Weight")] {
         let property = after(bytes);
         let has = |what: &[u8]| property.windows(what.len()).any(|w| w == what);
         assert!(has(b"vfdn") && has(name.as_bytes()), "{name}");

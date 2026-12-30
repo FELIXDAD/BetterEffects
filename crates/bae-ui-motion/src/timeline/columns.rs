@@ -151,14 +151,17 @@ impl Columns {
             edges[c as usize] = (x, width);
             x += width;
         }
-        // AE leaves the outline 15 pt wider than its columns.
-        x += 15.0;
+        // AE 26.2.1: the line to the time graph is 17 pt right of the last column's edge.
+        x += 17.0;
         let bounds = (full.width() - 200.0).max(full.width() * 0.4);
         let min = 120.0_f32.min(bounds);
         let mut width = self.split.unwrap_or(x).clamp(min, bounds);
+        // Beside the header and the titles only: over the rows the line takes no press, and right
+        // of it a layer's in point is trimmed (AE 26.2.1).
+        let line = full.left() + width;
         let divider = Rect::from_min_max(
-            pos2(full.left() + width, full.top()),
-            pos2(full.left() + width + 4.0, full.bottom()),
+            pos2(line - 3.0, full.top()),
+            pos2(line + 1.0, full.top() + HEAD_H + COLS_H),
         );
         let handle = ui
             .interact(divider, ui.id().with("outline_split"), Sense::drag())

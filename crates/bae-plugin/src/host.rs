@@ -171,7 +171,7 @@ pub struct EffectRegistries {
 
 impl EffectRegistrar for EffectRegistries {
     fn foreign_owner(&self, match_name: &str, plugin_id: &str) -> Option<String> {
-        let existing = self.definitions.get(match_name)?;
+        let existing = self.definitions.registered(match_name)?;
         match existing.plugin.as_ref().map(|p| p.id.as_str()) {
             Some(owner) if owner == plugin_id => None,
             Some(owner) => Some(format!("plugin {owner}")),

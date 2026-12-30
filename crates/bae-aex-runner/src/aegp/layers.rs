@@ -261,7 +261,8 @@ fn names(layer: ae::AEGP_LayerH) -> Result<(String, String), ae::A_Err> {
     let text = idle::ask_layer(l, &body)?;
     let [name, source]: [String; 2] = serde_json::from_str(&text)
         .map_err(|_| crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err))?;
-    Ok((name, source))
+    let own = if name == source { String::new() } else { name };
+    Ok((own, source))
 }
 
 /// AEGP_GetLayerName (AEGP_LayerSuite6 on): UTF-16 handles.
@@ -334,19 +335,56 @@ unsafe extern "C" fn set_layer_name<const WIDE: bool>(
     }
 }
 
-/// The scripting property AE's layer flag `flag` is, for the flags BAE
-/// has.
-fn flag_property(flag: ae::AEGP_LayerFlags) -> Option<&'static str> {
-    Some(match flag as u32 {
-        f if f == ae::AEGP_LayerFlag_VIDEO_ACTIVE as u32 => "enabled",
-        f if f == ae::AEGP_LayerFlag_SOLO as u32 => "solo",
-        f if f == ae::AEGP_LayerFlag_SHY as u32 => "shy",
-        f if f == ae::AEGP_LayerFlag_LOCKED as u32 => "locked",
-        f if f == ae::AEGP_LayerFlag_MOTION_BLUR as u32 => "motionBlur",
-        f if f == ae::AEGP_LayerFlag_ADJUSTMENT_LAYER as u32 => "adjustmentLayer",
-        f if f == ae::AEGP_LayerFlag_LAYER_IS_3D as u32 => "threeDLayer",
-        _ => return None,
-    })
+/// The ExtendScript that sets AE's layer flag `flag` of layer `l`; `None`: BAE has no such
+/// switch.
+fn set_flag(flag: ae::AEGP_LayerFlags, on: bool) -> Option<String> {
+    let flag = flag as u32;
+    let is = |f: u32| f == flag;
+    let property = |name: &str| Some(format!("l.{name} = {on};"));
+    let switch = |name: &str| Some(format!("l.__switch('{name}', {on});"));
+    let turned = |how: &str| {
+        let how = if on { how } else { "NO_AUTO_ORIENT" };
+        Some(format!("l.autoOrient = AutoOrientType.{how};"))
+    };
+    let blended = |how: &str| {
+        let how = if on { how } else { "off" };
+        Some(format!("l.__switch('frame_blending', '{how}');"))
+    };
+    match () {
+        () if is(ae::AEGP_LayerFlag_VIDEO_ACTIVE as u32) => property("enabled"),
+        () if is(ae::AEGP_LayerFlag_SOLO as u32) => property("solo"),
+        () if is(ae::AEGP_LayerFlag_SHY as u32) => property("shy"),
+        () if is(ae::AEGP_LayerFlag_LOCKED as u32) => property("locked"),
+        () if is(ae::AEGP_LayerFlag_MOTION_BLUR as u32) => property("motionBlur"),
+        () if is(ae::AEGP_LayerFlag_ADJUSTMENT_LAYER as u32) => property("adjustmentLayer"),
+        () if is(ae::AEGP_LayerFlag_LAYER_IS_3D as u32) => property("threeDLayer"),
+        () if is(ae::AEGP_LayerFlag_AUDIO_ACTIVE as u32) => switch("audio_enabled"),
+        () if is(ae::AEGP_LayerFlag_EFFECTS_ACTIVE as u32) => switch("effects_enabled"),
+        () if is(ae::AEGP_LayerFlag_COLLAPSE as u32) => switch("collapse_transformation"),
+        () if is(ae::AEGP_LayerFlag_GUIDE_LAYER as u32) => switch("guide"),
+        () if is(ae::AEGP_LayerFlag_ENVIRONMENT_LAYER as u32) => switch("environment_layer"),
+        () if is(ae::AEGP_LayerFlag_MARKERS_LOCKED as u32) => switch("markers_locked"),
+        () if is(ae::AEGP_LayerFlag_HIDE_LOCKED_MASKS as u32) => switch("hide_locked_masks"),
+        () if is(ae::AEGP_LayerFlag_FRAME_BLENDING as u32) => blended("frame_mix"),
+        () if is(ae::AEGP_LayerFlag_ADVANCED_FRAME_BLENDING as u32) => blended("pixel_motion"),
+        () if is(ae::AEGP_LayerFlag_AUTO_ORIENT_ROTATION as u32) => turned("ALONG_PATH"),
+        () if is(ae::AEGP_LayerFlag_LOOK_AT_CAMERA as u32)
+            || is(ae::AEGP_LayerFlag_LOOK_AT_POI as u32) =>
+        {
+            // (Which makes a layer 3D: AE 26.2.1.)
+            let first = if on {
+                "if (l.threeDLayer === false) l.threeDLayer = true; "
+            } else {
+                ""
+            };
+            turned("CAMERA_OR_POINT_OF_INTEREST").map(|t| format!("{first}{t}"))
+        }
+        // (AE says nothing where a layer's time cannot be remapped.)
+        () if is(ae::AEGP_LayerFlag_TIME_REMAPPING as u32) => Some(format!(
+            "if (l.canSetTimeRemapEnabled) l.timeRemapEnabled = {on};"
+        )),
+        () => None,
+    }
 }
 
 /// AEGP_SetLayerFlag: one flag.
@@ -355,11 +393,12 @@ unsafe extern "C" fn set_layer_flag(
     flag: ae::AEGP_LayerFlags,
     on: ae::A_Boolean,
 ) -> ae::A_Err {
-    match flag_property(flag) {
-        Some(p) => change(layer, &format!("l.{p} = {};", on != 0)),
+    match set_flag(flag, on != 0) {
+        Some(set) => change(layer, &set),
+        None if draws() => locked(),
         None => {
-            eprintln!("bae-aex-runner: BAE does not give layer flag {flag} yet");
-            crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err)
+            crate::gaps::not_yet("a layer made a null, or its layers drawn apart");
+            ok()
         }
     }
 }
@@ -449,8 +488,9 @@ unsafe extern "C" fn set_stretch(layer: ae::AEGP_LayerH, r: *const ae::A_Ratio) 
     match unsafe { r.as_ref() }.filter(|r| r.den != 0) {
         Some(r) => change(
             layer,
+            // (Where the layer starts stays, not where it is seen from.)
             &format!(
-                "l.stretch = {};",
+                "var s = l.startTime; l.stretch = {}; l.startTime = s;",
                 f64::from(r.num) / f64::from(r.den) * 100.0
             ),
         ),
@@ -487,14 +527,19 @@ unsafe extern "C" fn comp_to_layer_time(
 
 /// AEGP_ReorderLayer: to index `index` (0 the top).
 unsafe extern "C" fn reorder(layer: ae::AEGP_LayerH, index: ae::A_long) -> ae::A_Err {
-    change(
-        layer,
-        &format!(
-            "var to = c.layer({}); if (!to) throw new Error('no layer at that index'); \
-             if (to.id !== l.id) {{ if (l.index < to.index) l.moveAfter(to); else l.moveBefore(to); }}",
-            i64::from(index) + 1
-        ),
-    )
+    let to = match index {
+        ae::AEGP_REORDER_LAYER_TO_END => "c.numLayers".to_owned(),
+        _ => (i64::from(index) + 1).to_string(),
+    };
+    let body = format!(
+        "var i = {to}, to; if (i < 1 || i > c.numLayers) return 'no'; to = c.layer(i); \
+         if (to.id !== l.id) {{ if (l.index < to.index) l.moveAfter(to); else l.moveBefore(to); }} return '';"
+    );
+    match idle::change_layer(layer, &body) {
+        Ok(said) if said == "no" => bad(),
+        Ok(_) => ok(),
+        Err(e) => e,
+    }
 }
 
 /// AEGP_GetLayerParent: null without one.
@@ -523,7 +568,15 @@ unsafe extern "C" fn set_parent(layer: ae::AEGP_LayerH, parent: ae::AEGP_LayerH)
             None => return bad(),
         }
     };
-    change(layer, &format!("l.parent = {to};"))
+    // SAFETY: layer handles are `When`s first.
+    let id = |l: ae::AEGP_LayerH| unsafe { l.cast::<When>().as_ref() }.map(|w| w.layer.id);
+    if !draws() && id(layer).is_some() && id(layer) == id(parent) {
+        // (AE 26.2.1.)
+        const ITSELF: ae::A_Err = 6666;
+        return crate::gaps::refused(ITSELF);
+    }
+    // (The layer jumps, its values stay: AE 26.2.1.)
+    change(layer, &format!("l.setParentWithJump({to});"))
 }
 
 /// AEGP_DeleteLayer.
@@ -531,15 +584,16 @@ unsafe extern "C" fn delete(layer: ae::AEGP_LayerH) -> ae::A_Err {
     change(layer, "l.remove();")
 }
 
-/// AEGP_DuplicateLayer: the copy above it, as in AE.
+/// AEGP_DuplicateLayer: the copy below it (AE 26.2.1; its menu puts it above).
 unsafe extern "C" fn duplicate(layer: ae::AEGP_LayerH, out: *mut ae::AEGP_LayerH) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(out) };
     if draws() {
         return locked();
     }
+    let copy = "(function (d) { d.moveAfter(l); return d; })(l.duplicate())";
     // SAFETY: the plug-in's out value.
-    unsafe { give(related(layer, "copying a layer", "l.duplicate()"), out) }
+    unsafe { give(related(layer, "copying a layer", copy), out) }
 }
 
 /// AEGP_GetLayerLabel.
@@ -561,12 +615,10 @@ unsafe extern "C" fn label(layer: ae::AEGP_LayerH, out: *mut ae::AEGP_LabelID) -
 
 /// AEGP_SetLayerLabel.
 unsafe extern "C" fn set_label(layer: ae::AEGP_LayerH, label: ae::AEGP_LabelID) -> ae::A_Err {
+    if !draws() && !(0..=16).contains(&label) {
+        return bad();
+    }
     change(layer, &format!("l.label = {label};"))
-}
-
-/// The comp an idle comp handle is (an item handle).
-fn comp_id(comp: ae::AEGP_CompH) -> Option<u32> {
-    item_id(comp.cast())
 }
 
 /// The ExtendScript `uses(x, target)`: whether item `x` is `target` or
@@ -583,9 +635,9 @@ unsafe extern "C" fn can_add(
     valid: *mut ae::A_Boolean,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out value.
-    let (Some(item), Some(comp), Some(out)) =
-        (item_id(item), comp_id(comp), unsafe { fresh(valid) })
-    else {
+    let (Some(item), Some(comp), Some(out)) = (item_id(item), super::comp::id_of(comp), unsafe {
+        fresh(valid)
+    }) else {
         return bad();
     };
     let source = format!(
@@ -613,7 +665,7 @@ unsafe extern "C" fn add_layer(
     if draws() {
         return locked();
     }
-    let (Some(item), Some(comp)) = (item_id(item), comp_id(comp)) else {
+    let (Some(item), Some(comp)) = (item_id(item), super::comp::id_of(comp)) else {
         return bad();
     };
     let made = layer_handle(

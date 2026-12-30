@@ -500,6 +500,9 @@ pub mod keys {
     // Appearance
     /// BAE: the UI language (`system`, `zh-CN`, `en`).
     pub const LANGUAGE: &str = "appearance.language";
+    /// BAE: floating panels are windows of the system's (as in AE), or drawn
+    /// in the main window. Heard at the start.
+    pub const FLOATING_WINDOWS: &str = "appearance.floating_panels_are_windows";
     /// Original names and explanations from the effect dictionary.
     pub const EFFECT_DICTIONARY_TIPS: &str = "appearance.show_effect_dictionary_tips";
     pub const PATH_POINT_SIZE: &str = "appearance.path_point_and_handle_size";
