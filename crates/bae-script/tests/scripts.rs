@@ -624,6 +624,32 @@ fn layers_have_their_values_by_short_names() {
     );
 }
 
+/// Who walks through a layer asks everything for names of its own. What nothing has is
+/// undefined, and what one layer's group does not have another one's still can.
+#[test]
+fn what_a_group_does_not_have_is_undefined() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 2, 25), l = c.layers.addSolid([1, 1, 1], "S", 10, 10, 1), cam = c.layers.addCamera("cam", [1, 1]);
+        function of(group, names) { for (var i = 0, o = []; i < names.length; i++) { var p = group[names[i]]; o.push(p === undefined ? "none" : (p.matchName ? p.matchName.replace("ADBE ", "") : String(p))); } return o.join(","); }
+        var asked = ["mine", "zRotation", "pointOfInterest", "Opacity", "opacity"], styles = l.property("ADBE Layer Styles"), r = [of(l.transform, asked), of(cam.transform, asked)];
+        l.threeDLayer = true;
+        r.push(of(l.transform, asked), of(l.materialOption, ["mine", "ambient", "castsShadows"]));
+        r.push(of(styles, ["mine", "dropShadow", "blendingOption", "stroke"]), of(styles.dropShadow, ["mine", "distance", "size"]), of(styles.property(1), ["mine", "globalLightAngle", "advancedBlending"]));
+        r
+    "#);
+    // (As AE 26.2.1 answers.)
+    let ae = [
+        "none,none,none,Opacity,Opacity",
+        "none,Rotate Z,Anchor Point,Opacity,Opacity",
+        "none,Rotate Z,none,Opacity,Opacity",
+        "none,Ambient Coefficient,Casts Shadows",
+        "none,dropShadow/enabled,Blend Options Group,frameFX/enabled",
+        "none,dropShadow/distance,dropShadow/blur",
+        "none,Global Angle2,Adv Blend Group",
+    ];
+    assert_eq!(out, json!(ae));
+}
+
 /// A script reads AE's small integer ids of what it just made, and they
 /// stay those ids after the script (plug-ins and later scripts find them).
 #[test]

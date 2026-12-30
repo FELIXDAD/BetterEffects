@@ -72,6 +72,7 @@ pub fn install(vm: &mut Vm) {
             return vm.throw(ErrorKind::Type, "missing needs an object and a function");
         };
         vm.host_lib.asked.push((prototype, c.arg(1)));
+        vm.heap.get_mut(prototype).registered = true;
         Ok(Value::Undefined)
     });
     // What scripts are told the class is of the objects with this prototype.
@@ -83,6 +84,7 @@ pub fn install(vm: &mut Vm) {
         vm.host_lib
             .members
             .insert((prototype, class), Value::String(name));
+        vm.heap.get_mut(prototype).registered = true;
         Ok(Value::Undefined)
     });
     hidden_global(vm, "__lib", Value::Object(lib));
