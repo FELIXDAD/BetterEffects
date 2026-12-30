@@ -1933,6 +1933,18 @@ pub const DEEP_GLOW_ID: &str = "bae.effects/deep-glow";
 /// The same for LaForge's Crates Long Shadow.
 pub const LONG_SHADOW_ID: &str = "bae.effects/long-shadow";
 
+/// The same for Sapphire S_TextureFlux.
+pub const TEXTURE_FLUX_ID: &str = "bae.effects/texture-flux";
+
+/// The same for Sapphire S_TextureCells.
+pub const TEXTURE_CELLS_ID: &str = "bae.effects/texture-cells";
+
+/// The same for Sapphire S_HueSatBright.
+pub const S_HUESATBRIGHT_ID: &str = "bae.effects/s-huesatbright";
+
+/// The same for Sapphire S_Sharpen.
+pub const S_SHARPEN_ID: &str = "bae.effects/s-sharpen";
+
 /// Effect implementations by effect ID (match name).
 #[derive(Default)]
 pub struct EffectLibrary {
