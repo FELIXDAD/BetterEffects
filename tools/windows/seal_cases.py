@@ -22,6 +22,12 @@ class Walk(Desktop):
     def icons(self):
         self.scene('var f=app.project.items.addFolder("Rushes");'
                    'app.project.items.addComp("Tile",80,80,1,1,25).parentFolder=f;')
+        if MAC:
+            # At 1024 points the view switch and the slider are outside the narrow project pane.
+            grips = self.find("^Resize Panels · Project / Composition")
+            if grips and mid(grips[0])[0] < 258:
+                start = mid(grips[0])
+                self.drag(start, (318, start[1]))
         self.box("^Rushes$")
         self.before()
         self.tap("^Icon View$")
@@ -113,7 +119,11 @@ class Walk(Desktop):
                 'l.position.setValueAtTime(0,[20,48]);l.position.setValueAtTime(1,[130,48]);c.openInViewer();1;')
         target = self.out / "motion.gif"
         self.before()
-        self.key("Ctrl+M")
+        if MAC:
+            # Cmd+M minimizes the frontmost window in macOS.
+            self.menu("Composition", "Add to Render Queue")
+        else:
+            self.key("Ctrl+M")
         self.tap(" · Output Module$")
         self.tap(r"^(H\.264|PNG Sequence)$")
         self.tap("^Animated GIF$")
@@ -157,9 +167,9 @@ class Walk(Desktop):
         self.before()
         self.key("Ctrl+I")
         self.choose(file)
-        self.box("^Pulse(\\.webp)?$", -1, 30)
-        value = self.js('var a=app.project.item(1);[a.width,a.height,a.duration.toFixed(2),a.mainSource.isStill].join(",");')
-        check(value == "96,64,0.60,false", f"imported width,height,duration,still: {value}")
+        wait(lambda: self.js("app.project.numItems;") > 0, "WebP item", 35)
+        value = self.js('var a=app.project.item(1);[a.name,a.width,a.height,a.duration.toFixed(2),a.mainSource.isStill].join(",");')
+        check(value in ("Pulse,96,64,0.60,false", "Pulse.webp,96,64,0.60,false"), f"imported WebP: {value}")
         return value
 
     def quick(self):

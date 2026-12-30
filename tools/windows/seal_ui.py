@@ -83,22 +83,12 @@ class Mac:
         return "".join(c.get("text", "") for c in result["result"]["content"])
 
     def rows(self):
-        code = """
-        const app = Application("System Events").processes.whose({unixId: PID})()[0];
-        let rows = [];
-        for (const w of app.windows()) {
-          for (const el of w.entireContents()) {
-            try {
-              const name = el.name() || el.description() || el.value();
-              if (typeof name !== "string" || !name) continue;
-              const [x,y] = el.position(), [width,height] = el.size();
-              rows.push([name, x, y, x+width, y+height]);
-            } catch (_) {}
-          }
-        }
-        JSON.stringify(rows)
-        """.replace("PID", str(self.process.pid))
-        return json.loads(apple.osa(code) or "[]")
+        data = subprocess.check_output([os.environ["SEAL_AX"], "rows", str(self.process.pid)], timeout=25)
+        return json.loads(data)
+
+    def type_path(self, text):
+        subprocess.run([os.environ["SEAL_AX"], "type", str(self.process.pid), str(text)], check=True)
+        time.sleep(1.2)
 
 
 class Desktop:
@@ -128,11 +118,16 @@ class Desktop:
         if MAC:
             apple.osa(f"""tell application "System Events" to tell (first process whose unix id is {self.app.process.pid})
 set frontmost to true
+repeat 60 times
+if (count of windows) > 0 then exit repeat
+delay 0.3
+end repeat
 set position of window 1 to {{0, 30}}
 set size of window 1 to {{1440, 870}}
 end tell""", "AppleScript")
-            time.sleep(4)
+            time.sleep(5)
             apple.ours()
+            self.app.rows()  # Activate AccessKit before the first scene is drawn.
         else:
             self.app.prepared(65)
             self.app.front()
@@ -257,6 +252,7 @@ end tell""", "AppleScript")
     def click(self, point, right=False):
         if MAC:
             apple.click(*point, right=right)
+            time.sleep(.55)
         else:
             self.d.hand.click(point, button="right" if right else "left")
         time.sleep(.5)
@@ -340,6 +336,7 @@ end tell""", "AppleScript")
         print("Menu", path, flush=True)
         if MAC:
             apple.menu(*path)
+            time.sleep(.8)
         elif self.zh:
             # Win32 exposes e.g. 编辑(E) in the menu bar and 清除\\tDel in the popup.
             head, choice = path
@@ -356,13 +353,20 @@ end tell""", "AppleScript")
 
     def choose(self, path):
         if MAC:
-            time.sleep(2)
+            time.sleep(3)
+            saving = not path.exists()
+            if saving:
+                self.key("Ctrl+A")
+                self.app.type_path(path.name)
             self.key("Ctrl+Shift+G")
-            subprocess.run(["pbcopy"], input=str(path).encode(), check=True)
-            self.key("Ctrl+V")
+            time.sleep(2)
+            self.app.type_path(path.parent if saving else path)
+            self.shot("picker-" + path.stem)
             self.key("Enter")
-            time.sleep(1)
+            time.sleep(2)
+            self.shot("chosen-" + path.stem)
             self.key("Enter")
+            time.sleep(2)
         else:
             wait(self.app.dialog, "system picker", 22)
             time.sleep(.9)
