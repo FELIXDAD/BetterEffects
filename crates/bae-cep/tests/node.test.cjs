@@ -711,6 +711,37 @@ test("what is missing is named", () => {
     'BAE has no invokeSync("noSuchCommand")', "BAE has no __adobe_cep__.imsFetchAccounts"]);
 });
 
+test("a panel shows missing calls and uncaught errors without stopping clicks or callbacks", () => {
+  const heard = {}, posted = [], timers = [], labels = [];
+  const document = {
+    addEventListener() {},
+    createElement() { return { style: {}, setAttribute() {}, remove() { labels.pop(); } }; },
+    documentElement: { appendChild(label) { labels.push(label); } }
+  };
+  const ctx = { BAE_CONSTANTS: { hostOrigin: "bae-cep://localhost", scriptError: "Script error" }, document,
+    addEventListener: (kind, fn) => (heard[kind] = heard[kind] || []).push(fn), XMLHttpRequest: transport(posted),
+    setTimeout: fn => timers.push(fn), location: { href: "file:///x/index.html", protocol: "file:" } };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
+  ctx.__adobe_cep__.invokeSync("unknown", "");
+  assert.equal(labels.length, 1);
+  assert.match(labels[0].textContent, /unknown/);
+  assert.equal(labels[0].style.pointerEvents, "none");
+  ctx.__adobe_cep__.invokeSync("unknown", "");
+  assert.equal(timers.length, 1);
+  timers.shift()();
+  assert.equal(labels.length, 0);
+  for (const fn of heard.error) fn({message: "unexpected <tag>"});
+  assert.equal(labels[0].textContent, "Script error · unexpected <tag>");
+  let answer;
+  ctx.__adobe_cep__.evalScript("fail()", value => answer = value);
+  ctx.__bae_cep.notice("bad preset");
+  ctx.__bae_cep.reply(posted.at(-1).id, "EvalScript error.");
+  assert.equal(answer, "EvalScript error.");
+  assert.equal(labels.length, 1);
+  assert.equal(labels[0].textContent, "Script error · bad preset");
+});
+
 // What a user sends us is the log: a panel that stays empty has to leave there why.
 test("what goes wrong in a page is told, each thing once", () => {
   const posted = [], heard = {}, shown = [];
