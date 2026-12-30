@@ -297,6 +297,25 @@ pub struct SourceFacts {
     /// Label colour, 0 none.
     pub label: i64,
     pub comment: String,
+    /// What footage and solids are made of.
+    pub footage: Option<FootageFacts>,
+}
+
+/// What footage is made of, and how it is read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FootageFacts {
+    /// Where the project says its file is; empty: a solid or a placeholder.
+    pub file: String,
+    /// A solid's colour.
+    pub color: Option<[f64; 3]>,
+    /// The file's own frame rate, and the one assumed instead. (None of a still, of sound.)
+    pub rates: [Option<FrameRate>; 2],
+    /// `straight`, `premultiplied`, `ignore`; empty: it has no alpha.
+    pub alpha: String,
+    pub inverted: bool,
+    /// The colour it is multiplied with.
+    pub matte: [f64; 3],
+    pub loops: f64,
 }
 
 pub use crate::source_sound::{CompSound, SourceSound};

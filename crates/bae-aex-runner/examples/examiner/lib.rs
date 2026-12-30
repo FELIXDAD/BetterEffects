@@ -7,6 +7,8 @@
 // (The bindings' constants are signed on Windows.)
 #![allow(clippy::unnecessary_cast)]
 
+mod changes;
+mod frames;
 mod library;
 mod log;
 mod markers;
@@ -14,7 +16,9 @@ mod moments;
 mod old;
 mod pixels;
 mod project;
+mod queue;
 mod small;
+mod trees;
 mod versions;
 
 use std::ffi::{CStr, c_char, c_void};
@@ -29,8 +33,10 @@ static BASIC: AtomicPtr<ae::SPBasicSuite> = AtomicPtr::new(std::ptr::null_mut())
 
 const CASE: usize = 1;
 const DO: usize = 2;
+/// A layer nobody chooses.
+const LAYER: usize = 3;
 /// One of the layer's masks.
-const PATH: usize = 3;
+const PATH: usize = 4;
 
 /// One call of the host's.
 pub struct Ask {
@@ -147,10 +153,22 @@ fn ask(a: &Ask) {
     // SAFETY: the host's structs and suites, as their bindings say.
     unsafe {
         // (By then all the others were asked often enough.)
+        if ["23", "24", "26"]
+            .iter()
+            .any(|n| a.is(&format!("USER_CHANGED_PARAM {n}")))
+        {
+            trees::ask(a);
+            return log::at("done");
+        }
+        if a.is("USER_CHANGED_PARAM 25") {
+            queue::ask(a);
+            return log::at("done");
+        }
         if a.is("USER_CHANGED_PARAM 27") {
             old::ask(a);
             return log::at("done");
         }
+        frames::ask(a);
         small::ask(a);
         markers::ask(a);
         pixels::ask(a);
@@ -158,6 +176,7 @@ fn ask(a: &Ask) {
         versions::ask(a);
         moments::ask(a);
         library::ask(a);
+        changes::ask(a);
     }
     log::at("done");
 }
@@ -300,8 +319,19 @@ unsafe fn command(
             c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
                 slider(i, CASE, c"Case", 0);
                 slider(i, DO, c"Do", ae::PF_ParamFlag_SUPERVISE as i32);
+                let mut def: ae::PF_ParamDef = std::mem::zeroed();
+                def.uu.id = LAYER as _;
+                def.param_type = ae::PF_Param_LAYER as _;
+                for (to, from) in def
+                    .name_do_not_use_directly
+                    .iter_mut()
+                    .zip(c"Layer".to_bytes())
+                {
+                    *to = *from as _;
+                }
+                i.inter.add_param.expect("a host has it")(i.effect_ref, -1, &mut def);
                 mask(i, PATH, c"Path");
-                o.num_params = 4;
+                o.num_params = 5;
                 return 0;
             }
             c if c == ae::PF_Cmd_SEQUENCE_SETUP as u32 => "SEQUENCE_SETUP".to_owned(),
@@ -358,9 +388,18 @@ unsafe fn command(
         if cmd == ae::PF_Cmd_GLOBAL_SETUP as u32 {
             register(&a);
         }
+        if cmd == ae::PF_Cmd_SMART_PRE_RENDER as u32 {
+            frames::asked(&a, &*extra.cast(), LAYER);
+        }
+        if cmd == ae::PF_Cmd_SMART_RENDER as u32 {
+            frames::drawn(&a, &*extra.cast(), LAYER);
+        }
         // (BAE draws a frame again with what was asked for: the last answers count.)
         if log::first(&a.when) || log::is_bae() {
             ask(&a);
+        }
+        if a.is("SMART_RENDER 5") {
+            frames::given_back(&a);
         }
     }
     0
@@ -394,6 +433,17 @@ unsafe fn register(a: &Ask) {
                 hooks,
                 AEGP_RegisterIdleHook(id, Some(idle), std::ptr::null_mut())
             );
+        }
+        let files: Option<&ae::AEGP_FIMSuite4> =
+            a.suite(ae::kAEGPFIMSuite, ae::kAEGPFIMSuiteVersion4 as u32);
+        if let Some(files) = files {
+            let mut flavor = -7;
+            let e = call!(
+                files,
+                AEGP_RegisterImportFlavor(c"BAE Examiner's".as_ptr(), &mut flavor)
+            );
+            let about = "AEGP_RegisterImportFlavor";
+            a.note("AEGP File Import Manager Suite", about, e, flavor > 0);
         }
     }
 }

@@ -492,11 +492,24 @@ impl AnimEvaluator {
         }
         // (Kept for [`CompEvaluator::evaluate_beyond`], which asks for the same frame again.)
         let ec = match depth {
-            0 => self.inner.evaluate_comp_shared(stage, comp, time),
-            _ => self.inner.evaluate_comp(stage, comp, time).map(Arc::new),
+            0 => self.evaluated(stage, comp, time)?,
+            _ => {
+                let ec = self.inner.evaluate_comp(stage, comp, time);
+                Arc::new(ec.map_err(|e| RenderError::Other(format!("{comp}: {e}")))?)
+            }
         };
-        let ec = ec.map_err(|e| RenderError::Other(format!("{comp}: {e}")))?;
         self.convert(stage, &ec, depth)
+    }
+
+    /// A comp's layers at `time`, before [`Self::convert`].
+    pub fn evaluated(
+        &mut self,
+        stage: &Stage,
+        comp: &PrimPath,
+        time: Time,
+    ) -> Result<Arc<EvaluatedComp>, RenderError> {
+        let ec = self.inner.evaluate_comp_shared(stage, comp, time);
+        ec.map_err(|e| RenderError::Other(format!("{comp}: {e}")))
     }
 
     /// Converts one evaluated comp (nested comps are evaluated on demand).

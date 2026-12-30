@@ -629,6 +629,7 @@ dependencies = [
  "libloading",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",
+ "serde",
  "serde_json",
  "tempfile",
  "windows-sys 0.61.2",

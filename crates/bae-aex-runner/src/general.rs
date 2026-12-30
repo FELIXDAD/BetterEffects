@@ -119,13 +119,13 @@ fn ask(question: Question) -> Option<Answer> {
     }
 }
 
-/// Every effect BAE has: match name, name and category.
-pub(crate) fn effects() -> Vec<[String; 3]> {
+/// Every effect BAE has: match name, name and category, and whether it is its own.
+pub(crate) fn effects() -> Vec<([String; 3], bool)> {
     let chinese = crate::aegp::is_chinese();
     match ask(Question::Effects { chinese }) {
         Some(Answer::Effects(all)) => all
             .into_iter()
-            .map(|e| [e.match_name, e.name, e.category])
+            .map(|e| ([e.match_name, e.name, e.category], e.own))
             .collect(),
         _ => Vec::new(),
     }
@@ -581,7 +581,15 @@ static STARTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// Starts the general plug-ins of the file `plugin` as AE does: they are here to stay
 /// ([`crate::stay`]), their hooks run.
 pub(crate) fn stay(plugin: &Path) -> Result<(), String> {
+    STAYS.store(true, std::sync::atomic::Ordering::Relaxed);
     started_as(plugin, false)
+}
+
+static STAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this process is that of plug-ins that stay.
+pub(crate) fn stays() -> bool {
+    STAYS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Starts the general plug-ins of the file `plugin` for their suites, unless they are.

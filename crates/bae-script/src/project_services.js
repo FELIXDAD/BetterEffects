@@ -587,6 +587,27 @@
     host("saveFrameToPng", {comp:this._p, time:Number(time), path:file.fsName || String(file)});
   };
   g.CompItem.prototype.saveDraftFrameToPng = g.CompItem.prototype.saveFrameToPng;
+  // A frame for an AE plug-in that asks for one: straight RGBA, 8 bits or numbers of 32,
+  // every `every`th pixel, to a file. Its width and height, and where a layer's begins: a
+  // layer is drawn in its own space, with its masks and its first `effects` effects.
+  function frame(of) {
+    return function (time, every, bits, path, effects) {
+      var args = of(this);
+      args.time = time; args.every = every; args.bits = bits; args.path = path;
+      if (effects !== undefined) args.effects = effects;
+      return host("framePixels", args);
+    };
+  }
+  Object.defineProperty(g.CompItem.prototype, "__frame", {value: frame(function (c) { return {comp:c._p}; })});
+  Object.defineProperty(g.FootageItem.prototype, "__frame", {value: frame(function (i) { return {item:i._p}; })});
+  Object.defineProperty(media, "__frame", {value: frame(function (l) {
+    return {comp:l.containingComp._p, layer:l._p};
+  })});
+  // The composition as an AE plug-in is told of it, as JSON (`bae_aex_host::ipc::Scene`).
+  // `whole`: the layers it is told all of, by their ids; `only`: those alone.
+  Object.defineProperty(g.CompItem.prototype, "__scene", {value: function (time, whole, only) {
+    return host("scene", {comp:this._p, time:time === undefined ? this.time : Number(time), whole:whole || [], only:!!only});
+  }});
   // The transform that puts a layer's upper left, upper right and lower left
   // corners at three points (AE 26.2.1).
   media.calculateTransformFromPoints = function () {

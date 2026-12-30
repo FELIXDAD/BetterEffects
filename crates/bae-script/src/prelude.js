@@ -711,6 +711,8 @@
     item: { value: function (i) { return typeof i === "number" ? itemAt(itemsOf(this._p), i) : this.items[i]; } },
   });
 
+  // The seconds a frame of an item takes: of a still or a solid one (AE 26.2.1).
+  function frameLength(i) { return i.frameRate > 0 ? 1 / i.frameRate : i.duration === 0 ? 1 : 0; }
   function AVItem(path) { Item.call(this, path); }
   AVItem.prototype = derive(Item.prototype, {
     constructor: { value: AVItem },
@@ -719,7 +721,7 @@
     pixelAspect: { get: function () { return this._i().pixelAspect; } },
     duration: { get: function () { return this._i().duration; } },
     frameRate: { get: function () { return this._i().frameRate; } },
-    frameDuration: { get: function () { var r = this._i().frameRate; return r > 0 ? 1 / r : 0; } },
+    frameDuration: { get: function () { return frameLength(this._i()); } },
     hasVideo: { get: function () { return true; } },
     // The comps with a layer of it, in the project's order.
     usedIn: {
@@ -796,7 +798,7 @@
       },
     },
     frameDuration: {
-      get: function () { var r = this._i().frameRate; return r > 0 ? 1 / r : 0; },
+      get: function () { return frameLength(this._i()); },
       set: function () { rateOf(this, "frameDuration"); },
     },
     pixelAspect: {
@@ -1966,6 +1968,17 @@
       moveTo: mover("effect.reorder", "effects", e.path),
     });
     hide(eg, "_path", e.path);
+    // The mask the effect is limited to (Compositing Options), by its place on the layer, 0
+    // for none; with `place` another. AE's plug-ins have words for it, scripts have none.
+    hide(eg, "__mask", function (place) {
+      var masks = [], all = layer.property("ADBE Mask Parade"), i;
+      for (i = 1; all && i <= all.numProperties; i++) masks.push(all.property(i)._path);
+      if (place) {
+        if (!masks[place - 1]) throw new RangeError("invalid mask index");
+        H("invoke", { id: "attr.set", params: { path: e.path, attr: "compositing:mask", value: { type: "prim_ref", value: masks[place - 1] } } });
+      } else if (place === 0) H("invoke", { id: "attr.clear", params: { path: e.path, attr: "compositing:mask" } });
+      return H("sample", { path: e.path, attr: "compositing:mask" }) || 0;
+    });
     if (puppet) __lib.puppetGroup(e.path, eg);
     return eg;
   };
@@ -2967,6 +2980,18 @@
       };
     });
   }
+  // A layer's switches as AE's plug-ins are told of them and set them, by BAE's names: scripts
+  // have no words for some.
+  Object.defineProperty(Layer.prototype, "__switches", { value: function () {
+    var path = this._p;
+    return ["audio_enabled", "effects_enabled", "collapse_transformation", "guide", "environment_layer",
+      "markers_locked", "hide_locked_masks", "time_remap_enabled", "frame_blending"].map(function (a) {
+      return H("sample", { path: path, attr: a });
+    });
+  } });
+  Object.defineProperty(Layer.prototype, "__switch", { value: function (attr, value) {
+    H("set", { path: this._p, attr: attr, value: value });
+  } });
   refuseLocked(Layer.prototype, "name comment startTime inPoint outPoint stretch parent",
     "remove moveToBeginning moveToEnd moveBefore moveAfter setParentWithJump");
   refuseLocked(MediaLayer.prototype, "threeDLayer adjustmentLayer guideLayer blendingMode preserveTransparency " +

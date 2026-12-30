@@ -53,6 +53,7 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 | `test_plug_in.rs` | `own_folders.py`、`found_not_used.py` 用的 AE 插件：把图层涂成一种颜色 |
 | `switch_hdr.py` | BAE 开着时显示器的 HDR 开了又关：窗口换画面格式，全程录屏，看不出换过（#2505、#2554）。显示器的状态由一个文件代说，只有调试版认，所以不在总入口里，要手动给它 `target\debug\bae.exe` |
 | `plugin_windows.py` | 插件自己开的窗口：读取、画帧时不露面、不抢键盘；真在等人的（注册框、消息框）从左下角点出来，填字、点确定或关掉，插件和 BAE 都接着能用。要另给 `--plugin`（`crates/bae-aex-runner/examples/opens_windows.rs` 编出来的，改名 `.aex`），所以不在总入口里 |
+| `plugin_menus.py` | 通用插件在真窗口里走一遍：它的命令在“窗口”菜单里、打没打勾，点了出它自己的面板，面板开着时 BAE 照常用，再点收起；按 Ctrl+空格 打开它的小窗口，给图层加一个效果；它自己改图层的名字；每样按一次 Ctrl+Z 退回；关 BAE 时它收得到。要另给 `--plugin`（`crates/bae-aex-runner/examples/stays.rs` 编出来的 `stays.dll`），所以不在总入口里 |
 | `releases_page.py` | `update_itself.py` 用的假发布页，Mac 那边（`tools/mac/update_itself.py`）也用它 |
 | `bae_window.py` | 公用部分，不是测试 |
 | `run_all.py` | 总入口 |

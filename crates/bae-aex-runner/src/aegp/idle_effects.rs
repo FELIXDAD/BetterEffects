@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use after_effects_sys as ae;
 
 use super::idle::{self, TO_JSON, quoted};
-use super::{bad, ok};
+use super::{bad, changed_effect, ok};
 
 /// An effect a plug-in has a handle to.
 struct Placed {
@@ -75,6 +75,13 @@ pub(super) fn number(handle: ae::AEGP_EffectRefH) -> Option<u32> {
         .iter()
         .position(|e| std::ptr::eq(&raw const **e, handle.cast()));
     at.map(|i| i as u32)
+}
+
+/// The layer of effect `number`, and its place there from 1.
+pub(super) fn placed(number: u32) -> Option<(u32, u32)> {
+    let all = all();
+    let e = all.get(number as usize)?;
+    (e.place > 0).then_some((e.layer, e.place))
 }
 
 fn refused() -> ae::A_Err {
@@ -302,6 +309,88 @@ pub(super) fn is_on(number: u32) -> Result<bool, ae::A_Err> {
 
 pub(super) fn turn(number: u32, on: bool) -> Result<(), ae::A_Err> {
     change_effect(number, &format!("e.enabled = {on};")).map(drop)
+}
+
+/// The number of the mask the effect is limited to (Compositing Options), 0 for none.
+fn limit(number: u32) -> Result<u32, ae::A_Err> {
+    count(on_effect(number, "return String(e.__mask());"))
+}
+
+/// Limits the effect to mask `id` of its layer; 0: to none.
+fn limit_to(number: u32, id: ae::AEGP_MaskIDVal) -> Result<(), ae::A_Err> {
+    on_effect(number, &format!("e.__mask({id});")).map(|_| ())
+}
+
+/// AEGP_NumEffectMask: BAE has one, or none.
+pub(super) unsafe extern "C" fn num_masks(
+    effect: ae::AEGP_EffectRefH,
+    out: *mut ae::A_u_long,
+) -> ae::A_Err {
+    let n = changed_effect(effect).and_then(limit);
+    // SAFETY: the plug-in's out value.
+    unsafe { put(n.map(|id| ae::A_u_long::from(id != 0)), out) }
+}
+
+/// AEGP_GetEffectMaskID: 0 past the last (AE 26.2.1 says nothing then, and no error).
+pub(super) unsafe extern "C" fn mask_id(
+    effect: ae::AEGP_EffectRefH,
+    index: ae::A_u_long,
+    out: *mut ae::AEGP_MaskIDVal,
+) -> ae::A_Err {
+    let id = changed_effect(effect).and_then(limit);
+    let id = id.map(|id| match index {
+        0 => id as ae::AEGP_MaskIDVal,
+        _ => 0,
+    });
+    // SAFETY: the plug-in's out value.
+    unsafe { put(id, out) }
+}
+
+/// AEGP_AddEffectMask: the first; BAE has no place for a second.
+pub(super) unsafe extern "C" fn add_mask(
+    effect: ae::AEGP_EffectRefH,
+    id: ae::AEGP_MaskIDVal,
+    stream: *mut ae::AEGP_StreamRefH,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's out value, or null.
+    if let Some(out) = unsafe { stream.as_mut() } {
+        *out = std::ptr::null_mut();
+    }
+    let now = changed_effect(effect).and_then(|n| Ok((n, limit(n)?)));
+    done(now.and_then(|(n, now)| match now {
+        0 => limit_to(n, id),
+        _ => Err(refused()),
+    }))
+}
+
+/// AEGP_RemoveEffectMask: no error for one that is not there (AE 26.2.1).
+pub(super) unsafe extern "C" fn remove_mask(
+    effect: ae::AEGP_EffectRefH,
+    id: ae::AEGP_MaskIDVal,
+) -> ae::A_Err {
+    let now = changed_effect(effect).and_then(|n| Ok((n, limit(n)?)));
+    done(now.and_then(|(n, now)| match now {
+        1.. if now as ae::AEGP_MaskIDVal == id => limit_to(n, 0),
+        _ => Ok(()),
+    }))
+}
+
+/// AEGP_SetEffectMask.
+pub(super) unsafe extern "C" fn set_mask(
+    effect: ae::AEGP_EffectRefH,
+    index: ae::A_u_long,
+    id: ae::AEGP_MaskIDVal,
+    stream: *mut ae::AEGP_StreamRefH,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's out value, or null.
+    if let Some(out) = unsafe { stream.as_mut() } {
+        *out = std::ptr::null_mut();
+    }
+    let now = changed_effect(effect).and_then(|n| Ok((n, limit(n)?)));
+    done(now.and_then(|(n, now)| match (index, now) {
+        (0, 1..) => limit_to(n, id),
+        _ => Err(bad()),
+    }))
 }
 
 /// How many parameters it has, the layer it is on among them.

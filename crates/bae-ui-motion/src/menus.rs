@@ -302,7 +302,7 @@ fn snake(title: &str) -> String {
 }
 
 /// Registry id of a menu item: its legacy id, or `menu.<path>.<title>`.
-fn item_id(path: &[&str], title: &str) -> String {
+pub(crate) fn item_id(path: &[&str], title: &str) -> String {
     let key = format!("{}/{title}", path.join("/"));
     if let Some((_, id)) = LEGACY_IDS.iter().find(|(k, _)| *k == key) {
         return (*id).to_owned();

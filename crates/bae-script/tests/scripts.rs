@@ -4300,6 +4300,23 @@ fn footage_is_interpreted_from_scripts() {
     );
 }
 
+/// A solid has no frame rate, and a frame of it takes a second; a placeholder has the one it
+/// was given (AE 26.2.1).
+#[test]
+fn a_solid_has_no_frame_rate() {
+    let out = Fx::new().ok(
+        r#"
+        var s = app.project.items.addComp("C", 100, 100, 1, 2, 25).layers.addSolid([1, 0, 0], "S", 100, 100, 1).source;
+        var p = app.project.importPlaceholder("P", 100, 100, 25, 2);
+        [s.frameRate, s.frameDuration, s.mainSource.displayFrameRate, s.mainSource.nativeFrameRate, s.mainSource.isStill,
+            p.frameRate, p.frameDuration, p.mainSource.isStill]
+    "#,
+    );
+    let still = [json!(0.0), json!(1.0), json!(0.0), json!(0.0), json!(true)];
+    let moves = [json!(25.0), json!(0.04), json!(false)];
+    assert_eq!(out, json!([still.to_vec(), moves.to_vec()].concat()));
+}
+
 /// A mask path read and written back keeps its feather points; a new Shape
 /// has none.
 #[test]

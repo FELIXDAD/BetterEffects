@@ -358,7 +358,8 @@ fn asset(v: &PrimView<'_>) -> Json {
     let num = |a: &str| query::static_value(v, a).and_then(|x| x.as_f64());
     let duration = bae_model::asset::item_duration(v).map_or(0.0, secs);
     let rate = match query::static_value(v, "frame_rate") {
-        Some(Value::FrameRate(r)) if r.num > 0 && r.den > 0 => r.as_f64(),
+        // (A still and a solid have none, AE 26.2.1.)
+        Some(Value::FrameRate(r)) if r.num > 0 && r.den > 0 && duration > 0.0 => r.as_f64(),
         _ => 0.0,
     };
     let kind = query::static_value(v, "kind").and_then(|k| k.as_str().map(str::to_owned));
