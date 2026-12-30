@@ -55,7 +55,12 @@ impl TimelinePanel {
                 let mode = MarqueeMode::of(ui.input(|i| i.modifiers));
                 let base = MarqueeBase::of(&session.lock());
                 self.drag = Some(if id == "graph_bg" {
-                    Drag::Marquee { origin, mode, base }
+                    Drag::Marquee {
+                        time: self.axis(info, graph.left(), graph.width()).t(origin.x),
+                        row_y: origin.y - graph.top() + self.rows_offset,
+                        mode,
+                        base,
+                    }
                 } else {
                     Drag::LayerMarquee { origin, mode, base }
                 });
