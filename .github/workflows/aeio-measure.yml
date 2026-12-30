@@ -1,0 +1,33 @@
+name: Keep controller IDs inside output options on Save As
+on: { push: { branches: ['tmp/aeio-3477-2'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+      - run: rustfmt --edition 2024 --check --config skip_children=true crates/bae-interop-ae/src/aep/found.rs crates/bae-interop-ae/tests/import.rs crates/bae-host/src/aep.rs crates/bae-interop-ae/src/aep/font_records.rs crates/bae-interop-ae/src/aep/queue.rs crates/bae-interop-ae/src/aep/update.rs crates/bae-interop-ae/src/aep/write.rs crates/bae-interop-ae/tests/update_aep.rs crates/bae-interop-ae/tests/aep/render_queue.rs
+      - name: Previously verified code and tests unchanged except for the controller fixture
+        run: git diff --exit-code HEAD^^2 HEAD^ -- crates ':(exclude)crates/bae-interop-ae/tests/update_aep.rs'
+      - name: Check that the old writer replaces the private controller id
+        run: |
+          set -eu
+          git restore --source HEAD~2 -- crates/bae-interop-ae/src/aep/update.rs
+          if cargo test --locked -p bae-interop-ae --test update_aep controller_ids_in_render_options_are_private > "$RUNNER_TEMP/red.log" 2>&1; then
+            echo "Old writer unexpectedly passed"
+            exit 1
+          fi
+          tail -20 "$RUNNER_TEMP/red.log" | cut -c1-195
+          grep -q 'controller_ids_in_render_options_are_private ... FAILED' "$RUNNER_TEMP/red.log"
+          git restore --source HEAD -- crates/bae-interop-ae/src/aep/update.rs
+      - name: Check that only the published property outside the queue changes
+        run: |
+          set -eu
+          cargo test --locked -p bae-interop-ae --test update_aep controller_ids_in_render_options_are_private
+          cargo clippy --locked -p bae-interop-ae --test update_aep --no-deps -- -D warnings
