@@ -118,6 +118,7 @@ const ATTRS: &[&str] = &[
     "alpha_mode",
     "premultiply_color",
     "invert_alpha",
+    "preserve_rgb",
     "linear_light",
     "has_video",
     "has_audio",
@@ -144,7 +145,9 @@ const TOP_IN_LAYER: &str = "model:top_in_layer";
 
 /// What a reload keeps of what the user set. (A folder of pictures given with
 /// the reload is the user's newest.)
-const KEPT: [&str; 5] = [
+const KEPT: [&str; 7] = [
+    "preserve_rgb",
+    "linear_light",
     "alpha_mode",
     "pixel_aspect",
     "loop",

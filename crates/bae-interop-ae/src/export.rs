@@ -451,6 +451,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "has_audio",
         "alpha_mode",
         "premultiply_color",
+        "preserve_rgb",
         "linear_light",
         "color_space",
         "solid_color",

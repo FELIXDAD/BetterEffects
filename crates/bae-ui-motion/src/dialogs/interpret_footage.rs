@@ -2,7 +2,7 @@
 //! the Project panel's Interpret Footage button) for the selected footage.
 //! Main Options: Alpha, Frame Rate, Start Timecode, Fields and Pulldown, Other
 //! Options; Color. Alpha (Invert Alpha, Guess), frame rate, pixel aspect
-//! ratio, loop, Interpret As Linear Light and, with OCIO, the color space of the
+//! ratio, loop, Preserve RGB, Interpret As Linear Light and, with OCIO, the color space of the
 //! file are editable and go to
 //! `footage.interpret` (one undo step); AE's other settings are shown at
 //! their defaults, greyed.
@@ -44,6 +44,7 @@ pub struct InterpretFootage {
     alpha: String,
     matte: [f64; 4],
     invert: bool,
+    preserve_rgb: bool,
     /// Interpret As Linear Light ([`LINEAR_LIGHT`]).
     linear: String,
     /// In a project OCIO manages the colors of.
@@ -139,6 +140,7 @@ impl InterpretFootage {
                 _ => [0.0, 0.0, 0.0, 1.0],
             },
             invert: get("invert_alpha").and_then(|v| v.as_bool()) == Some(true),
+            preserve_rgb: get("preserve_rgb").and_then(|v| v.as_bool()) == Some(true),
             linear: match get("linear_light") {
                 Some(Value::Enum(l) | Value::String(l)) => l,
                 _ => "on_32bpc".into(),
@@ -162,6 +164,7 @@ impl InterpretFootage {
             "alpha_mode": self.alpha,
             "premultiply_color": self.matte,
             "invert_alpha": self.invert && self.alpha != "ignore",
+            "preserve_rgb": self.preserve_rgb,
             "linear_light": self.linear,
             "pixel_aspect": self.pixel_aspect,
             "loop_count": self.loops.round().max(1.0) as i64,
@@ -277,18 +280,18 @@ impl InterpretFootage {
         if self.tab == 0 {
             self.main_options(ui, id);
         } else {
-            dialog::fixed_check(
+            bae_ui::widgets::checkbox(
                 ui,
-                false,
+                &mut self.preserve_rgb,
                 tr("Preserve RGB (Disable Color Management Conversions for This Item)"),
             );
             let label = tr("Interpret As Linear Light:");
             let spaces = ["Media Color Space:", "Override Media Color Space:"];
             let column = dialog::widest(ui, &[label, tr(spaces[0]), tr(spaces[1])]);
-            self.space(ui, column, spaces);
+            dialog::enabled_ui(ui, !self.preserve_rgb, |ui| self.space(ui, column, spaces));
             // (OCIO goes by the file's space alone.)
             let adobe = self.ocio.is_none();
-            dialog::enabled_ui(ui, adobe, |ui| {
+            dialog::enabled_ui(ui, adobe && !self.preserve_rgb, |ui| {
                 dialog::row(ui, column, label, |ui| {
                     let items = LINEAR_LIGHT.map(|(_, name)| Some(tr(name)));
                     let current = LINEAR_LIGHT.iter().position(|(l, _)| *l == self.linear);
@@ -573,6 +576,39 @@ mod tests {
         assert_eq!(dialog.settings()["invert_alpha"], json!(true));
         dialog.alpha = "ignore".into();
         assert_eq!(dialog.settings()["invert_alpha"], json!(false));
+    }
+
+    #[test]
+    fn preserve_rgb_overrides_linear_light_until_undone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut stage, reg, author, item) = imported(dir.path());
+        let of = |stage: &Stage| bae_render::input::FootageColor::of(stage, &item);
+        let dialog =
+            |stage: &Stage| InterpretFootage::new(stage, std::slice::from_ref(&item)).unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "footage.interpret",
+            json!({"items":[item],"linear_light":"on"}),
+        )
+        .unwrap();
+        assert!(!of(&stage).interpretation.preserve_rgb);
+        reg.execute(
+            &mut stage,
+            &author,
+            "footage.interpret",
+            json!({"items":[item],"preserve_rgb":true}),
+        )
+        .unwrap();
+        let settings = dialog(&stage).settings();
+        assert_eq!(settings["preserve_rgb"], true);
+        assert_eq!(settings["linear_light"], "on");
+        assert!(of(&stage).interpretation.preserve_rgb);
+        assert!(of(&stage).of_drawing().is_none());
+        stage.undo(&author).unwrap();
+        assert_eq!(dialog(&stage).settings()["preserve_rgb"], false);
+        assert_eq!(dialog(&stage).linear, "on");
+        assert!(!of(&stage).interpretation.preserve_rgb);
     }
 
     /// Interpret As Linear Light: "On for 32 bpc" unless the item says so.
