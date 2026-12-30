@@ -1,7 +1,7 @@
 name: BAE extension release deltas
 on:
   push:
-    branches: [tmp/feedback-ext-size-mac]
+    branches: [tmp/feedback-ext-all-size-mac]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        os: [macos-latest]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 310
     steps:
@@ -22,24 +22,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 25
-      - name: Prepare the uninstrumented window checks
-        if: runner.os == 'Windows'
-        run: |
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force
-          python -m pip install --quiet comtypes pillow
-          New-Item -Type Directory -Force work/scene, work/home, work/bae, results
-          "FEEDBACK_DIR=$pwd\work\scene" >> $env:GITHUB_ENV
-          "PYTHONUTF8=1" >> $env:GITHUB_ENV
-          "HOME=$pwd\work\home" >> $env:GITHUB_ENV
-          "BAE_HOME=$pwd\work\bae" >> $env:GITHUB_ENV
-          "CARGO_HOME=$env:USERPROFILE\.cargo" >> $env:GITHUB_ENV
-          "RUSTUP_HOME=$env:USERPROFILE\.rustup" >> $env:GITHUB_ENV
-          Copy-Item tools/windows -Destination work/windows -Recurse
-          Copy-Item plugins/examples/stagger -Destination work/stagger -Recurse
       - name: Measure base and each added change on the same runner
         shell: bash
         run: |
-          set -o pipefail
+          set -eo pipefail
           rustup show
           mkdir -p results/sizes "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
@@ -51,9 +37,6 @@ jobs:
             git switch --detach "$rev"
             cargo xtask size --no-breakdown --json "results/sizes/$label.json" 2>&1 | tee "results/sizes/$label.log" | tail -25 || errors=1
             test -s "results/sizes/$label.json"
-            if [ "$RUNNER_OS" = Windows ] && { [ "$label" = project ] || [ "$label" = windows ]; }; then
-              python work/windows/check_sample.py target/release/bae.exe "$label" 2>&1 | tee "results/sizes/$label-window.log" || errors=1
-            fi
           done 3< "$RUNNER_TEMP/order"
           exit "$errors"
       - uses: actions/upload-artifact@v4
@@ -62,5 +45,4 @@ jobs:
           name: panel-size-${{ matrix.os }}
           path: |
             results/sizes
-            results/*/*.png
           retention-days: 3
