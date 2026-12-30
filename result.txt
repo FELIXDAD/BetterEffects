@@ -1,0 +1,19 @@
+win-b: of e44ff2694ccf8d4b2a02e70f59beb8715ab290f9 (Merge fix/alphabetical-sequences-out into try/0211b (#3131: try, the newest)), 23:51 UTC
+ok 624s clippy
+ok 381s  -p bae-ui --lib: 218 passed, 0 failed, 0 ignored
+RED 101 672s  -p bae-ui-motion --lib: 1179 passed, 1 failed, 21 ignored
+test timeline::tests::reveal_keys::a_listed_group_opened_with_its_arrow_lists_all_that_is_in_it ... FAILED
+test timeline::tests::reveal_keys::a_new_expression_is_scrolled_to ... ok
+test timeline::tests::reveal_keys::an_effect_e_lists_opens_with_its_arrow ... ok
+test timeline::tests::reveal_keys::an_expression_from_a_script_opens_nothing ... ok
+thread 'timeline::tests::reveal_keys::a_listed_group_opened_with_its_arrow_lists_all_that_is_in_it' (8228) panicked at crates\bae-ui-motion\src\timeline\tests\reveal_keys.rs:153:5:
+U ^Gaussian_Blur ^Gaussian_Blur
+  AE:  Gaussian Blur/|Blurriness|Blur Dimensions|Repeat Edge Pixels|Position
+  BAE: Gaussian Blur/|Blurriness|Blur Dimensions|Repeat Edge Pixels|Compositing Options>|Position
+test result: FAILED. 1179 passed; 1 failed; 21 ignored; 0 measured; 0 filtered out; finished in 136.58s
+
+error: test failed, to rerun pass `-p bae-ui-motion --lib`
+error: 1 target failed:
+    `-p bae-ui-motion --lib`
+ok 831s  -p bae-shell --lib: 602 passed, 0 failed, 15 ignored
+win-b: done, 45 minutes, 00:36 UTC
