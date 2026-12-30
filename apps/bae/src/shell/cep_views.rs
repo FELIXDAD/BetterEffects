@@ -18,6 +18,21 @@ use wry::http::{Request, Response};
 
 use super::cep_cut;
 use crate::cep::{Loaded, Placement};
+mod web;
+
+enum Page {
+    Cep(Arc<Loaded>),
+    Panel(web::Bridge),
+}
+
+impl Page {
+    fn key(&self) -> &str {
+        match self {
+            Self::Cep(p) => &p.key,
+            Self::Panel(p) => &p.page.key,
+        }
+    }
+}
 
 /// The scheme BAE answers pages through (`crate::cep::PAGE_ORIGIN`).
 const SCHEME: &str = "bae-cep";
@@ -87,7 +102,7 @@ fn open_page(webview: &wry::WebView, loaded: &Loaded) -> wry::Result<()> {
 
 struct View {
     webview: wry::WebView,
-    loaded: Arc<Loaded>,
+    loaded: Page,
     /// What was last given to the WebView.
     shown: Option<Shown>,
     /// Whether the panel is drawn (its tab shown, also while something BAE
@@ -160,6 +175,8 @@ impl CepViews {
         placements: Vec<Placement>,
         open: &[PanelId],
         pages: &crate::cep::PageInfo,
+        frame: &crate::cep::Frame,
+        cache: &std::path::Path,
         #[cfg_attr(not(windows), expect(unused_variables))] wake: &Rc<dyn Fn()>,
     ) -> Vec<PanelId> {
         if !self.activated {
@@ -194,7 +211,7 @@ impl CepViews {
                             #[cfg(windows)]
                             ended: watch(&webview, wake),
                             webview,
-                            loaded,
+                            loaded: Page::Cep(loaded),
                             shown: None,
                             drawn: false,
                             background: true,
@@ -211,7 +228,10 @@ impl CepViews {
         let mut closed: Vec<PanelId> = self
             .views
             .iter()
-            .filter(|(panel, view)| !view.background && !open.contains(panel))
+            .filter(|(panel, view)| {
+                (!view.background && !open.contains(panel))
+                    || matches!(&view.loaded, Page::Panel(p) if p.revoked())
+            })
             .map(|(panel, _)| panel.clone())
             .collect();
         closed.append(&mut self.stopped);
@@ -228,10 +248,12 @@ impl CepViews {
                 .retain(|panel, _| open.contains(panel) || views.contains_key(panel));
         }
         for view in self.views.values_mut() {
-            if !placements.iter().any(|p| p.key == view.loaded.key) {
+            if !placements.iter().any(|p| p.key == view.loaded.key()) {
                 if view.drawn {
                     view.drawn = false;
-                    evaluate(view, &bridge::visibility_changed(false));
+                    if matches!(view.loaded, Page::Cep(_)) {
+                        evaluate(view, &bridge::visibility_changed(false));
+                    }
                 }
                 show(view, None);
             }
@@ -246,18 +268,26 @@ impl CepViews {
                 continue;
             }
             if !self.views.contains_key(&placement.panel) {
-                let Some(loaded) = pages.extensions.by_key(&placement.key) else {
-                    continue;
+                let created = if let Some(loaded) = pages.extensions.by_key(&placement.key) {
+                    self.create(&host, loaded, pages, Some(shown.bounds), &placement.panel)
+                        .map(|w| (w, Page::Cep(loaded.clone())))
+                } else {
+                    let Some(page) = frame.pages.lock().unwrap().get(&placement.key).cloned()
+                    else {
+                        continue;
+                    };
+                    web::create(&host, shown.bounds, page, pages.host.wake.clone(), cache)
+                        .map(|(w, p)| (w, Page::Panel(p)))
                 };
-                match self.create(&host, loaded, pages, Some(shown.bounds), &placement.panel) {
-                    Ok(webview) => {
+                match created {
+                    Ok((webview, loaded)) => {
                         self.views.insert(
                             placement.panel.clone(),
                             View {
                                 #[cfg(windows)]
                                 ended: watch(&webview, wake),
                                 webview,
-                                loaded: loaded.clone(),
+                                loaded,
                                 // (Made whole.)
                                 shown: Some(Shown {
                                     visible: true,
@@ -272,10 +302,7 @@ impl CepViews {
                         );
                     }
                     Err(error) => {
-                        tracing::warn!(
-                            "the CEP panel {} cannot open its page: {error}",
-                            loaded.extension.id
-                        );
+                        tracing::warn!("the panel {} cannot open its page: {error}", placement.key);
                         continue;
                     }
                 }
@@ -288,7 +315,9 @@ impl CepViews {
                 }
                 if !view.drawn {
                     view.drawn = true;
-                    evaluate(view, &bridge::visibility_changed(true));
+                    if matches!(view.loaded, Page::Cep(_)) {
+                        evaluate(view, &bridge::visibility_changed(true));
+                    }
                 }
                 show(view, Some(shown));
             }
@@ -392,12 +421,14 @@ impl CepViews {
             *times += 1;
             tracing::warn!(
                 "the page of the CEP extension {} ended by itself ({times}×)",
-                view.loaded.extension.id
+                view.loaded.key()
             );
             if *times > AGAIN {
                 self.ended.push(panel);
-            } else if view.background {
-                self.to_start.push(view.loaded.clone());
+            } else if view.background
+                && let Page::Cep(loaded) = &view.loaded
+            {
+                self.to_start.push(loaded.clone());
             }
         }
     }
@@ -511,7 +542,7 @@ impl CepViews {
             #[cfg(windows)]
             color_behind(&webview, [r, g, b]);
             #[cfg(windows)]
-            pass_on_alt_f4(&webview);
+            pass_on_alt_f4(&webview, None);
             #[cfg(windows)]
             read_answers(&webview);
             return Ok(webview);
@@ -520,7 +551,7 @@ impl CepViews {
         #[cfg(windows)]
         color_behind(&webview, [r, g, b]);
         #[cfg(windows)]
-        pass_on_alt_f4(&webview);
+        pass_on_alt_f4(&webview, None);
         #[cfg(windows)]
         read_answers(&webview);
         open_page(&webview, loaded)?;
@@ -530,9 +561,10 @@ impl CepViews {
     /// What `panel`'s page kept before is known: its own page.
     pub fn open_page(&self, panel: &PanelId) {
         if let Some(view) = self.views.get(panel)
-            && let Err(error) = open_page(&view.webview, &view.loaded)
+            && let Page::Cep(loaded) = &view.loaded
+            && let Err(error) = open_page(&view.webview, loaded)
         {
-            tracing::warn!("the CEP panel {}: {error}", view.loaded.extension.id);
+            tracing::warn!("the CEP panel {}: {error}", view.loaded.key());
         }
     }
 
@@ -542,9 +574,11 @@ impl CepViews {
         posted
             .into_iter()
             .filter_map(|(panel, text)| {
-                let loaded = self.views.get(&panel)?.loaded.clone();
+                let Page::Cep(loaded) = &self.views.get(&panel)?.loaded else {
+                    return None;
+                };
                 match Message::parse(&text) {
-                    Ok(message) => Some((panel, loaded, message)),
+                    Ok(message) => Some((panel, loaded.clone(), message)),
                     Err(error) => {
                         tracing::debug!("CEP panel {}: {error}: {text}", loaded.extension.id);
                         None
@@ -556,7 +590,9 @@ impl CepViews {
 
     /// Runs `script` in the page of `panel`.
     pub fn run(&self, panel: &PanelId, script: &str) {
-        if let Some(view) = self.views.get(panel) {
+        if let Some(view) = self.views.get(panel)
+            && matches!(view.loaded, Page::Cep(_))
+        {
             evaluate(view, script);
         }
     }
@@ -564,7 +600,9 @@ impl CepViews {
     /// Runs `script(extension id)` in every page.
     pub fn broadcast(&self, script: impl Fn(&str) -> String) {
         for view in self.views.values() {
-            evaluate(view, &script(&view.loaded.extension.id));
+            if let Page::Cep(loaded) = &view.loaded {
+                evaluate(view, &script(&loaded.extension.id));
+            }
         }
     }
 
@@ -617,7 +655,7 @@ impl CepViews {
     /// Starts the page of `loaded`, an extension without a window, hidden
     /// (with the next sync), unless it runs.
     pub fn start(&mut self, loaded: Arc<Loaded>) {
-        let running = self.views.values().any(|v| v.loaded.key == loaded.key)
+        let running = self.views.values().any(|v| v.loaded.key() == loaded.key)
             || self.to_start.iter().any(|l| l.key == loaded.key);
         if !running {
             self.to_start.push(loaded);
@@ -933,40 +971,58 @@ fn color_behind(webview: &wry::WebView, [r, g, b]: [u8; 3]) {
 /// Alt+F4 pressed in the page of `webview` closes what it closes elsewhere in the same window:
 /// WebView2 keeps the key to itself and does nothing with it.
 #[cfg(windows)]
-fn pass_on_alt_f4(webview: &wry::WebView) {
+fn pass_on_alt_f4(webview: &wry::WebView, edit: Option<Box<dyn Fn(&'static str) -> bool>>) {
+    use bae_ui::action::ids;
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
     };
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_F4;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
     use windows::Win32::UI::WindowsAndMessaging::{
         GA_ROOT, GetAncestor, PostMessageW, SC_CLOSE, WM_SYSCOMMAND,
     };
     use wry::WebViewExtWindows as _;
-    let handler = webview2_com::AcceleratorKeyPressedEventHandler::create(Box::new(|page, key| {
-        let (Some(page), Some(key)) = (page, key) else {
-            return Ok(());
-        };
-        let (mut kind, mut code) = (COREWEBVIEW2_KEY_EVENT_KIND::default(), 0);
-        let mut inside = HWND::default();
-        // SAFETY: each writes what it is asked for; the page's window is alive while it is called.
-        unsafe {
-            key.KeyEventKind(&mut kind)?;
-            key.VirtualKey(&mut code)?;
-            if kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN && code == u32::from(VK_F4.0) {
-                page.ParentWindow(&mut inside)?;
-                key.SetHandled(true)?;
-                let window = GetAncestor(inside, GA_ROOT);
-                PostMessageW(
-                    Some(window),
-                    WM_SYSCOMMAND,
-                    WPARAM(SC_CLOSE as usize),
-                    LPARAM(0),
-                )?;
+    let handler =
+        webview2_com::AcceleratorKeyPressedEventHandler::create(Box::new(move |page, key| {
+            let (Some(page), Some(key)) = (page, key) else {
+                return Ok(());
+            };
+            let (mut kind, mut code) = (COREWEBVIEW2_KEY_EVENT_KIND::default(), 0);
+            let mut inside = HWND::default();
+            // SAFETY: each writes what it is asked for; the page's window is alive while it is called.
+            unsafe {
+                key.KeyEventKind(&mut kind)?;
+                key.VirtualKey(&mut code)?;
+                // Only a native keystroke can ask the editor to undo a step.
+                if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                    && code == u32::from(b'Z')
+                    && let Some(edit) = &edit
+                    && GetKeyState(VK_CONTROL.0.into()) < 0
+                    && edit(if GetKeyState(VK_SHIFT.0.into()) < 0 {
+                        ids::REDO
+                    } else {
+                        ids::UNDO
+                    })
+                {
+                    key.SetHandled(true)?;
+                }
+                if kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN && code == u32::from(VK_F4.0)
+                {
+                    page.ParentWindow(&mut inside)?;
+                    key.SetHandled(true)?;
+                    let window = GetAncestor(inside, GA_ROOT);
+                    PostMessageW(
+                        Some(window),
+                        WM_SYSCOMMAND,
+                        WPARAM(SC_CLOSE as usize),
+                        LPARAM(0),
+                    )?;
+                }
             }
-        }
-        Ok(())
-    }));
+            Ok(())
+        }));
     let mut token = 0;
     // SAFETY: a live WebView of this thread, which is where the handler is called.
     let added = unsafe { (webview.controller()).add_AcceleratorKeyPressed(&handler, &mut token) };
@@ -980,7 +1036,7 @@ fn evaluate(view: &View, script: &str) {
     if let Err(error) = view.webview.evaluate_script(script) {
         tracing::warn!(
             "CEP panel {}: running script in the page failed: {error}",
-            view.loaded.extension.id
+            view.loaded.key()
         );
     }
 }
@@ -1019,7 +1075,7 @@ fn reparent(view: &View, window: &winit::window::Window) -> bool {
         Err(error) => {
             tracing::warn!(
                 "CEP panel {}: moving the WebView to another window failed: {error}",
-                view.loaded.extension.id
+                view.loaded.key()
             );
             false
         }
@@ -1104,7 +1160,7 @@ fn show(view: &mut View, state: Option<Shown>) {
         if let Err(error) = moved {
             tracing::warn!(
                 "CEP panel {}: moving the WebView failed: {error}",
-                view.loaded.extension.id
+                view.loaded.key()
             );
         }
     }
@@ -1125,7 +1181,7 @@ fn set_visible(view: &View, visible: bool) {
     if let Err(error) = view.webview.set_visible(visible) {
         tracing::warn!(
             "CEP panel {}: showing or hiding the WebView failed: {error}",
-            view.loaded.extension.id
+            view.loaded.key()
         );
     }
 }

@@ -604,11 +604,6 @@ impl PluginHost {
             .install(&id, package.scripts.as_ref(), scope)
             .map_err(|e| LoadError::Invalid(vec![e]))?;
         self.remove_effects(&id, target);
-        if let Some(bindings) = &self.bindings {
-            let scripts = package.scripts.as_ref();
-            let entries = scripts.map_or(&[][..], |p| p.entries.as_slice());
-            bindings.update(&id, entries, &package.template_entries());
-        }
         for effect in &effects {
             target.register(&id, effect.def().clone(), effect.clone() as Arc<dyn Effect>);
         }
@@ -625,6 +620,19 @@ impl PluginHost {
             native_effects,
             warnings,
         };
+        if let Some(bindings) = &self.bindings {
+            let entries = plugin
+                .package
+                .scripts
+                .as_ref()
+                .map_or(&[][..], |p| p.entries.as_slice());
+            bindings.update(
+                &id,
+                entries,
+                &plugin.package.template_entries(),
+                Some(&plugin),
+            );
+        }
         Ok(self.plugins.entry(id).insert_entry(plugin).into_mut())
     }
 
@@ -666,7 +674,7 @@ impl PluginHost {
         let report = self.remove_effects(id, target)?;
         self.commands().unregister_owner(&Owner::plugin(id));
         if let Some(bindings) = &self.bindings {
-            bindings.update(id, &[], &[]);
+            bindings.update(id, &[], &[], None);
         }
         Some(report)
     }
