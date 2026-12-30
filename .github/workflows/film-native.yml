@@ -11,12 +11,8 @@ env:
   PYTHONUTF8: 1
 jobs:
   media:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [${{ endsWith(github.ref, '-mac') && 'macos-15' || 'windows-latest' }}]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 100
+    runs-on: ${{ endsWith(github.ref, '-mac') && 'macos-15' || 'windows-latest' }}
+    timeout-minutes: 110
     defaults:
       run:
         shell: bash
