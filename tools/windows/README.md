@@ -59,7 +59,7 @@ python tools/windows/run_all.py path/to/bae.exe out paste_keys # 只跑一个
 | `plugin_windows.py` | 插件自己开的窗口：读取、画帧时不露面、不抢键盘；真在等人的（注册框、消息框）从左下角点出来，填字、点确定或关掉，插件和 BAE 都接着能用。要另给 `--plugin`（`crates/bae-aex-runner/examples/opens_windows.rs` 编出来的，改名 `.aex`），所以不在总入口里 |
 | `plugin_menus.py` | 通用插件在真窗口里走一遍：它的命令在“窗口”菜单里、打没打勾，点了出它自己的面板，面板开着时 BAE 照常用，再点收起；按 Ctrl+空格 打开它的小窗口，给图层加一个效果；它自己改图层的名字；每样按一次 Ctrl+Z 退回；关 BAE 时它收得到。再换成只有一条命令、放在“窗口”菜单最上面、自己开窗口的：第二次开 BAE 时不启动它，菜单里照样有，点了才启动，窗口收得到键盘，再点一次用的是同一个进程。要另给 `--plugin`（`crates/bae-aex-runner/examples/stays.rs` 编出来的 `stays.dll`），所以不在总入口里 |
 | `system_windows.py` | 有一个一直开着的插件，小窗口盖在 BAE 上，不停地要 BAE 跑脚本，这时把 BAE 会弹系统窗口的地方各点一遍：另存为、打开、导入、首选项里选磁盘缓存文件夹、导入和导出皮肤、添加文件夹、系统的颜色窗口。每个都要一直有反应，按 Esc 就关，关了插件照常有回答；最后真保存一次、另存为一次、选一次文件夹。`--stuck` 是插件拿着键盘卡死：BAE 问要不要结束它，结束以后 BAE 在前面、马上能点。`--bare` 是插件不开窗口，用来对照。要另给 `--plugin`（同上的 `stays.dll`），所以不在总入口里 |
-| `plugin_asks.py` | 加上就要先问选项的效果：从菜单加上，它的窗口自己出来，点取消就没有这个效果，点确定才加上，一次 Ctrl+Z 退回；重做、复制图层不再问。点一下它自己画的控件，按 A 归插件（数字加一，它重画，一次 Ctrl+Z 退回一下），按 Delete 归 BAE；点过别处以后 A 也归 BAE。要另给 `--plugin`（`crates/bae-aex-runner/examples/asks_first.rs` 编出来的 `asks_first.dll`），所以不在总入口里 |
+| `plugin_asks.py` | 加上就要先问选项的效果：从菜单加上，它的窗口自己出来，点取消就没有这个效果，点确定才加上，一次 Ctrl+Z 退回；重做、复制图层不再问。点一下它自己画的控件，按 A 归插件（数字加一，它重画，一次 Ctrl+Z 退回一下），按 Delete 归 BAE；点过别处以后 A 也归 BAE。最后是松手才打开编辑器的控件：只移过去不弹，第二次点是把开着的叫到前面，取消不改东西，确定是一步撤销，第二次打开不重新启动插件。要另给 `--plugin`（`crates/bae-aex-runner/examples/asks_first.rs` 编出来的 `asks_first.dll`），所以不在总入口里 |
 | `releases_page.py` | `update_itself.py` 用的假发布页，Mac 那边（`tools/mac/update_itself.py`）也用它 |
 | `bae_window.py` | 公用部分，不是测试 |
 | `run_all.py` | 总入口 |

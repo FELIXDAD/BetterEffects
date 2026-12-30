@@ -334,6 +334,13 @@ impl WarmUp {
     }
 }
 
+/// Whether an effect draws the ramp, which is in no comp. One that asks for the camera and the
+/// lights expects a scene: its process is started, and draws first when a frame is wanted.
+/// (Element 3D ended with a message nobody saw. Yukk1o, #3175.)
+fn draws_without_a_scene(caps: &EffectCaps) -> bool {
+    !caps.uses_3d_camera && !caps.uses_3d_lights
+}
+
 /// The frame an effect's own runner warms up with before a viewer asks for
 /// one ([`Plugin::prepare`]): the small ramp, 8 bits, with the plug-in's
 /// own default values for its `params` parameters, on a layer of its size
@@ -435,7 +442,8 @@ enum Warmed {
 /// Plug-ins waiting to warm their own runner up, in the order they were
 /// asked for, and whether the thread doing it runs.
 struct WarmUpQueue {
-    plugins: Vec<(std::sync::Weak<Plugin>, WarmUp)>,
+    /// (Without a frame: only started.)
+    plugins: Vec<(std::sync::Weak<Plugin>, Option<WarmUp>)>,
     /// Threads warming up ([`warm_up_threads`]).
     running: usize,
 }
@@ -484,7 +492,7 @@ fn warm_up_queued() {
         };
         let (plugin, warm) = next;
         if let Some(plugin) = plugin.upgrade() {
-            plugin.warm_own(&warm, room);
+            plugin.warm_own(warm.as_ref(), room);
             plugin
                 .queued
                 .store(false, std::sync::atomic::Ordering::Release);
@@ -1427,7 +1435,7 @@ impl Plugin {
     /// [`warm_up_queued`]), each only while the system has
     /// [`WARM_UP_ROOM`] free. Does nothing for a plug-in whose runner is up,
     /// that is queued already, or that is disabled.
-    pub(crate) fn prepare(self: &Arc<Self>, warm: impl FnOnce() -> WarmUp) {
+    pub(crate) fn prepare(self: &Arc<Self>, warm: impl FnOnce() -> Option<WarmUp>) {
         use std::sync::atomic::Ordering;
         if self.queued.swap(true, Ordering::AcqRel) {
             return;
@@ -1466,7 +1474,7 @@ impl Plugin {
 
     /// [`Self::prepare`]'s work on the warm-up thread. A plug-in busy
     /// rendering is skipped: that render starts its runner itself.
-    fn warm_own(&self, warm: &WarmUp, room: impl Fn() -> bool) -> Warmed {
+    fn warm_own(&self, warm: Option<&WarmUp>, room: impl Fn() -> bool) -> Warmed {
         if !room() {
             timing!("{}: no runner warm-up, memory is short", self.name);
             return Warmed::NoRoom;
@@ -1483,7 +1491,7 @@ impl Plugin {
             return Warmed::Failed;
         }
         let loaded = Instant::now();
-        if let Some(runner) = state.runner.as_mut() {
+        if let (Some(runner), Some(warm)) = (state.runner.as_mut(), warm) {
             warm.run(runner);
         }
         state.note_use(Instant::now());
@@ -4459,7 +4467,9 @@ impl Effect for AexEffect {
         if self.ours.as_ref().is_some_and(|ours| !ours.plugin_too) {
             return;
         }
-        self.plugin.prepare(|| default_warm_up(self.params.len()));
+        let draws = draws_without_a_scene(&self.caps);
+        self.plugin
+            .prepare(|| draws.then(|| default_warm_up(self.params.len())));
     }
 
     /// Its frames wait on its runner for as long as the plug-in works.
@@ -6191,6 +6201,18 @@ mod tests {
         assert!(state.crashes.is_empty());
     }
 
+    #[test]
+    fn the_ramp_is_not_for_those_that_want_a_scene() {
+        for (camera, lights) in [(false, false), (true, false), (false, true), (true, true)] {
+            let caps = EffectCaps {
+                uses_3d_camera: camera,
+                uses_3d_lights: lights,
+                ..EffectCaps::default()
+            };
+            assert_eq!(draws_without_a_scene(&caps), !(camera || lights));
+        }
+    }
+
     /// Three plug-ins warm up at once while twice the room a runner needs is
     /// free, one at a time below that or when the memory is unknown.
     #[test]
@@ -6210,17 +6232,17 @@ mod tests {
         let plugin = unstartable("Room");
         let warm = default_warm_up(3);
         assert_eq!(warm.values.len(), 3);
-        assert_eq!(plugin.warm_own(&warm, || false), Warmed::NoRoom);
+        assert_eq!(plugin.warm_own(Some(&warm), || false), Warmed::NoRoom);
         {
             let _rendering = plugin.state.lock();
-            assert_eq!(plugin.warm_own(&warm, || true), Warmed::Busy);
+            assert_eq!(plugin.warm_own(Some(&warm), || true), Warmed::Busy);
         }
-        assert_eq!(plugin.warm_own(&warm, || true), Warmed::Failed);
+        assert_eq!(plugin.warm_own(Some(&warm), || true), Warmed::Failed);
         // A runner that does not start is not a plug-in that does not load:
         // the effect is not disabled for it.
         assert!(!plugin.state.lock().disabled);
         plugin.state.lock().disabled = true;
-        assert_eq!(plugin.warm_own(&warm, || true), Warmed::Ready);
+        assert_eq!(plugin.warm_own(Some(&warm), || true), Warmed::Ready);
     }
 
     /// Plug-ins asked to get ready are queued once each, warmed up one
@@ -6237,7 +6259,7 @@ mod tests {
         let made = std::sync::atomic::AtomicUsize::new(0);
         let warm = || {
             made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            default_warm_up(0)
+            Some(default_warm_up(0))
         };
         for p in &plugins {
             p.prepare(warm);

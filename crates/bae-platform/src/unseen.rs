@@ -237,6 +237,22 @@ pub fn window_of(pid: u32, unseen: bool, but: &[usize]) -> Option<Window> {
                 let (width, height) = (place.right - place.left, place.bottom - place.top);
                 let area = i64::from(width) * i64::from(height);
                 if area > search.found.map_or(LEAST, |(area, _)| area) {
+                    // The input indicator can outlive an editor in its process.
+                    // It must never become the target of a return-to-editor click.
+                    let mut class = [0_u16; 64];
+                    let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32);
+                    let name = &class[..len.max(0) as usize];
+                    if name
+                        .iter()
+                        .copied()
+                        .eq("UAC_InputIndicatorOverlayWnd".encode_utf16())
+                        || name
+                            .iter()
+                            .copied()
+                            .eq("UAC Input Indicator".encode_utf16())
+                    {
+                        return 1;
+                    }
                     search.found = Some((area, window));
                 }
             }
@@ -299,6 +315,13 @@ fn says(window: HWND) -> String {
     }
 }
 
+/// Whether `window` is the one in front.
+pub fn is_in_front(window: usize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    // SAFETY: gives a window or null.
+    unsafe { GetForegroundWindow() as usize == window }
+}
+
 /// Puts `window` of the process `pid`, on the user's desktop, before BAE's, which has to be
 /// the one in front: no other may do that.
 pub fn bring_forward(pid: u32, window: usize) {
@@ -306,6 +329,34 @@ pub fn bring_forward(pid: u32, window: usize) {
     unsafe {
         AllowSetForegroundWindow(pid);
         SetForegroundWindow(window as HWND);
+    }
+}
+
+/// A plug-in can use its own hidden owner. When BAE covers such an editor,
+/// raise it without taking the keyboard from BAE or another application.
+pub fn keep_above_host(pid: u32, window: usize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, HWND_TOP, IsIconic, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SetWindowPos,
+    };
+    // SAFETY: Windows checks both handles. Never change an unrelated window
+    // if the editor was closed and its handle reused.
+    unsafe {
+        let (mut front, mut owner) = (0, 0);
+        let editor = window as HWND;
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut front);
+        GetWindowThreadProcessId(editor, &mut owner);
+        if front == std::process::id() && owner == pid && IsIconic(editor) == 0 {
+            SetWindowPos(
+                editor,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            );
+        }
     }
 }
 

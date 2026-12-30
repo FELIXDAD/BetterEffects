@@ -8492,7 +8492,36 @@ pub(crate) mod tests {
             let of = |h: ae::PF_ArbitraryH| *h.cast::<f64>();
             match cmd as u32 {
                 c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                    o.out_flags = ae::PF_OutFlag_I_DO_DIALOG as _;
                     o.out_flags2 = ae::PF_OutFlag2_SUPPORTS_SMART_RENDER as _;
+                }
+                c if c == ae::PF_Cmd_DO_DIALOG as u32 => {
+                    // Read, edit and optionally commit, then reuse the scratch
+                    // value. Neither cancellation nor reuse may edit the frame.
+                    let suite =
+                        acquired(ae::kAEGPStreamSuite, ae::kAEGPStreamSuiteVersion2).unwrap();
+                    let suite = &*suite.cast::<ae::AEGP_StreamSuite2>();
+                    let mut h = std::ptr::null_mut();
+                    let get = suite.AEGP_GetNewEffectStreamByIndex.unwrap();
+                    assert_eq!(get(0, i.effect_ref.cast(), 1, &mut h), 0);
+                    let mut v: ae::AEGP_StreamValue = std::mem::zeroed();
+                    let now = ae::A_Time {
+                        value: 0,
+                        scale: 30,
+                    };
+                    let mode = ae::AEGP_LTimeMode_LayerTime as ae::AEGP_LTimeMode;
+                    let read = suite.AEGP_GetNewStreamValue.unwrap();
+                    assert_eq!(read(0, h, mode, &now, 0, &mut v), 0);
+                    let scratch = v.val.arbH.cast::<f64>();
+                    assert!(!scratch.is_null());
+                    let commit = *scratch == 5.0;
+                    *scratch = 42.0;
+                    if commit {
+                        assert_eq!(suite.AEGP_SetStreamValue.unwrap()(0, h, &mut v), 0);
+                    }
+                    *scratch = 99.0;
+                    assert_eq!(suite.AEGP_DisposeStreamValue.unwrap()(&mut v), 0);
+                    assert_eq!(suite.AEGP_DisposeStream.unwrap()(h), 0);
                 }
                 c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
                     let mut def: ae::PF_ParamDef = std::mem::zeroed();
@@ -8643,6 +8672,18 @@ pub(crate) mod tests {
             let got = *STREAMED.lock().unwrap();
             assert!(near(got, want), "the stream at {time}: {got:?}");
         }
+        let edit = |v| {
+            let request = super::dialog::tests::dialog(
+                bae_aex_host::ipc::DialogAction::Options,
+                vec![ParamValue::Arbitrary(flat(v))],
+            );
+            module
+                .answer(request, super::dialog::Asks::none())
+                .unwrap()
+                .values
+        };
+        assert!(edit(4.0).is_empty());
+        assert_eq!(edit(5.0), [(1, Value::Bytes(flat(42.0).into()))]);
         let [made, back] = DATA.lock().unwrap().1;
         assert_eq!(made - back, 1, "all but the default, of {made}");
         module.forget(instance);
