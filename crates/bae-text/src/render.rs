@@ -1550,14 +1550,14 @@ mod fragment_tests {
         for (text, over, bold) in [
             ("动效预览 Motion 07", false, false),
             ("Stroke over fill", true, false),
-            ("Faux 粗斜", false, true),
+            // (Letters of those above: a stroke wider than a contour of one is filled as an outline
+            // that is as fine as the size it is drawn at asks for.)
+            ("Motion 动效", false, true),
         ] {
             let mut doc = TextDocument::new(text, "Arial", 56.0);
             doc.style.fill_color = [1.0, 0.9, 0.3, 1.0];
             doc.style.stroke_color = Some([0.1, 0.1, 0.4, 1.0]);
-            // (One wider than a contour is, like the holes of 粗, is filled as an outline that is as
-            // fine as the size it is drawn at asks for.)
-            doc.style.stroke_width = if bold { 1.0 } else { 4.0 };
+            doc.style.stroke_width = 4.0;
             doc.style.stroke_over_fill = over;
             doc.style.faux_bold = bold;
             doc.style.faux_italic = bold;
