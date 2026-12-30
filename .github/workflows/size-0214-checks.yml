@@ -13,7 +13,7 @@ jobs:
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false, fetch-depth: 10 }
+        with: { persist-credentials: false, fetch-depth: 14 }
       - run: |
           echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/bae" "$RUNNER_TEMP/report"
@@ -29,7 +29,7 @@ jobs:
       - name: Lints
         if: ${{ !cancelled() }}
         run: |
-          cargo --config "$RUNNER_TEMP/fast.toml" clippy -p bae-anim -p bae-expr-rewrite -p bae-interop-ae -p bae-interop-ai -p bae-aex -p bae-aex-host -p bae-motion -p bae-cep -p bae-script -p bae-platform --all-targets --locked -- -D warnings 2>&1 | tee "$R/lint.log"
+          cargo --config "$RUNNER_TEMP/fast.toml" clippy -p bae-effects -p bae-anim -p bae-expr-rewrite -p bae-interop-ae -p bae-interop-ai -p bae-aex -p bae-aex-host -p bae-motion -p bae-cep -p bae-script -p bae-platform --all-targets --locked -- -D warnings 2>&1 | tee "$R/lint.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: checks, path: '${{ runner.temp }}/report', retention-days: 7 }

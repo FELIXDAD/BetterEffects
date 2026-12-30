@@ -6,6 +6,11 @@ function check_case() {
   echo "Case $*"
   cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p "$@" || result=1
 }
+check_case bae-effects --lib each_packed_definition
+check_case bae-effects --test registry -- --skip prewarm_compiles_every_pipeline
+cp size_snapshot.rs "$RUNNER_TEMP/"
+cp size_snapshot.rs crates/bae-effects/examples/
+cargo --config "$RUNNER_TEMP/fast.toml" build --locked -p bae-effects --example size_snapshot && HOME="$BAE_HOME" target/debug/examples/size_snapshot > "$RUNNER_TEMP/report/registered.jsonl" && echo 'ac807562e05be303cfdd793ba06c80098b0c40a02484737c249ca0e11fb63c7e  registered.jsonl' | (cd "$RUNNER_TEMP/report" && sha256sum -c -) || result=1
 check_case bae-expr-rewrite --lib rewrite::
 check_case bae-expr-rewrite --lib depth::
 check_case bae-anim --lib editor_reports_the_source_line
