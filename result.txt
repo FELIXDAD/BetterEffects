@@ -1,0 +1,5 @@
+win-a: of f481e4ddde2b3fdcdc073d34ea9fbb9efd0bd2fd (try: next/0.2.11 as it is now), 01:32 UTC
+ok 71s  -p bae-extendscript: 63 passed, 0 failed, 1 ignored
+ok 527s  -p bae-script: 147 passed, 0 failed, 1 ignored
+ok 7s  -p bae-catalog: 2 passed, 0 failed, 0 ignored
+win-a: done, 10 minutes, 01:42 UTC
