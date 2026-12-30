@@ -2,7 +2,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -32,21 +32,40 @@ pub fn waits_in_vain(since: Instant) -> bool {
 /// Runs `command`, a curl with [`without_answer`]'s option that fetches something small.
 pub fn answer(command: &mut Command) -> io::Result<Output> {
     if cfg!(windows) && !NOBODY.load(Ordering::Relaxed) {
-        use std::process::Stdio;
-        let (since, (say, hear)) = (Instant::now(), std::sync::mpsc::channel());
+        let since = Instant::now();
         let child = command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let child = child.spawn()?;
-        // (One that waits in vain ends by itself, a little later.)
-        std::thread::spawn(move || say.send(child.wait_with_output()));
-        if let Ok(done) = hear.recv_timeout(ENOUGH) {
-            return done;
+        let mut child = child.spawn()?;
+        // (Both are read while it runs: it would wait for room in them.)
+        let (stdout, stderr) = (read(child.stdout.take()), read(child.stderr.take()));
+        while since.elapsed() < ENOUGH {
+            if let Some(status) = child.try_wait()? {
+                let [stdout, stderr] = [stdout, stderr].map(|said| said.join().unwrap_or_default());
+                return Ok(Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        waits_in_vain(since);
+        // (Left alone it would hold what this program writes to, for whoever reads that to its end.)
+        let _ = child.kill();
+        let _ = child.wait();
+        NOBODY.store(true, Ordering::Relaxed);
         // (Of two options the later counts, and of these two this one. A place that does not answer
         // at all is given up after 20 seconds, as before.)
         command.args(["--ssl-no-revoke", "--connect-timeout", "14"]);
     }
     command.output()
+}
+
+fn read(from: Option<impl io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut said = Vec::new();
+        // (What came until then is what there is.)
+        let _ = from.map(|mut from| from.read_to_end(&mut said));
+        said
+    })
 }
 
 /// The option (without its dashes) with which `curl` goes on where nobody can say whether a server's
