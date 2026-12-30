@@ -4855,7 +4855,9 @@ impl Builder<'_, '_> {
         };
         // An effect of another layer reads all of this one in this frame: shown from that
         // picture, its effects do not draw a second time.
-        let shown_as = self.is_read(comp, index, pass).then(|| {
+        // (In an export each is drawn for itself: that stays the same to the last bit.)
+        let preview = self.purpose == crate::RenderPurpose::Preview;
+        let shown_as = (preview && self.is_read(comp, index, pass)).then(|| {
             let sight = units(&comp.rect(), scale);
             shown::Shown {
                 own: units(&content_rect, scale),
@@ -4875,24 +4877,18 @@ impl Builder<'_, '_> {
                     && bounds_chain[..effects.len()] == input_all[..],
                 on_texels: at_whole.is_some(),
                 between,
-                same_content: matches!(content, Content::Fill { .. })
-                    || rois[0] == bounds_chain[0]
-                        && input_all.first().is_none_or(|all| *all == rois[0]),
             }
         });
         let framed = !matches!(content, Content::Comp(_)) || !collapses(layer);
         let decoded = matches!(content, Content::Source(..) | Content::Mix(..));
-        let export = self.purpose == crate::RenderPurpose::Final;
         // (Not where it is another picture that shows: of a source as small as it is shown,
-        // or of what the masks leave of the layer. In an export neither one that a colour
-        // goes into with more bits.)
+        // or of what the masks leave of the layer.)
         let another = compact
             || of_less
             || !framed
             || kept.last.is_some()
             || masked_after.or(hidden_for).is_some()
-            || decoded && density_for(content_rect.round_out()) != 1.0 / scale
-            || export && masks.is_some() && matches!(content, Content::Fill { .. });
+            || decoded && density_for(content_rect.round_out()) != 1.0 / scale;
         // (The two are one node as it is.)
         let one = |shown: &shown::Shown| shown.same && masks.is_none() && !decoded;
         let as_read = match &shown_as {

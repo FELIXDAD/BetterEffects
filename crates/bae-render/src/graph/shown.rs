@@ -5,6 +5,8 @@
 //!
 //! Nothing is kept for this: in a frame both read one node, and from frame to frame the layer
 //! cache finds it by its key, as every other.
+//!
+//! Only in previews: an export stays the same to the last bit.
 
 use super::cover::shows;
 use super::*;
@@ -53,8 +55,16 @@ pub(super) struct Shown {
     pub on_texels: bool,
     /// Where they are not, it may be read between them from a larger picture, too.
     pub between: bool,
-    /// Its content is one colour, or all of it is needed for what shows.
-    pub same_content: bool,
+}
+
+impl Shown {
+    /// Whether what shows is the same from the picture of all of a layer, but for half a level
+    /// of 8 bits where the layer is moved or scaled and so read between its texels. That goes by
+    /// the comp and the request alone: a frame looks the same while it plays and when it
+    /// stands. `parts`: how its effects draw a part ([`in_parts`]).
+    fn fits(&self, parts: Option<bool>) -> bool {
+        parts.is_some() && (self.on_texels || self.between)
+    }
 }
 
 impl Builder<'_, '_> {
@@ -184,11 +194,7 @@ impl Builder<'_, '_> {
         // (What one of its effects gets in a frame that comes next is planned.)
         let until = |(until, _): &(PrimPath, _)| layer.effects.iter().any(|e| e.path == *until);
         let parts = in_parts(effects);
-        let fits = self.fits(shown, true, parts);
-        // (One of those whose parts are only as good as the same has a way of its own to draw
-        // an opaque picture, Drop Shadow, and only a layer that shows is told to be one.)
-        let export = self.purpose == crate::RenderPurpose::Final;
-        let same = shown.same && (!export || parts != Some(false));
+        let (fits, same) = (shown.fits(parts), shown.same);
         if self.until.as_ref().is_some_and(until)
             || self.resolving.contains(&layer.path)
             || !fits && !same
@@ -220,22 +226,8 @@ impl Builder<'_, '_> {
         shown: &Shown,
     ) -> bool {
         self.read_by(comp, index, false).is_some()
-            && self.fits(shown, false, in_parts(effects))
+            && shown.fits(in_parts(effects))
             && self.keeps_whole(shown.own, shown)
-    }
-
-    /// Whether what shows is the same from the picture of all of a layer. In an export to the
-    /// last bit; in a preview, where the layer is moved or scaled and so read between its
-    /// texels, but for half a level of 8 bits. That goes by the comp and the request alone: a
-    /// frame looks the same while it plays and when it stands. `with`: its effects, which draw
-    /// a part as `parts` says ([`in_parts`]).
-    fn fits(&self, shown: &Shown, with: bool, parts: Option<bool>) -> bool {
-        match self.purpose {
-            crate::RenderPurpose::Final => {
-                with && parts == Some(true) && shown.on_texels && shown.same_content && self.clamp
-            }
-            crate::RenderPurpose::Preview => parts.is_some() && (shown.on_texels || shown.between),
-        }
     }
 
     /// Whether a picture that covers `whole` may wait until its comp is put together.

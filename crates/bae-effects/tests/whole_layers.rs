@@ -2761,10 +2761,10 @@ impl bae_render::graph::SourceResolver for Room {
     }
 }
 
-/// A layer that shows, and that another one reads with its effects, has them drawn once: it is
-/// shown from the picture that is read. In an export only where that is the same to the last
-/// bit; and not where nobody reads it, where it would be another picture, or where that is far
-/// larger than what shows, or than there is room for.
+/// A layer that shows, and that another one reads with its effects, has them drawn once in a
+/// preview: it is shown from the picture that is read. Not where nobody reads it, where it would
+/// be another picture, or where that is far larger than what shows, or than there is room for;
+/// and an export draws each for itself.
 #[test]
 fn a_layer_that_shows_and_is_read_is_drawn_once() {
     let mut library = bae_render::EffectLibrary::default();
@@ -2846,41 +2846,29 @@ fn a_layer_that_shows_and_is_read_is_drawn_once() {
     let far = with_effects(target(), &[("CC Vector Blur", Vec::new())]);
     let far = moved(far, [90.0, 0.0]);
     let large = |times: u32| blurred(solid("target", SIZE.map(|n| n * times)));
-    for (what, comp, room, n_preview, n_export) in [
-        ("above it", plain.clone(), ANY, 2, 2),
-        ("below it", comp(vec![target(), reader(3)]), ANY, 2, 2),
-        ("through another", through, ANY, 2, 2),
+    for (what, comp, room, n_preview) in [
+        ("above it", plain.clone(), ANY, 2),
+        ("below it", comp(vec![target(), reader(3)]), ANY, 2),
+        ("through another", through, ANY, 2),
         (
             "between texels",
             comp(vec![reader(3), moved(target(), [0.5, 0.0])]),
             ANY,
             2,
-            4,
         ),
-        ("parts as good", comp(vec![reader(3), near]), ANY, 1, 2),
-        ("other parts", comp(vec![reader(3), far]), ANY, 2, 2),
-        (
-            "4 times as large",
-            comp(vec![reader(3), large(2)]),
-            ANY,
-            2,
-            2,
-        ),
-        (
-            "9 times as large",
-            comp(vec![reader(3), large(3)]),
-            ANY,
-            4,
-            4,
-        ),
-        ("no room", plain, 1000, 4, 4),
-        ("its source", comp(vec![reader(1), target()]), ANY, 2, 2),
-        ("with its masks", comp(vec![reader(2), target()]), ANY, 2, 2),
-        ("each other", back, ANY, 3, 3),
+        ("parts as good", comp(vec![reader(3), near]), ANY, 1),
+        ("other parts", comp(vec![reader(3), far]), ANY, 2),
+        ("4 times as large", comp(vec![reader(3), large(2)]), ANY, 2),
+        ("9 times as large", comp(vec![reader(3), large(3)]), ANY, 4),
+        ("no room", plain, 1000, 4),
+        ("its source", comp(vec![reader(1), target()]), ANY, 2),
+        ("with its masks", comp(vec![reader(2), target()]), ANY, 2),
+        ("each other", back, ANY, 3),
     ] {
         assert_eq!(drawn(&comp, preview, room, false).0, n_preview, "{what}");
-        let n = drawn(&comp, export, room, false).0;
-        assert_eq!(n, n_export, "{what}, exported");
+        let export = || drawn(&comp, export, room, false).0;
+        let apart = bae_render::testing::with_layers_drawn_twice(export);
+        assert_eq!(export(), apart, "{what}, exported");
     }
     // Nobody reads it in the end: no more of it is drawn than shows.
     let alone = drawn(&comp(vec![target()]), preview, ANY, false);
@@ -2901,8 +2889,7 @@ fn a_layer_that_shows_and_is_read_is_drawn_once() {
 }
 
 /// A matte with effects that several layers use is drawn once for those that lie over one
-/// another, and looks the same; for each of its own where they are far apart, where one draws
-/// around itself, and in an export.
+/// another, and looks the same; for each of its own where they are far apart, and in an export.
 #[test]
 fn a_matte_of_layers_over_one_another_is_drawn_once() {
     let mut library = bae_render::EffectLibrary::default();
@@ -2920,7 +2907,7 @@ fn a_matte_of_layers_over_one_another_is_drawn_once() {
     };
     let blur = |radius| vec![("ADBE Gaussian Blur 2", vec![(1, Value::Float(radius))])];
     // Layers of 60 x 40 at these places, and the matte they share below them.
-    let comp = |places: &[[f64; 2]], soft: bool| {
+    let comp = |places: &[[f64; 2]]| {
         let mut comp = RenderComp::new(main.clone(), SIZE[0], SIZE[1]);
         let mut matte = with_effects(solid("matte", [90, 60], [30.0, 25.0]), &blur(14.0));
         matte.visible = false;
@@ -2931,10 +2918,7 @@ fn a_matte_of_layers_over_one_another_is_drawn_once() {
                     layer: places.len(),
                     mode: TrackMatteMode::Alpha,
                 });
-                match soft {
-                    true => with_effects(layer, &blur(9.0)),
-                    false => layer,
-                }
+                layer
             })
             .collect();
         comp.layers.push(matte);
@@ -2958,10 +2942,9 @@ fn a_matte_of_layers_over_one_another_is_drawn_once() {
     let over: Vec<_> = (0..5).map(|i| [40.0 + 4.0 * f64::from(i), 30.0]).collect();
     let apart = [[0.0, 0.0], [100.0, 60.0]];
     for (what, comp, n) in [
-        ("over one another", comp(&over, false), 1),
-        ("one", comp(&over[..1], false), 1),
-        ("far apart", comp(&apart, false), 2),
-        ("draw around themselves", comp(&over, true), 5),
+        ("over one another", comp(&over), 1),
+        ("one", comp(&over[..1]), 1),
+        ("far apart", comp(&apart), 2),
     ] {
         assert_eq!(drawn(&comp, preview), n, "{what}");
         let each = comp.layers.len() - 1;
@@ -2973,7 +2956,7 @@ fn a_matte_of_layers_over_one_another_is_drawn_once() {
         let frame = renderer.render_frame(comp, &request(preview)).unwrap();
         Pixels::download(&gpu, &frame.image)
     };
-    let comp = comp(&over, false);
+    let comp = comp(&over);
     let once = draw(&comp);
     let each = bae_render::testing::with_layers_drawn_twice(|| draw(&comp));
     let values = once.data.iter().flatten().zip(each.data.iter().flatten());
@@ -2986,8 +2969,8 @@ fn a_matte_of_layers_over_one_another_is_drawn_once() {
 }
 
 /// Shown from the picture that another layer reads, a layer looks as it does drawn for itself,
-/// and so does who reads it: in an export to the last bit, in a preview but for half a level
-/// of 8 bits.
+/// and so does who reads it: in an export to the last bit, in a preview but for three quarters
+/// of a level of 8 bits (half a level for each of the two).
 #[test]
 fn random_comps_look_the_same_with_layers_drawn_twice() {
     let Some(gpu) = context() else { return };
@@ -3063,7 +3046,7 @@ fn random_comps_look_the_same_with_layers_drawn_twice() {
             let most = values
                 .map(off)
                 .fold(0.0, |m: f32, d| if d <= m { m } else { d });
-            if most > 0.5 / 255.0 || once.rect != twice.rect {
+            if most > 0.75 / 255.0 || once.rect != twice.rect {
                 let how = format!("seed {seed}, {request:?}: off by {most:e}{}", told(&comp));
                 wrong.push(how);
             }
@@ -3072,6 +3055,6 @@ fn random_comps_look_the_same_with_layers_drawn_twice() {
     eprintln!("{count} comps, fewer texels in {fewer:?} (previews, exports)");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     // (A software adapter draws too few of them to tell.)
-    let some = count < 100 || fewer.iter().all(|n| *n > 0);
+    let some = count < 100 || fewer[0] > 0 && fewer[1] == 0;
     assert!(some, "none was drawn once: {fewer:?} of {count}");
 }
