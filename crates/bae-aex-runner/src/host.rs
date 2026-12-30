@@ -1315,6 +1315,8 @@ pub(crate) struct FrameCall {
     others: Vec<(u32, LayerTime, ae::PF_EffectWorld)>,
     /// Layer parameters set to a layer: the parameter and the layer's id.
     pub(crate) layer_ids: Vec<(usize, u32)>,
+    /// See [`FrameContext::auxiliary`].
+    auxiliary: Vec<u32>,
     /// [`FrameContext::apart`], by where the parameter is among the effect's.
     apart: Vec<usize>,
     /// See [`FrameContext::all`].
@@ -4438,28 +4440,47 @@ unsafe extern "C" fn composite_rect(
     }
 }
 
-/// PF_GetLayerChannelCount: BAE's layers have no auxiliary channels (depth,
-/// normals, object ids).
+/// Normal layers have no auxiliary channels. For actual channel footage we
+/// cannot provide matching handles and checkouts. Do not report it as empty.
+unsafe fn channel_answer(
+    effect: ae::PF_ProgPtr,
+    param: ae::PF_ParamIndex,
+    name: &'static str,
+) -> ae::PF_Err {
+    // SAFETY: the live effect reference for this command.
+    if let Some(frame) = unsafe { call(effect) }.frame.as_ref()
+        && !frame.auxiliary.is_empty()
+    {
+        let i = param as usize;
+        let own = frame.own_layer(i) && !frame.apart.contains(&i);
+        let source = if own { 0 } else { param as u32 };
+        if frame.auxiliary.contains(&source) {
+            return crate::gaps::unavailable(name);
+        }
+    }
+    0
+}
+
 unsafe extern "C" fn layer_channel_count(
-    _: ae::PF_ProgPtr,
-    _: ae::PF_ParamIndex,
+    effect: ae::PF_ProgPtr,
+    param: ae::PF_ParamIndex,
     count: *mut ae::A_long,
 ) -> ae::PF_Err {
     // SAFETY: `count` is the plug-in's out value.
     match unsafe { count.as_mut() } {
         Some(out) => {
             *out = 0;
-            ae::PF_Err_NONE as ae::PF_Err
+            // SAFETY: the plug-in's effect reference.
+            unsafe { channel_answer(effect, param, "PF_GetLayerChannelCount") }
         }
         None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
     }
 }
 
-/// PF_GetLayerChannelIndexedRefAndDesc / TypedRefAndDesc: no channel found.
-unsafe extern "C" fn layer_channel_none<T>(
-    _: ae::PF_ProgPtr,
-    _: ae::PF_ParamIndex,
-    _: T,
+unsafe extern "C" fn layer_channel_none<const TYPED: bool>(
+    effect: ae::PF_ProgPtr,
+    param: ae::PF_ParamIndex,
+    query: ae::A_long,
     found: *mut ae::PF_Boolean,
     _: *mut ae::PF_ChannelRef,
     _: *mut ae::PF_ChannelDesc,
@@ -4468,7 +4489,19 @@ unsafe extern "C" fn layer_channel_none<T>(
     match unsafe { found.as_mut() } {
         Some(out) => {
             *out = 0;
-            ae::PF_Err_NONE as ae::PF_Err
+            let name = if TYPED {
+                "PF_GetLayerChannelTypedRefAndDesc"
+            } else {
+                "PF_GetLayerChannelIndexedRefAndDesc"
+            };
+            // SAFETY: the plug-in's effect reference.
+            let err = unsafe { channel_answer(effect, param, name) };
+            if err == 0 && !TYPED && query == 0 {
+                // AE 26.2.1: on a solid with no channels, index 0 gives
+                // this error, whereas a missing type succeeds with found=0.
+                return crate::gaps::refused_for(9985, name);
+            }
+            err
         }
         None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
     }
@@ -4477,8 +4510,8 @@ unsafe extern "C" fn layer_channel_none<T>(
 static CHANNEL_SUITE: std::sync::LazyLock<ae::PF_ChannelSuite1> =
     std::sync::LazyLock::new(|| ae::PF_ChannelSuite1 {
         PF_GetLayerChannelCount: Some(layer_channel_count),
-        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelIndex>),
-        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelType>),
+        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<false>),
+        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<true>),
         PF_CheckoutLayerChannel: missing!(ChannelSuite.PF_CheckoutLayerChannel),
         PF_CheckinLayerChannel: missing!(ChannelSuite.PF_CheckinLayerChannel),
     });
@@ -6352,6 +6385,7 @@ impl Module {
                     all
                 },
                 layer_ids,
+                auxiliary: context.auxiliary.clone(),
                 input_asked: None,
                 asks_whole: false,
                 wanted: Vec::new(),

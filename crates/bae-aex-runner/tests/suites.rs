@@ -131,6 +131,36 @@ fn abort_stops_only_the_unwanted_render() {
     assert_eq!(runner.pid(), pid);
 }
 
+/// An available channel is not the same as a layer with no channels. Check
+/// the three queries, cleanup of out values and a return to plain footage.
+#[test]
+fn channels_are_distinguished_per_layer() {
+    let folder = tempfile::tempdir().unwrap();
+    install::install_as(folder.path(), "asks_for_channels", "Layers", "BAE Layers");
+    let file = if cfg!(windows) {
+        "Layers.aex"
+    } else {
+        "Layers.plugin"
+    };
+    let path = folder.path().join(file);
+    let mut runner = Runner::start_for(Path::new(RUNNER), &path).unwrap();
+    runner.load(&path, 0).unwrap();
+    let ask = |runner: &mut Runner, auxiliary, id| {
+        let context = FrameContext {
+            auxiliary,
+            ..FrameContext::default()
+        };
+        let input = [0; 256];
+        let pixels = draw_in(runner, &input, &[ParamValue::Layer(id)], &[], &context).unwrap();
+        [pixels[0], pixels[1]]
+    };
+    assert_eq!(ask(&mut runner, vec![], 9), [0, 0]);
+    assert_eq!(ask(&mut runner, vec![0], 9), [1, 0]);
+    assert_eq!(ask(&mut runner, vec![1], 9), [0, 1]);
+    assert_eq!(ask(&mut runner, vec![0], 1), [1, 1]);
+    assert_eq!(ask(&mut runner, vec![], 1), [0, 0]);
+}
+
 /// An effect that needs the suite of a general plug-in starts once that is installed, with
 /// it in the same process; it is told of every effect there is. A general plug-in that falls
 /// over takes only the process that asked for its suite, once.

@@ -2139,6 +2139,13 @@ impl AexEffect {
             .or_else(|| params.value(p.disk_id.0))
     }
 
+    fn has_auxiliary(image: &GpuImage) -> bool {
+        image
+            .channels
+            .as_ref()
+            .is_some_and(|c| !c.info.channels.is_empty())
+    }
+
     /// What the plug-in is told besides values and pixels: its parameters
     /// over time, its comp and its layer's masks.
     fn context(&self, params: &EffectParams<'_>) -> FrameContext {
@@ -2147,6 +2154,7 @@ impl AexEffect {
             comp: params.comp.map(|c| comp_info(c, params.scale)),
             masks: masks(params),
             same: Vec::new(),
+            auxiliary: Vec::new(),
             apart: self.own_layers(params).iter().map(|(i, _)| *i).collect(),
             kept: Self::kept(params),
             shutter: {
@@ -3142,6 +3150,11 @@ impl AexEffect {
                     self.comp(&p, told),
                     FrameContext {
                         ahead: !told,
+                        auxiliary: if Self::has_auxiliary(&image) {
+                            vec![0]
+                        } else {
+                            Vec::new()
+                        },
                         ..self.context(&p)
                     },
                 ),
@@ -3498,6 +3511,10 @@ impl AexEffect {
         // sent, and the plug-in gets nothing, as in AE.
         let mut others: Vec<(OtherFrame, Option<GpuImage>)> = Vec::new();
         let mut same = Vec::new();
+        let mut auxiliary = Vec::new();
+        if Self::has_auxiliary(input) {
+            auxiliary.push(0);
+        }
         let now = Self::at(params);
         let other = |at: LayerTime, param: u32, render: Option<LayerRender>, image: GpuImage| {
             let [w, h] = image.texel_size();
@@ -3519,6 +3536,9 @@ impl AexEffect {
                 time: now.time,
                 scale: now.scale,
             };
+            if Self::has_auxiliary(&image) {
+                auxiliary.push(param);
+            }
             others.push(other(at, param, None, image));
         }
         if self.reads_times() {
@@ -3560,6 +3580,7 @@ impl AexEffect {
         }
         let mut context = self.context(params);
         context.same = same;
+        context.auxiliary = auxiliary;
         let expected = self.listening.lock().at(&params.effect.path, now);
         if !expected.is_empty() {
             context.sounds = self.listen(params, &expected).map_err(|e| e.to_string())?;

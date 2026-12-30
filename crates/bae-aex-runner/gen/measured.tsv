@@ -187,6 +187,9 @@ suite	DRAWBOT Surface Suite	GetClipBounds	aex-runner drawbot.rs: AE's answers
 suite	DRAWBOT Surface Suite	GetTransformToScreenScale	aex-runner drawbot.rs: AE's answers
 suite	PF AE App Suite	PF_AppGetBgColor	aex-runner drawbot.rs: AE's answers
 suite	PF AE App Suite	PF_AppGetColor	aex-runner drawbot.rs: AE's answers
+suite	PF AE Channel Suite	PF_GetLayerChannelCount	aex-compat 3.16: a solid in SMART_RENDER
+suite	PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	aex-compat 3.16: index zero on a solid
+suite	PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	aex-compat 3.16: absent type on a solid
 suite	PF Color Settings Suite	AEGP_GetColorProfileApproximateGamma	aex-runner aegp.rs, param_utils.rs: AE's answers
 suite	PF Color Suite	*	aex-runner color.rs: AE's answers
 suite	PF Color16 Suite	*	aex-runner color.rs: AE's answers

@@ -108,6 +108,10 @@ name = "declares_directx"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "asks_for_channels"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "asks_for_suites"
 crate-type = ["cdylib"]
 
