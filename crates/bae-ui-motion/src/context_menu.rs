@@ -763,7 +763,7 @@ macro_rules! project_item {
             Only(COMP, &Menu("Composition/Composition Settings...")),
             Only(COMP, &Menu("Composition/Open in Essential Graphics")),
             As("New Comp from Selection", "File/New Comp from Selection..."),
-            Off("Replace with Precomp"),
+            Only(FOOTAGE | SOLID, &Own("Replace with Precomp")),
             Only(COMP, &Menu("File/Create Proxy")),
             Only(COMP, &Menu("File/Set Proxy")),
             // AE greys Import with a comp selected.

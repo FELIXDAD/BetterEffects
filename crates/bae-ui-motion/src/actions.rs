@@ -893,6 +893,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (ids::DUPLICATE, "Duplicate"),
     (ids::SPLIT, "Split Layer"),
     (ids::DELETE, "Delete"),
+    (crate::masks::ids::CLEAR_MASK, "Delete Mask or Vertices"),
     (ids::EASE, "Easy Ease"),
     (ids::TOGGLE_HOLD, "Toggle Hold Keyframe"),
     (ids::REVERSE_KEYS, "Time-Reverse Keyframes"),
@@ -1861,7 +1862,10 @@ pub(crate) fn set_keyframe_targets(
     (false, props.into_iter().filter(|p| !has_key(p)).collect())
 }
 
-fn target_layers(stage: &bae_model::Stage, s: &crate::session::Session) -> Vec<PrimPath> {
+pub(crate) fn target_layers(
+    stage: &bae_model::Stage,
+    s: &crate::session::Session,
+) -> Vec<PrimPath> {
     let mut out: Vec<PrimPath> = if !s.selected_layers.is_empty() {
         s.selected_layers.clone()
     } else {
@@ -1877,6 +1881,25 @@ fn target_layers(stage: &bae_model::Stage, s: &crate::session::Session) -> Vec<P
     };
     out.retain(|l| !query::is_locked(stage, l));
     out
+}
+
+pub(crate) fn selected_key_labels(
+    stage: &bae_model::Stage,
+    s: &crate::session::Session,
+) -> Vec<u8> {
+    let mut labels: Vec<u8> = s
+        .selected_keys
+        .iter()
+        .filter_map(|k| {
+            query::attr_spec(stage, &k.path, &k.attr)
+                .and_then(|a| a.keyframes.get(&k.time))
+                .map(|kf| kf.label)
+        })
+        .filter(|l| *l != 0)
+        .collect();
+    labels.sort_unstable();
+    labels.dedup();
+    labels
 }
 
 /// Numbered comp marker `n` of `comp` (the comp marker whose comment is the number,
@@ -4519,17 +4542,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         ids::SELECT_KEY_LABEL_GROUP if !keys.is_empty() => {
             // The labels of the selected keyframes, on the selected layers or all.
-            let mut labels: Vec<u8> = keys
-                .iter()
-                .filter_map(|k| {
-                    query::attr_spec(stage, &k.path, &k.attr)
-                        .and_then(|a| a.keyframes.get(&k.time))
-                        .map(|kf| kf.label)
-                })
-                .filter(|l| *l != 0)
-                .collect();
-            labels.sort_unstable();
-            labels.dedup();
+            if let Some(scope) = crate::timeline::visible_label_scope(inv) {
+                s.timeline_toggles.push(scope);
+                return true;
+            }
+            let labels = selected_key_labels(stage, &s);
             let scope = inv
                 .params
                 .get("scope")
@@ -5869,6 +5886,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Effect Reference...", "效果参考..."),
     ("Animation Presets...", "动画预设..."),
     ("Online User Forums...", "联机用户论坛..."),
+    ("Delete Mask or Vertices", "删除蒙版或顶点"),
     ("Delete Without Confirmation", "删除而没有确认"),
     // The undo name of `layer.replace_source`.
     ("Replace Layer Source", "替换图层源"),
