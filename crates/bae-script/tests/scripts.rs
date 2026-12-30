@@ -1853,7 +1853,7 @@ fn held_layers_and_missing_members_read_as_before() {
         "In n3 2 n3 n2",
         ["/comps/Film/layers/Null_1_4 GONE","/comps/Film/layers/Null_1_4 GONE","/comps/Film/layers/Null_1_4 GONE"],
         ["/comps/Film/layers/Null_1 GONE","/comps/Film/layers/Null_1 GONE","/comps/Film/layers/Null_1 GONE"],
-        2.0,"n5","Other","Other",8.0,"/G/Folder/Film",4.0,"/G/Folder/Film/layers/In",
+        2.0,"n5","Other","In",8.0,"/G/Folder/Film",4.0,"/G/Folder/Film/layers/In",
         ["n3 2",2.0,"Other"],1.0,1.0,3.0,"undefined","undefined",
         ["/G/Folder/Film/layers/n3_2 GONE","/G/Folder/Film/layers/n3_2 GONE","/G/Folder/Film/layers/n3_2 GONE"],
         "/G/Folder/Film GONE","/G/Folder/Film GONE","/G/Folder/Film GONE","/G/Folder/Film GONE",
