@@ -23,6 +23,7 @@
 //! display profiles and HDR state come from `bae-gpu` / `bae-platform`.
 
 pub mod aces;
+pub mod ae_luts;
 pub mod context;
 pub mod interpret;
 pub mod lut;

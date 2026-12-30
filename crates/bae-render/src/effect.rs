@@ -843,6 +843,8 @@ pub struct EffectParams<'a> {
     pub gamma_22: bool,
     /// The configuration of a project OCIO manages the colours of.
     pub ocio: Option<&'a bae_color::OcioProject>,
+    /// The After Effects its project was last saved with (26), where it is one of its.
+    pub ae_version: Option<u32>,
     /// Preview or final render.
     pub purpose: RenderPurpose,
     /// 32-bpc float project: values outside `[0, 1]` survive between effects.
@@ -973,6 +975,7 @@ impl<'a> EffectParams<'a> {
             linear: false,
             gamma_22: false,
             ocio: None,
+            ae_version: None,
             purpose: RenderPurpose::Preview,
             float: false,
             input: Store::Cut,

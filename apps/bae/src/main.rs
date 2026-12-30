@@ -93,6 +93,7 @@ pub fn main() -> ExitCode {
     };
     // Where footage is on this computer, which projects do not say.
     bae_model::asset::keep_in(&dirs.state.join("footage-places"));
+    bae_aex::read_ae_luts();
     let mut builder = AppBuilder::new();
     builder.insert_resource(dirs.clone());
     startup::run(assemble_modules(builder).build(), dirs)

@@ -903,13 +903,11 @@ impl Importer<'_> {
         if effect.as_deref() == Some(crate::aep::lumetri::EFFECT)
             && let Some(def) = &def
         {
-            for lut in crate::aep::lumetri::choose_luts(&mut out, def, self.file) {
-                self.report.add(
-                    EntryKind::Property,
-                    crumbs,
-                    &format!("{} ▸ {lut}", def.name),
-                    "BAE does not come with this LUT: load its file in the effect to see it (kept for AE)",
-                );
+            let version = crate::aep::version_of(self.doc);
+            let luts = crate::aep::lumetri::choose_luts(&mut out, def, self.file, version);
+            for (lut, why) in luts {
+                let what = format!("{} ▸ {lut}", def.name);
+                self.report.add(EntryKind::Property, crumbs, &what, why);
             }
         }
         if ty == "TextSelector" {

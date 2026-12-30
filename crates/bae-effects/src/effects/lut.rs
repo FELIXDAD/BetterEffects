@@ -65,6 +65,8 @@ type Processor = (
 
 pub(super) enum LutSource<'a> {
     File(&'a [u8]),
+    /// One that was read already, and what it is called.
+    Read(&'a [u8], &'a bae_color::ColorTransform),
     Ocio(&'a [u8], Processor),
 }
 
@@ -276,7 +278,7 @@ impl LutCache {
         format: wgpu::TextureFormat,
         data: &[u8],
     ) -> Result<(), RenderError> {
-        self.prepare(gpu, format, data, None).map(|_| ())
+        self.prepare(gpu, format, data, None, None).map(|_| ())
     }
 
     fn prepare(
@@ -285,6 +287,7 @@ impl LutCache {
         format: wgpu::TextureFormat,
         data: &[u8],
         processor: Option<Processor>,
+        read: Option<&bae_color::ColorTransform>,
     ) -> Result<Arc<Prepared>, RenderError> {
         let matches = |entry: &&Arc<Prepared>| {
             &entry.device == gpu.device()
@@ -296,9 +299,12 @@ impl LutCache {
             return Ok(entry.clone());
         }
         // Parse files and build pipelines outside the lock used by the renderer.
-        let transform = match &processor {
-            Some((op, selection, project)) => op.transform(data, *selection, project.as_ref())?,
-            None => bae_color::lutfile::from_embedded(data)
+        let transform = match (&processor, read) {
+            (Some((op, selection, project)), _) => {
+                op.transform(data, *selection, project.as_ref())?
+            }
+            (None, Some(read)) => read.clone(),
+            (None, None) => bae_color::lutfile::from_embedded(data)
                 .map_err(|e| RenderError::Other(e.to_string()))?,
         };
         let entry = Prepared::new(gpu, format, data, processor.clone(), transform)?;
@@ -325,15 +331,16 @@ impl LutCache {
         intensity: f32,
         how: Store,
     ) -> Result<GpuImage, RenderError> {
-        let (data, processor) = match source {
-            LutSource::File(data) => (data, None),
-            LutSource::Ocio(data, processor) => (data, Some(processor)),
+        let (data, processor, read) = match source {
+            LutSource::File(data) => (data, None, None),
+            LutSource::Read(name, read) => (name, None, Some(read)),
+            LutSource::Ocio(data, processor) => (data, Some(processor), None),
         };
         let needs_data = processor.as_ref().is_none_or(|(op, ..)| op.data_id() != 0);
         if (needs_data && data.is_empty()) || roi.is_empty() || intensity == 0. {
             return Ok(input.clone());
         }
-        let lut = self.prepare(target.gpu(), target.format(), data, processor)?;
+        let lut = self.prepare(target.gpu(), target.format(), data, processor, read)?;
         let Some(pass) = &lut.pass else {
             return Ok(input.clone());
         };

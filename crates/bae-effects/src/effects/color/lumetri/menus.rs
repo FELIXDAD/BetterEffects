@@ -1,5 +1,8 @@
 use crate::Builtin;
 
+/// The last item before those After Effects comes with.
+pub(super) const OWN: i64 = 4;
+
 pub(super) const INPUT: &[&str] = &[
     "None",
     "[Custom]",

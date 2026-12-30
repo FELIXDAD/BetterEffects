@@ -49,6 +49,70 @@ fn embedded_luts_use_the_same_transform_as_bae_color() {
     }
 }
 
+/// A LUT that comes with After Effects, chosen in the menu or by a name that is in none,
+/// is read from the After Effects here (a folder with LUTs of this test's own under two of
+/// their names). Without one the picture stays as it is.
+#[test]
+fn lumetri_draws_with_the_luts_of_the_after_effects_here() {
+    use bae_color::ae_luts;
+    let Some(gpu) = context() else { return };
+    let rect = IRect::new(-2, 7, 35, 27);
+    let input = test_image(rect);
+    let home = std::env::temp_dir().join(format!("bae-lumetri-luts-{}", std::process::id()));
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../bae-color/tests/data/ocio");
+    let files = [
+        ("Technical", "ALEXA_Default_LogC2Rec709", "curve1d.cube"),
+        (
+            "Creative",
+            "Kodak 5218 Kodak 2383 (by Adobe)",
+            "shaper3d.cube",
+        ),
+    ];
+    let [first, look] = files.map(|(place, name, own)| {
+        let place = home.join("LUTs").join(place);
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::copy(fixtures.join(own), place.join(format!("{name}.cube"))).unwrap();
+        let own = bae_color::lutfile::embed(&fixtures.join(own)).unwrap();
+        bae_color::lutfile::from_embedded(&own).unwrap()
+    });
+    let folder = home.clone();
+    ae_luts::look_in(move |_| vec![folder.clone()], || {});
+    let with = |lut: &bae_color::ColorTransform| {
+        input.map(|mut c| {
+            lut.apply_premultiplied(std::slice::from_mut(&mut c));
+            c
+        })
+    };
+    // (UTF-16, as After Effects has a name.)
+    let name = |name: &str| {
+        let units = name.encode_utf16().chain([0]).flat_map(u16::to_le_bytes);
+        Value::Bytes(units.collect::<Vec<u8>>().into())
+    };
+    for (what, params, want) in [
+        ("in the first menu", vec![(5, Value::Int(5))], with(&first)),
+        ("in the second", vec![(127, Value::Int(5))], with(&first)),
+        ("a look", vec![(25, Value::Int(12))], with(&look)),
+        (
+            "in no menu",
+            vec![(5, Value::Int(2)), (95, name(files[1].1))],
+            with(&look),
+        ),
+        ("not there", vec![(5, Value::Int(6))], input.clone()),
+        ("encrypted", vec![(25, Value::Int(17))], input.clone()),
+        (
+            "none",
+            vec![(5, Value::Int(2)), (95, name(""))],
+            input.clone(),
+        ),
+    ] {
+        let lumetri = builtin("ADBE Lumetri");
+        let got = run(&gpu, Rgba32Float, lumetri, params, &input, rect, 1.);
+        assert_close(&got, &want, rect, 0.0001, what);
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 #[test]
 fn lumetri_input_and_creative_look_use_straight_color_in_order() {
     let Some(gpu) = context() else { return };

@@ -842,6 +842,8 @@ pub struct EffectFrame {
     pub gamma_22: bool,
     /// [`crate::EffectParams::ocio`].
     pub ocio: Option<&'static bae_color::OcioProject>,
+    /// [`crate::EffectParams::ae_version`].
+    pub ae_version: Option<u32>,
     /// Preview or final.
     pub purpose: crate::request::RenderPurpose,
     /// 32-bpc float semantics (no clamping between effects).
@@ -1171,7 +1173,7 @@ impl EffectFrame {
         (
             self.frame_rate,
             self.time_step,
-            (self.linear, self.gamma_22, self.ocio),
+            (self.linear, self.gamma_22, self.ocio, self.ae_version),
             self.purpose,
             (self.float, self.input, self.whole),
             self.sixteen_bpc,
@@ -1247,6 +1249,7 @@ impl EffectFrame {
             linear: self.linear,
             gamma_22: self.gamma_22,
             ocio: self.ocio,
+            ae_version: self.ae_version,
             purpose: self.purpose,
             float: self.float,
             input: self.input,
@@ -2213,6 +2216,8 @@ struct Builder<'a, 'f> {
     gamma_22: bool,
     /// [`crate::EffectParams::ocio`].
     ocio: Option<&'static bae_color::OcioProject>,
+    /// [`crate::EffectParams::ae_version`].
+    ae_version: Option<u32>,
     blend_gamma: Option<f32>,
     purpose: crate::request::RenderPurpose,
     /// [`RenderRequest::whole_layers`].
@@ -2502,6 +2507,7 @@ impl<'a, 'f> Builder<'a, 'f> {
             linear: comp.working_space.blend_space() == bae_color::BlendSpace::LinearBuffers,
             gamma_22: comp.working_space.effects_at_gamma_22(),
             ocio: comp.working_space.ocio_project(),
+            ae_version: comp.ae_version,
             blend_gamma: comp.working_space.blend_gamma().map(|g| g as f32),
             purpose: request.purpose,
             whole_layers: request.whole_layers,
@@ -4571,6 +4577,7 @@ impl Builder<'_, '_> {
             linear: self.linear,
             gamma_22: self.gamma_22,
             ocio: self.ocio,
+            ae_version: self.ae_version,
             purpose: self.purpose,
             float: !self.clamp,
             input: crate::Store::Cut,
@@ -6009,6 +6016,7 @@ impl Builder<'_, '_> {
             linear: self.linear,
             gamma_22: self.gamma_22,
             ocio: self.ocio,
+            ae_version: self.ae_version,
             purpose: self.purpose,
             float: !self.clamp,
             input: crate::Store::Cut,
@@ -6476,6 +6484,7 @@ impl Builder<'_, '_> {
             linear: self.linear,
             gamma_22: self.gamma_22,
             ocio: self.ocio,
+            ae_version: self.ae_version,
             purpose: self.purpose,
             float: !self.clamp,
             input: crate::Store::Cut,

@@ -409,8 +409,24 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "关键帧没有导入：BAE 不能给这个设置做动画（用第一个值）",
     ),
     (
-        "BAE does not come with this LUT: load its file in the effect to see it (kept for AE)",
-        "BAE 不带这个 LUT：在效果里加载它的文件才看得到（已为 AE 保留）",
+        "comes with After Effects, which is not on this computer: load its file in the effect to see it (kept for AE)",
+        "这个 LUT 是 AE 自带的，这台电脑没有装 AE：在效果里加载它的文件才看得到（已为 AE 保留）",
+    ),
+    (
+        "the After Effects on this computer does not have this LUT: load its file in the effect to see it (kept for AE)",
+        "这台电脑的 AE 里没有这个 LUT：在效果里加载它的文件才看得到（已为 AE 保留）",
+    ),
+    (
+        "After Effects has this Look encrypted, BAE cannot read it: the picture is without it (kept for AE)",
+        "这个 Look 在 AE 里是加密的，BAE 读不了，画面上没有它（已为 AE 保留）",
+    ),
+    (
+        "BAE cannot read this kind of LUT file: the picture is without it (kept for AE)",
+        "BAE 读不了这种 LUT 文件，画面上没有它（已为 AE 保留）",
+    ),
+    (
+        "the file of this LUT is not there: load it in the effect to see it (kept for AE)",
+        "找不到这个 LUT 的文件：在效果里加载它才看得到（已为 AE 保留）",
     ),
     (
         "value BAE does not support; kept as AE data",

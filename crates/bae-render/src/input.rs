@@ -72,6 +72,8 @@ pub struct RenderComp {
     /// Rendering and Effects): effects hand whole numbers from black to white
     /// on in 8 and 16 bpc, whatever they are ([`crate::effect::Range`]).
     pub software: bool,
+    /// The After Effects the project was last saved with ([`project_ae_version`]).
+    pub ae_version: Option<u32>,
     /// Its layers are placed in the comp around it: a collapsed pre-comp drawn
     /// on its own (`collapse`). `path` is still the pre-comp's.
     pub placed: bool,
@@ -86,6 +88,14 @@ pub fn project_software(stage: &bae_model::Stage) -> bool {
     let project = PrimPath::new("/project").ok().and_then(|p| stage.prim(&p));
     let value = project.as_ref().and_then(|v| v.value("ae:gpuAccelType"));
     matches!(value, Some(Value::String(s) | Value::Enum(s)) if s == "software")
+}
+
+/// The After Effects an `.aep` was last saved with (26), which BAE writes down as it reads
+/// it. `None`: a project that did not come from one, or that an older BAE read.
+pub fn project_ae_version(stage: &bae_model::Stage) -> Option<u32> {
+    let project = stage.prim(&PrimPath::new("/project").ok()?)?;
+    let major = project.value("ae:version")?.as_f64()?;
+    (major >= 1.).then_some(major as u32)
 }
 
 /// The project's colour settings (AE Project Settings ▸ Color: Working Space,
@@ -138,6 +148,7 @@ impl RenderComp {
             motion_blur: None,
             working_space: bae_color::WorkingSpace::unmanaged(),
             software: false,
+            ae_version: None,
             placed: false,
             merged: Vec::new(),
         }
@@ -205,6 +216,7 @@ impl RenderComp {
         self.pixel_aspect.to_bits().hash(h);
         self.working_space.hash(h);
         self.software.hash(h);
+        self.ae_version.hash(h);
         self.layers.len().hash(h);
         let mut scene_used = false;
         let has_scene = self.camera.is_some() || !self.lights.is_empty();

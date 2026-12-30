@@ -16,11 +16,13 @@ use crate::effects::{
 };
 use crate::gpu::{self, Resource, UniformWriter};
 use crate::{Builtin, EffectTarget, TargetEffect, params::Params, rust_builtin};
+use bae_color::ae_luts::{self, AeLut};
 use bae_gpu::wgpu;
 use bae_model::{EffectDef, Value};
 use bae_render::{
     Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderEffect, RenderError, Store,
 };
+use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
 
 static LUTS: LazyLock<LutCache> = LazyLock::new(LutCache::default);
@@ -33,7 +35,8 @@ struct Lumetri {
     def: EffectDef,
 }
 
-/// A user-supplied Lumetri LUT, stored with the project.
+/// Where Lumetri has a LUT: one of those After Effects comes with, by its name, or a file of
+/// one's own, stored with the project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LumetriLut {
     /// Applied before basic correction.
@@ -90,14 +93,69 @@ impl LumetriLut {
             .then_some(name)
     }
 
-    fn bytes<'a>(self, p: &'a EffectParams<'_>) -> Option<&'a [u8]> {
+    /// The one of those that come with After Effects which is chosen, by its name: in the
+    /// menu, or one After Effects has in none of its menus (`value`: a parameter's). `None`:
+    /// there is none, or a file of one's own.
+    pub fn of_ae<'a>(self, value: &dyn Fn(u32) -> Option<&'a Value>) -> Option<Cow<'a, str>> {
+        let [first, second, file] = self.parameters();
+        let choice = self.choice(value(first), value(second), value(file));
+        let (menu, name) = match self {
+            Self::Input => (menus::INPUT, 95),
+            Self::Look => (menus::LOOK, 96),
+        };
+        if choice > menus::OWN {
+            let chosen = menu.get(usize::try_from(choice).ok()? - 1)?;
+            return Some(Cow::Borrowed(*chosen));
+        }
+        match value(name) {
+            Some(Value::Bytes(name)) if choice == 2 && Self::filename(value(file)).is_none() => {
+                // (UTF-16, a 0 after it.)
+                let units = name.as_chunks().0.iter().map(|u| u16::from_le_bytes(*u));
+                let units: Vec<u16> = units.take_while(|u| *u != 0).collect();
+                let name = String::from_utf16(&units).ok()?;
+                (!name.is_empty() && units != [NO_TEXT]).then_some(Cow::Owned(name))
+            }
+            _ => None,
+        }
+    }
+
+    /// What to draw with, if anything.
+    fn chosen<'a>(self, p: &'a EffectParams<'_>) -> Option<Chosen<'a>> {
+        if let Some(name) = self.of_ae(&|id| p.value(id)) {
+            return match ae_luts::get(&name, p.ae_version) {
+                AeLut::Here(lut) => Some(Chosen::OfAe(lut)),
+                _ => None,
+            };
+        }
         let [a, b, id] = self.parameters();
         if self.choice(p.value(a), p.value(b), p.value(id)) != 2 {
             return None;
         }
         match p.value(id) {
-            Some(Value::Bytes(data)) if Self::filename(p.value(id)).is_some() => Some(data),
+            Some(Value::Bytes(data)) if Self::filename(p.value(id)).is_some() => {
+                Some(Chosen::File(data))
+            }
             _ => None,
+        }
+    }
+}
+
+/// What After Effects has where there is no text (two bytes, 0xfe each).
+const NO_TEXT: u16 = 0xfefe;
+
+/// The LUT of a slot: a file the project has, or one After Effects comes with.
+enum Chosen<'a> {
+    File(&'a [u8]),
+    OfAe(Arc<ae_luts::Here>),
+}
+
+impl Chosen<'_> {
+    fn source(&self) -> LutSource<'_> {
+        match self {
+            Self::File(data) => LutSource::File(data),
+            Self::OfAe(lut) => {
+                LutSource::Read(lut.path.as_os_str().as_encoded_bytes(), &lut.transform)
+            }
         }
     }
 }
@@ -594,7 +652,7 @@ impl TargetEffect for Lumetri {
                 v.b(enabled) && matches!(v.value(id),Some(Value::FloatList(p)) if !p.is_empty())
             });
         let graded = creative || wheels || key || vignette || has_curves;
-        let look = LumetriLut::Look.bytes(p).filter(|_| v.b(23));
+        let look = v.b(23).then(|| LumetriLut::Look.chosen(p)).flatten();
         let basic = v.b(3)
             && ([7, 8, 11, 12, 13, 14, 15, 16]
                 .iter()
@@ -603,9 +661,9 @@ impl TargetEffect for Lumetri {
                 || (hdr && v.f(64) != 0.));
         let how = |last| if last { p.store() } else { p.step() };
         if v.b(3) {
-            if let Some(data) = LumetriLut::Input.bytes(p) {
+            if let Some(lut) = LumetriLut::Input.chosen(p) {
                 let how = how(!basic && look.is_none() && !graded);
-                image = LUTS.apply(target, p, &image, read, LutSource::File(data), 1., how)?;
+                image = LUTS.apply(target, p, &image, read, lut.source(), 1., how)?;
             }
             if basic {
                 let mut u = UniformWriter::with_size(BASIC_BYTES);
@@ -640,13 +698,13 @@ impl TargetEffect for Lumetri {
                 image = render_pass(target, &image, read, grid, true, u, None)?;
             }
         }
-        if let Some(data) = look {
+        if let Some(look) = look {
             image = LUTS.apply(
                 target,
                 p,
                 &image,
                 read,
-                LutSource::File(data),
+                look.source(),
                 (v.f(26) * 0.01) as f32,
                 how(!graded),
             )?;

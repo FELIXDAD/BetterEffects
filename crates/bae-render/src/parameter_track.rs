@@ -297,6 +297,7 @@ mod tests {
             linear: true,
             gamma_22: false,
             ocio: None,
+            ae_version: None,
             purpose: crate::RenderPurpose::Preview,
             float: false,
             input: crate::Store::Cut,

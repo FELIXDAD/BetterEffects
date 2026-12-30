@@ -161,16 +161,56 @@ impl AfterEffects {
         self.program().join("Plug-ins")
     }
 
+    /// Where it has the LUTs and Looks it comes with: on macOS inside the program itself.
+    fn lumetri(&self) -> Option<PathBuf> {
+        let inside = match cfg!(windows) {
+            true => self.program(),
+            false => self.bundle()?.join("Contents"),
+        };
+        Some(inside.join("Lumetri")).filter(|folder| folder.is_dir())
+    }
+
+    /// The program on macOS (`….app`).
+    fn bundle(&self) -> Option<PathBuf> {
+        // (Its render engine has one of its own beside it.)
+        let mut name = self.app.file_name()?.to_owned();
+        name.push(".app");
+        let own = self.app.join(name);
+        if own.is_dir() {
+            return Some(own);
+        }
+        let entries = std::fs::read_dir(&self.app).into_iter().flatten().flatten();
+        let mut apps = entries.map(|e| e.path());
+        apps.find(|p| p.extension().is_some_and(|e| e == "app"))
+    }
+
     /// Whether the program is there: an uninstalled one can leave its folder behind.
     fn is_there(&self) -> bool {
         if cfg!(windows) {
             return self.program().join(PROGRAM).is_file();
         }
-        let entries = std::fs::read_dir(&self.app).into_iter().flatten().flatten();
-        entries
-            .map(|e| e.path())
-            .any(|p| p.extension().is_some_and(|e| e == "app"))
+        self.bundle().is_some()
     }
+}
+
+/// The `Lumetri` folders of the After Effects of this machine, which the LUTs and Looks it
+/// comes with are in: first that of `version` (26), then the newest first.
+pub fn ae_lumetri_folders(version: Option<u32>) -> Vec<PathBuf> {
+    lumetri_of(installed_ae(), version)
+}
+
+/// The same of the one in `folder` ([`ae_in_folder`]).
+pub fn lumetri_in_folder(folder: &Path) -> Option<PathBuf> {
+    AfterEffects::at(folder.to_owned()).lumetri()
+}
+
+fn lumetri_of(mut installed: Vec<AfterEffects>, version: Option<u32>) -> Vec<PathBuf> {
+    let year = version.map(year_of);
+    installed.reverse();
+    installed.cold_sort_by_key(|ae| Some(ae.year) != year);
+    (installed.iter())
+        .filter_map(AfterEffects::lumetri)
+        .collect()
 }
 
 const COMMON: &str = if cfg!(windows) {
@@ -848,6 +888,37 @@ mod preset_tests {
             (format!("After Effects {year}"), app.join(inner))
         };
         assert_eq!(found, [of("2026"), of("2025")]);
+    }
+
+    /// The LUTs come from the After Effects a project is of, else from the newest that has
+    /// them.
+    #[test]
+    fn luts_come_from_the_after_effects_of_the_project() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = |year: &str| {
+            let name = format!("Adobe After Effects {year}");
+            let app = root.path().join(&name);
+            match cfg!(windows) {
+                true => app.join(r"Support Files\Lumetri"),
+                false => app.join(format!("{name}.app/Contents/Lumetri")),
+            }
+        };
+        let years = ["2024", "2025", "2026"];
+        for year in years {
+            std::fs::create_dir_all(folder(year)).unwrap();
+        }
+        // (One of its own beside the program, and one that was removed.)
+        let beside = root
+            .path()
+            .join("Adobe After Effects 2026/A Render Engine.app");
+        std::fs::create_dir_all(beside).unwrap();
+        std::fs::create_dir_all(root.path().join("Adobe After Effects 2027")).unwrap();
+        let of = |version| lumetri_of(ae_in(root.path()), version);
+        let [a24, a25, a26] = years.map(folder);
+        assert_eq!(of(None), [&*a26, &*a25, &*a24]);
+        assert_eq!(of(Some(25)), [&*a25, &*a26, &*a24]);
+        assert_eq!(of(Some(18)), [&*a26, &*a25, &*a24]);
+        assert!(lumetri_of(Vec::new(), Some(26)).is_empty());
     }
 
     /// After Effects' program is where that of the year is put, if there is none.

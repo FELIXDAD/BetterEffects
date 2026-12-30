@@ -580,6 +580,7 @@ impl AnimEvaluator {
             motion_blur: None,
             working_space: crate::input::project_working_space(stage),
             software: crate::input::project_software(stage),
+            ae_version: crate::input::project_ae_version(stage),
             placed: false,
             merged: Vec::new(),
         };

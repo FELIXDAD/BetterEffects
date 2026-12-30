@@ -15,6 +15,7 @@
 //!   menus' own numbers are not kept. The Look's colour space (129) by an id.
 
 use crate::format::Interchange;
+use bae_color::ae_luts::{self, AeLut};
 use bae_model::ColdSort as _;
 use bae_model::effect::lumetri::{NEUTRAL, hsl, rgb, wheel, wheel_color};
 use bae_model::effect::{ParamKind, param_attr};
@@ -788,9 +789,15 @@ fn folder(project: &Path) -> PathBuf {
 
 /// The LUT menus' choices by AE's names, once the effect's definition is at
 /// hand (`def`), and the files they name, where this computer has them (or the
-/// folder of `project`). Returns the LUTs it has not, all files BAE does not
-/// come with; the name of one that is in no menu stays as it is.
-pub(crate) fn choose_luts(attrs: &mut Attrs, def: &EffectDef, project: &Path) -> Vec<String> {
+/// folder of `project`). Returns the LUTs that cannot be drawn, and why: one of
+/// those After Effects comes with is read from the After Effects here (`version`:
+/// the one the project is of); the name of one that is in no menu stays as it is.
+pub(crate) fn choose_luts(
+    attrs: &mut Attrs,
+    def: &EffectDef,
+    project: &Path,
+    version: Option<u32>,
+) -> Vec<(String, &'static str)> {
     let mut luts = Vec::new();
     for ((ids, name, path), file) in MENUS.into_iter().zip(FILES) {
         let options = match def.param(ids[0]).map(|p| &p.kind) {
@@ -827,10 +834,35 @@ pub(crate) fn choose_luts(attrs: &mut Attrs, def: &EffectDef, project: &Path) ->
                 let own = AttrSpec::with_value(Value::Bytes(own.into()));
                 attrs.insert(param_attr(file).into(), own);
             }
-            None => luts.push(lut),
+            None => {
+                let of_ae = named.map(|name| ae_luts::get(&name, version));
+                if let Some(why) = why_not(of_ae) {
+                    luts.push((lut, why));
+                }
+            }
         }
     }
     luts
+}
+
+/// Why a LUT cannot be drawn: one of After Effects' (`Some`), or a file that is not there.
+fn why_not(of_ae: Option<AeLut>) -> Option<&'static str> {
+    Some(match of_ae {
+        Some(AeLut::Here(_)) => return None,
+        Some(AeLut::NoAe) => {
+            "comes with After Effects, which is not on this computer: load its file in the effect to see it (kept for AE)"
+        }
+        Some(AeLut::NotThere) => {
+            "the After Effects on this computer does not have this LUT: load its file in the effect to see it (kept for AE)"
+        }
+        Some(AeLut::Locked) => {
+            "After Effects has this Look encrypted, BAE cannot read it: the picture is without it (kept for AE)"
+        }
+        Some(AeLut::Unread) => {
+            "BAE cannot read this kind of LUT file: the picture is without it (kept for AE)"
+        }
+        None => "the file of this LUT is not there: load it in the effect to see it (kept for AE)",
+    })
 }
 
 /// AE goes by the path of a LUT of one's own, where BAE keeps the file itself:

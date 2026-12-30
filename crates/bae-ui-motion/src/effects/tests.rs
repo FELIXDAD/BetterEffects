@@ -1372,6 +1372,21 @@ fn liquify_brush_in_the_layer_panel_warps_the_mesh() {
     );
 }
 
+/// Where a LUT of After Effects' cannot be drawn the row says why, in Chinese too.
+#[test]
+fn the_row_says_why_a_lut_is_not_drawn() {
+    use bae_color::ae_luts::AeLut;
+    let why = [AeLut::NoAe, AeLut::NotThere, AeLut::Locked, AeLut::Unread];
+    let why = why.map(|lut| lut::why_not(&lut).unwrap());
+    let said: std::collections::HashSet<&str> = why.iter().map(|(short, _)| *short).collect();
+    assert_eq!(said.len(), 4);
+    for (short, long) in why.into_iter().chain([lut::NO_FILE]) {
+        for text in [short, long] {
+            assert!(zh::ZH.iter().any(|(en, _)| *en == text), "{text}");
+        }
+    }
+}
+
 #[test]
 fn browse_lumetri_look_commits_both_ae_selectors_and_owned_cube_in_one_edit() {
     use bae_ui::files::{FilePicker, OpenRequest, SharedFilePicker};

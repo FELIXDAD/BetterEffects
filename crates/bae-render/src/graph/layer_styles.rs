@@ -66,6 +66,7 @@ impl Builder<'_, '_> {
             linear: self.linear,
             gamma_22: self.gamma_22,
             ocio: self.ocio,
+            ae_version: self.ae_version,
             purpose: self.purpose,
             float: !self.clamp,
             input: crate::Store::Cut,

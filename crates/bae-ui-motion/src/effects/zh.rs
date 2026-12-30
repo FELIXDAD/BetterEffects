@@ -139,5 +139,29 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Change Path", "更改路径"),
     ("Browse...", "浏览..."),
     ("Load your own LUT", "需要自行加载 LUT"),
+    (
+        "Choose Browse… and pick the .cube file.",
+        "点“浏览…”，选 .cube 文件。",
+    ),
+    ("No After Effects on this computer", "这台电脑没有装 AE"),
+    (
+        "This LUT comes with After Effects, which is not on this computer. Choose Browse… and pick the .cube file.",
+        "这个 LUT 是 AE 自带的，这台电脑没有装 AE。点“浏览…”，选 .cube 文件。",
+    ),
+    ("Not in this After Effects", "这台电脑的 AE 里没有"),
+    (
+        "The After Effects on this computer does not have this LUT. Choose Browse… and pick the .cube file.",
+        "这台电脑的 AE 里没有这个 LUT。点“浏览…”，选 .cube 文件。",
+    ),
+    ("Encrypted in After Effects", "AE 给它加了密"),
+    (
+        "After Effects has this Look encrypted, and BAE cannot read it. It stays chosen for After Effects.",
+        "这个 Look 在 AE 里是加密的，BAE 读不了。选择会留着，AE 打开照样有。",
+    ),
+    ("BAE cannot read this file", "BAE 读不了这种文件"),
+    (
+        "This LUT is of a kind BAE does not read. It stays chosen for After Effects.",
+        "BAE 读不了这种 LUT 文件。选择会留着，AE 打开照样有。",
+    ),
     ("Loading LUT…", "正在加载 LUT…"),
 ];

@@ -38,11 +38,23 @@ fn head(file: &[u8]) -> Option<(u32, u32)> {
 /// The After Effects `file` is of ("18.4"), when it is one before 26.
 pub fn older(file: &[u8]) -> Option<String> {
     let (format, version) = head(file)?;
+    let (major, minor) = numbers(version);
+    (format >> 16 < FORMAT >> 16).then(|| format!("{major}.{minor}"))
+}
+
+/// The major and minor version in `head`'s second number.
+fn numbers(version: u32) -> (u32, u32) {
     // One reserved bit, a flag, four and three bits of the major version with the
     // system's four between them, four of the minor one.
     let major = (version >> 26 & 15) * 8 + (version >> 19 & 7);
-    let minor = version >> 15 & 15;
-    (format >> 16 < FORMAT >> 16).then(|| format!("{major}.{minor}"))
+    (major, version >> 15 & 15)
+}
+
+/// The major version of the After Effects that saved the file with these chunks (26).
+pub(super) fn major(root: &[Chunk<'_>]) -> Option<u32> {
+    let head = Fields(root.iter().find(|c| c.is(b"head"))?.data);
+    let (major, _) = numbers(head.u32(4)?);
+    (major > 0).then_some(major)
 }
 
 /// `file` of an older After Effects as one of AE 26, with all that is in it.

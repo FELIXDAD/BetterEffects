@@ -465,6 +465,7 @@ fn group(comp: &mut RenderComp, i: usize, fades: bool) -> RenderComp {
         motion_blur,
         working_space: comp.working_space.clone(),
         software: comp.software,
+        ae_version: comp.ae_version,
         placed: true,
         merged: Vec::new(),
     }

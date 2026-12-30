@@ -57,6 +57,9 @@ const SAMPLE_RATE: &str = "ae:audioSampleRate";
 /// Video Rendering and Effects, Use: AE has an id for each. AE's own is kept
 /// whatever it is.
 const GPU: &str = "ae:gpuAccelType";
+/// The major version of the After Effects that saved it (26). Not written: what BAE writes
+/// is of one version. (Where several are installed the LUTs come from this one.)
+const VERSION: &str = "ae:version";
 /// As scripts of AE 26.2.1 on a Mac name them, the one of a project saved on
 /// Windows too.
 const GPUS: [(&str, &str); 3] = [
@@ -69,7 +72,15 @@ const GPUS: [(&str, &str); 3] = [
 pub(crate) fn is_kept(attr: &str) -> bool {
     HEADERS.iter().any(|h| h.0 == attr)
         || TEXTS.iter().any(|t| t.0 == attr)
-        || [GAMMA, REFERRED, SAMPLE_RATE, GPU, super::packet::PACKET].contains(&attr)
+        || [
+            GAMMA,
+            REFERRED,
+            SAMPLE_RATE,
+            GPU,
+            VERSION,
+            super::packet::PACKET,
+        ]
+        .contains(&attr)
 }
 
 fn read_byte(byte: u8, names: Names) -> Option<Value> {
@@ -90,7 +101,8 @@ fn byte_of(v: &Value, names: Names) -> Option<u8> {
 
 /// What a project has that is not as AE sets it at first, and its GPU.
 pub(super) fn project(root: &[Chunk<'_>]) -> Vec<(&'static str, Value)> {
-    let mut out = Vec::new();
+    let version = super::versions::major(root).map(|v| (VERSION, Value::Int(v.into())));
+    let mut out = Vec::from_iter(version);
     let leaf = |id: &[u8; 4]| root.iter().find(|c| c.is(id)).map(|c| Fields(c.data));
     for (attr, _, at, names, usual) in HEADERS {
         let byte = leaf(b"nnhd").and_then(|h| h.u8(at));

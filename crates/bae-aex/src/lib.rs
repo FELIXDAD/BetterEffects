@@ -168,6 +168,20 @@ pub fn preset_folders(added: &[PathBuf]) -> Vec<(Whose, PresetFolder)> {
     ae.map(|f| (Whose::AfterEffects, f)).chain(added).collect()
 }
 
+/// Has the LUTs and Looks that come with After Effects read from the one on this computer,
+/// once a project has one ([`bae_color::ae_luts`]). Looks for nothing now.
+pub fn read_ae_luts() {
+    let folders = |version| {
+        let added = added_folders();
+        let added = added.iter();
+        let added = added.filter_map(|f| bae_aex_host::scan::lumetri_in_folder(f));
+        let mut all = bae_aex_host::scan::ae_lumetri_folders(version);
+        all.extend(added);
+        all
+    };
+    bae_color::ae_luts::look_in(folders, bae_gpu::warm_up::request_redraw);
+}
+
 /// How many plug-ins are in the folders of the After Effects on this computer.
 pub fn ae_plugin_count() -> usize {
     let folders = bae_aex_host::scan::ae_folders();

@@ -2199,7 +2199,7 @@ fn value_control(
             let lut = (def.match_name == "ADBE Lumetri")
                 .then(|| bae_effects::LumetriLut::from_menu(param.id))
                 .flatten();
-            let (mut raw, mut filename) = (popup_index(value), None);
+            let (mut raw, mut filename, mut of_ae) = (popup_index(value), None, None);
             if let Some(slot) = lut
                 && let Some(prim) = cx.stage.prim(effect)
             {
@@ -2207,6 +2207,12 @@ fn value_control(
                 let asset = prim.value(&file);
                 raw = slot.choice(prim.value(&first), prim.value(&second), asset);
                 filename = bae_effects::LumetriLut::filename(asset).map(str::to_owned);
+                let name = slot.of_ae(&|id| prim.value(&param_attr(id)));
+                of_ae = name.map(|name| {
+                    let version = bae_render::project_ae_version(cx.stage);
+                    let there = bae_color::ae_luts::ask(&name, version);
+                    (name.into_owned(), there)
+                });
             }
             let ocio = super::ocio_menu(cx.stage, effect, def, param, raw);
             let current = match ocio {
@@ -2217,16 +2223,23 @@ fn value_control(
             let shown = usize::try_from(current - 1).ok();
             let shown = shown.and_then(|i| options.get(i)).cloned();
             let shown = shown.unwrap_or_default();
+            let named = || of_ae.as_ref().map(|(name, _)| name.as_str());
             let text = if current == 2 {
-                filename.as_deref().unwrap_or(&shown)
+                filename.as_deref().or_else(named).unwrap_or(&shown)
             } else {
                 &shown
             };
             let chosen = popup_field(ui, id, label, text, &options, current);
             if let Some(slot) = lut {
-                let needs_file = current > 4 || current == 2 && filename.is_none();
-                if needs_file {
-                    ui.label(tr("Load your own LUT"));
+                // (While it is looked for there is nothing to say yet.)
+                let why = match &of_ae {
+                    Some((_, there)) => there.as_ref().and_then(super::lut::why_not),
+                    None if current == 2 && filename.is_none() => Some(super::lut::NO_FILE),
+                    None => None,
+                };
+                let needs_file = why.is_some();
+                if let Some((short, long)) = why {
+                    ui.label(tr(short)).on_hover_text(tr(long));
                 }
                 if chosen == Some(3) || needs_file && ui.button(tr("Browse...")).clicked() {
                     cx.invoke_with(super::lut::BROWSE, json!({"path": effect, "menu":param.id}));

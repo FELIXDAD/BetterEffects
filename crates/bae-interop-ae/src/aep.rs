@@ -939,6 +939,12 @@ pub(crate) fn is_kept_setting(attr: &str) -> bool {
     settings::is_kept(attr)
 }
 
+/// The major version of the After Effects `doc` was saved with (26), where its file says.
+pub(crate) fn version_of(doc: &Interchange) -> Option<u32> {
+    let version = doc.root("project")?.spec.attrs.get("ae:version")?;
+    u32::try_from(version.value.as_ref()?.as_f64()? as i64).ok()
+}
+
 /// The definitions of every effect an AE project uses, as AE wrote them into
 /// it (`EfdG`): what AE's own effects are, for tests and tools without the
 /// app's registry (`encode` takes such a lookup).

@@ -1169,8 +1169,27 @@ mod tests {
         let file = dir.path().join("lumetri.aep");
         std::fs::write(&file, &theirs).unwrap();
         let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
-        let (opened, _) = load_ae(&file, &defs).unwrap();
+        let (opened, (_, report)) = load_ae(&file, &defs).unwrap();
         let stage = &opened.project.stage;
+        // The LUTs After Effects comes with are not in the project, and there is none in a
+        // test: each is told, by its name.
+        let project = stage.prim(&bae_model::PrimPath::new("/project").unwrap());
+        let version = project.and_then(|p| p.value("ae:version").cloned());
+        assert_eq!(version, Some(Value::Int(26)));
+        let mut said: Vec<_> = (report.entries.iter())
+            .filter(|e| {
+                e.detail
+                    .starts_with("comes with After Effects, which is not on")
+            })
+            .map(|e| e.what.as_str())
+            .collect();
+        said.sort();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(
+            said.iter()
+                .any(|w| w.ends_with("▸ ALEXA_Default_LogC2Rec709")),
+            "{said:?}"
+        );
         let comp = &query::comps(stage)[0];
         let param = |layer: &str, id: u32| {
             let named = |l: &bae_model::PrimPath| {

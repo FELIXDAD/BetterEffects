@@ -1,4 +1,4 @@
-//! LUT file readers: `.cube` (Iridas / Resolve, 1D, 3D or shaper + 3D),
+//! LUT file readers: `.cube` (Iridas / Resolve, 1D, 3D or shaper + 3D), `.itx` (Iridas),
 //! `.spi1d` and `.spi3d` (Sony Pictures Imageworks).
 
 use std::path::Path;
@@ -171,6 +171,44 @@ pub fn parse_cube(
         })));
     }
     Ok(ColorTransform::from_ops(ops))
+}
+
+/// What an `.itx` holds.
+pub enum Itx {
+    Lut(Lut3d),
+    /// Whoever made it had its numbers encrypted.
+    Encrypted,
+}
+
+/// `.itx` (Iridas, binary): "ITX3", then little-endian how many nodes a side, how many
+/// numbers a node, whether they are encrypted, the domain, and the nodes, red first.
+pub fn parse_itx(name: &str, data: &[u8]) -> Result<Itx, ColorError> {
+    const HEAD: usize = 40;
+    let (words, []) = data.as_chunks::<4>() else {
+        return Err(perr(name, 0, "cut off"));
+    };
+    if !data.starts_with(b"ITX3") || data.len() < HEAD {
+        return Err(perr(name, 0, "missing ITX3 header"));
+    }
+    let [size, channels, encrypted] = [1, 2, 3].map(|i| u32::from_le_bytes(words[i]) as usize);
+    if encrypted != 0 {
+        return Ok(Itx::Encrypted);
+    }
+    if !(2..=MOST_3D).contains(&size) || channels != 3 {
+        return Err(perr(name, 0, "not a 3D LUT of RGB"));
+    }
+    let numbers: Vec<f32> = words[4..].iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let (nodes, rest) = numbers.as_chunks::<3>();
+    if !rest.is_empty() || nodes.len() != 2 + size * size * size {
+        return Err(perr(name, 0, "another number of nodes than it says"));
+    }
+    Ok(Itx::Lut(Lut3d {
+        size,
+        data: nodes[2..].to_vec(),
+        domain_min: nodes[0],
+        domain_max: nodes[1],
+        interpolation: Interpolation::Linear,
+    }))
 }
 
 /// `.spi1d`: `Version 1`, `From lo hi`, `Length n`, `Components 1|3`, then the

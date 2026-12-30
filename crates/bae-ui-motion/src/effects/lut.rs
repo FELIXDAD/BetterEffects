@@ -2,6 +2,7 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+use bae_color::ae_luts::AeLut;
 use bae_effects::LumetriLut;
 use bae_model::{PrimPath, Time, Value, effect::param_attr};
 use bae_ui::{
@@ -12,6 +13,37 @@ use bae_ui::{
 use serde_json::json;
 
 pub(super) const BROWSE: &str = "motion.effect.browse_lumetri_lut";
+
+/// What the row says where a LUT is not drawn, and the rest when the pointer is on it.
+type Note = (&'static str, &'static str);
+
+pub(super) const NO_FILE: Note = (
+    "Load your own LUT",
+    "Choose Browse… and pick the .cube file.",
+);
+
+/// Why one that comes with After Effects is not drawn.
+pub(super) fn why_not(lut: &AeLut) -> Option<Note> {
+    Some(match lut {
+        AeLut::Here(_) => return None,
+        AeLut::NoAe => (
+            "No After Effects on this computer",
+            "This LUT comes with After Effects, which is not on this computer. Choose Browse… and pick the .cube file.",
+        ),
+        AeLut::NotThere => (
+            "Not in this After Effects",
+            "The After Effects on this computer does not have this LUT. Choose Browse… and pick the .cube file.",
+        ),
+        AeLut::Locked => (
+            "Encrypted in After Effects",
+            "After Effects has this Look encrypted, and BAE cannot read it. It stays chosen for After Effects.",
+        ),
+        AeLut::Unread => (
+            "BAE cannot read this file",
+            "This LUT is of a kind BAE does not read. It stays chosen for After Effects.",
+        ),
+    })
+}
 
 #[derive(Debug)]
 pub(crate) struct Load {
