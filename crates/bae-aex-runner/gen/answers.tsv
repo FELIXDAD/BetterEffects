@@ -46,9 +46,9 @@ AE Plugin Helper Suite	PF_GetCurrentTool	other	永远答“选取工具”
 AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	other	永远答“选取工具”
 AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	pretends	工具不变（日志说一次 BAE 还没有）
 AE Plugin Helper Suite2	PF_ParseClipboard	nothing	
-PF AE Channel Suite	PF_GetLayerChannelCount	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
-PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
-PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
+PF AE Channel Suite	PF_GetLayerChannelCount	part	渲染时图层有附加通道就返回 515、数量清零并记名，其余答零
+PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	part	无通道时查索引 0 返回 9985，渲染时有附加通道返回 515。两者都清除找到标志并记名
+PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	part	渲染时图层有附加通道就返回 515、清除找到标志并记名，其余答未找到
 PF GPU Device Suite	PurgeDeviceMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	PurgeHostMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁的

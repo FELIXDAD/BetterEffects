@@ -441,6 +441,10 @@ pub struct FrameContext {
     /// counting layer renders, then as [`OtherFrame::param`] and `at`.
     #[serde(default)]
     pub same: Vec<(u32, u32, LayerTime)>,
+    /// Layer parameters (0 for the input) with auxiliary channels in the
+    /// current footage. No planes are read or sent just to answer a query.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auxiliary: Vec<u32>,
     /// The layer parameters on the effect's own layer whose picture is not its input: the
     /// layer without its masks or the effects before this one. The plug-in that asks for
     /// one gets it as another layer's.
@@ -575,6 +579,7 @@ impl FrameContext {
             comp: self.comp.clone(),
             masks: self.masks.clone(),
             same: self.same.clone(),
+            auxiliary: self.auxiliary.clone(),
             apart: self.apart.clone(),
             kept: self.kept.clone(),
             shutter: self.shutter,
