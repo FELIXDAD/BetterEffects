@@ -1,10 +1,5 @@
 pub(crate) mod definitions;
-use crate::effects::{
-    blur::{BLURRINESS_TO_SIGMA, checked},
-    image_grid, layer_input,
-    sampled::Shader,
-    spatial::dispatch,
-};
+use crate::effects::{blur::checked, image_grid, layer_input, sampled::Shader, spatial::dispatch};
 use crate::ink::Area;
 use crate::{Builtin, EffectTarget, TargetEffect, params::Params, rust_builtin};
 use crate::{blur, common};
@@ -119,17 +114,17 @@ pub(crate) fn builtins() -> [Builtin; 8] {
         )
     })
 }
-/// CC Cross Blur blurs with AE's own blur (AE 26.2.1, asked by a plug-in of our own):
-/// three boxes over each other, that reach this part of the Radius to each side.
-const CROSS_BOX: f64 = 2.71;
+/// CC Cross Blur and Channel Blur blur with AE's own blur (AE 26.2.1, asked by a plug-in of
+/// our own): three boxes over each other, that reach this part of the Radius to each side.
+const BOX: f64 = 2.71;
 
 /// How far its boxes reach across and down, in render pixels.
 fn cross_boxes(v: Params<'_>) -> [f64; 2] {
-    [1, 2].map(|id| v.f(id).max(0.) * v.p.scale / CROSS_BOX)
+    [1, 2].map(|id| v.f(id).max(0.) * v.p.scale / BOX)
 }
 
 /// Where they would not reach the next pixel: how much that counts to the pixel itself,
-/// at a Radius below [`CROSS_BOX`].
+/// at a Radius below [`BOX`].
 fn near(radius: f64) -> f64 {
     #[rustfmt::skip]
     const TENTHS: [u8; 28] = [
@@ -154,12 +149,11 @@ impl Optics {
             let [x, y] = blur::box_reach(cross_boxes(v), 3);
             return f64::from(x.max(y).max(5));
         }
+        if self.mode == Mode::Channel {
+            return channels::reaches(v).into_iter().map(f64::from).sum();
+        }
         (match self.mode {
             Mode::Lens => v.f(1) * v.f(5).max(1.) + 1.,
-            // Gaussian Blur's AE kernel reaches 7σ.
-            Mode::Channel => {
-                (1..=4).map(|i| v.f(i)).fold(0., f64::max) * BLURRINESS_TO_SIGMA * 7. + 4.
-            }
             Mode::Vector => v.f(2).abs() + 4.,
             _ => v.f(1),
         }) * v.p.scale
@@ -289,12 +283,9 @@ impl Effect for Optics {
     fn output_bounds(&self, p: &EffectParams<'_>, input: IRect) -> IRect {
         let v = Params::new(&self.def, p);
         if !self.repeats(v) && !input.is_empty() {
-            // Beyond 4σ the AE kernel is negative: nothing shows outside.
             let reach = match self.mode {
-                Mode::Channel => {
-                    (1..=4).map(|i| v.f(i)).fold(0., f64::max) * BLURRINESS_TO_SIGMA * 4. * p.scale
-                        + 4. * p.scale
-                }
+                // Colours show where there is any alpha.
+                Mode::Channel => f64::from(channels::reaches(v)[0]),
                 _ => self.radius(v),
             };
             input.inflate(reach.ceil() as i32)
@@ -360,7 +351,7 @@ impl Optics {
                     let image = if r <= 0. {
                         input.clone()
                     } else if r < 1. {
-                        let sigma = (-0.5 / near(r * CROSS_BOX).ln()).sqrt() as f32;
+                        let sigma = (-0.5 / near(r * BOX).ln()).sqrt() as f32;
                         let args = [axis[0], axis[1], sigma, f32::from(repeat)];
                         let step = p.step();
                         dispatch(target, "directional", &input, &input, roi, &[args], step)?
