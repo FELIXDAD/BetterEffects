@@ -637,3 +637,55 @@ fn what_lies_beyond_the_comp_is_there_for_an_adjustment_layer() {
         }
     }
 }
+
+/// Compare identical 4K frames in two paths. Moving the layer and varying
+/// the angle keeps the benchmark from returning one cached still.
+#[test]
+#[ignore = "4K frame time"]
+fn time_adjustment_regions_at_4k() {
+    use std::time::Instant;
+    let Some(gpu) = context() else { return };
+    for tiles in [false, true] {
+        let mut renderer = bae_render::Renderer::new(gpu.clone());
+        let mut definitions = bae_model::EffectRegistry::new();
+        bae_effects::register(&mut definitions, renderer.effects_mut());
+        let size = [3840, 2160];
+        let mut comp = RenderComp::new(PrimPath::new("/comps/main").unwrap(), size[0], size[1]);
+        let mut picture = solid("plate", [0.1, 0.2, 0.6, 1.], size, [0.; 2]);
+        if tiles {
+            picture.effects.push(instance(
+                "ADBE Tile",
+                vec![(4, Value::Float(150.)), (5, Value::Float(150.))],
+            ));
+        }
+        let mut top = solid("adjust", [1.; 4], size, [0.; 2]);
+        top.adjustment = true;
+        comp.layers = vec![top, picture];
+        let mut elapsed = Vec::new();
+        for i in 0..24 {
+            comp.layers[0].effects = vec![if tiles {
+                instance(
+                    "ADBE Geometry2",
+                    vec![(7, Value::Float(15. + f64::from(i) * 0.02))],
+                )
+            } else {
+                instance("ADBE Invert", Vec::new())
+            }];
+            comp.layers[1].transform = DAffine2::from_translation(DVec2::new(f64::from(i), 0.));
+            let now = Instant::now();
+            let frame = renderer
+                .render_frame(&comp, &RenderRequest::full())
+                .unwrap();
+            renderer.wait_idle().unwrap();
+            std::hint::black_box(&frame);
+            if i >= 3 {
+                elapsed.push(now.elapsed().as_secs_f64() * 1000.);
+            }
+        }
+        elapsed.sort_by(f64::total_cmp);
+        eprintln!(
+            "4K tiles={tiles}, 21 frames, median {:.3} ms, p95 {:.3} ms",
+            elapsed[10], elapsed[19]
+        );
+    }
+}
