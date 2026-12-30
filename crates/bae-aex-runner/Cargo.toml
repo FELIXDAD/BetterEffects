@@ -108,6 +108,10 @@ name = "opens_windows"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "window_answers"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "offers_suite"
 crate-type = ["cdylib"]
 

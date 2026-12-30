@@ -242,13 +242,12 @@ unsafe extern "C" fn write_log(
     ok()
 }
 
-/// AEGP_ShowHideAllFloaters, AEGP_UpdateFontList: BAE's panels stay, and it sees new fonts
-/// by itself.
+/// The runner does not control BAE's panels.
 unsafe extern "C" fn floaters(_: ae::A_Boolean) -> ae::A_Err {
-    crate::gaps::not_yet("hidden panels");
-    ok()
+    crate::gaps::unavailable("AEGP_ShowHideAllFloaters")
 }
 
+/// BAE sees new fonts by itself.
 unsafe extern "C" fn fonts() -> ae::A_Err {
     ok()
 }

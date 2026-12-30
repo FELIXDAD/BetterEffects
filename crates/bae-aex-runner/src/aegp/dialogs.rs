@@ -4,9 +4,6 @@
 // SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
 #![allow(clippy::unnecessary_cast)]
 
-use std::collections::HashSet;
-use std::sync::{Mutex, PoisonError};
-
 use after_effects_sys as ae;
 
 use super::{bad, fresh, ok};
@@ -53,53 +50,28 @@ pub(super) unsafe extern "C" fn font(
     ok()
 }
 
-/// The windows with a bar that are open: BAE shows none yet, and says so once.
-static OPEN: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
-
-fn known(dialog: ae::PF_AppProgressDialogP) -> bool {
-    let open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    open.as_ref()
-        .is_some_and(|o| o.contains(&(dialog as usize)))
-}
-
-/// PF_CreateNewAppProgressDialog.
+/// Without a progress window there is no way to cancel, so never issue a handle.
 pub(super) unsafe extern "C" fn new_progress(
-    title: *const ae::A_UTF16Char,
-    _cancel: *const ae::A_UTF16Char,
-    _endless: ae::PF_Boolean,
+    _: *const ae::A_UTF16Char,
+    _: *const ae::A_UTF16Char,
+    _: ae::PF_Boolean,
     out: *mut ae::PF_AppProgressDialogP,
 ) -> ae::PF_Err {
-    // SAFETY: the plug-in's out value.
-    let Some(out) = (unsafe { fresh(out) }) else {
+    // SAFETY: the plug-in's out handle. Clear it even if the caller ignores the error.
+    if unsafe { fresh(out) }.is_none() {
         return bad();
-    };
-    // SAFETY: the plug-in's NUL-terminated text, or null.
-    let title = unsafe { super::idle::name(title.cast(), true) }.unwrap_or_default();
-    crate::gaps::not_yet("progress windows");
-    eprintln!("bae-aex-runner: the plug-in works on: {title}");
-    let made = Box::into_raw(Box::new(0u8));
-    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    open.get_or_insert_default().insert(made as usize);
-    *out = made.cast();
-    ok()
+    }
+    crate::gaps::unavailable("PF_CreateNewAppProgressDialog")
 }
 
-/// PF_AppProgressDialogUpdate: nobody cancels.
 pub(super) unsafe extern "C" fn update_progress(
-    dialog: ae::PF_AppProgressDialogP,
+    _: ae::PF_AppProgressDialogP,
     _: ae::A_long,
     _: ae::A_long,
 ) -> ae::PF_Err {
-    if known(dialog) { ok() } else { bad() }
+    crate::gaps::unavailable("PF_AppProgressDialogUpdate")
 }
 
-/// PF_DisposeAppProgressDialog.
-pub(super) unsafe extern "C" fn end_progress(dialog: ae::PF_AppProgressDialogP) -> ae::PF_Err {
-    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    if !(open.as_mut()).is_some_and(|o| o.remove(&(dialog as usize))) {
-        return bad();
-    }
-    // SAFETY: made by `new_progress`, and no longer known.
-    drop(unsafe { Box::from_raw(dialog.cast::<u8>()) });
-    ok()
+pub(super) unsafe extern "C" fn end_progress(_: ae::PF_AppProgressDialogP) -> ae::PF_Err {
+    crate::gaps::unavailable("PF_DisposeAppProgressDialog")
 }
