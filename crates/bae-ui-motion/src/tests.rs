@@ -7719,6 +7719,25 @@ fn new_3d_shapes_are_parametric_mesh_layers() {
 }
 
 #[test]
+fn measure_feedback_project() {
+    use crate::render_queue::keys;
+    let mut h = Harness::new();
+    for i in 0..100 {
+        h.run("folder.create", json!({"name": format!("Shots{i}")}));
+    }
+    let mut panel = ProjectPanel::default();
+    h.frame("project", &mut panel, Vec::new());
+    h.session().lock().selected_items = panel.shown_items(&h.stage, None);
+    h.action(&mut panel, Invocation::new(keys::TWIRL_CLOSED));
+    h.frame("project", &mut panel, Vec::new());
+    let start = std::time::Instant::now();
+    for _ in 0..100 {
+        h.frame("project", &mut panel, Vec::new());
+    }
+    eprintln!("100 folder frames {:?}", start.elapsed());
+}
+
+#[test]
 fn closed_folders_follow_the_project_across_panels() {
     use crate::render_queue::keys;
     let mut h = Harness::new();
