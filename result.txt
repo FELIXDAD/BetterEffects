@@ -1,0 +1,7 @@
+mac: of bb027189847964df652ada20dc194a2703ed8db7 (Merge aep/roto-text-stays into try/0211e (#3164: a Roto Brush that is renamed ke), 02:58 UTC
+ok 304s clippy
+ok 216s  -p bae-interop-ae: 341 passed, 0 failed, 0 ignored
+ok 50s  -p bae-platform: 58 passed, 0 failed, 1 ignored
+ok 30s  -p bae-cep: 40 passed, 0 failed, 0 ignored
+ok 109s  -p bae-update: 29 passed, 0 failed, 1 ignored
+mac: done, 11 minutes, 03:10 UTC
