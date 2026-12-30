@@ -286,7 +286,7 @@ class Bae:
         if self.session:
             head["Mcp-Session-Id"] = self.session
         request = urllib.request.Request(at["url"], json.dumps(body).encode(), head)
-        with urllib.request.urlopen(request, timeout=30) as answer:
+        with urllib.request.urlopen(request, timeout=180) as answer:
             self.session = answer.headers.get("Mcp-Session-Id") or self.session
             data = answer.read()
         return json.loads(data) if data.strip() else None
