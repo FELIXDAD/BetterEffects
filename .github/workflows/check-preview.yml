@@ -1,0 +1,54 @@
+name: Check realtime sound blocks and keyframes
+on: { push: { branches: ['tmp/ae-preview-sound-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+  CARGO_PROFILE_RELEASE_DEBUG: 0
+jobs:
+  preview:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/signal"
+          "$RUNNER_TEMP/signal/bin/python" -m pip install -q numpy
+          "$RUNNER_TEMP/signal/bin/python" .github/stimulus.py
+      - name: Measure the preview producer and compare buffer sizes
+        run: |
+          set -eo pipefail
+          root=crates/bae-media/src
+          path=$root/audio_fx
+          export INPUT=$PWD/input.pcm VALUES=$PWD/.github/values.json
+          mkdir -p output/{old,new}
+          for mode in old new; do
+            export OUTPUT=$PWD/output/$mode
+            if [ "$mode" = old ]; then
+              git restore --source HEAD^ --worktree -- "$root"
+            else
+              git restore --source HEAD --worktree -- "$root"
+              cp .github/extra.rs "$path/extra.rs"
+              echo '#[cfg(test)] mod extra;' >> "$path/mod.rs"
+            fi
+            python3 - <<'PY'
+          from pathlib import Path
+          file=Path('crates/bae-media/src/mix/treated.rs')
+          src=file.read_text().rstrip()
+          assert src.endswith('}')
+          file.write_text(src[:-1]+Path('.github/preview.rs').read_text()+'\n}\n')
+          PY
+            cargo test --release --lib --locked -p bae-media -- preview_modulator_first_block blocks_and_automation --nocapture --test-threads=1
+            test -s "$OUTPUT/preview.txt"
+          done
+          test -s output/new/blocks.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview
+          path: output/
+          retention-days: 1
