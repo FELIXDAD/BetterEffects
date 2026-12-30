@@ -1,0 +1,8 @@
+win-b: of c3b8263526e19bf5bf94556f3f5dd8617936dc87 (tmp: train 335 of try/0211e), 03:04 UTC
+ok 299s clippy
+ok 56s  -p bae-platform: 57 passed, 0 failed, 1 ignored
+ok 94s  -p bae-update: 27 passed, 0 failed, 1 ignored
+ok 266s  -p bae-market: 36 passed, 0 failed, 1 ignored
+ok 200s  -p bae-media --lib: 238 passed, 0 failed, 9 ignored
+ok 21s  -p bae-cep: 34 passed, 0 failed, 0 ignored
+win-b: done, 18 minutes, 03:22 UTC
