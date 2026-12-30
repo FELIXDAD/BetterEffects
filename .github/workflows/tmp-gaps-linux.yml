@@ -44,25 +44,88 @@ jobs:
             grep -q 'test result: FAILED' "$out/$name.log" || failures=1
           }
           cargo fmt --all -- --check 2>&1 |tee "$out/format.log"|tail -30 || failures=1
-          git switch --detach fdec2b8dab3
-          old oldfolder -p bae-motion --test commands -- solids_folder_takes_only_new_sources
-          git switch --detach e2ab0515967
-          old oldtension -p bae-ui-motion --features bae-gpu/vulkan --lib -- feather_tension_drag_preserves_radius
-          git switch --detach 9ca37225796
-          old oldradius -p bae-render --features bae-gpu/vulkan --lib -- held_feather_stays_ten_pixels
-          old oldangle -p bae-ui-motion --features bae-gpu/vulkan --lib -- feather_hold_and_angle_target
-          git switch --detach 3731e40b8a2
-          old oldparagraph -p bae-motion --lib -- paragraph_direction_respects_carets
-          old oldlayout -p bae-text --test layout -- paragraph_direction_moves_punctuation
-          old oldscript -p bae-script --test scripts -- text_documents_take_every_setting
+          perf() {
+            local side="$1"
+            local ui=crates/bae-ui-motion/src/timeline/tests/mod.rs
+            local mask=crates/bae-render/src/mask.rs
+            local text=crates/bae-text/tests/layout.rs
+            cat >> "$ui" <<'END'
+          #[test]
+          fn cost_015_timeline() {
+              let mut h = H::new();
+              h.width = 1800.;
+              h.tessellate = true;
+              for _ in 1..50 { h.run("layer.create", json!({"comp": h.comp, "kind":"solid"})); }
+              let mut tl = h.bars();
+              let at = tl.last_panes[2].unwrap().center();
+              h.click(&mut tl, at, Modifiers::NONE);
+              h.frame(&mut tl, vec![], Modifiers::NONE);
+              assert!(!tl.last_in_out.is_empty());
+              let mut times = Vec::new();
+              for _ in 0..51 {
+                  let t = std::time::Instant::now();
+                  h.frame(&mut tl, vec![], Modifiers::NONE);
+                  times.push(t.elapsed());
+              }
+              times.sort();
+              println!("timeline 50 layers, {} visible, median {:?}", tl.last_in_out.len(), times[25]);
+          }
+          END
+            cat >> "$mask" <<'END'
+          #[cfg(test)]
+          #[test]
+          fn cost_015_feather() {
+              let mut path = BezierPath {
+                  vertices: vec![[160., 140.], [480., 140.], [480., 310.], [160., 310.]],
+                  in_tangents: vec![[0.; 2]; 4],
+                  out_tangents: vec![[0.; 2]; 4],
+                  closed: true,
+                  feather: Vec::new(),
+              };
+              for i in 0..32 {
+                  path.feather.push(bae_model::FeatherPoint {
+                      segment: (i / 8) as _,
+                      t: (i % 8) as f64 / 8.,
+                      radius: if i % 2 == 0 {10.} else {30.},
+                      ..Default::default()
+                  });
+              }
+              let mut times = Vec::new();
+              for _ in 0..51 {
+                  let t = std::time::Instant::now();
+                  std::hint::black_box(feather_offsets(&path, &[0., 0.25, 0.5, 0.75, 1.]));
+                  times.push(t.elapsed());
+              }
+              times.sort();
+              println!("feather 32 points 5 outlines median {:?}", times[25]);
+          }
+          END
+            cat >> "$text" <<'END'
+          #[test]
+          fn cost_015_layout() {
+              let mut fonts = FontSystem::new();
+              let font = latin(&mut fonts).unwrap();
+              let d = doc(&"ABC 12 !? مرحبا\r".repeat(10), &font);
+              let mut times = Vec::new();
+              for _ in 0..51 {
+                  let t = std::time::Instant::now();
+                  std::hint::black_box(layout_text(&mut fonts, &d));
+                  times.push(t.elapsed());
+              }
+              times.sort();
+              println!("layout 10 paragraphs median {:?}", times[25]);
+          }
+          END
+            check "timeline-$side" -p bae-ui-motion --features bae-gpu/vulkan --lib -- cost_015_timeline || failures=1
+            check "mask-$side" -p bae-render --features bae-gpu/vulkan --lib -- cost_015_feather || failures=1
+            check "text-$side" -p bae-text --test layout -- cost_015_layout || failures=1
+            git restore -- "$ui" "$mask" "$text"
+          }
+          git switch --detach 03d5d079d65
+          perf before
           git switch --detach "$GITHUB_SHA"
-          check paragraph -p bae-motion --lib -- paragraph_direction_respects_carets style_changes_touch_only || failures=1
-          check layout -p bae-text --test layout -- paragraph_direction_moves_punctuation point_text_alignment_and_lines || failures=1
-          check script -p bae-script --test scripts -- text_documents_take_every_setting || failures=1
-          check dialog -p bae-ui-motion --features bae-gpu/vulkan --lib -- override_timecode_keeps_the_file_start project_time_style_distinguishes_positions_from_durations typed_times_read_like_ae invert_alpha_round_trips || failures=1
-          check folder -p bae-motion --test commands -- solids_folder_takes_only_new_sources solid_settings_fork_or_affect_all_layers || failures=1
-          check radius -p bae-render --features bae-gpu/vulkan --lib -- held_feather_stays_ten_pixels feather_radii_go_as_after_effects feather_outlines_are_clean_at_corners || failures=1
-          check viewer -p bae-ui-motion --features bae-gpu/vulkan --lib -- feather_tension_drag_preserves_radius feather_hold_and_angle_target mask_feather_tool_adds_drags_and_deletes_feather_points unlabeled_alpha_preview_remains canceling_unlabeled_alpha || failures=1
+          perf after
+          check times -p bae-ui-motion --features bae-gpu/vulkan --lib -- a_click_on_a_layers_times_opens_their_dialogs || failures=1
           cargo clippy --locked -p bae-text -p bae-script -p bae-interop-ae -p bae-motion -p bae-ui-motion -p bae-model -p bae-render --features bae-gpu/vulkan --all-targets -- -D warnings 2>&1 |tee "$out/lint.log"|tail -40 || failures=1
           exit "$failures"
       - uses: actions/upload-artifact@v4
