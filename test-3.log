@@ -1,0 +1,102 @@
+warning: unused variable: `now`
+    --> crates/bae-render/src/export.rs:2835:33
+     |
+2835 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates/bae-render/src/export.rs:2835:45
+     |
+2835 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates/bae-render/src/color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates/bae-render/src/color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates/bae-render/src/source.rs:238:19
+    |
+180 | impl GpuImage {
+    | ------------- method in this implementation
+...
+238 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates/bae-render/src/source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.14s
+     Running tests/asleep.rs (target/debug/build/bae-aex-runner/1f232d3e9c24342a/out/asleep-1f232d3e9c24342a)
+
+running 1 test
+test plug_ins_that_do_not_answer_hold_up_nobody ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.35s
+
+     Running tests/hears.rs (target/debug/build/bae-aex-runner/19115c4f16f5013e/out/hears-19115c4f16f5013e)
+
+running 1 test
+test a_plug_in_is_heard_in_the_mix ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.99s
+
+     Running tests/idle.rs (target/debug/build/bae-aex-runner/f7dfcf4ed0bfa424/out/idle-f7dfcf4ed0bfa424)
+
+running 1 test
+test bae_goes_on_while_an_idle_hook_takes_long ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.64s
+
+     Running tests/memory.rs (target/debug/build/bae-aex-runner/94bae3bb56f48330/out/memory-94bae3bb56f48330)
+
+running 1 test
+test processes_are_started_by_what_a_frame_takes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.13s
+
+     Running tests/sees_layer.rs (target/debug/build/bae-aex-runner/5d84663873f5a619/out/sees_layer-5d84663873f5a619)
+
+running 1 test
+test a_plug_in_sees_its_layer ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
+
+     Running tests/stays.rs (target/debug/build/bae-aex-runner/3cb7e88fa9d8d4ee/out/stays-3cb7e88fa9d8d4ee)
+
+running 3 tests
+test its_command_shows_its_panel ... ok
+test a_crash_ends_it ... ok
+test it_is_called_while_bae_is_in_front ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.62s
+
+     Running tests/suites.rs (target/debug/build/bae-aex-runner/ec91689ede503da4/out/suites-ec91689ede503da4)
+
+running 4 tests
+test a_plugin_calls_the_other_effects_on_its_layer ... ok
+test what_suites_nobody_has_cost ... ignored, a measurement; needs After Effects
+test a_plugin_gets_the_suite_another_offers ... ok
+test layers_told_once_are_the_ones_told_whole ... ok
+
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.11s
+

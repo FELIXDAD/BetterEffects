@@ -1,0 +1,9 @@
+mac-b: of dd0ebdd2f1066c223918349e5eb965cbdbb61bab (Merge size/vello-packed into next/0.2.13 (#3278: the shaders of vello are packed), 13:18 UTC
+ok 504s  -p bae-aex-runner --examples: 0 passed, 0 failed, 0 ignored
+ok 27s  -p bae-aex-runner --lib: 201 passed, 0 failed, 3 ignored
+ok 72s  -p bae-aex-runner --test asleep --test hears --test sees_layer --test stays --test memory --test idle --test suites: 11 passed, 0 failed, 1 ignored
+ok 26s  -p bae-aex: 102 passed, 0 failed, 6 ignored
+ok 131s  -p bae-aex-host: 106 passed, 0 failed, 1 ignored
+test bitrate_encoding_tests::vbr_follows_the_picture_and_cbr_keeps_the_rate has been running for over 60 seconds
+ok 311s  -p bae-media --lib: 230 passed, 0 failed, 7 ignored
+mac-b: done, 17 minutes, 13:36 UTC
