@@ -112,6 +112,12 @@ pub fn gpu_enabled() -> bool {
     *ON.get_or_init(|| std::env::var_os(GPU_ENV).is_some_and(|v| v == "1"))
 }
 
+/// Opt in to Chinese captions supplied by the effects themselves. Both
+/// the runner and the catalog need the language of parameter setup.
+pub fn effects_in_chinese() -> bool {
+    std::env::var_os("BAE_AEX_LANGUAGE").is_some_and(|value| value == "zh_CN")
+}
+
 /// Version of the translation-layer design this crate implements. Bumped
 /// whenever a reservation request to 02/04/19 changes shape.
 pub const DESIGN_REVISION: u32 = 1;

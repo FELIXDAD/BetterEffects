@@ -89,6 +89,9 @@ struct Cache {
     changed: bool,
     #[serde(default)]
     format: u32,
+    /// Older descriptions were always obtained in English.
+    #[serde(default)]
+    chinese: bool,
     runner: (u64, u64),
     /// What each file's effects set up. A crash is not kept here: it is
     /// tried again ([`Cache::crashes`]).
@@ -113,6 +116,18 @@ struct Cache {
     /// read again when they are others.
     #[serde(default)]
     general: BTreeMap<PathBuf, GeneralFile>,
+}
+
+impl Cache {
+    /// Only the descriptions depend on the effect language. Keep the
+    /// record of crashes, timeouts, blocked files and available suites.
+    fn use_language(&mut self, chinese: bool) {
+        if self.chinese != chinese {
+            self.files.clear();
+            self.chinese = chinese;
+            self.changed = true;
+        }
+    }
 }
 
 /// A general plug-in's file.
@@ -666,6 +681,7 @@ fn register_known(
     });
     *known.unused.lock() = unused.collect();
     let runner = stamp(runner_exe);
+    let chinese = bae_aex_host::effects_in_chinese();
     let mut cache = match std::fs::read(&cache_file.path)
         .ok()
         .and_then(|b| bae_model::read_json::<Cache>(&b).ok())
@@ -689,6 +705,7 @@ fn register_known(
             Cache {
                 changed: false,
                 format: DESCRIPTION_FORMAT,
+                chinese,
                 runner,
                 files: BTreeMap::new(),
                 crashes,
@@ -698,6 +715,7 @@ fn register_known(
             }
         }
     };
+    cache.use_language(chinese);
     let fewer_or_more = general.len() != cache.general.len();
     let as_known = |path: PathBuf| {
         let stamp = stamp(&path);
@@ -1718,6 +1736,7 @@ mod tests {
         let noted = Cache {
             changed: false,
             format: DESCRIPTION_FORMAT,
+            chinese: false,
             runner: stamp(&runner),
             files: BTreeMap::new(),
             crashes: BTreeMap::from([(
@@ -2256,6 +2275,26 @@ mod tests {
         start(describe);
         assert_eq!(reads.load(Ordering::SeqCst), 1);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn aex_language_refreshes_only_the_cached_descriptions() {
+        let mut cache: Cache = serde_json::from_str(
+            r#"{"runner":[1,2],"files":{"fx":{"stamp":[3,4],"effects":[]}},"blocked":{"other":"blocked"}}"#,
+        ).unwrap();
+        cache.use_language(false);
+        assert_eq!(cache.files.len(), 1);
+        assert!(!cache.changed);
+        let old = cache.files.clone();
+        cache.use_language(true);
+        assert!(cache.files.is_empty() && cache.changed);
+        assert_eq!(cache.blocked.len(), 1);
+        cache.files = old;
+        let mut kept: Cache = serde_json::from_slice(&serde_json::to_vec(&cache).unwrap()).unwrap();
+        kept.use_language(true);
+        assert_eq!(kept.files.len(), 1);
+        kept.use_language(false);
+        assert!(kept.files.is_empty());
     }
 
     /// A command reads the plug-ins its project needs: not those of effects BAE has itself, but

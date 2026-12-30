@@ -3541,9 +3541,12 @@ fn app_suite(version: i32) -> Option<*const c_void> {
     )
 }
 
-/// The interface is in Chinese, and this is a plug-in that stays: it is told so as AE's
-/// Chinese version (26.2.1) does. Others speak English, whatever BAE's language.
-static CHINESE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The language must be available at the first suite call, including during
+/// parameter setup. Resident plug-ins get their language from BAE instead.
+static CHINESE: std::sync::LazyLock<std::sync::atomic::AtomicBool> =
+    std::sync::LazyLock::new(|| {
+        std::sync::atomic::AtomicBool::new(bae_aex_host::effects_in_chinese())
+    });
 
 pub(crate) fn in_chinese(is: bool) {
     CHINESE.store(is, std::sync::atomic::Ordering::Relaxed);
@@ -3553,10 +3556,7 @@ pub(crate) fn is_chinese() -> bool {
     CHINESE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// PF_AppGetLanguage: BAE's plug-ins speak English (BAE keeps its own
-/// writing for what a plug-in shows), as AE in English says `en_US`; those
-/// that stay BAE's language ([`in_chinese`]). It is also how a plug-in knows
-/// what the names of effects are written in.
+/// PF_AppGetLanguage and the names returned by the effect suites agree.
 unsafe extern "C" fn app_language(tag: *mut std::ffi::c_char) -> ae::PF_Err {
     if tag.is_null() {
         return bad();
@@ -3718,9 +3718,16 @@ mod tests {
             for v in [7, 1] {
                 let language: Language =
                     std::mem::transmute(function(ae::kPFAppSuite, v, "PF_AppGetLanguage"));
-                let mut tag = [0 as std::ffi::c_char; 6];
+                let mut tag = [0x7f as std::ffi::c_char; 7];
                 assert_eq!(language(tag.as_mut_ptr()), 0);
-                assert_eq!(std::ffi::CStr::from_ptr(tag.as_ptr()), c"en_US");
+                let expected = if bae_aex_host::effects_in_chinese() {
+                    c"zh_CN"
+                } else {
+                    c"en_US"
+                };
+                assert_eq!(tag[5], 0);
+                assert_eq!(tag[6], 0x7f);
+                assert_eq!(std::ffi::CStr::from_ptr(tag.as_ptr()), expected);
             }
         }
     }
