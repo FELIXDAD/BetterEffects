@@ -196,6 +196,14 @@ impl Writer {
     }
 
     fn open(settings: &EncodeSettings, video_input: VideoInput) -> Result<Self, MediaError> {
+        Self::configured(settings, video_input, None)
+    }
+
+    fn configured(
+        settings: &EncodeSettings,
+        video_input: VideoInput,
+        compressed: Option<&IMFMediaType>,
+    ) -> Result<Self, MediaError> {
         settings.validate()?;
         let subtype = subtype(settings.codec)
             .ok_or_else(|| MediaError::Unsupported(format!("{:?}", settings.codec)))?;
@@ -293,8 +301,13 @@ impl Writer {
                     .open_url(&CLSID_MFSinkWriter, &settings.path, &attrs)
                     .map_err(|e| write_error(&settings.path, e))?;
                 let start = || -> windows::core::Result<(u32, Option<u32>)> {
-                    let stream = writer.AddStream(&output)?;
-                    writer.SetInputMediaType(stream, &input, &params)?;
+                    // Matching H.264 types pass already encoded samples through untouched.
+                    let stream = writer.AddStream(compressed.unwrap_or(&output))?;
+                    if let Some(native) = compressed {
+                        writer.SetInputMediaType(stream, native, None)?;
+                    } else {
+                        writer.SetInputMediaType(stream, &input, &params)?;
+                    }
                     if constant {
                         hold_rate(&writer, stream, bit_rate)?;
                     }
@@ -320,7 +333,7 @@ impl Writer {
             // can leave stale headers. Keep the profile's negotiated settings
             // and retry with device defaults if High cannot be opened.
             let open = |constant| -> Result<_, MediaError> {
-                if settings.codec == VideoCodec::H264 {
+                if settings.codec == VideoCodec::H264 && compressed.is_none() {
                     match start_writer(constant, true) {
                         Ok(writer) => return Ok(writer),
                         Err(error) => {
@@ -663,7 +676,7 @@ impl Writer {
         pts: i64,
         duration: i64,
     ) -> Result<(), MediaError> {
-        let sample = input_sample(&self.platform, data, pts, duration)?;
+        let sample = Self::input_sample(&self.platform, data, pts, duration)?;
         // SAFETY: the writer retains the submitted sample.
         unsafe {
             self.writer
@@ -671,34 +684,34 @@ impl Writer {
                 .map_err(|e| write_error(&self.settings.path, e))
         }
     }
-}
 
-fn input_sample(
-    platform: &Platform,
-    data: &[u8],
-    pts: i64,
-    duration: i64,
-) -> Result<IMFSample, MediaError> {
-    let len = u32::try_from(data.len())
-        .map_err(|_| MediaError::Unsupported("sample exceeds UINT32".into()))?;
-    // SAFETY: the allocated and locked buffer has exactly len writable bytes;
-    // the sample owns it while the asynchronous encoder consumes the frame.
-    unsafe {
-        let mut buffer = None;
-        (platform.buffer)(len, &mut buffer).ok()?;
-        let buffer = buffer.unwrap();
-        let mut dest = ptr::null_mut();
-        buffer.Lock(&mut dest, None, None)?;
-        ptr::copy_nonoverlapping(data.as_ptr(), dest, len as usize);
-        buffer.Unlock()?;
-        buffer.SetCurrentLength(len)?;
-        let mut sample = None;
-        (platform.sample)(&mut sample).ok()?;
-        let sample = sample.unwrap();
-        sample.AddBuffer(&buffer)?;
-        sample.SetSampleTime(pts)?;
-        sample.SetSampleDuration(duration)?;
-        Ok(sample)
+    fn input_sample(
+        platform: &Platform,
+        data: &[u8],
+        pts: i64,
+        duration: i64,
+    ) -> Result<IMFSample, MediaError> {
+        let len = u32::try_from(data.len())
+            .map_err(|_| MediaError::Unsupported("sample exceeds UINT32".into()))?;
+        // SAFETY: the allocated and locked buffer has exactly len writable bytes;
+        // the sample owns it while the asynchronous encoder consumes the frame.
+        unsafe {
+            let mut buffer = None;
+            (platform.buffer)(len, &mut buffer).ok()?;
+            let buffer = buffer.unwrap();
+            let mut dest = ptr::null_mut();
+            buffer.Lock(&mut dest, None, None)?;
+            ptr::copy_nonoverlapping(data.as_ptr(), dest, len as usize);
+            buffer.Unlock()?;
+            buffer.SetCurrentLength(len)?;
+            let mut sample = None;
+            (platform.sample)(&mut sample).ok()?;
+            let sample = sample.unwrap();
+            sample.AddBuffer(&buffer)?;
+            sample.SetSampleTime(pts)?;
+            sample.SetSampleDuration(duration)?;
+            Ok(sample)
+        }
     }
 }
 

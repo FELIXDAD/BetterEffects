@@ -19,7 +19,7 @@ impl EncoderFormat for SoftwareH264 {
             && !s.has_alpha()
             && s.path
                 .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+                .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
             && encoder_available(s.codec)
             && SOFTWARE_H264_ONLY.get() == Some(&true)
     }
@@ -59,7 +59,7 @@ struct Direct {
 unsafe impl Send for Direct {}
 
 fn unsupported() -> MediaError {
-    MF_E_UNSUPPORTED_SERVICE.into()
+    windows::core::Error::from_hresult(MF_E_UNSUPPORTED_SERVICE).into()
 }
 
 impl Direct {
@@ -91,12 +91,10 @@ impl Direct {
             output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
             let gop = s.effective_keyframe_interval().ok_or_else(unsupported)?;
             output.SetUINT32(&MF_MT_MAX_KEYFRAME_SPACING, gop)?;
+            let vbr = eAVEncCommonRateControlMode_UnconstrainedVBR.0 as u32;
             let options = [
                 (CODECAPI_AVEncNumWorkerThreads, workers),
-                (
-                    CODECAPI_AVEncCommonRateControlMode,
-                    eAVEncCommonRateControlMode_UnconstrainedVBR.0 as u32,
-                ),
+                (CODECAPI_AVEncCommonRateControlMode, vbr),
                 (CODECAPI_AVEncCommonMeanBitRate, bitrate),
                 (CODECAPI_AVEncMPVGOPSize, gop),
                 (CODECAPI_AVEncMPVDefaultBPictureCount, 2),
@@ -109,12 +107,9 @@ impl Direct {
             }
             mft.SetOutputType(0, &output, 0)?;
             mft.SetInputType(0, &input, 0)?;
-            for (key, want) in options {
-                let got = u32::try_from(&api.GetValue(&key)?)?;
-                tracing::debug!("H.264 {key:?}: {want} -> {got}");
-                if key == CODECAPI_AVEncNumWorkerThreads && !(1..=workers).contains(&got) {
-                    return Err(unsupported());
-                }
+            let got = u32::try_from(&api.GetValue(&CODECAPI_AVEncNumWorkerThreads)?)?;
+            if !(1..=workers).contains(&got) {
+                return Err(unsupported());
             }
             let info = mft.GetOutputStreamInfo(0)?;
             let size = if info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 != 0 {
@@ -165,7 +160,7 @@ impl Direct {
                 let result = mft.ProcessOutput(0, std::slice::from_mut(&mut out), &mut 0);
                 let sample = ManuallyDrop::into_inner(out.pSample);
                 drop(ManuallyDrop::into_inner(out.pEvents));
-                if matches!(&result,Err(error) if error.code()==MF_E_TRANSFORM_NEED_MORE_INPUT) {
+                if matches!(&result, Err(error) if error.code() == MF_E_TRANSFORM_NEED_MORE_INPUT) {
                     return Ok(());
                 }
                 result?;
@@ -194,7 +189,11 @@ impl Direct {
                 self.header = parameters(&blob, &payload(sample)?)?;
                 ty.SetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &self.header)?;
                 self.zero = dts;
-                self.sink = Some(self.connect(&ty)?);
+                self.sink = Some(Writer::configured(
+                    &self.settings,
+                    VideoInput::LimitedNv12,
+                    Some(&ty),
+                )?);
             } else if key && parameters(&self.header, &payload(sample)?)? != self.header {
                 return Err(unsupported());
             }
@@ -227,47 +226,12 @@ impl Direct {
         Ok(())
     }
 
-    fn connect(&self, ty: &IMFMediaType) -> Result<Writer, MediaError> {
-        let platform = Platform::new()?;
-        let settings = &self.settings;
-        let attrs = platform.attributes()?;
-        if let Some(dir) = settings.path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir).map_err(|e| MediaError::io(dir, e))?;
-        }
-        // SAFETY: the same H.264 type for input and output bypasses re-encoding.
-        unsafe {
-            attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
-            let writer: IMFSinkWriter = platform
-                .open_url(&CLSID_MFSinkWriter, &settings.path, &attrs)
-                .map_err(|e| write_error(&settings.path, e))?;
-            let stream = writer.AddStream(ty)?;
-            writer.SetInputMediaType(stream, ty, None)?;
-            let audio_stream = settings
-                .audio
-                .as_ref()
-                .map(|a| add_audio(&platform, &writer, a))
-                .transpose()?;
-            writer.BeginWriting()?;
-            Ok(Writer {
-                writer,
-                stream,
-                audio_stream,
-                audio_frames: 0,
-                settings: settings.clone(),
-                video_input: VideoInput::LimitedNv12,
-                nv12: Vec::new(),
-                frames: 0,
-                platform,
-            })
-        }
-    }
-
     fn fallback(&mut self) -> Result<(), MediaError> {
         self.mft = None;
         if let Some(writer) = self.sink.take() {
             Box::new(writer).abort();
         }
-        let mut writer = Writer::new(&self.settings, VideoInput::LimitedNv12)?;
+        let mut writer = Writer::open(&self.settings, VideoInput::LimitedNv12)?;
         for packet in self.pending.drain(..) {
             match packet {
                 Pending::Audio(a) => writer.push_audio(&a)?,
@@ -303,6 +267,11 @@ impl Encoder for Direct {
 
     fn push_audio(&mut self, a: &AudioBuffer) -> Result<(), MediaError> {
         if self.sink.is_none() {
+            self.settings
+                .audio
+                .as_ref()
+                .ok_or_else(unsupported)?
+                .validate_input(a)?;
             self.bytes += a.samples.len() * 4;
             if self.bytes <= 64 << 20 {
                 self.pending.push(Pending::Audio(a.clone()));
@@ -314,13 +283,7 @@ impl Encoder for Direct {
     }
 
     fn push_frame(&mut self, frame: &CpuFrame) -> Result<(), MediaError> {
-        if (frame.width, frame.height) != (self.settings.width, self.settings.height)
-            || frame.data.len() != frame.expected_len()
-        {
-            return Err(MediaError::Unsupported(
-                "invalid video input frame dimensions or length".into(),
-            ));
-        }
+        crate::export::check_frame_size(&self.settings, frame)?;
         let rgb = convert_frame_cow(frame, PixelFormat::Bgra8, AlphaMode::Opaque);
         nv12(&rgb, &self.settings, &mut self.nv12);
         if self.sink.is_none() {
@@ -338,15 +301,10 @@ impl Encoder for Direct {
         };
         let rate = self.settings.frame_rate;
         let pts = timestamp(n, rate);
-        let sample = input_sample(
-            &self.platform,
-            &self.nv12,
-            pts,
-            timestamp(n + 1, rate) - pts,
-        )?;
-        // SAFETY: sample owns the NV12 bytes, the MFT retains it if needed.
-        let result = unsafe { mft.ProcessInput(0, &sample, 0) }
-            .map_err(MediaError::from)
+        let duration = timestamp(n + 1, rate) - pts;
+        let result = Writer::input_sample(&self.platform, &self.nv12, pts, duration)
+            // SAFETY: the MFT retains the sample if it needs the NV12 bytes.
+            .and_then(|sample| unsafe { mft.ProcessInput(0, &sample, 0) }.map_err(Into::into))
             .and_then(|()| self.receive(false));
         result.or_else(|e| self.recover(e))
     }
@@ -363,7 +321,7 @@ impl Encoder for Direct {
                 return Err(MediaError::RetryH264("incomplete H.264 stream".into()));
             }
         }
-        Box::new(self.sink.take().unwrap())
+        Box::new(self.sink.take().ok_or_else(unsupported)?)
             .finish()
             .map_err(|e| match e {
                 MediaError::Platform { .. } if self.mft.is_some() => {
@@ -386,7 +344,7 @@ fn payload(sample: &IMFSample) -> Result<Vec<u8>, MediaError> {
         let buffer = sample.ConvertToContiguousBuffer()?;
         let (mut data, mut size) = (ptr::null_mut(), 0);
         buffer.Lock(&mut data, None, Some(&mut size))?;
-        let bytes = if size == 0 {
+        let bytes = if data.is_null() {
             Vec::new()
         } else {
             std::slice::from_raw_parts(data, size as usize).to_vec()
@@ -439,10 +397,8 @@ fn the_first_idr_must_agree_with_the_mp4_header() {
     packet.extend([0, 0, 1, 101, 42]);
     let agreed = parameters(&header, &packet).unwrap();
     assert_eq!(parameters(&[], &packet).unwrap(), agreed);
-    assert_eq!(
-        parameters(&header, &packet[header.len()..]).unwrap(),
-        agreed
-    );
+    let idr = &packet[header.len()..];
+    assert_eq!(parameters(&header, idr).unwrap(), agreed);
     packet[11] = 192;
     assert!(parameters(&header, &packet).is_err());
     assert!(parameters(&[], &packet).is_err());

@@ -1104,6 +1104,8 @@ pub struct RenderQueue {
     /// The render items selected in the Render Queue panel (Composition >
     /// Add Output Module works on them).
     selected: Vec<u64>,
+    /// The current output is restarting after its H.264 transform failed.
+    retry_h264: Arc<AtomicBool>,
     /// Why Render did not start.
     error: Option<String>,
     /// The saved templates, with those new items begin with.
@@ -1611,6 +1613,7 @@ impl RenderQueue {
             frame_blending: item.frame_blending,
             layers: item.layers,
             cancel: item.cancel.clone(),
+            retry_h264: self.retry_h264.clone(),
         })
     }
 
@@ -1833,6 +1836,7 @@ pub(crate) struct Job {
     frame_blending: SwitchUse,
     layers: LayerSwitchUse,
     cancel: Arc<AtomicBool>,
+    retry_h264: Arc<AtomicBool>,
 }
 
 fn render_threads(prefs: &bae_prefs::Preferences, cores: usize) -> usize {
@@ -2201,7 +2205,7 @@ pub(crate) fn render_job(
                     }
                     continue;
                 }
-                let report = export_frames(
+                let report = export_part(
                     renderer,
                     evaluator,
                     &ExportJob {
@@ -2214,7 +2218,7 @@ pub(crate) fn render_job(
                         encoders: None,
                         preview,
                     },
-                    Some(&job.cancel),
+                    job,
                     &mut |frame| {
                         progress(done + frame.index + 1, total);
                         if checked.elapsed() >= GPU_CHECK_INTERVAL {
@@ -2259,6 +2263,53 @@ pub(crate) fn render_job(
         seconds: started.elapsed().as_secs_f64(),
         warnings,
     })
+}
+
+const H264_RETRY: &str = "The H.264 encoder stopped. Exporting this output again from the start with the previous encoder.";
+
+fn export_part(
+    renderer: &mut Renderer,
+    evaluator: &mut AnimEvaluator,
+    export: &ExportJob<'_>,
+    job: &Job,
+    on_frame: &mut dyn FnMut(&bae_render::export::ExportedFrame),
+) -> Result<bae_render::ExportReport, RenderError> {
+    retry_h264(&job.cancel, &job.retry_h264, |retry| {
+        #[cfg(windows)]
+        if retry
+            || (export.settings.format == ExportFormat::H264
+                && export.settings.segment_bytes.is_some())
+        {
+            let format: Arc<dyn bae_media::EncoderFormat> =
+                Arc::new(bae_media::media_foundation::MfWriterFormat);
+            let encoders = bae_media::MediaEncoders::from_formats([format]);
+            let legacy = ExportJob {
+                encoders: Some(&encoders),
+                ..*export
+            };
+            return export_frames(renderer, evaluator, &legacy, Some(&job.cancel), on_frame);
+        }
+        #[cfg(not(windows))]
+        let _ = retry;
+        export_frames(renderer, evaluator, export, Some(&job.cancel), on_frame)
+    })
+}
+
+fn retry_h264<T>(
+    cancel: &AtomicBool,
+    notice: &AtomicBool,
+    mut run: impl FnMut(bool) -> Result<T, RenderError>,
+) -> Result<T, RenderError> {
+    match run(false) {
+        Err(RenderError::RetryH264(error)) if !cancel.load(Ordering::Relaxed) => {
+            tracing::warn!("H.264: {error}, restarting this output with Sink Writer");
+            notice.store(true, Ordering::Relaxed);
+            let result = run(true);
+            notice.store(false, Ordering::Relaxed);
+            result
+        }
+        result => result,
+    }
 }
 
 /// What an export says under its item when it is done: frames that lack an
@@ -3392,6 +3443,9 @@ impl RenderQueuePanel {
         {
             ui.label(format!("{comp}  ·  {done} / {total}"));
         }
+        if queue.lock().retry_h264.load(Ordering::Relaxed) {
+            ui.label(tr(H264_RETRY));
+        }
         let error = queue.lock().error.clone();
         if let Some(error) = error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -4281,6 +4335,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "“{file}”读不出来，渲染成了彩条（图层 {layers}，第 {frames} 帧）：{why}",
     ),
     (
+        H264_RETRY,
+        "H.264 编码器停止工作，正在用原来的编码器从头重新导出这份文件。",
+    ),
+    (
         NO_CONSTANT_BIT_RATE,
         "这台电脑的编码器没有固定码率，已按 VBR 导出",
     ),
@@ -4933,6 +4991,26 @@ mod tests {
         assert!(columns.visible(status) && columns.visible(name));
         assert!(ZH.contains(&(status.title, "状态")));
         assert!(crate::project::ZH.contains(&("Rename This...", "重命名此项...")));
+    }
+
+    #[test]
+    fn retry_only_a_late_encoder_failure_once() {
+        let notice = AtomicBool::new(false);
+        for (canceled, codec) in [(false, true), (true, true), (false, false)] {
+            let mut attempts = Vec::new();
+            let result = retry_h264(&AtomicBool::new(canceled), &notice, |legacy| {
+                attempts.push(legacy);
+                assert_eq!(notice.load(Ordering::Relaxed), legacy);
+                Err::<(), _>(if codec {
+                    RenderError::RetryH264(String::new())
+                } else {
+                    RenderError::Other(String::new())
+                })
+            });
+            assert!(result.is_err() && !notice.load(Ordering::Relaxed));
+            let expected = 1 + usize::from(codec && !canceled);
+            assert_eq!(attempts, [false, true][..expected]);
+        }
     }
 
     /// Export ▸ Enable Hardware Accelerated Encoding for ProRes reaches the

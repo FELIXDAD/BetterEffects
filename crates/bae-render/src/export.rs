@@ -818,6 +818,10 @@ impl EncoderThread {
         let handle = std::thread::Builder::new()
             .name("bae-render.encode".into())
             .spawn(move || {
+                #[cfg(windows)]
+                if encoder.settings().codec == bae_media::VideoCodec::H264 {
+                    bae_platform::process::lower_this_thread();
+                }
                 let mut copy = Duration::ZERO;
                 let mut written: Option<bae_media::EncodeOutput> = None;
                 for (index, mapped) in receiver.iter().enumerate() {
