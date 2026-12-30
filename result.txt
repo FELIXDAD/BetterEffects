@@ -1,0 +1,9 @@
+linux: of af0e1b25744151cd168e98aff0b934e92d0be705 (tmp: train 336 of release/0.2.11-back), 03:53 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.085s
+ok tools/git: Ran 8 tests in 1.850s
+ok tools/merge-train: Ran 70 tests in 10.784s
+ok tools/progress-web: Ran 15 tests in 7.794s
+ok 84s clippy
+ok 68s  -p bae-model --test every_released_version: 2 passed, 0 failed, 0 ignored
+linux: done, 3 minutes, 03:56 UTC
