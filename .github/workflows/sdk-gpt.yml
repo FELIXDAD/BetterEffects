@@ -1,0 +1,77 @@
+name: Check shared SDK extension slots
+on:
+  push:
+    branches: ['tmp/sdk-gpt-compact-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: |
+          set -euo pipefail
+          mkdir results
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+          bash .github/ci-linux.sh
+          git apply .github/compact.patch
+          cargo check --locked -p bae-aex-runner --all-targets 2>&1 | tee results/check.txt
+          cargo test --locked -p bae-aex-runner --lib -- a_versions_functions_take_what_they_take_in_ae the_list_has_what_the_runner_knows --test-threads=1 2>&1 | tee results/layout.txt
+          grep -F '2 passed' results/layout.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compact-linux
+          path: results/*.txt
+          retention-days: 5
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 80
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: |
+          set -euo pipefail
+          mkdir results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          for label in before compact; do
+            if [[ "$label" == compact ]]; then git apply .github/compact.patch; fi
+            cargo build --locked --release -p bae-aex-runner --bin bae-aex-runner 2>&1 | tee "results/release-$label.txt"
+            printf '%s %s\n' "$label" "$(wc -c < target/release/bae-aex-runner.exe)" | tee -a results/bytes.txt
+          done
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example asks_for_more 2>&1 | tee results/build.txt
+          cargo test --locked -p bae-aex-runner --test extension_slots 2>&1 | tee results/setup.txt
+          cargo test --locked -p bae-aex-runner --lib all_host_tables_have_extension_slots -- --test-threads=1 2>&1 | tee results/tables.txt
+          grep -F '1 passed' results/tables.txt
+          cargo clippy --locked -p bae-aex-runner --all-targets --no-deps -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compact-windows
+          path: results/*.txt
+          retention-days: 5
