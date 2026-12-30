@@ -1678,7 +1678,9 @@ impl ExportSettings {
             let linear = if working.is_managed() {
                 float || self.linear_light == Some(true)
             } else {
-                float
+                // In an unmanaged project AE writes float TIFF samples as
+                // stored. Only EXR decodes them with the working gamma.
+                self.format == ExportFormat::Exr
             };
             return Ok(output_color_in(stage, linear, ""));
         }
@@ -3499,10 +3501,7 @@ mod ahead_tests {
         let mut settings = ExportSettings::new(ExportFormat::Tiff, "test.tif");
         settings.bits = Some(32);
         settings.preserve_rgb = true;
-        assert_eq!(
-            settings.output_transform(&stage).unwrap(),
-            output_color(&stage, true)
-        );
+        assert!(settings.output_transform(&stage).unwrap().is_none());
         let reg = CommandRegistry::with_builtins();
         let author = AuthorId::new("user:test").unwrap();
         reg.execute(
@@ -3529,10 +3528,7 @@ mod ahead_tests {
         let mut output = ExportSettings::new(ExportFormat::Tiff, "test.tif");
         output.bits = Some(32);
         output.linear_light = Some(false);
-        assert_eq!(
-            output.output_transform(&stage).unwrap(),
-            output_color(&stage, true)
-        );
+        assert!(output.output_transform(&stage).unwrap().is_none());
         let reg = CommandRegistry::with_builtins();
         let author = AuthorId::new("user:test").unwrap();
         reg.execute(
