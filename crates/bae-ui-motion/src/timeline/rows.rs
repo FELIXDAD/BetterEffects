@@ -725,7 +725,16 @@ impl TimelinePanel {
                         rect,
                         layer_selected,
                     );
-                    self.layer_markers_ui(graph_ui, cx, session, info, axis, layer, rect);
+                    self.layer_markers_ui(
+                        graph_ui,
+                        cx,
+                        session,
+                        info,
+                        axis,
+                        layer,
+                        rect,
+                        layer_selected,
+                    );
                 }
             }
             RowKind::Waveform { line } => {

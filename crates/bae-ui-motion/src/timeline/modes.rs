@@ -129,12 +129,13 @@ impl TimelinePanel {
                 .id_salt(base.with("mode")),
         );
         child.add_enabled_ui(!locked, |ui| {
-            let field = widgets::dropdown(ui, base.with("mode_dd"), &mut sel, &names, r.width())
-                .labeled_value(
-                    egui::WidgetType::ComboBox,
-                    &bae_ui::a11y::context(&[layer_ctx, tr("Mode")]),
-                    names.get(sel).copied().unwrap_or(""),
-                );
+            let field =
+                widgets::grouped_dropdown(ui, base.with("mode_dd"), &mut sel, &names, r.width())
+                    .labeled_value(
+                        egui::WidgetType::ComboBox,
+                        &bae_ui::a11y::context(&[layer_ctx, tr("Mode")]),
+                        names.get(sel).copied().unwrap_or(""),
+                    );
             let inset = if field.rect.height() > 18.0 {
                 30.0
             } else {
