@@ -147,7 +147,8 @@ def fetch(remote, market, to):
 
 def run(bae, home, *args):
     env = dict(os.environ, BAE_HOME=str(home), BAE_LANG="en")
-    done = subprocess.run([bae, "plugin", *args, "--json"], env=env, capture_output=True, text=True, timeout=300)
+    done = subprocess.run([bae, "plugin", *args, "--json"], env=env, capture_output=True, text=True,
+                          encoding="utf-8", timeout=300)
     text = done.stdout
     if "{" not in text:
         raise ValueError(done.stderr.strip()[-600:])
@@ -201,7 +202,7 @@ def draw(bae, home, entry, info, out, f):
     for template in info.get("template_files", []):
         env = dict(os.environ, BAE_HOME=str(home))
         done = subprocess.run([bae, "--headless", str(folder / template)], env=env, capture_output=True, text=True,
-                              timeout=120)
+                              encoding="utf-8", timeout=120)
         if done.returncode:
             f.wrong.append(f"{template} does not open: {done.stderr.strip()[-300:]}")
         else:
@@ -242,6 +243,8 @@ def package(bae, entry, version, market, out, f):
 
 
 def main():
+    # (Windows has another encoding for what is printed into a file or a pipe.)
+    sys.stdout.reconfigure(encoding="utf-8")
     options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     options.add_argument("--bae", required=True)
     options.add_argument("--market", type=Path, default=ROOT / "market")
