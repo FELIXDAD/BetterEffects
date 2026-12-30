@@ -133,7 +133,37 @@ fn unprecompose_lists_external_children_before_reparenting() {
     else {
         panic!("missing parent list");
     };
-    assert_eq!(layers, [instance.clone()]);
+    assert_eq!(layers, std::slice::from_ref(&instance));
     assert!(message.contains("Follower"));
+    assert!(h.stage.has_prim(&instance));
+}
+
+#[test]
+fn unprecompose_shortcut_yields_to_selected_shape_groups() {
+    let (mut h, parent, instance) = scene();
+    let made = h.run(
+        "shape.add",
+        json!({"comp":parent,"kind":"rect","position":[0.,0.],"size":[30.,20.]}),
+    );
+    let layer = made["layer"].as_str().unwrap();
+    let group = made["group"].as_str().unwrap();
+    let session = h.session();
+    session.lock().selected_layers = vec![instance.clone()];
+    session.lock().selected_groups = vec![format!("{layer}#{group}")];
+    assert!(crate::unprecompose::enabled(&h.stage, &h.resources));
+    let id = PanelId::new("timeline");
+    let mut requests = PanelRequests::default();
+    let mut cx = PanelContext::new(
+        &id,
+        "timeline",
+        &h.stage,
+        &h.author,
+        &h.resources,
+        &mut requests,
+    );
+    assert!(crate::path_menu::handle(crate::path_menu::UNGROUP, &mut cx));
+    assert_eq!(requests.invocations.len(), 1);
+    assert_eq!(requests.invocations[0].id, "shape.ungroup");
+    h.apply(requests);
     assert!(h.stage.has_prim(&instance));
 }

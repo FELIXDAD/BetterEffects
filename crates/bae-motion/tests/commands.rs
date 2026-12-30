@@ -6096,3 +6096,65 @@ fn unprecompose_does_not_reverse_half_open_visibility_ranges() {
     assert!(error.contains("Reversed"), "{error}");
     assert_eq!(fx.stage.revision(), before);
 }
+
+#[test]
+#[ignore = "timing expansion and undo on generated layer stacks"]
+fn unprecompose_sample() {
+    use std::time::Instant;
+
+    for count in [1, 100, 500] {
+        let mut fx = Fx::new();
+        let (parent, source) = (fx.comp(), fx.comp());
+        for i in 0..count {
+            fx.layer(&source, "shape", json!({"name":format!("Shape {i}")}));
+        }
+        let other = fx.layer(&parent, "pre_comp", json!({"source":source}));
+        let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+        let start = Instant::now();
+        let problems =
+            bae_motion::unprecompose::problems(&fx.stage, std::slice::from_ref(&instance));
+        let check = start.elapsed();
+        assert!(problems.is_empty(), "{problems:?}");
+        let start = Instant::now();
+        let out = fx.run("layer.unprecompose", json!({"layers":[instance]}));
+        let expand = start.elapsed();
+        assert_eq!(out["paths"].as_array().unwrap().len(), count);
+        assert_eq!(query::comp_layers(&fx.stage, &parent).len(), count + 1);
+        let start = Instant::now();
+        fx.stage.undo(&fx.author).unwrap();
+        let undo = start.elapsed();
+        assert_eq!(query::comp_layers(&fx.stage, &parent), [instance, other]);
+        println!(
+            "unprecompose {count} layers: preflight {check:?}, command {expand:?}, undo {undo:?}"
+        );
+    }
+}
+
+#[test]
+fn unprecompose_reports_external_mattes_and_expressions_without_dangling_links() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    fx.layer(&source, "shape", json!({}));
+    let consumer = fx.layer(&parent, "shape", json!({"name":"Consumer"}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"name":"Shot","source":source}));
+    fx.run(
+        "layer.set_track_matte",
+        json!({"layers":[consumer],"matte":"alpha","source":instance}),
+    );
+    fx.run(
+        "attr.set_expression",
+        json!({"path":consumer,"attr":"transform:opacity","source":r#"thisComp.layer ("Shot").transform.opacity"#}),
+    );
+    let before = fx.stage.revision();
+    let error = fx
+        .try_run("layer.unprecompose", json!({"layers":[instance]}))
+        .unwrap_err();
+    for reason in ["Consumer", "as a track matte", "expression"] {
+        assert!(error.contains(reason), "{error}");
+    }
+    assert_eq!(fx.stage.revision(), before);
+    assert_eq!(
+        fx.value(&consumer, "track_matte_layer"),
+        Some(Value::PrimRef(instance))
+    );
+}

@@ -5961,5 +5961,5 @@ fn unprecompose_by_index_returns_the_new_layers_and_preserves_the_source() {
         var added=c.layers.unprecompose([1]);
         [added.length,added[0].name,c.numLayers,c.layer(2).source.name,source.numLayers]
     "#);
-    assert_eq!(out, json!([1, "Red", 2, "Source", 1]));
+    assert_eq!(out, json!([1.0, "Red", 2.0, "Source", 1.0]));
 }
