@@ -1,0 +1,16 @@
+win-b: of b213a32ec4697c7c398a53356f9ae4c17887f889 (tmp: train 374 of 7a4d7e5d7af15bbfa61bfc8545e002d00a91138d), 16:14 UTC
+RED 101 493s clippy
+error: using `clone` on type `Option<Chord>` which implements the `Copy` trait
+   --> crates\bae-shell\..\..\apps\bae\src\shell\menu.rs:878:77
+    |
+878 |                 desktop.menu_changed(id, &c.spec, enabled, c.label.clone(), c.chord.clone());
+    |                                                                             ^^^^^^^^^^^^^^^ help: try removing the `clone` call: `c.chord`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#clone_on_copy
+    = note: `-D clippy::clone-on-copy` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::clone_on_copy)]`
+
+error: could not compile `bae-shell` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `bae-shell` (lib test) due to 1 previous error
+win-b: done, 10 minutes, 16:25 UTC
