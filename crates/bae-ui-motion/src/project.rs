@@ -1340,9 +1340,9 @@ pub(crate) fn render_depth(stage: &bae_model::Stage) -> bae_render::BitDepth {
     bae_render::BitDepth::of_bits(bae_motion::project_settings::bit_depth(stage))
 }
 
-#[cfg(test)]
 impl ProjectPanel {
     /// An item is being renamed.
+    #[cfg(test)]
     pub(crate) fn is_renaming(&self) -> bool {
         self.rename.is_some()
     }
@@ -1968,6 +1968,7 @@ impl ProjectPanel {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn start_rename(&mut self, item: PrimPath, text: &str) {
         self.rename = Some((item, text.to_owned()));
     }
@@ -2941,7 +2942,7 @@ mod search_filter_tests {
         let used = |panel: &mut ProjectPanel, stage: &Stage| {
             // (A row that is not there shows whether the rows were made anew.)
             let mut kept = panel.rows_cache.borrow_mut();
-            kept.as_mut().unwrap().rows.clear();
+            kept.as_mut().unwrap().rows = Arc::default();
             drop(kept);
             panel.shown_items(stage, None).len()
         };

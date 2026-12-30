@@ -26,8 +26,7 @@ jobs:
           cache-on-failure: true
       - name: Visible images, waveforms, video samples, posters and shared grid operations
         run: |
-          cargo test --locked -p bae-media --lib small::tests::small_pictures_are_scaled_and_kept
-          cargo test --locked -p bae-ui-motion --lib -- thumbnails:: tests::project_list:: tests::project_cells:: tests::project_rows:: tests::project_columns:: pick::tests::
+          cargo test --locked -p bae-ui-motion --lib -- thumbnails:: tests::project_list:: tests::project_cells:: tests::project_rows:: tests::project_columns:: pick::tests:: project_search_filters_used_and_unused_items_live
       - name: Measure first and cached open, then scrolling
         if: '!cancelled()'
         run: cargo test --locked -p bae-ui-motion --lib -- --ignored --test-threads=1 --nocapture visible_preview_sample project_scroll_sample

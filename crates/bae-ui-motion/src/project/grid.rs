@@ -8,7 +8,7 @@ use std::collections::HashMap;
 const MIN: f32 = 80.;
 const MAX: f32 = 240.;
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Scope(Option<PrimPath>, bool);
 
 type Cover = (usize, Vec<(PrimPath, ItemKind)>);
