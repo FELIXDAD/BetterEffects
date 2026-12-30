@@ -1,0 +1,1996 @@
+diff --git a/apps/bae/src/shell/aex_dialog.rs b/apps/bae/src/shell/aex_dialog.rs
+index 22b436a500b..a0bc4112404 100644
+--- a/apps/bae/src/shell/aex_dialog.rs
++++ b/apps/bae/src/shell/aex_dialog.rs
+@@ -14,7 +14,7 @@ pub(super) struct Question {
+     stage: bae_model::Stage,
+     base: Option<std::path::PathBuf>,
+     /// The window a plug-in's own one belongs to (Windows).
+-    owner: usize,
++    owner: dialog::Window,
+     /// It may look at the layer.
+     draws: Draws,
+ }
+@@ -162,7 +162,7 @@ impl Shell {
+             },
+             stage: self.document.stage().reading_copy(),
+             base: self.project_folder(),
+-            owner: self.owner_window().unwrap_or_default(),
++            owner: self.plug_in_window(self.owner_window().unwrap_or_default()),
+             draws: self.draws_for_plug_ins(),
+         };
+         let questions = self.aex_questions.get_or_insert_with(|| {
+@@ -189,6 +189,14 @@ impl Shell {
+         Some(0)
+     }
+ 
++    fn plug_in_window(&self, owner: usize) -> dialog::Window {
++        let selection = self
++            .app
++            .resource::<bae_ui_motion::SharedTools>()
++            .is_some_and(|tools| tools.current() == bae_ui_motion::Tool::Selection);
++        dialog::Window { owner, selection }
++    }
++
+     fn draws_for_plug_ins(&self) -> Draws {
+         Draws {
+             gpu: self.view.as_ref().map(|view| view.gpu.clone()),
+@@ -330,6 +338,7 @@ impl Shell {
+             self.set_notice(tr("Could not get the parent window for the plug-in.").to_owned());
+             return;
+         };
++        let owner = self.plug_in_window(owner);
+         let base = self
+             .document
+             .location()
+@@ -353,7 +362,7 @@ impl Shell {
+                 let result = snapshot().map_err(|e| e.to_string()).and_then(|stage| {
+                     let mut drawing = Drawing::None;
+                     let draws = || draws.on(&mut drawing);
+-                    dialog::run(&stage, request, owner, allow_foreground, draws, base)
++                    dialog::run_in_window(&stage, request, owner, allow_foreground, draws, base)
+                 });
+                 let _ = proxy.send_event(UserEvent::AexDialog(Box::new(result)));
+             });
+@@ -482,7 +491,7 @@ fn answer(questions: &std::sync::mpsc::Receiver<Question>, proxy: &Proxy) {
+             allow_foreground(pid);
+             watch.start(pid, name);
+         };
+-        let result = dialog::run(
++        let result = dialog::run_in_window(
+             &question.stage,
+             question.request,
+             question.owner,
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 83fc9287a6b..5bf1e25f42b 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -441,6 +441,10 @@ pub struct FrameContext {
+     /// counting layer renders, then as [`OtherFrame::param`] and `at`.
+     #[serde(default)]
+     pub same: Vec<(u32, u32, LayerTime)>,
++    /// Layer parameters (0 for the input) with auxiliary channels in the
++    /// current footage. No planes are read or sent just to answer a query.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub auxiliary: Vec<u32>,
+     /// The layer parameters on the effect's own layer whose picture is not its input: the
+     /// layer without its masks or the effects before this one. The plug-in that asks for
+     /// one gets it as another layer's.
+@@ -575,6 +579,7 @@ impl FrameContext {
+             comp: self.comp.clone(),
+             masks: self.masks.clone(),
+             same: self.same.clone(),
++            auxiliary: self.auxiliary.clone(),
+             apart: self.apart.clone(),
+             kept: self.kept.clone(),
+             shutter: self.shutter,
+@@ -1341,7 +1346,8 @@ const KEPT_FRAME_MEMORY: usize = 512 << 20;
+ 
+ /// Where a frame's pixels are in the frame memory: the input, the other
+ /// frames in their order, the output; each region aligned, with at least
+-/// [`WORLD_SLACK`] bytes after it.
++/// [`WORLD_SLACK`] bytes after it. The last byte of the mapping, past the
++/// output's slack, is reserved for a preview's cancellation signal.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub struct FrameLayout {
+     /// The input.
+@@ -1366,11 +1372,12 @@ impl FrameLayout {
+         let input = region(frame.input_len());
+         let others = others.iter().map(|o| region(o.len(frame.depth))).collect();
+         let output = region(frame.output_len());
++        let len = (output.end + WORLD_SLACK + 1).next_multiple_of(REGION_ALIGN);
+         FrameLayout {
+             input,
+             others,
+             output,
+-            len: at.max(REGION_ALIGN),
++            len,
+         }
+     }
+ }
+@@ -1524,6 +1531,9 @@ pub type ParamControls = std::collections::BTreeMap<u32, ParamUi>;
+ pub struct Dialog {
+     /// Action at the current layer time.
+     pub action: DialogAction,
++    /// State of the effect and tool at the time of this interaction.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub interaction: Option<Interaction>,
+     /// Which use of the effect it is: what the plug-in keeps for a control from
+     /// one [`DialogAction::Event`] to the next.
+     pub instance: u64,
+@@ -1543,6 +1553,15 @@ pub struct Dialog {
+     pub context: FrameContext,
+ }
+ 
++/// What the host can report to an effect during an interaction.
++#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
++pub struct Interaction {
++    /// The effect's own switch.
++    pub enabled: bool,
++    /// The selection tool was active. Other tools have no measured mapping yet.
++    pub selection: bool,
++}
++
+ /// One interaction's changes, indexed like the selector's parameter list.
+ #[derive(Default, Debug, Serialize, Deserialize)]
+ pub struct DialogResult {
+@@ -1657,6 +1676,9 @@ pub enum Request {
+         others: Vec<OtherFrame>,
+         /// Shared memory to map first (the first frame, or after growing).
+         shm: Option<ShmSpec>,
++        /// The last byte is an atomic cancellation flag. Older hosts have none.
++        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++        cancellable: bool,
+         /// The layers of the effect's comp.
+         #[serde(default)]
+         comp: ListTold,
+@@ -1818,6 +1840,8 @@ pub enum LayerDetail {
+ pub enum RunnerError {
+     /// The runner could not be started.
+     Start(String),
++    /// A hidden discovery process would run the startup script twice.
++    NeedsStartupScript,
+     /// The runner exited (the plug-in crashed) or did not answer in time;
+     /// it has been stopped.
+     Crashed(String),
+@@ -1833,6 +1857,8 @@ pub enum RunnerError {
+     NeedsSounds(Vec<SoundAsk>),
+     /// The plug-in cancelled the frame ([`Reply::Cancelled`]).
+     Cancelled,
++    /// The plug-in acknowledged a stale preview. Its runner can be reused.
++    Superseded,
+     /// NVIDIA's CUDA driver crashed under the plug-in, as it does when the
+     /// graphics card has no memory left: the plug-in's runners start without CUDA
+     /// from now on ([`Runner::start_for`]), and it renders on the processor. Try
+@@ -1896,6 +1922,11 @@ impl std::fmt::Display for RunnerError {
+             RunnerError::Unseen => {
+                 write!(f, "the plug-in opened a window; it starts again to show it")
+             }
++            RunnerError::Superseded => write!(f, "the preview has moved on"),
++            RunnerError::NeedsStartupScript => write!(
++                f,
++                "the plug-in needs its regular process to run a startup script"
++            ),
+             RunnerError::Abandoned => write!(
+                 f,
+                 "the frame was no longer wanted; the plug-in working on it was stopped"
+@@ -2357,10 +2388,9 @@ impl Runner {
+         self.load_timeout = 2 * LOAD_TIMEOUT;
+     }
+ 
+-    /// A frame past [`Patience::min`] that `wanted` says nobody wants any
+-    /// more (a preview moved on) is given up: the runner is stopped
+-    /// ([`RunnerError::Abandoned`]). `None`: every frame is waited for (an
+-    /// export).
++    /// Ask a plug-in to cancel a preview nobody wants any more. If it does
++    /// not respond by [`Patience::min`], stop the runner ([`RunnerError::Abandoned`]).
++    /// With `None` (an export) wait for every frame.
+     pub fn set_wanted(&mut self, wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) {
+         self.wanted = wanted;
+     }
+@@ -2761,17 +2791,37 @@ impl Runner {
+ 
+     /// The runner's reply to a frame, waited for with [`Patience`]: as long
+     /// as the runner works on it.
+-    fn receive_frame(&mut self) -> Result<Reply, RunnerError> {
++    fn receive_frame(
++        &mut self,
++        mut signal: Option<&std::sync::atomic::AtomicU8>,
++    ) -> Result<Reply, RunnerError> {
+         let p = self.patience;
+         let asked = std::time::Instant::now();
+         let mut last = (asked, self.cpu.and_then(|f| f(&self.child)));
+         let mut working = asked;
+         let mut watch = Watch::default();
+         loop {
+-            if let Some(message) = self.message(last.0 + p.every, &mut watch)? {
++            // Reuse the memory watch's wakeups. Keep the CPU sampling interval
++            // and the hard stop for plug-ins which never poll the host.
++            let check = last.0 + p.every;
++            let until = if signal.is_some() {
++                check.min(std::time::Instant::now() + memory::EVERY)
++            } else {
++                check
++            };
++            if let Some(message) = self.message(until, &mut watch)? {
+                 return self.reply(message);
+             }
+             let now = std::time::Instant::now();
++            if let Some(flag) = signal
++                && self.wanted.as_ref().is_some_and(|wanted| !wanted())
++            {
++                flag.store(1, std::sync::atomic::Ordering::Relaxed);
++                signal = None;
++            }
++            if now < check {
++                continue;
++            }
+             let cpu = self.cpu.and_then(|f| f(&self.child));
+             let quiet = match (last.1, cpu) {
+                 (Some(before), Some(after)) => {
+@@ -2817,8 +2867,36 @@ impl Runner {
+     fn exchange_frame(&mut self, request: &Request) -> Result<Reply, RunnerError> {
+         let renders = matches!(request, Request::Render { .. });
+         let _turn = renders.then(|| self.turn());
++        let signal = if matches!(
++            request,
++            Request::Render {
++                cancellable: true,
++                ..
++            }
++        ) {
++            let last = self
++                .shm
++                .as_mut()
++                .and_then(|s| s.map.last_mut())
++                .ok_or_else(|| RunnerError::Failed("no frame memory to render in".into()))?;
++            *last = 0;
++            // SAFETY: the mapping stays in self.shm through send and receive.
++            // The runner excludes this byte from its worlds and accesses it
++            // atomically until it replies. There is only one render in flight.
++            Some(unsafe { std::sync::atomic::AtomicU8::from_ptr(last) })
++        } else {
++            None
++        };
+         self.send(request)?;
+-        self.receive_frame()
++        let reply = self.receive_frame(signal);
++        if matches!(reply, Err(RunnerError::Cancelled))
++            && signal.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed) != 0)
++        {
++            // Only a runner that mapped this frame can have polled its flag.
++            self.mapped = true;
++            return Err(RunnerError::Superseded);
++        }
++        reply
+     }
+ 
+     /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
+@@ -3015,6 +3093,7 @@ impl Runner {
+                 frame,
+                 others: others.to_vec(),
+                 shm: (!self.mapped).then(|| shm.spec()),
++                cancellable: self.wanted.is_some(),
+                 comp,
+                 context,
+             };
+@@ -3140,13 +3219,46 @@ impl Runner {
+     /// Starts the general plug-in `plugin` as one that stays, `owner` BAE's main window on
+     /// Windows.
+     pub fn stay(&mut self, plugin: &Path, owner: usize) -> Result<Stays, RunnerError> {
+-        let request = Request::Stay {
++        self.stay_with_scripts(plugin, owner, |_| {
++            (Err("BAE runs no scripts here".into()), 0)
++        })
++    }
++
++    /// As [`Self::stay`], also answering scripts during the entry point, before
++    /// a [`crate::stay::Resident`] can serve the plug-in. Only time spent waiting
++    /// for the plug-in counts towards its startup timeout.
++    pub fn stay_with_scripts(
++        &mut self,
++        plugin: &Path,
++        owner: usize,
++        mut script: impl FnMut(&PluginScript) -> ScriptOutcome,
++    ) -> Result<Stays, RunnerError> {
++        let mut request = Request::Stay {
+             plugin: plugin.to_owned(),
+             owner,
+         };
+-        match self.exchange(&request, self.load_timeout)? {
+-            Reply::Stays(stays) => Ok(stays),
+-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
++        let mut left = self.load_timeout;
++        loop {
++            let start = std::time::Instant::now();
++            match self.exchange(&request, left)? {
++                Reply::Stays(stays) => return Ok(stays),
++                Reply::Script(asked) => {
++                    if self.is_unseen() {
++                        // Discovery may be followed by a second, visible start.
++                        // Run the script only in the latter process. This
++                        // runner is waiting for an answer it will never get.
++                        self.stop("restarting before a startup script".into());
++                        return Err(RunnerError::NeedsStartupScript);
++                    }
++                    left = left.saturating_sub(start.elapsed());
++                    if left.is_zero() {
++                        return Err(self.not_answering(self.load_timeout));
++                    }
++                    let (result, stamp) = script(&asked);
++                    request = Request::ScriptDone { result, stamp };
++                }
++                other => return Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
++            }
+         }
+     }
+ 
+@@ -3425,7 +3537,13 @@ mod tests {
+         assert_eq!(layout.input, 0..16384);
+         assert!(layout.output.start >= layout.input.end + WORLD_SLACK);
+         assert_eq!(layout.output.start % REGION_ALIGN, 0);
+-        assert!(layout.len >= layout.output.end + WORLD_SLACK);
++        assert!(layout.len > layout.output.end + WORLD_SLACK);
++        // 64 x 48 x 4 plus exactly one slack region fills a page.
++        let mut exact = frame;
++        exact.output = Rect::sized(64, 48);
++        let layout = FrameLayout::new(&exact, &[]);
++        assert!(layout.len > layout.output.end + WORLD_SLACK);
++        assert_eq!(layout.len % REGION_ALIGN, 0);
+     }
+ 
+     /// A crash in CUDA's driver is not the plug-in's: its next runners have no CUDA,
+@@ -3479,7 +3597,7 @@ mod tests {
+     fn a_hang_is_told_from_a_crash() {
+         let mut blind = script("blind-hang", "exec sleep 30");
+         blind.set_patience(quick());
+-        let e = blind.receive_frame().unwrap_err();
++        let e = blind.receive_frame(None).unwrap_err();
+         assert!(e.timed_out(), "{e:?}");
+         let mut killed = script("killed-hang", "head -c 1 >/dev/null; kill -KILL $$");
+         let e = killed.describe(Path::new("x.plugin")).unwrap_err();
+@@ -3507,6 +3625,7 @@ mod tests {
+             };
+             let dialog = Dialog {
+                 action,
++                interaction: None,
+                 instance: 1,
+                 owner: 0,
+                 at,
+@@ -3697,7 +3816,7 @@ done"#;
+             "while [ $SECONDS -lt 2 ]; do :; done\nprintf '\\012\\000\\000\\000\"Rendered\"'\nexec sleep 30",
+         ));
+         let asked = std::time::Instant::now();
+-        let reply = slow.receive_frame();
++        let reply = slow.receive_frame(None);
+         assert!(matches!(reply, Ok(Reply::Rendered)), "{reply:?}");
+         assert!(asked.elapsed() >= Duration::from_millis(1000));
+         assert!(slow.alive());
+@@ -3719,7 +3838,7 @@ done"#;
+             std::thread::sleep(Duration::from_millis(100));
+             wanted.store(false, std::sync::atomic::Ordering::Relaxed);
+         });
+-        let e = busy.receive_frame().unwrap_err();
++        let e = busy.receive_frame(None).unwrap_err();
+         flip.join().unwrap();
+         let took = asked.elapsed();
+         assert!(matches!(e, RunnerError::Abandoned), "{e:?}");
+@@ -3737,7 +3856,7 @@ done"#;
+     fn a_stuck_runner_is_stopped() {
+         let mut idle = watched(script("idle", "exec sleep 30"));
+         let asked = std::time::Instant::now();
+-        let e = idle.receive_frame().unwrap_err();
++        let e = idle.receive_frame(None).unwrap_err();
+         let took = asked.elapsed();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("stopped working")),
+@@ -3751,7 +3870,7 @@ done"#;
+ 
+         let mut busy = watched(script("busy", "while :; do :; done"));
+         let asked = std::time::Instant::now();
+-        let e = busy.receive_frame().unwrap_err();
++        let e = busy.receive_frame(None).unwrap_err();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("still not done")),
+             "{e:?}"
+@@ -3761,7 +3880,7 @@ done"#;
+         let mut blind = script("blind", "exec sleep 30");
+         blind.set_patience(quick());
+         let asked = std::time::Instant::now();
+-        let e = blind.receive_frame().unwrap_err();
++        let e = blind.receive_frame(None).unwrap_err();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("did not answer")),
+             "{e:?}"
+diff --git a/crates/bae-aex-runner/src/aegp/register.rs b/crates/bae-aex-runner/src/aegp/register.rs
+index b88faa6c612..36304450bab 100644
+--- a/crates/bae-aex-runner/src/aegp/register.rs
++++ b/crates/bae-aex-runner/src/aegp/register.rs
+@@ -1,11 +1,10 @@
+ //! What a plug-in sets up for later when it starts: its hooks (the Register suite), and what it
+-//! asks about itself then. AE takes all of it from general plug-ins and effects alike. BAE
+-//! does too, so that they start; of the hooks it runs the idle ones ([`super::script`]), those
+-//! for menus ([`super::menus`]) and, when the runner ends, those for the end.
++//! asks about itself then. The runner runs idle hooks ([`super::script`]), menu hooks
++//! ([`super::menus`]) and, when it ends, the hooks for the end. Renderer and tracker
++//! registrations must fail until the host can use those entry points.
+ 
+-use std::ffi::{c_char, c_void};
++use std::ffi::{CStr, CString, c_char, c_void};
+ use std::path::PathBuf;
+-use std::sync::atomic::{AtomicI32, Ordering};
+ use std::sync::{LazyLock, Mutex, PoisonError};
+ 
+ use after_effects_sys as ae;
+@@ -60,7 +59,7 @@ unsafe extern "C" fn about_hook(
+ }
+ 
+ /// A 3D renderer.
+-unsafe extern "C" fn artisan(
++unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
+     _: ae::A_Version,
+     _: ae::A_Version,
+     _: ae::AEGP_PluginID,
+@@ -72,8 +71,11 @@ unsafe extern "C" fn artisan(
+     if entries.is_null() {
+         return bad();
+     }
+-    not_yet("3D renderers");
+-    ok()
++    crate::gaps::unavailable(if INTERACTIVE {
++        "AEGP_RegisterInteractiveArtisan"
++    } else {
++        "AEGP_RegisterArtisan"
++    })
+ }
+ 
+ /// A kind of file it reads or writes, or (Stardust) a way to be asked at the start. (AE 26.2.1
+@@ -104,8 +106,7 @@ unsafe extern "C" fn tracker(
+     if entries.is_null() {
+         return bad();
+     }
+-    not_yet("trackers");
+-    ok()
++    crate::gaps::unavailable("AEGP_RegisterTracker")
+ }
+ 
+ unsafe extern "C" fn preset_text(english: *const c_char, own: *const c_char) -> ae::A_Err {
+@@ -175,17 +176,20 @@ pub(super) static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(
+             (3, slot!(about_hook, About)),
+             (4, slot!(about_hook, About)),
+             (5, slot!(about_hook, About)),
+-            (6, slot!(artisan, Artisan)),
++            (6, slot!(artisan::<false>, Artisan)),
+             (7, slot!(file_kind, FileKind)),
+             (8, slot!(register_idle_hook, Idle)),
+             (9, slot!(tracker, Tracker)),
+-            (10, slot!(artisan, Artisan)),
++            (10, slot!(artisan::<true>, Artisan)),
+             (11, slot!(preset_text, Text)),
+         ],
+     )
+ });
+ 
+-/// AEGP_RegisterImportFlavor: a kind of file it imports by itself, by a number from 1.
++/// The names registered with the File Import Manager. A flavor is a positive
++/// index for the life of this runner. It does not by itself install an importer.
++static FLAVORS: Mutex<Vec<CString>> = Mutex::new(Vec::new());
++
+ unsafe extern "C" fn import_flavor(
+     name: *const c_char,
+     out: *mut ae::AE_FIM_ImportFlavorRef,
+@@ -193,29 +197,45 @@ unsafe extern "C" fn import_flavor(
+     // SAFETY: the plug-in's out value.
+     match (name.is_null(), unsafe { fresh(out) }) {
+         (false, Some(out)) => {
+-            not_yet("kinds of files");
+-            *out = FLAVORS.fetch_add(1, Ordering::Relaxed) + 1;
++            // SAFETY: the name is NUL-terminated and owned by the plug-in.
++            let name = unsafe { CStr::from_ptr(name) }.to_owned();
++            let mut names = FLAVORS.lock().unwrap_or_else(PoisonError::into_inner);
++            let Ok(index) = i32::try_from(names.len() + 1) else {
++                return bad();
++            };
++            names.push(name);
++            *out = index;
+             ok()
+         }
+         _ => bad(),
+     }
+ }
+ 
+-/// How many kinds of files plug-ins said they import.
+-static FLAVORS: AtomicI32 = AtomicI32::new(0);
+-
+ fn is_flavor(flavor: ae::AE_FIM_ImportFlavorRef) -> bool {
+-    (1..=FLAVORS.load(Ordering::Relaxed)).contains(&flavor)
++    flavor > 0
++        && FLAVORS
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .get((flavor - 1) as usize)
++            .is_some()
+ }
+ 
+ unsafe extern "C" fn flavor_types(
+     flavor: ae::AE_FIM_ImportFlavorRef,
+-    _: ae::A_long,
+-    _: *const ae::AEIO_FileKind,
+-    _: ae::A_long,
+-    _: *const ae::AEIO_FileKind,
++    n_kinds: ae::A_long,
++    kinds: *const ae::AEIO_FileKind,
++    n_exts: ae::A_long,
++    exts: *const ae::AEIO_FileKind,
+ ) -> ae::A_Err {
+-    if is_flavor(flavor) { ok() } else { bad() }
++    if !is_flavor(flavor)
++        || n_kinds < 0
++        || n_exts < 0
++        || (n_kinds != 0 && kinds.is_null())
++        || (n_exts != 0 && exts.is_null())
++    {
++        return bad();
++    }
++    crate::gaps::unavailable("AEGP_RegisterImportFlavorFileTypes")
+ }
+ 
+ unsafe extern "C" fn flavor_callbacks(
+@@ -223,15 +243,14 @@ unsafe extern "C" fn flavor_callbacks(
+     _: ae::AE_FIM_ImportFlags,
+     callbacks: *const ae::AE_FIM_ImportCallbacks,
+ ) -> ae::A_Err {
+-    if is_flavor(flavor) && !callbacks.is_null() {
+-        ok()
+-    } else {
+-        bad()
++    if !is_flavor(flavor) || callbacks.is_null() {
++        return bad();
+     }
++    crate::gaps::unavailable("AEGP_RegisterImportFlavorImportCallbacks")
+ }
+ 
+-/// The File Import Manager suite: BAE imports nothing through a plug-in, but those that say
+-/// they could do more than that (Cineware's exporter and OpenEXR have menu commands).
++/// Keep the suite and name registration available to multi-purpose plug-ins.
++/// Refuse the operations requiring a working importer.
+ pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
+     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
+     type Flavor = unsafe extern "C" fn(*const c_char, *mut ae::AE_FIM_ImportFlavorRef) -> ae::A_Err;
+diff --git a/crates/bae-aex-runner/src/aegp/script.rs b/crates/bae-aex-runner/src/aegp/script.rs
+index 6201804aa9f..850a71929b0 100644
+--- a/crates/bae-aex-runner/src/aegp/script.rs
++++ b/crates/bae-aex-runner/src/aegp/script.rs
+@@ -430,9 +430,9 @@ pub(super) unsafe extern "C" fn execute_script(
+     // SAFETY: the plug-in's NUL-terminated script.
+     let bytes = unsafe { CStr::from_ptr(source) }.to_bytes();
+     let source = if platform != 0 {
+-        crate::host::from_platform_text(bytes)
++        std::borrow::Cow::Owned(crate::host::from_platform_text(bytes))
+     } else {
+-        String::from_utf8_lossy(bytes).into_owned()
++        String::from_utf8_lossy(bytes)
+     };
+     let Some(script) = SCRIPT.with(|s| *s.borrow()) else {
+         // SAFETY: called while the plug-in runs a command, if any.
+@@ -443,22 +443,42 @@ pub(super) unsafe extern "C" fn execute_script(
+     };
+     // SAFETY: set for the duration of what runs, on this thread.
+     let outcome = unsafe { (*script)(&source) };
+-    let (text, failed) = match &outcome {
+-        Ok(text) => (text.as_str(), ""),
+-        Err(e) => ("", e.as_str()),
++    let (text, failed, success) = match outcome {
++        Ok(text) => (text, String::new(), true),
++        Err(e) => (String::new(), e, false),
++    };
++    // Neither the script nor the returned text belongs in the user's log.
++    crate::trace::trace!(
++        "AEGP_ExecuteScript idle={} success={success} source={} result={} error={} (UTF-8 bytes)",
++        is_idle(),
++        source.len(),
++        text.len(),
++        failed.len()
++    );
++    let handle = |text: String| {
++        if text.is_empty() {
++            return new_block(vec![0]);
++        }
++        if platform != 0 {
++            return text_handle(&text, true);
++        }
++        let mut bytes = text.into_bytes();
++        bytes.push(0);
++        new_block(bytes)
+     };
+     // SAFETY: the plug-in's optional out values.
+     unsafe {
+         if let Some(out) = fresh(result) {
+-            *out = text_handle(text, platform != 0);
++            *out = handle(text);
+         }
+         if let Some(out) = fresh(error) {
+-            *out = text_handle(failed, platform != 0);
++            *out = handle(failed);
+         }
+     }
+-    match outcome {
+-        Ok(_) => ok(),
+-        Err(_) => crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err),
++    if success {
++        ok()
++    } else {
++        crate::gaps::refused_for(ae::A_Err_GENERIC as ae::A_Err, "AEGP_ExecuteScript failed")
+     }
+ }
+ 
+@@ -577,6 +597,61 @@ pub(super) unsafe extern "C" fn current_timestamp(stamp: *mut ae::AEGP_TimeStamp
+ mod tests {
+     use super::*;
+ 
++    /// An idle plug-in that needs each result, including zero and false,
++    /// and keeps the first result until after the next script.
++    #[test]
++    fn idle_scripts_retain_their_utf8_results() {
++        let ask = |source: &CStr| {
++            let (mut value, mut error) = (std::ptr::null_mut(), std::ptr::null_mut());
++            // SAFETY: local outputs and the string are live throughout the call.
++            let code = unsafe { execute_script(1, source.as_ptr(), 0, &mut value, &mut error) };
++            (code, value, error)
++        };
++        let literal = c"'ready'";
++        let mut ready = String::with_capacity(64);
++        ready.push_str("ready");
++        let storage = ready.as_ptr();
++        let borrowed = std::cell::Cell::new(false);
++        let mut host = |source: &str| match source {
++            "'ready'" => {
++                borrowed.set(source.as_ptr() == literal.as_ptr().cast());
++                Ok(std::mem::take(&mut ready))
++            }
++            "''" => Ok(String::new()),
++            "fail()" => Err("script error".into()),
++            _ => Ok(source.to_owned()),
++        };
++        let take = |h| {
++            // SAFETY: each answer is taken once.
++            unsafe { taken_block(h) }
++        };
++        with_idle(None, 8, &mut host, || {
++            by_itself(|| {
++                let (code, first, error) = ask(literal);
++                assert_eq!(code, 0);
++                assert_eq!(take(error), b"\0");
++                for src in [c"0", c"false", c"\u{754c}\u{9762}", c"''", c"fail()", c"42"] {
++                    let (code, text, error) = ask(src);
++                    let (text, error) = (take(text), take(error));
++                    if src == c"fail()" {
++                        assert_ne!(code, 0);
++                        assert_eq!(text, b"\0");
++                        assert_eq!(error, b"script error\0");
++                    } else {
++                        assert_eq!(code, 0);
++                        let expected = if src == c"''" { c"" } else { src };
++                        assert_eq!(text, expected.to_bytes_with_nul());
++                        assert_eq!(error, b"\0");
++                    }
++                }
++                let first = take(first);
++                assert_eq!(first, b"ready\0");
++                assert!(borrowed.get());
++                assert_eq!(first.as_ptr(), storage);
++            });
++        });
++    }
++
+     /// A hook's script goes to BAE; its result comes back as a text handle,
+     /// and the timestamp it reads afterwards is the one BAE gave after it.
+     #[test]
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index e8c14088e40..12884a31fc8 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -723,19 +723,21 @@ unsafe extern "C" fn force_rerender(
+     ae::PF_Err_NONE as ae::PF_Err
+ }
+ 
+-/// PF_EffectIsActiveOrEnabled: an effect the runner renders is on.
++/// PF_EffectIsActiveOrEnabled only knows this event's live context.
+ unsafe extern "C" fn effect_is_active(
+-    _: ae::PF_ContextH,
++    context: ae::PF_ContextH,
+     enabled: *mut ae::PF_Boolean,
+ ) -> ae::PF_Err {
+     // SAFETY: the plug-in's out value.
+-    match unsafe { enabled.as_mut() } {
+-        Some(out) => {
+-            *out = 1;
+-            ae::PF_Err_NONE as ae::PF_Err
+-        }
+-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+-    }
++    let Some(out) = (unsafe { enabled.as_mut() }) else {
++        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
++    };
++    let state = dialog::interaction(Some(context));
++    *out = state.is_some_and(|s| s.enabled).into();
++    state.map_or_else(
++        || crate::gaps::unavailable("PF_EffectIsActiveOrEnabled"),
++        |_| 0,
++    )
+ }
+ 
+ static ADV_ITEM_SUITE1: ae::PF_AdvItemSuite1 = ae::PF_AdvItemSuite1 {
+@@ -1315,6 +1317,8 @@ pub(crate) struct FrameCall {
+     others: Vec<(u32, LayerTime, ae::PF_EffectWorld)>,
+     /// Layer parameters set to a layer: the parameter and the layer's id.
+     pub(crate) layer_ids: Vec<(usize, u32)>,
++    /// See [`FrameContext::auxiliary`].
++    auxiliary: Vec<u32>,
+     /// [`FrameContext::apart`], by where the parameter is among the effect's.
+     apart: Vec<usize>,
+     /// See [`FrameContext::all`].
+@@ -3028,7 +3032,7 @@ unsafe extern "C" fn const_sequence_data(
+ }
+ 
+ unsafe extern "C" fn abort(_: ae::PF_ProgPtr) -> ae::PF_Err {
+-    ae::PF_Err_NONE as ae::PF_Err
++    crate::interrupt::abort()
+ }
+ 
+ unsafe extern "C" fn progress(_: ae::PF_ProgPtr, _: ae::A_long, _: ae::A_long) -> ae::PF_Err {
+@@ -4438,28 +4442,47 @@ unsafe extern "C" fn composite_rect(
+     }
+ }
+ 
+-/// PF_GetLayerChannelCount: BAE's layers have no auxiliary channels (depth,
+-/// normals, object ids).
++/// Normal layers have no auxiliary channels. For actual channel footage we
++/// cannot provide matching handles and checkouts. Do not report it as empty.
++unsafe fn channel_answer(
++    effect: ae::PF_ProgPtr,
++    param: ae::PF_ParamIndex,
++    name: &'static str,
++) -> ae::PF_Err {
++    // SAFETY: the live effect reference for this command.
++    if let Some(frame) = unsafe { call(effect) }.frame.as_ref()
++        && !frame.auxiliary.is_empty()
++    {
++        let i = param as usize;
++        let own = frame.own_layer(i) && !frame.apart.contains(&i);
++        let source = if own { 0 } else { param as u32 };
++        if frame.auxiliary.contains(&source) {
++            return crate::gaps::unavailable(name);
++        }
++    }
++    0
++}
++
+ unsafe extern "C" fn layer_channel_count(
+-    _: ae::PF_ProgPtr,
+-    _: ae::PF_ParamIndex,
++    effect: ae::PF_ProgPtr,
++    param: ae::PF_ParamIndex,
+     count: *mut ae::A_long,
+ ) -> ae::PF_Err {
+     // SAFETY: `count` is the plug-in's out value.
+     match unsafe { count.as_mut() } {
+         Some(out) => {
+             *out = 0;
+-            ae::PF_Err_NONE as ae::PF_Err
++            // SAFETY: the plug-in's effect reference.
++            unsafe { channel_answer(effect, param, "PF_GetLayerChannelCount") }
+         }
+         None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+     }
+ }
+ 
+-/// PF_GetLayerChannelIndexedRefAndDesc / TypedRefAndDesc: no channel found.
+-unsafe extern "C" fn layer_channel_none<T>(
+-    _: ae::PF_ProgPtr,
+-    _: ae::PF_ParamIndex,
+-    _: T,
++unsafe extern "C" fn layer_channel_none<const TYPED: bool>(
++    effect: ae::PF_ProgPtr,
++    param: ae::PF_ParamIndex,
++    query: ae::A_long,
+     found: *mut ae::PF_Boolean,
+     _: *mut ae::PF_ChannelRef,
+     _: *mut ae::PF_ChannelDesc,
+@@ -4468,7 +4491,19 @@ unsafe extern "C" fn layer_channel_none<T>(
+     match unsafe { found.as_mut() } {
+         Some(out) => {
+             *out = 0;
+-            ae::PF_Err_NONE as ae::PF_Err
++            let name = if TYPED {
++                "PF_GetLayerChannelTypedRefAndDesc"
++            } else {
++                "PF_GetLayerChannelIndexedRefAndDesc"
++            };
++            // SAFETY: the plug-in's effect reference.
++            let err = unsafe { channel_answer(effect, param, name) };
++            if err == 0 && !TYPED && query == 0 {
++                // AE 26.2.1: on a solid with no channels, index 0 gives
++                // this error, whereas a missing type succeeds with found=0.
++                return crate::gaps::refused_for(9985, name);
++            }
++            err
+         }
+         None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+     }
+@@ -4477,8 +4512,8 @@ unsafe extern "C" fn layer_channel_none<T>(
+ static CHANNEL_SUITE: std::sync::LazyLock<ae::PF_ChannelSuite1> =
+     std::sync::LazyLock::new(|| ae::PF_ChannelSuite1 {
+         PF_GetLayerChannelCount: Some(layer_channel_count),
+-        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelIndex>),
+-        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelType>),
++        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<false>),
++        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<true>),
+         PF_CheckoutLayerChannel: missing!(ChannelSuite.PF_CheckoutLayerChannel),
+         PF_CheckinLayerChannel: missing!(ChannelSuite.PF_CheckinLayerChannel),
+     });
+@@ -6352,6 +6387,7 @@ impl Module {
+                     all
+                 },
+                 layer_ids,
++                auxiliary: context.auxiliary.clone(),
+                 input_asked: None,
+                 asks_whole: false,
+                 wanted: Vec::new(),
+@@ -11136,10 +11172,10 @@ pub(crate) mod tests {
+         let adv = acquired(ae::kPFAdvItemSuite, ae::kPFAdvItemSuiteVersion1).unwrap();
+         // SAFETY: the table acquire_suite gave.
+         let adv = unsafe { &*adv.cast::<ae::PF_AdvItemSuite1>() };
+-        let mut on = 0;
++        let mut on = 7;
+         // SAFETY: an out value.
+-        unsafe { adv.PF_EffectIsActiveOrEnabled.unwrap()(std::ptr::null_mut(), &mut on) };
+-        assert_eq!(on, 1);
++        let err = unsafe { adv.PF_EffectIsActiveOrEnabled.unwrap()(std::ptr::null_mut(), &mut on) };
++        assert_eq!((err, on), (515, 0));
+     }
+ 
+     #[cfg(windows)]
+diff --git a/crates/bae-aex-runner/src/host/dialog.rs b/crates/bae-aex-runner/src/host/dialog.rs
+index a92e32adb6e..876536a6a9c 100644
+--- a/crates/bae-aex-runner/src/host/dialog.rs
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -31,6 +31,8 @@ impl Asks {
+ /// Native editors may request frames on worker threads. Each checkout owns
+ /// its pixels until check-in, even when multiple images are held at once.
+ pub(crate) struct Session {
++    interaction: Option<bae_aex_host::ipc::Interaction>,
++    pub(super) context: usize,
+     controls: bae_aex_host::ipc::ParamControls,
+     /// The parameters it set through their streams, not in the list it was given.
+     streamed: std::collections::BTreeSet<u32>,
+@@ -44,6 +46,8 @@ pub(crate) struct Session {
+ impl Session {
+     pub(crate) fn new(asks: Asks) -> Self {
+         Self {
++            interaction: None,
++            context: 0,
+             controls: Default::default(),
+             streamed: Default::default(),
+             frames: std::sync::Mutex::new(asks.frames),
+@@ -124,6 +128,19 @@ pub(crate) unsafe extern "C" fn main_hwnd(out: *mut c_void) -> ae::A_Err {
+     unsafe { get_platform_data(std::ptr::null_mut(), ae::PF_PlatData_MAIN_WND as _, out) }
+ }
+ 
++/// A tool query has no context handle. An effect query must name this event's
++/// context. Compare handles without dereferencing a foreign or stale one.
++pub(super) fn interaction(
++    context: Option<ae::PF_ContextH>,
++) -> Option<bae_aex_host::ipc::Interaction> {
++    // SAFETY: called by the plug-in during its command, on its UI thread.
++    let session = unsafe { running() }?.dialog.as_deref()?;
++    if context.is_some_and(|h| h.is_null() || h as usize != session.context) {
++        return None;
++    }
++    session.interaction
++}
++
+ /// An application that can show windows, without an icon in the Dock.
+ #[cfg(target_os = "macos")]
+ pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
+@@ -411,6 +428,7 @@ impl Module {
+             }
+         }
+         let mut session = Session::new(asks);
++        session.interaction = dialog.interaction;
+         if let DialogAction::Event(event) = dialog.action {
+             session.pointer = events::point(event.point);
+         }
+@@ -679,6 +697,7 @@ pub(super) mod tests {
+     pub(in crate::host) fn dialog(action: DialogAction, values: Vec<ParamValue>) -> Dialog {
+         Dialog {
+             action,
++            interaction: None,
+             instance: 1,
+             owner: 0,
+             at: FrameTime {
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index 78c58df0ec5..4ce894272f5 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -78,13 +78,17 @@ pub(super) static CUSTOM_UI_SUITE: ae::PF_EffectCustomUISuite2 = ae::PF_EffectCu
+     PF_GetContextAsyncManager: Some(crate::aegp::later::manager),
+ };
+ 
+-/// Which of AE's tools is chosen: a control in Effect Controls only ever sees
+-/// the arrow.
++/// Report the selection tool only when the host confirms it.
+ unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
+     if out.is_null() {
+         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+     }
+-    // SAFETY: the plug-in's out value.
++    if !dialog::interaction(None).is_some_and(|state| state.selection) {
++        // SAFETY: the plug-in's out value.
++        unsafe { out.write(ae::PF_SuiteTool_NONE as _) };
++        return crate::gaps::unavailable("PF_GetCurrentTool");
++    }
++    // SAFETY: the plug-in's out value. AE 26.2.1 reported 1 for the arrow.
+     unsafe { out.write(ae::PF_SuiteTool_ARROW as _) };
+     ae::PF_Err_NONE as ae::PF_Err
+ }
+@@ -268,6 +272,9 @@ impl Module {
+         editor: &mut Editor,
+         flat: &mut bool,
+     ) -> Result<DialogResult, Error> {
++        if let Some(session) = call.dialog.as_mut() {
++            session.context = (&raw mut editor.context.pointer) as usize;
++        }
+         let mut data = self.frame_in_data(call, when);
+         let frame = call.frame.as_mut().unwrap();
+         let control = |d: &&ae::PF_ParamDef| d.ui_flags & OWN_CONTROL != 0;
+@@ -815,6 +822,63 @@ pub(super) mod tests {
+     /// How many contexts are open.
+     static OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+ 
++    /// Ask through the suites while the editor's context is live.
++    #[test]
++    fn event_answers_follow_the_current_effect_and_tool() {
++        static ANSWERS: std::sync::Mutex<Vec<[i32; 6]>> = std::sync::Mutex::new(Vec::new());
++        unsafe extern "C" fn probe(
++            cmd: ae::PF_Cmd,
++            input: *mut ae::PF_InData,
++            out: *mut ae::PF_OutData,
++            params: ae::PF_ParamList,
++            output: *mut ae::PF_LayerDef,
++            extra: *mut c_void,
++        ) -> ae::PF_Err {
++            // SAFETY: the command gives the event and both suite tables.
++            unsafe {
++                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
++                    let event = &*extra.cast::<ae::PF_EventExtra>();
++                    if event.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
++                        let adv: &ae::PF_AdvItemSuite1 = suite(&*input, ae::kPFAdvItemSuite, 1);
++                        let helper: &ae::PF_HelperSuite1 = suite(&*input, ae::kPFHelperSuite, 1);
++                        let enabled = adv.PF_EffectIsActiveOrEnabled.unwrap();
++                        let (mut current, mut other, mut tool) = (7, 7, -1);
++                        let a = enabled(event.contextH, &mut current);
++                        let mut foreign = std::ptr::null_mut();
++                        let b = enabled(&mut foreign, &mut other);
++                        let c = helper.PF_GetCurrentTool.unwrap()(&mut tool);
++                        ANSWERS
++                            .lock()
++                            .unwrap()
++                            .push([a, current.into(), b, other.into(), c, tool]);
++                    }
++                }
++                bar(cmd, input, out, params, output, extra)
++            }
++        }
++        let _canvas = canvas();
++        let module = set_up("State", probe);
++        let mut editors = Editors::default();
++        for (enabled, selection) in [(true, true), (false, false), (true, true)] {
++            let event = event(UiEventKind::Click, 2, 1);
++            let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
++            question.interaction = Some(bae_aex_host::ipc::Interaction { enabled, selection });
++            module
++                .event(&mut editors, question, event, Asks::none())
++                .unwrap();
++        }
++        module.close_all(editors);
++        let got = std::mem::take(&mut *ANSWERS.lock().unwrap());
++        assert_eq!(
++            got,
++            [
++                [0, 1, 515, 0, 0, 1],
++                [0, 0, 515, 0, 515, 0],
++                [0, 1, 515, 0, 0, 1],
++            ]
++        );
++    }
++
+     /// An effect with a bar it draws itself: as wide as its value, which a
+     /// click and the drag after it set; a double-click asks for a colour, and
+     /// its red is the value.
+diff --git a/crates/bae-aex-runner/src/host/kept.rs b/crates/bae-aex-runner/src/host/kept.rs
+index d7fc88cf980..16aa8f4e5c9 100644
+--- a/crates/bae-aex-runner/src/host/kept.rs
++++ b/crates/bae-aex-runner/src/host/kept.rs
+@@ -206,6 +206,17 @@ impl Module {
+                 let made = std::mem::take(&mut frame.arbitrary);
+                 self.dispose_arbitrary(made);
+             }
++            // A setup that cannot construct its data without the requested
++            // layers may report allocation failure. Supply those layers before
++            // the host tries to free memory and repeats the very same call.
++            // A failed setup owns no live sequence for us to set down.
++            if cmd == ae::PF_Cmd_SEQUENCE_SETUP as u32
++                && let Some(what) = wanted
++                && let Err(Error::Plugin { code, .. }) = &out
++                && *code == ae::PF_Err_OUT_OF_MEMORY as i32
++            {
++                return Err(Error::NeedsLayers(what));
++            }
+             let out = out?;
+             if cmd == ae::PF_Cmd_SEQUENCE_SETUP as u32 {
+                 // (AE does not look at it in GLOBAL_SETUP or SEQUENCE_RESETUP.)
+@@ -635,7 +646,7 @@ mod tests {
+ 
+     /// An effect that asks about its comp when it is set up, and for who is its layer's
+     /// parent if it is `CURIOUS`.
+-    unsafe extern "C" fn asks_early<const CURIOUS: bool>(
++    unsafe extern "C" fn asks_early<const CURIOUS: bool, const FAILURE: i32>(
+         cmd: ae::PF_Cmd,
+         in_data: *mut ae::PF_InData,
+         out_data: *mut ae::PF_OutData,
+@@ -653,7 +664,6 @@ mod tests {
+             if cmd as u32 != ae::PF_Cmd_SEQUENCE_SETUP as u32 {
+                 return 0;
+             }
+-            o.sequence_data = packed(b"S");
+             let own: &ae::AEGP_PFInterfaceSuite1 = suite(i, ae::kAEGPPFInterfaceSuite, 1);
+             let layers: &ae::AEGP_LayerSuite9 =
+                 suite(i, ae::kAEGPLayerSuite, ae::kAEGPLayerSuiteVersion9 as i32);
+@@ -671,6 +681,10 @@ mod tests {
+             let mut parent = std::ptr::null_mut();
+             let known = CURIOUS && layers.AEGP_GetLayerParent.unwrap()(layer, &mut parent) == 0;
+             TOLD.with_borrow_mut(|told| told.push(format!("{fps} {n} {known}")));
++            if !known && FAILURE != 0 {
++                return FAILURE;
++            }
++            o.sequence_data = packed(b"S");
+         }
+         0
+     }
+@@ -699,16 +713,32 @@ mod tests {
+             let made = made.map(|instance| module.forget(instance));
+             (made, TOLD.take().join(", "))
+         };
+-        let (made, told) = set(&set_up("Early", asks_early::<false>), &comp);
++        let (made, told) = set(&set_up("Early", asks_early::<false, 0>), &comp);
+         assert!(made.is_ok());
+         assert_eq!(told, "29.97 2 false, setdown");
+-        let curious = set_up("Curious", asks_early::<true>);
++        let curious = set_up("Curious", asks_early::<true, 0>);
+         let (made, told) = set(&curious, &comp);
+         assert!(matches!(made, Err(Error::NeedsLayers(_))));
+         assert_eq!(told, "29.97 2 false, setdown");
++        const MEMORY: i32 = ae::PF_Err_OUT_OF_MEMORY as i32;
++        const CANCEL: i32 = ae::PF_Interrupt_CANCEL as i32;
++        let requires = set_up("Requires", asks_early::<true, MEMORY>);
++        let (made, told) = set(&requires, &comp);
++        assert!(
++            matches!(made, Err(Error::NeedsLayers(LayerDetail::Facts))),
++            "{made:?}"
++        );
++        assert_eq!(told, "29.97 2 false");
++        let (made, _) = set(&set_up("Gave up", asks_early::<true, CANCEL>), &comp);
++        assert!(made.unwrap_err().cancelled());
+         for l in &mut comp {
+             l.facts = Some(Default::default());
+         }
++        let (made, told) = set(&requires, &comp);
++        assert!(made.is_ok());
++        assert_eq!(told, "29.97 2 true, setdown");
++        let (made, _) = set(&set_up("No room", asks_early::<false, MEMORY>), &comp);
++        assert!(matches!(made, Err(Error::Plugin { code: MEMORY, .. })));
+         let (made, told) = set(&curious, &comp);
+         assert!(made.is_ok());
+         assert_eq!(told, "29.97 2 true, setdown");
+diff --git a/crates/bae-aex-runner/src/host/scene.rs b/crates/bae-aex-runner/src/host/scene.rs
+index 1ea327bd3d3..6f2747e937c 100644
+--- a/crates/bae-aex-runner/src/host/scene.rs
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -51,6 +51,7 @@ impl FrameCall {
+             whole: None,
+             others: Vec::new(),
+             layer_ids: Vec::new(),
++            auxiliary: Vec::new(),
+             apart: Vec::new(),
+             all: None,
+             input_asked: None,
+diff --git a/crates/bae-aex-runner/src/interrupt.rs b/crates/bae-aex-runner/src/interrupt.rs
+new file mode 100644
+index 00000000000..6fcaffa91e4
+--- /dev/null
++++ b/crates/bae-aex-runner/src/interrupt.rs
+@@ -0,0 +1,57 @@
++//! A render can be interrupted by its host. The plug-in's own render thread
++//! polls shared memory directly. A worker thread borrows the signal under a
++//! lock so even a late poll cannot outlive the mapping.
++
++use std::cell::Cell;
++use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
++use std::sync::{Mutex, PoisonError};
++
++thread_local! {
++    static LOCAL: Cell<*const AtomicU8> = const { Cell::new(std::ptr::null()) };
++}
++static SHARED: AtomicPtr<AtomicU8> = AtomicPtr::new(std::ptr::null_mut());
++static WORKERS: Mutex<()> = Mutex::new(());
++
++/// Make the last byte of a frame mapping visible only while it is in use.
++/// A runner handles one request at a time.
++pub fn during<T>(signal: Option<&mut u8>, render: impl FnOnce() -> T) -> T {
++    let Some(signal) = signal else {
++        return render();
++    };
++    struct Reset;
++    impl Drop for Reset {
++        fn drop(&mut self) {
++            LOCAL.set(std::ptr::null());
++            let _guard = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
++            SHARED.store(std::ptr::null_mut(), Ordering::Release);
++        }
++    }
++    let pointer = std::ptr::from_mut(signal).cast::<AtomicU8>();
++    SHARED.store(pointer, Ordering::Release);
++    LOCAL.set(pointer);
++    let _reset = Reset;
++    render()
++}
++
++pub(crate) fn abort() -> i32 {
++    let local = LOCAL.get();
++    let stopped = if !local.is_null() {
++        // SAFETY: this thread is inside during(). The byte is dedicated to
++        // atomic access by both processes. AtomicU8 has alignment one.
++        unsafe { (*local).load(Ordering::Relaxed) != 0 }
++    } else {
++        // No signal during exports or outside a frame. Avoid taking a lock.
++        if SHARED.load(Ordering::Acquire).is_null() {
++            return 0;
++        }
++        let _guard = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
++        let pointer = SHARED.load(Ordering::Acquire);
++        // SAFETY: Reset cannot return the mapping until this lock is released.
++        !pointer.is_null() && unsafe { (*pointer).load(Ordering::Relaxed) != 0 }
++    };
++    if stopped {
++        after_effects_sys::PF_Interrupt_CANCEL as _
++    } else {
++        0
++    }
++}
+diff --git a/crates/bae-aex-runner/src/lib.rs b/crates/bae-aex-runner/src/lib.rs
+index 1b5185d52da..1fdbfdce179 100644
+--- a/crates/bae-aex-runner/src/lib.rs
++++ b/crates/bae-aex-runner/src/lib.rs
+@@ -64,6 +64,7 @@ mod gpu;
+ pub mod host;
+ #[cfg(test)]
+ mod interface;
++pub mod interrupt;
+ mod lens;
+ mod masking;
+ mod opengl;
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index a1f49ed31cc..32af2a60c1d 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -850,6 +850,7 @@ impl State {
+                 mut frame,
+                 others,
+                 shm,
++                cancellable,
+                 comp: _,
+                 mut context,
+             } => {
+@@ -871,10 +872,17 @@ impl State {
+                     None => return Reply::Failed("no frame memory".into()),
+                 };
+                 let layout = FrameLayout::new(&frame, &others);
+-                let reply = if shm.len() < layout.len {
++                let needed = layout.output.end + WORLD_SLACK + usize::from(cancellable);
++                let reply = if shm.len() < needed {
+                     Reply::Failed("the frame does not fit the frame memory".into())
+                 } else {
+-                    let mut regions = regions(&mut shm, &layout).into_iter();
++                    let (pixels, signal) = if cancellable {
++                        let (byte, pixels) = shm.split_last_mut().unwrap();
++                        (pixels, Some(byte))
++                    } else {
++                        (&mut shm[..], None)
++                    };
++                    let mut regions = regions(pixels, &layout).into_iter();
+                     let input = regions.next().unwrap();
+                     let mut input = World {
+                         width: frame.width,
+@@ -926,26 +934,29 @@ impl State {
+                         context: &context,
+                         depth: frame.depth,
+                     };
+-                    let rendered = match self
+-                        .instance(instance, &when, size, kept, around)
+-                        .and_then(|(module, instance)| {
+-                            module.render(
+-                                instance,
+-                                &when,
+-                                &values,
+-                                &mut input,
+-                                &mut other_worlds,
+-                                &mut renders,
+-                                &comp,
+-                                &context,
+-                                &mut output,
+-                            )?;
+-                            Ok((
+-                                instance.take_asked_values(),
+-                                instance.take_unheard(),
+-                                instance.take_moments(),
+-                            ))
+-                        }) {
++                    let result = bae_aex_runner::interrupt::during(signal, || {
++                        self.instance(instance, &when, size, kept, around).and_then(
++                            |(module, instance)| {
++                                module.render(
++                                    instance,
++                                    &when,
++                                    &values,
++                                    &mut input,
++                                    &mut other_worlds,
++                                    &mut renders,
++                                    &comp,
++                                    &context,
++                                    &mut output,
++                                )?;
++                                Ok((
++                                    instance.take_asked_values(),
++                                    instance.take_unheard(),
++                                    instance.take_moments(),
++                                ))
++                            },
++                        )
++                    });
++                    let rendered = match result {
+                         Ok((asked, unheard, moments))
+                             if asked.is_empty() && unheard.is_empty() && moments.is_empty() =>
+                         {
+diff --git a/crates/bae-aex-runner/src/stay.rs b/crates/bae-aex-runner/src/stay.rs
+index 3cd00371994..65e533dee7d 100644
+--- a/crates/bae-aex-runner/src/stay.rs
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -140,15 +140,6 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
+         end(1);
+     });
+     aegp::answers_for_several(true);
+-    let started = general::stay(plugin);
+-    let reply = match started {
+-        Ok(()) => Reply::Stays(Stays {
+-            idle: aegp::has_idle_hooks(),
+-            commands: aegp::commands(),
+-        }),
+-        Err(e) => Reply::Failed(e),
+-    };
+-    general::turn().say(&reply);
+     let mut script = |source: &str| {
+         if general::asks() {
+             return Err("the plug-in waits for another script".into());
+@@ -163,6 +154,17 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
+             None => Err("BAE is gone".into()),
+         }
+     };
++    // The entry point itself may run a script before registering any hooks.
++    // It is not idle time: it needs the answer to finish starting.
++    let started = aegp::with_scripts(&mut script, || general::stay(plugin));
++    let reply = match started {
++        Ok(()) => Reply::Stays(Stays {
++            idle: aegp::has_idle_hooks(),
++            commands: aegp::commands(),
++        }),
++        Err(e) => Reply::Failed(e),
++    };
++    general::turn().say(&reply);
+     // All of it is idle time: AE's functions are there for the plug-in's windows too.
+     aegp::with_idle(None, 0, &mut script, app::run);
+     finish()
+diff --git a/crates/bae-aex-runner/src/using.rs b/crates/bae-aex-runner/src/using.rs
+index a8e3955d532..1cbe5882b10 100644
+--- a/crates/bae-aex-runner/src/using.rs
++++ b/crates/bae-aex-runner/src/using.rs
+@@ -509,6 +509,7 @@ impl Use {
+     fn dialog(&self, action: DialogAction, state: &State) -> Dialog {
+         Dialog {
+             action,
++            interaction: None,
+             instance: 1,
+             owner: 0,
+             at: at(USUAL.time),
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index 997a69af511..99b1261330b 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -1313,7 +1313,7 @@ impl Plugin {
+             Err(e @ (RunnerError::NeedsTimes | RunnerError::NeedsSounds(_))) => Err(e.to_string()),
+             // No fault: FMT Metallic Paint does until its idle hook has made
+             // the layer it needs. The frame is without the effect all the same.
+-            Err(e @ RunnerError::Cancelled) => Err(e.to_string()),
++            Err(e @ (RunnerError::Cancelled | RunnerError::Superseded)) => Err(e.to_string()),
+             Err(e) => {
+                 let now = Instant::now();
+                 let lately = |t: Instant| now.duration_since(t) < CRASH_WINDOW;
+@@ -2139,6 +2139,13 @@ impl AexEffect {
+             .or_else(|| params.value(p.disk_id.0))
+     }
+ 
++    fn has_auxiliary(image: &GpuImage) -> bool {
++        image
++            .channels
++            .as_ref()
++            .is_some_and(|c| !c.info.channels.is_empty())
++    }
++
+     /// What the plug-in is told besides values and pixels: its parameters
+     /// over time, its comp and its layer's masks.
+     fn context(&self, params: &EffectParams<'_>) -> FrameContext {
+@@ -2147,6 +2154,7 @@ impl AexEffect {
+             comp: params.comp.map(|c| comp_info(c, params.scale)),
+             masks: masks(params),
+             same: Vec::new(),
++            auxiliary: Vec::new(),
+             apart: self.own_layers(params).iter().map(|(i, _)| *i).collect(),
+             kept: Self::kept(params),
+             shutter: {
+@@ -3142,6 +3150,11 @@ impl AexEffect {
+                     self.comp(&p, told),
+                     FrameContext {
+                         ahead: !told,
++                        auxiliary: if Self::has_auxiliary(&image) {
++                            vec![0]
++                        } else {
++                            Vec::new()
++                        },
+                         ..self.context(&p)
+                     },
+                 ),
+@@ -3498,6 +3511,10 @@ impl AexEffect {
+         // sent, and the plug-in gets nothing, as in AE.
+         let mut others: Vec<(OtherFrame, Option<GpuImage>)> = Vec::new();
+         let mut same = Vec::new();
++        let mut auxiliary = Vec::new();
++        if Self::has_auxiliary(input) {
++            auxiliary.push(0);
++        }
+         let now = Self::at(params);
+         let other = |at: LayerTime, param: u32, render: Option<LayerRender>, image: GpuImage| {
+             let [w, h] = image.texel_size();
+@@ -3519,6 +3536,9 @@ impl AexEffect {
+                 time: now.time,
+                 scale: now.scale,
+             };
++            if Self::has_auxiliary(&image) {
++                auxiliary.push(param);
++            }
+             others.push(other(at, param, None, image));
+         }
+         if self.reads_times() {
+@@ -3560,6 +3580,7 @@ impl AexEffect {
+         }
+         let mut context = self.context(params);
+         context.same = same;
++        context.auxiliary = auxiliary;
+         let expected = self.listening.lock().at(&params.effect.path, now);
+         if !expected.is_empty() {
+             context.sounds = self.listen(params, &expected).map_err(|e| e.to_string())?;
+@@ -4767,13 +4788,14 @@ impl Effect for AexEffect {
+                 Err(RenderError::Unfinished(e))
+             }
+             Err(e) => {
+-                tracing::warn!("{}: {e}", self.def.name);
+-                // The frame shows the layer without the effect: an export
+-                // says so. A frame given up because nobody wanted it any
+-                // more is not a failure.
+-                if e == RunnerError::Abandoned.to_string() {
++                // Neither a cooperative stop nor a forced one should disable
++                // the plug-in or switch future frames to the built-in effect.
++                if e == RunnerError::Abandoned.to_string()
++                    || e == RunnerError::Superseded.to_string()
++                {
+                     return Ok(input.clone());
+                 }
++                tracing::warn!("{}: {e}", self.def.name);
+                 let own = self.own.as_ref();
+                 let asks = [
+                     LayerDetail::Facts,
+@@ -6191,6 +6213,26 @@ mod tests {
+         assert!(state.crashes.is_empty());
+     }
+ 
++    #[test]
++    fn a_cooperative_stop_keeps_the_runner() {
++        #[cfg(windows)]
++        let program = std::path::Path::new(r"C:\Windows\System32\more.com");
++        #[cfg(not(windows))]
++        let program = std::path::Path::new("/bin/cat");
++        let plugin = unstartable("Superseded");
++        let runner = Runner::start(program).unwrap();
++        let pid = runner.pid();
++        plugin.state.lock().runner = Some(runner);
++        let err = plugin
++            .with_runner(|_| Err::<(), _>(RunnerError::Superseded))
++            .unwrap_err();
++        assert_eq!(err, RunnerError::Superseded.to_string());
++        let state = plugin.state.lock();
++        assert_eq!(state.runner.as_ref().unwrap().pid(), pid);
++        assert!(state.crashes.is_empty());
++        assert!(!state.disabled);
++    }
++
+     /// Three plug-ins warm up at once while twice the room a runner needs is
+     /// free, one at a time below that or when the memory is unknown.
+     #[test]
+diff --git a/crates/bae-aex/src/effect/dialog.rs b/crates/bae-aex/src/effect/dialog.rs
+index 4f012e4db10..45244b4d8c4 100644
+--- a/crates/bae-aex/src/effect/dialog.rs
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -584,6 +584,7 @@ pub fn new_state(name: &str) -> Option<Vec<u8>> {
+     params.layer_bounds = IRect::from_size(1920, 1080);
+     let dialog = Dialog {
+         action: DialogAction::New,
++        interaction: None,
+         instance: 0,
+         owner: 0,
+         at: AexEffect::at(&params),
+@@ -625,10 +626,25 @@ pub(super) fn sound(
+     before: bae_media::Before<'_>,
+ ) -> Result<Vec<f32>, String> {
+     let no_window = || None;
+-    let done = run_with(stage, request, 0, |_| {}, no_window, None, before)?;
++    let done = run_with(stage, request, 0.into(), |_| {}, no_window, None, before)?;
+     Ok(done.sound)
+ }
+ 
++/// Window and tool when the UI dispatched the request.
++pub struct Window {
++    pub owner: usize,
++    pub selection: bool,
++}
++
++impl From<usize> for Window {
++    fn from(owner: usize) -> Self {
++        Self {
++            owner,
++            selection: false,
++        }
++    }
++}
++
+ /// Called off the event loop on the document snapshot taken at the click.
+ /// A dialog never borrows a render runner, its lock, or its watchdog.
+ /// `renderer`: draws the layer once the plug-in asks for it; `None`: there is nothing to draw
+@@ -640,20 +656,33 @@ pub fn run<'r>(
+     foreground: impl FnOnce(u32),
+     renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
+     base: Option<std::path::PathBuf>,
++) -> Result<Changes, String> {
++    run_in_window(stage, request, owner.into(), foreground, renderer, base)
++}
++
++/// Like [`run`], with the tool captured before the worker started.
++pub fn run_in_window<'r>(
++    stage: &Stage,
++    request: Request,
++    window: Window,
++    foreground: impl FnOnce(u32),
++    renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
++    base: Option<std::path::PathBuf>,
+ ) -> Result<Changes, String> {
+     let silence = &mut |_, _| Vec::new();
+-    run_with(stage, request, owner, foreground, renderer, base, silence)
++    run_with(stage, request, window, foreground, renderer, base, silence)
+ }
+ 
+ fn run_with<'r>(
+     stage: &Stage,
+     request: Request,
+-    owner: usize,
++    window: Window,
+     foreground: impl FnOnce(u32),
+     renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
+     base: Option<std::path::PathBuf>,
+     before: bae_media::Before<'_>,
+ ) -> Result<Changes, String> {
++    let Window { owner, selection } = window;
+     let Request {
+         effect,
+         time,
+@@ -757,6 +786,10 @@ fn run_with<'r>(
+     let mut layer = AexEffect::layer(&params);
+     layer.to_world = Some(layers[index].world.to_cols_array_2d());
+     let previous = controls(stage, &effect);
++    let interaction = Some(bae_aex_host::ipc::Interaction {
++        enabled: instance.enabled,
++        selection,
++    });
+     let instance = {
+         use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+         // AE has a context for each panel the effect is shown in.
+@@ -769,6 +802,7 @@ fn run_with<'r>(
+     }
+     let dialog = Dialog {
+         action,
++        interaction,
+         instance,
+         owner,
+         layer,
+diff --git a/crates/bae-aex/src/stay.rs b/crates/bae-aex/src/stay.rs
+index 0426d46d2ad..cf283de5882 100644
+--- a/crates/bae-aex/src/stay.rs
++++ b/crates/bae-aex/src/stay.rs
+@@ -538,7 +538,11 @@ fn started(
+             true => bae_aex_host::windows::unseen_owner(),
+             false => owner,
+         };
+-        Ok((runner.stay(path, owner)?, runner))
++        let stays = runner.stay_with_scripts(path, owner, |asked| {
++            let name = path.file_stem().unwrap_or_default().to_string_lossy();
++            crate::effect::scripts::run(&name, asked)
++        })?;
++        Ok((stays, runner))
+     };
+     match start(known) {
+         Ok((stays, runner)) if stays.idle && runner.is_unseen() => {
+@@ -547,6 +551,9 @@ fn started(
+         }
+         // It asks something, and the user wants to see it.
+         Err(RunnerError::Unseen) => start(false),
++        // The discovery process did not execute any script. This is the one
++        // which will keep running if the plug-in registers an idle hook.
++        Err(RunnerError::NeedsStartupScript) => start(true),
+         done => done,
+     }
+ }
+diff --git a/docs/reference/ae/plugin-interface.tsv b/docs/reference/ae/plugin-interface.tsv
+index 6528d6ecc66..31c3f9c2b20 100644
+--- a/docs/reference/ae/plugin-interface.tsv
++++ b/docs/reference/ae/plugin-interface.tsv
+@@ -1,5 +1,5 @@
+ 类	属于	AE 26 给的版本	名字	BAE	怎么回应	在哪（crates/bae-aex-runner/src）	测试	和 AE 26.2.1 比过
+-接口函数	AE Plugin Helper Suite	1	PF_GetCurrentTool	和 AE 不同	永远答“选取工具”	host/events.rs:83		
++接口函数	AE Plugin Helper Suite	1	PF_GetCurrentTool	一半	交互时选取工具答 1，其他工具或未知状态返回 515、清零并记名	host/events.rs:82	有	量过
+ 接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalContextFromInstanceContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+ 接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromRenderContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+ 接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromQueryContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+@@ -180,9 +180,9 @@
+ 接口函数	AEGP Effect Suite	4 5	AEGP_RemoveEffectMask	做了		aegp/idle_effects.rs:367	有	量过
+ 接口函数	AEGP Effect Suite	4 5	AEGP_SetEffectMask	一半	BAE 的效果只能限在一张蒙版里；不给那个属性的流	aegp/idle_effects.rs:379	有	量过
+ 接口函数	AEGP Effect Suite	5	AEGP_GetIsInternalEffect	做了		aegp.rs:1826	有	量过
+-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	假装成功	收下，这种文件导入不了（日志写一句）	aegp/register.rs:189	有	量过
+-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	假装成功	收下，这种文件导入不了	aegp/register.rs:211		
+-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	假装成功	收下，这种文件导入不了，回调永远不会被叫	aegp/register.rs:221		
++接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	一半	保存名称，分配独立的正编号，不能据此导入文件	aegp/register.rs:193	有	量过
++接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	没做	不能注册文件类型，返回 515，日志写函数名	aegp/register.rs:223	有	
++接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	没做	不能使用导入回调，返回 515，日志写函数名	aegp/register.rs:241	有	
+ 接口函数	AEGP File Import Manager Suite	3 4	AEGP_SetImportedItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+ 接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+ 接口函数	AEGP Footage Suite	11	AEGP_GetMainFootageFromItem	做了		aegp/footage.rs:188	有	量过
+@@ -317,7 +317,7 @@
+ 接口函数	AEGP Item Suite	11 13 14	AEGP_GetItemMRUView	做了		aegp/pictures.rs:407		
+ 接口函数	AEGP Item View Suite	1	AEGP_GetItemViewPlaybackTime	一半	播放时不问插件，所以永远答“没在播放”	aegp/pictures.rs:436		
+ 接口函数	AEGP Iterate Suite	1 2	AEGP_GetNumThreads	做了		aegp/iterate.rs:8	有	
+-接口函数	AEGP Iterate Suite	1 2	AEGP_IterateGeneric	做了		host.rs:4622	有	
++接口函数	AEGP Iterate Suite	1 2	AEGP_IterateGeneric	做了		host.rs:4657	有	
+ 接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetStreamNumKFs	做了		aegp/keyframes.rs:38		量过
+ 接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_GetKeyframeTime	做了		aegp/keyframes.rs:157		量过
+ 接口函数	AEGP Keyframe Suite	1 2 3 4 5	AEGP_InsertKeyframe	做了		aegp/keys_idle.rs:444	有	量过
+@@ -483,8 +483,8 @@
+ 接口函数	AEGP Output Module Suite	4	AEGP_SetPostRenderAction	做了		aegp/queue.rs		
+ 接口函数	AEGP Output Module Suite	4	AEGP_GetEnabledOutputs	做了		aegp/queue.rs	有	
+ 接口函数	AEGP Output Module Suite	4	AEGP_SetEnabledOutputs	做了		aegp/queue.rs		
+-接口函数	AEGP Output Module Suite	4	AEGP_GetOutputChannels	做了		host.rs:3271	有	
+-接口函数	AEGP Output Module Suite	4	AEGP_SetOutputChannels	做了		host.rs:3299	有	
++接口函数	AEGP Output Module Suite	4	AEGP_GetOutputChannels	做了		host.rs:3275	有	
++接口函数	AEGP Output Module Suite	4	AEGP_SetOutputChannels	做了		host.rs:3303	有	
+ 接口函数	AEGP Output Module Suite	4	AEGP_GetStretchInfo	做了		aegp/queue.rs:377	有	
+ 接口函数	AEGP Output Module Suite	4	AEGP_SetStretchInfo	做了		aegp/queue.rs:405		
+ 接口函数	AEGP Output Module Suite	4	AEGP_GetCropInfo	做了		aegp/queue.rs:419		
+@@ -556,16 +556,16 @@
+ 接口函数	AEGP QueryXform Suite	4	AEGP_QuerySetData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+ 接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	一半	通用插件的会叫；效果自己登记的不叫（日志说一次）	aegp/menus.rs:131	有	
+ 接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	一半	通用插件的会叫；效果自己登记的不叫（日志说一次）	aegp/menus.rs:154	有	
+-接口函数	AEGP Register Suite	6	AEGP_RegisterDeathHook	做了		aegp/register.rs:37		
+-接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
+-接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
+-接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
+-接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
+-接口函数	AEGP Register Suite	6	AEGP_RegisterIO	假装成功	收下，它认识的文件格式导入不了、导不出（日志写一句）	aegp/register.rs:82		
++接口函数	AEGP Register Suite	6	AEGP_RegisterDeathHook	做了		aegp/register.rs:36		
++接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:53		
++接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:53		
++接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:53		
++接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	没做	不能注册三维渲染器，返回 515，日志写函数名	aegp/register.rs:62	有	
++接口函数	AEGP Register Suite	6	AEGP_RegisterIO	假装成功	收下，它认识的文件格式导入不了、导不出（日志写一句）	aegp/register.rs:84		
+ 接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑	aegp/script.rs:191	有	
+-接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:95		
+-接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
+-接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:111		
++接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	没做	不能注册跟踪器，返回 515，日志写函数名	aegp/register.rs:97	有	
++接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	没做	不能注册交互式三维渲染器，返回 515，日志写函数名	aegp/register.rs:62	有	
++接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:112		
+ 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/dynamic.rs:26		
+ 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/render.rs:505	有	
+ 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_NewFromItem	做了		aegp/dynamic.rs:26	有	量过
+@@ -574,7 +574,7 @@
+ 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetTime	做了		aegp/render.rs:583	有	
+ 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTime	做了		aegp/render.rs	有	
+ 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetTimeStep	做了		aegp/item_sound.rs:103		
+-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTimeStep	做了		aegp/script.rs:562	有	
++接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTimeStep	做了		aegp/script.rs:582	有	
+ 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetFieldRender	一半	记得住，画的时候不看	aegp/pictures.rs:385		
+ 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetFieldRender	一半	记得住，画的时候不看	aegp/pictures.rs:369		
+ 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetWorldType	做了		aegp/render.rs:903		
+@@ -597,7 +597,7 @@
+ 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNumOutputModulesForRQItem	做了		aegp/render.rs:583	有	
+ 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetRenderState	做了		aegp/render.rs	有	
+ 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_SetRenderState	做了		aegp/item_sound.rs:103		
+-接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetStartedTime	做了		aegp/script.rs:562	有	
++接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetStartedTime	做了		aegp/script.rs:582	有	
+ 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetElapsedTime	做了		aegp/pictures.rs:385		
+ 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetLogType	做了		aegp/pictures.rs:369		
+ 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_SetLogType	做了		aegp/render.rs:903		
+@@ -614,7 +614,7 @@
+ 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetReceiptWorld	做了		aegp/render.rs:583	有	
+ 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetRenderedRegion	做了		aegp/render.rs	有	
+ 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_IsRenderedFrameSufficient	做了		aegp/item_sound.rs:103	有	量过
+-接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderNewItemSoundData	一半	画帧时不给	aegp/script.rs:562	有	
++接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderNewItemSoundData	一半	画帧时不给	aegp/script.rs:582	有	
+ 接口函数	AEGP Render Suite	2 3 5 8	AEGP_GetCurrentTimestamp	做了		aegp/pictures.rs:385	有	量过
+ 接口函数	AEGP Render Suite	2 3 5 8	AEGP_HasItemChangedSinceTimestamp	做了		aegp/pictures.rs:369	有	量过
+ 接口函数	AEGP Render Suite	2 3 5 8	AEGP_IsItemWorthwhileToRender	做了		aegp/render.rs:903	有	量过
+@@ -693,7 +693,7 @@
+ 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_StartUndoGroup	做了		aegp.rs:3240		
+ 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_EndUndoGroup	做了		aegp.rs:3253		
+ 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_RegisterWithAEGP	做了		aegp.rs:3270		量过
+-接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetMainHWND	做了		host/dialog.rs:122		
++接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetMainHWND	做了		host/dialog.rs:126		
+ 接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_ShowHideAllFloaters	没做	不能切换浮动面板的显隐，返回 515，日志写函数名	aegp/application.rs:246	有	
+ 接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalGetForeColor	做了		aegp/application.rs:77	有	量过
+ 接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalGetBackColor	做了		aegp/application.rs:77	有	量过
+@@ -707,17 +707,17 @@
+ 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_ConvertFpLongToHSFRatio	做了		aegp/application.rs:190	有	量过
+ 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_ConvertHSFRatioToFpLong	做了		aegp/application.rs:206	有	量过
+ 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_CauseIdleRoutinesToBeCalled	做了		aegp/application.rs:225	有	量过
+-接口函数	AEGP Utility Suite	7 10 11 13	AEGP_GetSuppressInteractiveUI	做了		aegp/register.rs:323	有	量过
++接口函数	AEGP Utility Suite	7 10 11 13	AEGP_GetSuppressInteractiveUI	做了		aegp/register.rs:342	有	量过
+ 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_WriteToOSConsole	做了		aegp/application.rs:230	有	量过
+ 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_WriteToDebugLog	做了		aegp/application.rs:235	有	量过
+ 接口函数	AEGP Utility Suite	10 11 13	AEGP_GetLastErrorMessage	做了		aegp/application.rs:49	有	量过
+ 接口函数	AEGP Utility Suite	10 11 13	AEGP_IsScriptingAvailable	做了		aegp/application.rs:124	有	量过
+ 接口函数	AEGP Utility Suite	10 11 13	AEGP_ExecuteScript	做了		aegp/script.rs:418	有	量过
+ 接口函数	AEGP Utility Suite	10 11 13	AEGP_HostIsActivated	做了		aegp/application.rs:140	有	量过
+-接口函数	AEGP Utility Suite	10 11 13	AEGP_GetPluginPlatformRef	做了		aegp/register.rs:301		
++接口函数	AEGP Utility Suite	10 11 13	AEGP_GetPluginPlatformRef	做了		aegp/register.rs:320		
+ 接口函数	AEGP Utility Suite	11 13	AEGP_UpdateFontList	做了	不用做事：BAE 自己会看到新装的字体	aegp/application.rs:251	有	量过
+ 接口函数	AEGP Utility Suite	13	AEGP_ReportInfoUnicode	做了		aegp/application.rs:41		
+-接口函数	AEGP Utility Suite	13	AEGP_GetPluginPaths	做了		aegp/register.rs:266		
++接口函数	AEGP Utility Suite	13	AEGP_GetPluginPaths	做了		aegp/register.rs:285		
+ 接口函数	AEGP World Suite	1 2 3	AEGP_New	做了			有	量过
+ 接口函数	AEGP World Suite	1 2 3	AEGP_Dispose	做了		aegp/pictures.rs:104	有	量过
+ 接口函数	AEGP World Suite	1 2 3	AEGP_GetType	做了			有	
+@@ -746,7 +746,7 @@
+ 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStepActiveItem	做了		host.rs:693		
+ 接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	做了		host.rs:714		
+ 接口函数	PF AE Adv Item Suite	1	PF_ForceRerender	做了		host.rs:718		
+-接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	和 AE 不同	永远答“开着”	host.rs:727	有	
++接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	一半	当前事件按实例的效果开关回答，无当前上下文或句柄不符返回 515、清零并记名	host.rs:727	有	
+ 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimeActiveItem	做了		aegp/times.rs:117	有	量过
+ 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTime	做了		aegp/times.rs:134	有	量过
+ 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimePlus	做了		aegp/times.rs:147	有	量过
+@@ -814,15 +814,15 @@
+ 接口函数	PF ColorParamSuite	1	PF_GetFloatingPointColorFromColorDef	做了		param_utils.rs:513	有	量过
+ 接口函数	PF Effect Custom UI Suite	1 2	PF_GetDrawingReference	做了		drawbot.rs:175	有	
+ 接口函数	PF Effect Custom UI Suite	2	PF_GetContextAsyncManager	做了		aegp/later.rs:99		
+-接口函数	PF Effect Sequence Data Suite	1	PF_GetConstSequenceData	做了		host.rs:3015		量过
++接口函数	PF Effect Sequence Data Suite	1	PF_GetConstSequenceData	做了		host.rs:3019		量过
+ 接口函数	PF Effect UI Suite	1	PF_SetOptionsButtonName	做了		host.rs:662		
+-接口函数	PF Fill Matte Suite	2	fill	做了		host.rs:3555	有	量过
+-接口函数	PF Fill Matte Suite	2	fill16	做了		host.rs:3578		量过
+-接口函数	PF Fill Matte Suite	2	fill_float	做了		host.rs:3601		量过
+-接口函数	PF Fill Matte Suite	2	premultiply	做了		host.rs:4800	有	
+-接口函数	PF Fill Matte Suite	2	premultiply_color	做了		host.rs:4852		
+-接口函数	PF Fill Matte Suite	2	premultiply_color16	做了		host.rs:4877		
+-接口函数	PF Fill Matte Suite	2	premultiply_color_float	做了		host.rs:4902	有	
++接口函数	PF Fill Matte Suite	2	fill	做了		host.rs:3559	有	量过
++接口函数	PF Fill Matte Suite	2	fill16	做了		host.rs:3582		量过
++接口函数	PF Fill Matte Suite	2	fill_float	做了		host.rs:3605		量过
++接口函数	PF Fill Matte Suite	2	premultiply	做了		host.rs:4835	有	
++接口函数	PF Fill Matte Suite	2	premultiply_color	做了		host.rs:4887		
++接口函数	PF Fill Matte Suite	2	premultiply_color16	做了		host.rs:4912		
++接口函数	PF Fill Matte Suite	2	premultiply_color_float	做了		host.rs:4937	有	
+ 接口函数	PF GPU Device Suite	1	GetDeviceCount	做了		gpu.rs:264		
+ 接口函数	PF GPU Device Suite	1	GetDeviceInfo	做了		gpu.rs:277		
+ 接口函数	PF GPU Device Suite	1	AcquireExclusiveDeviceAccess	做了	不用做事：没有要清、要锁的	gpu.rs:295		
+@@ -871,9 +871,9 @@
+ 接口函数	PF Path Query Suite	1	PF_PathInfo	做了		paths.rs:70		
+ 接口函数	PF Path Query Suite	1	PF_CheckoutPath	做了		paths.rs:89	有	量过
+ 接口函数	PF Path Query Suite	1	PF_CheckinPath	做了		paths.rs:127	有	
+-接口函数	PF Pixel Data Suite	1 2	get_pixel_data8	做了		host.rs:4993	有	量过
+-接口函数	PF Pixel Data Suite	1 2	get_pixel_data16	做了		host.rs:5002	有	量过
+-接口函数	PF Pixel Data Suite	1 2	get_pixel_data_float	做了		host.rs:5011	有	
++接口函数	PF Pixel Data Suite	1 2	get_pixel_data8	做了		host.rs:5028	有	量过
++接口函数	PF Pixel Data Suite	1 2	get_pixel_data16	做了		host.rs:5037	有	量过
++接口函数	PF Pixel Data Suite	1 2	get_pixel_data_float	做了		host.rs:5046	有	
+ 接口函数	PF Pixel Data Suite	2	get_pixel_data_float_gpu	做了				
+ 接口函数	PF Pixel Format Suite		AddSupportedPixelFormat	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
+ 接口函数	PF Pixel Format Suite		ClearSupportedPixelFormats	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
+@@ -940,49 +940,49 @@
+ 接口函数	PF Utility Suite		IsMediaTrimmed	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
+ 接口函数	PF Utility Suite		IsTrackEmpty	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
+ 接口函数	PF Utility Suite		IsTrackItemEffectAppliedToSynthetic	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
+-接口函数	PF World Suite	1	new_world	做了		host.rs:755	有	量过
+-接口函数	PF World Suite	1	dispose_world	做了		host.rs:771	有	量过
++接口函数	PF World Suite	1	new_world	做了		host.rs:757	有	量过
++接口函数	PF World Suite	1	dispose_world	做了		host.rs:773	有	量过
+ 接口函数	PF World Suite	2	PF_NewWorld	做了		host.rs:621	有	量过
+ 接口函数	PF World Suite	2	PF_DisposeWorld	做了		host.rs:636	有	量过
+ 接口函数	PF World Suite	2	PF_GetPixelFormat	做了		host.rs:644		量过
+-接口函数	PF World Transform Suite	1	composite_rect	做了		host.rs:4400		
+-接口函数	PF World Transform Suite	1	blend	做了		host.rs:4145	有	量过
+-接口函数	PF World Transform Suite	1	convolve	做了		host.rs:4238	有	
+-接口函数	PF World Transform Suite	1	copy	做了		host.rs:3483	有	量过
+-接口函数	PF World Transform Suite	1	copy_hq	做了		host.rs:3501	有	量过
+-接口函数	PF World Transform Suite	1	transfer_rect	做了		host.rs:4357	有	量过
+-接口函数	PF World Transform Suite	1	transform_world	做了		host.rs:4049	有	
+-接口函数	SP Basic Suite	4	AcquireSuite	做了		host.rs:892	有	
+-接口函数	SP Basic Suite	4	ReleaseSuite	做了		host.rs:931	有	
+-接口函数	SP Basic Suite	4	IsEqual	做了		host.rs:940		
+-接口函数	SP Basic Suite	4	AllocateBlock	做了		host.rs:945		
+-接口函数	SP Basic Suite	4	FreeBlock	做了		host.rs:951		
+-接口函数	SP Basic Suite	4	ReallocateBlock	做了		host.rs:957		
+-接口函数	SP Basic Suite	4	Undefined	做了		host.rs:967		
+-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4443		
+-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4459		
+-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	和 AE 不同	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）	host.rs:4459		
++接口函数	PF World Transform Suite	1	composite_rect	做了		host.rs:4404		
++接口函数	PF World Transform Suite	1	blend	做了		host.rs:4149	有	量过
++接口函数	PF World Transform Suite	1	convolve	做了		host.rs:4242	有	
++接口函数	PF World Transform Suite	1	copy	做了		host.rs:3487	有	量过
++接口函数	PF World Transform Suite	1	copy_hq	做了		host.rs:3505	有	量过
++接口函数	PF World Transform Suite	1	transfer_rect	做了		host.rs:4361	有	量过
++接口函数	PF World Transform Suite	1	transform_world	做了		host.rs:4053	有	
++接口函数	SP Basic Suite	4	AcquireSuite	做了		host.rs:894	有	
++接口函数	SP Basic Suite	4	ReleaseSuite	做了		host.rs:933	有	
++接口函数	SP Basic Suite	4	IsEqual	做了		host.rs:942		
++接口函数	SP Basic Suite	4	AllocateBlock	做了		host.rs:947		
++接口函数	SP Basic Suite	4	FreeBlock	做了		host.rs:953		
++接口函数	SP Basic Suite	4	ReallocateBlock	做了		host.rs:959		
++接口函数	SP Basic Suite	4	Undefined	做了		host.rs:969		
++接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	一半	渲染时图层有附加通道就返回 515、数量清零并记名，其余答零	host.rs:4466		量过
++接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	一半	无通道时查索引 0 返回 9985，渲染时有附加通道返回 515。两者都清除找到标志并记名	host.rs:4482		量过
++接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	一半	渲染时图层有附加通道就返回 515、清除找到标志并记名，其余答未找到	host.rs:4482		量过
+ 接口函数	PF AE Channel Suite	1	PF_CheckoutLayerChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+ 接口函数	PF AE Channel Suite	1	PF_CheckinLayerChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+-接口函数	PF ANSI Suite	1	atan	做了		host.rs:5306		
+-接口函数	PF ANSI Suite	1	atan2	做了		host.rs:5307		
+-接口函数	PF ANSI Suite	1	ceil	做了		host.rs:5308	有	
+-接口函数	PF ANSI Suite	1	cos	做了		host.rs:5309	有	
+-接口函数	PF ANSI Suite	1	exp	做了		host.rs:5310	有	
+-接口函数	PF ANSI Suite	1	fabs	做了		host.rs:5311		
+-接口函数	PF ANSI Suite	1	floor	做了		host.rs:5312		
+-接口函数	PF ANSI Suite	1	fmod	做了		host.rs:5313		
+-接口函数	PF ANSI Suite	1	hypot	做了		host.rs:5314	有	
+-接口函数	PF ANSI Suite	1	log	做了		host.rs:5315	有	
+-接口函数	PF ANSI Suite	1	log10	做了		host.rs:5316		
+-接口函数	PF ANSI Suite	1	pow	做了		host.rs:5317		
+-接口函数	PF ANSI Suite	1	sin	做了		host.rs:5318	有	
+-接口函数	PF ANSI Suite	1	sqrt	做了		host.rs:5319		
+-接口函数	PF ANSI Suite	1	tan	做了		host.rs:5320	有	
+-接口函数	PF ANSI Suite	1	sprintf	做了		host.rs:5323		
+-接口函数	PF ANSI Suite	1	strcpy	做了		host.rs:5324		
+-接口函数	PF ANSI Suite	1	asin	做了		host.rs:5321		
+-接口函数	PF ANSI Suite	1	acos	做了		host.rs:5322		
++接口函数	PF ANSI Suite	1	atan	做了		host.rs:5341		
++接口函数	PF ANSI Suite	1	atan2	做了		host.rs:5342		
++接口函数	PF ANSI Suite	1	ceil	做了		host.rs:5343	有	
++接口函数	PF ANSI Suite	1	cos	做了		host.rs:5344	有	
++接口函数	PF ANSI Suite	1	exp	做了		host.rs:5345	有	
++接口函数	PF ANSI Suite	1	fabs	做了		host.rs:5346		
++接口函数	PF ANSI Suite	1	floor	做了		host.rs:5347		
++接口函数	PF ANSI Suite	1	fmod	做了		host.rs:5348		
++接口函数	PF ANSI Suite	1	hypot	做了		host.rs:5349	有	
++接口函数	PF ANSI Suite	1	log	做了		host.rs:5350	有	
++接口函数	PF ANSI Suite	1	log10	做了		host.rs:5351		
++接口函数	PF ANSI Suite	1	pow	做了		host.rs:5352		
++接口函数	PF ANSI Suite	1	sin	做了		host.rs:5353	有	
++接口函数	PF ANSI Suite	1	sqrt	做了		host.rs:5354		
++接口函数	PF ANSI Suite	1	tan	做了		host.rs:5355	有	
++接口函数	PF ANSI Suite	1	sprintf	做了		host.rs:5358		
++接口函数	PF ANSI Suite	1	strcpy	做了		host.rs:5359		
++接口函数	PF ANSI Suite	1	asin	做了		host.rs:5356		
++接口函数	PF ANSI Suite	1	acos	做了		host.rs:5357		
+ 接口函数	PF Color16 Suite	1	RGBtoHLS	做了		color.rs:216	有	量过
+ 接口函数	PF Color16 Suite	1	HLStoRGB	做了		color.rs:233	有	量过
+ 接口函数	PF Color16 Suite	1	RGBtoYIQ	做了		color.rs:250	有	量过
+@@ -997,15 +997,15 @@
+ 接口函数	PF Sampling16 Suite	1	nn_sample16	做了		host.rs	有	量过
+ 接口函数	PF Sampling16 Suite	1	subpixel_sample16	做了		host.rs		量过
+ 接口函数	PF Sampling16 Suite	1	area_sample16	做了		host.rs	有	量过
+-接口函数	PF Iterate8 Suite	1 2	iterate	做了		host.rs:3154	有	量过
++接口函数	PF Iterate8 Suite	1 2	iterate	做了		host.rs:3158	有	量过
+ 接口函数	PF Iterate8 Suite	1 2	iterate_origin	做了		host.rs	有	量过
+-接口函数	PF Iterate8 Suite	1 2	iterate_lut	做了		host.rs:4565		量过
++接口函数	PF Iterate8 Suite	1 2	iterate_lut	做了		host.rs:4600		量过
+ 接口函数	PF Iterate8 Suite	1 2	iterate_origin_non_clip_src	做了		host.rs	有	量过
+-接口函数	PF Iterate8 Suite	1 2	iterate_generic	做了		host.rs:4622		量过
+-接口函数	PF iterate16 Suite	1 2	iterate	做了		host.rs:3154	有	量过
++接口函数	PF Iterate8 Suite	1 2	iterate_generic	做了		host.rs:4657		量过
++接口函数	PF iterate16 Suite	1 2	iterate	做了		host.rs:3158	有	量过
+ 接口函数	PF iterate16 Suite	1 2	iterate_origin	做了		host.rs	有	量过
+ 接口函数	PF iterate16 Suite	1 2	iterate_origin_non_clip_src	做了		host.rs	有	量过
+-接口函数	PF iterateFloat Suite	1 2	iterate	做了		host.rs:3154	有	量过
++接口函数	PF iterateFloat Suite	1 2	iterate	做了		host.rs:3158	有	量过
+ 接口函数	PF iterateFloat Suite	1 2	iterate_origin	做了		host.rs	有	量过
+ 接口函数	PF iterateFloat Suite	1 2	iterate_origin_non_clip_src	做了		host.rs	有	量过
+ 接口函数	AE Plugin Helper Suite2		PF_ParseClipboard	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
+@@ -1110,7 +1110,7 @@
+ 参数标志	PF_ParamFlag		PF_ParamFlag_SUPERVISE	做了			有	
+ 参数标志	PF_ParamFlag		PF_ParamFlag_START_COLLAPSED	做了				
+ 参数标志	PF_ParamFlag		PF_ParamFlag_USE_VALUE_FOR_OLD_PROJECTS	做了				
+-参数标志	PF_ParamFlag		PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	假装成功	读了没用上（Premiere 用）			
++参数标志	PF_ParamFlag		PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	一半	保留标志，同一普通层的图层参数取图不受该标志影响。其他素材未测		有	量过
+ 参数标志	PF_ParamFlag		PF_ParamFlag_EXCLUDE_FROM_HAVE_INPUTS_CHANGED	做了				
+ 参数标志	PF_ParamFlag		PF_ParamFlag_SKIP_REVEAL_WHEN_UNHIDDEN	做了				
+ 参数标志	PF_ParamFlag		PF_ParamFlag_unused1	做了				
+@@ -1181,7 +1181,7 @@
+ 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_GPU_RENDER_F32	做了				
+ 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_THREADED_RENDERING	做了				
+ 输出标志	PF_OutFlag2		PF_OutFlag2_MUTABLE_RENDER_SEQUENCE_DATA_SLOWER	做了				
+-输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING	假装成功	读了没用上：没有 DirectX 12			
++输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING	做了			有	
+ 输入标志	PF_InFlag		PF_InFlag_PROJECT_IS_RENDER_ONLY	做了				量过
+ 事件	PF_Event		PF_Event_NEW_CONTEXT	做了			有	
+ 事件	PF_Event		PF_Event_ACTIVATE	做了			有	
+@@ -1271,7 +1271,7 @@
+ 回调	in_data->inter		checkout_param	做了			有	
+ 回调	in_data->inter		checkin_param	做了			有	
+ 回调	in_data->inter		add_param	做了			有	
+-回调	in_data->inter		abort	和 AE 不同	永远答“继续”：用户取消时插件不会停（BAE 直接不要这一帧）			
++回调	in_data->inter		abort	一半	渲染时可收到宿主的取消信号，其他命令仍答继续		有	量过
+ 回调	in_data->inter		progress	做了	BAE 没有单帧的进度条			
+ 回调	in_data->inter		register_ui	做了			有	
+ 回调	in_data->inter		checkout_layer_audio	做了			有	量过
+@@ -1282,21 +1282,21 @@
+ 回调	in_data->utils		area_sample	做了		host.rs	有	量过
+ 回调	in_data->utils		get_batch_func_is_deprecated	做了	手册写明停用			
+ 回调	in_data->utils		end_sampling	做了	不用准备	paths.rs:506		
+-回调	in_data->utils		composite_rect	做了		host.rs:4400		
+-回调	in_data->utils		blend	做了		host.rs:4145	有	量过
+-回调	in_data->utils		convolve	做了		host.rs:4238	有	
+-回调	in_data->utils		copy	做了		host.rs:3483	有	量过
+-回调	in_data->utils		fill	做了		host.rs:3555	有	量过
++回调	in_data->utils		composite_rect	做了		host.rs:4404		
++回调	in_data->utils		blend	做了		host.rs:4149	有	量过
++回调	in_data->utils		convolve	做了		host.rs:4242	有	
++回调	in_data->utils		copy	做了		host.rs:3487	有	量过
++回调	in_data->utils		fill	做了		host.rs:3559	有	量过
+ 回调	in_data->utils		gaussian_kernel	做了			有	量过
+-回调	in_data->utils		iterate	做了		host.rs:3154	有	量过
+-回调	in_data->utils		premultiply	做了		host.rs:4800	有	
+-回调	in_data->utils		premultiply_color	做了		host.rs:4852		
+-回调	in_data->utils		new_world	做了		host.rs:755	有	量过
+-回调	in_data->utils		dispose_world	做了		host.rs:771	有	量过
++回调	in_data->utils		iterate	做了		host.rs:3158	有	量过
++回调	in_data->utils		premultiply	做了		host.rs:4835	有	
++回调	in_data->utils		premultiply_color	做了		host.rs:4887		
++回调	in_data->utils		new_world	做了		host.rs:757	有	量过
++回调	in_data->utils		dispose_world	做了		host.rs:773	有	量过
+ 回调	in_data->utils		iterate_origin	做了		host.rs	有	量过
+-回调	in_data->utils		iterate_lut	做了		host.rs:4565		量过
+-回调	in_data->utils		transfer_rect	做了		host.rs:4357	有	量过
+-回调	in_data->utils		transform_world	做了		host.rs:4049	有	
++回调	in_data->utils		iterate_lut	做了		host.rs:4600		量过
++回调	in_data->utils		transfer_rect	做了		host.rs:4361	有	量过
++回调	in_data->utils		transform_world	做了		host.rs:4053	有	
+ 回调	in_data->utils		host_new_handle	做了		host.rs:432	有	
+ 回调	in_data->utils		host_lock_handle	做了		host.rs:436	有	
+ 回调	in_data->utils		host_unlock_handle	做了		host.rs:441		
+@@ -1308,36 +1308,36 @@
+ 回调	in_data->utils		get_platform_data	做了			有	量过
+ 回调	in_data->utils		host_get_handle_size	做了		host.rs:448	有	
+ 回调	in_data->utils		iterate_origin_non_clip_src	做了		host.rs	有	量过
+-回调	in_data->utils		iterate_generic	做了		host.rs:4622		量过
++回调	in_data->utils		iterate_generic	做了		host.rs:4657		量过
+ 回调	in_data->utils		host_resize_handle	做了		host.rs:453	有	
+ 回调	in_data->utils		subpixel_sample16	做了		host.rs		量过
+ 回调	in_data->utils		area_sample16	做了		host.rs	有	量过
+-回调	in_data->utils		fill16	做了		host.rs:3578		量过
+-回调	in_data->utils		premultiply_color16	做了		host.rs:4877		
++回调	in_data->utils		fill16	做了		host.rs:3582		量过
++回调	in_data->utils		premultiply_color16	做了		host.rs:4912		
+ 回调	in_data->utils		iterate16	做了			有	量过
+ 回调	in_data->utils		iterate_origin16	做了				量过
+ 回调	in_data->utils		iterate_origin_non_clip_src16	做了				量过
+-回调	in_data->utils		get_pixel_data8	做了		host.rs:4993	有	量过
+-回调	in_data->utils		get_pixel_data16	做了		host.rs:5002	有	量过
+-回调	in_data->utils->ansi		atan	做了		host.rs:5306		
+-回调	in_data->utils->ansi		atan2	做了		host.rs:5307		
+-回调	in_data->utils->ansi		ceil	做了		host.rs:5308	有	
+-回调	in_data->utils->ansi		cos	做了		host.rs:5309	有	
+-回调	in_data->utils->ansi		exp	做了		host.rs:5310	有	
+-回调	in_data->utils->ansi		fabs	做了		host.rs:5311		
+-回调	in_data->utils->ansi		floor	做了		host.rs:5312		
+-回调	in_data->utils->ansi		fmod	做了		host.rs:5313		
+-回调	in_data->utils->ansi		hypot	做了		host.rs:5314	有	
+-回调	in_data->utils->ansi		log	做了		host.rs:5315	有	
+-回调	in_data->utils->ansi		log10	做了		host.rs:5316		
+-回调	in_data->utils->ansi		pow	做了		host.rs:5317		
+-回调	in_data->utils->ansi		sin	做了		host.rs:5318	有	
+-回调	in_data->utils->ansi		sqrt	做了		host.rs:5319		
+-回调	in_data->utils->ansi		tan	做了		host.rs:5320	有	
+-回调	in_data->utils->ansi		sprintf	做了		host.rs:5323		
+-回调	in_data->utils->ansi		strcpy	做了		host.rs:5324		
+-回调	in_data->utils->ansi		asin	做了		host.rs:5321		
+-回调	in_data->utils->ansi		acos	做了		host.rs:5322		
++回调	in_data->utils		get_pixel_data8	做了		host.rs:5028	有	量过
++回调	in_data->utils		get_pixel_data16	做了		host.rs:5037	有	量过
++回调	in_data->utils->ansi		atan	做了		host.rs:5341		
++回调	in_data->utils->ansi		atan2	做了		host.rs:5342		
++回调	in_data->utils->ansi		ceil	做了		host.rs:5343	有	
++回调	in_data->utils->ansi		cos	做了		host.rs:5344	有	
++回调	in_data->utils->ansi		exp	做了		host.rs:5345	有	
++回调	in_data->utils->ansi		fabs	做了		host.rs:5346		
++回调	in_data->utils->ansi		floor	做了		host.rs:5347		
++回调	in_data->utils->ansi		fmod	做了		host.rs:5348		
++回调	in_data->utils->ansi		hypot	做了		host.rs:5349	有	
++回调	in_data->utils->ansi		log	做了		host.rs:5350	有	
++回调	in_data->utils->ansi		log10	做了		host.rs:5351		
++回调	in_data->utils->ansi		pow	做了		host.rs:5352		
++回调	in_data->utils->ansi		sin	做了		host.rs:5353	有	
++回调	in_data->utils->ansi		sqrt	做了		host.rs:5354		
++回调	in_data->utils->ansi		tan	做了		host.rs:5355	有	
++回调	in_data->utils->ansi		sprintf	做了		host.rs:5358		
++回调	in_data->utils->ansi		strcpy	做了		host.rs:5359		
++回调	in_data->utils->ansi		asin	做了		host.rs:5356		
++回调	in_data->utils->ansi		acos	做了		host.rs:5357		
+ 回调	in_data->utils->colorCB		RGBtoHLS	做了		color.rs:216	有	量过
+ 回调	in_data->utils->colorCB		HLStoRGB	做了		color.rs:233	有	量过
+ 回调	in_data->utils->colorCB		RGBtoYIQ	做了		color.rs:250	有	量过
+@@ -1346,20 +1346,20 @@
+ 回调	in_data->utils->colorCB		Hue	做了		color.rs:304	有	量过
+ 回调	in_data->utils->colorCB		Lightness	做了		color.rs:308	有	量过
+ 回调	in_data->utils->colorCB		Saturation	做了		color.rs:316	有	量过
+-回调	PF_PreRenderExtra->cb		checkout_layer	做了		host.rs:2795	有	量过
++回调	PF_PreRenderExtra->cb		checkout_layer	做了		host.rs:2799	有	量过
+ 回调	PF_PreRenderExtra->cb		GuidMixInPtr	做了			有	
+-回调	PF_SmartRenderExtra->cb		checkout_layer_pixels	做了		host.rs:2951	有	量过
+-回调	PF_SmartRenderExtra->cb		checkin_layer_pixels	做了		host.rs:2993		
+-回调	PF_SmartRenderExtra->cb		checkout_output	做了		host.rs:2997	有	
++回调	PF_SmartRenderExtra->cb		checkout_layer_pixels	做了		host.rs:2955	有	量过
++回调	PF_SmartRenderExtra->cb		checkin_layer_pixels	做了		host.rs:2997		
++回调	PF_SmartRenderExtra->cb		checkout_output	做了		host.rs:3001	有	
+ 回调	PF_EventExtra->cbs		refcon	做了		aegp/later.rs	有	
+-回调	PF_EventExtra->cbs		layer_to_comp	做了		host/events.rs:534	有	
+-回调	PF_EventExtra->cbs		comp_to_layer	做了		host/events.rs:544	有	
+-回调	PF_EventExtra->cbs		get_comp2layer_xform	做了		host/events.rs:582	有	
+-回调	PF_EventExtra->cbs		get_layer2comp_xform	做了		host/events.rs:597	有	
+-回调	PF_EventExtra->cbs		source_to_frame	做了		host/events.rs:554	有	
+-回调	PF_EventExtra->cbs		frame_to_source	做了		host/events.rs:562	有	
+-回调	PF_EventExtra->cbs		info_draw_color	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	host/events.rs:632		
+-回调	PF_EventExtra->cbs		info_draw_text	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	host/events.rs:636		
++回调	PF_EventExtra->cbs		layer_to_comp	做了		host/events.rs:541	有	
++回调	PF_EventExtra->cbs		comp_to_layer	做了		host/events.rs:551	有	
++回调	PF_EventExtra->cbs		get_comp2layer_xform	做了		host/events.rs:589	有	
++回调	PF_EventExtra->cbs		get_layer2comp_xform	做了		host/events.rs:604	有	
++回调	PF_EventExtra->cbs		source_to_frame	做了		host/events.rs:561	有	
++回调	PF_EventExtra->cbs		frame_to_source	做了		host/events.rs:569	有	
++回调	PF_EventExtra->cbs		info_draw_color	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	host/events.rs:639		
++回调	PF_EventExtra->cbs		info_draw_text	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	host/events.rs:643		
+ 回调	AEGP Compute Cache		generate_key	做了			有	
+ 回调	AEGP Compute Cache		compute	做了			有	
+ 回调	AEGP Compute Cache		approx_size_value	做了			有	

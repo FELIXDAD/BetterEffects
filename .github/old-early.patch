@@ -1,0 +1,22 @@
+diff --git a/crates/bae-aex-runner/src/host/kept.rs b/crates/bae-aex-runner/src/host/kept.rs
+index 71b34dea9e2..16aa8f4e5c9 100644
+--- a/crates/bae-aex-runner/src/host/kept.rs
++++ b/crates/bae-aex-runner/src/host/kept.rs
+@@ -206,6 +206,17 @@ impl Module {
+                 let made = std::mem::take(&mut frame.arbitrary);
+                 self.dispose_arbitrary(made);
+             }
++            // A setup that cannot construct its data without the requested
++            // layers may report allocation failure. Supply those layers before
++            // the host tries to free memory and repeats the very same call.
++            // A failed setup owns no live sequence for us to set down.
++            if cmd == ae::PF_Cmd_SEQUENCE_SETUP as u32
++                && let Some(what) = wanted
++                && let Err(Error::Plugin { code, .. }) = &out
++                && *code == ae::PF_Err_OUT_OF_MEMORY as i32
++            {
++                return Err(Error::NeedsLayers(what));
++            }
+             let out = out?;
+             if cmd == ae::PF_Cmd_SEQUENCE_SETUP as u32 {
+                 // (AE does not look at it in GLOBAL_SETUP or SEQUENCE_RESETUP.)

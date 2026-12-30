@@ -1,0 +1,181 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 83fc9287a6b..f57788da027 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -441,6 +441,10 @@ pub struct FrameContext {
+     /// counting layer renders, then as [`OtherFrame::param`] and `at`.
+     #[serde(default)]
+     pub same: Vec<(u32, u32, LayerTime)>,
++    /// Layer parameters (0 for the input) with auxiliary channels in the
++    /// current footage. No planes are read or sent just to answer a query.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub auxiliary: Vec<u32>,
+     /// The layer parameters on the effect's own layer whose picture is not its input: the
+     /// layer without its masks or the effects before this one. The plug-in that asks for
+     /// one gets it as another layer's.
+@@ -575,6 +579,7 @@ impl FrameContext {
+             comp: self.comp.clone(),
+             masks: self.masks.clone(),
+             same: self.same.clone(),
++            auxiliary: self.auxiliary.clone(),
+             apart: self.apart.clone(),
+             kept: self.kept.clone(),
+             shutter: self.shutter,
+@@ -1524,6 +1529,9 @@ pub type ParamControls = std::collections::BTreeMap<u32, ParamUi>;
+ pub struct Dialog {
+     /// Action at the current layer time.
+     pub action: DialogAction,
++    /// State of the effect and tool at the time of this interaction.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub interaction: Option<Interaction>,
+     /// Which use of the effect it is: what the plug-in keeps for a control from
+     /// one [`DialogAction::Event`] to the next.
+     pub instance: u64,
+@@ -1543,6 +1551,15 @@ pub struct Dialog {
+     pub context: FrameContext,
+ }
+ 
++/// What the host can report to an effect during an interaction.
++#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
++pub struct Interaction {
++    /// The effect's own switch.
++    pub enabled: bool,
++    /// The selection tool was active. Other tools have no measured mapping yet.
++    pub selection: bool,
++}
++
+ /// One interaction's changes, indexed like the selector's parameter list.
+ #[derive(Default, Debug, Serialize, Deserialize)]
+ pub struct DialogResult {
+@@ -3507,6 +3524,7 @@ mod tests {
+             };
+             let dialog = Dialog {
+                 action,
++                interaction: None,
+                 instance: 1,
+                 owner: 0,
+                 at,
+diff --git a/crates/bae-aex-runner/src/host/dialog.rs b/crates/bae-aex-runner/src/host/dialog.rs
+index a92e32adb6e..ce685e4fe7a 100644
+--- a/crates/bae-aex-runner/src/host/dialog.rs
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -679,6 +679,7 @@ pub(super) mod tests {
+     pub(in crate::host) fn dialog(action: DialogAction, values: Vec<ParamValue>) -> Dialog {
+         Dialog {
+             action,
++            interaction: None,
+             instance: 1,
+             owner: 0,
+             at: FrameTime {
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index 78c58df0ec5..1cda75ae12b 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -815,6 +815,63 @@ pub(super) mod tests {
+     /// How many contexts are open.
+     static OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+ 
++    /// Ask through the suites while the editor's context is live.
++    #[test]
++    fn event_answers_follow_the_current_effect_and_tool() {
++        static ANSWERS: std::sync::Mutex<Vec<[i32; 6]>> = std::sync::Mutex::new(Vec::new());
++        unsafe extern "C" fn probe(
++            cmd: ae::PF_Cmd,
++            input: *mut ae::PF_InData,
++            out: *mut ae::PF_OutData,
++            params: ae::PF_ParamList,
++            output: *mut ae::PF_LayerDef,
++            extra: *mut c_void,
++        ) -> ae::PF_Err {
++            // SAFETY: the command gives the event and both suite tables.
++            unsafe {
++                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
++                    let event = &*extra.cast::<ae::PF_EventExtra>();
++                    if event.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
++                        let adv: &ae::PF_AdvItemSuite1 = suite(&*input, ae::kPFAdvItemSuite, 1);
++                        let helper: &ae::PF_HelperSuite1 = suite(&*input, ae::kPFHelperSuite, 1);
++                        let enabled = adv.PF_EffectIsActiveOrEnabled.unwrap();
++                        let (mut current, mut other, mut tool) = (7, 7, -1);
++                        let a = enabled(event.contextH, &mut current);
++                        let mut foreign = std::ptr::null_mut();
++                        let b = enabled(&mut foreign, &mut other);
++                        let c = helper.PF_GetCurrentTool.unwrap()(&mut tool);
++                        ANSWERS
++                            .lock()
++                            .unwrap()
++                            .push([a, current.into(), b, other.into(), c, tool]);
++                    }
++                }
++                bar(cmd, input, out, params, output, extra)
++            }
++        }
++        let _canvas = canvas();
++        let module = set_up("State", probe);
++        let mut editors = Editors::default();
++        for (enabled, selection) in [(true, true), (false, false), (true, true)] {
++            let event = event(UiEventKind::Click, 2, 1);
++            let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
++            question.interaction = Some(bae_aex_host::ipc::Interaction { enabled, selection });
++            module
++                .event(&mut editors, question, event, Asks::none())
++                .unwrap();
++        }
++        module.close_all(editors);
++        let got = std::mem::take(&mut *ANSWERS.lock().unwrap());
++        assert_eq!(
++            got,
++            [
++                [0, 1, 515, 0, 0, 1],
++                [0, 0, 515, 0, 515, 0],
++                [0, 1, 515, 0, 0, 1],
++            ]
++        );
++    }
++
+     /// An effect with a bar it draws itself: as wide as its value, which a
+     /// click and the drag after it set; a double-click asks for a colour, and
+     /// its red is the value.
+diff --git a/crates/bae-aex-runner/src/using.rs b/crates/bae-aex-runner/src/using.rs
+index a8e3955d532..1cbe5882b10 100644
+--- a/crates/bae-aex-runner/src/using.rs
++++ b/crates/bae-aex-runner/src/using.rs
+@@ -509,6 +509,7 @@ impl Use {
+     fn dialog(&self, action: DialogAction, state: &State) -> Dialog {
+         Dialog {
+             action,
++            interaction: None,
+             instance: 1,
+             owner: 0,
+             at: at(USUAL.time),
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index 997a69af511..222f19c075d 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -2147,6 +2147,7 @@ impl AexEffect {
+             comp: params.comp.map(|c| comp_info(c, params.scale)),
+             masks: masks(params),
+             same: Vec::new(),
++            auxiliary: Vec::new(),
+             apart: self.own_layers(params).iter().map(|(i, _)| *i).collect(),
+             kept: Self::kept(params),
+             shutter: {
+diff --git a/crates/bae-aex/src/effect/dialog.rs b/crates/bae-aex/src/effect/dialog.rs
+index 4f012e4db10..5ef5cfd78a6 100644
+--- a/crates/bae-aex/src/effect/dialog.rs
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -583,6 +583,7 @@ pub fn new_state(name: &str) -> Option<Vec<u8>> {
+     let mut params = EffectParams::new(&instance);
+     params.layer_bounds = IRect::from_size(1920, 1080);
+     let dialog = Dialog {
++        interaction: None,
+         action: DialogAction::New,
+         instance: 0,
+         owner: 0,
+@@ -768,6 +769,7 @@ fn run_with<'r>(
+         context.kept = Kept::new(kept.to_vec());
+     }
+     let dialog = Dialog {
++        interaction: None,
+         action,
+         instance,
+         owner,

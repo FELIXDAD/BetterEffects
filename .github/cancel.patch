@@ -1,0 +1,454 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 83fc9287a6b..c586eeb2648 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1341,7 +1341,8 @@ const KEPT_FRAME_MEMORY: usize = 512 << 20;
+ 
+ /// Where a frame's pixels are in the frame memory: the input, the other
+ /// frames in their order, the output; each region aligned, with at least
+-/// [`WORLD_SLACK`] bytes after it.
++/// [`WORLD_SLACK`] bytes after it. The last byte of the mapping, past the
++/// output's slack, is reserved for a preview's cancellation signal.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub struct FrameLayout {
+     /// The input.
+@@ -1366,11 +1367,12 @@ impl FrameLayout {
+         let input = region(frame.input_len());
+         let others = others.iter().map(|o| region(o.len(frame.depth))).collect();
+         let output = region(frame.output_len());
++        let len = (output.end + WORLD_SLACK + 1).next_multiple_of(REGION_ALIGN);
+         FrameLayout {
+             input,
+             others,
+             output,
+-            len: at.max(REGION_ALIGN),
++            len,
+         }
+     }
+ }
+@@ -1657,6 +1659,9 @@ pub enum Request {
+         others: Vec<OtherFrame>,
+         /// Shared memory to map first (the first frame, or after growing).
+         shm: Option<ShmSpec>,
++        /// The last byte is an atomic cancellation flag. Older hosts have none.
++        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++        cancellable: bool,
+         /// The layers of the effect's comp.
+         #[serde(default)]
+         comp: ListTold,
+@@ -1833,6 +1838,8 @@ pub enum RunnerError {
+     NeedsSounds(Vec<SoundAsk>),
+     /// The plug-in cancelled the frame ([`Reply::Cancelled`]).
+     Cancelled,
++    /// The plug-in acknowledged a stale preview. Its runner can be reused.
++    Superseded,
+     /// NVIDIA's CUDA driver crashed under the plug-in, as it does when the
+     /// graphics card has no memory left: the plug-in's runners start without CUDA
+     /// from now on ([`Runner::start_for`]), and it renders on the processor. Try
+@@ -1896,6 +1903,7 @@ impl std::fmt::Display for RunnerError {
+             RunnerError::Unseen => {
+                 write!(f, "the plug-in opened a window; it starts again to show it")
+             }
++            RunnerError::Superseded => write!(f, "the preview has moved on"),
+             RunnerError::Abandoned => write!(
+                 f,
+                 "the frame was no longer wanted; the plug-in working on it was stopped"
+@@ -2357,10 +2365,9 @@ impl Runner {
+         self.load_timeout = 2 * LOAD_TIMEOUT;
+     }
+ 
+-    /// A frame past [`Patience::min`] that `wanted` says nobody wants any
+-    /// more (a preview moved on) is given up: the runner is stopped
+-    /// ([`RunnerError::Abandoned`]). `None`: every frame is waited for (an
+-    /// export).
++    /// Ask a plug-in to cancel a preview nobody wants any more. If it does
++    /// not respond by [`Patience::min`], stop the runner ([`RunnerError::Abandoned`]).
++    /// With `None` (an export) wait for every frame.
+     pub fn set_wanted(&mut self, wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) {
+         self.wanted = wanted;
+     }
+@@ -2761,17 +2768,37 @@ impl Runner {
+ 
+     /// The runner's reply to a frame, waited for with [`Patience`]: as long
+     /// as the runner works on it.
+-    fn receive_frame(&mut self) -> Result<Reply, RunnerError> {
++    fn receive_frame(
++        &mut self,
++        mut signal: Option<&std::sync::atomic::AtomicU8>,
++    ) -> Result<Reply, RunnerError> {
+         let p = self.patience;
+         let asked = std::time::Instant::now();
+         let mut last = (asked, self.cpu.and_then(|f| f(&self.child)));
+         let mut working = asked;
+         let mut watch = Watch::default();
+         loop {
+-            if let Some(message) = self.message(last.0 + p.every, &mut watch)? {
++            // Reuse the memory watch's wakeups. Keep the CPU sampling interval
++            // and the hard stop for plug-ins which never poll the host.
++            let check = last.0 + p.every;
++            let until = if signal.is_some() {
++                check.min(std::time::Instant::now() + memory::EVERY)
++            } else {
++                check
++            };
++            if let Some(message) = self.message(until, &mut watch)? {
+                 return self.reply(message);
+             }
+             let now = std::time::Instant::now();
++            if let Some(flag) = signal
++                && self.wanted.as_ref().is_some_and(|wanted| !wanted())
++            {
++                flag.store(1, std::sync::atomic::Ordering::Relaxed);
++                signal = None;
++            }
++            if now < check {
++                continue;
++            }
+             let cpu = self.cpu.and_then(|f| f(&self.child));
+             let quiet = match (last.1, cpu) {
+                 (Some(before), Some(after)) => {
+@@ -2817,8 +2844,36 @@ impl Runner {
+     fn exchange_frame(&mut self, request: &Request) -> Result<Reply, RunnerError> {
+         let renders = matches!(request, Request::Render { .. });
+         let _turn = renders.then(|| self.turn());
++        let signal = if matches!(
++            request,
++            Request::Render {
++                cancellable: true,
++                ..
++            }
++        ) {
++            let last = self
++                .shm
++                .as_mut()
++                .and_then(|s| s.map.last_mut())
++                .ok_or_else(|| RunnerError::Failed("no frame memory to render in".into()))?;
++            *last = 0;
++            // SAFETY: the mapping stays in self.shm through send and receive.
++            // The runner excludes this byte from its worlds and accesses it
++            // atomically until it replies. There is only one render in flight.
++            Some(unsafe { std::sync::atomic::AtomicU8::from_ptr(last) })
++        } else {
++            None
++        };
+         self.send(request)?;
+-        self.receive_frame()
++        let reply = self.receive_frame(signal);
++        if matches!(reply, Err(RunnerError::Cancelled))
++            && signal.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed) != 0)
++        {
++            // Only a runner that mapped this frame can have polled its flag.
++            self.mapped = true;
++            return Err(RunnerError::Superseded);
++        }
++        reply
+     }
+ 
+     /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
+@@ -3015,6 +3070,7 @@ impl Runner {
+                 frame,
+                 others: others.to_vec(),
+                 shm: (!self.mapped).then(|| shm.spec()),
++                cancellable: self.wanted.is_some(),
+                 comp,
+                 context,
+             };
+@@ -3425,7 +3481,13 @@ mod tests {
+         assert_eq!(layout.input, 0..16384);
+         assert!(layout.output.start >= layout.input.end + WORLD_SLACK);
+         assert_eq!(layout.output.start % REGION_ALIGN, 0);
+-        assert!(layout.len >= layout.output.end + WORLD_SLACK);
++        assert!(layout.len > layout.output.end + WORLD_SLACK);
++        // 64 x 48 x 4 plus exactly one slack region fills a page.
++        let mut exact = frame;
++        exact.output = Rect::sized(64, 48);
++        let layout = FrameLayout::new(&exact, &[]);
++        assert!(layout.len > layout.output.end + WORLD_SLACK);
++        assert_eq!(layout.len % REGION_ALIGN, 0);
+     }
+ 
+     /// A crash in CUDA's driver is not the plug-in's: its next runners have no CUDA,
+@@ -3479,7 +3541,7 @@ mod tests {
+     fn a_hang_is_told_from_a_crash() {
+         let mut blind = script("blind-hang", "exec sleep 30");
+         blind.set_patience(quick());
+-        let e = blind.receive_frame().unwrap_err();
++        let e = blind.receive_frame(None).unwrap_err();
+         assert!(e.timed_out(), "{e:?}");
+         let mut killed = script("killed-hang", "head -c 1 >/dev/null; kill -KILL $$");
+         let e = killed.describe(Path::new("x.plugin")).unwrap_err();
+@@ -3697,7 +3759,7 @@ done"#;
+             "while [ $SECONDS -lt 2 ]; do :; done\nprintf '\\012\\000\\000\\000\"Rendered\"'\nexec sleep 30",
+         ));
+         let asked = std::time::Instant::now();
+-        let reply = slow.receive_frame();
++        let reply = slow.receive_frame(None);
+         assert!(matches!(reply, Ok(Reply::Rendered)), "{reply:?}");
+         assert!(asked.elapsed() >= Duration::from_millis(1000));
+         assert!(slow.alive());
+@@ -3719,7 +3781,7 @@ done"#;
+             std::thread::sleep(Duration::from_millis(100));
+             wanted.store(false, std::sync::atomic::Ordering::Relaxed);
+         });
+-        let e = busy.receive_frame().unwrap_err();
++        let e = busy.receive_frame(None).unwrap_err();
+         flip.join().unwrap();
+         let took = asked.elapsed();
+         assert!(matches!(e, RunnerError::Abandoned), "{e:?}");
+@@ -3737,7 +3799,7 @@ done"#;
+     fn a_stuck_runner_is_stopped() {
+         let mut idle = watched(script("idle", "exec sleep 30"));
+         let asked = std::time::Instant::now();
+-        let e = idle.receive_frame().unwrap_err();
++        let e = idle.receive_frame(None).unwrap_err();
+         let took = asked.elapsed();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("stopped working")),
+@@ -3751,7 +3813,7 @@ done"#;
+ 
+         let mut busy = watched(script("busy", "while :; do :; done"));
+         let asked = std::time::Instant::now();
+-        let e = busy.receive_frame().unwrap_err();
++        let e = busy.receive_frame(None).unwrap_err();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("still not done")),
+             "{e:?}"
+@@ -3761,7 +3823,7 @@ done"#;
+         let mut blind = script("blind", "exec sleep 30");
+         blind.set_patience(quick());
+         let asked = std::time::Instant::now();
+-        let e = blind.receive_frame().unwrap_err();
++        let e = blind.receive_frame(None).unwrap_err();
+         assert!(
+             matches!(&e, RunnerError::Crashed(m) if m.contains("did not answer")),
+             "{e:?}"
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index e8c14088e40..096acb6b14d 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -3028,7 +3028,7 @@ unsafe extern "C" fn const_sequence_data(
+ }
+ 
+ unsafe extern "C" fn abort(_: ae::PF_ProgPtr) -> ae::PF_Err {
+-    ae::PF_Err_NONE as ae::PF_Err
++    crate::interrupt::abort()
+ }
+ 
+ unsafe extern "C" fn progress(_: ae::PF_ProgPtr, _: ae::A_long, _: ae::A_long) -> ae::PF_Err {
+diff --git a/crates/bae-aex-runner/src/interrupt.rs b/crates/bae-aex-runner/src/interrupt.rs
+new file mode 100644
+index 00000000000..6fcaffa91e4
+--- /dev/null
++++ b/crates/bae-aex-runner/src/interrupt.rs
+@@ -0,0 +1,57 @@
++//! A render can be interrupted by its host. The plug-in's own render thread
++//! polls shared memory directly. A worker thread borrows the signal under a
++//! lock so even a late poll cannot outlive the mapping.
++
++use std::cell::Cell;
++use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
++use std::sync::{Mutex, PoisonError};
++
++thread_local! {
++    static LOCAL: Cell<*const AtomicU8> = const { Cell::new(std::ptr::null()) };
++}
++static SHARED: AtomicPtr<AtomicU8> = AtomicPtr::new(std::ptr::null_mut());
++static WORKERS: Mutex<()> = Mutex::new(());
++
++/// Make the last byte of a frame mapping visible only while it is in use.
++/// A runner handles one request at a time.
++pub fn during<T>(signal: Option<&mut u8>, render: impl FnOnce() -> T) -> T {
++    let Some(signal) = signal else {
++        return render();
++    };
++    struct Reset;
++    impl Drop for Reset {
++        fn drop(&mut self) {
++            LOCAL.set(std::ptr::null());
++            let _guard = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
++            SHARED.store(std::ptr::null_mut(), Ordering::Release);
++        }
++    }
++    let pointer = std::ptr::from_mut(signal).cast::<AtomicU8>();
++    SHARED.store(pointer, Ordering::Release);
++    LOCAL.set(pointer);
++    let _reset = Reset;
++    render()
++}
++
++pub(crate) fn abort() -> i32 {
++    let local = LOCAL.get();
++    let stopped = if !local.is_null() {
++        // SAFETY: this thread is inside during(). The byte is dedicated to
++        // atomic access by both processes. AtomicU8 has alignment one.
++        unsafe { (*local).load(Ordering::Relaxed) != 0 }
++    } else {
++        // No signal during exports or outside a frame. Avoid taking a lock.
++        if SHARED.load(Ordering::Acquire).is_null() {
++            return 0;
++        }
++        let _guard = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
++        let pointer = SHARED.load(Ordering::Acquire);
++        // SAFETY: Reset cannot return the mapping until this lock is released.
++        !pointer.is_null() && unsafe { (*pointer).load(Ordering::Relaxed) != 0 }
++    };
++    if stopped {
++        after_effects_sys::PF_Interrupt_CANCEL as _
++    } else {
++        0
++    }
++}
+diff --git a/crates/bae-aex-runner/src/lib.rs b/crates/bae-aex-runner/src/lib.rs
+index 1b5185d52da..1fdbfdce179 100644
+--- a/crates/bae-aex-runner/src/lib.rs
++++ b/crates/bae-aex-runner/src/lib.rs
+@@ -64,6 +64,7 @@ mod gpu;
+ pub mod host;
+ #[cfg(test)]
+ mod interface;
++pub mod interrupt;
+ mod lens;
+ mod masking;
+ mod opengl;
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index a1f49ed31cc..32af2a60c1d 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -850,6 +850,7 @@ impl State {
+                 mut frame,
+                 others,
+                 shm,
++                cancellable,
+                 comp: _,
+                 mut context,
+             } => {
+@@ -871,10 +872,17 @@ impl State {
+                     None => return Reply::Failed("no frame memory".into()),
+                 };
+                 let layout = FrameLayout::new(&frame, &others);
+-                let reply = if shm.len() < layout.len {
++                let needed = layout.output.end + WORLD_SLACK + usize::from(cancellable);
++                let reply = if shm.len() < needed {
+                     Reply::Failed("the frame does not fit the frame memory".into())
+                 } else {
+-                    let mut regions = regions(&mut shm, &layout).into_iter();
++                    let (pixels, signal) = if cancellable {
++                        let (byte, pixels) = shm.split_last_mut().unwrap();
++                        (pixels, Some(byte))
++                    } else {
++                        (&mut shm[..], None)
++                    };
++                    let mut regions = regions(pixels, &layout).into_iter();
+                     let input = regions.next().unwrap();
+                     let mut input = World {
+                         width: frame.width,
+@@ -926,26 +934,29 @@ impl State {
+                         context: &context,
+                         depth: frame.depth,
+                     };
+-                    let rendered = match self
+-                        .instance(instance, &when, size, kept, around)
+-                        .and_then(|(module, instance)| {
+-                            module.render(
+-                                instance,
+-                                &when,
+-                                &values,
+-                                &mut input,
+-                                &mut other_worlds,
+-                                &mut renders,
+-                                &comp,
+-                                &context,
+-                                &mut output,
+-                            )?;
+-                            Ok((
+-                                instance.take_asked_values(),
+-                                instance.take_unheard(),
+-                                instance.take_moments(),
+-                            ))
+-                        }) {
++                    let result = bae_aex_runner::interrupt::during(signal, || {
++                        self.instance(instance, &when, size, kept, around).and_then(
++                            |(module, instance)| {
++                                module.render(
++                                    instance,
++                                    &when,
++                                    &values,
++                                    &mut input,
++                                    &mut other_worlds,
++                                    &mut renders,
++                                    &comp,
++                                    &context,
++                                    &mut output,
++                                )?;
++                                Ok((
++                                    instance.take_asked_values(),
++                                    instance.take_unheard(),
++                                    instance.take_moments(),
++                                ))
++                            },
++                        )
++                    });
++                    let rendered = match result {
+                         Ok((asked, unheard, moments))
+                             if asked.is_empty() && unheard.is_empty() && moments.is_empty() =>
+                         {
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index 997a69af511..330cd0404e1 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -1313,7 +1313,7 @@ impl Plugin {
+             Err(e @ (RunnerError::NeedsTimes | RunnerError::NeedsSounds(_))) => Err(e.to_string()),
+             // No fault: FMT Metallic Paint does until its idle hook has made
+             // the layer it needs. The frame is without the effect all the same.
+-            Err(e @ RunnerError::Cancelled) => Err(e.to_string()),
++            Err(e @ (RunnerError::Cancelled | RunnerError::Superseded)) => Err(e.to_string()),
+             Err(e) => {
+                 let now = Instant::now();
+                 let lately = |t: Instant| now.duration_since(t) < CRASH_WINDOW;
+@@ -4767,13 +4767,14 @@ impl Effect for AexEffect {
+                 Err(RenderError::Unfinished(e))
+             }
+             Err(e) => {
+-                tracing::warn!("{}: {e}", self.def.name);
+-                // The frame shows the layer without the effect: an export
+-                // says so. A frame given up because nobody wanted it any
+-                // more is not a failure.
+-                if e == RunnerError::Abandoned.to_string() {
++                // Neither a cooperative stop nor a forced one should disable
++                // the plug-in or switch future frames to the built-in effect.
++                if e == RunnerError::Abandoned.to_string()
++                    || e == RunnerError::Superseded.to_string()
++                {
+                     return Ok(input.clone());
+                 }
++                tracing::warn!("{}: {e}", self.def.name);
+                 let own = self.own.as_ref();
+                 let asks = [
+                     LayerDetail::Facts,
+@@ -6191,6 +6192,26 @@ mod tests {
+         assert!(state.crashes.is_empty());
+     }
+ 
++    #[test]
++    fn a_cooperative_stop_keeps_the_runner() {
++        #[cfg(windows)]
++        let program = std::path::Path::new(r"C:\Windows\System32\more.com");
++        #[cfg(not(windows))]
++        let program = std::path::Path::new("/bin/cat");
++        let plugin = unstartable("Superseded");
++        let runner = Runner::start(program).unwrap();
++        let pid = runner.pid();
++        plugin.state.lock().runner = Some(runner);
++        let err = plugin
++            .with_runner(|_| Err::<(), _>(RunnerError::Superseded))
++            .unwrap_err();
++        assert_eq!(err, RunnerError::Superseded.to_string());
++        let state = plugin.state.lock();
++        assert_eq!(state.runner.as_ref().unwrap().pid(), pid);
++        assert!(state.crashes.is_empty());
++        assert!(!state.disabled);
++    }
++
+     /// Three plug-ins warm up at once while twice the room a runner needs is
+     /// free, one at a time below that or when the memory is unknown.
+     #[test]

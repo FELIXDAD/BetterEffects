@@ -1,0 +1,67 @@
+diff --git a/crates/bae-aex-runner/src/aegp/script.rs b/crates/bae-aex-runner/src/aegp/script.rs
+index 0ef183b8bdb..850a71929b0 100644
+--- a/crates/bae-aex-runner/src/aegp/script.rs
++++ b/crates/bae-aex-runner/src/aegp/script.rs
+@@ -430,9 +430,9 @@ pub(super) unsafe extern "C" fn execute_script(
+     // SAFETY: the plug-in's NUL-terminated script.
+     let bytes = unsafe { CStr::from_ptr(source) }.to_bytes();
+     let source = if platform != 0 {
+-        crate::host::from_platform_text(bytes)
++        std::borrow::Cow::Owned(crate::host::from_platform_text(bytes))
+     } else {
+-        String::from_utf8_lossy(bytes).into_owned()
++        String::from_utf8_lossy(bytes)
+     };
+     let Some(script) = SCRIPT.with(|s| *s.borrow()) else {
+         // SAFETY: called while the plug-in runs a command, if any.
+@@ -443,22 +443,42 @@ pub(super) unsafe extern "C" fn execute_script(
+     };
+     // SAFETY: set for the duration of what runs, on this thread.
+     let outcome = unsafe { (*script)(&source) };
+-    let (text, failed) = match &outcome {
+-        Ok(text) => (text.as_str(), ""),
+-        Err(e) => ("", e.as_str()),
++    let (text, failed, success) = match outcome {
++        Ok(text) => (text, String::new(), true),
++        Err(e) => (String::new(), e, false),
++    };
++    // Neither the script nor the returned text belongs in the user's log.
++    crate::trace::trace!(
++        "AEGP_ExecuteScript idle={} success={success} source={} result={} error={} (UTF-8 bytes)",
++        is_idle(),
++        source.len(),
++        text.len(),
++        failed.len()
++    );
++    let handle = |text: String| {
++        if text.is_empty() {
++            return new_block(vec![0]);
++        }
++        if platform != 0 {
++            return text_handle(&text, true);
++        }
++        let mut bytes = text.into_bytes();
++        bytes.push(0);
++        new_block(bytes)
+     };
+     // SAFETY: the plug-in's optional out values.
+     unsafe {
+         if let Some(out) = fresh(result) {
+-            *out = text_handle(text, platform != 0);
++            *out = handle(text);
+         }
+         if let Some(out) = fresh(error) {
+-            *out = text_handle(failed, platform != 0);
++            *out = handle(failed);
+         }
+     }
+-    match outcome {
+-        Ok(_) => ok(),
+-        Err(_) => crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err),
++    if success {
++        ok()
++    } else {
++        crate::gaps::refused_for(ae::A_Err_GENERIC as ae::A_Err, "AEGP_ExecuteScript failed")
+     }
+ }
+ 

@@ -1,0 +1,85 @@
+diff --git a/crates/bae-aex-runner/src/host/kept.rs b/crates/bae-aex-runner/src/host/kept.rs
+index d7fc88cf980..16aa8f4e5c9 100644
+--- a/crates/bae-aex-runner/src/host/kept.rs
++++ b/crates/bae-aex-runner/src/host/kept.rs
+@@ -206,6 +206,17 @@ impl Module {
+                 let made = std::mem::take(&mut frame.arbitrary);
+                 self.dispose_arbitrary(made);
+             }
++            // A setup that cannot construct its data without the requested
++            // layers may report allocation failure. Supply those layers before
++            // the host tries to free memory and repeats the very same call.
++            // A failed setup owns no live sequence for us to set down.
++            if cmd == ae::PF_Cmd_SEQUENCE_SETUP as u32
++                && let Some(what) = wanted
++                && let Err(Error::Plugin { code, .. }) = &out
++                && *code == ae::PF_Err_OUT_OF_MEMORY as i32
++            {
++                return Err(Error::NeedsLayers(what));
++            }
+             let out = out?;
+             if cmd == ae::PF_Cmd_SEQUENCE_SETUP as u32 {
+                 // (AE does not look at it in GLOBAL_SETUP or SEQUENCE_RESETUP.)
+@@ -635,7 +646,7 @@ mod tests {
+ 
+     /// An effect that asks about its comp when it is set up, and for who is its layer's
+     /// parent if it is `CURIOUS`.
+-    unsafe extern "C" fn asks_early<const CURIOUS: bool>(
++    unsafe extern "C" fn asks_early<const CURIOUS: bool, const FAILURE: i32>(
+         cmd: ae::PF_Cmd,
+         in_data: *mut ae::PF_InData,
+         out_data: *mut ae::PF_OutData,
+@@ -653,7 +664,6 @@ mod tests {
+             if cmd as u32 != ae::PF_Cmd_SEQUENCE_SETUP as u32 {
+                 return 0;
+             }
+-            o.sequence_data = packed(b"S");
+             let own: &ae::AEGP_PFInterfaceSuite1 = suite(i, ae::kAEGPPFInterfaceSuite, 1);
+             let layers: &ae::AEGP_LayerSuite9 =
+                 suite(i, ae::kAEGPLayerSuite, ae::kAEGPLayerSuiteVersion9 as i32);
+@@ -671,6 +681,10 @@ mod tests {
+             let mut parent = std::ptr::null_mut();
+             let known = CURIOUS && layers.AEGP_GetLayerParent.unwrap()(layer, &mut parent) == 0;
+             TOLD.with_borrow_mut(|told| told.push(format!("{fps} {n} {known}")));
++            if !known && FAILURE != 0 {
++                return FAILURE;
++            }
++            o.sequence_data = packed(b"S");
+         }
+         0
+     }
+@@ -699,16 +713,32 @@ mod tests {
+             let made = made.map(|instance| module.forget(instance));
+             (made, TOLD.take().join(", "))
+         };
+-        let (made, told) = set(&set_up("Early", asks_early::<false>), &comp);
++        let (made, told) = set(&set_up("Early", asks_early::<false, 0>), &comp);
+         assert!(made.is_ok());
+         assert_eq!(told, "29.97 2 false, setdown");
+-        let curious = set_up("Curious", asks_early::<true>);
++        let curious = set_up("Curious", asks_early::<true, 0>);
+         let (made, told) = set(&curious, &comp);
+         assert!(matches!(made, Err(Error::NeedsLayers(_))));
+         assert_eq!(told, "29.97 2 false, setdown");
++        const MEMORY: i32 = ae::PF_Err_OUT_OF_MEMORY as i32;
++        const CANCEL: i32 = ae::PF_Interrupt_CANCEL as i32;
++        let requires = set_up("Requires", asks_early::<true, MEMORY>);
++        let (made, told) = set(&requires, &comp);
++        assert!(
++            matches!(made, Err(Error::NeedsLayers(LayerDetail::Facts))),
++            "{made:?}"
++        );
++        assert_eq!(told, "29.97 2 false");
++        let (made, _) = set(&set_up("Gave up", asks_early::<true, CANCEL>), &comp);
++        assert!(made.unwrap_err().cancelled());
+         for l in &mut comp {
+             l.facts = Some(Default::default());
+         }
++        let (made, told) = set(&requires, &comp);
++        assert!(made.is_ok());
++        assert_eq!(told, "29.97 2 true, setdown");
++        let (made, _) = set(&set_up("No room", asks_early::<false, MEMORY>), &comp);
++        assert!(matches!(made, Err(Error::Plugin { code: MEMORY, .. })));
+         let (made, told) = set(&curious, &comp);
+         assert!(made.is_ok());
+         assert_eq!(told, "29.97 2 true, setdown");
