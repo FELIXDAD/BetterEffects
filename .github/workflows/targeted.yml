@@ -1,0 +1,49 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null'
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cat >> crates/bae-aex/src/gpu_frame.rs <<'RUST'
+          #[test]
+          fn slow_plugin_staging_cost() {
+              use bae_aex_host::ipc::*;
+              for depth in [Depth::Eight, Depth::Sixteen, Depth::Float] {
+                  let output = depth.world_bytes(960, 540);
+                  let input = (output + WORLD_SLACK).next_multiple_of(REGION_ALIGN);
+                  let source = vec![3; input];
+                  let mut tmp = vec![0; input];
+                  let mut out = vec![0; output];
+                  for _ in 0..2 {
+                      let t = std::time::Instant::now();
+                      for _ in 0..30 {
+                          unsafe {
+                              copy_parallel(tmp.as_mut_ptr(), &source);
+                              copy_parallel(out.as_mut_ptr(), &tmp[..output]);
+                          }
+                          std::hint::black_box(&out);
+                      }
+                      eprintln!("staging {:?} {} bytes, {:?}/frame (CPU copies only)", depth, input + output, t.elapsed() / 30);
+                  }
+                  assert_eq!(out, &source[..output]);
+              }
+          }
+          RUST
+          set -o pipefail
+          cargo test --locked -p bae-aex --lib slow_plugin -- --nocapture --test-threads=1 2>&1 | tee results/red.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: bokeh-old, path: results, retention-days: 3 }

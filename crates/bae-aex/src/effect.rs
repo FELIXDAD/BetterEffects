@@ -4913,6 +4913,71 @@ mod tests {
         Runner::start(program).unwrap()
     }
 
+    #[test]
+    fn slow_plugin_does_not_hold_up_interactive_planning() {
+        let plugin = unstartable("Planning");
+        let (ready, held) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let rendering = plugin.clone();
+        let job = std::thread::spawn(move || {
+            let _state = rendering.state.lock();
+            ready.send(()).unwrap();
+            wait.recv_timeout(Duration::from_millis(500))
+        });
+        held.recv().unwrap();
+        bae_render::set_interactive_thread(true);
+        let start = Instant::now();
+        let deferred = plugin.state_for_a_frame().is_err();
+        eprintln!("interactive planning: {:?}", start.elapsed());
+        let again = plugin.planned_with_it();
+        bae_render::set_interactive_thread(false);
+        let _ = release.send(());
+        assert!(job.join().unwrap().is_ok());
+        assert!(deferred && matches!(again, Err(RenderError::Unfinished(_))));
+        assert!(plugin.state_for_a_frame().is_ok());
+    }
+
+    #[test]
+    fn slow_plugin_can_finish_an_unwanted_frame_after_a_seek() {
+        let plugin = unstartable("Seeking");
+        let effect = PrimPath::new("/comp/layers/solid/effects/fx").unwrap();
+        let (release, wait) = std::sync::mpsc::channel();
+        let runner = stand_in();
+        let job = std::thread::spawn(move || {
+            let _ = wait.recv_timeout(Duration::from_millis(500));
+            (Some((runner, None)), Ok(Default::default()), None)
+        });
+        plugin.ahead.lock().runners = 1;
+        plugin.ahead.lock().frames.push(AheadFrame {
+            effect: effect.clone(),
+            time: Time::ZERO,
+            values: Vec::new(),
+            kept: 0,
+            masks: Vec::new(),
+            document: None,
+            frame: default_warm_up(0).frame,
+            output: IRect::new(0, 0, 1, 1),
+            at: 0,
+            job,
+            started: Instant::now(),
+        });
+        let start = Instant::now();
+        plugin.drop_unwanted(&effect, &[]);
+        eprintln!("seek: {:?}", start.elapsed());
+        release.send(()).unwrap();
+        // Going back must not bring a frame from before the seek back to life.
+        while !plugin.ahead.lock().frames[0].job.is_finished() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        plugin.drop_unwanted(&effect, &[Time::ZERO]);
+        let ahead = plugin.ahead.lock();
+        assert_eq!(
+            (ahead.frames.len(), ahead.idle.len(), ahead.discarded),
+            (0, 1, 1)
+        );
+    }
+
     /// Memory is taken while it fits under the cap (the first runner
     /// always) and given back; giving back more than was taken does not
     /// wrap.
