@@ -1051,7 +1051,7 @@ impl Document {
             && self.unread.first().is_none()
             && self.alone();
         let job = Job {
-            contents: self.contents().pinned(),
+            contents: self.contents(),
             target: target.to_owned(),
             in_place,
             copy: kind == Kind::Copy,
