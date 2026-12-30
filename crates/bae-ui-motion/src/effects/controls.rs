@@ -26,6 +26,7 @@ use crate::session::SharedSession;
 #[derive(Default)]
 pub(crate) struct ControlsState {
     rename: Option<(PrimPath, String)>,
+    auto_tone: Option<(crate::live_preview::HistogramOf, std::time::Instant)>,
     /// Collapsed effects (AE shows new effects expanded).
     collapsed: HashSet<String>,
     pub(crate) show_presets: bool,
@@ -48,6 +49,56 @@ pub(crate) struct ControlsState {
 }
 
 impl ControlsState {
+    // A one-shot analysis takes priority over continuously visible Levels rows.
+    fn finish_auto_tone(
+        &mut self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        session: &SharedSession,
+        effects: &[PrimPath],
+        now: Time,
+    ) {
+        let Some((stamp, started)) = self.auto_tone.take() else {
+            return;
+        };
+        let effect = &stamp.0;
+        if stamp.1 != now || stamp.2 != cx.stage.revision() || !effects.contains(effect) {
+            return;
+        }
+        let input = {
+            let mut s = session.lock();
+            if s.histogram_stamp.as_ref() == Some(&stamp) {
+                s.histogram
+                    .clone()
+                    .filter(|h| h.effect == *effect && h.time == now)
+            } else if started.elapsed() < std::time::Duration::from_secs(10) {
+                s.histogram_wanted = Some((effect.clone(), ui.ctx().cumulative_frame_nr()));
+                self.auto_tone = Some((stamp, started));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(40));
+                return;
+            } else {
+                None
+            }
+        };
+        let Some(input) = input else {
+            crate::dialogs::alert(
+                cx,
+                "Lumetri",
+                tr("Could not analyze the current frame.").to_owned(),
+            );
+            return;
+        };
+        let Some(values) = bae_effects::lumetri_auto_tone(&input.bins) else {
+            return;
+        };
+        let time = query::to_key_time(cx.stage, effect, now);
+        let edits: Vec<_> = (11..=16).zip(values).map(|(id, v)|
+            json!({"path": effect, "attr": param_attr(id), "time": time, "value": Value::Float(v)})
+        ).collect();
+        cx.invoke_with("attr.set_many", json!({"edits": edits}));
+    }
+
     pub(crate) fn take_drag_scroll(&mut self) -> Option<f32> {
         self.drag_scroll_y.take()
     }
@@ -716,6 +767,7 @@ pub(crate) fn show(
             }
         }
     }
+    state.finish_auto_tone(ui, cx, session, &effects, now);
     // Below the last effect: empty space deselects effects on click.
     let rest = ui.available_rect_before_wrap();
     let end = ui.allocate_rect(
@@ -1489,12 +1541,36 @@ fn param_row(
         if lumetri && let Some(caption) = super::lumetri_ui::button_caption(param.id) {
             let width =
                 (ui.max_rect().right() - GUTTER - 5.0 - ui.cursor().left()).clamp(60.0, 200.0);
-            // AE's gray pill buttons. Auto Tone is not in BAE yet.
+            // AE's gray pill buttons.
             let button = egui::Button::new(tr(caption))
                 .min_size(vec2(width, ROW_H - 2.0))
                 .fill(egui::Color32::from_gray(88))
                 .corner_radius(ROW_H / 2.0);
-            if ui.add_enabled(param.id != 18, button).clicked() {
+            let busy = state
+                .auto_tone
+                .as_ref()
+                .is_some_and(|(stamp, _)| stamp.0 == *effect);
+            let response = ui.add_enabled(!(disabled || param.id == 18 && busy), button);
+            let clicked = response.clicked();
+            if param.id == 18 {
+                response.on_hover_text(tr(
+                    "Estimated from the current frame. Results may differ from After Effects.",
+                ));
+            }
+            if clicked {
+                if param.id == 18 {
+                    let mut s = session.lock();
+                    s.histogram = None;
+                    s.histogram_stamp = None;
+                    state.auto_tone = Some((
+                        (effect.clone(), now, stage.revision()),
+                        std::time::Instant::now(),
+                    ));
+                    return;
+                }
+                if busy {
+                    state.auto_tone = None;
+                }
                 let time = query::to_key_time(stage, effect, now);
                 let edits: Vec<_> = super::lumetri_ui::reset_targets(param.id)
                     .iter()

@@ -2364,9 +2364,8 @@ impl Panel for CompositionViewer {
         if let Some((of, histogram)) = self.gpu.as_mut().and_then(GpuPreview::take_histogram) {
             let mut s = session.lock();
             s.histogram_stamp = Some(of);
-            if histogram.is_some() {
-                s.histogram = histogram;
-            }
+            // Never stamp an earlier result with a failed probe's revision.
+            s.histogram = histogram;
         }
         if self
             .gpu

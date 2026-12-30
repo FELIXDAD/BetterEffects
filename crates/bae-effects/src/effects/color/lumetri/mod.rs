@@ -1,3 +1,4 @@
+mod auto;
 mod definition;
 mod key;
 mod menus;
@@ -6,6 +7,7 @@ mod secondary_curve;
 
 pub use secondary_curve::LumetriCurve;
 
+pub use auto::lumetri_auto_tone;
 pub use key::lumetri_key_edits;
 
 use crate::blur::{self, Edge, Shape};
