@@ -1,0 +1,10 @@
+mac: of d5f71ba1f23eb7a507552ae03399bcb7e87a6a70 (Merge render/too-large-is-drawn-coarser into next/0.2.12 (#3230: planning a laye), 09:07 UTC
+ok 269s clippy
+ok 544s  -p bae-ui-motion --lib: 1214 passed, 0 failed, 21 ignored
+ok 154s  -p bae-motion: 284 passed, 0 failed, 1 ignored
+ok 215s  -p bae-interop-ae: 346 passed, 0 failed, 0 ignored
+ok 180s  -p bae-plugin: 87 passed, 0 failed, 2 ignored
+ok 162s  -p bae-model: 248 passed, 0 failed, 1 ignored
+ok 228s  -p bae-ui --lib: 225 passed, 0 failed, 0 ignored
+ok 1025s  -p bae-shell --lib: 743 passed, 0 failed, 21 ignored
+mac: done, 46 minutes, 09:53 UTC
