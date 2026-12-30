@@ -12,7 +12,7 @@ env:
 jobs:
   focused:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 100
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
@@ -23,13 +23,28 @@ jobs:
           rustup show
           sudo apt-get update -q
           sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
-      - name: Reproduce hidden selection and forgotten folder state
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+          echo "FEEDBACK_DIR=$RUNNER_TEMP/feedback/scene" >> "$GITHUB_ENV"
+      - name: Test viewer and project panel
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/results"
-          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
-          export HOME="$RUNNER_TEMP/feedback/home" BAE_HOME="$RUNNER_TEMP/feedback/bae"
-          cargo test --locked -p bae-ui-motion --lib -- click_and_marquee_skip_hidden_layers closed_folders_follow_the_project measure_feedback_ --test-threads=1 --nocapture 2>&1 | tee "$out/red.log" | tail -70
+          cargo test --locked -p bae-ui-motion --lib -- click_and_marquee_skip_hidden_layers closed_folders_follow_the_project measure_feedback_ marquee_selects_the_layers_it_touches panel_arrow_keys_move_and_twirl_the_selection names_deep_in_folders --test-threads=1 --nocapture 2>&1 | tee "$out/green.log" | tail -65
+      - name: Lint platform-independent crates
+        if: always()
+        run: |
+          set -o pipefail
+          cargo clippy --locked -p bae-ui-motion -p bae-host --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/lint.log" | tail -80
+      - name: Measure native and AE files from commands
+        if: always()
+        run: |
+          set -o pipefail
+          python3 instrument.py
+          cargo test --locked -p bae-host --test feedback_save -- --nocapture 2>&1 | tee "$RUNNER_TEMP/results/storage.log" | tail -80
+          df -h .
       - uses: actions/upload-artifact@v4
         if: always()
         with:
