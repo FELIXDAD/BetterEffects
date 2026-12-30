@@ -1,0 +1,3 @@
+0  cargo test -p bae-effects --test blur_sharpen --no-fail-fast
+101  cargo test -p bae-effects --test endless_values --test huge_controls --no-fail-fast
+0  cargo test -p bae-effects --test whole_layers --no-fail-fast -- edges masked what_goes

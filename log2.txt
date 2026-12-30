@@ -1,0 +1,54 @@
+   Compiling bae-effects v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-effects)
+    Finished `test` profile [unoptimized] target(s) in 4.56s
+     Running tests\endless_values.rs (target\debug\build\bae-effects/276c4837c8dea76b\out\endless_values-276c4837c8dea76b.exe)
+
+running 1 test
+test no_number_keeps_an_effect_going ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.11s
+
+     Running tests\huge_controls.rs (target\debug\build\bae-effects/9fa8e1a16c404a9e\out\huge_controls-9fa8e1a16c404a9e.exe)
+
+running 6 tests
+test a_radius_of_32000_takes_a_few_times_the_picture ... ok
+test what_grows_past_the_layer_takes_no_more_room_than_it_needs ... ok
+test what_grows_past_the_layer_takes_no_more_room_than_it_needs_2 ... ok
+test what_grows_past_the_layer_takes_no_more_room_than_it_needs_3 ... ok
+test a_shadow_far_away_is_the_same_moved has been running for over 60 seconds
+test layer_styles_take_no_more_room_than_they_need has been running for over 60 seconds
+test layer_styles_take_no_more_room_than_they_need ... ok
+test a_shadow_far_away_is_the_same_moved ... FAILED
+
+failures:
+
+---- a_shadow_far_away_is_the_same_moved stdout ----
+
+thread 'a_shadow_far_away_is_the_same_moved' (7956) panicked at crates\bae-effects\tests\huge_controls.rs:300:5:
+16 of 35:
+size 12, spread 0, 704 away, with a glow of technique 1: NaN at (119, 76)
+size 12, spread 0, 704 away, with a glow of technique 1, where the shadow is: NaN at (108, 76)
+size 12, spread 0, -20000 away, with a glow of technique 1: NaN at (108, 76)
+size 12, spread 0, -20000 away, with a glow of technique 1, where the shadow is: NaN at (119, 76)
+size 12, spread 40, 704 away, with a glow of technique 2, where the shadow is: 1e0 at (5, 2)
+size 12, spread 40, -20000 away, with a glow of technique 2, where the shadow is: 1e0 at (5, 2)
+size 12, spread 100, 704 away, with a glow of technique 1: NaN at (119, 76)
+size 12, spread 100, 704 away, with a glow of technique 1, where the shadow is: NaN at (108, 76)
+size 12, spread 100, -20000 away, with a glow of technique 1: NaN at (108, 76)
+size 12, spread 100, -20000 away, with a glow of technique 1, where the shadow is: NaN at (119, 76)
+size 60, spread 0, 704 away, with a glow of technique 2, where the shadow is: 5.9772563e-1 at (46, 30)
+size 60, spread 0, -20000 away, with a glow of technique 2, where the shadow is: 5.9772563e-1 at (46, 30)
+size 60, spread 40, 704 away, with a glow of technique 1: NaN at (119, 79)
+size 60, spread 40, 704 away, with a glow of technique 1, where the shadow is: NaN at (119, 79)
+size 60, spread 40, -20000 away, with a glow of technique 1: NaN at (119, 79)
+size 60, spread 40, -20000 away, with a glow of technique 1, where the shadow is: NaN at (119, 79)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_shadow_far_away_is_the_same_moved
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 433.75s
+
+error: test failed, to rerun pass `-p bae-effects --test huge_controls`
+error: 1 target failed:
+    `-p bae-effects --test huge_controls`

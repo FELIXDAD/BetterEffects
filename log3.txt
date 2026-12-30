@@ -1,0 +1,13 @@
+   Compiling bae-effects v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-effects)
+    Finished `test` profile [unoptimized] target(s) in 4.71s
+     Running tests\whole_layers.rs (target\debug\build\bae-effects/f720a17578c6e7d1\out\whole_layers-f720a17578c6e7d1.exe)
+
+running 5 tests
+test a_blur_that_repeats_edges_needs_only_where_a_shape_is ... ok
+test an_effect_on_a_masked_layer_draws_beyond_the_mask ... ok
+test a_masked_layer_is_worked_on_where_the_masks_leave_it ... ok
+test what_goes_by_the_edges_of_its_input_gets_all_of_it ... ok
+test a_blur_that_repeats_edges_draws_where_it_gets_to ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 14.39s
+
