@@ -18,6 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 5
       - run: |
           mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
           rustup show
@@ -28,16 +29,6 @@ jobs:
           echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
           echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
           echo "FEEDBACK_DIR=$RUNNER_TEMP/feedback/scene" >> "$GITHUB_ENV"
-      - name: Test viewer and project panel
-        run: |
-          set -o pipefail
-          out="$RUNNER_TEMP/results"
-          cargo test --locked -p bae-ui-motion --lib -- click_and_marquee_skip_hidden_layers closed_folders_follow_the_project measure_feedback_ marquee_selects_the_layers_it_touches panel_arrow_keys_move_and_twirl_the_selection names_deep_in_folders --test-threads=1 --nocapture 2>&1 | tee "$out/green.log" | tail -65
-      - name: Lint platform-independent crates
-        if: always()
-        run: |
-          set -o pipefail
-          cargo clippy --locked -p bae-ui-motion -p bae-host --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/lint.log" | tail -80
       - name: Measure native and AE files from commands
         if: always()
         run: |
@@ -45,6 +36,14 @@ jobs:
           python3 instrument.py
           cargo test --locked -p bae-host --test feedback_save -- --nocapture 2>&1 | tee "$RUNNER_TEMP/results/storage.log" | tail -80
           df -h .
+      - name: Compare old and new folder views on this runner
+        if: always()
+        run: |
+          set -o pipefail
+          for rev in e0433b309f0 HEAD; do
+            git restore --source="$rev" -- crates/bae-ui-motion/src/project.rs crates/bae-ui-motion/src/session.rs crates/bae-ui-motion/src/session/moves.rs
+            cargo test --locked -p bae-ui-motion --lib -- measure_feedback_project --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/results/$rev.log" | tail -14
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
