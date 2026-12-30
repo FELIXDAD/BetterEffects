@@ -208,7 +208,7 @@
 接口函数	AEGP Footage Suite	11	AEGP_GetFootageSequenceImportOptions	做了		aegp/footage.rs:338	有	
 接口函数	AEGP Hash Suite	1	AEGP_CreateHashFromPtr	做了		aegp/hash.rs:37	有	
 接口函数	AEGP Hash Suite	1	AEGP_HashMixInPtr	做了		aegp/hash.rs:53	有	
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecOptionsHandle	做了		aegp/input.rs:123	有	
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecOptionsHandle	做了		aegp/input.rs:123	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecOptionsHandle	做了		aegp/input.rs:113	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecFilePath	做了		aegp/input.rs:105	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecNativeFPS	没做	接口给，调用时返回错误，指针清零，日志写函数名			
