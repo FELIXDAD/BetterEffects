@@ -141,14 +141,22 @@ class Walk(Desktop):
         self.shot("render")
 
         def frames():
+            from io import BytesIO
             try:
-                with Image.open(target) as im:
+                # The writer makes the file visible before the last image block.
+                # Decode a fixed snapshot only after the GIF trailer is present.
+                data = target.read_bytes()
+                if not data.endswith(b";"):
+                    return None
+                with Image.open(BytesIO(data)) as im:
                     count = im.n_frames
+                    if count < 10:
+                        return None
                     first = im.convert("RGB").getpixel((20, 48))
                     im.seek(count - 1)
                     last = im.convert("RGB").getpixel((20, 48))
                     return im.format, im.size, count, first, last
-            except (OSError, EOFError, ValueError):
+            except (OSError, EOFError, ValueError, IndexError):
                 return None
         try:
             actual = wait(frames, "decodable GIF", 75)
