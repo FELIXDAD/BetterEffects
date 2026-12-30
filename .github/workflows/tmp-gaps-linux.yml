@@ -44,13 +44,15 @@ jobs:
             grep -q 'test result: FAILED' "$out/$name.log" || failures=1
           }
           cargo fmt --all -- --check 2>&1 |tee "$out/format.log"|tail -30 || failures=1
+          git switch --detach 7eeb3ff9b60
+          old modes-red -p bae-script --test scripts -- blend_mode_numbers_round_trip
           git switch --detach 2f763af838c
           old resource-red -p bae-script --test scripts -- resource_
           git switch --detach 76b98eedef1
           old active-red -p bae-script --test scripts -- the_folder_just_created
           git switch --detach "$GITHUB_SHA"
-          check scripts -p bae-script --test scripts -- resource_ the_folder_just_created sizes_of_controls_have_two_names active_comp_selection_alerts_and_commands || failures=1
-          grep -q '19 passed' "$out/scripts.log" || failures=1
+          check scripts -p bae-script --test scripts -- resource_ the_folder_just_created sizes_of_controls_have_two_names active_comp_selection_alerts_and_commands blend_mode_numbers_round_trip playheads_sample_expressions_and_expose_property_and_blend_enums scripts_edit_locked_layers_as_ae_does || failures=1
+          grep -q '22 passed' "$out/scripts.log" || failures=1
           git switch --detach 5b828fda09a
           old tall-red -p bae-media --features bae-gpu/vulkan --lib -- oversized_stills_cover
           old png-red -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- a_tall_png_keeps
