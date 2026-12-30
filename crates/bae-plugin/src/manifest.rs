@@ -93,6 +93,9 @@ pub struct PluginManifest {
     /// `[[ae_script]]`: scripts made for After Effects (API 1.1).
     #[serde(default, rename = "ae_script")]
     pub ae_scripts: Vec<FileDecl>,
+    /// `[[ae_plugin]]`: effect plug-ins made for After Effects (API 1.1).
+    #[serde(default, rename = "ae_plugin")]
+    pub ae_plugins: Vec<FileDecl>,
     /// `[[ae_extension]]`: extension panels made for After Effects (API 1.1).
     #[serde(default, rename = "ae_extension")]
     pub ae_extensions: Vec<FileDecl>,
@@ -1029,6 +1032,12 @@ pub struct FileDecl {
     /// `[[ae_extension]]`, in place of `file`: the folder with `CSXS/manifest.xml` in it.
     #[serde(default)]
     pub folder: String,
+    /// `[[ae_plugin]]`, in place of `file`: the folder with the plug-ins for Windows.
+    #[serde(default)]
+    pub windows: String,
+    /// `[[ae_plugin]]`: the folder with those for the Mac.
+    #[serde(default)]
+    pub macos: String,
     /// `[[font]]`: the languages it is for, by their BCP 47 codes.
     #[serde(default)]
     pub languages: Vec<String>,
@@ -1249,7 +1258,7 @@ impl PluginManifest {
     }
 
     /// The tables of files that are there to be used as they are.
-    pub fn file_tables(&self) -> [FileTable<'_>; 6] {
+    pub fn file_tables(&self) -> [FileTable<'_>; 7] {
         let table = |name, kind, files, extensions, since_1_1| FileTable {
             name,
             kind,
@@ -1258,6 +1267,7 @@ impl PluginManifest {
             since_1_1,
         };
         [
+            table("ae_plugin", "ae-plugin", &self.ae_plugins[..], &[], true),
             table(
                 "ae_script",
                 "ae-script",
@@ -1477,6 +1487,21 @@ impl Validator {
                         }
                         self.path(&f.folder);
                     }
+                    "ae_plugin" => {
+                        if f.paths().next().is_some() || !f.folder.is_empty() {
+                            self.err(
+                                "has a folder for `windows` and for `macos`, and nothing else",
+                            );
+                        }
+                        for folder in [&f.windows, &f.macos] {
+                            if !folder.is_empty() {
+                                self.path(folder);
+                            }
+                        }
+                        if let Some(wrong) = crate::ae_plugin::check(m, f) {
+                            self.err(wrong);
+                        }
+                    }
                     _ if f.file.is_empty() => self.err("`file` is missing"),
                     _ if !f.files.is_empty() || !f.languages.is_empty() => {
                         self.err("only a [[font]] has `files` and `languages`");
@@ -1490,6 +1515,9 @@ impl Validator {
                 }
                 if !f.folder.is_empty() && table.name != "ae_extension" {
                     self.err("only an [[ae_extension]] has a `folder`");
+                }
+                if table.name != "ae_plugin" && !(f.windows.is_empty() && f.macos.is_empty()) {
+                    self.err("only an [[ae_plugin]] has folders for `windows` and `macos`");
                 }
                 if f.panel && table.name != "ae_script" {
                     self.err("only an [[ae_script]] can be a `panel`");

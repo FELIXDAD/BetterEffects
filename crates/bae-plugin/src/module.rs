@@ -148,16 +148,30 @@ impl PluginRuntime {
 
     /// The folders of the extension panels made for After Effects in the loaded plug-ins.
     pub fn ae_extensions(&self) -> Vec<PathBuf> {
+        self.folders(|m| m.ae_extensions.iter().map(|one| &*one.folder).collect())
+    }
+
+    /// The folders of the effect plug-ins made for After Effects in the loaded plug-ins, for this
+    /// system.
+    pub fn ae_plugins(&self) -> Vec<PathBuf> {
+        let os = std::env::consts::OS;
+        self.folders(|m| {
+            (m.ae_plugins.iter())
+                .filter_map(|one| one.for_system(os))
+                .collect()
+        })
+    }
+
+    fn folders(&self, which: impl Fn(&crate::PluginManifest) -> Vec<&str>) -> Vec<PathBuf> {
         let host = self.host.lock();
-        let plugins = host.plugins().filter_map(|plugin| {
-            let root = plugin.package.root.as_ref()?;
-            Some((root, &plugin.package.manifest.ae_extensions))
-        });
-        let folders = plugins.flat_map(|(root, all)| {
-            let below = |folder: &str| folder.split('/').fold(root.clone(), |p, s| p.join(s));
-            all.iter().map(move |one| below(&one.folder))
-        });
-        folders.collect()
+        let mut folders = Vec::new();
+        for plugin in host.plugins() {
+            if let Some(root) = &plugin.package.root {
+                let below = |folder: &str| folder.split('/').fold(root.clone(), |p, s| p.join(s));
+                folders.extend(which(&plugin.package.manifest).into_iter().map(below));
+            }
+        }
+        folders
     }
 
     /// The font files in the loaded plug-ins.

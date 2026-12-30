@@ -27,6 +27,12 @@ pub(crate) const AE_SCRIPT: &str = "ae_script";
 /// The key of what an extension panel made for After Effects can do.
 pub(crate) const AE_EXTENSION: &str = "ae_extension";
 
+/// The key of what an effect plug-in made for After Effects can do.
+pub(crate) const AE_PLUGIN: &str = "ae_plugin";
+
+/// What of all that can do everything this BAE installs.
+pub(crate) const INSTALLED: [&str; 3] = [AE_PLUGIN, AE_SCRIPT, AE_EXTENSION];
+
 /// Whether there is a library in it, which BAE would load.
 pub(crate) fn has_library(m: &PluginManifest) -> bool {
     let native = |i: &str| i == "native";
@@ -38,7 +44,7 @@ pub(crate) fn has_library(m: &PluginManifest) -> bool {
 impl Level {
     pub fn of(manifest: &PluginManifest) -> Self {
         let m = manifest;
-        if has_library(m) || !m.ae_scripts.is_empty() || !m.ae_extensions.is_empty() {
+        if has_library(m) || MADE_FOR_AE.iter().any(|(_, _, has)| has(m)) {
             return Level::Native;
         }
         match m.script.is_some() || !m.commands.is_empty() || !m.automations.is_empty() {
@@ -77,7 +83,7 @@ impl Grant {
         };
         let mut made_for_ae = Vec::new();
         for key in keys {
-            made_for_ae.extend(MADE_FOR_AE.iter().filter(|(of, _)| of == key));
+            made_for_ae.extend(MADE_FOR_AE.iter().filter(|(of, ..)| of == key));
             match key.split_once(':').unwrap_or((key, "")) {
                 ("project", "write") => asked.project = Some(ProjectAccess::Write),
                 ("project", "read") => asked.project = Some(ProjectAccess::Read),
@@ -119,12 +125,10 @@ impl Ask {
         if level == Level::Content {
             return None;
         }
-        let [script, extension] = MADE_FOR_AE;
-        let made_for_ae = [
-            (!manifest.ae_scripts.is_empty()).then_some(script),
-            (!manifest.ae_extensions.is_empty()).then_some(extension),
-        ];
-        let made_for_ae: Vec<_> = made_for_ae.into_iter().flatten().collect();
+        let made_for_ae: Vec<_> = MADE_FOR_AE
+            .iter()
+            .filter(|(.., has)| has(manifest))
+            .collect();
         let grants = grants(&manifest.permissions, &made_for_ae);
         let mut hasher = Sha256::new();
         let (id, version) = (&manifest.plugin.id, &manifest.plugin.version);
@@ -144,24 +148,29 @@ impl Ask {
     }
 }
 
-/// What of After Effects' has no list of what it needs, and what is said of it: nobody can hold
-/// it to one.
-const MADE_FOR_AE: [(&str, &str); 2] = [
+/// What of After Effects' has no list of what it needs: the key, what is said of it, and whether a
+/// plug-in has it. Nobody can hold it to one.
+type MadeForAe = (&'static str, &'static str, fn(&PluginManifest) -> bool);
+const MADE_FOR_AE: [MadeForAe; 3] = [
+    (
+        AE_PLUGIN,
+        "Run a program that nobody but its author can look into. It can do everything you can on this computer",
+        |m| !m.ae_plugins.is_empty(),
+    ),
     (
         AE_SCRIPT,
         "Read the files on this computer; if Preferences let scripts write files and use the network, also do that and start other programs",
+        |m| !m.ae_scripts.is_empty(),
     ),
     (
         AE_EXTENSION,
         "Show a web page in a panel, which can connect to the internet and read the files on this computer; if Preferences let scripts write files, also do that and start other programs",
+        |m| !m.ae_extensions.is_empty(),
     ),
 ];
 
 /// Everything a manifest asks for. (That a script runs is said by [`Level`].)
-fn grants(
-    p: &bae_plugin::manifest::Permissions,
-    made_for_ae: &[(&'static str, &'static str)],
-) -> Vec<Grant> {
+fn grants(p: &bae_plugin::manifest::Permissions, made_for_ae: &[&MadeForAe]) -> Vec<Grant> {
     let mut all = Vec::new();
     let project = p.project.unwrap_or(ProjectAccess::Read);
     let project = match made_for_ae {
@@ -176,7 +185,7 @@ fn grants(
             "Read and change the open project (Undo takes it back)",
         ),
     });
-    for (key, text) in made_for_ae {
+    for (key, text, _) in made_for_ae {
         let mut grant = Grant::new(*key, text);
         grant.serious = true;
         all.push(grant);

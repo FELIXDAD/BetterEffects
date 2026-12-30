@@ -516,8 +516,15 @@ impl Default for Walked {
     }
 }
 
+/// What a plug-in made for BAE is known by. It says itself which plug-ins for After Effects are in
+/// it ([`crate::scan`] is told their folders), and nobody loads those of one that is switched off.
+const OF_BAE: &str = "bae-plugin.toml";
+
 fn walk(dir: &Path, depth: usize, out: &mut Walked) {
     use std::io::ErrorKind::{NotADirectory, NotFound};
+    if depth > 0 && dir.join(OF_BAE).is_file() {
+        return;
+    }
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => {

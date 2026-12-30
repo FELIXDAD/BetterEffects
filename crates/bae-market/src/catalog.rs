@@ -67,6 +67,8 @@ pub enum Kind {
     Preset,
     Template,
     Script,
+    #[serde(rename = "ae-plugin")]
+    AePlugin,
     #[serde(rename = "ae-script")]
     AeScript,
     #[serde(rename = "ae-extension")]
@@ -76,11 +78,12 @@ pub enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 8] = [
+    const ALL: [Kind; 9] = [
         Kind::Effect,
         Kind::Preset,
         Kind::Template,
         Kind::Script,
+        Kind::AePlugin,
         Kind::AeScript,
         Kind::AeExtension,
         Kind::Font,
@@ -104,6 +107,7 @@ impl Kind {
             Kind::Preset => "preset",
             Kind::Template => "template",
             Kind::Script => "script",
+            Kind::AePlugin => "ae-plugin",
             Kind::AeScript => "ae-script",
             Kind::AeExtension => "ae-extension",
             Kind::Font => "font",
@@ -237,7 +241,7 @@ impl Release {
         let version = semver::Version::parse(bae_platform::VERSION).expect("BAE's own version");
         let here = bae_plugin::id::current_platform();
         // (Of what can do everything, only this is installed.)
-        let known = [crate::ask::AE_SCRIPT, crate::ask::AE_EXTENSION];
+        let known = crate::ask::INSTALLED;
         let known = self
             .permissions
             .iter()

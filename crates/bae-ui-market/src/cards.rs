@@ -273,7 +273,10 @@ impl MarketPanel {
         };
         let about = lines(p, words, text.width(), 2, ink);
         p.galley(pos2(text.left(), row.bottom() + 5.0), about, ink);
-        let by = format!("{} · {}", listing.author.name, kind_title(listing));
+        let mut by = format!("{} · {}", listing.author.name, kind_title(listing));
+        if listing.sealed {
+            by += &format!(" · {}", tr("Source Not Public"));
+        }
         let mut foot = text;
         foot.min.y = text.bottom() - dialog::CONTROL_H + 4.0;
         p.text(
@@ -401,6 +404,7 @@ pub(crate) fn kind_title(listing: &Listing) -> &'static str {
         Kind::Preset => "Animation Presets",
         Kind::Template => "Project Template",
         Kind::Script => "Script",
+        Kind::AePlugin => "AE Plug-in",
         Kind::AeScript => "AE Script",
         Kind::AeExtension => "AE Extension Panel",
         Kind::Font => "Font",

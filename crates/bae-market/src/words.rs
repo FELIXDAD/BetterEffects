@@ -261,6 +261,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "它是扩展面板，能够：",
     ),
     (
+        "It is a plug-in made for After Effects, which could:",
+        "它是 AE 插件，能够：",
+    ),
+    (
+        "Run a program that nobody but its author can look into. It can do everything you can on this computer",
+        "运行一个只有作者看得到源码的程序。在这台电脑上，你能做的它都能做",
+    ),
+    (
         "Show a web page in a panel, which can connect to the internet and read the files on this computer; if Preferences let scripts write files, also do that and start other programs",
         "在面板里打开网页，能上网，能读取这台电脑上的文件；首选项里允许脚本写文件的话，还能写文件、启动其他程序",
     ),

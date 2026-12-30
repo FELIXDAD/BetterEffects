@@ -124,7 +124,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         bae_plugin::load_installed(&app);
         // (Before anything looks for the fonts, for what is rendered without a window, too.)
         if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {
-            bae_text::set_plugged_fonts(runtime.fonts());
+            crate::plugged::Plugged::before_reading(runtime);
         }
         let reading = match cli::asks_for_plugins(&invocation, &registry) {
             true => bae_aex::Reading::AsAsked,
@@ -137,22 +137,17 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();
         let runtime = runtime.filter(|_| !global.safe_mode);
         let presets = bae_ui_motion::presets_changed(app.resources());
-        let finder = app
-            .resource::<std::sync::Arc<crate::cep::Finder>>()
-            .cloned();
-        let menus = app
-            .resource::<bae_ui_motion::scripts::ScriptMenus>()
-            .cloned();
+        let plugged = crate::plugged::Plugged::new(&app, &prefs);
         if let Some(runtime) = &runtime {
-            crate::plugged::follow(runtime, &prefs, menus.as_ref(), finder.as_deref());
+            plugged.follow(runtime);
         }
-        let brought = (runtime.clone(), prefs.clone(), menus, finder);
+        let brought = runtime.clone();
         let market =
             bae_ui_market::Service::start(&dirs, bae_market::Source::bae(), runtime, move |what| {
                 if what == bae_ui_market::Changed::PlugIns {
                     presets();
-                    if let (Some(runtime), prefs, menus, finder) = &brought {
-                        crate::plugged::follow(runtime, prefs, menus.as_ref(), finder.as_deref());
+                    if let Some(runtime) = &brought {
+                        plugged.follow(runtime);
                     }
                 }
                 bae_gpu::warm_up::request_redraw();

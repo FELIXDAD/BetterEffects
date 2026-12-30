@@ -700,6 +700,7 @@ fn approve(about: &str, ask: &Ask, again: &str) -> Answer {
 fn asks(ask: &Ask) -> &'static str {
     let has = |key: &str| ask.grants.iter().any(|g| g.key == key);
     match ask.level {
+        _ if has(crate::ask::AE_PLUGIN) => "It is a plug-in made for After Effects, which could:",
         _ if has(crate::ask::AE_EXTENSION) => "It is an extension panel, which could:",
         Level::Native if !has(crate::ask::AE_SCRIPT) => {
             "It is a program of its own and can do everything you can. It says that it will:"

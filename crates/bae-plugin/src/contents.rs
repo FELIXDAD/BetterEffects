@@ -60,13 +60,15 @@ pub fn has_a_use(path: &str) -> bool {
     }
 }
 
-/// Whether the plug-in of `manifest` says what the file `path` is: a font, or of the page of an
-/// extension.
+/// Whether the plug-in of `manifest` says what the file `path` is: a font, of the page of an
+/// extension, or of a plug-in for After Effects.
 pub fn names(manifest: &PluginManifest, path: &str) -> bool {
     let fonts = manifest.fonts.iter().flat_map(FileDecl::paths);
     let mut fonts = fonts.into_iter();
     let mut extensions = manifest.ae_extensions.iter();
-    fonts.any(|font| font == path) || extensions.any(|one| crate::extension::has(&one.folder, path))
+    fonts.any(|font| font == path)
+        || extensions.any(|one| crate::extension::has(&one.folder, path))
+        || crate::ae_plugin::has(manifest, path)
 }
 
 /// Whether it is the text of the licence.

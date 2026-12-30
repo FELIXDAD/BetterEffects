@@ -30,7 +30,7 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
             !asked.staged.manifest().effects.is_empty(),
             {
                 let manifest = asked.staged.manifest();
-                !manifest.ae_scripts.is_empty() || !manifest.ae_extensions.is_empty()
+                bae_market::Level::of(manifest) == bae_market::Level::Native
             },
         )
     };
