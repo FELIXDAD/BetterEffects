@@ -189,6 +189,28 @@ fn seconds(args: &Json, key: &str) -> Option<f64> {
     args.get(key).and_then(Json::as_f64)
 }
 
+pub(crate) fn check_command(
+    id: &str,
+    cmd: &dyn bae_model::DynCommand,
+    params: &Json,
+) -> Result<(), String> {
+    // Script file grants are scoped handles. Raw-path commands cannot exercise
+    // one, even when the manifest requests filesystem access.
+    if cmd.requires_filesystem() {
+        return Err(format!(
+            "command `{id}` requires a host-granted file handle"
+        ));
+    }
+    // Nor can a generic attribute command write an Asset's file reference
+    // (`file:original` …): that would point footage at any path.
+    if let Some(attr) = file_attr(params) {
+        return Err(format!(
+            "`{attr}` is a file reference: command `{id}` cannot set it without a host-granted file handle"
+        ));
+    }
+    Ok(())
+}
+
 /// The first attribute in the `file:` namespace (an Asset's file reference,
 /// `bae_model::asset::file`) that command `params` name: an `attr` string, an
 /// `attrs` list, or the keys of an `attrs` map, at any depth.
@@ -609,20 +631,7 @@ impl RunState<'_, '_, '_> {
             return Err("a script cannot run another script".into());
         }
         let cmd = (self.env.commands)(id).ok_or_else(|| format!("unknown command `{id}`"))?;
-        // Script file grants are scoped handles. Raw-path commands cannot exercise
-        // one, even when the manifest requests filesystem access.
-        if cmd.requires_filesystem() {
-            return Err(format!(
-                "command `{id}` requires a host-granted file handle"
-            ));
-        }
-        // Nor can a generic attribute command write an Asset's file reference
-        // (`file:original` …): that would point footage at any path.
-        if let Some(attr) = file_attr(&params) {
-            return Err(format!(
-                "`{attr}` is a file reference: command `{id}` cannot set it without a host-granted file handle"
-            ));
-        }
+        check_command(id, &*cmd, &params)?;
         self.generation += 1;
         let out = if lift_locks {
             self.tx.lift_locks(|tx| cmd.run_json(tx, params))

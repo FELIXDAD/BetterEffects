@@ -38,6 +38,7 @@ mod interactive;
 pub mod jsxbin;
 mod lists;
 mod native;
+pub mod panel;
 mod panel_program;
 mod sessions;
 mod text_ranges;
