@@ -1449,6 +1449,12 @@ impl Transaction<'_> {
             .expect("stored by its type")
     }
 
+    /// Whether the project had the prim already when this step made an entry for it: a
+    /// [`Change::PrimCreated`] of what was there, in another sublayer.
+    pub fn was_there(&self, path: &PrimPath) -> bool {
+        self.existed.contains(path)
+    }
+
     /// Sublayer that [`Transaction::apply`] writes to.
     pub fn target(&self) -> &SublayerId {
         &self.target

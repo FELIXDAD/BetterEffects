@@ -147,6 +147,7 @@ impl Command for DuplicateContent {
                         attr: e.attr.clone(),
                         time: e.time,
                         value: e.value.clone(),
+                        exact: false,
                     },
                 )?;
             }

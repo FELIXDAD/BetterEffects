@@ -1742,6 +1742,9 @@ impl FrameCall {
         if id == self.when.layer.id {
             return Some((&raw mut self.when).cast());
         }
+        if (self.slot(id)).is_some_and(|s| s.when.layer.kind == LayerKind::Sound) {
+            self.want_layers(LayerDetail::Facts);
+        }
         self.slot(id).map(|s| (&raw const s.when).cast_mut().cast())
     }
 

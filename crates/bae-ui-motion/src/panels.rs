@@ -284,8 +284,8 @@ fn prop_row(
                 common::goto(ui, left + PROP_STOPWATCH);
                 let mut on = spec.is_animated();
                 if widgets::stopwatch_for(ui, &mut on, tr(label)).clicked() {
-                    let paths = std::iter::once(path).chain(also);
-                    common::set_stopwatches(cx, paths, attr, !spec.is_animated(), now);
+                    let props = std::iter::once(path).chain(also).map(|p| (p, attr));
+                    common::set_stopwatches(cx, props, !spec.is_animated(), now);
                 }
             }
             common::goto(ui, left + PROP_NAME);
@@ -950,7 +950,6 @@ fn preview_form(ui: &mut Ui, session: &SharedSession, info: Option<&query::CompI
         preview_toggle(ui, Icon::Loop, "Loop", &mut o.repeat);
     });
     widgets::checkbox(ui, &mut o.cache_before, tr("Cache Before Playback"));
-    widgets::checkbox(ui, &mut o.cache_from_current, tr("Cache From Current Time"));
     ui.add_space(2.0);
     heading(ui, "Range");
     let names = [
@@ -1051,7 +1050,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("On ({shortcut}) Stop:", "点击 ({shortcut}) 停止："),
     ("Numpad 0", "数字小键盘 0"),
     ("Shift + Numpad 0", "Shift + 数字小键盘 0"),
-    ("Cache From Current Time", "从当前时间缓存"),
     (
         "Reset this shortcut's preview options",
         "将这个快捷键的预览选项重置为默认值",
@@ -1105,6 +1103,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Mask Path", "蒙版路径"),
     ("Mask Feather", "蒙版羽化"),
     ("Mask Opacity", "蒙版不透明度"),
+    ("Compositing Options", "合成选项"),
+    ("Effect Opacity", "效果不透明度"),
     ("Mask Expansion", "蒙版扩展"),
     ("Reset", "重置"),
     ("Param", "参数"),

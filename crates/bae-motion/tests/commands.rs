@@ -1761,6 +1761,41 @@ fn replace_a_shared_solid_with_one_precomp_preserves_both_layer_instances() {
     );
 }
 
+/// AE 26.2.1 copies the comp's markers into the new comp when the layers move there, not onto the
+/// layer that shows it, and none when the attributes are left. (With the duration adjusted scripts
+/// cannot ask it: none.)
+#[test]
+fn precompose_copies_the_comps_markers() {
+    for (params, count) in [
+        (json!({"mode": "move"}), 2),
+        (json!({"mode": "move", "adjust_duration": true}), 0),
+        (json!({"mode": "leave"}), 0),
+    ] {
+        let mut fx = Fx::new();
+        let comp = fx.comp();
+        for (at, comment) in [(1, "a"), (2, "b")] {
+            fx.run(
+                "marker.add",
+                json!({"owner": comp, "time": at * SEC, "comment": comment}),
+            );
+        }
+        let layer = fx.layer(&comp, "solid", json!({}));
+        let mut params = params;
+        params["layers"] = json!([layer]);
+        let out = fx.run("layer.precompose", params);
+        let [made, outer] = ["comp", "layer"].map(|k| p(out[k].as_str().unwrap()));
+        let markers = |of: &PrimPath| bae_motion::markers::markers_of(&fx.stage, of);
+        let copied = markers(&made);
+        assert_eq!(copied.len(), count);
+        if let [(_, first), (second, _)] = copied.as_slice() {
+            assert_eq!(first.0, SEC);
+            let comment = fx.stage.prim(second).unwrap().value("comment").cloned();
+            assert_eq!(comment, Some(Value::String("b".into())));
+        }
+        assert_eq!((markers(&comp).len(), markers(&outer).len()), (2, 0));
+    }
+}
+
 /// AE 26.2.1: a pre-comp has the switches, the shutter and the other settings of the comp it was
 /// made in, so that layers with motion blur look the same in it; its start timecode is 0.
 #[test]
@@ -1830,6 +1865,51 @@ fn precompose_keeps_the_comps_settings() {
         }
         let start = query::comp_info(&fx.stage, &made).unwrap().display_start;
         assert_eq!(start, Time::ZERO);
+    }
+}
+
+/// The view without a camera, turned with the orbit tool, goes along with the layers, also where
+/// the comp has a camera; the comp keeps it. Not with Leave All Attributes (AE 26.2.1).
+#[test]
+fn precompose_takes_the_turned_view_along() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let turned = [
+        (
+            "default_camera:position",
+            json!({"type": "vec3", "value": [600.0, 20.0, -450.0]}),
+        ),
+        (
+            "default_camera:zoom",
+            json!({"type": "float", "value": 700.0}),
+        ),
+    ];
+    for (attr, value) in &turned {
+        let set = json!({"path": comp, "attr": attr, "value": value});
+        fx.run("attr.set", set);
+    }
+    let view = |fx: &Fx, comp: &PrimPath| {
+        let comp = fx.stage.prim(comp).unwrap();
+        turned.each_ref().map(|(attr, _)| comp.value(attr).cloned())
+    };
+    let was = view(&fx, &comp);
+    assert!(was.iter().all(Option::is_some));
+    for (mode, camera, goes_along) in [
+        ("move", false, true),
+        ("leave", false, false),
+        ("move", true, true),
+    ] {
+        if camera {
+            fx.layer(&comp, "camera", json!({}));
+        }
+        let layer = fx.layer(&comp, "solid", json!({}));
+        let out = fx.run("layer.precompose", json!({"layers": [layer], "mode": mode}));
+        let made = p(out["comp"].as_str().unwrap());
+        assert_eq!(view(&fx, &made) == was, goes_along, "{mode}, {camera}");
+        assert_eq!(view(&fx, &comp), was);
+        fx.stage.undo(&fx.author).unwrap();
+        assert!(!fx.stage.has_prim(&made), "one step");
+        assert_eq!(view(&fx, &comp), was);
     }
 }
 
@@ -5554,5 +5634,55 @@ fn one_keyframe_set_leaves_what_the_whole_attribute_becomes() {
                 .len()
                 > 40
         );
+    }
+}
+
+/// AE 26.2.1, 30 frames per second, a value changed in the window at frame 30 with a
+/// keyframe at 30 and a part: up to half a frame away it is that keyframe, which comes to
+/// the frame and keeps its ease; further away there are two. A script's time is exact.
+#[test]
+fn a_keyframe_beside_the_frame_is_the_one_a_value_edit_changes() {
+    use bae_model::{Interpolation, Keyframe, Op};
+    let frame = SEC / 30;
+    let part = |of: f64| Time(SEC + (of * frame as f64) as i64);
+    let cases = [0.0001, 0.02, 0.1, 0.4, -0.02, -0.1, -0.4].map(|of| (of, true));
+    for (of, same) in cases.into_iter().chain([(0.6, false), (-0.6, false)]) {
+        for exact in [false, true] {
+            let mut f = Fx::new();
+            let comp = f.comp();
+            let layer = f.layer(&comp, "solid", json!({}));
+            let eased = |v: f64| Keyframe {
+                interp_in: Interpolation::Bezier,
+                interp_out: Interpolation::Bezier,
+                ..Keyframe::linear(Value::Float(v))
+            };
+            let mut spec = bae_model::AttrSpec::default();
+            for (t, v) in [(Time(0), 0.0), (part(of), 5.0), (Time(2 * SEC), 9.0)] {
+                spec.keyframes.insert(t, eased(v));
+            }
+            let (path, attr) = (layer.clone(), "transform:rotation".to_owned());
+            f.stage
+                .transact(&f.author, "keys", |tx| {
+                    let spec = Some(spec);
+                    tx.apply(Op::SetAttr { path, attr, spec })
+                })
+                .unwrap();
+            f.run(
+                "attr.set_at",
+                json!({"path": layer, "attr": "transform:rotation", "time": SEC, "value": Value::Float(7.0), "exact": exact}),
+            );
+            let now = query::attr_spec(&f.stage, &layer, "transform:rotation").unwrap();
+            let new = &now.keyframes[&Time(SEC)];
+            assert_eq!(new.value, Value::Float(7.0), "{of} {exact}");
+            let one = same && !exact;
+            assert_eq!(now.keyframes.len(), if one { 3 } else { 4 }, "{of} {exact}");
+            if one {
+                assert_eq!(
+                    new.interp_out,
+                    Interpolation::Bezier,
+                    "{of}: its ease stays"
+                );
+            }
+        }
     }
 }
