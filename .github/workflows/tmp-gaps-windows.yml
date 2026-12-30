@@ -49,7 +49,9 @@ jobs:
           measure cache 69c7768c5e6
           measure newer db6b25361ab
           measure marquee 77e3d7e1351
-          measure cameras 1b7367bc416
+          measure cameras 8a2c178f6b1
+          measure latest 6951a03db9e
+          measure psd a11c267b7b7
           measure joined "$GITHUB_SHA"
           exit "$failures"
       - name: Summarize the independent release differences
@@ -60,8 +62,8 @@ jobs:
           import os, json
           sizes={p.stem:json.loads(p.read_bytes())["bytes"] for p in Path("out").glob("*.json")}
           out=["| Draft | Baseline | Bytes | Change |","| --- | --- | ---: | ---: |"]
-          for name, pr in [["lut",3444],["wheels",3445],["folder",3448],["viewer",3451],["cache",3449],["marquee",3450],["cameras",3453],["joined","Combined"]]:
-              base="newer" if name in ("marquee","cameras","joined") else "base"
+          for name, pr in [["lut",3444],["wheels",3445],["folder",3448],["viewer",3451],["cache",3449],["marquee",3450],["cameras",3453],["psd",3458],["joined","Combined"]]:
+              base="latest" if name=="psd" else "newer" if name in ("marquee","cameras","joined") else "base"
               if name not in sizes or base not in sizes:
                   out.append(f"| {pr} | {base} | missing | |")
                   continue
