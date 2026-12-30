@@ -58,6 +58,9 @@ pub struct InterpretFootageParams {
     /// Invert Alpha (AE).
     #[serde(default)]
     pub invert_alpha: Option<bool>,
+    /// Preserve RGB: bypass the input transform without changing its settings.
+    #[serde(default)]
+    pub preserve_rgb: Option<bool>,
     /// Interpret As Linear Light: `off`, `on` or `on_32bpc` (files of float
     /// pixels only: EXR, float TIFF).
     #[serde(default)]
@@ -154,6 +157,9 @@ impl Command for InterpretFootage {
             }
             if let Some(invert) = p.invert_alpha {
                 set(tx, item, "invert_alpha", Value::Bool(invert))?;
+            }
+            if let Some(preserve) = p.preserve_rgb {
+                set(tx, item, "preserve_rgb", Value::Bool(preserve))?;
             }
             if let Some(l) = &p.linear_light {
                 set(tx, item, "linear_light", Value::Enum(l.clone()))?;

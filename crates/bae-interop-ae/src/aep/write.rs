@@ -2175,6 +2175,10 @@ fn asset(
     if let Some(Value::Bytes(kept)) = value(t, super::KEPT_SOURCE)
         && let Some(source) = super::kept_source(kept, file)
     {
+        let source = value(t, "preserve_rgb")
+            .and_then(Value::as_bool)
+            .and_then(|keep| footage_colors::with_preserve(&source, keep))
+            .unwrap_or(source);
         out.list(b"Pin ", Chunks(source));
         after(out);
         return Ok(());
@@ -2488,7 +2492,13 @@ fn asset(
     });
     pin.list(
         b"CLRS",
-        footage_colors::written(&code, linear, icc.as_deref(), ocio),
+        footage_colors::written(
+            &code,
+            linear,
+            icc.as_deref(),
+            ocio,
+            flag(t, "preserve_rgb", false),
+        ),
     );
     pin.text("");
     out.list(b"Pin ", pin);
