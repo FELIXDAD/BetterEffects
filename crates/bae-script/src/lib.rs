@@ -364,7 +364,6 @@ fn new_state<'a, 'e, 't>(
         selection_changed: false,
         installed: None,
         opened: None,
-        active_folder: None,
         active_now: None,
         generation: 0,
         lists: Default::default(),

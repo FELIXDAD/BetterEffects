@@ -3186,8 +3186,8 @@
     get rootFolder() { return new FolderItem("/"); },
     get activeItem() {
       var context = H("context");
-      if (context.activeFolder) return new FolderItem(context.activeFolder);
-      return context.activeComp ? new CompItem(context.activeComp) : null;
+      if (context.activeComp) return new CompItem(context.activeComp);
+      return context.selectedItems.length === 1 ? mkItem(context.selectedItems[0]) : null;
     },
     get selection() { return Array.from(selectedItems()).map(function (p) { return mkItem(p); }); },
     get file() { return null; },
