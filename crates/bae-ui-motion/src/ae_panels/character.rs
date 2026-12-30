@@ -128,18 +128,29 @@ pub(crate) fn hit_layout(doc: &TextDocument) -> Option<bae_text::TextLayout> {
     // layers would lay each out again every frame with a short list).
     type Recent = (usize, crate::render::TextCache<bae_text::TextLayout>);
     static RECENT: std::sync::Mutex<Option<Recent>> = std::sync::Mutex::new(None);
-    let mut recent = RECENT.lock().unwrap();
     let version = bae_text::fonts_version();
-    if recent.as_ref().is_some_and(|(of, _)| *of != version) {
-        *recent = None;
+    {
+        let mut guard = RECENT.lock().unwrap();
+        if guard.as_ref().is_some_and(|(of, _)| *of != version) {
+            *guard = None;
+        }
+        let (_, recent) =
+            guard.get_or_insert_with(|| (version, crate::render::TextCache::new(1024)));
+        if let Some(layout) = recent.get(doc) {
+            return Some(layout.clone());
+        }
     }
-    let (_, recent) = recent.get_or_insert_with(|| (version, crate::render::TextCache::new(1024)));
-    if let Some(layout) = recent.get(doc) {
-        return Some(layout.clone());
-    }
+    // A cold font or a long paragraph on the preview thread must not hold
+    // the cache lock while the UI reads another, already measured layer.
     let mut fonts = free_fonts(std::time::Duration::from_millis(20))?;
     let layout = bae_text::layout_text(&mut fonts, doc);
-    recent.insert(doc, layout.clone());
+    drop(fonts);
+    if let Some((of, recent)) = RECENT.lock().unwrap().as_mut()
+        && *of == version
+        && recent.get(doc).is_none()
+    {
+        recent.insert(doc, layout.clone());
+    }
     Some(layout)
 }
 

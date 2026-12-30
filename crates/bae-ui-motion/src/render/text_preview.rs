@@ -21,7 +21,23 @@ pub(crate) struct Preview {
     fallback: Option<Image>,
 }
 
-type Job = (Weak<Preview>, egui::Context);
+enum Job {
+    Raster(Weak<Preview>, egui::Context),
+    Bounds(Weak<OnceLock<super::Bounds>>, Box<TextDocument>),
+}
+
+/// A weak handle in the queue is also the pending flag. If the font scan
+/// is busy the worker releases it and the next paint can try again.
+pub(super) fn measure(doc: &TextDocument, slot: &Arc<OnceLock<super::Bounds>>) -> bool {
+    let Some(queue) = QUEUE.get() else {
+        return false;
+    };
+    Arc::weak_count(slot) != 0
+        || queue
+            .send(Job::Bounds(Arc::downgrade(slot), Box::new(doc.clone())))
+            .is_ok()
+}
+
 static QUEUE: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
 
 /// Start once with the Character panel's font scan. Superseded edit frames
@@ -34,7 +50,19 @@ pub(crate) fn start_worker(init_fonts: impl FnOnce() + Send + 'static) {
             .spawn(move || {
                 bae_gpu::warm_up::lower_priority();
                 init_fonts();
-                for (preview, ctx) in receive {
+                for job in receive {
+                    let (preview, ctx) = match job {
+                        Job::Bounds(target, doc) => {
+                            if let Some(slot) = target.upgrade()
+                                && slot.get().is_none()
+                                && let Some(bounds) = super::measure_text(&doc)
+                            {
+                                let _ = slot.set(bounds);
+                            }
+                            continue;
+                        }
+                        Job::Raster(preview, ctx) => (preview, ctx),
+                    };
                     let Some(preview) = preview.upgrade() else {
                         continue;
                     };
@@ -103,7 +131,7 @@ impl Preview {
             fallback,
         });
         if raster && let Some(queue) = QUEUE.get() {
-            let _ = queue.send((Arc::downgrade(&preview), painter.ctx().clone()));
+            let _ = queue.send(Job::Raster(Arc::downgrade(&preview), painter.ctx().clone()));
         }
         painter
             .ctx()

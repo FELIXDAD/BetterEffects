@@ -9,7 +9,7 @@
 pub(crate) mod text_preview;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 
 use bae_anim::glam::{DMat4, DVec2, DVec3};
 use bae_anim::{EvaluatedComp, EvaluatedLayer, EvaluatedPrim, LayerSource};
@@ -348,6 +348,16 @@ pub(crate) fn effect_bounds(
 
 /// Bounds of a layer's content in layer space (for selection and hit testing).
 pub(crate) fn layer_bounds(layer: &EvaluatedLayer) -> Option<(DVec2, DVec2)> {
+    bounds_for(layer, false)
+}
+
+/// Passive outlines can wait for glyph metrics. Picking, snapping and edits
+/// still ask for the exact box immediately.
+pub(super) fn outline_bounds(layer: &EvaluatedLayer) -> Bounds {
+    bounds_for(layer, true)
+}
+
+fn bounds_for(layer: &EvaluatedLayer, passive: bool) -> Bounds {
     match &layer.source {
         LayerSource::Asset { info, .. } if info.width > 0 && info.height > 0 => {
             return Some((
@@ -384,7 +394,7 @@ pub(crate) fn layer_bounds(layer: &EvaluatedLayer) -> Option<(DVec2, DVec2)> {
             let [x, y, w, h] = bae_anim::text_source_rect(layer)?;
             (w > 0.0 && h > 0.0).then(|| (DVec2::new(x, y), DVec2::new(x + w, y + h)))
         }
-        LayerKind::Text => layer.text.as_ref().and_then(|t| text_bounds(t)),
+        LayerKind::Text => layer.text.as_ref().and_then(|t| text_bounds(t, passive)),
         LayerKind::Null => Some((DVec2::ZERO, DVec2::splat(100.0))),
         _ => None,
     }
@@ -450,28 +460,52 @@ pub(crate) fn estimates_text<R>(f: impl FnOnce() -> R) -> (R, bool) {
 /// A text layer's bounds in layer space: its paragraph box, else its
 /// characters as laid out (AE: the box hugs the glyphs, wide CJK ones too, and
 /// follows every edit). While the fonts are busy, an estimate.
-fn text_bounds(t: &bae_model::TextDocument) -> Bounds {
+fn text_bounds(t: &bae_model::TextDocument, passive: bool) -> Bounds {
     if let Some(rect) = bae_text::layout::box_rect(t) {
         return Some((DVec2::new(rect.x0, rect.y0), DVec2::new(rect.x1, rect.y1)));
     }
-    // The viewer asks every frame for every layer (hit tests, handles,
-    // snapping): each document is laid out once. Documents are found by
-    // their text first (a few with the same text compare whole), so a comp
-    // with hundreds of text layers neither scans a long list nor lays out
-    // again what fell out of a short one.
-    static KNOWN: std::sync::Mutex<Option<TextCache<Bounds>>> = std::sync::Mutex::new(None);
-    let mut known = KNOWN
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let known = known.get_or_insert_with(|| TextCache::new(4096));
-    if let Some(bounds) = known.get(t) {
-        return *bounds;
-    }
-    let vertical = t.line_orientation == bae_model::LineOrientation::Vertical;
-    let Some(layout) = crate::ae_panels::character::hit_layout(t) else {
-        ESTIMATED_TEXT.set(true);
-        return (!vertical).then(|| estimated_text_bounds(t));
+    // A worker only holds a weak reference. Eviction or a change to the
+    // font catalog discards queued work without invalidating active edits.
+    type Slot = Arc<OnceLock<Bounds>>;
+    type Cache = (usize, TextCache<Slot>);
+    static KNOWN: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+    let slot = {
+        let mut cache = KNOWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let version = bae_text::fonts_version();
+        let (of, known) = cache.get_or_insert_with(|| (version, TextCache::new(4096)));
+        if *of != version {
+            *known = TextCache::new(4096);
+            *of = version;
+        }
+        if let Some(slot) = known.get(t) {
+            if let Some(bounds) = slot.get() {
+                return *bounds;
+            }
+            slot.clone()
+        } else {
+            let slot = Slot::default();
+            known.insert(t, slot.clone());
+            slot
+        }
     };
+    if passive && text_preview::measure(t, &slot) {
+        ESTIMATED_TEXT.set(true);
+    } else if let Some(bounds) = measure_text(t) {
+        let _ = slot.set(bounds);
+        return bounds;
+    } else {
+        ESTIMATED_TEXT.set(true);
+    }
+    (t.line_orientation != bae_model::LineOrientation::Vertical).then(|| estimated_text_bounds(t))
+}
+
+// A missing layout means the font scan or another edit is still in progress.
+// Do not cache this estimate: the next paint will retry.
+fn measure_text(t: &bae_model::TextDocument) -> Option<Bounds> {
+    let vertical = t.line_orientation == bae_model::LineOrientation::Vertical;
+    let layout = crate::ae_panels::character::hit_layout(t)?;
     let lines = layout
         .lines
         .iter()
@@ -487,8 +521,7 @@ fn text_bounds(t: &bae_model::TextDocument) -> Bounds {
         Some(r) => Some((DVec2::new(r.x0, r.y0), DVec2::new(r.x1, r.y1))),
         None => (!vertical).then(|| estimated_text_bounds(t)),
     };
-    known.insert(t, bounds);
-    bounds
+    Some(bounds)
 }
 
 /// Something worked out per text document, found by the document's text
@@ -824,11 +857,11 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(30));
             std::thread::sleep(Duration::from_millis(10));
         }
-        let (initial, estimated) = estimates_text(|| text_bounds(&doc));
+        let (initial, estimated) = estimates_text(|| text_bounds(&doc, true));
         assert!(estimated, "cold outlines must not shape text in paint");
         assert_eq!(initial, Some(estimated_text_bounds(&doc)));
         loop {
-            let (bounds, pending) = estimates_text(|| text_bounds(&doc));
+            let (bounds, pending) = estimates_text(|| text_bounds(&doc, true));
             if !pending {
                 assert!(bounds.is_some());
                 assert_ne!(bounds, initial);
