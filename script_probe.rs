@@ -12,5 +12,5 @@ fn main() {
     let start = std::time::Instant::now();
     let result = fx.ok(source);
     println!("script-250 {}",start.elapsed().as_micros());
-    assert_eq!(result, json!(250));
+    assert_eq!(result, json!(250.0));
 }

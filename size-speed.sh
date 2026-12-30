@@ -9,7 +9,7 @@ function probe() {
   local where="crates/bae-$1/examples/$2_probe.rs"
   case "$2" in
     commands) head -100 crates/bae-motion/tests/commands.rs > "$where" ;;
-    script) head -124 crates/bae-script/tests/scripts.rs > "$where" ;;
+    script) sed -n '1,12p;26,124p' crates/bae-script/tests/scripts.rs > "$where" ;;
     ai) sed -n '23,67p' crates/bae-interop-ai/tests/paste.rs > "$where" ;;
     ae) head -127 crates/bae-interop-ae/tests/write_aep.rs > "$where" ;;
   esac
@@ -28,10 +28,18 @@ function measure() {
   done
 }
 cargo test --locked --release -p bae-platform --lib both_logging_apis
-pick_revision dd85f9c0ff4921a7f31a7c4877e36c5ec17384b0
+pick_revision dd73784fadaa4508c087ed3e3d10f63868659aec
 cp "$P/size_snapshot.rs" crates/bae-effects/examples/
 CARGO_PROFILE_RELEASE_LTO=fat cargo build --release --locked -p bae-effects --example size_snapshot
 for n in 1 2 3; do HOME="$BAE_HOME" target/release/examples/size_snapshot time; done
+pick_revision d739b8b1f94cf56a6e38d6728291174eb8ead903
+for version in old new; do
+  if [[ "$version" == new ]]; then pick_revision dd73784fadaa4508c087ed3e3d10f63868659aec; fi
+  cp "$P/modules_probe.rs" crates/bae-effects/examples/
+  cargo build --release --locked -p bae-effects --example modules_probe
+  cp target/release/examples/modules_probe "$P/modules-$version"
+done
+for version in old new new old old new; do HOME="$BAE_HOME" "$P/modules-$version" "$version"; done
 pick_revision d739b8b1f94cf56a6e38d6728291174eb8ead903
 probe interop-ae ae old
 probe interop-ai ai old

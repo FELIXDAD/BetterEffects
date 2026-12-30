@@ -30,11 +30,11 @@ jobs:
     needs: scripts
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 125
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false, fetch-depth: 14 }
+        with: { persist-credentials: false, fetch-depth: 35 }
       - run: |
           echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/bae" "$RUNNER_TEMP/report"
