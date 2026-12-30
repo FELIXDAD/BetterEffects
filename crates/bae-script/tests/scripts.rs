@@ -6111,3 +6111,39 @@ fn resource_bad_field_is_logged_and_never_executed() {
     );
     assert!(report.log.iter().any(|v| v.contains("other")));
 }
+
+#[test]
+fn blend_mode_numbers_round_trip_without_changing_the_project_schema() {
+    let mut fx = Fx::new();
+    let result = fx.ok(r#"
+        var c=app.project.items.addComp("Modes",100,100,1,1,24);
+        var l=c.layers.addSolid([1,0,0],"Test",10,10,1), B=BlendingMode;
+        var initial=l.blendingMode, same=true, seen={}, count=0;
+        for(var key in B) {
+            var n=B[key]; l.blendingMode=n;
+            if(typeof n!=="number" || l.blendingMode!==n) same=false;
+            if (!seen[n]) count++;
+            seen[n]=1;
+        }
+        l.blendingMode=5216;
+        var numeric=l.blendingMode, refused=0;
+        l.blendingMode="add";
+        var legacy=l.blendingMode;
+        l.blendingMode=B.MULTIPLY;
+        try { l.blendingMode="unknown"; } catch(e) { refused++; }
+        try { l.blendingMode=199; } catch(e) { refused++; }
+        [initial, same, count, B.ADD, B.LINEAR_BURN, B.DARKER_COLOR, B.DIVIDE,
+          B.SILHOUETE_ALPHA===B.SILHOUETTE_ALPHA, numeric, legacy, refused, l.blendingMode]
+    "#);
+    assert_eq!(
+        result,
+        norm(json!([
+            5212, true, 38, 5220, 5217, 5247, 5249, true, 5216, 5220, 2, 5216
+        ]))
+    );
+    let layer = query::comp_layers(&fx.stage, &fx.comps()[0])[0].clone();
+    assert_eq!(
+        query::static_value(&fx.stage.prim(&layer).unwrap(), "blend_mode"),
+        Some(Value::Enum("multiply".into()))
+    );
+}
