@@ -12,6 +12,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 #[path = "examiner/log.rs"]
 mod log;
 
+#[path = "examiner/reader_audio.rs"]
+mod audio;
+
 type Basic = *mut ae::AEIO_BasicData;
 type Spec = ae::AEIO_InSpecH;
 type Input = ae::AEGP_IOInSuite7;
@@ -98,6 +101,11 @@ pub unsafe extern "C" fn GeneralMain(
     _: *mut ae::AEGP_GlobalRefcon,
 ) -> i32 {
     event("GeneralMain", "");
+    // SAFETY: this entry point is called by the host at start-up.
+    unsafe { register(basic, id, false) }
+}
+
+unsafe fn register(basic: *mut ae::SPBasicSuite, id: i32, sound: bool) -> i32 {
     // SAFETY: a zeroed descriptor has empty types and no callbacks. The
     // register suite takes a copy before our entry point returns.
     unsafe {
@@ -141,6 +149,9 @@ pub unsafe extern "C" fn GeneralMain(
         calls.AEIO_SynchInSpec = Some(sync);
         calls.AEIO_CloseSourceFiles = Some(close);
         calls.AEIO_DisposeInSpec = Some(dispose);
+        if sound {
+            audio::describe(&mut info, &mut calls);
+        }
         log::at("AEGP_RegisterIO");
         let err = s.table.AEGP_RegisterIO.unwrap()(id, null_mut(), &info, &calls);
         log::note(
@@ -148,7 +159,7 @@ pub unsafe extern "C" fn GeneralMain(
             "AEGP_RegisterIO",
             "GeneralMain",
             err,
-            "B3fr",
+            if sound { "B3au" } else { "B3fr" },
         );
         err
     }
