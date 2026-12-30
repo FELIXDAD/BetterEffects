@@ -1556,6 +1556,11 @@ impl Shell {
             bae_ui::settings::ACTION => self
                 .workspace
                 .show_settings(inv.params.get("page").and_then(|p| p.as_str())),
+            bae_ui::skin::USE => {
+                if let Some(skin) = inv.params.get("skin").and_then(|s| s.as_str()) {
+                    self.use_skin(skin);
+                }
+            }
             crate::plugin_failures::SHOW => {
                 self.set_notice(String::new());
                 if let Some(alert) = self.plugin_failures.take_alert() {
@@ -3046,6 +3051,17 @@ impl Shell {
         searcher.list(folders::added(self.workspace.settings_draft()));
         self.request_redraw();
         true
+    }
+
+    /// The interface wears the skin `id` from now on, as if it had been chosen in Preferences.
+    fn use_skin(&mut self, id: &str) {
+        let mut prefs = (*self.prefs.current()).clone();
+        prefs.set(bae_prefs::keys::SKIN, id);
+        if let Err(error) = self.prefs.set(prefs) {
+            tracing::warn!("the skin is not kept: {error}");
+        }
+        bae_ui::settings::apply(&self.prefs.current());
+        self.request_redraw();
     }
 
     /// Preferences ▸ Appearance ▸ Skin ▸ Import…: a skin file becomes a

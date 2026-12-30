@@ -387,3 +387,21 @@ fn color_math_matches_known_values() {
         assert_eq!(from_oklab(l, a, b), c);
     }
 }
+
+#[test]
+fn a_skin_of_a_plug_in_is_offered_and_leaves_with_it() {
+    let mut night = Skin::from_toml("market:org.test.night/night", "name = \"Night\"").unwrap();
+    night.colors.panel = Color32::from_rgb(1, 2, 3);
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set(bae_prefs::keys::SKIN, night.id.clone());
+    assert_eq!(selected(&prefs), None);
+    set_plugged(vec![night.clone()]);
+    assert_eq!(selected(&prefs).as_ref(), Some(&night));
+    let all = all(&prefs);
+    assert_eq!(all.last(), Some(&night));
+    assert_eq!(all.len(), presets().len() + 1);
+    // (It is gone: the preference stays, for when it is back.)
+    set_plugged(Vec::new());
+    assert_eq!(selected(&prefs), None);
+    assert_eq!(prefs.str(bae_prefs::keys::SKIN), night.id);
+}

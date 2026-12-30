@@ -133,10 +133,17 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();
         let runtime = runtime.filter(|_| !global.safe_mode);
         let presets = bae_ui_motion::presets_changed(app.resources());
+        if let Some(runtime) = &runtime {
+            crate::skins::from_plug_ins(runtime, &prefs);
+        }
+        let skins = (runtime.clone(), prefs.clone());
         let market =
             bae_ui_market::Service::start(&dirs, bae_market::Source::bae(), runtime, move |what| {
                 if what == bae_ui_market::Changed::PlugIns {
                     presets();
+                    if let (Some(runtime), prefs) = &skins {
+                        crate::skins::from_plug_ins(runtime, prefs);
+                    }
                 }
                 bae_gpu::warm_up::request_redraw();
             });

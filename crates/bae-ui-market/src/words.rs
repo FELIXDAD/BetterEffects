@@ -44,6 +44,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Animation Presets", "动画预设"),
     ("Project Template", "工程模板"),
     ("Script", "脚本"),
+    ("Skin", "皮肤"),
+    ("Wear It", "换上"),
     ("Asking the plug-in market...", "正在读取插件市场……"),
     ("The plug-in market is empty.", "插件市场里还没有东西。"),
     ("Try Again", "重试"),

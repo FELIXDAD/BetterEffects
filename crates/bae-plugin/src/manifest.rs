@@ -87,6 +87,9 @@ pub struct PluginManifest {
     /// `[[template]]`: projects to begin a new one from.
     #[serde(default, rename = "template")]
     pub templates: Vec<FileDecl>,
+    /// `[[skin]]`: colors of the interface (API 1.1).
+    #[serde(default, rename = "skin")]
+    pub skins: Vec<FileDecl>,
     /// `[market]`: what the plug-in market shows beside `[plugin]`.
     #[serde(default)]
     pub market: Option<MarketInfo>,
@@ -1000,7 +1003,7 @@ pub struct AutomationDecl {
     pub description: String,
 }
 
-/// `[[preset]]` and `[[template]]`: a file that is there to be used as it is.
+/// `[[preset]]`, `[[template]]`, `[[skin]]`: a file that is there to be used as it is.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileDecl {
@@ -1022,6 +1025,8 @@ pub struct FileDecl {
 pub const PRESET_EXTENSIONS: &[&str] = &["baepreset", "ffx"];
 /// What a `[[template]]` can be.
 pub const TEMPLATE_EXTENSIONS: &[&str] = &["bae", "baez"];
+/// What a `[[skin]]` can be (docs/ui/skins.md).
+pub const SKIN_EXTENSIONS: &[&str] = &["toml"];
 /// What the pictures of `[market]` can be.
 pub const PICTURE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
@@ -1187,7 +1192,11 @@ impl PluginManifest {
             );
         }
         files.extend(self.commands.iter().map(|c| c.schema.as_str()));
-        let own = self.presets.iter().chain(&self.templates);
+        let own = self
+            .presets
+            .iter()
+            .chain(&self.templates)
+            .chain(&self.skins);
         files.extend(own.map(|f| f.file.as_str()));
         if let Some(market) = &self.market {
             files.extend(market.cover.as_deref());
@@ -1207,6 +1216,7 @@ impl PluginManifest {
             ("transition", transitions.len()),
             ("template", self.templates.len()),
             ("preset", self.presets.len()),
+            ("skin", self.skins.len()),
         ];
         let there = kinds.into_iter().filter(|(_, n)| *n > 0);
         there.map(|(kind, _)| kind).collect()
@@ -1232,6 +1242,7 @@ impl PluginManifest {
                 }
                 "preset" => &self.presets,
                 "template" => &self.templates,
+                "skin" => &self.skins,
                 _ => return vec![(kind, None)],
             };
             files.iter().map(|f| (kind, f.category.clone())).collect()
@@ -1369,6 +1380,7 @@ impl Validator {
         let files = [
             ("preset", &m.presets, PRESET_EXTENSIONS),
             ("template", &m.templates, TEMPLATE_EXTENSIONS),
+            ("skin", &m.skins, SKIN_EXTENSIONS),
         ];
         for (table, list, extensions) in files {
             for f in list {
@@ -1390,6 +1402,7 @@ impl Validator {
             + m.automations.len()
             + m.presets.len()
             + m.templates.len()
+            + m.skins.len()
             + others.iter().map(|(_, l)| l.len()).sum::<usize>();
         if any == 0 {
             self.warn("the plugin declares no contributions");
@@ -1405,7 +1418,11 @@ impl Validator {
 
     /// What only a manifest of API 1.1 may have, and what one has to have.
     fn since_1_1(&mut self, m: &PluginManifest) {
-        let files = [("preset", &m.presets), ("template", &m.templates)];
+        let files = [
+            ("preset", &m.presets),
+            ("template", &m.templates),
+            ("skin", &m.skins),
+        ];
         let categories = files.iter().flat_map(|(table, list)| {
             let with = list.iter().filter_map(|f| f.category.as_deref());
             with.map(|category| (*table, category))
@@ -1418,6 +1435,9 @@ impl Validator {
                 self.err("`kind` needs api = \"1.1\" in [plugin]");
             }
             self.context.clear();
+            if !m.skins.is_empty() {
+                self.err("[[skin]] needs api = \"1.1\" in [plugin]");
+            }
             for (table, _) in &categories {
                 self.err(format!(
                     "`category` in [[{table}]] needs api = \"1.1\" in [plugin]"

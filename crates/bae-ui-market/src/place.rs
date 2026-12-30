@@ -17,7 +17,7 @@ pub(crate) struct Place {
     pub name: String,
     /// `Effect > Stylize`.
     pub at: String,
-    /// Opens Effects & Presets with it, if it is listed there.
+    /// Opens the panel that lists it, with it, or the page of Preferences where it is.
     pub shows: Option<Invocation>,
     pub button: Button,
 }
@@ -44,6 +44,7 @@ pub(crate) fn of_kind(kind: Kind) -> String {
         Kind::Preset => way(&["Effects & Presets", "Animation Presets"]),
         Kind::Script => way(&["Animation", "Script Tools"]),
         Kind::Template => way(&["File", "New", "From Template"]),
+        Kind::Skin => way(&["Preferences", "Appearance", "Skin"]),
     }
 }
 
@@ -97,6 +98,22 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
                 ),
             },
             name,
+        });
+    }
+    for skin in &manifest.skins {
+        let worn = format!("{}{id}/{}", bae_ui::skin::PLUGGED_PREFIX, skin.id);
+        all.push(Place {
+            name: name("skin", &skin.id, &skin.name),
+            at: of_kind(Kind::Skin),
+            shows: Some(Invocation::with_params(
+                bae_ui::settings::ACTION,
+                json!({ "page": "appearance" }),
+            )),
+            button: Button {
+                text: "Wear It",
+                wants_layers: false,
+                does: Invocation::with_params(bae_ui::skin::USE, json!({ "skin": worn })),
+            },
         });
     }
     let commands = manifest.commands.iter().filter(|c| c.menu.is_some());
@@ -219,5 +236,40 @@ mod tests {
         assert_eq!(at, "File > New > From Template");
         let file = places[0].button.does.params["template"].as_str().unwrap();
         assert!(Path::new(file).is_file(), "{file}");
+    }
+
+    #[test]
+    fn a_skin_is_worn_with_one_click() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("night");
+        std::fs::create_dir(&folder).unwrap();
+        let manifest = format!(
+            "schema_version = 1\n[plugin]\nid = \"com.example.night\"\nversion = \"1.0.0\"\napi = \"1.1\"\nhost = \">={}\"\nname = \"Night\"\n[[skin]]\nid = \"blue\"\nname = \"Blue Night\"\nfile = \"blue.toml\"\n",
+            bae_platform::VERSION
+        );
+        std::fs::write(folder.join("bae-plugin.toml"), manifest).unwrap();
+        let blue = "[colors]\npanel = \"#141d2e\"\n";
+        std::fs::write(folder.join("blue.toml"), blue).unwrap();
+        let store = Store::new(&AppDirs::under_root(root.path()));
+        let staged = store.stage(&folder).unwrap();
+        assert!(staged.ask().is_none(), "there is no code in it");
+        store.install(staged, Origin::File, None).unwrap();
+        let places = places(&store.get("com.example.night").unwrap());
+        let [place] = &places[..] else {
+            panic!("{}", places.len());
+        };
+        assert_eq!(place.name, "Blue Night");
+        assert_eq!(place.at, "Preferences > Appearance > Skin");
+        assert_eq!(place.shows.as_ref().unwrap().params["page"], "appearance");
+        assert_eq!(place.button.does.id, bae_ui::skin::USE);
+        let skin = place.button.does.params["skin"].as_str().unwrap();
+        assert_eq!(skin, "market:com.example.night/blue");
+    }
+
+    /// `bae plugin check` knows the colors the interface has.
+    #[test]
+    fn a_skin_is_checked_for_the_colors_there_are() {
+        assert_eq!(bae_plugin::skins::COLORS, bae_ui::skin::Palette::NAMES);
+        assert_eq!(bae_plugin::skins::LABELS, bae_ui::skin::LABEL_KEYS);
     }
 }

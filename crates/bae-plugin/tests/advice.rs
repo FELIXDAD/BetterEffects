@@ -281,3 +281,24 @@ fn our_own_ones_are_by_the_rules() {
     }
     assert!(seen >= 19, "{seen}");
 }
+
+#[test]
+fn a_skin_that_cannot_be_read_is_said() {
+    let host = format!("api = \"1.1\"\nhost = \">={}\"", bae_platform::VERSION);
+    let plugin = PLUGIN.replace("api = \"1.0\"", &host);
+    let skin = "[[skin]]\nid = \"night\"\nname = \"Night\"\nfile = \"night.toml\"\n";
+    let advice = |text: &str| {
+        let folder = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| fs::write(folder.path().join(name), text).unwrap();
+        write("bae-plugin.toml", &format!("{plugin}{skin}"));
+        let colors = format!("[colors]\npanel = \"#141d2e\"\ntext = \"{text}\"\n");
+        write("night.toml", &colors);
+        fs::create_dir(folder.path().join("locales")).unwrap();
+        let chinese = "[plugin]\nname = \"网点\"\n[skin.night]\nname = \"夜\"\n";
+        write("locales/zh-CN.toml", chinese);
+        let package = Package::load(&DirSource::new(folder.path()));
+        advise(&package.unwrap_or_else(|d| panic!("{d:?}")))
+    };
+    assert_eq!(advice("#b7c5dd"), []);
+    one(&advice("#2b3b59"), true, &["Night", "`text` / `panel` 1."]);
+}

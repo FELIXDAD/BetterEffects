@@ -142,6 +142,30 @@ impl PluginRuntime {
         self.files(|m| &m.templates)
     }
 
+    /// Their skins, each with its id in the interface: `<plug-in>/<skin>`.
+    pub fn skins(&self) -> Vec<(String, PluginFile)> {
+        let ids = {
+            let host = self.host.lock();
+            let ids = host.plugins().flat_map(|plugin| {
+                let manifest = &plugin.package.manifest;
+                let root = plugin.package.root.is_some();
+                let skins = manifest.skins.iter().filter(move |_| root);
+                skins.map(|skin| {
+                    let name = plugin.package.locale.get(&["skin", &skin.id, "name"]);
+                    let name = name.unwrap_or(&skin.name).to_owned();
+                    (format!("{}/{}", manifest.plugin.id, skin.id), name)
+                })
+            });
+            ids.collect::<Vec<_>>()
+        };
+        let files = self.files(|m| &m.skins).into_iter();
+        let named = ids.into_iter().zip(files).map(|((id, name), mut file)| {
+            file.name = name;
+            (id, file)
+        });
+        named.collect()
+    }
+
     /// The scripts of the loaded plug-ins that are in a menu.
     pub fn scripts(&self) -> Vec<crate::scripts::ScriptEntry> {
         let host = self.host.lock();

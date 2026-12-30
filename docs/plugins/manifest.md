@@ -222,9 +222,14 @@ description = "..."
 id = "lower-third"
 name = "Lower Third"
 file = "templates/lower-third.baez" # .bae 或 .baez；素材要在里面，用 .baez
+
+[[skin]]                            # 界面皮肤（API 1.1）：出现在 首选项 ▸ 外观 ▸ 皮肤 里
+id = "night-harbor"
+name = "Night Harbor"
+file = "skins/night-harbor.toml"    # 格式见 docs/ui/skins.md，和“导出皮肤…”存出来的一样
 ```
 
-只有效果、预设、模板的插件不带代码，安装时不用问用户。
+只有效果、预设、模板、皮肤的插件不带代码，安装时不用问用户。
 
 `[[shape_operator]]`、`[[importer]]`、`[[exporter]]`、`[[codec]]`、`[[panel]]`、`[[workspace]]`、`[[keymap]]`、`[[expression_library]]` 的格式见规格 §5.3.8；API 1.0 的宿主会解析它们，但还不加载（给出警告）。
 
