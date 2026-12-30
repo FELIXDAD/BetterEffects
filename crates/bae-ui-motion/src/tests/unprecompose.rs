@@ -43,7 +43,14 @@ fn unprecompose_shortcut_is_for_precomp_instances() {
         &mut requests,
     );
     assert!(crate::path_menu::handle(crate::path_menu::UNGROUP, &mut cx));
+    let source = query::precomp_source(&h.stage, &instance).unwrap();
     h.apply(requests);
+    assert!(!h.stage.has_prim(&source));
+    h.session().lock().sync(&h.stage);
+    assert_eq!(
+        h.session().lock().selected_layers,
+        query::comp_layers(&h.stage, &parent)
+    );
     assert!(!h.stage.has_prim(&instance));
     assert_eq!(query::comp_layers(&h.stage, &parent).len(), 3);
     h.stage.undo(&h.author).unwrap();
@@ -109,7 +116,7 @@ fn unprecompose_all_frames_match_and_export_as_ordinary_layers() {
 }
 
 #[test]
-fn unprecompose_lists_external_children_before_reparenting() {
+fn unprecompose_reparents_without_a_prompt() {
     let (mut h, parent, instance) = scene();
     let child = h.run(
         "layer.create",
@@ -131,15 +138,14 @@ fn unprecompose_lists_external_children_before_reparenting() {
         &mut requests,
     );
     crate::unprecompose::run(&mut cx, &h.session());
-    assert!(requests.invocations.is_empty());
-    let dialogs = crate::dialogs::shared(&h.resources);
-    let Some(crate::dialogs::Dialog::Unprecompose(confirmation)) = dialogs.lock().open.take()
-    else {
-        panic!("missing parent list");
-    };
-    assert_eq!(confirmation.layers, std::slice::from_ref(&instance));
-    assert!(confirmation.message.contains("Follower"));
-    assert!(h.stage.has_prim(&instance));
+    h.apply(requests);
+    assert!(!h.stage.has_prim(&instance));
+    let child = PrimPath::new(child.as_str().unwrap()).unwrap();
+    let layers = query::comp_layers(&h.stage, &parent);
+    assert_eq!(
+        h.stage.prim(&child).unwrap().value("parent"),
+        Some(&Value::PrimRef(layers[1].clone()))
+    );
 }
 
 #[test]
