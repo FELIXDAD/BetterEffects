@@ -1053,7 +1053,13 @@ fn header(
                 && let Some(def) = def
                 && query::display_name_of(stage, effect) == def.name
             {
-                dictionary::hover(&title, match_name, DictionaryText::Name, &def.name);
+                dictionary::hover(
+                    cx.resources,
+                    &title,
+                    match_name,
+                    DictionaryText::Name,
+                    &def.name,
+                );
             }
             if title.clicked() {
                 // AE: the effects are now the selection (Delete removes
@@ -1100,7 +1106,13 @@ fn header(
                     label
                 };
                 let link = widgets::link(ui, translated.as_deref().unwrap_or(original));
-                dictionary::hover(&link, match_name, DictionaryText::OptionsButton, source);
+                dictionary::hover(
+                    cx.resources,
+                    &link,
+                    match_name,
+                    DictionaryText::OptionsButton,
+                    source,
+                );
                 if link.clicked() {
                     invoke_dialog(cx, effect, now, DialogAction::Options);
                 }
@@ -1217,6 +1229,7 @@ fn params(
                             ui.label(name)
                         };
                         dictionary::hover(
+                            cx.resources,
                             &heading,
                             &def.match_name,
                             DictionaryText::Parameter(param.id),
@@ -1521,6 +1534,7 @@ fn param_row(
             let (r, name) = ui.allocate_exact_size(vec2(w, ROW_H), Sense::click());
             if !unnamed && !label.is_empty() {
                 dictionary::hover(
+                    cx.resources,
                     &name,
                     &def.match_name,
                     DictionaryText::Parameter(param.id),
@@ -2315,6 +2329,7 @@ fn value_control(
                 };
                 if let Some(source) = source {
                     dictionary::hover(
+                        cx.resources,
                         &response,
                         &def.match_name,
                         DictionaryText::Checkbox(param.id),
@@ -2362,6 +2377,7 @@ fn value_control(
                 && let Some(source) = n.checked_sub(1).and_then(|i| options.get(i))
             {
                 dictionary::hover(
+                    cx.resources,
                     &response,
                     &def.match_name,
                     DictionaryText::Option(param.id, n),
@@ -2421,6 +2437,7 @@ fn value_control(
             let caption = translated.as_deref().or(caption).unwrap_or(label);
             let response = ui.add_enabled(enabled, egui::Button::new(caption));
             dictionary::hover(
+                cx.resources,
                 &response,
                 &def.match_name,
                 DictionaryText::Caption(param.id),

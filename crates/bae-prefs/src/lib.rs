@@ -500,6 +500,8 @@ pub mod keys {
     // Appearance
     /// BAE: the UI language (`system`, `zh-CN`, `en`).
     pub const LANGUAGE: &str = "appearance.language";
+    /// Original names and explanations from the effect dictionary.
+    pub const EFFECT_DICTIONARY_TIPS: &str = "appearance.show_effect_dictionary_tips";
     pub const PATH_POINT_SIZE: &str = "appearance.path_point_and_handle_size";
     pub const COLOR_THEME: &str = "appearance.color_theme";
     /// BAE: the UI skin, a preset's id (`adobe`, `bae`, `nord`, …) or a custom

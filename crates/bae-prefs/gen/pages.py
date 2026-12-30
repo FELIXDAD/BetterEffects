@@ -249,9 +249,14 @@ BAE_GROUPS = {
     ),
 }
 
-# Controls AE 26.2 (macOS) has that R1's 26.0 data lacks, each after the control
+# Additional AE 26.2 (macOS) and BAE controls, each after the control
 # it follows: (page, control id) -> (item, {English: Chinese}).
 AFTER = {
+    ("appearance", "show_tool_tips"): (
+        'Item::P(b("appearance.show_effect_dictionary_tips", "Show original names and notes for translated effects", true)'
+        '.when(When::On("appearance.show_tool_tips")).indent())',
+        {"Show original names and notes for translated effects": "悬停时显示效果和参数的原名及说明"},
+    ),
     ("startup_repair", "enable_home_screen"): (
         'Item::P(b("startup_repair.show_tip_of_the_day", "Show Tip of the Day", true)'
         '.ae("General Section/Show Tip of the Day"))',

@@ -536,9 +536,26 @@ pub(super) fn lookup(match_name: &str, key: Text, source: &str) -> Option<String
     resolve(match_name, key, source).map(|caption| caption.value)
 }
 
-pub(super) fn hover(response: &egui::Response, match_name: &str, key: Text, source: &str) {
+fn tips_enabled(resources: &bae_app::Resources) -> bool {
+    resources
+        .get::<std::sync::Arc<bae_prefs::PrefsStore>>()
+        .is_none_or(|store| {
+            let prefs = store.current();
+            prefs.bool("appearance.show_tool_tips")
+                && prefs.bool(bae_prefs::keys::EFFECT_DICTIONARY_TIPS)
+        })
+}
+
+pub(super) fn hover(
+    resources: &bae_app::Resources,
+    response: &egui::Response,
+    match_name: &str,
+    key: Text,
+    source: &str,
+) {
     if response.contains_pointer()
         && showing_translations()
+        && tips_enabled(resources)
         && let Some(tip) =
             resolve(match_name, key, source).and_then(|caption| caption.tooltip(source))
     {

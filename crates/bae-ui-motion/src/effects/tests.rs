@@ -3836,6 +3836,8 @@ fn effect_translation_switch_and_tooltip() {
     let mut fx = Fx::new();
     let layer = fx.comp_with_layer();
     fx.apply(&layer, "CC Light Sweep");
+    let store = std::sync::Arc::new(bae_prefs::PrefsStore::default());
+    fx.resources.insert(store.clone());
     let mut panel = crate::EffectControlsPanel::default();
     bae_ui::i18n::set_lang(bae_ui::Lang::Zh);
     assert!(!dictionary::can_switch());
@@ -3856,18 +3858,26 @@ fn effect_translation_switch_and_tooltip() {
         .expect("width stopwatch")
         .3;
     let at = pos2(watch.right() + 10.0, watch.center().y);
-    seen(&fx, &mut panel, vec![egui::Event::PointerMoved(at)]);
-    let mut tip = false;
-    for _ in 0..60 {
-        if drawn_texts(&fx, &mut panel)
-            .iter()
-            .any(|s| s.contains("Width\n") && s.contains("亮带"))
-        {
-            tip = true;
-            break;
+    for (general, dictionary, expected) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+        (true, true, true),
+    ] {
+        let mut prefs = (*store.current()).clone();
+        prefs.set("appearance.show_tool_tips", general);
+        prefs.set(bae_prefs::keys::EFFECT_DICTIONARY_TIPS, dictionary);
+        store.set(prefs).unwrap();
+        seen(&fx, &mut panel, vec![egui::Event::PointerMoved(at)]);
+        let mut tip = false;
+        for _ in 0..60 {
+            tip = drawn_texts(&fx, &mut panel)
+                .iter()
+                .any(|s| s.contains("Width\n") && s.contains("亮带"));
         }
+        assert_eq!(tip, expected, "general {general}, dictionary {dictionary}");
+        assert_eq!(param_label_of("CC Light Sweep", 4).as_deref(), Some("宽度"));
     }
-    assert!(tip, "translated name has its original and note");
     for (label, on) in [("Width", false), ("宽度", true)] {
         for events in click(switch) {
             seen(&fx, &mut panel, events);
