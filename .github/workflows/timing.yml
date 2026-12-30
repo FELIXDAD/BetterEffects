@@ -1,0 +1,37 @@
+name: Check Classic star coverage on DX12
+on: { push: { branches: ['tmp/effects-star-check-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          set -eo pipefail
+          mkdir -p output originals
+          export STAR_SAVE_DIR="$(cygpath -am "$PWD/originals")"
+          shader=crates/bae-effects/src/categories/simulation/particles/shapes.wgsl
+          git restore --source HEAD^ --worktree -- "$shader"
+          STAR_BASELINE=1 cargo test --locked -p bae-effects --test star_pair -- star_cases --exact --test-threads=1 --nocapture
+          git restore --source HEAD --worktree -- "$shader"
+          cargo test --locked -p bae-effects --test star_pair -- star_cases --exact --test-threads=1 --nocapture 2>&1 | tee output/compare.log
+          test "$(grep -c 'COMPARE case-' output/compare.log)" -eq 90
+          cargo test --locked -p bae-effects --test simulation -- classic_ particle_world_solids_light --test-threads=1 --nocapture 2>&1 | tee output/check.log
+          cargo clippy --locked -p bae-effects --test simulation -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stars-checked
+          path: output/
+          retention-days: 1

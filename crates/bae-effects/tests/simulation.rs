@@ -2147,3 +2147,46 @@ fn lights_on_water_are_as_in_ae() {
         as_in_ae(&shine, channel, [ae; 5]);
     }
 }
+
+#[test]
+fn classic_star_keeps_both_tapered_arms_and_empty_corners() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(640, 360);
+    let input = Pixels::new(rect, |_, _| [0.; 4]).upload(&gpu, TextureFormat::Rgba16Float);
+    // 0.8 births/s and a one-second lifetime leave only particle 1, born at
+    // 1.875 s. At age 0.5 its radius is 0.0145 times the image diagonal.
+    let inst = instance(
+        "CC PS Classic",
+        vec![
+            (2, Value::Float(0.01)),
+            (4, Value::Float(0.)),
+            (9, Value::Int(13)),
+        ],
+    );
+    let params = EffectParams {
+        time: Time::from_seconds(2.375),
+        layer_bounds: rect,
+        ..EffectParams::new(&inst)
+    };
+    let mut target = Standalone::new(gpu.clone(), TextureFormat::Rgba16Float);
+    let out = builtin(&inst.effect)
+        .render(&mut target, &params, &input, rect)
+        .unwrap();
+    target.finish().unwrap();
+    let pixels = Pixels::download(&gpu, &out);
+    // The tips are two radii out. Each half-width is 0.3 radii.
+    let center = pixels
+        .data
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| a[3].total_cmp(&b[3]))
+        .unwrap()
+        .0 as i32;
+    let alpha = |x, y| pixels.get(center % 640 + x, center / 640 + y)[3];
+    for sign in [-1, 1] {
+        assert!(alpha(16 * sign, 0) > 0.);
+        assert!(alpha(0, 16 * sign) > 0.);
+        assert_eq!(alpha(6 * sign, 6), 0.);
+        assert_eq!(alpha(6 * sign, -6), 0.);
+    }
+}
