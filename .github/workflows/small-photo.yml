@@ -34,8 +34,9 @@ jobs:
           $env:HOME=$env:BAE_HOME
           $names=& probe/photo.exe --list
           if ($LASTEXITCODE -or "$names" -notmatch 'photo_directions: test') {throw "entry point"}
-          python -c "import subprocess as s; p=s.run(['probe/photo.exe','--test-threads=1','--nocapture'],capture_output=True); print(p.stdout,p.stderr); assert p.returncode==0 or (p.returncode==101 and (b'Cannot read HEIC' in p.stderr or b'No Mac reference' in p.stderr))"
+          python -B probe/watch.py exercise
           if ($LASTEXITCODE) {throw "unexpected reader failure"}
+          Remove-Item probe/turn.txt
           if (Test-Path probe/win) {Remove-Item probe/win -Recurse}
       - uses: actions/upload-artifact@v4
         with: {name: photo, path: probe/, retention-days: 2, if-no-files-found: error}
