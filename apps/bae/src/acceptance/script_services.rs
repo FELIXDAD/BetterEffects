@@ -411,6 +411,134 @@ fn a_menu_command_a_script_runs_is_part_of_its_undo_step() {
     }
 }
 
+/// A panel turns text into shapes: its script selects a copy of the text layer, runs the menu
+/// command, takes the new layer from the selection and removes the copy, all in one
+/// `evalScript`. (0.2.11 ran the command after the script, when the copy was gone: "Select a
+/// text layer first".) As in AE: the command works on what the script has just selected, the
+/// script goes on with what it made, and all of it is one undo step.
+#[test]
+fn a_menu_command_is_done_before_its_script_goes_on() {
+    use super::monkey::{difference, lines};
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    let app = &h.state().app;
+    let actions = app.resource::<bae_ui::Actions>().unwrap().clone();
+    let desktop = app.resource::<bae_ui_motion::script_services::Desktop>();
+    desktop.unwrap().use_actions(move |inv| actions.send(inv));
+    run(
+        &mut h,
+        "var c = app.project.items.addComp('S', 200, 100, 1, 2, 25); \
+         c.layers.addText('Words').name = 'Words'; c.layers.addSolid([1, 0, 0], 'Solid', 50, 50, 1); \
+         c.openInViewer();",
+    );
+    let source = r#"
+        app.beginUndoGroup("Shapes");
+        var c = app.project.activeItem, words = c.layer("Words"), copy = words.duplicate();
+        for (var i = 1; i <= c.numLayers; i++) c.layer(i).selected = false;
+        copy.selected = true;
+        c.time = 1;
+        app.executeCommand(app.findMenuCommandId("Create Shapes from Text"));
+        var made = c.selectedLayers[0];
+        if (!(made instanceof ShapeLayer) || c.numLayers !== 4)
+            throw Error("selected " + made.name + ", layers " + c.numLayers);
+        copy.remove();
+        made.name = "Made";
+        made.property("Opacity").setValue(50);
+        app.executeCommand(app.findMenuCommandId("Fit to Comp"));
+        if (made.property("Scale").value[0] === 100) throw Error("not fitted");
+        made.selected = false;
+        app.endUndoGroup();
+    "#;
+    for params in [
+        json!({"source": source, "session": "main"}),
+        json!({"source": source, "interactive": true}),
+    ] {
+        h.state_mut().doc.clear_undo();
+        let before = lines(h.state().stage());
+        run_with(&mut h, params);
+        settle(&mut h);
+        assert_eq!(h.state().layer_names(), ["Made", "Solid", "Words"]);
+        assert_eq!(h.state().doc.undo_state().0.as_deref(), Some("Shapes"));
+        h.state_mut().dispatch(Invocation::new(ids::UNDO));
+        settle(&mut h);
+        assert_eq!(difference(&before, &lines(h.state().stage())), None);
+        assert_eq!(h.state().doc.undo_state().0, None);
+    }
+}
+
+/// Undo and Redo by script are done at once too (AE 26.2.1): between undo groups, and inside an
+/// open one.
+#[test]
+fn undo_by_script_is_done_before_the_script_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    let source = r#"
+        var c = app.project.items.addComp("U", 200, 200, 1, 4, 25), l = c.layers.addSolid([1, 0, 0], "s", 50, 50, 1);
+        c.openInViewer();
+        0
+    "#;
+    let mut page = |source: &str| {
+        let params = json!({"session": "main", "source": source});
+        let report = h.state_mut().run_session_script(params, true).1;
+        assert_eq!(
+            report["error"],
+            serde_json::Value::Null,
+            "{source}: {report}"
+        );
+        report["result"].clone()
+    };
+    page(source);
+    page("l.property('Opacity').setValue(70); 0");
+    page("l.property('Opacity').setValue(40); 0");
+    let said = page(
+        "var said = [], p = l.property('Opacity'); \
+         for (var i = 0; i < 2; i++) { app.executeCommand(16); said.push(p.value); } \
+         app.executeCommand(2035); said.push(p.value); said.join()",
+    );
+    assert_eq!(said, json!("70,100,70"));
+    let said = page(
+        "app.beginUndoGroup('open'); p.setValue(30); app.executeCommand(16); \
+         said = [p.value]; l.property('Rotation').setValue(5); app.endUndoGroup(); \
+         said.push(p.value, l.property('Rotation').value); app.executeCommand(16); \
+         said.push(p.value, l.property('Rotation').value); said.join()",
+    );
+    assert_eq!(said, json!("70,70,5,70,0"));
+}
+
+/// The menu commands that work on the selection, each chosen by a script right after it made
+/// a comp, set the time and selected something: what they do, and what the script then reads,
+/// are After Effects' (26.2.1, `menu-commands.ae.txt`). In an extension's page, with the
+/// Project panel in front as the dock has it: a click in a page is not heard there.
+#[test]
+fn menu_commands_by_script_do_what_they_do_in_after_effects() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    h.state_mut().workspace.focus_panel("project");
+    let source = include_str!("../../../../crates/bae-script/tests/compat/menu-commands.jsx");
+    let expected = include_str!("../../../../crates/bae-script/tests/compat/menu-commands.ae.txt");
+    let params = json!({"session": "main", "source": source, "time_limit": PATIENCE.as_secs()});
+    let report = h.state_mut().run_session_script(params, true).1;
+    assert_eq!(report["error"], serde_json::Value::Null, "{report}");
+    let said = report["result"].as_str().unwrap_or_default();
+    let other: Vec<String> = expected
+        .lines()
+        .zip(said.lines())
+        .filter(|(ae, ours)| ae != ours)
+        .map(|(ae, ours)| format!("AE  {ae}\nBAE {ours}\n"))
+        .collect();
+    assert!(
+        other.is_empty(),
+        "{} others:\n{}",
+        other.len(),
+        other.join("\n")
+    );
+    assert_eq!(said.lines().count(), expected.lines().count());
+    assert_eq!(
+        h.state().workspace.focused_kind().as_deref(),
+        Some("project")
+    );
+}
+
 #[test]
 fn jsx_folder_settings_and_render_queue_use_application_state() {
     let dir = tempfile::tempdir().unwrap();

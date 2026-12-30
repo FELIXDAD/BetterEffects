@@ -273,6 +273,27 @@ pub(crate) struct Gui {
     autosave: crate::autosave::AutoSave,
 }
 
+impl crate::script_commands::Host for Gui {
+    fn app(&self) -> &App {
+        &self.app
+    }
+    fn document(&self) -> &Document {
+        &self.doc
+    }
+    fn workspace(&mut self) -> &mut Workspace {
+        &mut self.workspace
+    }
+    fn run(&mut self, inv: &mut Invocation) -> (Outcome, serde_json::Value) {
+        self.doc.run_with_output(inv)
+    }
+    fn dispatch(&mut self, inv: Invocation) {
+        Gui::dispatch(self, inv);
+    }
+    fn later(&mut self, inv: Invocation) {
+        self.pending.push(inv);
+    }
+}
+
 impl Gui {
     pub fn new() -> Self {
         // No test opens the browser, Finder or Explorer.
@@ -543,7 +564,11 @@ impl Gui {
             _ => {
                 // As `Shell::dispatch`: a failure is explained in the status bar
                 // until the next change.
-                let outcome = match self.doc.run(&inv) {
+                let ran = match crate::script_commands::is_of_session(&inv) {
+                    true => self.run_session_script(inv.params.clone(), false).0,
+                    false => self.doc.run(&inv),
+                };
+                let outcome = match ran {
                     Outcome::Changed => {
                         // What the step tells its author (a take-over, a
                         // hidden edit), else nothing.
@@ -576,6 +601,16 @@ impl Gui {
                 self.outcomes.push((inv.id.clone(), outcome));
             }
         }
+    }
+
+    /// As `Shell::run_session_script`: `in_page` as an extension's page does it.
+    pub fn run_session_script(
+        &mut self,
+        params: serde_json::Value,
+        in_page: bool,
+    ) -> (Outcome, serde_json::Value) {
+        let inv = Invocation::with_params(bae_script::RUN_SCRIPT, params);
+        crate::script_commands::run(self, inv, in_page)
     }
 
     /// A native menu click on the contributed item `registry_id` (e.g.

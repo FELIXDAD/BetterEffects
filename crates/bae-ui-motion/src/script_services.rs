@@ -6,8 +6,7 @@ mod sockets;
 #[cfg(test)]
 pub(crate) mod test_app;
 mod text;
-pub(crate) use actions::Menus;
-pub use actions::{Requests, keep_project};
+pub use actions::{Menus, Requests, keep_project};
 use bae_model::ColdSort as _;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};

@@ -27,6 +27,7 @@ mod dialogs;
 mod floating;
 #[cfg(any(target_os = "macos", windows))]
 mod font_changes;
+mod for_script;
 #[cfg(any(target_os = "macos", windows, test))]
 mod import_options;
 #[cfg(target_os = "macos")]
@@ -1678,7 +1679,7 @@ impl Shell {
             // Edit ▸ Purge: the motion module empties the memory caches; the
             // undo steps and the disk cache belong to the shell.
             "motion.edit.purge" => self.purge(inv.params.get("what").and_then(|w| w.as_str())),
-            _ => match self.run_watched(&mut inv) {
+            _ => match self.run_to_its_end(event_loop, &mut inv) {
                 Outcome::Changed => {
                     let notes = self.document.take_edit_notes();
                     if let Some(taken) = self.app.resource::<Arc<crate::agent_feed::TakeOvers>>() {
@@ -3635,7 +3636,7 @@ impl Shell {
     /// (AEGP_ExecuteScript) run in ExtendScript's main engine, as in AE.
     /// A plug-in busy rendering gets it on a later tick.
     #[cfg(any(target_os = "macos", windows))]
-    fn run_aex_idle(&mut self) {
+    fn run_aex_idle(&mut self, event_loop: &ActiveEventLoop) {
         // (Before [`Self::finish_for_plug_ins`] could see to it. Its event brings us back here.)
         if menu::on_the_way() {
             return;
@@ -3692,24 +3693,13 @@ impl Shell {
                 let group = bae_aex::effect::scripts::undo_group(plugin, step);
                 params[bae_model::UNDO_GROUP] = serde_json::json!(group);
             }
-            let inv = Invocation::with_params(bae_script::RUN_SCRIPT, params);
-            let (outcome, output) = self.document.run_with_output(&inv);
-            changed |= matches!(outcome, Outcome::Changed);
+            let (edited, report) = self.run_session_script(event_loop, params, false);
+            changed |= edited;
             let stamp = self.document.stage().revision();
-            let report = match serde_json::from_value::<bae_script::ScriptReport>(output) {
-                Ok(report) => report,
-                Err(e) => return (Err(e.to_string()), stamp),
-            };
-            for alert in &report.alerts {
-                self.workspace.alert(PendingAlert::new(Alert::ok(
-                    AlertKind::Warning,
-                    alert.as_str(),
-                )));
-            }
-            let result = match report.error {
+            let result = report.and_then(|report| match report.error {
                 Some(error) => Err(error),
                 None => Ok(bae_cep::bridge::eval_result(Ok(&report.result))),
-            };
+            });
             (result, stamp)
         });
         if changed {
@@ -3723,7 +3713,7 @@ impl Shell {
     /// What CEP pages asked: `evalScript` runs in ExtendScript, events go to
     /// every page, panels open and close; programs' output reaches its page.
     #[cfg(any(target_os = "macos", windows))]
-    fn run_cep_messages(&mut self) {
+    fn run_cep_messages(&mut self, event_loop: &ActiveEventLoop) {
         use bae_cep::bridge::{self, Message};
         use bae_cep::menu;
         let Some(extensions) = self.app.resource::<Arc<crate::cep::Extensions>>().cloned() else {
@@ -3738,7 +3728,7 @@ impl Shell {
         for (panel, loaded, message) in self.cep.take(posted.unwrap_or_default()) {
             match message {
                 Message::Eval { id, script } => {
-                    let result = self.cep_eval(&panel, &loaded, &script);
+                    let result = self.cep_eval(event_loop, &panel, &loaded, &script);
                     if id != 0 {
                         self.cep.run(&panel, &bridge::reply(id, &result));
                     }
@@ -3872,36 +3862,27 @@ impl Shell {
     #[cfg(any(target_os = "macos", windows))]
     fn cep_eval(
         &mut self,
+        event_loop: &ActiveEventLoop,
         panel: &bae_ui::PanelId,
         loaded: &crate::cep::Loaded,
         code: &str,
     ) -> String {
-        let session = self.cep_session(panel, loaded);
-        let inv = Invocation::with_params(
-            bae_script::RUN_SCRIPT,
-            serde_json::json!({
-                "session": session,
-                "source": code,
-                "name": loaded.extension.id,
-                "file": loaded.extension.script_path,
-                "time_limit": crate::cep::EVAL_TIME_LIMIT,
-            }),
-        );
-        let (outcome, output) = self.document.run_with_output(&inv);
-        if matches!(outcome, Outcome::Changed) {
+        let session = self.cep_session(event_loop, panel, loaded);
+        let params = serde_json::json!({
+            "session": session,
+            "source": code,
+            "name": loaded.extension.id,
+            "file": loaded.extension.script_path,
+            "time_limit": crate::cep::EVAL_TIME_LIMIT,
+        });
+        let (changed, report) = self.run_session_script(event_loop, params, true);
+        if changed {
             if let Some(menu) = &mut self.menu {
                 menu.set_undo_state(self.document.undo_state());
             }
             self.request_redraw();
         }
-        let report = serde_json::from_value::<bae_script::ScriptReport>(output).ok();
-        for alert in report.iter().flat_map(|r| &r.alerts) {
-            self.workspace.alert(PendingAlert::new(Alert::ok(
-                AlertKind::Warning,
-                alert.as_str(),
-            )));
-        }
-        match report {
+        match report.ok() {
             Some(report) if report.error.is_none() => {
                 bae_cep::bridge::eval_result(Ok(&report.result))
             }
@@ -3928,7 +3909,12 @@ impl Shell {
     /// extension. Extensions share AE's "main" engine unless the host script
     /// asks for its own with `#targetengine`.
     #[cfg(any(target_os = "macos", windows))]
-    fn cep_session(&mut self, panel: &bae_ui::PanelId, loaded: &crate::cep::Loaded) -> String {
+    fn cep_session(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        panel: &bae_ui::PanelId,
+        loaded: &crate::cep::Loaded,
+    ) -> String {
         if let Some(session) = self.cep_sessions.get(panel) {
             return session.clone();
         }
@@ -3938,21 +3924,15 @@ impl Shell {
             .and_then(|source| bae_script::target_engine(&source))
             .unwrap_or_else(|| "main".to_owned());
         if let Some(path) = path {
-            let inv = Invocation::with_params(
-                bae_script::RUN_SCRIPT,
-                serde_json::json!({
-                    "session": session,
-                    "source": format!("$.evalFile({});", serde_json::json!(path)),
-                    "name": loaded.extension.id,
-                    "file": path,
-                    "time_limit": crate::cep::EVAL_TIME_LIMIT,
-                }),
-            );
-            let (_, output) = self.document.run_with_output(&inv);
-            if let Some(error) = serde_json::from_value::<bae_script::ScriptReport>(output)
-                .ok()
-                .and_then(said_where)
-            {
+            let params = serde_json::json!({
+                "session": session,
+                "source": format!("$.evalFile({});", serde_json::json!(path)),
+                "name": loaded.extension.id,
+                "file": path,
+                "time_limit": crate::cep::EVAL_TIME_LIMIT,
+            });
+            let (_, report) = self.run_session_script(event_loop, params, true);
+            if let Some(error) = report.ok().and_then(said_where) {
                 let error = bae_cep::quiet::quiet(&error);
                 tracing::warn!("CEP panel {}: host script: {error}", loaded.extension.id);
             }
@@ -6089,9 +6069,9 @@ impl ApplicationHandler<UserEvent> for Shell {
         #[cfg(any(target_os = "macos", windows))]
         {
             self.sync_cep();
-            self.run_cep_messages();
+            self.run_cep_messages(event_loop);
             self.finish_for_plug_ins(event_loop);
-            self.run_aex_idle();
+            self.run_aex_idle(event_loop);
         }
         self.run_pending(event_loop);
         self.work_on_pastes();

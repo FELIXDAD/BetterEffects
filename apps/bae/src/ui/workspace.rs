@@ -1522,6 +1522,16 @@ impl Workspace {
         self.workbench.take_invocations()
     }
 
+    /// [`bae_ui::Workbench::step_back`].
+    pub fn step_back(&mut self, id: &str) -> Option<bae_ui::dock::FrameId> {
+        self.workbench.step_back(id)
+    }
+
+    /// [`bae_ui::Workbench::step_forward`].
+    pub fn step_forward(&mut self, frame: bae_ui::dock::FrameId) {
+        self.workbench.step_forward(frame);
+    }
+
     /// Lets the focused panel and the workbench handle `inv`; returns it back if the
     /// shell has to (undo/redo, application actions, model commands).
     pub fn handle(

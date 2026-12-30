@@ -71,11 +71,11 @@ impl Shell {
     /// Runs a command on the project; AE plug-ins hear of the changes to their
     /// parameters, and their answer joins the command's undo step. So do the
     /// sliders of a color picked for one of BAE's own effects.
-    pub(super) fn run_watched(&mut self, inv: &mut Invocation) -> Outcome {
+    pub(super) fn run_watched(&mut self, inv: &mut Invocation) -> (Outcome, serde_json::Value) {
         let preview = inv.params.get(PREVIEW).is_some_and(|p| p == true);
         let edit = is_users_edit(&inv.id);
         if preview || matches!(inv.id.as_str(), ids::UNDO | ids::REDO) || !(edit || dialog::any()) {
-            return self.document.run(inv);
+            return self.document.run_with_output(inv);
         }
         let step = (edit || inv.id.starts_with("effect."))
             .then(|| inv.params.as_object_mut())
@@ -87,7 +87,7 @@ impl Shell {
                 serde_json::from_value(step.clone()).ok()
             });
         let before = dialog::before(self.document.stage());
-        let outcome = self.document.run(inv);
+        let (outcome, output) = self.document.run_with_output(inv);
         if matches!(outcome, Outcome::Changed) {
             for (effect, action) in dialog::questions(self.document.stage(), before, edit) {
                 self.ask_aex(effect, action, step);
@@ -99,7 +99,7 @@ impl Shell {
                 self.join_step(edits, step);
             }
         }
-        outcome
+        (outcome, output)
     }
 
     /// The current time of the composition `effect` is in.

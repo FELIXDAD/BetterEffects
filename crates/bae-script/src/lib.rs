@@ -95,6 +95,22 @@ pub struct ScriptReport {
     /// The name passed to the first `app.beginUndoGroup`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo_group: Option<String>,
+    /// The script is not at its end: it waits for this ([`RunScriptParams::waits`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub waits: Option<Waits>,
+}
+
+/// The menu command a session's script chose (`app.executeCommand`), as AE does it: at once,
+/// with the selection, the time and the comp the script has just set. Whoever runs the script
+/// does it and runs the same `script.run` again with [`RunScriptParams::goes_on`]: the script
+/// goes on and sees what the command did.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Waits {
+    /// Its number (`app.findMenuCommandId`).
+    pub menu: u64,
+    /// The undo step it is part of.
+    pub step: bae_model::UndoGroup,
 }
 
 /// Looks up a command by id.
@@ -379,6 +395,7 @@ fn new_state<'a, 'e, 't>(
         undo: host::UndoRun::default(),
         step: None,
         file: None,
+        waits: false,
     }
 }
 
@@ -578,6 +595,15 @@ pub struct RunScriptParams {
     #[serde(default)]
     #[schemars(skip)]
     pub by_agent: bool,
+    /// Whoever runs this `session` does what its script waits for before anything else
+    /// ([`ScriptReport::waits`]). Else a menu command it chooses is done after the run.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub waits: bool,
+    /// What it waited for is done: the script goes on (`source` is not read).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub goes_on: bool,
 }
 
 /// What to tell somebody who writes the standard's JavaScript about `source`:
@@ -758,8 +784,12 @@ impl bae_model::Command for RunScript {
         state.file = p.file;
         state.by_user = p.by_user;
         state.by_agent = p.by_agent;
+        state.waits = p.waits;
         let result = if let Some(session) = &p.session {
-            self.sessions.run(&mut state, session, p.source)
+            match p.goes_on {
+                true => self.sessions.go_on(&mut state, session),
+                false => self.sessions.run(&mut state, session, p.source),
+            }
         } else if let Some(windows) = self
             .windows
             .as_ref()
@@ -806,7 +836,10 @@ impl bae_model::Command for RunScript {
         }
         state.report.warnings = warnings;
         let report = state.report;
-        self.console.put(report.clone());
+        // (One that waits is told at its end, all of it.)
+        if report.waits.is_none() {
+            self.console.put(report.clone());
+        }
         Ok(report)
     }
 }

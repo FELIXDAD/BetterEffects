@@ -74,6 +74,9 @@ pub(crate) struct RunState<'a, 'e, 't> {
     pub(crate) step: Option<bae_model::UndoGroup>,
     /// The script file (`$.fileName`), when it runs from one.
     pub file: Option<String>,
+    /// Whoever runs it does the menu commands it chooses before it goes on
+    /// ([`crate::ScriptReport::waits`]).
+    pub waits: bool,
 }
 
 /// What the script keeps of the project until it changes.
@@ -119,10 +122,11 @@ impl RunState<'_, '_, '_> {
     /// The undo step of this run: what the app does for it afterwards (a menu
     /// command) joins it, as in AE, where `app.executeCommand` between
     /// `beginUndoGroup` and `endUndoGroup` is undone with the rest.
-    fn step(&mut self) -> bae_model::UndoGroup {
+    pub(crate) fn step(&mut self) -> bae_model::UndoGroup {
         let tx = &mut *self.tx;
         *self.step.get_or_insert_with(|| {
-            let step = bae_model::UndoGroup::new();
+            // (An AE plug-in's scripts of one undo group are in its step already.)
+            let step = tx.undo_group().unwrap_or_default();
             tx.join_undo_group(step);
             step
         })
@@ -2043,8 +2047,9 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let op = string(args, "op")?;
             match op.as_str() {
                 "folder" | "pickFile" | "saveFile" => desktop.call(&s.scope, s.stage(), &op, &args["args"]),
-                // Menu commands, Save and Render need the app's window: they
-                // run right after this run of the session.
+                // Save and Render need the app's window: they run right after this
+                // run of the session. So do menu commands for whoever does not wait
+                // for them ([`crate::RunScriptParams::waits`]).
                 "menu" | "save" | "render" => {
                     let mut asked = json!({"op": op, "args": args["args"].clone()});
                     if op == "menu" {
@@ -2503,8 +2508,8 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             Ok(Json::Null)
         }
         // `app.executeCommand(id)`: Edit's Copy, Cut, Paste and Duplicate and
-        // Layer Styles run here, in the run's transaction (a CEP session's too), so the script
-        // reads the result at once; `false` for every other command.
+        // Layer Styles run here, in the run's transaction (a CEP session's too); `false` for
+        // every other command: the script waits until the app has done it.
         "scriptCommand" => {
             let Some(desktop) = s.application else {
                 return Ok(json!(false));
