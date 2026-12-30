@@ -158,7 +158,7 @@ pub const API: bae_plugin_sdk::HostApiSupport = bae_plugin_sdk::HostApiSupport {
 };
 
 /// The last BAE that does not know API 1.1: one that uses it has to say that it is not for that.
-const LAST_WITHOUT_1_1: semver::Version = semver::Version::new(0, 2, 12);
+const LAST_WITHOUT_1_1: semver::Version = semver::Version::new(0, 2, 13);
 
 /// Whether the manifest may have what came with API 1.1.
 fn is_1_1(api: ApiVersion) -> bool {
@@ -1578,7 +1578,7 @@ impl Validator {
         let older =
             |host: &semver::VersionReq| here > LAST_WITHOUT_1_1 && host.matches(&LAST_WITHOUT_1_1);
         if m.plugin.host.as_ref().is_none_or(older) {
-            self.err("api = \"1.1\" needs `host = \">=0.2.13\"`: an older BAE cannot read it");
+            self.err("api = \"1.1\" needs `host = \">=0.2.14\"`: an older BAE cannot read it");
         }
         if m.native.is_some() {
             self.err("native plug-ins are of api = \"1.0\"");

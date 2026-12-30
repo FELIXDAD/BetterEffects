@@ -4,7 +4,7 @@ schema_version = 1
 id = "org.bae.quick-rename"
 version = "1.0.0"
 api = "1.1"
-host = ">=0.2.13"
+host = ">=0.2.14"
 name = "Quick Rename"
 description = "A small panel that names the selected layers: a name, a number that counts up, or both."
 authors = ["BAE"]
