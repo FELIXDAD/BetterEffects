@@ -49,6 +49,7 @@ name = "Probe {mode}"
 version = "1.0.0"
 license = "Apache-2.0"
 api = "1.1"
+host = ">=0.2.12"
 [permissions]
 project = "{access}"
 [[panel]]
