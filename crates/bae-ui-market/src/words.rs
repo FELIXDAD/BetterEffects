@@ -39,6 +39,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("New Project from It", "用它新建工程"),
     ("Install from File...", "从文件安装..."),
     ("Install Plug-in", "安装插件"),
+    ("Visit Website", "去官网"),
     ("Website or Release Page", "官网或发布页"),
     (
         "{name} {version} includes an AE plug-in. It could:",

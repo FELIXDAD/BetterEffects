@@ -153,6 +153,23 @@ class Follow(unittest.TestCase):
         there = checks.places(kinds.FILE)
         self.assertLessEqual({"effect/stylize", "ae-plugin/tool", "font", "tool/mask-path"}, there)
 
+    def test_a_website_instead_of_a_download(self):
+        website = entry("com.example.tools", kind="ae-plugin", author={"name": "Example"}, follow=None,
+                        category="tool", shelves=["ae-plugin/tool"], cover={"url": "pictures/tool.jpg"},
+                        site="https://example.org/tools", sealed=True)
+
+        def issues(**change):
+            report = checks.Findings()
+            checks.says(dict(website, **change), website["id"], [], None, report)
+            return report.wrong
+
+        self.assertEqual(issues(), [])
+        self.assertTrue(issues(site="http://example.org"))
+        self.assertTrue(issues(site="https://other@example.org"))
+        self.assertTrue(issues(versions=[version("1.0.0")]))
+        self.assertTrue(issues(follow="example/tools"))
+        self.assertTrue(issues(site=None))
+
     def test_what_the_virus_scanner_says_counts(self):
         def said(code, text):
             findings, tool = checks.Findings(), Path(__file__)

@@ -582,6 +582,41 @@ fn a_repository_that_is_not_in_the_market_is_installed_from() {
 }
 
 #[test]
+fn a_website_opens_without_an_install_button_or_a_release() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("market/entries");
+    fs::create_dir_all(&folder).unwrap();
+    let site = "https://example.org/tools";
+    let entry = serde_json::json!({
+        "id":"org.example.tools", "kind":"ae-plugin", "name":{"en":"Toolbox"},
+        "summary":{"en":"Find effects"}, "author":{"name":"Example"}, "license":"LicenseRef-Proprietary",
+        "category":"tool", "versions":[], "site":site, "sealed":true
+    });
+    fs::write(folder.join("org.example.tools.json"), entry.to_string()).unwrap();
+    let mut h = open(root.path());
+    h.state_mut().panel.search = "Toolbox".into();
+    until(&mut h, "website card", |h| {
+        h.query_by_label("Visit Website Toolbox").is_some()
+    });
+    assert!(h.query_by_label("Install Toolbox").is_none());
+    click(&mut h, "Toolbox");
+    assert!(h.query_by_label("Source Not Public").is_some());
+    assert!(h.query_by_label("Install Toolbox").is_none());
+    h.get_by_label("Visit Website Toolbox").click();
+    let mut opened = Vec::new();
+    for _ in 0..3 {
+        h.step();
+        for command in &h.output().platform_output.commands {
+            if let egui::OutputCommand::OpenUrl(open) = command {
+                opened.push(open.url.clone());
+            }
+        }
+    }
+    assert_eq!(opened, [site]);
+    assert!(h.state().service.state().jobs.is_empty());
+}
+
+#[test]
 fn a_plug_in_is_searched_for_and_looked_at() {
     let root = tempfile::tempdir().unwrap();
     let mut h = open(root.path());

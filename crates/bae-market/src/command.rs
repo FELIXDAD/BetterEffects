@@ -520,7 +520,18 @@ fn search(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
     let found = catalog.search(&words.join(" "), category);
     let (mut text, mut json) = (Vec::new(), Vec::<Value>::new());
     for listing in &found {
-        let newest = listing.newest().expect("only those are found");
+        let (id, name, summary) = (&listing.id, listing.name.get(), listing.summary.get());
+        if let Some(site) = listing.website() {
+            text.push(format!("{id}  {name}  {site}\n    {summary}"));
+            json.push(
+                serde_json::json!({"id": id, "kind": listing.kind, "name": listing.name,
+                "summary": listing.summary, "author": listing.author.name, "site": site}),
+            );
+            continue;
+        }
+        let Some(newest) = listing.newest() else {
+            continue;
+        };
         let installed = market.store.get(&listing.id).ok();
         let here = installed.as_ref().map(|i| i.record.version.to_string());
         let version = newest.version.to_string();
@@ -528,7 +539,6 @@ fn search(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
             Some(here) => said(" (installed: {version})", &[("{version}", here)]),
             None => String::new(),
         };
-        let (id, name, summary) = (&listing.id, listing.name.get(), listing.summary.get());
         text.push(format!("{id}  {name} {version}{have}\n    {summary}"));
         let one = Fields(Map::new())
             .with("id", id.as_str())
