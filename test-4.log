@@ -1,0 +1,125 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8m 45s
+     Running tests\cc.rs (target\debug\build\bae-effects/cc69f9be5f550caf\out\cc-cc69f9be5f550caf.exe)
+
+running 19 tests
+test a_pulse_goes_out_as_in_ae ... ok
+test every_kaleidoscope_mirrors_as_in_ae ... ok
+test every_tiling_repeats_as_in_ae ... ok
+test flo_motion_reads_where_ae_does ... ok
+test bends_splits_and_tiles_read_where_ae_does ... ok
+test glass_smears_what_it_moves_as_in_ae ... ok
+test a_long_light_burst_is_as_a_short_one ... ok
+test hexagons_fold_as_in_ae ... ok
+test lens_and_smear_read_where_ae_does ... ok
+test plastic_leaves_out_what_its_cuts_say ... ok
+test smoothie_follows_a_flow_of_any_size ... ok
+test light_and_vignette_shade_as_in_ae ... ok
+test smoothie_takes_the_mean_of_four_steps ... ok
+test surfaces_end_where_ae_cuts_them ... ok
+test light_burst_draws_what_ae_does ... ok
+test threshold_offset_and_tiler_draw_what_ae_does ... ok
+test the_back_of_the_page_is_paper_or_a_layer_stretched ... ok
+test spheres_and_cylinders_show_what_ae_does ... ok
+test extreme_controls_draw_finite_pixels ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 38.74s
+
+     Running tests\cc_exact.rs (target\debug\build\bae-effects/4478edccdc3e3760\out\cc_exact-4478edccdc3e3760.exe)
+
+running 2 tests
+test a_step_below_opaque_is_opaque ... ok
+test pixels_are_what_the_plug_ins_draw ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.84s
+
+     Running tests\distort.rs (target\debug\build\bae-effects/9e3f3d81ef781206\out\distort-9e3f3d81ef781206.exe)
+
+running 20 tests
+test blobbylize_requests_scene_data_only_for_comp_lights ... ok
+test blobbylize_draws_a_square_in_from_its_edges ... ok
+test definitions_follow_the_ae26_dump ... ok
+test a_displacement_map_of_floats_moves_no_further_than_set ... ok
+test collapsed_transform_has_zero_coverage_and_integer_output_is_premultiplied ... ok
+test magnify_feathers_both_ways_and_goes_over_the_layer ... ok
+test calibrated_warps_filter_premultiplied_color_and_alpha_together ... ok
+test mirror_trims_grown_bounds_without_clipping_reflected_texels ... ok
+test ripple_pulse_reads_the_level_history_it_asks_for ... ok
+test editable_mesh_translates_pixels_and_other_warps_dispatch ... ok
+test split_can_open_each_side_independently ... ok
+test measured_translation_cancels_camera_pan_in_every_warp_method ... ok
+test transform_uses_the_comp_shutter_only_on_a_blurred_layer ... ok
+test translated_corners_and_transform_bounds ... ok
+test transform_blurs_over_its_own_shutter ... ok
+test rolling_shutter_reverses_readout_for_opposite_scan_directions ... ok
+test wrap_reflection_and_hdr_opacity ... ok
+test distortions_reach_past_the_layer_as_far_as_in_after_effects ... ok
+test turbulence_locks_motion_to_the_selected_axis_and_cycles ... ok
+test warps_sample_the_same_source_for_tiles ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.46s
+
+     Running tests\grown_pictures.rs (target\debug\build\bae-effects/5f2541e4cc4a0562\out\grown_pictures-5f2541e4cc4a0562.exe)
+
+running 2 tests
+test an_effect_after_a_move_draws_where_the_layer_was ... ok
+test an_effect_after_tiles_goes_by_all_of_them ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.46s
+
+     Running tests\perspective.rs (target\debug\build\bae-effects/adfad0ee3856d16b\out\perspective-adfad0ee3856d16b.exe)
+
+running 12 tests
+test basic_3d_back_face_mirrors_the_layer_without_losing_alpha ... ok
+test bevel_edges_light_angle_zero_is_up_and_turns_clockwise ... ok
+test camera_points_over_each_other_keep_their_order ... ok
+test camera_points_render_the_selected_observations_into_the_image ... ok
+test environment_filter_is_as_wide_as_in_ae ... ok
+test cylinders_and_balls_are_seen_by_the_comp_s_camera ... ok
+test basic_3d_turns_a_layer_as_ae_does ... ok
+test input_region_matches_the_sampling_operation ... ok
+test glasses_combine_the_views ... ok
+test projection_silhouettes_and_spotlight ... ok
+test environment_tracks_the_comp_camera_and_needs_one ... ok
+test environment_looks_where_ae_does ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.38s
+
+     Running tests\spatial.rs (target\debug\build\bae-effects/594d4d7c024cd614\out\spatial-594d4d7c024cd614.exe)
+
+running 19 tests
+test catalog_matches_ae_dump ... ok
+test motion_tile_can_repeat_mirror_and_extend_around_layer_center ... ok
+test radial_shadow_resize_preserves_projection_outside_the_layer ... ok
+test mosaic_averages_premultiplied_rgba_and_posterize_preserves_alpha ... ok
+test a_shadow_ends_where_ae_s_does ... ok
+test rough_edges_grow_within_the_input ... ok
+test rough_edges_blur_the_colors_near_them ... ok
+test rough_edge_types_without_noise_are_after_effects ... ok
+test roughen_cycle_and_cartoon_use_the_same_pixels_in_cropped_roi ... ok
+test shadow_bounds_and_shifted_alpha ... ok
+test roughen_edges_follow_the_measured_curve ... ok
+test all_spatial_filters_render_consistent_tiles ... ok
+test strobe_respects_layer_time_and_scales_premultiplied_pixels ... ok
+test threshold_and_emboss_preserve_premultiplied_alpha ... ok
+test sampled_blurs_are_the_same_in_part_as_in_whole ... ok
+test unsharp_retains_hdr_only_in_float_projects ... ok
+test strobe_is_on_for_the_rest_of_the_period ... ok
+test unsharp_of_an_opaque_picture_has_the_same_bits ... ok
+test shadow_of_an_opaque_picture_is_the_blurred_one ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.31s
+
+     Running tests\stylize.rs (target\debug\build\bae-effects/3ea91f95808ad945\out\stylize-3ea91f95808ad945.exe)
+
+running 8 tests
+test input_region_matches_the_sampling_operation ... ok
+test plastic_requests_scene_data_only_for_comp_lights ... ok
+test burn_and_progressive_scans_reach_their_endpoints ... ok
+test scatter_changes_from_frame_to_frame_when_asked_to ... ok
+test brush_strokes_run_along_their_angle ... ok
+test honeycomb_relief_and_flow_use_their_sample_coordinates ... ok
+test stylize_repeat_and_rgb_threshold ... ok
+test scatter_takes_whole_pixels_as_far_away_as_in_ae ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.44s
+

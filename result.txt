@@ -1,0 +1,12 @@
+win-a: of 248afc7659dc76f83bd2af5bf706f0e9ef0a9cb6 (Merge size/as-signed into next/0.2.12 (#3158: the size check measures the progra), 07:05 UTC
+ok 219s  -p bae-gpu: 63 passed, 0 failed, 0 ignored
+ok 598s  -p bae-render --lib: 192 passed, 0 failed, 4 ignored
+ok 86s  -p bae-render --test render --test effect_inputs --test effect_failures --test masks --test ae_golden --test three_d: 119 passed, 0 failed, 0 ignored
+ok 664s  -p bae-effects --test grown_pictures --test distort --test cc --test cc_exact --test stylize --test perspective --test spatial: 82 passed, 0 failed, 0 ignored
+RED 101 1s  -p bae-effects --test adjustment_edges --test adjustment_modes --test effect_names --test registries --test pseudo_names --test generate --test matte: 0 passed, 0 failed, 0 ignored
+error: no test target named `effect_names` in `bae-effects` package
+help: available test targets:
+    adjustment_edges
+    adjustment_modes
+ok 222s  -p bae-media --lib: 238 passed, 0 failed, 9 ignored
+win-a: done, 29 minutes, 07:35 UTC
