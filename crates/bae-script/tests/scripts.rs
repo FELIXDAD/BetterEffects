@@ -1938,7 +1938,10 @@ fn session_locates_caught_object_errors_without_disclosing_arguments_or_keys() {
         function startPanel() {
             return app.project.probeMissing.settings;
         }
+        try { app.project.optionalFeature.present; } catch (e) {}
+        try { app.project.anotherProbe.present; } catch (e) {}
         try { startPanel("private-value"); } catch (e) { alert("0" + e); }
+        try { app.project.afterAlert.present; } catch (e) {}
         "caught"
     "#);
     assert_eq!(caught.error, None);
@@ -1946,6 +1949,9 @@ fn session_locates_caught_object_errors_without_disclosing_arguments_or_keys() {
     assert_eq!(caught.alerts, ["0TypeError: undefined is not an object"]);
     let at = caught.error_at.unwrap();
     for word in [
+        "first access error",
+        "optionalFeature",
+        "last before alert",
         "startPanel",
         "line 3",
         "app.project.probeMissing",
@@ -1955,6 +1961,7 @@ fn session_locates_caught_object_errors_without_disclosing_arguments_or_keys() {
         assert!(at.contains(word), "{at}");
     }
     assert!(!at.contains("private-value"));
+    assert!(!at.contains("anotherProbe") && !at.contains("afterAlert"));
     let failed =
         run(r#"function writePanel(){ var q = null; q["private-key"] = 1; } writePanel()"#);
     assert!(failed.error.unwrap().contains("null is not an object"));

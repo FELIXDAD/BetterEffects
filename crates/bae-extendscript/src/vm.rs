@@ -202,6 +202,15 @@ pub(crate) const MAX_NESTED: usize = 200;
 /// Frames on the value stack before "stack overrun" (AE's message).
 const MAX_FRAMES: usize = 10_000;
 
+/// A panel may first probe a missing API, then catch a different error
+/// and show it to the user. Keep only the first and the one at the alert.
+#[derive(Default)]
+struct AccessLog {
+    first: Option<String>,
+    last: Option<String>,
+    alerted: bool,
+}
+
 pub struct Vm {
     pub heap: Heap,
     pub atoms: Atoms,
@@ -258,9 +267,7 @@ pub struct Vm {
     /// Being stopped ([`Vm::halt`]): the script's own handlers do not get to
     /// catch that.
     halted: bool,
-    /// The first failed property access of this run, even if a panel
-    /// catches the exception and only shows it in an alert.
-    pub object_error: Option<String>,
+    access_log: Option<Box<AccessLog>>,
     ticks: u32,
     /// The file errors name.
     pub file: Rc<str>,
@@ -364,7 +371,7 @@ impl Vm {
             interrupt: Arc::new(AtomicBool::new(false)),
             deadline: None,
             halted: false,
-            object_error: None,
+            access_log: None,
             ticks: 0,
             pc: 0,
             regexps: None,
@@ -2287,7 +2294,9 @@ impl Vm {
     pub fn begin(&mut self, deadline: Option<Instant>) {
         self.deadline = deadline;
         self.halted = false;
-        self.object_error = None;
+        if let Some(log) = self.access_log.as_deref_mut() {
+            *log = AccessLog::default();
+        }
     }
 
     /// Where objects may be collected: nothing but the script's own
@@ -3349,6 +3358,32 @@ impl Vm {
         }
     }
 
+    /// Persistent panel sessions can diagnose errors caught by the page.
+    pub fn track_access_errors(&mut self) {
+        self.access_log = Some(Box::default());
+    }
+
+    pub fn before_alert(&mut self) {
+        if let Some(log) = self.access_log.as_deref_mut() {
+            log.alerted = log.first.is_some();
+        }
+    }
+
+    pub fn access_errors(&self) -> Option<String> {
+        let log = self.access_log.as_ref()?;
+        let first = log.first.as_ref()?;
+        let mut out = format!("first access error: {first}");
+        if let Some(last) = &log.last {
+            let when = if log.alerted {
+                "last before alert"
+            } else {
+                "last access error"
+            };
+            out.push_str(&format!(", {when}: {last}"));
+        }
+        Some(out)
+    }
+
     /// Names only: never copy source, arguments or computed keys into a panel log.
     #[cold]
     fn note_access(&mut self, base: &str) {
@@ -3356,7 +3391,7 @@ impl Vm {
             return;
         };
         let code = &frame.code;
-        if code.host || self.object_error.is_some() {
+        if code.host || self.access_log.as_ref().is_none_or(|log| log.alerted) {
             return;
         }
         let at = self.pc.saturating_sub(1);
@@ -3384,13 +3419,17 @@ impl Vm {
         let line = self.current_line();
         let message =
             format!("{function}() at line {line}: {object} is {base}, cannot {op} {property}");
-        self.object_error = Some(
-            message
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(300)
-                .collect(),
-        );
+        let message = message
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(300)
+            .collect();
+        let log = self.access_log.as_deref_mut().unwrap();
+        if let Some(first) = &log.first {
+            log.last = (first != &message).then_some(message);
+        } else {
+            log.first = Some(message);
+        }
     }
 
     /// Source-like text for the value op `at` reads from `reg`

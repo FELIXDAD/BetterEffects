@@ -79,7 +79,7 @@ pub struct ScriptReport {
     /// …`). Changes made before it are kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Where that was, or the first invalid property access caught in a session. (`error` is
+    /// Where that was, or up to two invalid property accesses in a session. (`error` is
     /// what After Effects says; "undefined is not an object" alone helps nobody find it.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_at: Option<String>,
