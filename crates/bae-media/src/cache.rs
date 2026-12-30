@@ -215,13 +215,32 @@ impl Inner {
             if loose <= spare && self.bytes <= most {
                 return;
             }
-            let keys: Vec<FrameKey> = (self.order.values())
+            let mut keys: Vec<FrameKey> = (self.order.values())
                 .filter(|key| {
                     let entry = &self.entries[key];
                     (entry.passes && entry.shown) == passed && !self.is_needed(key)
                 })
                 .copied()
                 .collect();
+            // Within a run read ahead from the current picture, the
+            // oldest is needed next. Trim its far end first so a budget
+            // cut does not send the decoder back to a keyframe.
+            if !passed {
+                for run in keys.chunk_by_mut(|a, b| {
+                    a.source == b.source
+                        && a.variant == b.variant
+                        && a.index.checked_add(1) == Some(b.index)
+                }) {
+                    let first = run[0];
+                    if run.len() > 1
+                        && self.entries[&first].passes
+                        && let Some(index) = first.index.checked_sub(1)
+                        && self.is_needed(&FrameKey { index, ..first })
+                    {
+                        run.reverse();
+                    }
+                }
+            }
             for key in keys {
                 if loose <= spare && self.bytes <= most {
                     return;
@@ -678,6 +697,24 @@ mod tests {
         let decoded: Vec<_> = (0..5).map(decoded).collect();
         assert_eq!(decoded[0], 12);
         assert_eq!(decoded[4], 0, "{decoded:?}");
+    }
+
+    #[test]
+    fn a_smaller_budget_keeps_the_next_frames_of_a_forward_run() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let cache = FrameCache::new(8 * SIZE);
+        let movie = |time| FrameKey::new(1, &FrameRequest::new(time));
+        cache.needs([(movie(422), SIZE)], None);
+        for time in 422..=426 {
+            cache.insert(movie(time), picture(&gpu), true);
+        }
+        cache.set_budget(3 * SIZE);
+        assert_eq!(cache.stats().bytes, 3 * SIZE);
+        for time in 422..=424 {
+            assert!(cache.contains(&movie(time)), "frame {time}");
+        }
     }
 
     #[test]

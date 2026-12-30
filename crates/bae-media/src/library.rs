@@ -643,6 +643,20 @@ impl QueueState {
             && !self.failures.contains_key(&key)
             && !cache.contains(&key)
         {
+            // A temporal effect can ask for the current picture before
+            // earlier ones. Start at the earliest nearby miss so the
+            // decoder only has to seek to the keyframe once.
+            if job.file.info.kind == MediaKind::Movie {
+                let window = continue_window(&job.file.info) as u64;
+                if let Some(i) = self.pending.iter().position(|p| {
+                    p.file.id == key.source
+                        && p.request.index > key.index
+                        && p.request.index.abs_diff(key.index) <= window
+                }) {
+                    self.pending.insert(i, job);
+                    return;
+                }
+            }
             self.pending.push_back(job);
         }
     }
@@ -899,7 +913,20 @@ impl QueueState {
                 && (j.working_bytes() <= self.free()
                     || (self.working_bytes == 0 && self.previous.contains(&j.key())))
         };
-        let direct = self.pending.iter().position(|j| !staged(j) && fits(j));
+        // Two workers can acquire a decoder in the opposite order, or
+        // each open one. Keep one forward pass per playhead. A superseded
+        // request must not block a scrub to another frame.
+        let direct = self.pending.iter().position(|j| {
+            if staged(j) || !fits(j) {
+                return false;
+            }
+            j.file.info.kind != MediaKind::Movie
+                || !self.running.iter().any(|k| {
+                    k.source == j.file.id
+                        && k.index.abs_diff(j.request.index) <= continue_window(&j.file.info) as u64
+                        && self.wanted.contains(k)
+                })
+        });
         let visible = |j: &FrameJob| self.previous.contains(&j.key());
         let ready = self
             .ready
@@ -3170,6 +3197,38 @@ mod tests {
             }
             let _decoder = sessions[0].decoder.lock();
             sessions[0].decoded.load(Ordering::Relaxed)
+        }
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "windows"))]
+    #[test]
+    fn nearby_movie_frames_use_one_forward_pass() {
+        let Some(movie) = TwoSizes::new() else { return };
+        let job = |index| FrameJob {
+            file: movie.file.clone(),
+            source: SourceKey {
+                path: movie.path.clone(),
+                options: OpenOptions::default(),
+            },
+            request: FrameRequest::new(index),
+            source_time: crate::FrameRate::FPS_29_97.frame_to_time(index),
+            gpu: movie.gpu.clone(),
+            pixels: Vec::new(),
+        };
+        let mut state = QueueState::default();
+        let jobs = [14, 13, 9, 10, 13, 90].map(job);
+        state.replace(jobs.into(), &movie.library.cache, None);
+        let (first, _) = state.take(Stage::Decode).unwrap();
+        assert_eq!(first.request.index, 9);
+        // Keep another playhead independent, even on the same movie.
+        assert_eq!(state.take(Stage::Decode).unwrap().0.request.index, 90);
+        assert!(state.take(Stage::Decode).is_none());
+        state.finish(first.key(), first.working_bytes(), Ok(()));
+        for index in [10, 13, 14] {
+            let (next, _) = state.take(Stage::Decode).unwrap();
+            assert_eq!(next.request.index, index);
+            assert!(state.take(Stage::Decode).is_none());
+            state.finish(next.key(), next.working_bytes(), Ok(()));
         }
     }
 
