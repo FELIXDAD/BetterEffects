@@ -95,7 +95,19 @@ fn shade(p:vec2f)->vec4f {
         default:{ // CC Composite
             let t=from_layer(p,false);let opacity=value(1)*.01;let choice=u32(value(2));
             let modes=array<u32,41>(1,2,2,2,14,5,23,12,12,2,4,15,6,24,11,11,2,7,8,9,25,26,27,28,2,16,16,17,2,19,20,21,22,2,33,34,35,36,2,37,38);
-            var out=composite(b,t,opacity,modes[clamp(choice,1u,41u)-1u]);
+            // The stencil, silhouette and alpha modes set coverage even with RGB Only.
+            let mode=modes[clamp(choice,1u,41u)-1u];
+            if mode==37u {
+                let a=t.a*opacity;
+                return vec4f(t.rgb*opacity+bs.rgb*min(b.a,1.-a),min(1.,b.a+a));
+            }
+            if mode==38u {
+                let a=t.a*opacity;
+                let rgb=fx_unpremult(t).rgb*opacity+b.rgb*(1.-a);
+                return fx_stored(vec4f(rgb,a+b.a*(1.-a)),u32(u.store==1u));
+            }
+            var out=composite(b,t,opacity,mode);
+            if mode>=33u {return out;}
             if choice==2u{out=b+(1.-b.a)*t*opacity;}
             if value(3)!=0.{return vec4f(fx_unpremult(out).rgb*b.a,b.a);}return out;
         }
