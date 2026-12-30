@@ -1866,7 +1866,7 @@ impl TimelinePanel {
         let graph_right = full.right() - markers::BIN_WIDTH;
         let graph_w = (graph_right - graph_left).max(40.0);
         let Some(info) = common::active_comp(stage, &session) else {
-            return self.without_comp(ui, full, cols, graph_left, graph_left + graph_w);
+            return self.without_comp(ui, cx, full, cols, graph_left, graph_left + graph_w);
         };
         session.lock().update_preview(cx, &info);
         self.graph_mode = session.lock().graph_editor;

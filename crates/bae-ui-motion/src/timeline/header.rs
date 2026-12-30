@@ -346,7 +346,7 @@ impl TimelinePanel {
             resp.on_hover_text(tr(tip));
         }
 
-        self.column_titles(ui, colrow, cols, axis.left);
+        self.column_titles(ui, cx, colrow, cols, axis.left);
         let numbers = (start_frame, frames_first);
         self.ruler(ui, cx, session, info, head, colrow, axis, now, numbers);
     }
@@ -355,6 +355,7 @@ impl TimelinePanel {
     pub(super) fn column_titles(
         &mut self,
         ui: &mut Ui,
+        cx: &PanelContext<'_>,
         colrow: Rect,
         cols: &Cols,
         graph_left: f32,
