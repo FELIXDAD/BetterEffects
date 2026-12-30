@@ -2036,7 +2036,13 @@ impl TimelinePanel {
             crate::expr_menu::error_line(ui, annotation, &error);
         }
         // Just added: the field takes the focus with the whole text selected.
-        let focus = {
+        // (Not in the frame of a click: that was elsewhere, and takes the focus away. A slow frame
+        // has the press as well.)
+        let clicked = ui.input(|i| i.pointer.any_click() || i.pointer.any_pressed());
+        if clicked {
+            ui.ctx().request_repaint();
+        }
+        let focus = !clicked && {
             let mut s = session.lock();
             match &s.focus_expression {
                 Some((p, a, _)) if p == path && a == attr => s.focus_expression.take().is_some(),
@@ -2050,11 +2056,15 @@ impl TimelinePanel {
         if focus {
             let mut state =
                 egui::text_edit::TextEditState::load(ui.ctx(), field_id).unwrap_or_default();
+            let (from, to) = match session.lock().error_line.take() {
+                Some(line) => (start_of_line(&buf, line), start_of_line(&buf, line)),
+                None => (0, buf.chars().count()),
+            };
             state
                 .cursor
                 .set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(0),
-                    egui::text::CCursor::new(buf.chars().count()),
+                    egui::text::CCursor::new(from),
+                    egui::text::CCursor::new(to),
                 )));
             state.store(ui.ctx(), field_id);
             ui.memory_mut(|m| m.request_focus(field_id));
@@ -2110,6 +2120,12 @@ impl TimelinePanel {
             .filter(|(p, a, ..)| p == path && a == attr)
             .map(|(_, _, t, r)| (t.clone(), r.clone()))
     }
+}
+
+/// How many characters are before the `line`th line of `text` (1 is the first).
+fn start_of_line(text: &str, line: u32) -> usize {
+    let lines = text.split_inclusive('\n').take(line.max(1) as usize - 1);
+    lines.map(|line| line.chars().count()).sum()
 }
 
 /// Insert `text` (the language menu) at the selection of the field being

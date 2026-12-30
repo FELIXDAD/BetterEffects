@@ -2149,8 +2149,9 @@ impl Panel for CompositionViewer {
         // Expression errors at this time: the banner and the timeline's icons.
         {
             let mut s = session.lock();
-            if s.expr_errors != comp.errors {
-                s.expr_errors = comp.errors.clone();
+            let errors = comp.all_errors();
+            if s.expr_errors != errors {
+                s.expr_errors = errors;
             }
         }
         // (Where expressions follow the drag, all of this is in the evaluation already, with

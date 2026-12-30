@@ -90,6 +90,15 @@ pub(crate) fn describe(stage: &Stage, e: &AttrError) -> String {
     }
 }
 
+/// The layer an error is in and its property: “Title” ▸ Position.
+fn place(stage: &Stage, e: &AttrError) -> String {
+    let layer = query::owning_layer(stage, &e.prim);
+    let three_d = (layer.as_ref()).is_some_and(|l| crate::common::is_3d(stage, l));
+    let attr = crate::common::attr_label(None, &e.attr, three_d);
+    let name = layer.map(|l| query::display_name_of(stage, &l));
+    format!("“{}” ▸ {}", name.unwrap_or_default(), tr(&attr))
+}
+
 /// AE's expression error messages, `{a}` `{b}` `{c}` standing for the names and
 /// numbers in them. The evaluation writes them in English; AE shows them in
 /// its UI language (the translations are in `zh.rs`). These are the names that
@@ -176,7 +185,7 @@ impl Banner {
     pub(super) fn ui(
         &mut self,
         ui: &mut Ui,
-        cx: &PanelContext<'_>,
+        cx: &mut PanelContext<'_>,
         session: &SharedSession,
         area: Rect,
     ) -> f32 {
@@ -216,46 +225,51 @@ impl Banner {
             icons::paint(ui.painter(), r.shrink(2.0), icon, INK);
             resp.on_hover_text(tr(label)).clicked()
         };
-        if errors.len() > 1 {
-            if button(ui, x + 9.0, Icon::ChevronLeft, "Previous Error", "prev") {
-                self.index = (self.index + errors.len() - 1) % errors.len();
-            }
-            if button(ui, x + 29.0, Icon::ChevronRight, "Next Error", "next") {
-                self.index = (self.index + 1) % errors.len();
-            }
-            x += 42.0;
-        }
+        let error = errors[self.index].clone();
         let count = tr("This project contains expression errors: error {n} of {count}")
             .replace("{n}", &(self.index + 1).to_string())
             .replace("{count}", &errors.len().to_string());
-        let right = rect.right() - 50.0;
-        let galley = ui.painter().layout(
-            if self.expanded {
-                format!("{count}\n{text}")
-            } else {
-                count.clone()
-            },
-            theme::body(),
-            INK,
-            f32::INFINITY,
-        );
-        let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(right, rect.bottom()));
-        ui.painter()
-            .with_clip_rect(clip)
-            .galley(pos2(x, rect.top() + 4.0), galley, INK);
-        ui.interact(clip, ui.id().with("expr_banner_text"), Sense::hover())
-            .labeled(egui::WidgetType::Label, &format!("{count} {text}"));
+        // At the right, as in AE 26.2.1: close, then the way to the error between the arrows,
+        // then what opens the bar.
+        let at = |i: usize| rect.right() - 12.0 - 20.0 * i as f32;
         let expand = if self.expanded {
             Icon::ChevronDown
         } else {
             Icon::ChevronRight
         };
-        if button(ui, right + 14.0, expand, "Expand or Collapse", "expand") {
+        if button(ui, at(0), expand, "Expand or Collapse", "expand") {
             self.expanded = !self.expanded;
         }
-        if button(ui, right + 36.0, Icon::Close, "Close", "close") {
+        let several = errors.len() > 1;
+        if several && button(ui, at(1), Icon::ChevronRight, "Next Error", "next") {
+            self.index = (self.index + 1) % errors.len();
+        }
+        let find = at(1 + usize::from(several));
+        if button(ui, find, Icon::Search, "Reveal Expression Error", "find") {
+            crate::reveal::go_to_error(cx, session, &error);
+        }
+        if several && button(ui, at(3), Icon::ChevronLeft, "Previous Error", "prev") {
+            self.index = (self.index + errors.len() - 1) % errors.len();
+        }
+        let close = find - 20.0 * (1.5 + f32::from(u8::from(several)));
+        if button(ui, close, Icon::Close, "Close", "close") {
             self.closed = Some(errors);
         }
+        // Where it is on the first line, all of it on the second; cut off with dots, whole beside
+        // the pointer.
+        let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(close - 14.0, rect.bottom()));
+        let first = format!("{count}   {}", place(cx.stage, &error));
+        let second = self.expanded.then(|| text.clone());
+        for (i, line) in std::iter::once(first).chain(second).enumerate() {
+            let mut job = egui::text::LayoutJob::simple_singleline(line, theme::body(), INK);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(clip.width().max(0.0));
+            let galley = ui.painter().layout_job(job);
+            let top = rect.top() + 4.0 + ROW * i as f32;
+            ui.painter().galley(pos2(x, top), galley, INK);
+        }
+        ui.interact(clip, ui.id().with("expr_banner_text"), Sense::hover())
+            .labeled(egui::WidgetType::Label, &format!("{count} {text}"))
+            .on_hover_text(&text);
         rect.height()
     }
 }

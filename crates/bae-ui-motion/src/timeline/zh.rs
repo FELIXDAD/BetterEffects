@@ -213,6 +213,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "此项目包含表达式错误: 错误“{n}”，共“{count}”个",
     ),
     ("Previous Error", "上一个错误"),
+    ("Reveal Expression Error", "显示出错的表达式"),
     ("Next Error", "下一个错误"),
     ("Expand or Collapse", "展开或折叠"),
     (
