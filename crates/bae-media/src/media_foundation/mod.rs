@@ -760,15 +760,69 @@ impl Source {
             let video = self.info.video.as_ref();
             let whole = !self.hardware && video.is_some_and(|video| video.codec == "hevc");
             self.hidden = moov.and_then(|moov| Hidden::of(&moov, whole));
-            if self.hidden.is_some() {
-                self.next = None;
-            }
+            self.settle_hidden();
         }
         if late > 0 && self.length.is_none() {
             // Its times go on after the end of the movie, but it is not sent there.
             self.length = length(&self.reader);
         }
         *self.unedited.insert(late)
+    }
+
+    /// Where the reader is sent to for the first of [`Self::hidden`]. (For 0 it goes to the
+    /// start of the file.)
+    fn hidden_start(&self) -> Option<i64> {
+        let after = match self.hidden.as_ref()?.from_the_start {
+            true => 0,
+            false => timestamp(1, self.rate) / 2,
+        };
+        Some(self.start + after)
+    }
+
+    /// Lets the first pictures of a movie that is cut without encoding be counted, if later ones
+    /// come when they are due by that. A decoder may leave some out.
+    fn settle_hidden(&mut self) {
+        let Some(from) = self.hidden_start() else {
+            return;
+        };
+        self.next = None;
+        let given = self.times_from(from).unwrap_or_default();
+        let out = self.hidden.as_mut().and_then(|h| h.settle(&given));
+        let found = match out {
+            Some(0) => "counted".to_owned(),
+            Some(out) => format!("counted, {out} left out by the decoder"),
+            None => "by their times, as later ones do not come when they are due".to_owned(),
+        };
+        if out.is_none() {
+            self.hidden = None;
+        }
+        let file = self.info.path.file_name().unwrap_or_default();
+        let file = file.to_string_lossy();
+        tracing::info!("The first pictures of {file}, which is cut without encoding: {found}");
+    }
+
+    /// The times of as many pictures as [`Self::hidden`] has, from the position `from` on.
+    fn times_from(&mut self, from: i64) -> Result<Vec<i64>, MediaError> {
+        let most = self.hidden.as_ref().map_or(0, |hidden| hidden.times.len());
+        // SAFETY: a synchronous seek of this reader.
+        unsafe {
+            self.reader
+                .SetCurrentPosition(&GUID::zeroed(), &from.into())?;
+        }
+        let mut times = Vec::with_capacity(most);
+        while times.len() < most {
+            let (flags, time, sample) = self.read()?;
+            if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
+                (self.layout, self.packed_422) = output_layout(&self.reader)?;
+            }
+            if sample.is_some() {
+                times.push(time - self.start);
+            }
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                break;
+            }
+        }
+        Ok(times)
     }
 
     /// When the picture is due that the reader gives next and says `pts` of.
@@ -893,12 +947,9 @@ impl Source {
                 let first = self.hidden.is_some()
                     && (self.keyframes().first()).is_none_or(|first| target < *first);
                 self.counted = first.then_some(0);
-                let position = match &self.hidden {
-                    Some(hidden) if first && hidden.from_the_start => self.start,
-                    // Of 0 it goes to the start of the file.
-                    Some(_) if first => self.start + timestamp(1, self.rate) / 2,
-                    _ => self.start - early + timestamp(target, self.rate),
-                };
+                let position = self.hidden_start().filter(|_| first);
+                let position =
+                    position.unwrap_or(self.start - early + timestamp(target, self.rate));
                 let last = self.length.map_or(i64::MAX, |length| (length - 1).max(0));
                 self.reader
                     .SetCurrentPosition(&GUID::zeroed(), &position.min(last).into())?;

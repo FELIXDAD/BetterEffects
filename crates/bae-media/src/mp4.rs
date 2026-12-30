@@ -934,6 +934,8 @@ pub(crate) struct Hidden {
     /// When the pictures are shown from the keyframe on that the first one shown needs, in 100 ns:
     /// those cut away (before 0), and as many after them as a decoder may still be wrong about.
     pub times: Vec<i64>,
+    /// How many of them are cut away.
+    pub cut: usize,
     /// Whether that keyframe is the movie's first one.
     pub from_the_start: bool,
 }
@@ -969,8 +971,41 @@ impl Hidden {
         times.truncate(cut + Self::AFTER);
         Some(Self {
             times,
+            cut,
             from_the_start: at == 0,
         })
+    }
+
+    /// Goes by what a decoder has given from that keyframe on, `given`: the times of the pictures
+    /// well after those cut away are right. How many it has left out at the beginning (negative:
+    /// given besides), which `times` follow from then on. `None`: it cannot be told.
+    pub(crate) fn settle(&mut self, given: &[i64]) -> Option<i64> {
+        const MOST: i64 = 8;
+        const ROUNDING: i64 = 10_000;
+        // (Of a movie that ends before, the second half.)
+        let after = given.len().checked_sub(self.cut)?;
+        let from = self.cut + (Self::AFTER / 2).min(after / 2);
+        let right = given.iter().enumerate().skip(from);
+        let fits = |out: &i64| {
+            let mut pairs = right.clone().filter_map(|(i, time)| {
+                let due = usize::try_from(i as i64 + out).ok()?;
+                Some((time, self.times.get(due)?))
+            });
+            // (At least the half of them.)
+            let enough = pairs.clone().count() * 2 >= right.len().max(4);
+            enough && pairs.all(|(time, due)| (time - due).abs() <= ROUNDING)
+        };
+        let mut found = (-MOST..=MOST).filter(fits);
+        let out = found.next().filter(|_| found.next().is_none())?;
+        match usize::try_from(out) {
+            Ok(out) => drop(self.times.drain(..out)),
+            // (Shown before all others, so never.)
+            Err(_) => self
+                .times
+                .splice(..0, vec![i64::MIN / 2; -out as usize])
+                .for_each(drop),
+        }
+        Some(out)
     }
 }
 
@@ -1379,6 +1414,7 @@ mod tests {
             for (whole, cut) in [(false, near), (true, all)] {
                 let hidden = Hidden::of(&moov, whole).unwrap();
                 assert_eq!(hidden.from_the_start, cut == all, "{file}");
+                assert_eq!(hidden.cut, cut, "{file}");
                 let after = hidden.times.len() - cut;
                 assert!((1..=Hidden::AFTER).contains(&after), "{file}: {after}");
                 for (i, time) in hidden.times.iter().enumerate() {
@@ -1390,6 +1426,47 @@ mod tests {
         for file in ["plain.mp4", "gap-b.mp4", "phone.mp4", "parts.mp4"] {
             let moov = read_moov(&fixtures.join(file)).unwrap();
             assert_eq!(Hidden::of(&moov, false), None, "{file}");
+        }
+    }
+
+    /// A decoder that leaves out some of the first pictures, or gives some more, is found out by
+    /// the times of later ones.
+    #[test]
+    fn a_count_is_checked_against_later_times() {
+        let frame = 400_000;
+        let of = |times: std::ops::Range<i64>| Hidden {
+            times: times.map(|i| i * frame).collect(),
+            cut: 20,
+            from_the_start: false,
+        };
+        // What comes of those that are cut away is by chance.
+        let given = |from: i64, to: i64| -> Vec<i64> {
+            let by_chance = |i: i64| if i % 3 == 0 { frame } else { 0 };
+            let time = |i: i64| {
+                if i < 2 {
+                    by_chance(i)
+                } else {
+                    i * frame + 3_000
+                }
+            };
+            (from..to).map(time).collect()
+        };
+        for (from, out) in [(-20, 0), (-19, 1), (-17, 3), (-22, -2)] {
+            let mut hidden = of(-20..16);
+            assert_eq!(hidden.settle(&given(from, from + 36)), Some(out));
+            // The picture that is shown first is the one that is due.
+            let first = hidden.times.iter().position(|time| *time == 0);
+            assert_eq!(first, Some(-from as usize), "{out} left out");
+        }
+        // The movie ends soon after.
+        assert_eq!(of(-20..6).settle(&given(-20, 6)), Some(0));
+        assert_eq!(of(-20..6).settle(&given(-19, 6)), Some(1));
+        // Nothing fits, or there is nothing to go by.
+        let odd: Vec<i64> = (0..36).map(|i| i * i * 70_000).collect();
+        for given in [&odd[..], &[], &given(-20, 0)] {
+            let mut hidden = of(-20..16);
+            assert_eq!(hidden.settle(given), None);
+            assert_eq!(hidden, of(-20..16));
         }
     }
 
