@@ -1909,8 +1909,32 @@ impl Transaction<'_> {
         Ok(())
     }
 
+    /// Append a subtree whose values a worker has already encoded.
+    pub fn restore_prepared(
+        &mut self,
+        path: PrimPath,
+        prepared: crate::PreparedTree,
+    ) -> Result<()> {
+        let target = self.target.clone();
+        let op = Op::RestorePrim {
+            path,
+            tree: prepared.tree,
+            index: None,
+        };
+        self.apply_encoded_to(&target, op, prepared.encoded)
+    }
+
     /// Apply an op to a specific sublayer.
     pub fn apply_to(&mut self, sublayer: &SublayerId, op: Op) -> Result<()> {
+        self.apply_encoded_to(sublayer, op, Default::default())
+    }
+
+    fn apply_encoded_to(
+        &mut self,
+        sublayer: &SublayerId,
+        op: Op,
+        encoded: std::collections::VecDeque<crate::sublayer::EncodedAttr>,
+    ) -> Result<()> {
         self.check_write(sublayer)?;
         self.check_locks(&op)?;
         if let Op::CreatePrim { path, .. } | Op::RestorePrim { path, .. } = &op
@@ -1923,7 +1947,7 @@ impl Transaction<'_> {
             .sublayers
             .get_mut(sublayer)
             .ok_or_else(|| ModelError::UnknownSublayer(sublayer.clone()))?;
-        let (revert, changes) = layer.apply_edit(&op)?;
+        let (revert, changes) = layer.apply_encoded(&op, encoded)?;
         self.stage.note_change(&changes);
         let whole = match &op {
             Op::SetValue { path, attr, .. }

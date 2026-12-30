@@ -28,7 +28,7 @@
 //! local ops update incrementally and remote imports rebuild.
 
 use crate::ColdSort as _;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -129,6 +129,58 @@ fn renamed(
             (was != is).then(|| (id, was.to_owned()))
         })
         .collect()
+}
+
+/// An immutable subtree and its serialized attribute values. Preparing it
+/// does not touch any document. A command still writes the normal RestorePrim
+/// op, with the current write permissions, undo history and collaboration IDs.
+#[derive(Debug)]
+pub struct PreparedTree {
+    pub(crate) tree: PrimTree,
+    pub(crate) encoded: VecDeque<EncodedAttr>,
+}
+
+impl PreparedTree {
+    pub fn new(tree: PrimTree) -> Self {
+        // Same preorder as insert_tree. The tree cannot change while the
+        // encoded values belong to it. Names and paths are not encoded here.
+        fn collect(t: &PrimTree, out: &mut VecDeque<EncodedAttr>) {
+            out.extend(
+                t.spec
+                    .attrs
+                    .values()
+                    .filter(|a| !a.is_empty())
+                    .map(EncodedAttr::new),
+            );
+            for child in &t.children {
+                collect(child, out);
+            }
+        }
+        let mut encoded = VecDeque::new();
+        collect(&tree, &mut encoded);
+        Self { tree, encoded }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct EncodedAttr {
+    value: Option<LoroValue>,
+    expression: Option<LoroValue>,
+    keys: Vec<(String, LoroValue)>,
+}
+
+impl EncodedAttr {
+    fn new(a: &AttrSpec) -> Self {
+        Self {
+            value: a.value.as_ref().map(|v| to_json(v).into()),
+            expression: a.expression.as_ref().map(|e| to_json(e).into()),
+            keys: a
+                .keyframes
+                .iter()
+                .map(|(t, k)| (time_key(*t), to_json(k).into()))
+                .collect(),
+        }
+    }
 }
 
 /// Result of applying one op.
@@ -1249,6 +1301,14 @@ impl Sublayer {
 
     /// [`Self::apply`], its inverse knowing which prims it is about.
     pub(crate) fn apply_edit(&mut self, op: &Op) -> Result<(Revert, Vec<Change>)> {
+        self.apply_encoded(op, Default::default())
+    }
+
+    pub(crate) fn apply_encoded(
+        &mut self,
+        op: &Op,
+        encoded: VecDeque<EncodedAttr>,
+    ) -> Result<(Revert, Vec<Change>)> {
         let mut nodes = Vec::new();
         if let Op::DeletePrim { path } = op
             && let Some(id) = self.by_path.get(path)
@@ -1258,7 +1318,7 @@ impl Sublayer {
                 *id = self.reborn.first(*id);
             }
         }
-        let Applied { inverse, changes } = self.apply(op)?;
+        let Applied { inverse, changes } = self.apply_with(op, encoded)?;
         let node = |path: &PrimPath| self.by_path.get(path).map(|id| self.reborn.first(*id));
         let into = |path: &PrimPath| node(&path.parent()?);
         let (node, parent) = match &inverse {
@@ -1418,6 +1478,10 @@ impl Sublayer {
     /// Apply one op. All validation happens before anything is written, so a failed
     /// op leaves the sublayer untouched.
     pub(crate) fn apply(&mut self, op: &Op) -> Result<Applied> {
+        self.apply_with(op, Default::default())
+    }
+
+    fn apply_with(&mut self, op: &Op, mut encoded: VecDeque<EncodedAttr>) -> Result<Applied> {
         let live = self.preview.is_none();
         if let Some(preview) = &mut self.preview {
             preview.edition = Some(next_edition());
@@ -1434,14 +1498,14 @@ impl Sublayer {
                     prim_type: prim_type.clone(),
                     ..Default::default()
                 };
-                self.insert_tree(path, &spec, &[], *index)?;
+                self.insert_tree(path, &spec, &[], *index, &mut encoded)?;
                 Ok(Applied {
                     inverse: Op::DeletePrim { path: path.clone() },
                     changes: vec![Change::PrimCreated { path: path.clone() }],
                 })
             }
             Op::RestorePrim { path, tree, index } => {
-                self.insert_tree(path, &tree.spec, &tree.children, *index)?;
+                self.insert_tree(path, &tree.spec, &tree.children, *index, &mut encoded)?;
                 Ok(Applied {
                     inverse: Op::DeletePrim { path: path.clone() },
                     changes: vec![Change::PrimCreated { path: path.clone() }],
@@ -1759,6 +1823,7 @@ impl Sublayer {
         spec: &PrimSpec,
         children: &[PrimTree],
         index: Option<usize>,
+        encoded: &mut VecDeque<EncodedAttr>,
     ) -> Result<()> {
         if path.is_root() {
             return Err(ModelError::RootNotEditable);
@@ -1796,7 +1861,7 @@ impl Sublayer {
         self.kids.entry(parent).or_default().insert(at, id);
         if self.preview.is_none() {
             let meta = self.tree.get_meta(id)?;
-            write_spec(&meta, path.name(), spec)?;
+            write_spec(&meta, path.name(), spec, encoded)?;
         }
         self.by_path.insert(path.clone(), id);
         self.may_refer |= !spec.references.is_empty();
@@ -1809,7 +1874,7 @@ impl Sublayer {
         );
         for child in children {
             let child_path = path.child_unchecked(&child.name);
-            self.insert_tree(&child_path, &child.spec, &child.children, None)?;
+            self.insert_tree(&child_path, &child.spec, &child.children, None, encoded)?;
         }
         Ok(())
     }
@@ -2281,7 +2346,12 @@ fn set_json<T: Serialize>(map: &LoroMap, key: &str, v: Option<&T>) -> Result<()>
     Ok(())
 }
 
-fn write_spec(meta: &LoroMap, name: &str, spec: &PrimSpec) -> Result<()> {
+fn write_spec(
+    meta: &LoroMap,
+    name: &str,
+    spec: &PrimSpec,
+    encoded: &mut VecDeque<EncodedAttr>,
+) -> Result<()> {
     meta.insert(K_NAME, name)?;
     meta.insert(K_SPEC, spec.specifier.as_str())?;
     if let Some(t) = &spec.prim_type {
@@ -2293,7 +2363,7 @@ fn write_spec(meta: &LoroMap, name: &str, spec: &PrimSpec) -> Result<()> {
     if spec.attrs.values().any(|a| !a.is_empty()) {
         let attrs = meta.ensure_mergeable_map(K_ATTRS)?;
         for (name, a) in spec.attrs.iter().filter(|(_, a)| !a.is_empty()) {
-            write_new_attr(&attrs.ensure_mergeable_map(name)?, a)?;
+            write_new_attr(&attrs.ensure_mergeable_map(name)?, a, encoded.pop_front())?;
         }
     }
     Ok(())
@@ -2301,17 +2371,31 @@ fn write_spec(meta: &LoroMap, name: &str, spec: &PrimSpec) -> Result<()> {
 
 /// [`write_attr`] into a map just made: nothing to delete or clear, and no
 /// keyframe map without keyframes (a third of the operations of an import).
-fn write_new_attr(am: &LoroMap, a: &AttrSpec) -> Result<()> {
-    if let Some(value) = &a.value {
-        am.insert(K_VALUE, to_json(value))?;
+fn write_new_attr(am: &LoroMap, a: &AttrSpec, encoded: Option<EncodedAttr>) -> Result<()> {
+    let (value, expression, frames) = match encoded {
+        Some(ready) => (ready.value, ready.expression, Some(ready.keys)),
+        None => (
+            a.value.as_ref().map(|v| to_json(v).into()),
+            a.expression.as_ref().map(|e| to_json(e).into()),
+            None,
+        ),
+    };
+    if let Some(value) = value {
+        am.insert(K_VALUE, value)?;
     }
-    if let Some(expression) = &a.expression {
-        am.insert(K_EXPR, to_json(expression))?;
+    if let Some(expression) = expression {
+        am.insert(K_EXPR, expression)?;
     }
     if !a.keyframes.is_empty() {
         let keys = am.ensure_mergeable_map(K_KEYS)?;
-        for (t, k) in &a.keyframes {
-            keys.insert(&time_key(*t), to_json(k))?;
+        if let Some(frames) = frames {
+            for (time, value) in frames {
+                keys.insert(&time, value)?;
+            }
+        } else {
+            for (t, k) in &a.keyframes {
+                keys.insert(&time_key(*t), to_json(k))?;
+            }
         }
     }
     Ok(())
