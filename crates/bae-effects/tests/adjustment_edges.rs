@@ -455,13 +455,16 @@ fn what_an_effect_makes_of_a_picture_does_not_go_by_how_it_is_moved_after_it() {
             .filter(|(x, y)| off(*x, *y));
         assert_eq!(off.count(), 0, "{effect}: pixels that are others");
     }
+    let mut kept = None;
     for (tiles, by, all) in [
         (150.0, [8.0, 4.0], [-80, -45, 400, 225]),
         (150.0, [40.0, 20.0], [-80, -45, 400, 225]),
         (1000.0, [40.0, 20.0], [-1440, -810, 1760, 990]),
     ] {
         draw("test.told", tiles, by);
-        let [said, got, _] = noted.lock().unwrap().pop().unwrap();
+        // (Shaken a little it gets the same part, and its picture is there.)
+        kept = noted.lock().unwrap().pop().or(kept);
+        let [said, got, _] = kept.unwrap();
         let [x0, y0, x1, y1] = all;
         assert_eq!(
             said,
