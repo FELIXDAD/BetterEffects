@@ -426,7 +426,13 @@ fn field(
     } else {
         let face = preview.and_then(choice).map(|(_, face)| face);
         state.preview(ui, cx, face);
-        ui.memory_mut(|m| m.request_focus(edit));
+        // A star or filter click gives the field its focus back. Repeated
+        // requests while typing would interrupt an active IME preedit.
+        ui.memory_mut(|m| {
+            if !m.has_focus(edit) {
+                m.request_focus(edit);
+            }
+        });
         ui.data_mut(|d| d.insert_temp(id, state));
     }
 }

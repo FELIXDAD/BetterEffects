@@ -272,6 +272,12 @@ fn font_picker_typing_filters_the_open_list_and_escape_restores_the_field() {
         h.get_by_label(name).value().as_deref(),
         Some("BaeAbsentFamily12345")
     );
+    key(&mut h, Modifiers::COMMAND, Key::A);
+    ime_compose(&mut h, &["s", "si", "si'yuan"], "思源测试字体");
+    assert_eq!(
+        h.get_by_label(name).value().as_deref(),
+        Some("思源测试字体")
+    );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
     while find_text(&h, "No matching fonts").is_none() {
         assert!(std::time::Instant::now() < deadline);
