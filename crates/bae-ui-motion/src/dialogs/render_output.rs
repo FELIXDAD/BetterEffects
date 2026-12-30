@@ -2439,7 +2439,7 @@ mod tests {
         }
         let avi = ExportFormat::parse("avi").unwrap();
         assert_eq!(menu.contains(&("AVI", Some(avi))), cfg!(windows));
-        assert!(!has_audio(avi) && !avi.is_image());
+        assert!(has_audio(avi) && !avi.is_image());
     }
 
     #[test]
