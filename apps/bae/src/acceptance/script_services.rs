@@ -35,10 +35,13 @@ fn scripts_can_walk_pins_selected_with_the_puppet_tool() {
     let pins = bae_motion::puppet::pins_of(h.state().stage(), &effect);
     for (picked, expected) in [
         (vec![], ""),
-        (vec![2], "2:ADBE FreePin3,7:ADBE FreePin3 PosPin Atom"),
         (
-            vec![2, 0],
-            "2:ADBE FreePin3,5:ADBE FreePin3 Mesh Atom,7:ADBE FreePin3 PosPin Atom,7:ADBE FreePin3 PosPin Atom",
+            vec![1],
+            "2:ADBE FreePin3,5:ADBE FreePin3 Mesh Atom,7:ADBE FreePin3 PosPin Atom",
+        ),
+        (
+            vec![2, 1, 0],
+            "2:ADBE FreePin3,5:ADBE FreePin3 Mesh Atom,7:ADBE FreePin3 PosPin Atom,8:ADBE FreePin3 PosPin Position,7:ADBE FreePin3 PosPin Atom,8:ADBE FreePin3 PosPin Position,7:ADBE FreePin3 PosPin Atom,8:ADBE FreePin3 PosPin Position",
         ),
     ] {
         {
@@ -46,6 +49,11 @@ fn scripts_can_walk_pins_selected_with_the_puppet_tool() {
             let mut s = session.lock();
             s.open_comp(&comp);
             s.selected_layers = vec![layer.clone()];
+            s.selected_props = pins
+                .iter()
+                .filter(|_| picked.len() > 1)
+                .map(|p| (p.clone(), "position".into()))
+                .collect();
             s.selected_groups = picked
                 .into_iter()
                 .map(|i: usize| format!("{layer}#{}", pins[i]))
@@ -57,12 +65,16 @@ fn scripts_can_walk_pins_selected_with_the_puppet_tool() {
                 r#"
             var c = app.project.activeItem, l = c.selectedLayers[0];
             if (c.selectedLayers.length !== 1 || !l) throw Error("layer");
+            var pins = l.effect(1).arap.mesh(1).deform;
+            if ([pins(1).position.value[1],pins(2).position.value[1],pins(3).position.value[1]].join() !== "180,100,20")
+                throw Error("wrong tool pin order");
             function check(items) {{
                 var names = [];
                 for (var i = 0; i < items.length; ++i) {{
                     var p = items[i];
                     for (var n = 1; n <= p.propertyDepth; ++n)
                         if (!p.propertyGroup(n)) throw Error("missing parent " + n);
+                    if (p.propertyGroup(p.propertyDepth + 1) !== null) throw Error("past layer");
                     names.push(p.propertyDepth + ":" + p.matchName);
                 }}
                 if (names.join() !== "{expected}") throw Error("groups " + names.join());
