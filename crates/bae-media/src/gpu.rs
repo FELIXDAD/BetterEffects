@@ -803,6 +803,13 @@ impl MediaGpu {
         frame: &CpuFrame,
         request: &FrameRequest,
     ) -> Result<GpuFrame, MediaError> {
+        if let Some(region) = request.region {
+            let (frame, part) = crate::compact::window(frame, None, region)
+                .ok_or_else(|| MediaError::Unsupported("invalid picture window".into()))?;
+            let mut uploaded = self.upload(&frame, request)?;
+            uploaded.part = Some(part);
+            return Ok(uploaded);
+        }
         let ink = ink_of(frame, request);
         let uploaded = self.upload(frame, request)?;
         Ok(GpuFrame { ink, ..uploaded })
@@ -814,6 +821,20 @@ impl MediaGpu {
         compact: &Compact,
         request: &FrameRequest,
     ) -> Result<GpuFrame, MediaError> {
+        let window;
+        let compact = if let Some(region) = request.region {
+            let (frame, part) = crate::compact::window(&compact.frame, compact.part, region)
+                .ok_or_else(|| MediaError::Unsupported("invalid picture window".into()))?;
+            window = Compact {
+                frame,
+                part: Some(part),
+                ink: compact.ink,
+                as_stored: compact.as_stored,
+            };
+            &window
+        } else {
+            compact
+        };
         let (frame, part, ink) = (&compact.frame, compact.part, compact.ink);
         if frame.width.max(frame.height) > self.ctx.limits().max_texture_dimension_2d {
             let mut effective = *request;

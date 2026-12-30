@@ -268,6 +268,9 @@ mod imp {
         kept: std::sync::atomic::AtomicBool,
         /// The conversion for the last frame tags seen (`None`: identity).
         prepared: Mutex<Option<(ColorInfo, Option<Arc<Prepared>>)>>,
+        // Last windows in layer coordinates only. The media cache owns
+        // their textures and charges them against its normal budget.
+        windows: Mutex<Vec<IRect>>,
     }
 
     impl std::fmt::Debug for FootageSource {
@@ -351,6 +354,7 @@ mod imp {
                 color,
                 kept: false.into(),
                 prepared: Mutex::new(None),
+                windows: Mutex::new(Vec::new()),
             })
         }
 
@@ -418,13 +422,17 @@ mod imp {
             let part = match (ctx.reader, &conversion) {
                 _ if as_it_is => return Ok(image),
                 // What is drawn of it, with what the filters read around that.
-                (Reader::Composites, Some(_)) if half_floats => image.kept.map(|kept| {
-                    let shows = request.roi.inflate(2).intersect(&kept);
-                    match shows.is_empty() {
-                        true => IRect::from_size(1, 1).offset(kept.x0, kept.y0),
-                        false => shows,
-                    }
-                }),
+                (Reader::Composites, Some(_))
+                    if half_floats || self.large_still_limit().is_some() =>
+                {
+                    image.kept.map(|kept| {
+                        let shows = request.roi.inflate(2).intersect(&kept);
+                        match shows.is_empty() {
+                            true => IRect::from_size(1, 1).offset(kept.x0, kept.y0),
+                            false => shows,
+                        }
+                    })
+                }
                 _ => None,
             };
             let passes = &crate::gpu::Shared::get(ctx.gpu).input_color;
@@ -478,7 +486,12 @@ mod imp {
         /// planned otherwise once it is decoded, and drawn a second time for that.)
         fn ink(&self, _: &SourceRequest) -> Ink {
             let hides = self.request.alpha_output == bae_media::AlphaOutput::Straight;
-            if self.opaque || hides || !self.still || self.bars.get().is_some() {
+            if self.opaque
+                || hides
+                || !self.still
+                || self.bars.get().is_some()
+                || self.large_still_limit().is_some()
+            {
                 return Ink::Unknown;
             }
             match self.library.picture_ink(&self.source, &self.request) {
@@ -502,7 +515,25 @@ mod imp {
             }
         }
 
+        fn large_still_limit(&self) -> Option<u32> {
+            if !self.still {
+                return None;
+            }
+            let limit = self.gpu.context().limits().max_texture_dimension_2d;
+            (self.size[0].max(self.size[1]) > limit).then_some(limit)
+        }
+
         fn whole_texture(&self, request: &SourceRequest) -> Option<[u32; 2]> {
+            if let Some(limit) = self.large_still_limit() {
+                let d = self.size[0].max(self.size[1]).div_ceil(limit);
+                return self.takes_texture().then(|| {
+                    if request.roi == self.bounds() {
+                        self.size.map(|v| v.div_ceil(d))
+                    } else {
+                        request.roi.inflate(2).size()
+                    }
+                });
+            }
             let d = u32::from(self.frame_request(request).downscale);
             (self.takes_texture()).then(|| self.size.map(|v| v.div_ceil(d)))
         }
@@ -510,6 +541,9 @@ mod imp {
         /// (Once it is known: a file that cannot be read is named with each of its layers.)
         fn shared_as(&self, request: &SourceRequest) -> Option<u64> {
             use std::hash::{Hash, Hasher};
+            if self.large_still_limit().is_some() {
+                return None;
+            }
             let known = matches!(&*self.prepared.lock().unwrap(), Some((_, Some(_))));
             known.then(|| {
                 let mut h = rustc_hash::FxHasher::default();
@@ -644,7 +678,28 @@ mod imp {
         /// The frame request for drawing at `request.scale`: moving images come
         /// downscaled when drawn at half density or less.
         fn frame_request(&self, request: &SourceRequest) -> FrameRequest {
+            let large = self.large_still_limit();
+            let region = large.and_then(|limit| {
+                let bounds = self.bounds();
+                let roi = request.roi.intersect(&bounds);
+                if roi.is_empty() || roi == bounds || roi.width().max(roi.height()) > limit {
+                    return None;
+                }
+                let mut windows = self.windows.lock().unwrap();
+                let rect = if let Some(i) = windows.iter().position(|w| w.contains(&roi)) {
+                    windows.remove(i)
+                } else {
+                    let pad = |n: u32| n.min((limit - n) / 2) as i32;
+                    let (x, y) = (pad(roi.width()), pad(roi.height()));
+                    IRect::new(roi.x0 - x, roi.y0 - y, roi.x1 + x, roi.y1 + y).intersect(&bounds)
+                };
+                windows.insert(0, rect);
+                windows.truncate(16);
+                Some([rect.x0, rect.y0, rect.x1, rect.y1].map(|v| v as u32))
+            });
             FrameRequest {
+                region,
+                compact: self.request.compact && (large.is_none() || region.is_some()),
                 downscale: if self.scalable {
                     downscale_for(request.scale)
                 } else {
