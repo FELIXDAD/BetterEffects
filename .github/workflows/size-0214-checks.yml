@@ -16,6 +16,13 @@ jobs:
       - run: |
           mkdir -p "$RUNNER_TEMP/deflate"
           python3 deflate-probe.py 2>&1 | tee "$RUNNER_TEMP/deflate/log.txt"
+      - name: Time the OCIO parser in isolation
+        run: |
+          for level in 3 s; do
+            rustc --edition 2024 --crate-name yaml --crate-type rlib -C opt-level=$level crates/bae-color/src/ocio/yaml.rs -o "$RUNNER_TEMP/libyaml.rlib"
+            rustc --edition 2024 --extern yaml="$RUNNER_TEMP/libyaml.rlib" -O yaml_probe.rs -o "$RUNNER_TEMP/ocio-$level"
+          done
+          for level in 3 s s 3 3 s; do echo "$level"; "$RUNNER_TEMP/ocio-$level"; done | tee "$RUNNER_TEMP/deflate/ocio.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: deflate, path: '${{ runner.temp }}/deflate', retention-days: 7 }

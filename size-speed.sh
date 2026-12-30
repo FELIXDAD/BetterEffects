@@ -51,3 +51,15 @@ measure paste
 pick_revision f1736b1d464006297c4726cb58fccaf2977a95de
 probe interop-ae ae new
 measure ae
+pick_revision d739b8b1f94cf56a6e38d6728291174eb8ead903
+cp "$P/models_probe.rs" crates/bae-render/examples/
+for level in 3 s; do
+  if [[ "$level" == 3 ]]; then tag=old; else tag=new; fi
+  if [[ "$level" == 3 ]]; then
+    cargo build --locked --release -p bae-render --example models_probe
+  else
+    cargo --config 'profile.release.package.bae-render.opt-level="s"' build --locked --release -p bae-render --example models_probe
+  fi
+  cp target/release/examples/models_probe "$P/models-$tag"
+done
+measure models
