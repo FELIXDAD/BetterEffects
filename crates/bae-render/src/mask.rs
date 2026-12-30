@@ -1039,55 +1039,137 @@ fn is_inside(p: [f64; 2], among: &[u32], segments: &[[f64; 4]]) -> bool {
 fn insides_left(segments: &mut Vec<[f64; 4]>) {
     use std::f64::consts::{PI, TAU};
     let turn = |s: &mut [f64; 4]| *s = [s[2], s[3], s[0], s[1]];
-    // How often the path turns around: once, unless it goes through itself.
-    let along = |s: &[f64; 4]| (s[3] - s[1]).atan2(s[2] - s[0]);
-    let next = segments.iter().cycle().skip(1);
-    let turns = segments.iter().zip(next);
-    let turned: f64 = turns
-        .map(|(a, b)| (along(b) - along(a) + 3.0 * PI).rem_euclid(TAU) - PI)
-        .sum();
-    if (turned.abs() - TAU).abs() < 1.0 {
-        // Clockwise on the screen, the inside is on the right.
-        if turned > 0.0 {
+    // Of a path that does not go through itself: clockwise on the screen, the inside is on the
+    // right.
+    let as_one = |segments: &mut Vec<[f64; 4]>| {
+        let twice_the_area = |s: &[f64; 4]| s[0] * s[3] - s[2] * s[1];
+        if segments.iter().map(twice_the_area).sum::<f64>() > 0.0 {
             segments.iter_mut().for_each(turn);
         }
-        return;
-    }
-    let all = std::mem::take(segments);
-    for s in &all {
+    };
+    let rows = Rows::of(segments);
+    let (mut cut, mut cuts) = (Vec::with_capacity(segments.len() + 16), Vec::new());
+    let mut scribble = false;
+    for s in segments.iter() {
         let (x, y) = (s[2] - s[0], s[3] - s[1]);
+        let (left, right) = (s[0].min(s[2]), s[0].max(s[2]));
         // Where the others cross it, by how far along it is.
-        let mut cuts: Vec<f64> = (all.iter())
-            .filter_map(|o| {
-                let (ox, oy) = (o[2] - o[0], o[3] - o[1]);
-                let across = x * oy - y * ox;
-                let (dx, dy) = (o[0] - s[0], o[1] - s[1]);
-                let (t, u) = ((dx * oy - dy * ox) / across, (dx * y - dy * x) / across);
-                let inner = 1e-9..1.0 - 1e-9;
-                (inner.contains(&t) && inner.contains(&u)).then_some(t)
-            })
-            .collect();
+        cuts.clear();
+        for o in rows.beside(s[1], s[3]) {
+            let o = &segments[o as usize];
+            if o[0].max(o[2]) < left || o[0].min(o[2]) > right {
+                continue;
+            }
+            let (ox, oy) = (o[2] - o[0], o[3] - o[1]);
+            let across = x * oy - y * ox;
+            let (dx, dy) = (o[0] - s[0], o[1] - s[1]);
+            let (t, u) = ((dx * oy - dy * ox) / across, (dx * y - dy * x) / across);
+            let inner = 1e-9..1.0 - 1e-9;
+            if inner.contains(&t) && inner.contains(&u) {
+                cuts.push(t);
+            }
+        }
         cuts.sort_unstable_by(f64::total_cmp);
+        // (Found once in each row that both are in.)
+        cuts.dedup();
         cuts.push(1.0);
         let mut from = [s[0], s[1]];
-        for t in cuts {
+        for t in &cuts {
             let to = [s[0] + t * x, s[1] + t * y];
-            segments.push([from[0], from[1], to[0], to[1]]);
+            cut.push([from[0], from[1], to[0], to[1]]);
             from = to;
         }
+        scribble = cut.len() > 2 * segments.len() + 1000;
+        if scribble {
+            break;
+        }
+    }
+    // Not cut, it may still go through itself at one of its points: then it does not turn around
+    // just once.
+    let along = |s: &[f64; 4]| (s[3] - s[1]).atan2(s[2] - s[0]);
+    let once = |segments: &[[f64; 4]]| {
+        let next = segments.iter().cycle().skip(1);
+        let turns = segments.iter().zip(next);
+        let by = turns.map(|(a, b)| (along(b) - along(a) + 3.0 * PI).rem_euclid(TAU) - PI);
+        (by.sum::<f64>().abs() - TAU).abs() < 1.0
+    };
+    // (No picture of a scribble is worth the time.)
+    if scribble || (cut.len() == segments.len() && once(segments)) {
+        return as_one(segments);
     }
     // What it goes around twice is outside ([`MASK_EVEN_ODD`]).
-    for s in segments {
+    for s in &mut cut {
         let (x, y) = (s[2] - s[0], s[3] - s[1]);
         let off = 1e-3 / x.hypot(y).max(1e-12);
         let left = [0.5 * (s[0] + s[2]) + y * off, 0.5 * (s[1] + s[3]) - x * off];
-        let crossed = |o: &&[f64; 4]| {
+        let crossed = |o: &u32| {
+            let o = &segments[*o as usize];
             (o[1] > left[1]) != (o[3] > left[1])
                 && left[0] < o[0] + (left[1] - o[1]) / (o[3] - o[1]) * (o[2] - o[0])
         };
-        if all.iter().filter(crossed).count() % 2 == 0 {
+        if rows.beside(left[1], left[1]).filter(crossed).count() % 2 == 0 {
             turn(s);
         }
+    }
+    *segments = cut;
+}
+
+/// Segments by the rows of a picture they are in, to look only at those beside each other.
+struct Rows {
+    top: f64,
+    height: f64,
+    /// Where each row begins in `items`, and the end.
+    first: Vec<u32>,
+    items: Vec<u32>,
+}
+
+impl Rows {
+    fn of(segments: &[[f64; 4]]) -> Self {
+        let ys = || segments.iter().flat_map(|s| [s[1], s[3]]);
+        let (top, bottom) = (
+            ys().fold(f64::INFINITY, f64::min),
+            ys().fold(f64::NEG_INFINITY, f64::max),
+        );
+        // As many rows as there are segments, or fewer when those are long: each in a few.
+        let long: f64 = segments.iter().map(|s| (s[3] - s[1]).abs()).sum();
+        let few = 4.0 * segments.len() as f64 * (bottom - top) / long.max(1e-9);
+        let count = few.clamp(1.0, segments.len().max(1) as f64) as usize;
+        let mut rows = Self {
+            top,
+            height: ((bottom - top) / count as f64).max(1e-9),
+            first: vec![0; count + 1],
+            items: Vec::new(),
+        };
+        for s in segments {
+            for row in rows.of_ys(s[1], s[3]) {
+                rows.first[row + 1] += 1;
+            }
+        }
+        for row in 0..count {
+            rows.first[row + 1] += rows.first[row];
+        }
+        rows.items = vec![0; rows.first[count] as usize];
+        let mut next = rows.first.clone();
+        for (i, s) in segments.iter().enumerate() {
+            for row in rows.of_ys(s[1], s[3]) {
+                rows.items[next[row] as usize] = i as u32;
+                next[row] += 1;
+            }
+        }
+        rows
+    }
+
+    fn of_ys(&self, a: f64, b: f64) -> std::ops::RangeInclusive<usize> {
+        let last = self.first.len() - 2;
+        let row = |y: f64| (((y - self.top) / self.height) as usize).min(last);
+        row(a.min(b))..=row(a.max(b))
+    }
+
+    /// The segments in the rows from `a` to `b`, some more than once.
+    fn beside(&self, a: f64, b: f64) -> impl Iterator<Item = u32> + '_ {
+        let rows = self.of_ys(a, b);
+        let (first, end) = (self.first[*rows.start()], self.first[rows.end() + 1]);
+        self.items[first as usize..end as usize].iter().copied()
     }
 }
 
@@ -2778,6 +2860,61 @@ mod tests {
         let sum: f32 = mean[0] + 2.0 * mean[1..].iter().sum::<f32>();
         assert!((sum - 1.0).abs() < 1e-5);
         assert_eq!(mean_kernel(&[0.0]), [1.0]);
+    }
+
+    /// Paths of every kind, most of which go through themselves: what lies on the left of the
+    /// nearest piece is what a ray from there says is inside.
+    #[test]
+    fn the_nearest_piece_of_any_path_tells_the_inside() {
+        let mut random = random_numbers(99);
+        let (mut looked, mut through) = (0, 0);
+        for n in [5_usize, 7, 12, 30, 80] {
+            for _ in 0..40 {
+                let turns = [(random() * 3.0).ceil(), (random() * 3.0).ceil() + 1.0];
+                let phase = random();
+                let points: Vec<[f64; 2]> = (0..n)
+                    .map(|i| {
+                        if n < 20 {
+                            return [random() * 400.0, random() * 300.0];
+                        }
+                        let t = std::f64::consts::TAU * i as f64 / n as f64;
+                        [
+                            200.0 + 180.0 * (turns[0] * t + phase).sin() + random() * 4.0,
+                            150.0 + 130.0 * (turns[1] * t).sin() + random() * 4.0,
+                        ]
+                    })
+                    .collect();
+                let path = polygon(&points);
+                let mut pieces = path.clone();
+                insides_left(&mut pieces);
+                through += usize::from(pieces.len() > path.len());
+                let all: Vec<u32> = (0..pieces.len() as u32).collect();
+                for _ in 0..100 {
+                    let p = [random() * 400.0, random() * 300.0];
+                    if path.iter().any(|s| point_segment(p, s) < 0.05) {
+                        continue;
+                    }
+                    let crossed = path.iter().filter(|s| {
+                        (s[1] > p[1]) != (s[3] > p[1])
+                            && p[0] < s[0] + (p[1] - s[1]) / (s[3] - s[1]) * (s[2] - s[0])
+                    });
+                    let inside = crossed.count() % 2 == 1;
+                    assert_eq!(is_inside(p, &all, &pieces), inside, "{p:?} of {points:?}");
+                    looked += 1;
+                }
+            }
+        }
+        assert!(looked > 15_000 && through > 150, "{looked}, {through}");
+    }
+
+    /// Numbers from 0 to 1, the same every time.
+    fn random_numbers(mut seed: u64) -> impl FnMut() -> f64 {
+        move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1_u64 << 53) as f64
+        }
     }
 
     /// A path that moves is taken in fewer steps than there are times, more the farther it goes:
