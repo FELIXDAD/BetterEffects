@@ -1604,6 +1604,38 @@ pub fn frame_wanted() -> Option<FrameWanted> {
     FRAME_WANTED.with(|w| w.borrow().clone())
 }
 
+/// Active batch exports and render-queue runs ([`enter_export`], [`export_active`]).
+static ACTIVE_EXPORTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Guard keeping an export counter incremented until dropped.
+#[must_use = "dropping the guard ends export mode immediately"]
+pub struct ExportScope(&'static std::sync::atomic::AtomicUsize);
+
+impl ExportScope {
+    fn enter(counter: &'static std::sync::atomic::AtomicUsize) -> Self {
+        counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Self(counter)
+    }
+}
+
+impl Drop for ExportScope {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Marks a batch export or render-queue run as active until the returned guard
+/// is dropped. Nested and concurrent scopes compose safely, and unwinding still
+/// clears the count.
+pub fn enter_export() -> ExportScope {
+    ExportScope::enter(&ACTIVE_EXPORTS)
+}
+
+/// Whether any batch export or render-queue run is currently active.
+pub fn export_active() -> bool {
+    ACTIVE_EXPORTS.load(std::sync::atomic::Ordering::Acquire) > 0
+}
+
 /// Counts the times an effect let go of what [`Effect::prepare`] got ready
 /// (an AE plug-in's runner stopped after it went unused): a viewer the
 /// user comes back to prepares its comp's effects again when it changed.
@@ -1879,6 +1911,23 @@ pub fn graphics_card_total() -> Option<u64> {
     None
 }
 
+/// Last observed free dedicated VRAM on the rendering graphics card, where the system tells.
+pub fn graphics_card_free() -> Option<u64> {
+    #[cfg(feature = "media")]
+    return bae_media::memory::graphics_card_free();
+    #[cfg(not(feature = "media"))]
+    None
+}
+
+/// Registers the callback that lists process IDs of BAE's own plug-in runners so GPU memory
+/// accounting does not treat them as external programs.
+pub fn set_plugin_processes(f: fn() -> Vec<u32>) {
+    #[cfg(feature = "media")]
+    bae_media::memory::set_plugin_processes(f);
+    #[cfg(not(feature = "media"))]
+    let _ = f;
+}
+
 /// A plug-in wants `bytes` of the graphics card free for one more process of its: BAE keeps
 /// fewer pictures for later.
 pub fn leave_on_card(bytes: u64) {
@@ -2022,6 +2071,35 @@ impl fmt::Debug for EffectLibrary {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn export_scope_tracks_nesting_and_unwinds() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let active = || COUNTER.load(Ordering::Acquire) > 0;
+        assert!(!active());
+        {
+            let outer = ExportScope::enter(&COUNTER);
+            assert!(active());
+            assert_eq!(COUNTER.load(Ordering::Acquire), 1);
+            let panicked = std::panic::catch_unwind(|| {
+                let _inner = ExportScope::enter(&COUNTER);
+                assert_eq!(COUNTER.load(Ordering::Acquire), 2);
+                panic!("simulated export abort");
+            });
+            assert!(panicked.is_err());
+            assert_eq!(COUNTER.load(Ordering::Acquire), 1);
+            assert!(active());
+            drop(outer);
+        }
+        assert_eq!(COUNTER.load(Ordering::Acquire), 0);
+        assert!(!active());
+
+        let guard = enter_export();
+        assert!(export_active());
+        drop(guard);
+    }
 
     /// Failures noted while a frame renders come back once, each once.
     #[test]
@@ -2058,8 +2136,6 @@ mod tests {
         assert_eq!(seen, (true, true, false));
         assert!(frame_wanted().is_none());
     }
-
-    use super::*;
 
     #[test]
     fn registry_ids_have_no_whitespace() {

@@ -139,6 +139,7 @@ pub fn processes() -> Vec<u32> {
 /// Starts those of the general plug-ins in `files` that stay, once BAE's window is there;
 /// what they ask for is kept at `kept`.
 pub(crate) fn start(files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices: &Notices) {
+    crate::effect::register_plugin_processes();
     static KEPT: OnceLock<Arc<Mutex<Kept>>> = OnceLock::new();
     let runner = stamp(runner_exe);
     let known = std::fs::read(kept)

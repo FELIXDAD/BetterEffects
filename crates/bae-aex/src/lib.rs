@@ -285,6 +285,7 @@ pub enum Reading {
 /// Registers the installed AE effects, reading the plug-ins as `reading` says. Needs the
 /// plugin runtime and the app's folders in the resources.
 pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
+    effect::register_plugin_processes();
     // The frame passes compile at startup, not on the first plug-in frame.
     let owner = bae_app::Owner::plugin(catalog::OWNER);
     let _ = app.registry::<dyn bae_gpu::warm_up::WarmUp>().register_arc(

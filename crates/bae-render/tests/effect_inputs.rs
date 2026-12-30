@@ -1431,3 +1431,189 @@ fn what_is_kept_for_the_next_frames_is_what_they_would_draw() {
     // They are not the same all the time: each frame of an edit at each resolution.
     assert!(seen.len() >= 4 * 3 * 2, "{}", seen.len());
 }
+
+/// Two stacked ahead-rendering effects (`FX1 -> FX2`) with `LayerCache` enabled
+/// must pipeline BOTH `FX1` and `FX2` without starving `FX1` when `LayerCache`
+/// hits `FX1(T)` and prunes it, and without redundant upstream re-renders.
+#[test]
+fn stacked_ahead_effects_schedule_upstream_without_starvation_or_redraw() {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    let Some(gpu) = gpu() else { return };
+
+    #[derive(Default)]
+    struct PoolState {
+        in_flight: HashSet<Time>,
+        execs: usize,
+        ahead_hits: usize,
+        ahead_launches: usize,
+    }
+
+    struct PipelinedFx {
+        def: EffectDef,
+        depth: usize,
+        state: Arc<Mutex<PoolState>>,
+    }
+
+    impl Effect for PipelinedFx {
+        fn def(&self) -> &EffectDef {
+            &self.def
+        }
+
+        fn starts_ahead(&self, params: &EffectParams<'_>) -> Vec<(Time, LayerDependency)> {
+            let layer = params.effect.path.parent().unwrap().parent().unwrap();
+            let state = self.state.lock().unwrap();
+            params
+                .ahead
+                .iter()
+                .take(self.depth)
+                .filter(|t| !state.in_flight.contains(t))
+                .map(|&t| {
+                    (
+                        t,
+                        LayerDependency::before_effect(
+                            layer.clone(),
+                            t,
+                            params.effect.path.clone(),
+                        ),
+                    )
+                })
+                .collect()
+        }
+
+        fn render(
+            &self,
+            ctx: &mut EncodeContext<'_>,
+            params: &EffectParams<'_>,
+            input: &GpuImage,
+            _output_roi: IRect,
+        ) -> Result<GpuImage, RenderError> {
+            let layer = params.effect.path.parent().unwrap().parent().unwrap();
+            let mut state = self.state.lock().unwrap();
+            state.execs += 1;
+            if state.in_flight.remove(&params.comp_time) {
+                state.ahead_hits += 1;
+            }
+            // Mirrors `AexEffect::render_ahead`: run whenever `ahead` is non-empty
+            // (including `aside == true` when pulled by a downstream `starts_ahead`).
+            if !params.aside || !params.ahead.is_empty() {
+                for &t in params.ahead.iter().take(self.depth) {
+                    if state.in_flight.contains(&t) {
+                        continue;
+                    }
+                    let dep = LayerDependency::before_effect(
+                        layer.clone(),
+                        t,
+                        params.effect.path.clone(),
+                    );
+                    if ctx.effect_layer(&dep).is_some() {
+                        state.in_flight.insert(t);
+                        state.ahead_launches += 1;
+                    }
+                }
+            }
+            Ok(input.clone())
+        }
+    }
+
+    struct StackFrames {
+        next: Vec<Time>,
+    }
+
+    impl StackFrames {
+        fn at(&self, time: Time) -> RenderComp {
+            let fx = |name: &str| RenderEffect {
+                path: p(&format!("/comps/main/layers/b/effects/{name}")),
+                effect: format!("test.stack_{name}"),
+                enabled: true,
+                params: Vec::new(),
+            };
+            let mut comp = scene(RED, fx("fx2"));
+            comp.layers[0].content = solid(
+                "b",
+                [0.2, (time.as_seconds() as f32 / 500.0).fract(), 0.8, 1.0],
+            )
+            .content;
+            comp.layers[0].effects.insert(0, fx("fx1"));
+            comp.layers[0].effects.insert(0, fx("counts"));
+            comp.time = time;
+            comp
+        }
+    }
+
+    impl CompFrames for StackFrames {
+        fn comp_at(
+            &mut self,
+            _comp: &PrimPath,
+            time: Time,
+        ) -> Result<Option<RenderComp>, RenderError> {
+            Ok(Some(self.at(time)))
+        }
+
+        fn next_times(&self) -> &[Time] {
+            &self.next
+        }
+    }
+
+    let second = |n: u32| Time::from_seconds(f64::from(n));
+    for (playback, base) in [(true, 100u32), (false, 200u32)] {
+        let mut r = renderer(Arc::clone(&gpu));
+        r.set_continuous_preview(playback);
+        let counts = Arc::<std::sync::atomic::AtomicUsize>::default();
+        let fx1_state = Arc::new(Mutex::new(PoolState::default()));
+        let fx2_state = Arc::new(Mutex::new(PoolState::default()));
+        r.effects_mut().register(Arc::new(Counts(
+            def("test.stack_counts"),
+            Arc::clone(&counts),
+        )));
+        r.effects_mut().register(Arc::new(PipelinedFx {
+            def: def("test.stack_fx1"),
+            depth: 1,
+            state: Arc::clone(&fx1_state),
+        }));
+        r.effects_mut().register(Arc::new(PipelinedFx {
+            def: def("test.stack_fx2"),
+            depth: 1,
+            state: Arc::clone(&fx2_state),
+        }));
+
+        for n in base..base + 8 {
+            let mut frames = StackFrames {
+                next: (1..=6).map(|k| second(n + k)).collect(),
+            };
+            let comp = frames.at(second(n));
+            let px = pixel(&mut r, &comp, Some(&mut frames));
+            assert!(px[0][0] > 30 && px[0][2] > 180, "frame {n}: {px:?}");
+        }
+
+        let s1 = fx1_state.lock().unwrap();
+        let s2 = fx2_state.lock().unwrap();
+        let c = counts.load(std::sync::atomic::Ordering::Relaxed);
+        // Upstream FX1 must stay pipelined (not starved to 0 ahead hits!).
+        assert!(
+            s1.ahead_hits >= 6,
+            "playback={playback}: FX1 starved (execs={}, hits={}, launches={})",
+            s1.execs,
+            s1.ahead_hits,
+            s1.ahead_launches
+        );
+        assert!(
+            s2.ahead_hits >= 6,
+            "playback={playback}: FX2 starved (execs={}, hits={}, launches={})",
+            s2.execs,
+            s2.ahead_hits,
+            s2.ahead_launches
+        );
+        // `ef21837e3` LayerCache pruning stays intact: no redundant re-renders!
+        assert!(
+            s1.execs <= 8 + 1,
+            "playback={playback}: FX1 over-executed ({} times)",
+            s1.execs
+        );
+        assert!(
+            c <= 8 + 2,
+            "playback={playback}: upstream Counts over-executed ({c} times)"
+        );
+    }
+}

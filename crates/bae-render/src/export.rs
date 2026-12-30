@@ -2862,6 +2862,7 @@ pub fn export_frames(
     cancel: Option<&Arc<AtomicBool>>,
     on_frame: &mut dyn FnMut(&ExportedFrame),
 ) -> Result<ExportReport, RenderError> {
+    let _export = crate::effect::enter_export();
     renderer.set_continuous(true);
     let _exporting = bae_gpu::level::exporting();
     #[cfg(feature = "media")]
