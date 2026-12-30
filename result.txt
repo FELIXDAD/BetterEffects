@@ -1,0 +1,9 @@
+win-a: of b94fe0e078144e0b63665ea880399f6df614a866 (try: next/0.2.11 as it is now), 00:24 UTC
+ok 395s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 280s  -p bae-script: 146 passed, 0 failed, 1 ignored
+ok 197s  -p bae-interop-ae: 341 passed, 0 failed, 0 ignored
+ok 147s  -p bae-model: 241 passed, 0 failed, 1 ignored
+ok 96s  -p bae-motion: 279 passed, 0 failed, 1 ignored
+ok 65s  -p bae-anim: 225 passed, 0 failed, 1 ignored
+ok 356s  -p bae-host --lib: 32 passed, 0 failed, 0 ignored
+win-a: done, 25 minutes, 00:50 UTC
