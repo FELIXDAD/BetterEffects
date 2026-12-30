@@ -1,0 +1,9 @@
+win-b: of 3f1bdae043f78da3b4b2492a8a6264b7275b7598 (tmp: train 362 of dd0ebdd2f1066c223918349e5eb965cbdbb61bab), 13:18 UTC
+no clippy asked for
+ok 446s  -p bae-aex-runner --examples: 0 passed, 0 failed, 0 ignored
+ok 22s  -p bae-aex-runner --lib: 206 passed, 0 failed, 3 ignored
+ok 61s  -p bae-aex-runner --test asleep --test hears --test sees_layer --test stays --test memory --test idle --test suites: 12 passed, 0 failed, 1 ignored
+ok 102s  -p bae-aex: 98 passed, 0 failed, 6 ignored
+ok 84s  -p bae-aex-host: 94 passed, 0 failed, 0 ignored
+ok 208s  -p bae-media --lib: 243 passed, 0 failed, 9 ignored
+win-b: done, 19 minutes, 13:38 UTC
