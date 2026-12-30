@@ -1,0 +1,39 @@
+name: Windows HEIC orientation and thumbnail probe
+on:
+  push:
+    branches: [tmp/formats-photo-probe-win]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+jobs:
+  photo:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: |
+          $media = Get-WindowsFeature Server-Media-Foundation
+          if ($media -and !$media.Installed) { Install-WindowsFeature Server-Media-Foundation }
+      - shell: bash
+        run: |
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+          echo '[profile.dev.package.bae-media]' >> .cargo/config.toml
+          echo 'opt-level = 2' >> .cargo/config.toml
+          cargo test --locked -p bae-media --test photo_directions --no-run --message-format json > compile.json || { tail -10 compile.json; exit 1; }
+          python -c "import shutil,json; items=map(json.loads,open('compile.json',encoding='utf8')); exe=next(d['executable'] for d in items if d.get('executable') and d['target']['name']=='photo_directions'); shutil.copyfile(exe,'photo_directions.exe')"
+          ./photo_directions.exe --list | grep 'photo_directions: test'
+          sha256sum photo_directions.exe | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-directions-windows
+          retention-days: 5
+          if-no-files-found: error
+          path: |
+            photo_directions.exe
+            SHA256SUMS.txt
