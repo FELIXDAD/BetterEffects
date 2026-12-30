@@ -272,6 +272,9 @@ type Draw = fn(
 struct Staged(Draw, Sampled);
 
 impl Effect for Staged {
+    fn takes_hidden_map_colors(&self) -> bool {
+        self.1.def.match_name == "CC Glass Wipe"
+    }
     fn def(&self) -> &EffectDef {
         self.1.def()
     }

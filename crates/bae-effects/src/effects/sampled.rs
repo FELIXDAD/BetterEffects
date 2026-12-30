@@ -336,6 +336,9 @@ impl TargetEffect for Viewed {
 pub(crate) struct Bumped(pub Sampled, pub bool);
 
 impl Effect for Bumped {
+    fn takes_hidden_map_colors(&self) -> bool {
+        matches!(self.0.def.match_name.as_str(), "CC Glass" | "CC Blobbylize")
+    }
     fn def(&self) -> &EffectDef {
         self.0.def()
     }

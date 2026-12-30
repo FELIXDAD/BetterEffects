@@ -1383,3 +1383,134 @@ fn ae_cc_sphere_limits_the_lit_back_face_before_composition() {
         "{c:?}"
     );
 }
+
+fn check_transparent_map(name: &str, map_id: u32, params: Vec<(u32, Value)>) {
+    use bae_render::{EffectParams, ImageAlpha};
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(64, 48);
+    let path = bae_model::PrimPath::new("/comps/main/layers/map").unwrap();
+    let mut args = params;
+    args.push((map_id, Value::PrimRef(path.clone())));
+    let inst = instance(name, args);
+    let params = EffectParams {
+        layer_bounds: rect,
+        ..EffectParams::new(&inst)
+    };
+    let fx = builtin(name);
+    let src = Pixels::new(rect, |x, _| [x as f32 / 64., 0.4, 0.3, 1.]).upload(&gpu, F32);
+    let draw = |alpha| {
+        let mut map = Pixels::new(rect, |x, _| {
+            let v = if x >= 32 { 1. } else { 0. };
+            [v, v, v, alpha]
+        })
+        .upload(&gpu, F32);
+        map.alpha = ImageAlpha::Straight;
+        let inputs = fx
+            .effect()
+            .layer_dependencies(&params)
+            .into_iter()
+            .map(|dep| {
+                let image = if dep.layer == path {
+                    map.clone()
+                } else {
+                    src.clone()
+                };
+                (dep, image)
+            })
+            .collect();
+        let mut target = bae_effects::Standalone::new(gpu.clone(), F32);
+        target.set_effect_inputs(inputs, vec![]);
+        let image = fx.render(&mut target, &params, &src, rect).unwrap();
+        target.finish().unwrap();
+        Pixels::download(&gpu, &image)
+    };
+    let visible = draw(1.);
+    let hidden = draw(0.);
+    assert!(hidden.data.iter().zip(&visible.data).all(|(a, b)| a == b));
+    assert!(fx.effect().takes_hidden_map_colors());
+}
+
+#[test]
+fn ae_cc_maps_glass_reads_hidden_lightness() {
+    check_transparent_map("CC Glass", 2, vec![f(4, 4.)]);
+}
+
+#[test]
+fn ae_cc_maps_blobbylize_reads_hidden_lightness() {
+    check_transparent_map("CC Blobbylize", 2, vec![f(4, 4.)]);
+}
+
+#[test]
+fn ae_cc_maps_glass_wipe_requests_straight_gradient() {
+    check_transparent_map("CC Glass Wipe", 3, vec![f(1, 50.)]);
+}
+
+#[test]
+fn ae_cc_maps_warpomatic_interpolates_straight_colors() {
+    use bae_render::{EffectParams, effect::LayerDependency};
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(32, 32);
+    let path = bae_model::PrimPath::new("/comps/main/layers/map").unwrap();
+    let inst = instance(
+        "CC WarpoMatic",
+        vec![f(1, 50.), (2, Value::PrimRef(path.clone())), f(5, 0.)],
+    );
+    let params = EffectParams {
+        layer_bounds: rect,
+        ..EffectParams::new(&inst)
+    };
+    let src = Pixels::new(rect, |_, _| [0., 0., 0.25, 0.25]).upload(&gpu, F32);
+    let map = Pixels::new(rect, |_, _| [1., 0., 0., 1.]).upload(&gpu, F32);
+    let mut target = bae_effects::Standalone::new(gpu.clone(), F32);
+    target.set_effect_inputs(
+        vec![(LayerDependency::source(path, params.comp_time), map)],
+        vec![],
+    );
+    let image = builtin("CC WarpoMatic")
+        .render(&mut target, &params, &src, rect)
+        .unwrap();
+    target.finish().unwrap();
+    let c = Pixels::download(&gpu, &image).get(16, 16);
+    assert!(
+        (c[0] - 0.3125).abs() < 0.003
+            && (c[2] - c[0]).abs() < 0.003
+            && (c[3] - 0.625).abs() < 0.003,
+        "{c:?}"
+    );
+}
+
+#[test]
+fn ae_cc_maps_threads_overlap_as_two_translucent_strands() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(80, 80);
+    let src = Pixels::new(rect, |_, _| [0.5, 0.5, 0.5, 0.5]);
+    let out = run(
+        &gpu,
+        F32,
+        builtin("CS Threads"),
+        vec![f(1, 20.), f(2, 20.), p(5, 40., 40.), f(8, 0.)],
+        &src,
+        rect,
+        1.,
+    );
+    assert_eq!(out.get(50, 50)[3], 0.75);
+    assert_eq!(out.get(40, 50)[3], 0.5);
+}
+
+#[test]
+fn ae_cc_maps_scatterize_twist_weights_the_pixel_alpha() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(128, 64);
+    let src = Pixels::new(rect, |_, _| [0., 0., 0.5, 0.5]);
+    let out = run(
+        &gpu,
+        F32,
+        builtin("CC Scatterize"),
+        vec![f(2, 30.)],
+        &src,
+        rect,
+        1.,
+    );
+    // The middle row at the untwisted edge has full share and unit density.
+    assert!((out.get(1, 32)[3] - 0.4375).abs() < 0.001);
+}

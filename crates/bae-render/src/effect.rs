@@ -1413,6 +1413,12 @@ pub trait Effect: Send + Sync {
         false
     }
 
+    /// Requests straight footage for source-stage maps, including colors at zero alpha.
+    /// This does not change the order in which masks apply to the effect's own input.
+    fn takes_hidden_map_colors(&self) -> bool {
+        false
+    }
+
     /// [`Self::ink_output`] of an effect that goes by where its input ends, for one that
     /// covers `all` ([`EffectParams::input_all`]): it may be cropped to `ink` and a
     /// transparent texel around that, except where `all` ends.
