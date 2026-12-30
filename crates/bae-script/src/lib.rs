@@ -340,6 +340,7 @@ fn new_state<'a, 'e, 't>(
         engine_name: None,
         window: None,
         by_user: false,
+        by_agent: false,
         application: None,
         scope: Arc::default(),
         selected: env.selected_layers.clone(),
@@ -528,6 +529,12 @@ pub struct RunScriptParams {
     #[serde(default)]
     #[schemars(skip)]
     pub by_user: bool,
+    /// An AI runs it, through its interface, which says so (`bae-agent`'s session; no script
+    /// can say otherwise): the panel in front and the keyboard are left to the user, who may
+    /// be busy there. Scripts from menus, script panels and extensions' panels are the user's.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub by_agent: bool,
 }
 
 /// `script.run`: runs a script as one undo step. The report (log, alerts, the
@@ -635,6 +642,7 @@ impl bae_model::Command for RunScript {
         state.effect_defs = Some(self.defs.clone());
         state.file = p.file;
         state.by_user = p.by_user;
+        state.by_agent = p.by_agent;
         let result = if let Some(session) = &p.session {
             self.sessions.run(&mut state, session, p.source)
         } else if let Some(windows) = self

@@ -252,6 +252,95 @@ fn a_layer_without_its_source_shows_a_placeholder() {
     }
 }
 
+/// A comp's markers count from where their own layer begins: before the comp, where AE trimmed it
+/// (AE 26.2.1: with the layer 1.5 s before the comp, a key at 2 s is a marker at 0.5 s). They
+/// stay where they are when something else changes, and go where they are put.
+#[test]
+fn markers_of_a_trimmed_comp_stay_where_they_are() {
+    let marker = |name: &str, seconds: f64| {
+        let time = Value::Time(Time::from_seconds(seconds));
+        node(name, PrimType::MARKER, vec![("time", time)])
+    };
+    let mut doc = example();
+    let mut markers = group("markers", marker("marker_1", 0.5));
+    markers.children.push(marker("marker_2", 1.5));
+    doc.prims[1].children[0].children.push(markers);
+    let bytes = aep::encode(&doc, &CONTROLS).unwrap();
+    let trimmed = rewrite(&bytes, &|ty, body| {
+        let mut body = body.to_vec();
+        if ty == b"SecL" {
+            assert_eq!(&body[4..8], b"ldta");
+            // A quarter of a second before the comp.
+            body[24..28].copy_from_slice(&(-6144_i32).to_be_bytes());
+            body[28..32].copy_from_slice(&24576_u32.to_be_bytes());
+        }
+        Some(body)
+    });
+    let read = |bytes: &[u8]| aep::read_aep(bytes, "trimmed.aep").unwrap();
+    let list = |doc: &Interchange| {
+        let lists = &doc.root("comps").unwrap().children[0].children;
+        lists.iter().position(|c| c.name == "markers").unwrap()
+    };
+    let times = |bytes: &[u8]| -> Vec<f64> {
+        let doc = read(bytes);
+        let at = list(&doc);
+        let markers = &doc.root("comps").unwrap().children[0].children[at].children;
+        let time = |m: &PrimTree| m.spec.attrs["time"].value.as_ref()?.as_time();
+        markers
+            .iter()
+            .map(|m| time(m).unwrap().as_seconds())
+            .collect()
+    };
+    assert_eq!(times(&trimmed), [0.25, 1.25]);
+    let before = aep::with_ids(read(&trimmed), None);
+    let saved = |change: &dyn Fn(&mut PrimTree, usize)| {
+        let mut after = before.clone();
+        let at = list(&after);
+        let comps = after.prims.iter_mut().find(|g| g.name == "comps").unwrap();
+        change(&mut comps.children[0], at);
+        let after = aep::with_ids(after, Some((&before, &trimmed)));
+        let bytes = aep::encode_edits(&trimmed, &before, &after, &CONTROLS).unwrap();
+        // (For a look at it in AE.)
+        if let Some(out) = std::env::var_os("BAE_NEW_AEP_OUT") {
+            let to = std::path::Path::new(&out).join("trimmed_comp.aep");
+            std::fs::write(to, &bytes).unwrap();
+        }
+        times(&bytes)
+    };
+    let layers = |comp: &PrimTree| comp.children.iter().position(|c| c.name == "layers");
+    let shorter = saved(&|comp, _| {
+        let duration = Value::Time(Time::from_seconds(1.5));
+        let attrs = &mut comp.spec.attrs;
+        attrs.insert("duration".into(), AttrSpec::with_value(duration));
+    });
+    assert_eq!(shorter, [0.25, 1.25]);
+    // What a marker says.
+    let said = saved(&|comp, at| {
+        let text = AttrSpec::with_value(Value::String("Here".into()));
+        let attrs = &mut comp.children[at].children[1].spec.attrs;
+        attrs.insert("comment".into(), text);
+    });
+    assert_eq!(said, [0.25, 1.25]);
+    let moved = saved(&|comp, at| {
+        let time = Value::Time(Time::from_seconds(1.));
+        let attrs = &mut comp.children[at].children[1].spec.attrs;
+        attrs.insert("time".into(), AttrSpec::with_value(time));
+    });
+    assert_eq!(moved, [0.25, 1.]);
+    let one = saved(&|comp, at| drop(comp.children[at].children.remove(0)));
+    assert_eq!(one, [1.25]);
+    // A new layer: the ones AE has for itself get other ids.
+    let more = saved(&|comp, _| {
+        let at = layers(comp).unwrap();
+        let list = &mut comp.children[at].children;
+        let mut new = list[0].clone();
+        new.name = "Another".into();
+        new.spec.attrs.remove("ae:id");
+        list.push(new);
+    });
+    assert_eq!(more, [0.25, 1.25]);
+}
+
 #[test]
 fn expression_marker_mask_effect_and_text_survive_binary_encoding() {
     use bae_model::{BezierPath, Expression, TextDocument};

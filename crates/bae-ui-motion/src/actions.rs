@@ -3,7 +3,7 @@
 //! forwards its `on_action` here, so the shortcuts work whichever of them has focus.
 
 use bae_model::ColdSort as _;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use bae_model::{LayerKind, PrimPath, Time};
 use bae_motion::query::{self, CompInfo};
@@ -591,26 +591,26 @@ pub(crate) fn edge_to_time(
     }
 }
 
-/// How soon the next keypad digit must follow to extend the layer number.
-const LAYER_DIGITS: Duration = Duration::from_millis(600);
-
-/// A keypad digit: layer `digit`, or the number typed so far extended by it.
+/// A keypad digit pressed `at` this time: layer `digit`, or the number typed so far extended by
+/// it.
 fn type_layer_digit(
     stage: &bae_model::Stage,
     s: &mut crate::session::Session,
     comp: &PrimPath,
     digit: usize,
     toggle: bool,
+    at: Instant,
 ) {
-    let pending = s.layer_number.take().filter(|n| {
-        n.at.elapsed() < LAYER_DIGITS && n.toggle == toggle && n.number * 10 + digit <= 999
-    });
+    let pending = s
+        .layer_number
+        .take()
+        .filter(|n| n.goes_on(at) && n.toggle == toggle && n.number * 10 + digit <= 999);
     let (number, before) = match pending {
         Some(n) => (n.number * 10 + digit, n.before),
         None => (digit, s.selected_layers.clone()),
     };
     s.layer_number = Some(crate::session::LayerNumber {
-        at: Instant::now(),
+        at,
         number,
         toggle,
         before: before.clone(),
@@ -3882,6 +3882,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
     // AE: Duplicate on a top-level group (Effects, like Contents, Masks and
     // Transform) duplicates the layer.
     let effects_group = s.selected_groups.iter().any(|g| g.ends_with("#effects"));
+    let pressed = bae_ui::pressed::run_at(id);
     match id {
         ids::COPY if keys.is_empty() && !content.is_empty() => {
             s.content_clipboard = bae_motion::copy_content(stage, &content);
@@ -4106,10 +4107,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             ) && s
                 .layer_number
                 .as_ref()
-                .is_some_and(|n| n.at.elapsed() < LAYER_DIGITS && n.number * 10 <= 999) =>
+                .is_some_and(|n| n.goes_on(pressed) && n.number * 10 <= 999) =>
         {
             let toggle = inv.params["preview"] == "shift_numpad0";
-            type_layer_digit(stage, &mut s, &info.path, 0, toggle);
+            type_layer_digit(stage, &mut s, &info.path, 0, toggle, pressed);
         }
         ids::PLAY => {
             if s.is_playing() {
@@ -4270,7 +4271,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .and_then(|v| v.as_u64())
                 .unwrap_or(1) as usize;
             let toggle = inv.params.get("toggle").and_then(|v| v.as_bool()) == Some(true);
-            type_layer_digit(stage, &mut s, &info.path, digit, toggle);
+            type_layer_digit(stage, &mut s, &info.path, digit, toggle, pressed);
         }
         ids::NUDGE_TIME | ids::NUDGE_KEYS => {
             let frames = inv
@@ -4753,7 +4754,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             } else {
                 layers.clone()
             };
-            crate::reveal::press(stage, &mut s, &targets, what, add);
+            crate::reveal::press(stage, &mut s, &targets, what, add, pressed);
         }
         ids::TOGGLE_KEY => {
             let Some(attr) = inv.params.get("attr").and_then(|v| v.as_str()) else {

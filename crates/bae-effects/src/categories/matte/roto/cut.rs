@@ -54,7 +54,7 @@ const PASSES: [(&str, &[u32], [u32; 3]); 39] = [
     ("measure", &[2, 9], TILE),
     ("vote", &[2, 5, 6, 14], TILE),
     ("smooth_votes", &[10, 11], [64, 1, 1]),
-    ("weigh", &[2, 6, 8, 10, 13], TILE),
+    ("weigh", &[2, 6, 8, 10, 13, 26], TILE),
     ("tally", &[2, 6, 14, 34, 35], TILE),
     ("fit", &[33, 36], TILE),
     ("divide", &[33], [2, 1, 1]),
@@ -68,7 +68,7 @@ const PASSES: [(&str, &[u32], [u32; 3]); 39] = [
     ("join", &[25], TILE),
     ("claim", &[5, 6, 22, 25], TILE),
     ("prune", &[5, 15, 25], TILE),
-    ("hold", &[3, 14], TILE),
+    ("hold", &[2, 3, 10, 14], TILE),
     ("differ", &[6, 14, 15, 26], TILE),
     ("mend", &[5, 15, 25, 26], TILE),
     ("part", &[6, 14, 17], TILE),
@@ -86,6 +86,15 @@ const PASSES: [(&str, &[u32], [u32; 3]); 39] = [
     ("soften", &[17, 22], TILE),
     ("prefer", &[2, 6, 8, 10, 13, 15, 16, 22, 34], TILE),
 ];
+
+/// What the strokes say of the colours under them ([`Cutter::count`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Say {
+    Nothing,
+    Something,
+    /// The middle of each, and that a lot: a correction.
+    Middle,
+}
 
 /// What a stroke says about the pixels under it (`cut.wgsl`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -643,35 +652,21 @@ impl<'a> Cutter<'a> {
         Ok(())
     }
 
-    /// The local colours of the matte in `level`'s state and of what is
-    /// around it, then every cell's preference.
-    fn weigh(&mut self, level: usize) -> Result<(), RenderError> {
-        let picture = self.space.looks[level].picture.clone();
-        self.count(level, &picture, false, 0.)?;
-        let look = &self.space.looks[level];
-        let (marks, contrast) = (look.marks.clone(), look.contrast.clone());
-        let cells = self.space.levels[level].cells.clone();
-        let votes = self.space.votes[1].clone();
-        self.run(
-            "weigh",
-            &self.uniform(level, level),
-            [&[&picture, &marks, &contrast, &votes, &cells].map(Resource::Buffer)],
-            self.space.levels[level].size,
-            1,
-        )
-    }
-
     /// The local colours of `picture` on both sides of `level`'s labels.
-    /// `bare`: without the strokes. `band`: without the cells so near the outline.
+    /// `band`: without the cells so near the outline.
     fn count(
         &mut self,
         level: usize,
         picture: &wgpu::Buffer,
-        bare: bool,
+        strokes: Say,
         band: f32,
     ) -> Result<(), RenderError> {
         let mut u = self.uniform(level, level);
-        u.u32(116, u32::from(bare)).f32(108, band);
+        u.u32(116, u32::from(strokes == Say::Nothing))
+            .f32(108, band);
+        if strokes == Say::Middle {
+            u.f32(100, 16.).u32(120, 1);
+        }
         let size = self.space.levels[level].size;
         let [a, b] = self.space.votes.clone();
         let marks = self.space.looks[level].marks.clone();
@@ -798,15 +793,13 @@ impl<'a> Cutter<'a> {
             least,
         };
         self.classify(seeds, count)?;
-        self.learn(false)
+        self.learn()
     }
 
-    /// Learns the colours of what the strokes mark, in rounds. `on_top`: from
-    /// the labels there, not from the strokes alone.
-    fn learn(&mut self, on_top: bool) -> Result<(), RenderError> {
+    /// Learns the colours of what the strokes mark, in rounds.
+    fn learn(&mut self) -> Result<(), RenderError> {
         let top = self.space.looks.len() - 1;
-        let mut u = self.uniform(top, top);
-        u.u32(116, u32::from(on_top));
+        let u = self.uniform(top, top);
         let marks = self.space.looks[top].marks.clone();
         let l = &self.space.levels[top];
         let (size, state) = (l.size, l.states[l.current].clone());
@@ -818,30 +811,20 @@ impl<'a> Cutter<'a> {
             1,
         )?;
         for _ in 0..ROUNDS {
-            if on_top {
-                self.weigh(top)?;
-            } else {
-                self.mix(top)?;
-                self.favor(top)?;
-            }
+            self.mix(top)?;
+            self.favor(top)?;
             self.solve(top, STEPS[0])?;
         }
-        if !on_top {
-            for _ in 0..JUDGED {
-                self.judge(top)?;
-                self.solve(top, STEPS[0])?;
-            }
+        for _ in 0..JUDGED {
+            self.judge(top)?;
+            self.solve(top, STEPS[0])?;
         }
         if top > 0 {
             self.refine(0)?;
         }
-        if on_top {
-            self.weigh(0)?;
-        } else {
-            self.judge(0)?;
-        }
+        self.judge(0)?;
         self.solve(0, STEPS[1])?;
-        self.prune(on_top)
+        self.prune(false)
     }
 
     /// The colours of the subject and of all else by `level`'s labels: one
@@ -911,7 +894,7 @@ impl<'a> Cutter<'a> {
         let look = &self.space.looks[level];
         let (picture, marks) = (look.picture.clone(), look.marks.clone());
         let contrast = look.contrast.clone();
-        self.count(level, &picture, false, band)?;
+        self.count(level, &picture, Say::Something, band)?;
         let l = &self.space.levels[level];
         let (cells, state) = (l.cells.clone(), l.states[l.current].clone());
         let (votes, parts) = (self.space.votes[1].clone(), self.space.parts.clone());
@@ -1006,7 +989,7 @@ impl<'a> Cutter<'a> {
             1,
         )?;
         let old = self.space.before.clone();
-        self.count(0, &old, true, 0.)?;
+        self.count(0, &old, Say::Nothing, 0.)?;
         // The motion of either side, everywhere.
         let mut u = self.uniform(0, 0);
         u.f32s(
@@ -1088,55 +1071,39 @@ impl<'a> Cutter<'a> {
         self.prune(true)
     }
 
-    /// Holds the labels of [`Self::advance`] without strokes, for
-    /// [`Self::correct`].
-    pub fn hold(&mut self) -> Result<(), RenderError> {
+    /// Puts the strokes `seeds` on what [`Self::advance`] made of the frame without them: a
+    /// correction on a frame further on. Only what a stroke touches changes.
+    pub fn correct(
+        &mut self,
+        image: &GpuImage,
+        seeds: &wgpu::Buffer,
+        count: u32,
+    ) -> Result<(), RenderError> {
+        self.classify(seeds, count)?;
+        self.carried = false;
         let u = self.uniform(0, 0);
+        let look = &self.space.looks[0];
+        let (picture, marks) = (look.picture.clone(), look.marks.clone());
+        let contrast = look.contrast.clone();
         let l = &self.space.levels[0];
-        let (size, state) = (l.size, l.states[l.current].clone());
+        let (size, state, cells) = (l.size, l.states[l.current].clone(), l.cells.clone());
+        let votes = self.space.votes[1].clone();
         // (The brightness of the frame before is done with.)
         let held = self.space.lumas[1].clone();
-        let buffers = [&held, &state].map(Resource::Buffer);
-        self.run("hold", &u, [&buffers], size, 1)
-    }
-
-    /// Learns `image` anew with the strokes of [`Self::advance`] on the
-    /// matte it left: a correction on a frame further on. Of what
-    /// [`Self::hold`] has only what a stroke touches changes.
-    pub fn correct(&mut self, image: &GpuImage) -> Result<(), RenderError> {
-        self.look_again(image, 1..2)?;
-        if self.space.looks.len() > 1 {
-            // Its labels on the grid the rounds are on.
-            let u = self.uniform(1, 0);
-            let [fine, coarse] = [0, 1].map(|l| &self.space.levels[l]);
-            let buffers = [
-                &fine.cells,
-                &coarse.cells,
-                &fine.states[fine.current],
-                &coarse.states[coarse.current],
-            ]
-            .map(Clone::clone);
-            let size = coarse.size;
-            self.run(
-                "coarsen",
-                &u,
-                [&buffers.each_ref().map(Resource::Buffer)],
-                size,
-                1,
-            )?;
-        }
-        self.carried = false;
-        self.learn(true)?;
-        // What the strokes took away must not come back by its colour.
-        self.mix(self.space.looks.len() - 1)?;
+        // What the colours say by the labels alone, then with the strokes on them.
+        self.count(0, &picture, Say::Nothing, 0.)?;
+        let buffers = [&picture, &held, &votes, &state].map(Resource::Buffer);
+        self.run("hold", &u, [&buffers], size, 1)?;
+        self.count(0, &picture, Say::Middle, 0.)?;
+        let buffers = [&picture, &marks, &contrast, &votes, &cells, &held].map(Resource::Buffer);
+        self.run("weigh", &u, [&buffers], size, 1)?;
+        self.solve(0, STEPS[1])?;
+        self.prune(true)?;
         self.carried = true;
         let mut u = self.uniform(0, 0);
         u.u32(120, 1);
         let l = &self.space.levels[0];
-        let size = l.size;
-        let held = self.space.lumas[1].clone();
-        let [state, parts] = [l.current, 1 - l.current].map(|i| l.states[i].clone());
-        let marks = self.space.looks[0].marks.clone();
+        let parts = l.states[1 - l.current].clone();
         let (links, used) = (self.space.spans.clone(), self.space.votes[0].clone());
         let forecast = self.space.forecast.clone();
         let passes: [(&'static str, &[&wgpu::Buffer]); 5] = [
@@ -1150,7 +1117,29 @@ impl<'a> Cutter<'a> {
             let buffers: Vec<_> = buffers.iter().map(|b| Resource::Buffer(b)).collect();
             self.run(entry, &u, [&buffers], size, 1)?;
         }
-        Ok(())
+        // What the strokes took away must not come back by its colour.
+        self.look_again(image, 1..2)?;
+        self.halve_labels()?;
+        self.mix(self.space.looks.len() - 1)
+    }
+
+    /// The labels on the grid the colours are learnt on.
+    fn halve_labels(&mut self) -> Result<(), RenderError> {
+        if self.space.looks.len() < 2 {
+            return Ok(());
+        }
+        let u = self.uniform(1, 0);
+        let [fine, coarse] = [0, 1].map(|l| &self.space.levels[l]);
+        let buffers = [
+            &fine.cells,
+            &coarse.cells,
+            &fine.states[fine.current],
+            &coarse.states[coarse.current],
+        ]
+        .map(Clone::clone);
+        let size = coarse.size;
+        let resources = buffers.each_ref().map(Resource::Buffer);
+        self.run("coarsen", &u, [&resources], size, 1)
     }
 
     /// The labels with the strokes on them, as signed distances to the

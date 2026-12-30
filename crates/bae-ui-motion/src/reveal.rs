@@ -4,7 +4,7 @@
 //! and that is compared with what is listed.
 
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use bae_model::{PrimPath, Stage, Time, Value, schema};
 use bae_motion::{KeyRef, query};
@@ -21,8 +21,6 @@ use crate::session::{Pending, Pressed, Reveal, Session, hidden_prop_key};
 pub(crate) type Item = (PrimPath, String);
 
 const WAVEFORM: &str = "audio:waveform";
-/// The second press of a key counts as one with the first (UU, MM …).
-const TWICE: Duration = Duration::from_millis(450);
 
 /// Says of the properties and groups of a layer whether a reveal lists them.
 struct Lister<'a> {
@@ -413,15 +411,23 @@ pub(crate) fn is_emptied(reveal: &Reveal) -> bool {
 /// for all of them (AE 26.2): listed already, the layers are closed, or with Shift
 /// what the key asks for goes from the lists; else it is what they list, or joins
 /// what they list.
-pub(crate) fn press(stage: &Stage, s: &mut Session, targets: &[PrimPath], what: &str, add: bool) {
+pub(crate) fn press(
+    stage: &Stage,
+    s: &mut Session,
+    targets: &[PrimPath],
+    what: &str,
+    add: bool,
+    at: Instant,
+) {
+    let soon = |first| at.saturating_duration_since(first) < bae_ui::pressed::twice();
     let again = s
         .last_reveal
         .take()
-        .is_some_and(|p| p.what == what && p.add == add && p.at.elapsed() < TWICE);
+        .is_some_and(|p| p.what == what && p.add == add && soon(p.at));
     let second = twice(what, s).filter(|_| again);
     if second.is_none() {
         s.last_reveal = Some(Pressed {
-            at: Instant::now(),
+            at,
             what: what.to_owned(),
             add,
         });
@@ -663,7 +669,18 @@ pub(crate) fn toggle_keys(
         return false;
     };
     here.retain(|(_, has)| *has == remove);
-    let keys: Vec<KeyRef> = here.into_iter().map(|(key, _)| key).collect();
+    let mut edits = Vec::new();
+    let mut keys: Vec<KeyRef> = here.into_iter().map(|(key, _)| key).collect();
+    if !remove {
+        // (What has no value here gets no keyframe.)
+        keys.retain(|k| {
+            let value = query::sample_attr(stage, &k.path, &k.attr, k.time);
+            edits.extend((value.as_ref()).map(
+                |value| json!({"path": k.path, "attr": k.attr, "time": k.time, "value": value}),
+            ));
+            value.is_some()
+        });
+    }
     s.selected_props = keys
         .iter()
         .map(|k| (k.path.clone(), k.attr.clone()))
@@ -671,16 +688,7 @@ pub(crate) fn toggle_keys(
     cx.one_step_named("Toggle Keyframes", |cx| {
         if remove {
             cx.invoke_with("key.delete", json!({ "keys": keys }));
-            return;
-        }
-        let edits: Vec<_> = keys
-            .iter()
-            .filter_map(|k| {
-                let value = query::sample_attr(stage, &k.path, &k.attr, k.time)?;
-                Some(json!({"path": k.path, "attr": k.attr, "time": k.time, "value": value}))
-            })
-            .collect();
-        if !edits.is_empty() {
+        } else if !edits.is_empty() {
             cx.invoke_with("attr.set_many", json!({"edits": edits, "auto_key": true}));
         }
     });

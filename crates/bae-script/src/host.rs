@@ -26,6 +26,8 @@ pub(crate) struct RunState<'a, 'e, 't> {
     pub window: Option<u64>,
     /// The user started it ([`crate::RunScriptParams::by_user`]).
     pub by_user: bool,
+    /// An AI did ([`crate::RunScriptParams::by_agent`]).
+    pub by_agent: bool,
     pub application: Option<&'a dyn crate::ScriptApplication>,
     /// The engine's; that of the window or session the run goes on in.
     pub scope: std::sync::Arc<crate::RunScope>,
@@ -712,7 +714,9 @@ impl RunState<'_, '_, '_> {
             ParamKind::Path => Some(false),
             _ => None,
         })??;
-        Some(match value {
+        // (One that is gone is not chosen any more: the parameter is at its default.)
+        let there = |v: &&Value| v.as_prim_ref().is_none_or(|on| self.stage().has_prim(on));
+        Some(match value.filter(there) {
             Some(v @ Value::PrimRef(_)) => to_script(self.stage(), path, attr, v),
             // "None", chosen.
             Some(_) => json!(0),
@@ -1861,6 +1865,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let desktop = s.application.ok_or("application services are unavailable for this script")?;
             let op = string(args, "op")?;
             let given = &args["args"];
+            // `layer.openInViewer()`, `footage.openInViewer()`: as "openComp" for an AI.
+            let shows = matches!(given["op"].as_str(), Some("openLayer" | "openFootage"));
+            if s.by_agent && op == "post" && shows {
+                return Ok(Json::Null);
+            }
             if op == "photoshop" {
                 let params = desktop.call(&s.scope, s.stage(), &op, given)?;
                 let id = "item.import_photoshop";
@@ -2344,6 +2353,12 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }
             s.generation += 1;
             s.opened = Some(comp);
+            // In the window its panel comes to the front, whatever was there (AE); an AI does
+            // not take the user's away.
+            if let Some(desktop) = s.application.filter(|_| !s.by_agent) {
+                let asked = json!({"op": "openComp"});
+                desktop.call(&s.scope, s.stage(), "post", &asked).ok();
+            }
             Ok(Json::Null)
         }
         "sample" => {

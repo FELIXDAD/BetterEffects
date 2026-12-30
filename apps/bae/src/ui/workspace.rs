@@ -770,6 +770,11 @@ impl Workspace {
         self.settings.set(key, value);
     }
 
+    #[cfg(windows)]
+    pub fn dock_mut(&mut self) -> &mut bae_ui::dock::Dock {
+        self.workbench.dock_mut()
+    }
+
     /// Whether Home or another dialog currently owns keyboard input.
     pub fn modal_open(&self, resources: &Resources) -> bool {
         self.home

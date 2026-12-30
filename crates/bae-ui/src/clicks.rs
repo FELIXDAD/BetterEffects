@@ -29,6 +29,10 @@
 //! stroke was gone. Its release waits for a pass of its own, so that there is
 //! one with the button down and the pointer away from where it was pressed.
 //! That pass has the way in its events: [`passed`].
+//!
+//! What a click opens may keep the window busy for longer than the double-click time, and the
+//! second click waits for as long: how far apart two are is counted from when the button was
+//! pressed and let go ([`crate::pressed`]), not from when their passes began.
 
 // The one place egui's own count is read: as a fallback and in the tests.
 #![allow(clippy::disallowed_methods)]
@@ -75,9 +79,10 @@ struct Buttons {
     last: [Option<Last>; 5],
     /// Clicks released in the current pass: (button, count, run).
     this_pass: Vec<(PointerButton, u32, u32)>,
-    /// Events kept for the next pass ([`split_passes`]), and when they came.
+    /// Events kept for the next pass ([`split_passes`]), and when its buttons were pressed or
+    /// let go.
     held: Vec<Event>,
-    held_since: f64,
+    held_times: Vec<f64>,
     /// The button pressed in the pass before.
     just_pressed: Option<PointerButton>,
 }
@@ -116,29 +121,29 @@ impl Buttons {
 }
 
 impl Counter {
-    /// Keeps `input`, of a pass at `now`, to one button event
-    /// ([`split_passes`]). Returns when that one came: two clicks waiting for
-    /// slow passes are as close together as they were made.
-    fn pace(&mut self, ctx: &Context, input: &mut RawInput, now: f64) -> f64 {
+    /// Keeps `input` to one button event ([`split_passes`]), and `times`, when its button events
+    /// were, to that one: two clicks waiting for slow passes are as close together as they were
+    /// made. (One without a time is of `now`.)
+    fn pace(&mut self, ctx: &Context, input: &mut RawInput, times: &mut Vec<f64>, now: f64) {
         let viewport = input.viewport_id;
         let click_dist = ctx.options(|o| o.input_options.max_click_dist);
         let view = self.views.entry(viewport).or_default();
         let mut events = std::mem::take(&mut view.held);
-        let waited = events.len();
         events.append(&mut input.events);
+        view.held_times.append(times);
         let at = events
             .iter()
             .position(|e| matches!(e, Event::PointerButton { .. }));
-        let came = |at: usize, since: f64| if at < waited { since } else { now };
         let whole_way = at.filter(|&at| view.ends_unseen_drag(&events[..=at], click_dist));
-        let time = match whole_way {
-            Some(_) => now,
-            None => at.map_or(now, |at| came(at, view.held_since)),
-        };
+        if at.is_some() && whole_way.is_none() {
+            times.push(match view.held_times.is_empty() {
+                true => now,
+                false => view.held_times.remove(0),
+            });
+        }
         if let Some(next) = whole_way.or(at.map(|at| at + 1))
             && next < events.len()
         {
-            view.held_since = came(next, view.held_since);
             view.held = events.split_off(next);
             ctx.request_repaint_of(viewport);
         }
@@ -164,11 +169,10 @@ impl Counter {
                 std::mem::replace(&mut o.input_options.max_click_duration, f64::INFINITY)
             }));
         }
-        time
     }
 
-    /// Counts the clicks of a pass whose button events came at `time`.
-    fn input(&mut self, ctx: &Context, input: &RawInput, time: f64) {
+    /// Counts the clicks of a pass whose button events were at `times`.
+    fn input(&mut self, ctx: &Context, input: &RawInput, times: &[f64], now: f64) {
         let view = self.views.entry(input.viewport_id).or_default();
         view.this_pass.clear();
         let (interval, click_dist, click_duration) = ctx.options(|o| {
@@ -181,7 +185,12 @@ impl Counter {
         let distance = self
             .distance_px
             .map_or(click_dist, |px| px / ctx.pixels_per_point().max(0.1));
+        let mut times = times.iter().copied();
         for event in &input.events {
+            let time = match event {
+                Event::PointerButton { .. } => times.next().unwrap_or(now),
+                _ => now,
+            };
             match *event {
                 Event::PointerMoved(pos) => {
                     for press in view.press.iter_mut().flatten() {
@@ -277,12 +286,14 @@ impl egui::Plugin for Counter {
         let now = input
             .time
             .unwrap_or_else(|| ctx.input(|i| i.time) + f64::from(input.predicted_dt));
-        let time = if self.split {
-            self.pace(ctx, input, now)
-        } else {
-            now
-        };
-        self.input(ctx, input, time);
+        let mut times: Vec<f64> = crate::pressed::buttons(ctx, input)
+            .into_iter()
+            .map(|at| now - at.map_or(0.0, |at| at.elapsed().as_secs_f64()))
+            .collect();
+        if self.split {
+            self.pace(ctx, input, &mut times, now);
+        }
+        self.input(ctx, input, &times, now);
     }
 }
 
@@ -530,6 +541,49 @@ mod tests {
             ctx.end_pass().drop_without_applying_deltas();
         }
         assert!(!clicked);
+    }
+
+    /// The first click keeps the window busy, and the second waits for as long: it counts how far
+    /// apart they were made, not how far apart the window heard of them.
+    #[test]
+    fn clicks_are_as_far_apart_as_they_were_made() {
+        use std::time::{Duration, Instant};
+        let ms = Duration::from_millis;
+        for (apart, split) in [(20, true), (20, false), (90, true), (90, false)] {
+            let ctx = Context::default();
+            ctx.options_mut(|o| o.input_options.max_double_click_delay = 0.05);
+            configure(&ctx, None);
+            if split {
+                split_passes(&ctx);
+            }
+            let start = Instant::now().checked_sub(ms(500)).unwrap();
+            let mut doubles = 0;
+            for made in [0, apart] {
+                let mut events = Vec::new();
+                for (pressed, made) in [(true, made), (false, made + 8)] {
+                    let event = Event::PointerButton {
+                        pos: pos2(40.0, 40.0),
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    };
+                    let one = std::slice::from_ref(&event);
+                    crate::pressed::came(&ctx, ViewportId::ROOT, one, start + ms(made));
+                    events.push(event);
+                }
+                for _ in 0..2 {
+                    ctx.begin_pass(RawInput {
+                        time: Some(start.elapsed().as_secs_f64()),
+                        events: std::mem::take(&mut events),
+                        ..RawInput::default()
+                    });
+                    doubles += u32::from(button_double_clicked(&ctx, PointerButton::Primary));
+                    ctx.end_pass().drop_without_applying_deltas();
+                }
+                std::thread::sleep(ms(60));
+            }
+            assert_eq!(doubles, u32::from(apart == 20), "{apart} ms, split {split}");
+        }
     }
 
     /// A quick stroke that falls into one slow pass, or its way and its end

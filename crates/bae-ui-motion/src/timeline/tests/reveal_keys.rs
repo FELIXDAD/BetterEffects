@@ -581,6 +581,29 @@ fn the_keys_on_several_layers() {
     check(&mut h, &[first, second, locked], &cases);
 }
 
+/// UU is two presses within the system's double-click time, counted from when the key went down:
+/// the list of the first may take any time to appear (AE 26.2 on a Mac, where it is 0.5 s: 494 ms
+/// apart does, 514 ms does not).
+#[test]
+fn twice_is_how_far_apart_the_key_was_pressed() {
+    use std::time::{Duration, Instant};
+    let (h, layer) = solid();
+    let start = Instant::now().checked_sub(Duration::from_secs(9)).unwrap();
+    for (apart, want) in [(200, UU), (494, UU), (514, "")] {
+        let mut tl = TimelinePanel::default();
+        let session = h.session();
+        session.lock().last_reveal = None;
+        session.lock().reveal.clear();
+        for at in [0, apart] {
+            let at = start + Duration::from_millis(at);
+            let layers = std::slice::from_ref(&layer);
+            let mut s = session.lock();
+            crate::reveal::press(&h.stage, &mut s, layers, "animated", false, at);
+        }
+        assert_eq!(listed(&h, &mut tl, &layer), want, "{apart} ms apart");
+    }
+}
+
 /// SS lists the selected properties, below all the groups they are in; what is
 /// selected stays so, also where the key closes the layer.
 #[test]

@@ -948,7 +948,8 @@ pub(crate) fn value_editor_styled(
     let own = under.and_then(numbers);
     // Numbers of a proportion keep the one they have as the drag of one of them begins: of
     // each other's last values there is none left once they come to 0.
-    let linked = (attr.ends_with("scale") || attr == "size") && !style.unlinked;
+    let chained = attr.ends_with("scale") || matches!(attr, "size" | "feather");
+    let linked = chained && !style.unlinked;
     let begun = id.with("begun");
     let start = ui
         .data(|d| d.get_temp::<[f64; 3]>(begun))

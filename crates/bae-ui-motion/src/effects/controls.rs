@@ -915,16 +915,7 @@ fn header(
         let mut open = !reordering && !state.collapsed.contains(effect.as_str());
         if widgets::disclosure(ui, &mut open).clicked() && !reordering {
             let recursive = recursive_click(ui);
-            let targets: Vec<PrimPath> = if selected {
-                let list = session.lock().selected_effects.clone();
-                if list.len() > 1 {
-                    list
-                } else {
-                    vec![effect.clone()]
-                }
-            } else {
-                vec![effect.clone()]
-            };
+            let targets = session.lock().with_selected(effect);
             let regs = super::registries(cx.resources);
             for target in &targets {
                 let looked_up;
@@ -969,10 +960,12 @@ fn header(
             };
             bae_ui::icons::paint(ui.painter(), fx.shrink(1.0), bae_ui::icons::Icon::Fx, ink);
         }
+        // AE: with several effects selected, all of them get what this one has now.
         if resp.clicked() {
+            let effects = session.lock().with_selected(effect);
             cx.invoke_with(
                 "effect.set_enabled",
-                json!({"effects": [effect], "enabled": !enabled}),
+                json!({"effects": effects, "enabled": !enabled}),
             );
         }
         // AE's GPU badge: 12 x 11 pt, two points below the fx box's top;
@@ -1377,6 +1370,11 @@ fn param_row(
                 .map(|(.., values, k)| Value::Float(values[k]))
         })
         .or_else(|| common::current_value(eval.get(cx.stage), stage, effect, &attr, now))
+        // (A layer that is gone is not chosen any more, as it is drawn.)
+        .filter(|value| {
+            !matches!(param.kind, ParamKind::Layer)
+                || value.as_prim_ref().is_none_or(|layer| stage.has_prim(layer))
+        })
         .or_else(|| {
             let layer = super::layer_of(effect)?;
             // Never set, a layer parameter that starts on the effect's own
@@ -1637,10 +1635,10 @@ fn param_row(
             ui.add_enabled_ui(!disabled, |ui| {
                 if let Some(channel_edit) = super::exr::control(
                     ui,
+                    stage,
                     session,
                     effect,
-                    &def.match_name,
-                    param.id,
+                    (&def.match_name, param.id),
                     value.as_ref(),
                     now,
                 ) {

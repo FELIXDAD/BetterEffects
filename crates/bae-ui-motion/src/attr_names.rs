@@ -66,7 +66,8 @@ pub(crate) fn of(prim_type: Option<&PrimType>, attr: &str) -> Option<&'static st
         "transform:scale_unlinked"
         | "animator:scale_unlinked"
         | "repeater:scale_unlinked"
-        | "size_unlinked" => "Constrain Proportions",
+        | "size_unlinked"
+        | "feather_unlinked" => "Constrain Proportions",
         "text:per_char_3d" => "Per-character 3D",
         "solid_color" => "Solid Color",
         // Masks and shapes.
@@ -122,7 +123,7 @@ pub(crate) fn of(prim_type: Option<&PrimType>, attr: &str) -> Option<&'static st
         "preserve_resolution" => "Preserve resolution when nested",
         "preserve_frame_rate" => "Preserve frame rate when nested",
         "poster_time" => "Poster Time",
-        "guides" => "Guides",
+        "guides" | "guide_colors" => "Guides",
         // Footage.
         "alpha_mode" | "premultiply_color" | "invert_alpha" => "Alpha Interpretation",
         "color_space" => "Color Space",
