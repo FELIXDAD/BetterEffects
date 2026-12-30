@@ -538,8 +538,27 @@ fn add_audio(
             extra[6..8].copy_from_slice(&block.to_le_bytes());
             encoded.SetBlob(&MF_MT_USER_DATA, &extra)?;
         }
-        let stream = writer.AddStream(&encoded)?;
-        writer.SetInputMediaType(stream, &pcm, None)?;
+        let variant=std::env::var("MF_MODE").unwrap();
+        let mut selected=encoded;
+        if variant=="system" {
+            let all=MFTranscodeGetAudioOutputAvailableTypes(&codec, MFT_ENUM_FLAG_ALL.0 as u32, None)?;
+            for k in 0..all.GetElementCount()? {
+                let t:IMFMediaType=all.GetElement(k)?.cast()?;
+                if t.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?!=settings.sample_rate || t.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)?!=channels {continue;}
+                let br=t.GetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND)?;
+                let mut blob=[0;12];
+                let _ = t.GetBlob(&MF_MT_USER_DATA,&mut blob,None);
+                eprintln!("system {}Hz {}ch {}bps bits {:?} align {:?} blob {:?}",settings.sample_rate,channels,br*8,t.GetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE).ok(),t.GetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT).ok(),blob);
+                if br==rate {selected=t;}
+            }
+        } else {
+            if variant.contains("no-bits"){selected.DeleteItem(&MF_MT_AUDIO_BITS_PER_SAMPLE)?;}
+            if variant.contains("zero"){selected.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE,0)?;}
+            if variant.contains("align"){selected.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT,1)?;}
+            if variant.contains("no-extra"){selected.DeleteItem(&MF_MT_USER_DATA)?;}
+        }
+        let stream = writer.AddStream(&selected).inspect_err(|e|eprintln!("AddStream {e:?}"))?;
+        writer.SetInputMediaType(stream, &pcm, None).inspect_err(|e|eprintln!("SetInputMediaType {e:?}"))?;
         Ok(stream)
     }
 }

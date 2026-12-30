@@ -1,0 +1,38 @@
+name: Windows media types
+on:
+  push:
+    branches: [tmp/formats-mp3]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  media:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - shell: powershell
+        run: |
+          $media = Get-WindowsFeature Server-Media-Foundation
+          if ($media -and !$media.Installed) { Install-WindowsFeature Server-Media-Foundation }
+          "BAE_HOME=$env:RUNNER_TEMP\isolated" >> $env:GITHUB_ENV
+      - shell: bash
+        run: |
+          echo '[profile.dev.package."*"]' >> .cargo/config.toml
+          echo 'opt-level = 0' >> .cargo/config.toml
+          cp format-check/mp3.rs crates/bae-media/tests/
+          for mode in system no-bits zero align no-bits-align zero-align no-bits-no-extra no-extra; do
+            MF_MODE=$mode cargo test --locked -p bae-media --test mp3 -- --nocapture
+          done
+      - name: Import dialog without component and audio UI
+        if: always()
+        shell: bash
+        run: |
+          git restore --source=59f4547e3ef -- crates/bae-media/src/media_foundation/encode.rs
+          cargo test --locked -p bae-ui-motion --lib -- h264_422_10_import standalone_audio_formats_have_file_extensions
