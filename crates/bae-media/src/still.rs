@@ -23,7 +23,6 @@ pub(crate) mod finite;
 mod hdr;
 mod openexr;
 pub mod tga;
-mod webp;
 
 pub use bmp::BmpFormat;
 pub use dpx::DpxFormat;
@@ -684,14 +683,6 @@ pub(crate) fn decode_jpeg(path: &Path) -> Result<CpuFrame, MediaError> {
 }
 
 pub(crate) fn decode_jpeg_from(path: &Path, bytes: Vec<u8>) -> Result<CpuFrame, MediaError> {
-    decode_jpeg_bounded(path, bytes, usize::MAX)
-}
-
-pub(crate) fn decode_jpeg_bounded(
-    path: &Path,
-    bytes: Vec<u8>,
-    limit: usize,
-) -> Result<CpuFrame, MediaError> {
     // zune can synthesize pixels from an empty scan even in strict mode.
     // Within the entropy stream a literal FF must be stuffed as FF 00.
     let scan = jpeg_scan(&bytes).and_then(|at| bytes.get(at..at + 2));
@@ -705,12 +696,6 @@ pub(crate) fn decode_jpeg_bounded(
         .ok_or_else(|| MediaError::decode(path, "no JPEG header"))?;
     let (width, height) = (u32::from(info.width), u32::from(info.height));
     check_dimensions(path, width.into(), height.into())?;
-    if width as usize * height as usize > limit {
-        return Err(MediaError::decode(
-            path,
-            "thumbnail exceeds its pixel budget",
-        ));
-    }
     let video = jpeg_video(info, decoder.icc_profile());
     if empty {
         return Err(MediaError::decode(path, "missing JPEG scan data"));
@@ -734,7 +719,7 @@ pub(crate) fn decode_jpeg_bounded(
 
 // ---- WebP ------------------------------------------------------------------
 
-/// Lossy and lossless WebP with alpha and animation.
+/// Lossy and lossless WebP with alpha (animated files show their first frame).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WebpFormat;
 
@@ -756,21 +741,20 @@ impl MediaFormat for WebpFormat {
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
-        let mut decoder = image_webp::WebPDecoder::new(Input::open(path)?)
+        use image::ImageDecoder as _;
+
+        let mut decoder = image::codecs::webp::WebPDecoder::new(Input::open(path)?)
             .map_err(|e| MediaError::decode(path, e))?;
         let (width, height) = decoder.dimensions();
         check_dimensions(path, width.into(), height.into())?;
         let mut video = still_video(width, height, 8, SampleType::UInt, "webp");
-        video.alpha = if decoder.has_alpha() {
+        video.alpha = if decoder.color_type().has_alpha() {
             AlphaMode::Straight
         } else {
             AlphaMode::Opaque
         };
         video.color.matrix = MatrixCoefficients::Identity;
         video.color.icc_profile = decoder.icc_profile().ok().flatten().map(Arc::from);
-        if decoder.is_animated() && decoder.num_frames() > 1 {
-            return webp::open(path, decoder, video);
-        }
         Ok(Box::new(StillSource::new(
             path,
             "webp",

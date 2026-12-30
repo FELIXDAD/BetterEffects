@@ -632,6 +632,38 @@ fn noise_ends_at_black_and_white() {
 }
 
 #[test]
+fn remove_grain_draws_two_pixel_preview_and_manual_sample_frames() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(640, 360);
+    let input = Pixels::new(rect, |_, _| [0.; 4]);
+    let fx = builtin("VISINF Grain Removal");
+    for (mode, left, top, width, height) in [(1, 220, 80, 200, 200), (2, 212, 168, 24, 24)] {
+        let params = vec![
+            (15, Value::Int(mode)),
+            (16, Value::Vec2([320., 180.])),
+            (21, Value::Int(2)),
+            (3, Value::Float(1.)),
+            (30, Value::Vec2([224., 180.])),
+        ];
+        let result = run(&gpu, F16, fx, params, &input, rect, 1.);
+        for y in 0..360 {
+            for x in 0..640 {
+                let edge = (x - left)
+                    .min(left + width - 1 - x)
+                    .min(y - top)
+                    .min(top + height - 1 - y);
+                let expected = if (0..2).contains(&edge) { 1. } else { 0. };
+                assert_eq!(
+                    result.get(x, y),
+                    [expected; 4],
+                    "mode {mode}, pixel {x},{y}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn remove_grain_preserves_channels_and_filters_the_blend_mask() {
     let Some(gpu) = context() else { return };
     let rect = IRect::from_size(12, 12);

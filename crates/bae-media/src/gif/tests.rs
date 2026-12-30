@@ -81,40 +81,6 @@ fn open(bytes: &[u8]) -> (tempfile::TempDir, Box<dyn MediaSource>) {
     (dir, source.unwrap())
 }
 
-#[test]
-fn written_animation_preserves_alpha_disposal_and_duration() {
-    use crate::{EncodeSettings, MediaEncoders, VideoCodec};
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("two.gif");
-    let codec = VideoCodec::Gif {
-        plays: 3,
-        dither: true,
-    };
-    let settings =
-        EncodeSettings::new(&path, codec, 2, 1, FrameRate::FPS_24).with_alpha(AlphaMode::Straight);
-    let mut encoder = MediaEncoders::builtin().create(&settings).unwrap();
-    let mut frame = CpuFrame {
-        width: 2,
-        height: 1,
-        format: PixelFormat::Rgba8,
-        data: vec![255, 0, 0, 255, 0, 0, 0, 0],
-        alpha: AlphaMode::Straight,
-        color: ColorInfo::srgb(),
-        pixel_aspect: PixelAspect::SQUARE,
-    };
-    for _ in 0..24 {
-        encoder.push_frame(&frame).unwrap();
-        frame.data.rotate_left(4);
-    }
-    assert_eq!(encoder.finish().unwrap().frames, 24);
-    let bytes = std::fs::read(path).unwrap();
-    let file = Pictures::read(&bytes).unwrap();
-    assert_eq!(file.list.iter().map(|p| p.delay).sum::<u16>(), 100);
-    let (_, mut source) = open(&bytes);
-    assert_eq!(picture(&mut *source, 0), [[255, 0, 0, 255], [0; 4]]);
-    assert_eq!(picture(&mut *source, 1), [[0; 4], [255, 0, 0, 255]]);
-}
-
 fn picture(source: &mut dyn MediaSource, index: i64) -> Vec<[u8; 4]> {
     let frame = source.decode_cpu(&FrameRequest::new(index)).unwrap();
     frame.data.as_chunks::<4>().0.to_vec()

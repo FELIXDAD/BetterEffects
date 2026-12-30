@@ -28,11 +28,10 @@ pub(crate) mod outside;
 mod tone;
 pub use eq::eq_band_response_db;
 mod filter;
-#[cfg(test)]
-mod reference;
 mod reverb;
 mod reverse;
 mod stereo;
+mod svf;
 const DEFINITIONS: &[Definition] = &[
     Definition {
         name: "ADBE Aud Compressor",
@@ -51,6 +50,12 @@ const DEFINITIONS: &[Definition] = &[
         defaults: &[-60., 10., 40., 220.],
         reverse: false,
         create: || Box::new(dynamics::Gate::default()),
+    },
+    Definition {
+        name: "ADBE Aud Modulator",
+        defaults: &[1., 10., 2., 50.],
+        reverse: false,
+        create: || Box::new(modulation::Modulator::default()),
     },
     Definition {
         name: "ADBE Aud Tone",
@@ -134,17 +139,15 @@ impl Instance {
 }
 /// Whether `match_name` is an effect on sound.
 pub(super) fn is_audio(match_name: &str) -> bool {
-    match_name == modulation::NAME
-        || DEFINITIONS.iter().any(|d| d.name == match_name)
-        || outside::is_one(match_name)
+    DEFINITIONS.iter().any(|d| d.name == match_name) || outside::is_one(match_name)
 }
 
-/// A layer that needs block processing, in effect order.
+/// The effects of a layer with one of somebody else's among them, one after the other.
 pub(crate) enum Step {
     /// BAE's own, one or several in a row.
     Own(Rack),
-    /// A plug-in or an effect that needs lookahead.
-    Block {
+    /// A plug-in's.
+    Theirs {
         effect: Box<dyn outside::SoundEffect>,
         /// It failed: the sound goes past it.
         failed: bool,
@@ -156,7 +159,7 @@ pub(crate) enum Step {
 pub(super) struct Stack {
     /// What is done to it as it is mixed: all of them, unless there are `steps`.
     pub rack: Rack,
-    /// What is done to it before that, when an effect requests blocks.
+    /// What is done to it before that, with a plug-in among them.
     pub steps: Vec<Step>,
     /// Changes when the sound of the steps does.
     pub content: String,
@@ -179,7 +182,7 @@ impl Stack {
         self.close();
         self.content += &found.content;
         self.makes_sound |= found.makes_sound;
-        self.steps.push(Step::Block {
+        self.steps.push(Step::Theirs {
             effect: found.effect,
             failed: false,
         });
@@ -211,22 +214,21 @@ impl Stack {
             let Some(view) = stage.prim(&path) else {
                 continue;
             };
-            if view.value("enabled").and_then(Value::as_bool) == Some(false) {
-                continue;
-            }
-            let name = view.value("match_name").and_then(Value::as_str);
-            let def = DEFINITIONS.iter().find(|d| name == Some(d.name));
-            let defaults = if let Some(def) = def {
-                def.defaults
-            } else if name == Some(modulation::NAME) {
-                &[1., 10., 2., 50.]
-            } else {
-                if let Some(found) = outside::open(stage, &path) {
+            let Some(def) = DEFINITIONS
+                .iter()
+                .find(|d| view.value("match_name").and_then(Value::as_str) == Some(d.name))
+            else {
+                if view.value("enabled").and_then(Value::as_bool) != Some(false)
+                    && let Some(found) = outside::open(stage, &path)
+                {
                     stack.add(found);
                 }
                 continue;
             };
-            let mut values = defaults.to_vec();
+            if view.value("enabled").and_then(Value::as_bool) == Some(false) {
+                continue;
+            }
+            let mut values = def.defaults.to_vec();
             let mut animated = Vec::new();
             for (index, value) in values.iter_mut().enumerate() {
                 let attr = param_attr(index as u32 + 1);
@@ -240,10 +242,6 @@ impl Stack {
                     animated.push((index, c));
                 }
             }
-            let Some(def) = def else {
-                stack.add(modulation::modulator(values, animated));
-                continue;
-            };
             if def.name == "ADBE Aud Tone" {
                 // (Nothing of what there was is left.)
                 stack = Self::default();

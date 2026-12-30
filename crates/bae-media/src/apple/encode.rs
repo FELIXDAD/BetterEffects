@@ -157,7 +157,6 @@ fn movie_codec(settings: &EncodeSettings) -> bool {
         VideoCodec::ProRes(_) => !mp4,
         VideoCodec::Png
         | VideoCodec::Animation
-        | VideoCodec::Gif { .. }
         | VideoCodec::Exr(_)
         | VideoCodec::Tiff(_)
         | VideoCodec::Jpeg(_)
@@ -902,7 +901,6 @@ fn video_settings(
             VideoCodec::ProRes(profile) => prores_codec(profile),
             VideoCodec::Png
             | VideoCodec::Animation
-            | VideoCodec::Gif { .. }
             | VideoCodec::Exr(_)
             | VideoCodec::Tiff(_)
             | VideoCodec::Jpeg(_)

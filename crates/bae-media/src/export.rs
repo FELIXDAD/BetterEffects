@@ -142,8 +142,6 @@ pub enum VideoCodec {
     /// PCM (AE's "Lossless" output modules). Written by
     /// [`crate::mov_animation`] on every platform.
     Animation,
-    /// GIF89a. Zero plays means loop indefinitely.
-    Gif { plays: u16, dither: bool },
     /// OpenEXR image sequence (half or float).
     Exr(ExrCompression),
     /// TIFF image sequence (8 or 16 bit, or 32-bit float).
@@ -174,12 +172,7 @@ impl VideoCodec {
         match self {
             Self::H264 | Self::Jpeg(_) => false,
             Self::Hevc => cfg!(target_vendor = "apple"),
-            Self::Png
-            | Self::Animation
-            | Self::Gif { .. }
-            | Self::Exr(_)
-            | Self::Tiff(_)
-            | Self::Targa { .. } => true,
+            Self::Png | Self::Animation | Self::Exr(_) | Self::Tiff(_) | Self::Targa { .. } => true,
             Self::ProRes(profile) => profile.supports_alpha(),
         }
     }
@@ -334,7 +327,6 @@ impl EncodeSettings {
             VideoCodec::Exr(_) => ColorInfo::linear_bt709(),
             VideoCodec::Png
             | VideoCodec::Animation
-            | VideoCodec::Gif { .. }
             | VideoCodec::Tiff(_)
             | VideoCodec::Jpeg(_)
             | VideoCodec::Targa { .. } => ColorInfo::srgb(),
@@ -410,10 +402,9 @@ impl EncodeSettings {
         let depth_ok = match self.codec {
             VideoCodec::Png => matches!(self.bit_depth, 8 | 16),
             VideoCodec::Tiff(_) => matches!(self.bit_depth, 8 | 16 | 32),
-            VideoCodec::Animation
-            | VideoCodec::Gif { .. }
-            | VideoCodec::Jpeg(_)
-            | VideoCodec::Targa { .. } => self.bit_depth == 8,
+            VideoCodec::Animation | VideoCodec::Jpeg(_) | VideoCodec::Targa { .. } => {
+                self.bit_depth == 8
+            }
             VideoCodec::Exr(_) => matches!(self.bit_depth, 16 | 32),
             VideoCodec::Hevc => matches!(self.bit_depth, 8 | 10),
             // The H.264 encoders write 8 bits whatever is asked.

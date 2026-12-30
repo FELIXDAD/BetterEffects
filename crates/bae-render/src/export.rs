@@ -940,8 +940,6 @@ pub enum ExportFormat {
     /// Apple Animation in a QuickTime container (AE's "Lossless" output
     /// modules; every platform).
     QuickTimeAnimation,
-    /// A single, silent GIF89a animation.
-    Gif,
 }
 
 /// The quality JPEG files are written with when none is given.
@@ -950,7 +948,7 @@ const JPEG_QUALITY: u8 = 90;
 
 impl ExportFormat {
     /// Names accepted by [`Self::parse`] (`bae render --format`).
-    pub const NAMES: [&'static str; 18] = [
+    pub const NAMES: [&'static str; 17] = [
         "png",
         "tiff",
         "jpeg",
@@ -967,7 +965,6 @@ impl ExportFormat {
         "prores4444",
         "prores4444-xq",
         "mov-animation",
-        "gif",
         "wav",
     ];
 
@@ -991,7 +988,6 @@ impl ExportFormat {
             "prores4444" => Self::ProRes4444,
             "prores4444-xq" => Self::ProRes4444Xq,
             "mov-animation" => Self::QuickTimeAnimation,
-            "gif" => Self::Gif,
             _ => return None,
         })
     }
@@ -1022,7 +1018,6 @@ impl ExportFormat {
             Self::ProRes4444 => "prores4444",
             Self::ProRes4444Xq => "prores4444-xq",
             Self::QuickTimeAnimation => "mov-animation",
-            Self::Gif => "gif",
         }
     }
 
@@ -1045,7 +1040,6 @@ impl ExportFormat {
             | Self::QuickTimeH264
             | Self::QuickTimeHevc
             | Self::QuickTimeAnimation => "mov",
-            Self::Gif => "gif",
         }
     }
 
@@ -1094,12 +1088,6 @@ impl ExportFormat {
     /// The output module writes a QuickTime container.
     pub fn is_quicktime(self) -> bool {
         self.extension() == "mov"
-    }
-
-    /// GIF palette dither and play count, shared by CLI, templates and the menu.
-    pub fn gif_options(level: Option<&str>) -> Option<(bool, u16)> {
-        let (mode, n) = level.unwrap_or("dither:0").split_once(':')?;
-        matches!(mode, "plain" | "dither").then_some((mode == "dither", n.parse().ok()?))
     }
 
     /// One file per frame.
@@ -1718,11 +1706,6 @@ fn encode_settings(
         ExportFormat::ProRes4444 => VideoCodec::ProRes(ProResProfile::P4444),
         ExportFormat::ProRes4444Xq => VideoCodec::ProRes(ProResProfile::P4444Xq),
         ExportFormat::QuickTimeAnimation => VideoCodec::Animation,
-        ExportFormat::Gif => {
-            let (dither, plays) = ExportFormat::gif_options(level)
-                .ok_or_else(|| bad("gif (plain:plays | dither:plays)"))?;
-            VideoCodec::Gif { plays, dither }
-        }
     };
     let mut encode = EncodeSettings::new(path, codec, size[0], size[1], rate);
     encode.hardware_prores = settings.hardware_prores;
@@ -1740,7 +1723,7 @@ fn encode_settings(
                     )?),
                 };
         }
-        (format, Some(_)) if !format.is_image() && format != ExportFormat::Gif => {
+        (format, Some(_)) if !format.is_image() => {
             return Err(RenderError::Other(
                 "compression applies to png, tiff, jpeg, tga and exr".into(),
             ));
@@ -1908,18 +1891,12 @@ impl Sink {
             };
             let mut encode =
                 encode_settings(settings, float_project, &path, size, job.rate, first)?;
-            if settings.format == ExportFormat::Gif {
-                encode.frames = Some(job.times.len() as u64);
-            }
             if settings.format.is_quicktime() {
                 encode.start_timecode = start_timecode(job);
                 encode.frames = Some(job.times.len() as u64);
             }
             let output = settings.audio.output;
-            let audio = if settings.format.is_image()
-                || settings.format == ExportFormat::Gif
-                || output == AudioOutput::Off
-            {
+            let audio = if settings.format.is_image() || output == AudioOutput::Off {
                 None
             } else {
                 // On: a silent track when the comp has no audio.

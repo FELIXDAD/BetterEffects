@@ -1,4 +1,4 @@
-//! A layer whose sound needs block processing. AE (26.2.1) gives a plug-in one second of
+//! A layer whose sound goes through an AE plug-in. AE (26.2.1) gives a plug-in one second of
 //! the composition at a time, cut to where the layer is, in the layer's own time: the sound is
 //! stretched afterwards. The parameters are the ones at the beginning of that second.
 
@@ -131,8 +131,8 @@ impl Engine {
                 }
                 data
             }),
-            Step::Block { failed: true, .. } => self.after(at, start, count),
-            Step::Block {
+            Step::Theirs { failed: true, .. } => self.after(at, start, count),
+            Step::Theirs {
                 effect,
                 failed: fails,
             } => {

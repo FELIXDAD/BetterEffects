@@ -18,41 +18,6 @@ fn open(path: &Path) -> Box<dyn bae_media::MediaSource> {
 }
 
 #[test]
-fn animated_webp_keeps_unequal_delays_and_rewinds() {
-    fn chunk(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
-        let mut bytes = [id.as_slice(), &(data.len() as u32).to_le_bytes(), data].concat();
-        if data.len() % 2 == 1 {
-            bytes.push(0);
-        }
-        bytes
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("two.webp");
-    let mut riff = b"WEBP".to_vec();
-    riff.extend(chunk(b"VP8X", &[2, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
-    riff.extend(chunk(b"ANIM", &[0; 6]));
-    for (delay, rgb) in [(40, [255, 0, 0]), (80, [0, 255, 0])] {
-        let mut image = Vec::new();
-        image::codecs::webp::WebPEncoder::new_lossless(&mut image)
-            .encode(&rgb, 1, 1, image::ExtendedColorType::Rgb8)
-            .unwrap();
-        let mut frame = vec![0; 16];
-        frame[12] = delay;
-        frame[15] = 2;
-        frame.extend_from_slice(&image[12..]);
-        riff.extend(chunk(b"ANMF", &frame));
-    }
-    std::fs::write(&path, chunk(b"RIFF", &riff)).unwrap();
-    let mut source = open(&path);
-    assert_eq!(source.info().kind, MediaKind::Movie);
-    for (ms, r) in [(0, 255), (39, 255), (40, 0), (119, 0), (0, 255)] {
-        let index = source.frame_at(Time::from_seconds(ms as f64 / 1000.0));
-        let f = source.decode_cpu(&FrameRequest::new(index)).unwrap();
-        assert_eq!(f.data, [r, 255 - r, 0, 255]);
-    }
-}
-
-#[test]
 fn png_rgba8_straight_alpha() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rgba.png");

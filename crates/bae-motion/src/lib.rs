@@ -19,7 +19,6 @@
 //! | `camera.set_settings` | Layer > Camera Settings (Layer Settings, Cmd/Ctrl+Shift+Y, on a camera) |
 //! | `light.set_settings` | Layer > Light Settings (Layer Settings on a light) |
 //! | `solid.set_settings` | Layer > Solid Settings (Cmd/Ctrl+Shift+Y); Solid Settings of a solid item |
-//! | `layer.unprecompose` | Expand selected pre-comp instances in place |
 //! | `layer.precompose` | Layer > Pre-compose (Cmd/Ctrl+Shift+C) |
 //! | `layer.reorder` | drag layers; Bring Forward / Send Backward (Cmd/Ctrl+] / [) |
 //! | `layer.duplicate` | Edit > Duplicate (Cmd/Ctrl+D) |
@@ -141,7 +140,6 @@ pub mod text_paste;
 pub mod text_path;
 pub mod time;
 pub mod tracker;
-pub mod unprecompose;
 mod util;
 pub mod vector_outlines;
 pub mod work_area;
@@ -265,7 +263,6 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(layer::CreateLayers),
         r.register(layer::CreateMesh),
         r.register(Precompose),
-        r.register(unprecompose::Unprecompose),
         r.register(precompose::ReplaceWithPrecomp),
         r.register(SetSolidSettings),
         r.register(SetCameraSettings),
