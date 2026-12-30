@@ -9,8 +9,8 @@ fn evaluate(p:vec2f)->vec4f {
     let stencil=enabled(3u);
     let amount=value(4u)*0.01;
     let mode=u32(value(5u));
-    // Color Link treats the two Dodge/Burn entries like Normal.
-    if mode==1u || mode==10u || mode==11u {
+    // Color Link treats Dodge, Burn and Exclusion like Normal.
+    if mode==1u || mode==10u || mode==11u || mode==16u {
         return mix(base,linked*select(1.,base.a,stencil),amount);
     }
     let color=fx_unpremult(linked).rgb;
@@ -19,6 +19,12 @@ fn evaluate(p:vec2f)->vec4f {
     if stencil {
         let c=generated_blend(vec4f(fx_unpremult(base).rgb,1),color,opacity,mode+1u);
         return output(c.rgb,base.a);
+    }
+    if mode==15u {
+        // Difference subtracts the premultiplied pixel, including its
+        // rounding in an 8 bpc project, from the linked colour.
+        let pixel=select(base.rgb,round(base.rgb*255.)/255.,u.store==2u);
+        return mix(base,vec4f(abs(pixel-color),1.),opacity);
     }
     return generated_blend(base,color,opacity,mode+1u);
 }

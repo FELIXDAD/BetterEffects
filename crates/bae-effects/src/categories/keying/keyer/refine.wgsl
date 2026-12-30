@@ -12,15 +12,6 @@ fn slopes(diag: vec3f, off: vec3f, cov: vec3f, eps: f32) -> vec3f {
     return vec3f(cov.x / d0 - l10*g - l20*b, g, b);
 }
 
-// The control maps through an inverse sigmoid. Its value sets the slope
-// of the alpha sigmoid, normalized so that both endpoints stay fixed.
-fn cleaner_contrast(alpha: f32, amount: f32) -> f32 {
-    if amount <= 0. { return alpha; }
-    let k = 2.5 + 2. * atanh((2. * amount - 1.) * tanh(1.25));
-    if k < 1e-4 { return alpha; }
-    return 0.5 + 0.5 * tanh(k * (2. * alpha - 1.)) / tanh(k);
-}
-
 // For each row, distances to the nearest nonempty and nonopaque pixels.
 // A uniformly translucent region belongs to the edge even at zero radius.
 fn edge_distances(p: vec2f, radius: f32) -> vec4f {
@@ -109,8 +100,12 @@ fn evaluate(p: vec2f) -> vec4f {
     }
     if has(0u) { a = mix(a,clamp(aux_a(p).a,a-edge,a+edge),saturate(temporal)*edge); }
     if cleaner {
-        if u.store==2u && contrast>0. { a=round(a*255.)/255.; }
-        return output(c.rgb,mix(c.a,cleaner_contrast(a,contrast),value(1u)*0.01));
+        let curve = u.values[16].yz;
+        if curve.x > 0. {
+            if u.store==2u { a=round(a*255.)/255.; }
+            a=0.5+curve.y*tanh(curve.x*(2.*a-1.));
+        }
+        return output(c.rgb,mix(c.a,a,value(1u)*0.01));
     }
     a = saturate((a-0.5+shift*edge)/max(1.-contrast,0.01)+0.5);
     if soft && enabled(20u) {

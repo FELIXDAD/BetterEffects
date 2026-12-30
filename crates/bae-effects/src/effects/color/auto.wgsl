@@ -67,8 +67,8 @@ fn auto_histogram(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_i
     for (var k = lane; k < 256u; k += 64u) {
         let v = vec4u(atomicLoad(&counts[k]), atomicLoad(&counts[256u + k]),
                       atomicLoad(&counts[512u + k]), atomicLoad(&counts[768u + k]));
-        var partial = vec4f(v) / 1024.0;
-        if u.mode==5u { partial=vec4f(partial.rgb/255.0,partial.a); }
+        // Keep the channel sums in code values until the final division.
+        let partial = vec4f(v) / 1024.0;
         let row = group.y * 16u + group.x;
         textureStore(dst, vec2u(k, row), partial);
         if u.mode != 2u { continue; }
@@ -188,7 +188,7 @@ fn auto_mapping(@builtin(local_invocation_index) lane: u32) {
                 tail+=density[select(k,255u-k,mode==3u)];
                 if tail.w>0. && tail.w>=total.w*u.black { break; }
             }
-            textureStore(dst,vec2u(0),vec4f(tail.rgb/max(tail.w,1e-10),1));
+            textureStore(dst,vec2u(0),vec4f(tail.rgb/max(255.*tail.w,1e-10),1));
             return;
         }
         // Find the clipped low/high quantiles and the median of each channel.

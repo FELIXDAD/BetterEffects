@@ -1,0 +1,24 @@
+name: Keyers and channels on Windows
+on: { push: { branches: ['tmp/ae-like-two-windows-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 70
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Shader checks
+        run: |
+          cargo test --locked -p bae-effects --no-fail-fast --test channel --test keying_matte --test color -- unmult_removes_the_selected key_cleaner_contrast_preserves refine_soft_matte_distinguishes calculations_masks_the_second channel_combiner_converts_the_whole compound_arithmetic_selects_whole arithmetic_limits_blocks_and_slices color_link_averages_all color_link_uses_premultiplied channel_aliases_preserve_alpha universe_unmult_renders_through linked_channel_average_and_neutralizer --test-threads=1
