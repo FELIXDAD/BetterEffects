@@ -1,7 +1,7 @@
 //! Still-image formats: PNG (`png`), JPEG (`zune-jpeg`), WebP (`image`'s
 //! `image-webp`), TIFF (`tiff`), Radiance HDR, DPX, BMP, Targa and OpenEXR (`exr`), all pure Rust.
 //!
-//! Except for system photos, opening reads only the header (size, bit depth, color tags, alpha,
+//! System photos probe one pixel. Other readers open only the header (size, bit depth, color tags, alpha,
 //! timecode); pixels are decoded on each [`MediaSource::decode_cpu`] call into
 //! RGBA ([`PixelFormat::Rgba8`] / [`PixelFormat::Rgba16`] for integer samples;
 //! [`PixelFormat::Rgba16Float`] for EXR). Callers cache decoded frames with
@@ -23,6 +23,7 @@ pub(crate) mod finite;
 mod hdr;
 mod openexr;
 mod photo;
+pub(crate) use photo::is_photo;
 pub mod tga;
 
 pub use bmp::BmpFormat;
@@ -42,6 +43,8 @@ use crate::time::Timecode;
 /// Which decoder a [`StillSource`] uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StillCodec {
+    Photo(photo::Photo),
+    AvifComponent,
     Png,
     Jpeg,
     WebP,
@@ -94,6 +97,16 @@ impl MediaSource for StillSource {
         let path = &self.info.path;
         let video = self.video();
         let (width, height, format, data) = match self.codec {
+            StillCodec::Photo(photo) => {
+                let (picture, _) = crate::small::photo(path, false).ok_or_else(|| photo.error())?;
+                let [w, h] = picture.size;
+                (w, h, PixelFormat::Rgba8, picture.rgba)
+            }
+            StillCodec::AvifComponent => {
+                return crate::component::Movies
+                    .open(path)?
+                    .decode_cpu(&FrameRequest::new(0));
+            }
             StillCodec::Png => decode_png(path)?,
             StillCodec::Jpeg => return decode_jpeg(path),
             StillCodec::WebP => decode_webp(path, Input::open(path)?)?,

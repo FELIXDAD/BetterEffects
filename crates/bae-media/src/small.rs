@@ -19,9 +19,10 @@ pub struct Small {
 /// The picture of the file `path` inside `room`. `None`: it has none that is there without
 /// decoding it whole.
 pub fn of(path: &Path, room: [u32; 2]) -> Option<Small> {
-    let mut head = [0; 8];
-    File::open(path).ok()?.read_exact(&mut head).ok()?;
-    match &head {
+    let mut head = [0; 64];
+    let len = File::open(path).ok()?.read(&mut head).ok()?;
+    let head = &head[..len];
+    match head {
         [b'8', b'B', b'P', b'S', ..] => photoshop(path, room),
         [b'%', b'P', b'D', b'F', ..] | [b'%', b'!', b'P', b'S', ..] => document(path, room),
         [0xff, 0xd8, 0xff, ..]
@@ -29,14 +30,19 @@ pub fn of(path: &Path, room: [u32; 2]) -> Option<Small> {
         | [b'G', b'I', b'F', b'8', ..]
         | [b'B', b'M', ..]
         | [b'I', b'I', b'*', 0, ..]
-        | [b'M', b'M', 0, b'*', ..] => system::decoded(path, Some(room)),
+        | [b'M', b'M', 0, b'*', ..] => system::decoded(path, Some(room), false, false).map(|p| p.0),
+        _ if crate::still::is_photo(head) => {
+            system::decoded(path, Some(room), true, false).map(|p| p.0)
+        }
         _ => None,
     }
 }
 
-/// The primary photo at its own size, including its display orientation.
-pub(crate) fn photo(path: &Path) -> Option<Small> {
-    system::decoded(path, None)
+type Picture = (Small, Option<std::sync::Arc<[u8]>>);
+
+/// A probe returns the oriented dimensions and ICC, without the pixel buffer.
+pub(crate) fn photo(path: &Path, probe: bool) -> Option<Picture> {
+    system::decoded(path, None, true, probe)
 }
 
 /// The largest size of the proportions of `size` inside `room`; never larger than it is.
@@ -169,24 +175,27 @@ mod system {
     use std::path::Path;
 
     use windows::Win32::Foundation::GENERIC_READ;
-    use windows::Win32::Graphics::Imaging::{
-        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPRGBA, IWICBitmapSource,
-        IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant,
-        WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
-    };
+    use windows::Win32::Graphics::Imaging::*;
+    use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PropVariantToUInt16};
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
         CoUninitialize,
     };
     use windows::core::HSTRING;
+    use windows::core::w;
 
     use super::{Small, fit};
 
-    pub(super) fn decoded(path: &Path, room: Option<[u32; 2]>) -> Option<Small> {
+    pub(super) fn decoded(
+        path: &Path,
+        room: Option<[u32; 2]>,
+        photo: bool,
+        probe: bool,
+    ) -> Option<super::Picture> {
         // SAFETY: COM is there on this thread for as long as the objects made in `scaled` live.
         unsafe {
             let began = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
-            let small = scaled(path, room);
+            let small = scaled(path, room, photo, probe);
             if began {
                 CoUninitialize();
             }
@@ -196,7 +205,12 @@ mod system {
 
     /// # Safety
     /// COM has to be there on this thread.
-    unsafe fn scaled(path: &Path, room: Option<[u32; 2]>) -> windows::core::Result<Small> {
+    unsafe fn scaled(
+        path: &Path,
+        room: Option<[u32; 2]>,
+        photo: bool,
+        probe: bool,
+    ) -> windows::core::Result<super::Picture> {
         let name = HSTRING::from(path.as_os_str());
         // SAFETY: what is written to has the size that is given.
         unsafe {
@@ -211,6 +225,26 @@ mod system {
             let picture = file.GetFrame(0)?;
             let (mut width, mut height) = (0, 0);
             picture.GetSize(&mut width, &mut height)?;
+            // Read EXIF Orientation through the photo policy or directly from IFD0.
+            // Rotate after scaling so an icon doesn't rotate a full-sized picture.
+            let orientation = if photo && let Ok(reader) = picture.GetMetadataQueryReader() {
+                [
+                    w!("System.Photo.Orientation"),
+                    w!("/ifd/{ushort=274}"),
+                    w!("/app1/ifd/{ushort=274}"),
+                ]
+                .into_iter()
+                .find_map(|key| {
+                    let mut value = PROPVARIANT::default();
+                    reader.GetMetadataByName(key, &mut value).ok()?;
+                    PropVariantToUInt16(&value).ok()
+                })
+                .unwrap_or(1)
+            } else {
+                1
+            };
+            let swap = (5..=8).contains(&orientation);
+            let room = room.map(|[w, h]| if swap { [h, w] } else { [w, h] });
             let scaler;
             let source: &IWICBitmapSource = if let Some(room) = room {
                 [width, height] = fit([width, height], room);
@@ -220,7 +254,32 @@ mod system {
             } else {
                 &picture
             };
-            let size = [width, height];
+            let size = if swap {
+                [height, width]
+            } else {
+                [width, height]
+            };
+            let rotator;
+            let source: &IWICBitmapSource = if !probe && (2..=8).contains(&orientation) {
+                let transform = match orientation {
+                    2 => WICBitmapTransformFlipHorizontal,
+                    3 => WICBitmapTransformRotate180,
+                    4 => WICBitmapTransformFlipVertical,
+                    5 => WICBitmapTransformOptions(
+                        WICBitmapTransformRotate90.0 | WICBitmapTransformFlipHorizontal.0,
+                    ),
+                    6 => WICBitmapTransformRotate90,
+                    7 => WICBitmapTransformOptions(
+                        WICBitmapTransformRotate90.0 | WICBitmapTransformFlipVertical.0,
+                    ),
+                    _ => WICBitmapTransformRotate270,
+                };
+                rotator = codecs.CreateBitmapFlipRotator()?;
+                rotator.Initialize(source, transform)?;
+                &rotator
+            } else {
+                source
+            };
             let converter = codecs.CreateFormatConverter()?;
             converter.Initialize(
                 source,
@@ -235,9 +294,51 @@ mod system {
                     windows::Win32::Foundation::E_INVALIDARG,
                 ));
             }
+            if probe {
+                let one = WICRect {
+                    X: 0,
+                    Y: 0,
+                    Width: 1,
+                    Height: 1,
+                };
+                converter.CopyPixels(&one, 4, &mut [0; 4])?;
+                let icc = || {
+                    let mut contexts = [Some(codecs.CreateColorContext().ok()?)];
+                    let mut n = 0;
+                    picture.GetColorContexts(&mut contexts, &mut n).ok()?;
+                    if n == 0 {
+                        return None;
+                    }
+                    let ctx = contexts[0].as_ref()?;
+                    let mut bytes = 0;
+                    // GetProfileBytes requires a null pointer for the size query.
+                    use windows::core::Interface;
+                    (ctx.vtable().GetProfileBytes)(
+                        ctx.as_raw(),
+                        0,
+                        std::ptr::null_mut(),
+                        &mut bytes,
+                    )
+                    .ok()
+                    .ok()?;
+                    if !(1..=16 << 20).contains(&bytes) {
+                        return None;
+                    }
+                    let mut profile = vec![0; bytes as usize];
+                    ctx.GetProfileBytes(&mut profile, &mut bytes).ok()?;
+                    Some(profile.into())
+                };
+                return Ok((
+                    Small {
+                        size,
+                        rgba: Vec::new(),
+                    },
+                    icc(),
+                ));
+            }
             let mut rgba = vec![0; (size[0] * size[1] * 4) as usize];
             converter.CopyPixels(std::ptr::null(), size[0] * 4, &mut rgba)?;
-            Ok(Small { size, rgba })
+            Ok((Small { size, rgba }, None))
         }
     }
 }
@@ -267,6 +368,10 @@ mod system {
         static kCFTypeDictionaryKeyCallBacks: c_void;
         static kCFTypeDictionaryValueCallBacks: c_void;
         fn CFRelease(object: Ref);
+        fn CFDictionaryGetValue(dictionary: Ref, key: Ref) -> Ref;
+        fn CFNumberGetValue(number: Ref, kind: isize, value: *mut c_void) -> u8;
+        fn CFDataGetLength(data: Ref) -> isize;
+        fn CFDataGetBytePtr(data: Ref) -> *const u8;
         fn CFURLCreateFromFileSystemRepresentation(
             allocator: Ref,
             path: *const u8,
@@ -291,7 +396,10 @@ mod system {
         static kCGImageSourceShouldCache: Ref;
         static kCGImageSourceCreateThumbnailWithTransform: Ref;
         fn CGImageSourceGetPrimaryImageIndex(source: Ref) -> usize;
-        fn CGImageSourceCreateImageAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
+        static kCGImagePropertyOrientation: Ref;
+        static kCGImagePropertyPixelWidth: Ref;
+        static kCGImagePropertyPixelHeight: Ref;
+        fn CGImageSourceCopyPropertiesAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
         fn CGImageSourceCreateWithURL(url: Ref, options: Ref) -> Ref;
         fn CGImageSourceCreateThumbnailAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
     }
@@ -300,6 +408,9 @@ mod system {
     unsafe extern "C" {
         static kCGColorSpaceSRGB: Ref;
         fn CGColorSpaceCreateWithName(name: Ref) -> Ref;
+        fn CGImageGetColorSpace(image: Ref) -> Ref;
+        fn CGColorSpaceGetModel(space: Ref) -> i32;
+        fn CGColorSpaceCopyICCData(space: Ref) -> Ref;
         fn CGImageGetWidth(image: Ref) -> usize;
         fn CGImageGetHeight(image: Ref) -> usize;
         fn CGBitmapContextCreate(
@@ -335,7 +446,12 @@ mod system {
     /// `kCGImageAlphaPremultipliedLast`
     const RGBA: u32 = 1;
 
-    pub(super) fn decoded(path: &Path, room: Option<[u32; 2]>) -> Option<Small> {
+    pub(super) fn decoded(
+        path: &Path,
+        room: Option<[u32; 2]>,
+        photo: bool,
+        probe: bool,
+    ) -> Option<super::Picture> {
         let name = path.as_os_str().as_bytes();
         // SAFETY: the objects live until the end of this function; what is drawn into has the
         // size that is given.
@@ -347,17 +463,38 @@ mod system {
                 0,
             ))?;
             let file = Owned::new(CGImageSourceCreateWithURL(url.0, null()))?;
-            // (The longer side, whichever that is.)
-            let (index, side) = if let Some([w, h]) = room {
-                (0, w.max(h) as i32)
+            let index = if photo {
+                CGImageSourceGetPrimaryImageIndex(file.0)
             } else {
-                let index = CGImageSourceGetPrimaryImageIndex(file.0);
-                // Read the dimensions before requesting pixels. A thumbnail with
-                // the original long edge lets ImageIO apply rotation and mirroring.
-                let full = Owned::new(CGImageSourceCreateImageAtIndex(file.0, index, null()))?;
-                let (w, h) = (CGImageGetWidth(full.0), CGImageGetHeight(full.0));
-                crate::still::check_dimensions(path, w as u64, h as u64).ok()?;
-                (index, w.max(h) as i32)
+                0
+            };
+            let original = if let Some(room) = room {
+                room
+            } else {
+                let info = Owned::new(CGImageSourceCopyPropertiesAtIndex(file.0, index, null()))?;
+                let number = |key| {
+                    let value = CFDictionaryGetValue(info.0, key);
+                    let mut n = 0i32;
+                    if value.is_null() || CFNumberGetValue(value, INT, (&raw mut n).cast()) == 0 {
+                        return None;
+                    }
+                    u32::try_from(n).ok()
+                };
+                let (w, h) = (
+                    number(kCGImagePropertyPixelWidth)?,
+                    number(kCGImagePropertyPixelHeight)?,
+                );
+                crate::still::check_dimensions(path, w.into(), h.into()).ok()?;
+                if matches!(number(kCGImagePropertyOrientation), Some(5..=8)) {
+                    [h, w]
+                } else {
+                    [w, h]
+                }
+            };
+            let side = if probe {
+                1
+            } else {
+                original[0].max(original[1]) as i32
             };
             let side = Owned::new(CFNumberCreate(null(), INT, (&raw const side).cast()))?;
             let keys = [
@@ -366,7 +503,7 @@ mod system {
                 kCGImageSourceShouldCache,
                 kCGImageSourceCreateThumbnailWithTransform,
             ];
-            let transform = if room.is_none() {
+            let transform = if photo {
                 kCFBooleanTrue
             } else {
                 kCFBooleanFalse
@@ -389,7 +526,17 @@ mod system {
             let size = room.map_or(size, |room| fit(size, room));
             crate::still::check_dimensions(path, size[0].into(), size[1].into()).ok()?;
             let mut rgba = vec![0_u8; (size[0] * size[1] * 4) as usize];
-            let space = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
+            // Use the same ImageIO transform for the one-pixel probe and
+            // full image. Only panel previews are drawn into sRGB.
+            let native = CGImageGetColorSpace(picture.0);
+            let srgb;
+            let space = if room.is_none() && !native.is_null() && CGColorSpaceGetModel(native) == 1
+            {
+                native
+            } else {
+                srgb = Owned::new(CGColorSpaceCreateWithName(kCGColorSpaceSRGB))?;
+                srgb.0
+            };
             let context = CGBitmapContextCreate(
                 if rgba.is_empty() {
                     null_mut()
@@ -400,7 +547,7 @@ mod system {
                 size[1] as usize,
                 8,
                 size[0] as usize * 4,
-                space.0,
+                space,
                 RGBA,
             );
             let context = Owned::new(context.cast_const())?;
@@ -410,14 +557,37 @@ mod system {
             };
             CGContextDrawImage(context.0.cast_mut(), all, picture.0);
             drop(context);
-            Some(Small { size, rgba })
+            if probe {
+                let icc = Owned::new(CGColorSpaceCopyICCData(space)).and_then(|data| {
+                    let n = usize::try_from(CFDataGetLength(data.0)).ok()?;
+                    (1..=16 << 20).contains(&n).then(|| {
+                        std::sync::Arc::from(std::slice::from_raw_parts(
+                            CFDataGetBytePtr(data.0),
+                            n,
+                        ))
+                    })
+                });
+                return Some((
+                    Small {
+                        size: original,
+                        rgba: Vec::new(),
+                    },
+                    icc,
+                ));
+            }
+            Some((Small { size, rgba }, None))
         }
     }
 }
 
 #[cfg(not(any(windows, target_vendor = "apple")))]
 mod system {
-    pub(super) fn decoded(_: &std::path::Path, _: Option<[u32; 2]>) -> Option<super::Small> {
+    pub(super) fn decoded(
+        _: &std::path::Path,
+        _: Option<[u32; 2]>,
+        _: bool,
+        _: bool,
+    ) -> Option<super::Picture> {
         None
     }
 }
