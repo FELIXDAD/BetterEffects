@@ -1,0 +1,16 @@
+mac: of d2f6a09fd7f7ed0bfaac0ff89c0c7ca773e491c7 (Merge render/too-large-is-drawn-coarser into next/0.2.12 (#3230: a picture large), 08:31 UTC
+ok 440s clippy
+ok 53s  -p bae-platform: 59 passed, 0 failed, 1 ignored
+ok 302s  -p bae-text: 114 passed, 0 failed, 1 ignored
+ok 38s  -p xtask: 52 passed, 0 failed, 0 ignored
+ok 70s  -p bae-aex --lib: 90 passed, 0 failed, 4 ignored
+ok 108s  -p bae-aex-host --lib: 102 passed, 0 failed, 1 ignored
+ok 186s  -p bae-ui --lib: 225 passed, 0 failed, 0 ignored
+ok 455s  -p bae-ui-motion --lib: 1204 passed, 0 failed, 21 ignored
+ok 1117s  -p bae-shell --lib: 743 passed, 0 failed, 21 ignored
+ok 97s  -p bae-package: 44 passed, 0 failed, 0 ignored
+ok 56s  -p bae-plugin: 84 passed, 0 failed, 2 ignored
+ok 34s  -p bae-aex-runner --examples: 0 passed, 0 failed, 0 ignored
+ok 22s  -p bae-aex-runner --lib: 195 passed, 0 failed, 3 ignored
+ok 34s  -p bae-aex-runner --test asleep: 1 passed, 0 failed, 0 ignored
+mac: done, 50 minutes, 09:21 UTC

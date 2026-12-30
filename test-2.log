@@ -1,0 +1,229 @@
+warning: unused variable: `now`
+    --> crates/bae-render/src/export.rs:2835:33
+     |
+2835 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates/bae-render/src/export.rs:2835:45
+     |
+2835 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates/bae-render/src/color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates/bae-render/src/color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates/bae-render/src/source.rs:238:19
+    |
+180 | impl GpuImage {
+    | ------------- method in this implementation
+...
+238 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates/bae-render/src/source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 40s
+     Running unittests src/lib.rs (target/debug/build/bae-text/ef7558c6b2ed398d/out/bae_text-ef7558c6b2ed398d)
+
+running 46 tests
+test animator::tests::blur_is_as_strong_as_ae ... ok
+test animator::tests::character_value_is_reached_through_the_characters_between ... ok
+test animator::tests::symbols_offset_among_themselves ... ok
+test animator::tests::character_offset_and_value_follow_adobes_examples ... ok
+test animator::tests::what_is_off_is_as_if_it_were_not_there ... ok
+test blur::tests::a_dot_blurs_into_a_symmetric_bell ... ok
+test fonts::tests::a_character_is_drawn_with_the_next_font_that_has_it ... ok
+test blur::tests::tiled_blurs_match_scalar_pixels_on_both_axes ... ok
+test fonts::details::tests::faces_are_described_as_after_effects_does ... ok
+test fonts::tests::chinese_names_prefer_simplified ... ok
+test fonts::tests::empty_collection_reports_missing ... ok
+test fonts::tests::a_rescan_reaches_font_systems_in_use ... ok
+test fonts::tests::fonts_have_after_effects_script_and_outlines ... ok
+test fonts::tests::squash_ignores_case_spaces_and_dashes ... ok
+test fonts::tests::variable_fonts_list_their_axes ... ok
+test fonts::unlisted::tests::families_go_by_their_names_in_other_languages_too ... ok
+test fonts::tests::installed_fonts_are_found_by_the_names_in_their_files ... ok
+test layout::tests::a_stretched_character_in_3d_is_blurred_at_its_size ... ok
+test layout::tests::bounds_from_kept_glyph_bounds_are_the_outlines_bounds ... ok
+test layout::tests::display_text_normalises_breaks_and_caps ... ok
+test layout::tests::empty_text_lays_out_nothing ... ok
+test layout::tests::hindi_digits_and_line_join ... ok
+test layout::tests::justification_tokens ... ok
+test layout::tests::paint_and_box ... ok
+test look::tests::a_bitmap_without_colours_is_no_picture ... ok
+test look::tests::a_font_with_bitmaps_is_drawn_by_its_outlines ... ok
+test look::tests::animated_text_costs ... ignored, benchmark
+test look::tests::characters_nothing_draws_are_named_with_their_font ... ok
+test look::tests::the_bitmap_fonts_of_windows_are_drawn_by_their_outlines ... ok
+test fonts::unlisted::tests::fonts_in_a_folder_are_found_beside_the_installed_ones ... ok
+test outline::tests::characters_keep_their_contours_in_text_order ... ok
+test outline::tests::contours_turn_as_in_ae ... ok
+test outline::tests::forced_text_is_spread_from_the_start_of_the_path ... ok
+test path::tests::a_character_goes_as_the_curve_does_there ... ok
+test path::tests::a_tracked_character_stands_on_its_own_middle ... ok
+test path::tests::animators_go_along_the_path ... ok
+test path::tests::margins_and_force_alignment_follow_ae ... ok
+test path::tests::measures_and_samples_paths ... ok
+test render::fragment_tests::characters_blend_with_those_before_them ... ok
+test named::tests::characters_are_under_fonts_that_have_them ... ok
+test render::fragment_tests::styled_text_has_no_fragment ... ok
+test render::outline_tests::letters_give_their_bezier_paths ... ok
+test render::outline_tests::letters_give_their_outlines ... ok
+test render::fragment_tests::the_appended_fragment_is_the_drawn_encoding ... ok
+test render::placeholder_tests::the_name_is_written_in_the_box ... ok
+test fonts::tests::a_familys_name_becomes_a_postscript_name ... ok
+
+test result: ok. 45 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.82s
+
+     Running tests/ae_layouts.rs (target/debug/build/bae-text/e7d75feeec9a3656/out/ae_layouts-e7d75feeec9a3656)
+
+running 4 tests
+test a_line_without_spaces_fills_its_box ... ok
+test lines_are_where_after_effects_puts_them ... ok
+test optical_kerning_is_near_after_effects ... ok
+test wide_characters_are_kerned_as_after_effects_does ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+     Running tests/ae_styles.rs (target/debug/build/bae-text/c629aa55280c3f7d/out/ae_styles-c629aa55280c3f7d)
+
+running 1 test
+test styled_text_is_as_large_and_where_ae_has_it ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/animators.rs (target/debug/build/bae-text/6dfc7756a239d14f/out/animators-6dfc7756a239d14f)
+
+running 14 tests
+test an_expression_selector_replaces_the_selection_above ... ok
+test animated_layouts_of_a_kept_shape_are_the_ones_shaped_anew ... ok
+test font_axes_go_to_their_number_as_in_after_effects ... ok
+test animators_bring_out_a_fill_or_stroke_that_is_off ... ok
+test font_axis_offsets_reshape_the_selected_characters ... ok
+test line_anchor_keeps_its_share_of_the_line_in_place ... ok
+test replaced_characters_sit_in_the_room_of_the_original ... ok
+test rotation_scale_color_and_balanced_tracking ... ok
+test square_position_and_opacity_match_ae_frames ... ok
+test square_units_offset_reversal_and_add ... ok
+test tracking_grows_justified_lines_from_their_middle ... ok
+test tracking_type_and_alignment_place_the_space_as_ae_does ... ok
+test transform_colour_stroke_and_line_spacing_properties ... ok
+test anchor_point_grouping_matches_ae ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+
+     Running tests/cpu.rs (target/debug/build/bae-text/c1d6c9074418274e/out/cpu-c1d6c9074418274e)
+
+running 5 tests
+test cpu_backend_draws_text ... ok
+test a_wide_stroke_leaves_no_hole_in_a_letter ... ok
+test character_opacity_composites_fill_and_stroke_together ... ok
+test cpu_text_matches_vello_on_hardware_adapters ... ok
+test fill_and_stroke_order_and_no_fill ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.07s
+
+     Running tests/font_fallback.rs (target/debug/build/bae-text/9a78307d45761641/out/font_fallback-9a78307d45761641)
+
+running 3 tests
+test a_damaged_font_is_not_used ... ok
+test missing_fonts_draw_with_the_faces_that_have_the_glyphs ... ok
+test what_skia_lacks_is_regular ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+     Running tests/fonts_later.rs (target/debug/build/bae-text/05e8c7e4554f23bc/out/fonts_later-05e8c7e4554f23bc)
+
+running 1 test
+test a_font_that_is_not_read_yet_is_not_waited_for ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running tests/gpu.rs (target/debug/build/bae-text/2fe1f976752c79a6/out/gpu-2fe1f976752c79a6)
+
+running 16 tests
+test a_stroke_is_as_wide_on_a_stretched_character ... ok
+test animated_blur_softens_the_selected_characters ... ok
+test a_font_with_bitmaps_draws_as_without_them ... ok
+test animated_characters_leave_no_copies ... ok
+test character_scales_stretch_the_drawn_text ... ok
+test a_mask_leaves_the_characters_in_3d ... ok
+test chinese_text_renders_above_the_baseline ... ok
+test evaluated_text_layer_reaches_the_provider ... ok
+test font_axis_weight_thickens_the_selected_characters ... ok
+test faux_bold_is_as_thick_as_in_after_effects ... ok
+test placed_glyphs_reuse_only_matching_coverage ... ok
+test per_character_3d_turns_each_character_in_3d ... ok
+test provider_lays_out_documents_and_caches_by_hash ... ok
+test stroke_and_faux_bold_add_ink ... ok
+test enormous_text_casts_its_shadow ... ok
+test text_that_is_too_much_for_one_render_is_all_there ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.90s
+
+     Running tests/layout.rs (target/debug/build/bae-text/baecea63a05f65b0/out/layout-baecea63a05f65b0)
+
+running 21 tests
+test box_first_baseline_uses_the_largest_nominal_ascender_on_the_first_line ... ok
+test a_box_shows_the_lines_whose_baselines_fit ... ok
+test all_caps_keeps_character_indices ... ok
+test centred_paragraph_lines_centre_in_the_box ... ok
+test chinese_after_latin_text_is_drawn_with_a_chinese_font ... ok
+test chinese_falls_back_to_a_system_cjk_font ... ok
+test chinese_paragraph_text_wraps_with_kinsoku ... ok
+test horizontal_and_vertical_scale_stretch_the_glyphs ... ok
+test mixed_styles_share_a_line_and_paragraphs_have_independent_margins ... ok
+test pair_kerning_is_what_the_font_has ... ok
+test installed_fonts_have_files_and_project_fonts_are_added ... ok
+test point_text_alignment_and_lines ... ok
+test postscript_outlines_are_as_large_as_in_ae ... ok
+test provider_measures_text_and_shapes_for_expressions ... ok
+test source_rect_grows_by_the_whole_stroke_width ... ok
+test system_fonts_are_enumerated_and_matched_by_postscript_name ... ok
+test tracking_widens_lines_but_not_their_trailing_edge ... ok
+test vertical_columns_keep_punctuation_and_combined_digits_together ... ok
+test vertical_columns_show_when_they_fit ... ok
+test vertical_point_tracking_leading_shift_and_roman_alignment ... ok
+test vertical_text_stands_where_ae_puts_it ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s
+
+     Running tests/named_instances.rs (target/debug/build/bae-text/c791b88eb6a4dcd9/out/named_instances-c791b88eb6a4dcd9)
+
+running 4 tests
+test a_familys_faces_are_its_instances ... ok
+test instances_are_as_wide_and_as_large_as_in_after_effects ... ok
+test places_on_the_axes_have_names ... ok
+test every_instance_is_found_by_its_name ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.60s
+
+   Doc-tests bae_text
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
