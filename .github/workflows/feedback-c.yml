@@ -1,0 +1,55 @@
+name: Windows desktop checks
+on:
+  push:
+    branches: [tmp/feedback-c-scroll]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 16
+          persist-credentials: false
+      - run: |
+          rustup show
+          try { Set-DisplayResolution -Width 2560 -Height 1440 -Force } catch { Set-DisplayResolution -Width 1920 -Height 1080 -Force }
+          Get-DisplayResolution
+          pip install pillow comtypes --quiet
+      - name: Window menu before any project or panel
+        run: |
+          curl.exe -fL https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.12/BAE-0.2.12-x86_64-windows.zip -o old.zip
+          if ((Get-FileHash old.zip).Hash -ne "a20bdff94b4296983a2b973610de5f8692a8acac78e707259b7ae54ca88fda65") { throw "hash" }
+          Expand-Archive -LiteralPath old.zip -DestinationPath program
+          python probe_plugin.py
+          New-Item -ItemType Directory -Path probe/src
+          Copy-Item crates/bae-aex-runner/examples/stays.rs probe/src/lib.rs
+          @(
+            '[workspace]',
+            '[package]',
+            'name = "stays"',
+            'version = "0.1.0"',
+            'edition = "2024"',
+            '[lib]',
+            'crate-type = ["cdylib"]',
+            '[dependencies]',
+            'after-effects-sys = "=0.4.0"',
+            'windows-sys = {version = "=0.61.2", features = ["Win32_Foundation","Win32_Graphics_Gdi","Win32_UI_HiDpi","Win32_UI_Input_KeyboardAndMouse","Win32_UI_WindowsAndMessaging"]}'
+          ) | Set-Content probe/Cargo.toml
+          cargo build --manifest-path probe/Cargo.toml --target-dir target
+          if (!$?) { exit 1 }
+          python -u menu_window.py program/bae.exe target/debug/stays.dll menuShots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menu-start
+          path: |
+            menuShots/*.png
+            menuShots/*.txt
+          retention-days: 3
