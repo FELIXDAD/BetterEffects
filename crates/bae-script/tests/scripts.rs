@@ -5983,24 +5983,6 @@ fn markers_of_stretched_layers_are_as_long_as_in_the_comp() {
     );
 }
 
-#[test]
-fn the_folder_just_created_is_active_without_closing_the_viewer() {
-    let mut fx = Fx::new();
-    let result = fx.ok(r#"
-        var p=app.project, c=p.items.addComp("Composition",100,100,1,1,24);
-        c.openInViewer();
-        var f=p.items.addFolder("RootFolder");
-        var first=p.activeItem===f;
-        var child=f.items.addFolder("Child");
-        var nested=p.activeItem===child;
-        child.parentFolder=p.rootFolder;
-        var moved=p.activeItem===child;
-        c.openInViewer();
-        [first,nested,moved,p.activeItem===c]
-    "#);
-    assert_eq!(result, json!([true, true, true, true]));
-}
-
 macro_rules! resource_case {
     ($name:ident, $body:expr, $check:expr) => {
         #[test]

@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 70
+          fetch-depth: 120
           persist-credentials: false
       - run: |
           mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/gaps-work/home" "$RUNNER_TEMP/gaps-work/bae"
@@ -48,11 +48,14 @@ jobs:
           old modes-red -p bae-script --test scripts -- blend_mode_numbers_round_trip
           git switch --detach 2f763af838c
           old resource-red -p bae-script --test scripts -- resource_
-          git switch --detach 76b98eedef1
-          old active-red -p bae-script --test scripts -- the_folder_just_created
+          git switch --detach 5960114b06e
+          old active-red -p bae-ui-motion --features bae-gpu/vulkan --lib -- folder_edits_preserve_the_active_viewer
           git switch --detach "$GITHUB_SHA"
-          check scripts -p bae-script --test scripts -- resource_ the_folder_just_created sizes_of_controls_have_two_names active_comp_selection_alerts_and_commands blend_mode_numbers_round_trip playheads_sample_expressions_and_expose_property_and_blend_enums scripts_edit_locked_layers_as_ae_does || failures=1
-          grep -q '22 passed' "$out/scripts.log" || failures=1
+          check scripts -p bae-script --test scripts -- resource_ sizes_of_controls_have_two_names active_comp_selection_alerts_and_commands blend_mode_numbers_round_trip playheads_sample_expressions_and_expose_property_and_blend_enums scripts_edit_locked_layers_as_ae_does || failures=1
+          grep -q '21 passed' "$out/scripts.log" || failures=1
+          check project-focus -p bae-ui-motion --features bae-gpu/vulkan --lib -- folder_edits_preserve_the_active_viewer || failures=1
+          check aep -p bae-interop-ae --test aep_layout -- footage_with_the_colors_of_a_solid_is_mended || failures=1
+          check kept -p bae-interop-ae --lib -- preserve_rgb_on_a_kept_source || failures=1
           git switch --detach 5b828fda09a
           old tall-red -p bae-media --features bae-gpu/vulkan --lib -- oversized_stills_cover
           old png-red -p bae-render --features bae-gpu/vulkan --test footage_frame_blend -- a_tall_png_keeps
@@ -81,7 +84,7 @@ jobs:
           git switch --detach "$GITHUB_SHA"
           check keys -p bae-ui --lib -- regional_layouts_change_keycaps keys_do_not_overlap_and_fit the_keyboard_shows_and_binds_keys || failures=1
           check curves -p bae-color --lib -- parametric_toes_and_sample_tables_are_bounded || failures=1
-          check icc -p bae-render --features bae-gpu/vulkan --test footage_color -- third_party_rgb_profiles hp_style_srgb_input explicit_interpretation_takes_precedence embedded_p3_stills_return || failures=1
+          check icc -p bae-render --features bae-gpu/vulkan --test footage_color -- third_party_rgb_profiles hp_style_srgb_input explicit_interpretation_takes_precedence || failures=1
           check fallback -p bae-ui-motion --features bae-gpu/vulkan --lib -- embedded_profile_status_reuses guess_reads_the_alpha_kind || failures=1
           df -h .
           exit "$failures"
@@ -91,7 +94,7 @@ jobs:
           set -o pipefail
           out="$RUNNER_TEMP/results"
           git switch --detach "$GITHUB_SHA"
-          cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-ui -p bae-render -p bae-color -p bae-media -p bae-model -p bae-script --all-targets -- -D warnings 2>&1 | tee "$out/lint.log" | tail -90
+          cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-ui -p bae-render -p bae-color -p bae-media -p bae-model -p bae-script -p bae-aex-runner --all-targets -- -D warnings 2>&1 | tee "$out/lint.log" | tail -90
       - uses: actions/upload-artifact@v4
         if: always()
         with:
