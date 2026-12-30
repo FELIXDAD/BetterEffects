@@ -1,0 +1,16 @@
+linux: of 0e346e6d3754f2ed4e79ed26c8dfffbb0439e3d2 (Merge shapes/toolbar-gradient into next/0.2.12 (#3235: gradients and blending mo), 08:48 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.095s
+ok tools/git: Ran 8 tests in 2.370s
+ok tools/merge-train: Ran 70 tests in 18.701s
+ok tools/progress-web: Ran 15 tests in 6.623s
+ok 243s clippy
+ok 163s  -p bae-motion: 284 passed, 0 failed, 1 ignored
+ok 135s  -p bae-interop-ae: 346 passed, 0 failed, 0 ignored
+ok 96s  -p bae-model: 248 passed, 0 failed, 1 ignored
+ok 53s  -p bae-anim: 233 passed, 0 failed, 1 ignored
+ok 71s  -p bae-script: 157 passed, 0 failed, 1 ignored
+ok 194s  -p bae-host: 34 passed, 0 failed, 0 ignored
+ok 113s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 4s  -p bae-package: 44 passed, 0 failed, 0 ignored
+linux: done, 18 minutes, 09:07 UTC

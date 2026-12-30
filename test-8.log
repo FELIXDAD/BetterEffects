@@ -1,0 +1,81 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.80s
+     Running unittests src/lib.rs (target/debug/build/bae-package/b076f344d412906f/out/bae_package-b076f344d412906f)
+
+running 10 tests
+test fonts::tests::fs_type_permissions ... ok
+test fonts::tests::system_fonts_are_recognized ... ok
+test fonts::tests::reads_fs_type_and_postscript_name ... ok
+test pack::tests::sanitizing ... ok
+test pack::tests::names_are_unique_and_shared_sources_reuse_them ... ok
+test packet::tests::who_and_when_go_what_scripts_keep_stays ... ok
+test sequence::tests::numbering ... ok
+test sequence::tests::package_members ... ok
+test companions::tests::a_model_names_its_textures ... ok
+test container::tests::an_entry_goes_on_in_the_package_opened_again ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/fonts.rs (target/debug/build/bae-package/13e92939abda7608/out/fonts-13e92939abda7608)
+
+running 5 tests
+test a_saved_baez_holds_the_fonts_that_may_go ... ok
+test collected_folders_carry_their_fonts ... ok
+test a_font_only_the_package_has_goes_along_again ... ok
+test packs_the_fonts_the_license_allows_and_reports_the_rest ... ok
+test recording_fonts_packs_none_but_still_reports_missing_ones ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/pack.rs (target/debug/build/bae-package/b715a1edd3cb49e0/out/pack-b715a1edd3cb49e0)
+
+running 20 tests
+test assets_sharing_files_are_packed_once ... ok
+test a_saved_baez_holds_everything_the_project_shows ... ok
+test a_saved_baez_unpacks_with_its_footage ... ok
+test collects_used_unused_fonts_through_nested_comps ... ok
+test baez_opens_complete_after_the_originals_are_moved ... ok
+test collect_files_writes_a_project_folder ... ok
+test commands_pack_scan_collect_unpack ... ok
+test footage_of_two_people_stays_in_the_package ... ok
+test a_package_says_nothing_about_the_computer_it_was_made_on ... ok
+test of_several_files_with_the_name_only_a_certain_one_is_taken ... ok
+test others_are_found_where_only_names_or_relative_paths_are_known ... ok
+test path_mappings_and_packages_resolve_before_search ... ok
+test nearby_project_and_share_paths_require_one_unambiguous_source ... ok
+test relink_finds_the_other_moved_assets ... ok
+test packing_keeps_the_manifest_fields ... ok
+test repacking_an_opened_package_needs_no_originals ... ok
+test set_files_writes_where_the_winning_opinion_is ... ok
+test saving_a_baez_again_copies_only_what_changed ... ok
+test stage_only_source_works_for_unsaved_projects ... ok
+test scope_unused_and_missing_options ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/places.rs (target/debug/build/bae-package/2bc3771cd2b2161e/out/places-2bc3771cd2b2161e)
+
+running 2 tests
+test a_bae_says_where_its_footage_is_from_itself ... ok
+test a_baez_never_says_where_its_footage_was ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/trim.rs (target/debug/build/bae-package/4f38104062a503c3/out/trim-4f38104062a503c3)
+
+running 7 tests
+test the_pack_command_trims_with_the_installed_trimmer ... ok
+test a_cut_that_is_not_smaller_packs_the_whole_movie_and_says_so ... ok
+test sequences_keep_only_their_used_frames ... ok
+test trimmed_references_never_fall_back_to_the_untrimmed_original ... ok
+test movies_are_cut_to_the_hull_of_their_uses ... ok
+test whatever_cannot_be_followed_stays_whole ... ok
+test time_remap_and_nested_comps_widen_the_range ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests bae_package
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
