@@ -1429,6 +1429,11 @@ impl RunState<'_, '_, '_> {
             "inPoint" => {
                 let to = Time(flicks(value.as_f64().ok_or("expected seconds")?).0);
                 let was = query::layer_timing(self.stage(), &path);
+                // Of a layer that goes backwards it is the later end.
+                if was.stretch < 0.0 {
+                    let params = json!({ "layers": [&path], "out_point": to });
+                    return self.invoke("layer.trim", params);
+                }
                 let long = was.out_point - was.in_point;
                 let moved = was.start_time + Time((to.0 as f64 * was.stretch / 100.0) as i64) + long;
                 // (A layer that ends before it starts, BAE has not.)
@@ -1440,7 +1445,9 @@ impl RunState<'_, '_, '_> {
             }
             "outPoint" => {
                 let t = flicks(value.as_f64().ok_or("expected seconds")?);
-                self.invoke("layer.trim", json!({ "layers": [&path], "out_point": t }))
+                let backwards = query::layer_timing(self.stage(), &path).stretch < 0.0;
+                let end = if backwards { "in_point" } else { "out_point" };
+                self.invoke("layer.trim", json!({ "layers": [&path], end: t }))
             }
             "startTime" => {
                 let old = query::layer_timing(self.stage(), &path).start_time;

@@ -131,19 +131,13 @@ pub(crate) fn install(app: &mut bae_app::AppBuilder, desktop: Desktop) {
     app.insert_resource(reqs.clone());
     let menus = Menus::of(app);
     app.insert_resource(menus);
-    let menus = Menus::of(app);
-    let actions: Arc<dyn ActionHandler> = Arc::new(Actions {
-        desktop,
-        reqs,
-        menus,
-    });
+    let actions: Arc<dyn ActionHandler> = Arc::new(Actions { desktop, reqs });
     let _ = app.register_arc("bae.script.application", actions);
 }
 
 struct Actions {
     desktop: Desktop,
     reqs: Requests,
-    menus: Menus,
 }
 /// The menu items and what the menu bar looks at to grey them, so `executeCommand` and Quick
 /// Apply run only what the user could click (an app resource).
@@ -235,13 +229,6 @@ impl Actions {
                     op,
                     args,
                 )))
-            }
-            Some("menu") => {
-                let id = args["id"].as_u64().ok_or("expected menu command id")?;
-                if let Some(menu) = self.menus.chosen(cx.stage, cx.resources, id, w.step) {
-                    cx.invoke_with(&menu.id, menu.params);
-                }
-                Ok(Some(Value::Null))
             }
             Some("save") => {
                 let path = self.desktop.save_target(args)?;

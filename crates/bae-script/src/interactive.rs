@@ -115,7 +115,7 @@ struct Waiting {
     later: Vec<Value>,
 }
 
-/// What a script that let the window draw goes on with.
+/// What a script that let the window draw, or waited for a menu command, goes on with.
 struct Unfinished {
     report: crate::ScriptReport,
     output_bytes: usize,
@@ -472,9 +472,29 @@ impl ScriptWindows {
                     if tree["type"] != "application" {
                         window.behind = None;
                     }
+                    let menu = tree["args"]["id"].as_u64();
+                    let menu = menu.filter(|_| state.waits && tree["op"] == "menu");
                     window.tree = Arc::new(tree);
                     window.since = Instant::now();
                     script.undo.state = state.undo;
+                    // Whoever runs this does it now; the report is told at the script's end.
+                    if let Some(menu) = menu {
+                        let so_far = crate::ScriptReport {
+                            name: state.report.name.clone(),
+                            waits: Some(crate::Waits {
+                                menu,
+                                window: Some(window.id),
+                                step: script.undo.group,
+                            }),
+                            ..Default::default()
+                        };
+                        script.unfinished = Some(Unfinished {
+                            report: std::mem::replace(&mut state.report, so_far),
+                            output_bytes: state.output_bytes,
+                            versions: state.versions(),
+                            at: Instant::now(),
+                        });
+                    }
                     self.wait(script);
                     return error.map_or(Ok(json!(null)), Err);
                 }

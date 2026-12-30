@@ -564,8 +564,8 @@ impl Gui {
             _ => {
                 // As `Shell::dispatch`: a failure is explained in the status bar
                 // until the next change.
-                let ran = match crate::script_commands::is_of_session(&inv) {
-                    true => self.run_session_script(inv.params.clone(), false).0,
+                let ran = match crate::script_commands::runs_script(&inv) {
+                    true => self.run_script(inv.params.clone(), false).0,
                     false => self.doc.run(&inv),
                 };
                 let outcome = match ran {
@@ -604,7 +604,7 @@ impl Gui {
     }
 
     /// As `Shell::run_session_script`: `in_page` as an extension's page does it.
-    pub fn run_session_script(
+    pub fn run_script(
         &mut self,
         params: serde_json::Value,
         in_page: bool,

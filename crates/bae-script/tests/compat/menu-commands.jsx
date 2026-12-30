@@ -36,7 +36,8 @@ function told(c, before) {
     else { for (k in f) if (k !== "at" && f[k] !== before[i][1][k]) d.push(k + " " + before[i][1][k] + " > " + f[k]); if (d.length) o.push(called(now[j][0]) + " {" + d.join(", ") + "}"); }
   }
   var order = []; for (j = 0; j < now.length; j++) order.push(called(now[j][0])); o.push("order " + order.join("/"));
-  var s = [], L = c.selectedLayers, P = c.selectedProperties; for (i = 0; i < L.length; i++) s.push(called(L[i])); for (i = 0; i < P.length; i++) { var q = P[i], n = brief(q); try { if (q.selectedKeys && q.selectedKeys.length) n += "[" + q.selectedKeys.join(",") + "]"; } catch (e) {} s.push("." + n); }
+  var s = [], L = c.selectedLayers, P = c.selectedProperties; for (i = 0; i < L.length; i++) s.push(called(L[i])); var props = []; for (i = 0; i < P.length; i++) { var q = P[i], n = brief(q); try { if (q.selectedKeys && q.selectedKeys.length) n += "[" + q.selectedKeys.join(",") + "]"; } catch (e) {} props.push("." + n); }
+  s = s.concat(props.sort());
   o.push("selected " + s.join(" "));
   return o.join(" | ");
 }

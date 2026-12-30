@@ -1,5 +1,5 @@
-//! Scripts of a session in the shell: what they choose from the menus is done before they go
-//! on ([`crate::script_commands`]).
+//! Scripts in the shell: what they choose from the menus is done before they go on
+//! ([`crate::script_commands`]).
 
 use super::*;
 use crate::script_commands::{self, Host};
@@ -41,13 +41,13 @@ impl Host for ForScript<'_> {
 }
 
 impl Shell {
-    /// [`Self::run_watched`]; a script in a session with the menu commands it chooses.
+    /// [`Self::run_watched`]; a script with the menu commands it chooses.
     pub(super) fn run_to_its_end(
         &mut self,
         event_loop: &ActiveEventLoop,
         inv: &mut Invocation,
     ) -> Outcome {
-        if !script_commands::is_of_session(inv) {
+        if !script_commands::runs_script(inv) {
             return self.run_watched(inv).0;
         }
         let mut host = ForScript {

@@ -2268,7 +2268,7 @@ fn camera_settings_target(stage: &bae_model::Stage, session: &SharedSession) -> 
 }
 
 /// Position's row of `layers` becomes those of its dimensions, or they become Position's:
-/// what was selected of it still is (AE, the last dimension first).
+/// what was selected of it still is (AE).
 fn separate_selected(
     stage: &bae_model::Stage,
     s: &mut crate::session::Session,
@@ -2277,9 +2277,9 @@ fn separate_selected(
 ) {
     const POSITION: &str = "transform:position";
     const PARTS: [&str; 3] = [
-        "transform:position_z",
-        "transform:position_y",
         "transform:position_x",
+        "transform:position_y",
+        "transform:position_z",
     ];
     let mut now: Vec<(PrimPath, String)> = Vec::new();
     for (path, attr) in std::mem::take(&mut s.selected_props) {
@@ -2288,7 +2288,7 @@ fn separate_selected(
             false => &[&attr],
             true if !separated => &[POSITION],
             true if switch_on(stage, &path, "three_d") => &PARTS,
-            true => &PARTS[1..],
+            true => &PARTS[..2],
         };
         for row in rows {
             let row = (path.clone(), (*row).to_owned());

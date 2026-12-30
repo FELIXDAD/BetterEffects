@@ -479,7 +479,7 @@ fn undo_by_script_is_done_before_the_script_goes_on() {
     "#;
     let mut page = |source: &str| {
         let params = json!({"session": "main", "source": source});
-        let report = h.state_mut().run_session_script(params, true).1;
+        let report = h.state_mut().run_script(params, true).1;
         assert_eq!(
             report["error"],
             serde_json::Value::Null,
@@ -517,7 +517,7 @@ fn menu_commands_by_script_do_what_they_do_in_after_effects() {
     let source = include_str!("../../../../crates/bae-script/tests/compat/menu-commands.jsx");
     let expected = include_str!("../../../../crates/bae-script/tests/compat/menu-commands.ae.txt");
     let params = json!({"session": "main", "source": source, "time_limit": PATIENCE.as_secs()});
-    let report = h.state_mut().run_session_script(params, true).1;
+    let report = h.state_mut().run_script(params, true).1;
     assert_eq!(report["error"], serde_json::Value::Null, "{report}");
     let said = report["result"].as_str().unwrap_or_default();
     let other: Vec<String> = expected

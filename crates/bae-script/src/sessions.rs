@@ -259,7 +259,11 @@ impl ScriptSessions {
         let step = state.step();
         let so_far = ScriptReport {
             name: state.report.name.clone(),
-            waits: Some(Waits { menu, step }),
+            waits: Some(Waits {
+                menu,
+                window: None,
+                step,
+            }),
             ..ScriptReport::default()
         };
         let waiting = Waiting {

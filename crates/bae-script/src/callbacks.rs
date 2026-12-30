@@ -662,56 +662,61 @@ fn functions_of_an_earlier_run_are_called() {
     COLLECT_ALWAYS.store(false, Ordering::Relaxed);
 }
 
-/// A session's script waits for the menu command it chose and goes on with what that did, in
-/// one undo step; what it told before is in the report at its end. Who does not say that it
-/// does such commands gets them after the run.
+/// A script waits for the menu command it chose and goes on with what that did, in one undo
+/// step; what it told before is in the report at its end. Who does not say that it does such
+/// commands gets those of a session after the run.
 #[test]
-fn a_session_waits_for_its_menu_command() {
+fn a_script_waits_for_its_menu_command() {
     let _turn = COLLECTING.read().unwrap_or_else(|e| e.into_inner());
     let mut desk = Desk::new(false);
     let source = "alert('begun'); app.beginUndoGroup('Both'); var before = app.project.numItems;
         app.project.items.addComp('Mine', 100, 100, 1, 1, 25); app.executeCommand(7);
         var after = app.project.numItems; alert('goes on'); app.endUndoGroup(); before + ' ' + after";
-    let mut params = json!({"source": source, "session": "main", "waits": true});
-    let report = desk.run(params.clone());
-    let waits = report.waits.expect("it waits");
-    assert_eq!((waits.menu, report.alerts.len()), (7, 0));
-    // Nothing else runs in its engine meanwhile.
-    let other = desk.run(json!({"source": "1", "session": "main"}));
-    assert!(
-        other
-            .error
-            .is_some_and(|e| e.contains("waits for a menu command"))
-    );
-    // The command, as part of the script's step.
-    let author = AuthorId::new("user:test").unwrap();
-    desk.stage
-        .transact(&author, "New Comp", |tx| {
-            tx.join_undo_group(waits.step);
-            let env = ScriptEnv {
-                commands: &|id| desk.commands.get(id).cloned(),
-                effects: &|_| None,
-                active_comp: None,
-                selected_layers: Vec::new(),
-                time: Time::ZERO,
-                time_limit: None,
-                view: None,
-            };
-            let made = "app.project.items.addComp('Of the menu', 100, 100, 1, 1, 25);";
-            Ok::<_, CommandError>(run_in(tx, &env, "menu", made))
-        })
-        .unwrap();
-    assert_eq!(desk.comps(), 2);
-    params.as_object_mut().unwrap().remove("source");
-    params["goes_on"] = json!(true);
-    let report = desk.run(params);
-    assert_eq!((report.error, report.waits), (None, None));
-    assert_eq!(report.result, "0 2");
-    assert_eq!(report.alerts, ["begun", "goes on"]);
-    assert_eq!(report.undo_group.as_deref(), Some("Both"));
-    assert!(desk.undo());
-    assert_eq!(desk.comps(), 0);
-    assert!(!desk.undo());
+    for how in [
+        json!({"source": source, "session": "main", "waits": true}),
+        json!({"source": source, "interactive": true, "waits": true}),
+    ] {
+        let mut params = how.clone();
+        let report = desk.run(params.clone());
+        let waits = report.waits.expect("it waits");
+        assert_eq!((waits.menu, report.alerts.len()), (7, 0));
+        assert_eq!(waits.window.is_some(), how["session"].is_null());
+        if waits.window.is_none() {
+            // Nothing else runs in its engine meanwhile.
+            let other = desk.run(json!({"source": "1", "session": "main"}));
+            let error = other.error.unwrap_or_default();
+            assert!(error.contains("waits for a menu command"), "{error}");
+        }
+        // The command, as part of the script's step.
+        let author = AuthorId::new("user:test").unwrap();
+        desk.stage
+            .transact(&author, "New Comp", |tx| {
+                tx.join_undo_group(waits.step);
+                let env = ScriptEnv {
+                    commands: &|id| desk.commands.get(id).cloned(),
+                    effects: &|_| None,
+                    active_comp: None,
+                    selected_layers: Vec::new(),
+                    time: Time::ZERO,
+                    time_limit: None,
+                    view: None,
+                };
+                let made = "app.project.items.addComp('Of the menu', 100, 100, 1, 1, 25);";
+                Ok::<_, CommandError>(run_in(tx, &env, "menu", made))
+            })
+            .unwrap();
+        assert_eq!(desk.comps(), 2);
+        waits.goes_on(&mut params);
+        let report = desk.run(params);
+        assert_eq!((report.error, report.waits), (None, None));
+        assert_eq!(report.result, "0 2");
+        assert_eq!(report.alerts, ["begun", "goes on"]);
+        assert_eq!(report.undo_group.as_deref(), Some("Both"));
+        assert!(desk.windows.windows().is_empty());
+        assert!(desk.undo());
+        assert_eq!(desk.comps(), 0);
+        assert!(!desk.undo());
+    }
 
     let report = desk.run(json!({"source": source, "session": "main"}));
     assert_eq!((report.error, report.waits), (None, None));

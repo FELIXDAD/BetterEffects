@@ -101,16 +101,34 @@ pub struct ScriptReport {
     pub waits: Option<Waits>,
 }
 
-/// The menu command a session's script chose (`app.executeCommand`), as AE does it: at once,
-/// with the selection, the time and the comp the script has just set. Whoever runs the script
-/// does it and runs the same `script.run` again with [`RunScriptParams::goes_on`]: the script
-/// goes on and sees what the command did.
+/// The menu command a script chose (`app.executeCommand`), as AE does it: at once, with the
+/// selection, the time and the comp the script has just set. Whoever runs the script does it and
+/// has it go on ([`Waits::goes_on`]): the script sees what the command did.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Waits {
     /// Its number (`app.findMenuCommandId`).
     pub menu: u64,
+    /// The interactive run that waits; else it is a session's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
     /// The undo step it is part of.
     pub step: bae_model::UndoGroup,
+}
+
+impl Waits {
+    /// Turns the `script.run` parameters that ran the script into those with which it goes on.
+    pub fn goes_on(&self, params: &mut serde_json::Value) {
+        match self.window {
+            Some(id) => {
+                let done = serde_json::json!({ "value": null });
+                *params = serde_json::json!({ "window": id, "event": done, "waits": true });
+            }
+            None => {
+                params["source"] = "".into();
+                params["goes_on"] = true.into();
+            }
+        }
+    }
 }
 
 /// Looks up a command by id.
@@ -595,12 +613,13 @@ pub struct RunScriptParams {
     #[serde(default)]
     #[schemars(skip)]
     pub by_agent: bool,
-    /// Whoever runs this `session` does what its script waits for before anything else
-    /// ([`ScriptReport::waits`]). Else a menu command it chooses is done after the run.
+    /// Whoever runs this does what the script waits for before anything else
+    /// ([`ScriptReport::waits`]). Else a menu command a session chooses is done after the run,
+    /// and an interactive run waits for it in [`ScriptWindows::windows`].
     #[serde(default)]
     #[schemars(skip)]
     pub waits: bool,
-    /// What it waited for is done: the script goes on (`source` is not read).
+    /// What the session waited for is done: its script goes on (`source` is not read).
     #[serde(default)]
     #[schemars(skip)]
     pub goes_on: bool,

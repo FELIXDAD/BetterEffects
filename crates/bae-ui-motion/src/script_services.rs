@@ -225,6 +225,8 @@ struct State {
     /// The system's file and folder dialogs for scripts in a session (a CEP
     /// page's `evalScript`), once the app has a window (`use_file_picker`).
     picker: Mutex<Option<bae_ui::files::SharedFilePicker>>,
+    /// A script opened a comp in the viewer (`comp.openInViewer()`): its panel comes in front.
+    viewer_asked: std::sync::atomic::AtomicBool,
     /// The app's GPU, once it has one (`use_gpu`), and the renderer that
     /// draws what scripts' `sampleImage` reads.
     gpu: Mutex<Option<Arc<bae_gpu::GpuContext>>>,
@@ -327,6 +329,7 @@ impl Desktop {
             templates: Mutex::default(),
             project,
             picker: Mutex::default(),
+            viewer_asked: Default::default(),
             gpu: Mutex::default(),
             gpu_source: Mutex::default(),
             sampler: Mutex::default(),
@@ -622,6 +625,13 @@ impl Desktop {
     /// `project.close()`, a session's menu commands).
     pub fn use_actions(&self, run: impl Fn(bae_ui::Invocation) + Send + Sync + 'static) {
         *self.0.actions.lock().unwrap() = Some(Arc::new(run));
+    }
+
+    /// Whether a script opened a comp in the viewer since this was asked last. (Its panel
+    /// comes in front after the script, which is too late for a menu command it chooses.)
+    pub fn take_viewer_asked(&self) -> bool {
+        let asked = &self.0.viewer_asked;
+        asked.swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Scripts can open and save projects without the app's window: who calls this
@@ -1232,10 +1242,14 @@ impl bae_script::ScriptApplication for Desktop {
                     ))
                     .inspect_err(|_| drop(self.0.saves.lock().unwrap().pop_back()))
                 }
-                Some("openComp") => self.post(bae_ui::Invocation::with_params(
-                    bae_ui::action::ids::OPEN_PANEL,
-                    json!({"id": "composition"}),
-                )),
+                Some("openComp") => {
+                    let asked = &self.0.viewer_asked;
+                    asked.store(true, std::sync::atomic::Ordering::Relaxed);
+                    self.post(bae_ui::Invocation::with_params(
+                        bae_ui::action::ids::OPEN_PANEL,
+                        json!({"id": "composition"}),
+                    ))
+                }
                 Some("openLayer") => self.post(bae_ui::Invocation::with_params(
                     crate::actions::ids::OPEN_LAYER,
                     json!({"layer": args["args"]["layer"]}),

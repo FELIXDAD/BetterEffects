@@ -16,7 +16,7 @@
 3053 RotoBezier @mask: solid {masks Mask 1:13 4c;Mask 2:13 4c; > Mask 1:13r 4c;Mask 2:13 4c;} | order text/shape/solid/pre | selected solid .Mask 1 | comp 400x300 4 work 0+4 at 1
 2374 Closed @mask: order text/shape/solid/pre | selected solid .Mask 1 | comp 400x300 4 work 0+4 at 1
 3741 Group Shapes @groups: shape {contents Part 1(Shape - Rect;Graphic - Fill);Part 2(Shape - Rect;Graphic - Fill) > Group(Part 1(Shape - Rect;Graphic - Fill);Part 2(Shape - Rect;Graphic - Fill))} | order text/shape/solid/pre | selected shape .Group | comp 400x300 4 work 0+4 at 1
-3742 Ungroup Shapes @group: shape {contents Part 1(Shape - Rect;Graphic - Fill);Part 2(Shape - Rect;Graphic - Fill) > Shape - Rect;Graphic - Fill;Part 2(Shape - Rect;Graphic - Fill)} | order text/shape/solid/pre | selected shape .Shape - Rect .Graphic - Fill | comp 400x300 4 work 0+4 at 1
+3742 Ungroup Shapes @group: shape {contents Part 1(Shape - Rect;Graphic - Fill);Part 2(Shape - Rect;Graphic - Fill) > Shape - Rect;Graphic - Fill;Part 2(Shape - Rect;Graphic - Fill)} | order text/shape/solid/pre | selected shape .Graphic - Fill .Shape - Rect | comp 400x300 4 work 0+4 at 1
 2044 Draft @two: text {quality 4614 > 4613} | solid {quality 4614 > 4613} | order text/shape/solid/pre | selected text solid | comp 400x300 4 work 0+4 at 1
 2042 Wireframe @solid: solid {quality 4614 > 4612} | order text/shape/solid/pre | selected solid | comp 400x300 4 work 0+4 at 1
 10208 Bicubic @solid: solid {samplingQuality 4812 > 4813} | order text/shape/solid/pre | selected solid | comp 400x300 4 work 0+4 at 1
@@ -59,11 +59,11 @@
 4215 Exponential Scale @keys: solid {scale 3k 0=50,50,100/22 1=100,100,100/22 3=80,20,100/22 > 52k 0=50,50,100/22 3=80,20,100/22} | order text/shape/solid/pre | selected solid .Scale[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51] | comp 400x300 4 work 0+4 at 1
 3693 Time-Reverse Keyframes @keys: solid {scale 3k 0=50,50,100/22 1=100,100,100/22 3=80,20,100/22 > 3k 0=100,100,100/22 1=50,50,100/22 3=80,20,100/22} | order text/shape/solid/pre | selected solid .Scale[1,2] | comp 400x300 4 work 0+4 at 1
 2639 Convert Expression to Keyframes @opacity: solid {opacity 60 expr 50 + time * 10 true > 100k 0=50/33 3.96=89.6/33 expr 50 + time * 10 false} | order text/shape/solid/pre | selected solid .Opacity[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100] | comp 400x300 4 work 0+4 at 1
-3764 Separate Dimensions @position: solid {position 200,150,0 > 200,150,0 separated} | order text/shape/solid/pre | selected solid .Position_1 .Position_0 | comp 400x300 4 work 0+4 at 1
+3764 Separate Dimensions @position: solid {position 200,150,0 > 200,150,0 separated} | order text/shape/solid/pre | selected solid .Position_0 .Position_1 | comp 400x300 4 work 0+4 at 1
 3737 Per-character 3D @text: text {threeDLayer false > true, threeDPerChar false > true} | order text/shape/solid/pre | selected text | comp 400x300 4 work 0+4 at 1
-3020 Animate Position @text: text {animators  > (Text Selector)} | order text/shape/solid/pre | selected text .Text Selector .Text Position 3D | comp 400x300 4 work 0+4 at 1
-3042 Animate Opacity @text: text {animators  > (Text Selector)} | order text/shape/solid/pre | selected text .Text Selector .Text Opacity | comp 400x300 4 work 0+4 at 1
-3698 Animate Blur @text: text {animators  > (Text Selector)} | order text/shape/solid/pre | selected text .Text Selector .Text Blur | comp 400x300 4 work 0+4 at 1
+3020 Animate Position @text: text {animators  > (Text Selector)} | order text/shape/solid/pre | selected text .Text Position 3D .Text Selector | comp 400x300 4 work 0+4 at 1
+3042 Animate Opacity @text: text {animators  > (Text Selector)} | order text/shape/solid/pre | selected text .Text Opacity .Text Selector | comp 400x300 4 work 0+4 at 1
+3698 Animate Blur @text: text {animators  > (Text Selector)} | order text/shape/solid/pre | selected text .Text Blur .Text Selector | comp 400x300 4 work 0+4 at 1
 3041 Wiggly @text: text {animators  > (Text Wiggly Selector)} | order text/shape/solid/pre | selected text .Text Wiggly Selector | comp 400x300 4 work 0+4 at 1
 21 Clear @text: -text | order shape/solid/pre | selected  | comp 400x300 4 work 0+4 at 1
 21 Clear @mask: solid {masks Mask 1:13 4c;Mask 2:13 4c; > Mask 2:13 4c;} | order text/shape/solid/pre | selected solid | comp 400x300 4 work 0+4 at 1

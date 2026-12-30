@@ -268,7 +268,10 @@ pub(crate) fn handle(id: &str, cx: &mut PanelContext<'_>) -> bool {
             };
             let mut parents: Vec<PrimPath> = moved.iter().filter_map(PrimPath::parent).collect();
             parents.dedup();
-            let before = parents.iter().flat_map(|p| stage.children(p)).collect();
+            // (The new group may get the name of what moves into it.)
+            let mut before: Vec<PrimPath> =
+                parents.iter().flat_map(|p| stage.children(p)).collect();
+            before.retain(|p| !moved.contains(p));
             let mut session = session.lock();
             session.selected_groups.clear();
             if !parents.is_empty() {

@@ -2756,9 +2756,10 @@
     get propertyDepth() { return 0; },
     // BAE: the item's or layer's path in the project (`bae.commands.invoke`).
     get primPath() { return this._p; },
-    get inPoint() { return this._i().inPoint; },
+    // (One that goes backwards begins at its later end.)
+    get inPoint() { var i = this._i(); return i.stretch < 0 ? i.outPoint : i.inPoint; },
     set inPoint(v) { layerSetter("inPoint").call(this, v); },
-    get outPoint() { return this._i().outPoint; },
+    get outPoint() { var i = this._i(); return i.stretch < 0 ? i.inPoint : i.outPoint; },
     set outPoint(v) { layerSetter("outPoint").call(this, v); },
     get startTime() { return this._i().startTime; },
     set startTime(v) { layerSetter("startTime").call(this, v); },
