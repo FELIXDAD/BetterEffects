@@ -1,7 +1,7 @@
 name: Native AVI and SVG 014
 on:
   push:
-    branches: [tmp/formats-native2-mac, tmp/formats-native2-win]
+    branches: [tmp/formats-native26-mac]
 permissions:
   contents: read
 env:
@@ -11,7 +11,7 @@ env:
   PYTHONUTF8: 1
 jobs:
   media:
-    runs-on: ${{ endsWith(github.ref, '-mac') && 'macos-15' || 'windows-latest' }}
+    runs-on: ${{ endsWith(github.ref, '-mac') && 'macos-26' || 'windows-latest' }}
     timeout-minutes: 110
     defaults:
       run:
