@@ -94,7 +94,7 @@ impl Trial {
     }
 
     fn front(&self, front: bool) {
-        self.is(front, Vec::new(), false);
+        self.front_with(front, Vec::new());
     }
 
     /// BAE keeps the combinations of keys `kept` for itself.
