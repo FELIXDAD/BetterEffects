@@ -1655,3 +1655,42 @@ fn refine_soft_matte_distinguishes_edge_overlay_and_decontamination_map() {
     }
     assert_eq!(overlay.get(22, 6), [0.5, 0.25, 1., 1.]);
 }
+
+#[test]
+fn refine_soft_matte_shapes_alpha_without_spatial_filtering() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(256, 1);
+    let input = Pixels::new(rect, |x, _| [x as f32 / 255.; 4]);
+    for (id, amount, x, expected) in [
+        (30, 25., 125, 82),
+        (30, 50., 195, 134),
+        (30, 75., 195, 57),
+        (30, 100., 218, 83),
+        (33, -50., 195, 81),
+        (33, 50., 195, 244),
+        (33, -100., 218, 27),
+        (33, 100., 218, 254),
+    ] {
+        let params = vec![
+            (24, Value::Bool(false)),
+            (11, Value::Bool(false)),
+            (id, Value::Float(amount)),
+        ];
+        let got = run(
+            &gpu,
+            Rgba32Float,
+            builtin("ADBE RefineMatte2"),
+            params,
+            &input,
+            rect,
+            1.,
+        );
+        assert_eq!(got.get(0, 0)[3], 0.);
+        assert_eq!(got.get(255, 0)[3], 1.);
+        let alpha = got.get(x, 0)[3] * 255.;
+        assert!(
+            (alpha - expected as f32).abs() < 0.51,
+            "{id} {amount}% at {x} gave {alpha}"
+        );
+    }
+}

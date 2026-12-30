@@ -107,7 +107,16 @@ fn evaluate(p: vec2f) -> vec4f {
         }
         return output(c.rgb,mix(c.a,a,value(1u)*0.01));
     }
-    a = saturate((a-0.5+shift*edge)/max(1.-contrast,0.01)+0.5);
+    if soft {
+        if (contrast > 0. || shift != 0.) && a > 0. && a < 1. {
+            if u.store==2u { a=round(a*255.)/255.; }
+            let curve = u.values[30].yz;
+            let weight = pow(a, curve.x) * curve.y;
+            a = weight / ((1. - a) + weight);
+        }
+    } else {
+        a = saturate((a-0.5+shift*edge)/max(1.-contrast,0.01)+0.5);
+    }
     if soft && enabled(20u) {
         // Decontamination map: excluded background, source, replacement.
         if a <= 0. { return gray(0.); }

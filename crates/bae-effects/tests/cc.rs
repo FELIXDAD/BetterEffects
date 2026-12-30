@@ -1514,3 +1514,96 @@ fn ae_cc_maps_scatterize_twist_weights_the_pixel_alpha() {
     // The middle row at the untwisted edge has full share and unit density.
     assert!((out.get(1, 32)[3] - 0.4375).abs() < 0.001);
 }
+
+#[test]
+fn ae_cc_finish_overbrights_passes_integer_pixels_through() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(4, 4);
+    let src = Pixels::new(rect, |_, _| [0.25, 0.5, 0.125, 0.5]);
+    for id in 1..=3 {
+        let out = run_depth(
+            &gpu,
+            F32,
+            builtin("CC Overbrights"),
+            vec![i(1, id)],
+            &src,
+            rect,
+            1.,
+            false,
+        );
+        let got = out.get(1, 1);
+        assert!(
+            got.iter()
+                .zip(src.get(1, 1))
+                .all(|(a, b)| (a - b).abs() < 0.005),
+            "{got:?}"
+        );
+    }
+}
+
+#[test]
+fn ae_cc_finish_smoothie_empty_sampling_path_is_transparent() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(40, 40);
+    let src = Pixels::new(rect, |_, _| [1.; 4]);
+    let out = run(
+        &gpu,
+        F32,
+        builtin("CC Mr. Smoothie"),
+        vec![p(4, 20., 20.), p(5, 20., 20.)],
+        &src,
+        rect,
+        1.,
+    );
+    assert_eq!(out.get(20, 20), [0.; 4]);
+}
+
+#[test]
+fn ae_cc_finish_plastic_has_no_dust_on_a_fully_shaded_slope() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(48, 24);
+    let src = Pixels::new(rect, |x, _| {
+        if x < 24 {
+            [1.; 4]
+        } else {
+            [0.25, 0.25, 0.25, 1.]
+        }
+    });
+    let params = vec![f(4, 0.), f(13, 25.), f(15, -90.), f(21, 75.)];
+    let out = run(&gpu, F32, builtin("CC Plastic"), params, &src, rect, 1.);
+    let c = out.get(24, 12);
+    assert!((c[0] - 0.1875).abs() < 0.001, "{c:?}");
+}
+
+#[test]
+fn ae_cc_finish_classic_stars_grow_by_elapsed_time() {
+    use bae_model::Time;
+    use bae_render::EffectParams;
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(320, 180);
+    let input = Pixels::new(rect, |_, _| [0.; 4]).upload(&gpu, F16);
+    let support = |life| {
+        let inst = instance("CC PS Classic", vec![f(3, life), i(9, 13)]);
+        let params = EffectParams {
+            time: Time::from_seconds(0.48),
+            layer_bounds: rect,
+            ..EffectParams::new(&inst)
+        };
+        let mut target = bae_effects::Standalone::new(gpu.clone(), F16);
+        let image = builtin("CC PS Classic")
+            .render(&mut target, &params, &input, rect)
+            .unwrap();
+        target.finish().unwrap();
+        Pixels::download(&gpu, &image)
+            .data
+            .into_iter()
+            .filter(|v| v[3] > 0.01)
+            .count()
+    };
+    let normal = support(1.);
+    let long = support(3.);
+    assert!(
+        normal > 0 && long >= normal && long < normal * 2,
+        "{normal} vs {long}"
+    );
+}

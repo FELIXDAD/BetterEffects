@@ -69,7 +69,13 @@ pub(super) fn encode(
                 stage,
                 |u, header| {
                     u.u32(crate::effects::sampled::STORE, v.p.store() as u32);
-                    if kind == Kind::Cleaner {
+                    if kind == Kind::Soft {
+                        // Contrast raises the foreground weight to a power. A
+                        // half-range shift scales the foreground odds by seven.
+                        let power = 1. + (v.f(30) * 0.04).powi(2);
+                        let gain = 49_f64.powf(v.f(33) * 0.01);
+                        u.f32s(header + 30 * 16 + 4, &[power as f32, gain as f32]);
+                    } else if kind == Kind::Cleaner {
                         // Inverse sigmoid control, normalized to fix both alpha
                         // endpoints. Compute the two constants once per pass.
                         let amount = (v.f(16) * 0.01).clamp(0., 1.);
