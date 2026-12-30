@@ -1,0 +1,49 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.89s
+     Running tests\blur_sharpen.rs (target\debug\build\bae-effects/ab7a7462c5af5422\out\blur_sharpen-ab7a7462c5af5422.exe)
+
+running 8 tests
+test a_picture_without_room_leaves_the_effect_out ... FAILED
+test cross_blur_lays_one_blur_over_the_other_as_in_ae ... ok
+test lens_map_at_the_focal_distance_keeps_detail ... ok
+test channel_blur_matches_independent_gaussians_with_partial_coverage ... ok
+test smart_blur_edge_only_keeps_full_resolution_edges_at_wide_radii ... ok
+test a_lens_blur_map_gives_every_pixel_an_iris_of_its_own ... ok
+test optics_render_an_offset_tile_and_channel_blur_preserves_other_channels ... ok
+test a_point_of_light_becomes_the_iris_as_in_after_effects ... ok
+
+failures:
+
+---- a_picture_without_room_leaves_the_effect_out stdout ----
+
+thread 'a_picture_without_room_leaves_the_effect_out' (7512) panicked at crates\bae-effects\tests\blur_sharpen.rs:383:5:
+assertion `left == right` failed
+  left: ["/comps/room/a"]
+ right: ["Gaussian Blur"]
+stack backtrace:
+   0: std::panicking::panic_handler
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std\src\panicking.rs:676
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\panicking.rs:80
+   2: core::panicking::assert_failed_inner
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\panicking.rs:452
+   3: core::panicking::assert_failed<alloc::vec::Vec<ref$<str$>,alloc::alloc::Global>,array$<ref$<str$>,1> >
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\panicking.rs:407
+   4: blur_sharpen::a_picture_without_room_leaves_the_effect_out
+             at .\tests\blur_sharpen.rs:383
+   5: blur_sharpen::a_picture_without_room_leaves_the_effect_out::closure$0
+             at .\tests\blur_sharpen.rs:353
+   6: core::ops::function::FnOnce::call_once<blur_sharpen::a_picture_without_room_leaves_the_effect_out::closure_env$0,tuple$<> >
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+   7: core::ops::function::FnOnce::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    a_picture_without_room_leaves_the_effect_out
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.51s
+
+error: test failed, to rerun pass `-p bae-effects --test blur_sharpen`
+error: 1 target failed:
+    `-p bae-effects --test blur_sharpen`

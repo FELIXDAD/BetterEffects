@@ -1,0 +1,12 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.55s
+     Running tests\too_large.rs (target\debug\build\bae-effects/daf19e39a8757bb0\out\too_large-daf19e39a8757bb0.exe)
+
+running 5 tests
+test a_frame_with_something_too_large_in_it_is_drawn ... ok
+test a_layer_an_effect_reads_is_drawn_coarser ... ok
+test what_has_room_is_planned_as_ever ... ok
+test a_layer_that_is_visibly_coarser_is_named ... ok
+test a_picture_that_is_too_large_is_drawn_coarser_and_looks_the_same ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.14s
+

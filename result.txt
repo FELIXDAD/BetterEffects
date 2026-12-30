@@ -1,0 +1,38 @@
+win-b: of f83dcf255f61abd814e37e759a54181e2b47f912 (tmp: train 349 of 0e346e6d3754f2ed4e79ed26c8dfffbb0439e3d2), 09:50 UTC
+no clippy asked for
+test random_comps_are_the_same_as_drawn_whole has been running for over 60 seconds
+test smaller_copies_of_a_part_have_the_cells_of_the_whole has been running for over 60 seconds
+ok 574s  -p bae-effects --test whole_layers: 20 passed, 0 failed, 3 ignored
+ok 48s  -p bae-effects --test too_large: 5 passed, 0 failed, 0 ignored
+RED 101 48s  -p bae-effects --test blur_sharpen: 7 passed, 1 failed, 0 ignored
+test a_picture_without_room_leaves_the_effect_out ... FAILED
+test cross_blur_lays_one_blur_over_the_other_as_in_ae ... ok
+test lens_map_at_the_focal_distance_keeps_detail ... ok
+test channel_blur_matches_independent_gaussians_with_partial_coverage ... ok
+thread 'a_picture_without_room_leaves_the_effect_out' (7512) panicked at crates\bae-effects\tests\blur_sharpen.rs:383:5:
+assertion `left == right` failed
+  left: ["/comps/room/a"]
+ right: ["Gaussian Blur"]
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.51s
+
+error: test failed, to rerun pass `-p bae-effects --test blur_sharpen`
+error: 1 target failed:
+    `-p bae-effects --test blur_sharpen`
+ok 14s  -p bae-effects --test endless_values: 1 passed, 0 failed, 0 ignored
+test a_shadow_far_away_is_the_same_moved has been running for over 60 seconds
+test layer_styles_take_no_more_room_than_they_need has been running for over 60 seconds
+RED 101 296s  -p bae-effects --test huge_controls: 5 passed, 1 failed, 0 ignored
+test a_shadow_far_away_is_the_same_moved ... FAILED
+
+failures:
+
+thread 'a_shadow_far_away_is_the_same_moved' (6544) panicked at crates\bae-effects\tests\huge_controls.rs:300:5:
+16 of 35:
+size 12, spread 0, 704 away, with a glow of technique 1: NaN at (119, 79)
+size 12, spread 0, 704 away, with a glow of technique 1, where the shadow is: NaN at (119, 79)
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 291.59s
+
+error: test failed, to rerun pass `-p bae-effects --test huge_controls`
+error: 1 target failed:
+    `-p bae-effects --test huge_controls`
+win-b: done, 20 minutes, 10:11 UTC
