@@ -205,6 +205,12 @@ unsafe extern "C" fn idle(
         if !file().with_extension("go").exists() {
             return 0;
         }
+        // It takes the keyboard and does not come back.
+        if asks == "stuck" {
+            window::open();
+            std::thread::sleep(std::time::Duration::from_secs(600));
+            return 0;
+        }
         #[cfg(windows)]
         if asks != "bare" {
             window::shown();

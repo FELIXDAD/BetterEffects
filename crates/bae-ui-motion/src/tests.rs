@@ -31,12 +31,14 @@ mod playback_sequence;
 mod playback_survey;
 mod playback_views;
 mod playback_worker;
+mod project_cells;
 mod project_columns;
 mod project_drops;
 mod project_list;
 mod project_rows;
 mod says_why;
 mod track_survey;
+mod unprecompose;
 mod unread_sounds;
 mod viewer_frames;
 
@@ -7719,6 +7721,27 @@ fn new_3d_shapes_are_parametric_mesh_layers() {
             bae_anim::glam::DVec2::splat(100.0)
         ))
     );
+}
+
+#[test]
+fn closed_folders_follow_the_project_across_panels() {
+    use crate::render_queue::keys;
+    let mut h = Harness::new();
+    h.run("folder.create", json!({"name": "Shots"}));
+    h.run("folder.create", json!({"name": "Day", "parent": "/Shots"}));
+    let shots = PrimPath::new("/Shots").unwrap();
+    let day = PrimPath::new("/Shots/Day").unwrap();
+    let mut panel = ProjectPanel::default();
+    h.frame("project", &mut panel, Vec::new());
+    h.session().lock().selected_items = vec![shots];
+    h.action(&mut panel, Invocation::new(keys::TWIRL_CLOSED));
+    assert!(!panel.shown_items(&h.stage, None).contains(&day));
+    let mut other = ProjectPanel::default();
+    h.frame("project", &mut other, Vec::new());
+    assert!(!other.shown_items(&h.stage, None).contains(&day));
+    h.action(&mut other, Invocation::new(keys::TWIRL_OPEN));
+    h.frame("project", &mut panel, Vec::new());
+    assert!(panel.shown_items(&h.stage, None).contains(&day));
 }
 
 /// AE's panel keys: Down / Up (Shift adds) move the selection, Right / Left

@@ -252,6 +252,11 @@ fn extended_edges(comp: &EvaluatedComp, moving: &[PrimPath]) -> Vec<(bool, f64)>
     out
 }
 
+/// Both ways of picking use the frame's eye, solo group and in/out points.
+fn visible_layers(comp: &EvaluatedComp) -> impl Iterator<Item = &EvaluatedLayer> {
+    comp.layers.iter().filter(|l| l.visible)
+}
+
 /// The unlocked layers under `pos`, topmost first.
 pub(super) fn layers_at<'a>(
     stage: &'a bae_model::Stage,
@@ -260,11 +265,8 @@ pub(super) fn layers_at<'a>(
     pos: Pos2,
 ) -> impl Iterator<Item = PrimPath> + 'a {
     let outer = Affine::new(DMat4::IDENTITY);
-    comp.layers
-        .iter()
-        .filter(|l| {
-            l.visible && !l.switches.guide || l.kind == bae_model::LayerKind::Null || eye_layer(l)
-        })
+    visible_layers(comp)
+        .filter(|l| !l.switches.guide || l.kind == bae_model::LayerKind::Null || eye_layer(l))
         .filter(move |l| {
             render::bounds_quad(l, view, &outer).is_some_and(|q| render::quad_contains(&q, pos))
                 || eye_near(l, view, pos)
@@ -1591,12 +1593,10 @@ pub(super) fn frame(
         // selected ones among them (`base` is empty without Shift).
         let mut sel = m.base.clone();
         let outer = Affine::new(DMat4::IDENTITY);
-        for l in &comp.layers {
-            if query::is_locked(stage, &l.path) {
-                continue;
-            }
+        for l in visible_layers(comp) {
             if let Some(q) = render::bounds_quad(l, view, &outer)
                 && quad_overlaps(&q, r)
+                && !query::is_locked(stage, &l.path)
             {
                 if let Some(i) = sel.iter().position(|p| *p == l.path) {
                     sel.remove(i);

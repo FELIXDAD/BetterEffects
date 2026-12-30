@@ -2140,6 +2140,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             };
             let cmd = (s.env.commands)(id).ok_or_else(|| format!("{id} unavailable"))?;
             let out = cmd.run_json(s.tx, params).map_err(|e| e.to_string())?;
+            if op == "import" {
+                // A successful import selects the new file without changing the viewer.
+                s.selected_items = vec![PrimPath::new(out["items"][0].as_str().ok_or("missing imported item")?).map_err(|e| e.to_string())?];
+                s.selection_changed = true;
+            }
             s.generation += 1;
             Ok(out["items"][0].clone())
         }

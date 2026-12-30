@@ -98,6 +98,7 @@ impl Trial {
     }
 
     /// BAE keeps the combinations of keys `kept` for itself.
+    #[cfg(windows)]
     fn front_with(&self, front: bool, kept: Vec<Keys>) {
         self.is(front, kept, false);
     }
