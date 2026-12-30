@@ -1,0 +1,73 @@
+name: Panel permissions on Linux
+on:
+  push:
+    branches: [tmp/feedback-ext-project]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+      - name: Confirm permission tests fail without the panel gate (admission only)
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/results/red.log"
+          python3 -c 'from pathlib import Path; p=Path("crates/bae-script/src/panel.rs"); s=p.read_text(); start=s.index("{",s.index("fn check(")); p.write_text(s[:start+1]+" Ok(()) "+s[s.index("\n}",start):])'
+          cargo test --locked -p bae-script --lib -- panel::tests::no_ panel::tests::paths_in >"$out" 2>&1 && exit 1
+          tail -50 "$out"
+          for test in no_script no_file_commands no_file_references paths_in_effects; do
+            grep -E "test panel::tests::$test.*FAILED" "$out"
+          done
+      - name: Check commands, transaction and all registered policies
+        if: always()
+        run: |
+          set -eo pipefail
+          git restore --source=HEAD -- crates/bae-script/src/panel.rs
+          out="$RUNNER_TEMP/results"
+          cargo test --locked --no-fail-fast -p bae-script --lib -- panel::tests:: 2>&1 | tee "$out/green.log" | tail -65
+          cargo test --locked -p bae-agent --test command_schemas -- classify_every_registered_command_for_panels 2>&1 | tee "$out/registry.log" | tail -40
+          cargo test --locked -p bae-script --test scripts -- commands_cannot_point_footage_at_a_file errors_keep_earlier_changes_and_report_the_line 2>&1 | tee "$out/scripts.log" | tail -45
+      - name: Revised manifest and native ABI
+        if: always()
+        run: |
+          set -eo pipefail
+          out="$RUNNER_TEMP/results"
+          cargo test --locked -p bae-plugin-sdk --lib -- panel_manifest_keeps_the_native_abi stable_host_serves_listed_pre_releases_as_themselves header_defines_match 2>&1 | tee "$out/sdk.log" | tail -32
+          cargo test --locked --no-fail-fast -p bae-plugin -p bae-market --test manifest --test installing -- panel_pages_are_local panel_package_preserves validation_errors 2>&1 | tee "$out/core.log" | tail -50
+      - name: Lint panel host and script changes
+        if: always()
+        run: |
+          set -eo pipefail
+          cargo clippy --locked -p bae-plugin-sdk -p bae-plugin -p bae-market -p bae-script -p bae-agent --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/lint.log" | tail -80
+      - name: Check desktop on Linux
+        if: always()
+        run: |
+          set -eo pipefail
+          for v in CC CXX AR RANLIB; do export "${v}_x86_64_pc_windows_msvc=$PWD/tools/ci/no_cc.sh"; done
+          cargo clippy --locked --keep-going --target x86_64-pc-windows-msvc -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/desktop.log" | tail -80
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-project
+          path: ${{ runner.temp }}/results
+          retention-days: 3
