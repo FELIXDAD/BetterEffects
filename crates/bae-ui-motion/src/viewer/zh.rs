@@ -3,6 +3,11 @@
 
 pub(crate) const ZH: &[(&str, &str)] = &[
     // The layer menu's Select ▸ (the layers under the pointer).
+    ("Edit Tension...", "编辑压力..."),
+    ("Edit Radius...", "编辑半径..."),
+    ("Feather Tension", "羽化张力"),
+    ("Feather Radius", "羽化半径"),
+    ("Edit Value", "编辑值"),
     // Viewer
     ("Magnification", "放大率"),
     (
