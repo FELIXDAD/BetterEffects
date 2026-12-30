@@ -21,6 +21,17 @@ pub(crate) fn file(name: &str) -> &'static [u8] {
 
 /// [`file`] of a text.
 pub(crate) fn text(name: &str) -> &'static str {
+    if let Some(dir) = std::env::var_os("BLUR_VARIANT")
+        && let Some(file) = name.strip_prefix("immersive/shaders/")
+        && !file.contains('/')
+        && file.ends_with(".wgsl")
+    {
+        let path = std::path::Path::new(&dir).join(file);
+        if path.is_file() {
+            println!("BENCH {file}");
+            return std::fs::read_to_string(path).unwrap().leak();
+        }
+    }
     PACKAGES.text(name)
 }
 
