@@ -47,9 +47,15 @@ pub fn install_as(folder: &Path, example: &str, name: &str, match_name: &str) {
 /// Puts the test plug-in `example` into `folder`; a general one says so in its PiPL.
 #[allow(dead_code)]
 pub fn install(folder: &Path, example: &str, general: bool) -> PathBuf {
+    install_entry(folder, example, general.then_some("GeneralMain"))
+}
+
+/// One example may export several independent measurement entries.
+#[allow(dead_code)]
+pub fn install_entry(folder: &Path, example: &str, symbol: Option<&str>) -> PathBuf {
     let plugin = copy(folder, example, example);
-    if general {
-        let entry = pascal_bytes("GeneralMain");
+    if let Some(symbol) = symbol {
+        let entry = pascal_bytes(symbol);
         let props = [
             (b"kind", b"AEgx".to_vec()),
             (b"name", pascal_bytes(example)),
@@ -59,7 +65,7 @@ pub fn install(folder: &Path, example: &str, general: bool) -> PathBuf {
         ];
         if cfg!(windows) {
             let kind = (b"kind", b"xgEA".to_vec());
-            let code = (b"8664", b"GeneralMain\0".to_vec());
+            let code = (b"8664", format!("{symbol}\0").into_bytes());
             let [_, name, category, ..] = props;
             say(&plugin, &pipl_props_windows(&[kind, name, category, code]));
         } else {

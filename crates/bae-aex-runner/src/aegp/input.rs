@@ -18,6 +18,24 @@ struct State {
     path: String,
     info: FileInfo,
     options: usize,
+    sound: Sound,
+}
+
+#[derive(Default)]
+struct Sound {
+    rate: Option<f64>,
+    encoding: Option<i16>,
+    bytes: Option<i16>,
+    channels: Option<i16>,
+}
+
+impl Sound {
+    fn stereo_pcm(&self) -> bool {
+        self.rate == Some(48_000.)
+            && self.encoding == Some(ae::AEIO_E_SIGNED_PCM as i16)
+            && self.bytes == Some(ae::AEIO_SS_2 as i16)
+            && self.channels == Some(ae::AEIO_SndChannels_STEREO as i16)
+    }
 }
 
 static LIVE: Mutex<BTreeMap<usize, State>> = Mutex::new(BTreeMap::new());
@@ -38,6 +56,7 @@ impl Spec {
                 path: path.into(),
                 info: FileInfo::default(),
                 options: 0,
+                sound: Sound::default(),
             },
         );
         Self(id)
@@ -48,7 +67,12 @@ impl Spec {
     }
 
     pub(crate) fn info(&self) -> FileInfo {
-        live()[&self.0].info
+        let all = live();
+        let state = &all[&self.0];
+        FileInfo {
+            stereo_pcm: state.sound.stereo_pcm(),
+            ..state.info
+        }
     }
 }
 
@@ -78,6 +102,30 @@ unsafe extern "C" fn depth(h: Handle, bits: i16) -> Err {
 unsafe extern "C" fn fps(h: Handle, rate: i32) -> Err {
     update(h, |s| s.info.fps = rate)
 }
+
+macro_rules! sound_field {
+    ($set:ident, $get:ident, $field:ident, $ty:ty) => {
+        unsafe extern "C" fn $set(h: Handle, value: $ty) -> Err {
+            update(h, |s| s.sound.$field = Some(value))
+        }
+
+        unsafe extern "C" fn $get(h: Handle, out: *mut $ty) -> Err {
+            // SAFETY: the caller supplies a writable slot for the scalar.
+            let Some(out) = (unsafe { fresh(out) }) else {
+                return bad();
+            };
+            let Some(value) = live().get(&(h as usize)).and_then(|s| s.sound.$field) else {
+                return bad();
+            };
+            *out = value;
+            ok()
+        }
+    };
+}
+sound_field!(set_rate, get_rate, rate, f64);
+sound_field!(set_encoding, get_encoding, encoding, i16);
+sound_field!(set_bytes, get_bytes, bytes, i16);
+sound_field!(set_channels, get_channels, channels, i16);
 
 unsafe extern "C" fn duration(h: Handle, time: *const ae::A_Time) -> Err {
     // SAFETY: the plug-in lends the time for this call.
@@ -145,6 +193,14 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_SetInSpecAlphaLabel", alpha, *const ae::AEIO_AlphaLabel),
         f!("AEGP_SetInSpecDuration", duration, *const ae::A_Time),
         f!("AEGP_SetInSpecDimensions", dimensions, i32, i32),
+        f!("AEGP_GetInSpecSoundRate", get_rate, *mut f64),
+        f!("AEGP_SetInSpecSoundRate", set_rate, f64),
+        f!("AEGP_GetInSpecSoundEncoding", get_encoding, *mut i16),
+        f!("AEGP_SetInSpecSoundEncoding", set_encoding, i16),
+        f!("AEGP_GetInSpecSoundSampleSize", get_bytes, *mut i16),
+        f!("AEGP_SetInSpecSoundSampleSize", set_bytes, i16),
+        f!("AEGP_GetInSpecSoundChannels", get_channels, *mut i16),
+        f!("AEGP_SetInSpecSoundChannels", set_channels, i16),
     ];
     by_name(NAME, version, &given, &TABLES)
 }
@@ -152,6 +208,40 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pulse_sound_fields_match_the_four_pairs_on_io_in_eight() {
+        let spec = Spec::new("pulse.b3a");
+        let h = spec.handle();
+        // SAFETY: versions and signatures are those acquired by AudioMain.
+        // The spec and the scalar output slots live through each call.
+        unsafe {
+            let io = &*crate::aegp::suite(NAME, 8)
+                .unwrap()
+                .cast::<ae::AEGP_IOInSuite7>();
+            macro_rules! field {
+                ($set:ident, $get:ident, $expected:expr) => {{
+                    let mut out = Default::default();
+                    assert_eq!(io.$set.unwrap()(h, $expected), 0);
+                    assert_eq!(io.$get.unwrap()(h, &mut out), 0);
+                    assert_eq!(out, $expected);
+                }};
+            }
+            field!(AEGP_SetInSpecSoundRate, AEGP_GetInSpecSoundRate, 48_000.);
+            field!(AEGP_SetInSpecSoundEncoding, AEGP_GetInSpecSoundEncoding, 2);
+            field!(
+                AEGP_SetInSpecSoundSampleSize,
+                AEGP_GetInSpecSoundSampleSize,
+                2
+            );
+            assert!(!spec.info().stereo_pcm);
+            field!(AEGP_SetInSpecSoundChannels, AEGP_GetInSpecSoundChannels, 2);
+            assert!(spec.info().stereo_pcm);
+            assert!(!Spec::new("silent.b3f").info().stereo_pcm);
+            drop(spec);
+            assert_ne!(io.AEGP_SetInSpecSoundRate.unwrap()(h, 48_000.), 0);
+        }
+    }
 
     #[test]
     fn options_belong_to_one_input_and_the_path_is_a_freeable_handle() {
