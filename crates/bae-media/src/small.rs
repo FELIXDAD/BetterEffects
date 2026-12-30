@@ -430,7 +430,10 @@ mod system {
 
     impl Owned {
         fn new(object: Ref) -> Option<Self> {
-            (!object.is_null()).then_some(Self(object))
+            if object.is_null() {
+                return None;
+            }
+            Some(Self(object))
         }
     }
 
