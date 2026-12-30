@@ -13,7 +13,7 @@
 
 | 状态 / Status | 意思 | Meaning |
 |---|---|---|
-| ● | 现在能提交，能安装。字体、皮肤、AE 脚本、AE 扩展面板要 BAE 0.2.13 | You can submit it, and people can install it. Fonts, skins, AE scripts and AE extension panels need BAE 0.2.13 |
+| ● | 现在能提交，能安装。字体、皮肤和 AE 的几种要 BAE 0.2.13 | You can submit it, and people can install it. Fonts, skins and the AE kinds need BAE 0.2.13 |
 | ◐ | 现在能登记，我们正在做 | You can register it, we are working on it |
 | ○ | 现在能登记，以后做 | You can register it, it comes later |
 
@@ -43,7 +43,7 @@
 | | `sound-effect` | 音效 | Sound effect | 接口出来再定 | not decided | ○ |
 | | `music` | 音乐 | Music | 接口出来再定 | not decided | ○ |
 | | `model` | 三维模型和环境光 | 3D models and environment lights | 接口出来再定 | not decided | ○ |
-| AE 的东西 For After Effects | `ae-plugin` | AE 插件（`.aex`、`.plugin`） | AE plug-in (`.aex`, `.plugin`) | 效果 ▸ 〈它自己的分类〉 | Effect ▸ 〈its own category〉 | ◐ |
+| AE 的东西 For After Effects | `ae-plugin` | AE 插件（`.aex`、`.plugin`） | AE plug-in (`.aex`, `.plugin`) | 效果 ▸ 〈它自己的分类〉 | Effect ▸ 〈its own category〉 | ● |
 | | `ae-script` | AE 脚本（`.jsx`，含脚本面板） | AE script (`.jsx`, script panels too) | 文件 ▸ 脚本；脚本面板在“窗口”菜单最下面 | File ▸ Scripts; panels at the end of the Window menu | ● |
 | | `ae-extension` | AE 扩展面板（CEP） | AE extension panel (CEP) | 窗口 ▸ 扩展 | Window ▸ Extensions | ● |
 | BAE 扩展 BAE extensions | `panel` | 加面板 | A new panel | 窗口 ▸ 扩展 | Window ▸ Extensions | ◐ |
