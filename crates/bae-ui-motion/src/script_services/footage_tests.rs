@@ -123,6 +123,55 @@ fn a_part_of_a_sequence_is_imported() {
     );
 }
 
+/// AE 26.2.1: both implicit and explicit Project imports produce a fresh
+/// folder, even when the file has already been imported in the same run.
+#[test]
+fn import_a_project_from_a_panel() {
+    use bae_interop_ae::{aep, export::export};
+    let dir = tempfile::tempdir().unwrap();
+    let source = App::new("app.project.items.addComp('Card', 64, 48, 1, 1, 25); 0");
+    let doc = export(&source.stage, &Default::default());
+    let bytes = aep::encode(&doc, &|_: &str| None).unwrap();
+    std::fs::write(dir.path().join("小 片段.aep"), bytes).unwrap();
+    let (mut app, names) = app(dir.path());
+    let got = app.run(&format!(
+        r#"{names}
+        c.openInViewer();
+        var p = app.project, file = f("小 片段.aep"), a = new ImportOptions(), b = new ImportOptions(file);
+        var result = [a.importAs, no(function () {{ a.canImportAs(3815); }}).indexOf("illegal type") >= 0];
+        a.file = file;
+        result.push(a.importAs, b.importAs, a.canImportAs(3815), a.canImportAs(3813), a.canImportAs(3812), a.canImportAs(3814));
+        function inspect(o) {{
+            var folder = p.importFile(o);
+            result.push([folder instanceof FolderItem, folder.name, folder.numItems, folder.item(1).name,
+                         p.activeItem.name, p.numItems]);
+            return folder.id;
+        }}
+        var first = inspect(a);
+        b.importAs = ImportAsType.PROJECT;
+        result.push(first !== inspect(b));
+        result.push(no(function () {{ b.importAs = ImportAsType.FOOTAGE; }}).indexOf("FOOTAGE") >= 0);
+        result"#
+    ));
+    check(
+        &got,
+        &json!([
+            3813,
+            true,
+            3815,
+            3815,
+            true,
+            false,
+            false,
+            false,
+            [true, "小 片段.aep", 1, "Card", "Main", 3],
+            [true, "小 片段.aep", 1, "Card", "Main", 5],
+            true,
+            true
+        ]),
+    );
+}
+
 /// A Photoshop file comes in as a composition of its layers, in a folder of
 /// their own: the layers as large as the file, or cropped (AE 26.2.1).
 #[test]
