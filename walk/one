@@ -1,0 +1,4 @@
+#!/bin/bash
+# one <step.py>: hands the step over and waits for its end (one at a time)
+W=/private/tmp/bae-text-mask; rm -f $W/steps/said.txt; trap "touch $W/steps/stop; exit 1" TERM INT; cp $W/in/$1 $W/steps/run.tmp; mv $W/steps/run.tmp $W/steps/run.py; while [ ! -e $W/steps/said.txt ]; do [ -e $W/steps/ended ] && { echo "NOT WALKED: $(cat $W/steps/ended)" > $W/steps/said.txt; }; sleep .15; done
+mkdir -p $W/keep; rm -rf $W/keep/${1%.py}; cp -r $W/shots $W/keep/${1%.py}; { cat $W/steps/said.txt; ls $W/shots | tr '\n' ' '; echo; } > $W/keep/${1%.py}/said.txt
