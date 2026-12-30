@@ -185,7 +185,7 @@ def main():
             elif args.trial and not re.search(rf"\(#{pr}[:)]", history):
                 state, detail = "待收", f"#{pr}"
             else:
-                limit = min(390 if step in ("quick", "saving", "upgrade") else 280, int(start + 2320 - then))
+                limit = min(480 if step in ("quick", "saving", "upgrade") else 280, int(start + 2100 - then))
                 if limit < 25:
                     raise TimeoutError("本组已接近 40 分钟，不再启动新窗口")
                 state, detail = run_step(args, folder, step, limit)

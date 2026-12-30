@@ -48,6 +48,8 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--group", type=int, choices=[1, 2, 3])
     parser.add_argument("--trial", action="store_true")
+    parser.add_argument("--signed-update", action="store_true",
+                        help="After publication, exercise Check for Updates and Restart and Update")
     parser.add_argument("--only", nargs="+")
     args = parser.parse_args()
     if os.getenv("GITHUB_ACTIONS") != "true" or sys.platform not in ("darwin", "win32"):
@@ -66,6 +68,8 @@ def main():
             launch.extend(["--group", str(args.group)])
         if args.trial:
             launch.append("--trial")
+        if args.signed_update:
+            os.environ["SEAL_SIGNED_UPDATE"] = "1"
         if args.only:
             launch.extend(["--only", *args.only])
         os.environ["SEAL_PACKAGE_ROOT"] = str(root)

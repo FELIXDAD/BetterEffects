@@ -541,23 +541,40 @@ class Walk(Desktop):
         file = self.out / "Earlier.bae"
         self.save_as(file)
         self.before()
-        self.stop(graceful=True)
-        # Reuse the same installation path, including any adjacent user files.
-        if MAC:
-            old.parents[2].rename(old.parents[2].with_name("Backup.app"))
-            subprocess.run(["ditto", self.exe.parents[2], old.parents[2]], check=True)
+        if os.getenv("SEAL_SIGNED_UPDATE"):
+            self.menu("Help", "Check for Updates...")
+            self.box(r"^BAE 0\.2\.14 is available$", seconds=45)
+            self.tap("^Update$", -1)
+            self.box(r"^BAE 0\.2\.14 is ready$", seconds=120)
+            self.shot("ready")
+            self.tap("^Restart and Update$")
+            self.reattach(old)
+            self.box(r"^BAE was updated to 0\.2\.14$", seconds=45)
+            self.shot("updated")
+            self.tap("^OK$", -1)
+            after = version(old)
+            check("0.2.14" in after, after)
+            wait(lambda: self.js("app.project.numItems;"), "automatic project reopen", 30)
+            method = "重启并更新"
         else:
-            marker = old.parent / "Plug-ins" / "example" / "note.txt"
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text("untouched")
-            shutil.copytree(self.exe.parent, old.parent, dirs_exist_ok=True)
-            check(marker.read_text() == "untouched", "user file lost")
-        check(hashlib.sha256(old.read_bytes()).digest() ==
-              hashlib.sha256(self.exe.read_bytes()).digest(), "installed bytes differ from package")
-        self.open(old)
-        self.read_project(file)
+            method = "原目录换包（未走在线签名更新）"
+            self.stop(graceful=True)
+            # Reuse the same installation path, including any adjacent user files.
+            if MAC:
+                old.parents[2].rename(old.parents[2].with_name("Backup.app"))
+                subprocess.run(["ditto", self.exe.parents[2], old.parents[2]], check=True)
+            else:
+                marker = old.parent / "Plug-ins" / "example" / "note.txt"
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text("untouched")
+                shutil.copytree(self.exe.parent, old.parent, dirs_exist_ok=True)
+                check(marker.read_text() == "untouched", "user file lost")
+            check(hashlib.sha256(old.read_bytes()).digest() ==
+                  hashlib.sha256(self.exe.read_bytes()).digest(), "installed bytes differ from package")
+            self.open(old)
+            self.read_project(file)
         value = self.js('var answer="";for(var i=1;i<=app.project.numItems;i++){var a=app.project.item(i);'
                         'if(a.name==="Upgrade"){a.openInViewer();answer=a.layer(1).name;}}answer;')
         prefs = json.loads((self.home / "config/preferences.json").read_text())
         check(value == "Preserved" and prefs["data"]["appearance.color_theme"] == "light", value)
-        return f"原目录换包 {before} → {after}，浅色和 {value} 保留。未走在线签名更新"
+        return f"{method} {before} → {after}，浅色和 {value} 保留"

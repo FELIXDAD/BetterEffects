@@ -114,6 +114,7 @@ class Desktop:
         settings = self.home / "config/preferences.json"
         if not settings.exists():
             values = {"appearance.language": "en", "appearance.color_theme": theme,
+                      "updates.check_automatically": False, "updates.install_automatically": False,
                       "startup_repair.enable_home_screen": False, "previews.cache_frames_when_idle": False}
             settings.write_text(json.dumps({"kind": "bae-preferences", "version": 1, "data": values}))
         print("Opening", exe.name, theme, flush=True)
@@ -139,6 +140,16 @@ end tell""", "AppleScript")
     def stop(self, graceful=False):
         if not self.app:
             return
+        if getattr(self.app, "restarted", False):
+            # The updater launched this instance. Never close another process by PID.
+            try:
+                self.app.tool("script_run", source="app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);app.quit();1")
+            except (OSError, KeyError):
+                pass
+            finally:
+                self.app.log.close()
+                self.app = None
+            return
         proc = self.app.process
         try:
             if graceful:
@@ -153,6 +164,42 @@ end tell""", "AppleScript")
                 proc.wait(10)
             self.app.log.close()
             self.app = None
+
+    def reattach(self, binary):
+        """Locate the newly launched instance by its private profile and exact executable."""
+        from types import SimpleNamespace
+        previous = self.app.process
+        previous.wait(60)
+
+        def restarted():
+            for path in self.home.rglob("mcp-endpoint.json"):
+                try:
+                    pid = int(json.loads(path.read_text(encoding="utf-8"))["pid"])
+                except (OSError, ValueError, KeyError):
+                    continue
+                if pid == previous.pid:
+                    continue
+                if MAC:
+                    current = apple.osa('ObjC.import("AppKit"); ObjC.unwrap($.NSRunningApplication.'
+                                        f'runningApplicationWithProcessIdentifier({pid}).executableURL.path)')
+                    if current and Path(current).resolve() == binary.resolve():
+                        apple.ours.pid = pid
+                        return pid
+                else:
+                    from update_itself import Running
+                    self.app.exe = os.path.normcase(str(binary))
+                    window = Running.found(self.app, previous.pid)
+                    if window and self.app.pid == pid:
+                        self.app.window = window
+                        return pid
+
+        pid = wait(restarted, "new BAE process from the updated installation", 110)
+        self.app.process, self.app.session = SimpleNamespace(pid=pid), None
+        self.app.restarted = True
+        if not MAC:
+            self.app.front()
+            self.d = Market(self.app, str(self.out / "picture.png"))
+        print("Restart", previous.pid, "→", pid, flush=True)
 
     def shot(self, name):
         time.sleep(.45)
