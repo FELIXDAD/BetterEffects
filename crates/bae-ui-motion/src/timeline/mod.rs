@@ -1804,12 +1804,12 @@ impl Panel for TimelinePanel {
                     let (rect, _) =
                         ui.allocate_exact_size(vec2(full.width(), MIN_PANEL_H), Sense::hover());
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                    let cols = self.columns.layout(&child, rect);
+                    let cols = self.columns.layout(&child, rect, cx.stage);
                     self.contents(&mut child, cx, &cols);
                 });
             return;
         }
-        let cols = self.columns.layout(ui, full);
+        let cols = self.columns.layout(ui, full, cx.stage);
         self.contents(ui, cx, &cols);
     }
 }
