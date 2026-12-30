@@ -1302,13 +1302,15 @@ fn a_text_effect_point_follows_a_null_in_composition_space() {
     assert_eq!(point, Some(Value::Vec2([213., 118.])));
 }
 
-/// The error that is asked for in the viewer.
-struct Magnifier(bae_anim::AttrError);
+/// The error that is asked for in the viewer by a click, and the Timeline in the same frame.
+struct Magnifier<'a>(bae_anim::AttrError, &'a mut TimelinePanel);
 
-impl bae_ui::Panel for Magnifier {
-    fn ui(&mut self, _: &mut egui::Ui, cx: &mut bae_ui::PanelContext<'_>) {
+impl bae_ui::Panel for Magnifier<'_> {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut bae_ui::PanelContext<'_>) {
         let session = crate::common::session(cx.resources);
+        assert!(ui.input(|i| i.pointer.any_click()));
         crate::reveal::go_to_error(cx, &session, &self.0);
+        self.1.ui(ui, cx);
     }
 }
 
@@ -1358,7 +1360,19 @@ fn an_error_is_found_wherever_it_is() {
             message: "ReferenceError: nope is not defined".into(),
             line: Some(2),
         };
-        h.frame(&mut Magnifier(error), Vec::new(), Modifiers::NONE);
+        // (With a button nothing in the Timeline answers to.)
+        let button = |pressed| Event::PointerButton {
+            pos: pos2(900.0, 5.0),
+            button: egui::PointerButton::Extra1,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut both = Magnifier(error, &mut tl);
+        h.frame(
+            &mut both,
+            vec![button(true), button(false)],
+            Modifiers::NONE,
+        );
         for _ in 0..3 {
             h.frame(&mut tl, Vec::new(), Modifiers::NONE);
         }

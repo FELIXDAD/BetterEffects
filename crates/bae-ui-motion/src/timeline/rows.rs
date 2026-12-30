@@ -2036,7 +2036,13 @@ impl TimelinePanel {
             crate::expr_menu::error_line(ui, annotation, &error);
         }
         // Just added: the field takes the focus with the whole text selected.
-        let focus = {
+        // (Not in the frame of a click: that was elsewhere, and takes the focus away. A slow frame
+        // has the press as well.)
+        let clicked = ui.input(|i| i.pointer.any_click() || i.pointer.any_pressed());
+        if clicked {
+            ui.ctx().request_repaint();
+        }
+        let focus = !clicked && {
             let mut s = session.lock();
             match &s.focus_expression {
                 Some((p, a, _)) if p == path && a == attr => s.focus_expression.take().is_some(),
