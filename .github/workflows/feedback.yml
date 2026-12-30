@@ -1,0 +1,82 @@
+name: Panels, storage, text and AEP curves
+on:
+  push:
+    branches: [tmp/feedback-ext-tools]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+      - name: Exercise missing command, old policy and wrong storage limit
+        run: |
+          set -eo pipefail
+          out="$RUNNER_TEMP/results"
+          function reject_regression() {
+            local name="$1"
+            shift
+            if cargo test --locked "$@" "$name" 2>&1 | tee "$out/red-$name.log" | tail -28; then return 1; fi
+            grep -E "$name.*FAILED" "$out/red-$name.log"
+          }
+          git restore --source=4478d12ad67 -- crates/bae-motion/src/lib.rs
+          sed -i 's/| "text.set_text"/| "text.unreviewed"/' crates/bae-script/src/panel.rs
+          sed -i 's/const LIMIT: usize = 256/const LIMIT: usize = 512/' crates/bae-plugin/src/storage.rs
+          status=0
+          reject_regression ease_curve_preserves_signed_speeds_and_overshoot_in_an_aep -p bae-motion --test commands || status=1
+          reject_regression panel_tools_accept_only_reviewed_fields_and_keep_text_styles -p bae-script --lib || status=1
+          reject_regression settings_are_private_bounded_and_stay_deleted -p bae-plugin --lib || status=1
+          exit "$status"
+      - name: Check new behavior and command admission
+        if: always()
+        run: |
+          set -eo pipefail
+          git restore --source=HEAD -- crates/bae-motion/src/lib.rs crates/bae-script/src/panel.rs crates/bae-plugin/src/storage.rs
+          out="$RUNNER_TEMP/results"
+          status=0
+          cargo test --locked -p bae-motion --test commands ease_curve_preserves_signed 2>&1 | tee "$out/curve.log" | tail -40 || status=1
+          cargo test --locked -p bae-script --lib -- panel_tools_accept a_batch_is_one_named_undo 2>&1 | tee "$out/commands.log" | tail -40 || status=1
+          cargo test --locked -p bae-plugin --lib settings_are_private 2>&1 | tee "$out/storage.log" | tail -40 || status=1
+          cargo test --locked -p bae-agent --test command_schemas classify_every_registered_command_for_panels 2>&1 | tee "$out/table.log" | tail -40 || status=1
+          cargo test --locked -p bae-ui-market --lib one_click_installs_and_what_carries_code 2>&1 | tee "$out/market.log" | tail -45 || status=1
+          cargo clippy --locked -p bae-anim -p bae-motion -p bae-script -p bae-plugin -p bae-ui-market --all-targets --no-deps -- -D warnings 2>&1 | tee "$out/lint.log" | tail -65 || status=1
+          exit "$status"
+      - name: Check both desktop targets from one machine
+        if: always()
+        run: |
+          set -o pipefail
+          for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do
+            for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done
+          done
+          mkdir -p /tmp/no-sdk
+          export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
+          status=0
+          for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
+            cargo clippy --locked --keep-going --target "$target" -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/$target.log" | tail -100 || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-tools
+          path: ${{ runner.temp }}/results
+          retention-days: 3
