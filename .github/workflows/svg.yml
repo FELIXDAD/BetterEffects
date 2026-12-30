@@ -30,7 +30,16 @@ jobs:
           if cargo test --locked -p bae-ui-motion --lib svg_available_for_shape_import >/tmp/old 2>&1; then exit 1;fi
           tail -22 /tmp/old
           grep 'assertion failed: other_extensions' /tmp/old
+      - name: Verify that the old clip handler skipped shape masks
+        if: always()
+        run: |
+          git restore --source=02a6ed00fc9 -- crates/bae-ui-motion/src/import/svg/drawing.rs
+          trap 'git restore --source=HEAD -- crates/bae-ui-motion/src/import/svg/drawing.rs' EXIT
+          if cargo test --locked -p bae-ui-motion --lib svg_limits_and_references >/tmp/clip 2>&1; then exit 1;fi
+          tail -32 /tmp/clip
+          grep -q 'Mask' /tmp/clip
       - name: Lint touched crates
+        if: always()
         run: |
           cargo fmt -p bae-media -p bae-ui-motion --check
           cargo clippy --locked -p bae-media -p bae-ui-motion --all-targets --no-deps -- -D warnings
