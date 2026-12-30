@@ -42,8 +42,22 @@ jobs:
           python -m pip install -q --only-binary=:all: 'av>=17,<18' numpy pillow
           python -c 'from pathlib import Path; print("AVI_DIR="+str(Path("avi").resolve())); print("AUDIO_FILES="+str(Path("evidence/audio").resolve())); print("PHOTO_DIR="+str(Path("evidence/photos").resolve())); print("BAE_HOME="+str(Path("isolated").resolve()))' >> "$GITHUB_ENV"
           if [[ "$RUNNER_OS" == Windows ]]; then python -m pip install -q comtypes; fi
-      - name: System preview
+      - name: Reference header regression and 32-bit chart
         if: runner.os == 'macOS'
+        run: |
+          film=crates/bae-media/src/still/dpx.rs
+          git restore --source=4855ddb8125 -- "$film"
+          trap 'git restore --source=HEAD -- "$film"' EXIT
+          if cargo test --locked --release -p bae-media --test export film_and_photoshop_round_trip > header.log 2>&1; then exit 1;fi
+          tail -20 header.log
+          grep -q 'assertion .* failed' header.log
+          git restore --source=HEAD -- "$film"
+          cp native/film_ae.rs crates/bae-media/tests/
+          cargo test --locked --release -p bae-media --test export film_and_photoshop_round_trip
+          cargo test --locked --release -p bae-media --test film_ae
+          (cd crates/bae-media && python ../../native/film_ae.py)
+      - name: System preview
+        if: always() && runner.os == 'macOS'
         run: |
           swift native/preview.swift || qlmanage -t -s 240 -o evidence/svg native/*.svg
       - name: OpenDML writer, WAV and optional component
