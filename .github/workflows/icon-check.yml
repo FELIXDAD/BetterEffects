@@ -24,20 +24,18 @@ jobs:
           shared-key: icons-gpt
           cache-all-crates: true
           cache-on-failure: true
-      - name: Expansion checks, ordinary commands and the new warning cases
-        run: cargo test --locked -p bae-motion --test commands -- unprecompose_ expand_change_
-      - name: Measure the revised preflight, expansion and undo
-        if: '!cancelled()'
-        run: cargo test --locked -p bae-motion --test commands unprecompose_sample -- --ignored --nocapture
-      - name: Script opt-in, errors and returned handles
-        if: '!cancelled()'
-        run: cargo test --locked -p bae-script --test scripts -- expand_change_ unprecompose_by_index
-      - name: Check both cancel keys and compare the ordinary and forced expansions frame by frame
-        if: '!cancelled()'
+      - name: Verify the independent thumbnail changes
         env:
           BAE_REQUIRE_GPU: '1'
         run: |
-          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- tests::unprecompose:: catalog::tests::catalog_doc_is_up_to_date
-      - name: Check affected crates
+          git apply -R grid.patch
+          trap 'git apply grid.patch' EXIT
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- thumbnails:: tests::project_cells::
+          cargo clippy --locked -p bae-ui-motion -p bae-media --all-targets --no-deps -- -D warnings
+      - name: Recreated folders, navigation, marquee selection and list view
         if: '!cancelled()'
-        run: cargo clippy --locked -p bae-ui-motion -p bae-motion -p bae-script -p bae-catalog --all-targets --no-deps -- -D warnings
+        run: |
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- tests::project_list:: tests::project_rows:: tests::project_columns:: pick::tests:: project_search_filters_used_and_unused_items_live closed_folders_follow_the_project_across_panels
+      - name: Check the project view
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings
