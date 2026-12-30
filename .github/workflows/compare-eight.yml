@@ -1,0 +1,79 @@
+name: Check stereo samples and visual cases
+on: { push: { branches: ['tmp/ae-complete-linux-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+  CARGO_PROFILE_RELEASE_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev python3-numpy
+          /usr/bin/python3 .github/stimulus.py
+      - name: Focused stereo checks
+        id: stereo
+        continue-on-error: true
+        run: |
+          set -eo pipefail
+          root=crates/bae-media/src
+          path=$root/audio_fx
+          export INPUT=$PWD/input.pcm VALUES=$PWD/.github/values.json
+          mkdir -p output/{old,new}
+          for mode in old new; do
+            export OUTPUT=$PWD/output/$mode
+            if [ "$mode" = old ]; then
+              git restore --source HEAD^ --worktree -- "$root"
+              git show HEAD:$path/reference.rs | sed 's/Step::Block/Step::Theirs/' > "$path/reference.rs"
+              echo '#[cfg(test)] mod reference;' >> "$path/mod.rs"
+            else
+              git restore --source HEAD --worktree -- "$root"
+            fi
+            cp .github/compare.rs "$path/compare.rs"
+            echo '#[cfg(test)] mod compare;' >> "$path/mod.rs"
+            opts=(--release --lib --locked -p bae-media --features bae-gpu/vulkan)
+            if [ "$mode" = old ]; then
+              if cargo test "${opts[@]}" -- audio_fx::reference:: audio_fx::compare:: --nocapture --test-threads=1 2>&1 | tee "$OUTPUT/check.log"; then exit 1; fi
+              test -s "$OUTPUT/time.txt"
+              grep '7 failed' "$OUTPUT/check.log"
+            else
+              cargo test "${opts[@]}" -- audio_fx::reference:: audio_fx::compare:: audio_fx::eq:: audio_fx::filter:: audio_fx::delay:: audio_fx::modulation:: audio_fx::distortion:: --nocapture --test-threads=1
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stereo
+          path: output/
+          retention-days: 1
+      - name: Format and lint
+        id: lint
+        continue-on-error: true
+        run: |
+          git restore --source HEAD --worktree -- crates/bae-media/src
+          cargo fmt -p bae-media -p bae-effects -- --check
+          cargo clippy --locked -p bae-media --features bae-gpu/vulkan --lib --tests -- -D warnings
+
+          cargo clippy --locked -p bae-effects --test simulation --test generate --test noise_grain --test immersive -- -D warnings
+      - name: Cross compile the focused Metal programs
+        env: { BASELINE: 'yes' }
+        run: bash .github/cross.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: effects
+          path: output/*.tgz
+          if-no-files-found: warn
+          retention-days: 1
+          compression-level: 0
+      - if: steps.lint.outcome == 'failure' || steps.stereo.outcome == 'failure'
+        run: exit 1

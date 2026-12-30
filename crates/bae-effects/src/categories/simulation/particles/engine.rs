@@ -30,6 +30,7 @@ struct Arrange {
 pub(crate) struct Engine {
     advance: [wgpu::ComputePipeline; 4],
     draw: [wgpu::RenderPipeline; 4],
+    stars: wgpu::RenderPipeline,
     scratch: wgpu::Buffer,
     arrange: Arrange,
     unused_intervals: wgpu::Buffer,
@@ -216,7 +217,7 @@ impl Engine {
             dst_factor: wgpu::BlendFactor::OneMinusSrc,
             ..add
         };
-        let draw = [
+        let blends = [
             over,
             wgpu::BlendState {
                 color: screen,
@@ -230,8 +231,8 @@ impl Engine {
                 color: add,
                 alpha: add,
             },
-        ]
-        .map(|blend| {
+        ];
+        let pipeline = |blend, entry| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(LABEL),
                 layout: Some(&draw_layout),
@@ -253,7 +254,7 @@ impl Engine {
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
-                    entry_point: Some("fragment"),
+                    entry_point: Some(entry),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: wgpu::TextureFormat::Rgba16Float,
@@ -264,7 +265,9 @@ impl Engine {
                 multiview_mask: None,
                 cache: None,
             })
-        });
+        };
+        let draw = blends.map(|blend| pipeline(blend, "fragment"));
+        let stars = pipeline(over, "classic_star");
         let failed = pollster::block_on(failed.pop());
         if let Some(err) = pollster::block_on(invalid.pop()).or(failed) {
             return Err(RenderError::Other(format!("{LABEL}: {err}")));
@@ -281,6 +284,7 @@ impl Engine {
                 sprites: storage(device, scratch),
             },
             draw,
+            stars,
             // A single interval travels inline in Frame; the table binding is unused.
             unused_intervals: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("particle inline interval placeholder"),
@@ -420,11 +424,13 @@ pub(super) fn render(
     let inline_bind = group(&rt.device, &compute_layout, &compute_entries);
     let mut entries = vec![config, viewport];
     entries.extend_from_slice(&textures);
-    let draw_bind = group(
-        &rt.device,
-        &engine.draw[blend].get_bind_group_layout(0),
-        &entries,
-    );
+    // Only Classic menu item 13 emits an entire batch of stars with normal blending.
+    let draw = if kind == Kind::Classic && p.f(9) == 13. {
+        &engine.stars
+    } else {
+        &engine.draw[blend]
+    };
+    let draw_bind = group(&rt.device, &draw.get_bind_group_layout(0), &entries);
     let arrange = &engine.arrange;
     let arrange_bind = (kind == Kind::World).then(|| {
         let layout = arrange.pipelines[0].get_bind_group_layout(0);
@@ -539,7 +545,7 @@ pub(super) fn render(
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-            pass.set_pipeline(&engine.draw[blend]);
+            pass.set_pipeline(draw);
             pass.set_bind_group(0, &draw_bind, &offsets);
             let sprites = match order {
                 Order::BothSides => &arrange.sprites,

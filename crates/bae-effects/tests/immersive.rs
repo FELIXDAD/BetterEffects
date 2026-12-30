@@ -83,3 +83,26 @@ fn plane_projection_and_viewer_share_the_forward_direction() {
 
 #[path = "immersive/filters.rs"]
 mod filters;
+
+#[test]
+fn vr_plane_scale_measures_vertical_angle() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(640, 360);
+    let input = Pixels::new(rect, |_, _| [1.; 4]);
+    let fx = builtin("Mettle SkyBox Project 2D");
+    for (fov, width) in [(360., 162), (135., 432)] {
+        let out = run(
+            &gpu,
+            F32,
+            fx,
+            vec![(17, Value::Float(fov)), (15, Value::Float(0.))],
+            &input,
+            rect,
+            1.,
+        );
+        let span = (0..640).filter(|&x| out.get(x, 180)[3] > 0.5).count();
+        assert!(span.abs_diff(width) <= 2);
+        let height = (0..360).filter(|&y| out.get(320, y)[3] > 0.5).count();
+        assert_eq!(height, 120);
+    }
+}
