@@ -89,6 +89,15 @@ struct Task {
 }
 
 impl ScriptSessions {
+    /// A page sharing this engine can submit another script once the dialog closes.
+    pub fn in_dialog(&self, name: &str) -> bool {
+        self.waiting
+            .lock()
+            .unwrap()
+            .get(name)
+            .is_some_and(|w| w.dialog.is_some())
+    }
+
     /// Ends session `name`: its globals go.
     pub fn close(&self, name: &str) {
         self.sessions.lock().unwrap().remove(name);

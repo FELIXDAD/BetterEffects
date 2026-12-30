@@ -536,6 +536,10 @@ impl CepViews {
         }
     }
 
+    pub(super) fn loaded(&self, panel: &PanelId) -> Option<Arc<Loaded>> {
+        Some(self.views.get(panel)?.loaded.clone())
+    }
+
     /// What the pages posted since the last call; `posted`: those BAE answers
     /// ([`crate::cep::HostCalls::take_posted`]).
     pub fn take(&self, posted: Vec<(PanelId, String)>) -> Vec<(PanelId, Arc<Loaded>, Message)> {

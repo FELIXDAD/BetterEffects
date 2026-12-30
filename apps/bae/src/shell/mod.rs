@@ -857,6 +857,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         cep_last_caught: Default::default(),
         #[cfg(any(target_os = "macos", windows))]
         cep_dialogs: Default::default(),
+        #[cfg(any(target_os = "macos", windows))]
+        cep_pending: Default::default(),
     };
     shell.pending.extend(startup_ae.flatten());
     shell.workspace.updates = updates.map(|mut updates| {
@@ -1215,6 +1217,8 @@ struct Shell {
     /// evalScript callbacks waiting for a ScriptUI dialog to close.
     #[cfg(any(target_os = "macos", windows))]
     cep_dialogs: std::collections::HashMap<u64, (bae_ui::PanelId, u64)>,
+    #[cfg(any(target_os = "macos", windows))]
+    cep_pending: bae_cep::bridge::EvalQueue,
 }
 
 /// Everything tied to the window and the current GPU device.
@@ -3615,6 +3619,7 @@ impl Shell {
         for panel in closed {
             frame.forget(&panel);
             self.cep_last_caught.remove(&panel);
+            self.cep_pending.forget(panel.as_str());
             self.cep_dialogs.retain(|_, (owner, _)| *owner != panel);
             if let Some(session) = self.cep_sessions.remove(&panel)
                 && session != "main"
@@ -3779,16 +3784,19 @@ impl Shell {
                 self.cep.run(&panel, &script);
             }
         }
+        let sessions = self.app.resource::<bae_script::ScriptSessions>().cloned();
+        let busy = |engine: &str| sessions.as_ref().is_some_and(|s| s.in_dialog(engine));
+        while let Some(call) = self.cep_pending.take_ready(busy) {
+            let panel = bae_ui::PanelId::new(call.panel);
+            if let Some(loaded) = self.cep.loaded(&panel) {
+                self.cep_call(event_loop, &panel, &loaded, call.id, call.source);
+            }
+        }
         let posted = self.cep_host.as_ref().map(|h| h.take_posted());
         for (panel, loaded, message) in self.cep.take(posted.unwrap_or_default()) {
             match message {
                 Message::Eval { id, script } => {
-                    let result = self.cep_eval(event_loop, &panel, &loaded, &script, id);
-                    if let Some(result) = result
-                        && id != 0
-                    {
-                        self.cep.run(&panel, &bridge::reply(id, &result));
-                    }
+                    self.cep_call(event_loop, &panel, &loaded, id, script);
                 }
                 Message::Event { event } => self.dispatch_cep_event(&extensions, event),
                 Message::Stored { items } => {
@@ -3914,6 +3922,48 @@ impl Shell {
         }
     }
 
+    #[cfg(any(target_os = "macos", windows))]
+    fn cep_call(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        panel: &bae_ui::PanelId,
+        loaded: &crate::cep::Loaded,
+        id: u64,
+        script: String,
+    ) {
+        use bae_cep::bridge;
+        let engine = self.cep_session(event_loop, panel, loaded);
+        if self
+            .app
+            .resource::<bae_script::ScriptSessions>()
+            .is_some_and(|s| s.in_dialog(&engine))
+        {
+            if let Some(lost) = self.cep_pending.push(bridge::QueuedEval {
+                panel: panel.as_str().into(),
+                engine,
+                id,
+                source: script,
+            }) {
+                tracing::warn!(
+                    "CEP panel {}: script queue full, dropped callback {}",
+                    lost.panel,
+                    lost.id
+                );
+                if lost.id != 0 {
+                    let error = bridge::eval_result(Err(()));
+                    self.cep.run(
+                        &bae_ui::PanelId::new(lost.panel),
+                        &bridge::reply(lost.id, &error),
+                    );
+                }
+            }
+        } else if let Some(result) = self.cep_eval(event_loop, panel, loaded, &script, id)
+            && id != 0
+        {
+            self.cep.run(panel, &bridge::reply(id, &result));
+        }
+    }
+
     /// Runs `code` from `loaded`'s page in ExtendScript on the open project
     /// (one undo step, like a script run) and gives the callback's string.
     #[cfg(any(target_os = "macos", windows))]
@@ -4013,6 +4063,13 @@ impl Shell {
             .and_then(|p| bae_script::read_file(p).ok())
             .and_then(|source| bae_script::target_engine(&source))
             .unwrap_or_else(|| "main".to_owned());
+        if self
+            .app
+            .resource::<bae_script::ScriptSessions>()
+            .is_some_and(|s| s.in_dialog(&session))
+        {
+            return session;
+        }
         if let Some(path) = path {
             let params = serde_json::json!({
                 "session": session,
