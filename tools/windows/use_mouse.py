@@ -1029,7 +1029,7 @@ RIGHT = (1600, 140, 1920, 1035)
 def find_effect(self, name):
     """Opens Effects & Presets at the right and types into its search field, which is under the name."""
     header = self.rect("^Effects & Presets$", RIGHT)
-    if not self.rects("^. Animation Presets|^3D Channel", RIGHT):
+    if not self.rects("^. Animation Presets|^3D Channel|^Find More in the Plug-in Market", RIGHT):
         self.hand.click((header[0] + 60, (header[1] + header[3]) / 2))
         self.settle()
         header = self.rect("^Effects & Presets$", RIGHT)

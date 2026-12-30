@@ -23,20 +23,24 @@ pub(super) fn matrix_at(frame: &mut FrameCall, id: u32, t: f64) -> Option<[[f64;
     if !super::may_move(frame, id) {
         return None;
     }
+    const WHAT: &str = "a moving layer's transform";
+    if frame.still_comp().is_some() {
+        // (Of the layers around it only the places are there.)
+        return frame.then_at(t, WHAT, id)?.slot(id)?.when.layer.to_world;
+    }
     let layers = frame
         .nested_around(id)
         .map_or(&frame.comp[..], |n| &n.layers);
     if let Some(found) = place(layers, id, t) {
         return Some(found);
     }
-    const WHAT: &str = "a moving layer's transform";
     if layers.iter().any(|l| l.keys.is_none()) {
         // The frame is drawn again with the keyframes.
         frame.want_layers(LayerDetail::Keys);
     } else if frame.nested_around(id).is_none() {
         // An expression, a layer that turns along its path, pixels that are not square: as
         // BAE has it then.
-        return frame.then_at(t, WHAT)?.slot(id)?.when.layer.to_world;
+        return frame.then_at(t, WHAT, id)?.slot(id)?.when.layer.to_world;
     } else {
         crate::gaps::as_now(WHAT);
     }

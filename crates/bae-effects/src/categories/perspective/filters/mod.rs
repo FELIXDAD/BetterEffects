@@ -41,13 +41,16 @@ pub(crate) fn prewarm(rt: &gpu::Runtime, format: wgpu::TextureFormat) -> Result<
 }
 
 fn source_bounds(v: crate::params::Params<'_>, roi: bae_render::IRect) -> bae_render::IRect {
-    let bounds = crate::effects::image_grid::layer_rect(v.p);
+    let bounds = crate::effects::image_grid::extent(v.p, crate::effects::sampled::goes_by(v.def));
     if bounds.is_empty() { roi } else { bounds }
 }
 
 /// The sphere is drawn whole, also where it is past the layer's edges.
 fn sphere_bounds(v: crate::params::Params<'_>, input: bae_render::IRect) -> bae_render::IRect {
-    let layer = source_bounds(v, input);
+    let layer = match crate::effects::image_grid::layer_rect(v.p) {
+        layer if layer.is_empty() => input,
+        layer => layer,
+    };
     let offset = v.def.params.iter().find(|p| p.id == 7).and_then(|p| {
         v.render_point(
             p,

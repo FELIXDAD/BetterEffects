@@ -126,6 +126,52 @@ fn dragging_a_marker_moves_it_and_shift_snaps_to_the_cti() {
     assert_eq!(markers(&h, &layer)[0].1, 3 * SEC);
 }
 
+/// The end of a marker with a duration is dragged by itself, a protected region's as well: the
+/// marker stays where it is, and the end stops there (AE 26.2.1).
+#[test]
+fn the_end_of_a_marker_is_dragged_by_itself() {
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let layer = h.layer.clone();
+    h.run("layer.shift_time", json!({"layers": [layer], "delta": SEC}));
+    let region =
+        json!({"owner": comp, "time": 2 * SEC, "duration": 2 * SEC, "protected_region": true});
+    let region = path(&h.run("marker.add", region)["path"]);
+    let own = json!({"owner": layer, "comp_time": 6 * SEC, "duration": SEC});
+    let own = path(&h.run("marker.add", own)["path"]);
+    let long = |h: &H, m: &PrimPath| {
+        let view = h.stage.prim(m).unwrap();
+        let get = |a: &str| query::static_value(&view, a).and_then(|v| v.as_time());
+        [get("time").unwrap().0, get("duration").unwrap().0]
+    };
+    let mut tl = h.bars();
+    let tail = |tl: &TimelinePanel, m: &PrimPath| {
+        let mut tails = tl.last_marker_tails.iter();
+        tails.find(|(p, _)| p == m).expect("drawn").1
+    };
+    for (m, was, name) in [
+        (&region, [2 * SEC, 2 * SEC], "the protected region"),
+        (&own, [5 * SEC, SEC], "a layer's, in its own time"),
+    ] {
+        assert_eq!(long(&h, m), was, "{name}");
+        let from = tail(&tl, m);
+        let to = from + vec2(x_of(&tl, 1.0) - x_of(&tl, 0.0), 0.0);
+        let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+        assert_eq!(r.invocations[0].id, "marker.edit", "{name}");
+        h.apply(&r);
+        assert_eq!(long(&h, m), [was[0], was[1] + SEC], "{name}");
+        h.undo();
+        assert_eq!(long(&h, m), was, "{name}");
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let to = from - vec2(x_of(&tl, 4.0) - x_of(&tl, 0.0), 0.0);
+        let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+        h.apply(&r);
+        assert_eq!(long(&h, m), [was[0], 0], "{name}");
+        h.undo();
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    }
+}
+
 #[test]
 fn shift_snaps_a_dragged_keyframe_to_a_marker() {
     let mut h = H::new();

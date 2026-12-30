@@ -323,8 +323,12 @@ impl Module {
         let mut result = DialogResult::default();
         let mut answer = UiAnswer::default();
         let during = During::begin();
-        if event.kind == UiEventKind::Hover {
-            let mut hover = at(extra(ae::PF_Event_ADJUST_CURSOR as _, editor));
+        if event.kind.is_quiet() {
+            let kind = match event.kind {
+                UiEventKind::Left => ae::PF_Event_MOUSE_EXITED,
+                _ => ae::PF_Event_ADJUST_CURSOR,
+            };
+            let mut hover = at(extra(kind as _, editor));
             hover.u.adjust_cursor = ae::PF_AdjustCursorEventInfo {
                 screen_point: point(pointer),
                 modifiers: modifiers(event.modifiers),
@@ -345,7 +349,7 @@ impl Module {
             }
         }
         let pressed = match event.kind {
-            UiEventKind::Draw | UiEventKind::Hover => None,
+            UiEventKind::Draw | UiEventKind::Hover | UiEventKind::Left => None,
             UiEventKind::Click => Some((ae::PF_Event_DO_CLICK, false)),
             UiEventKind::Drag { last } => Some((ae::PF_Event_DRAG, last)),
         };
@@ -827,6 +831,9 @@ pub(super) mod tests {
                             assert_eq!(e.u.do_click.continue_refcon[0], 42);
                             set(f64::from(e.u.do_click.screen_point.h));
                         }
+                        k if k == ae::PF_Event_MOUSE_EXITED as i64 => {
+                            e.evt_out_flags = ae::PF_EO_UPDATE_NOW as _;
+                        }
                         k if k == ae::PF_Event_DRAW as i64 => draw(i, e, value.u.fs_d.value),
                         _ => {}
                     }
@@ -1212,6 +1219,11 @@ pub(super) mod tests {
         assert!(!ui.drag);
         let (values, _) = ask(1, UiEventKind::Click, 90, 2, 90.0);
         assert_eq!(values, [(1, Value::Float(0.25))]);
+        // It is drawn again when the pointer leaves, as it asks then.
+        let (_, ui) = ask(1, UiEventKind::Hover, 90, 0, 90.0);
+        assert!(ui.same && ui.drawing.is_empty());
+        let (_, ui) = ask(1, UiEventKind::Left, 90, 0, 90.0);
+        assert!(!ui.same && wide(&ui) == 90.0);
         // Another effect has a context of its own; the oldest is closed.
         for instance in 2..=10 {
             ask(instance, UiEventKind::Draw, 0, 0, 1.0);

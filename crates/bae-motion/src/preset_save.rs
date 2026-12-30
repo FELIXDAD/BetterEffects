@@ -57,7 +57,13 @@ type Steps = Vec<(String, Option<usize>)>;
 /// be in one.
 pub fn to_write(stage: &Stage, layer: &PrimPath, selected: &[Selected]) -> Option<ToWrite> {
     let comp = query::owning_comp(stage, layer)?;
-    let (mut doc, links) = export::export_mapped(stage, &Default::default());
+    let (mut doc, links) = export::export_mapped(
+        stage,
+        &export::ExportOptions {
+            place_on_axis: Some(bae_text::place_on_axis),
+            ..Default::default()
+        },
+    );
     let comp = links
         .iter()
         .find(|(from, _)| from == comp.as_str())?

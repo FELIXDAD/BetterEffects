@@ -67,11 +67,19 @@ def key(name, command=False):
 
 
 def menu(*path):
-    """Clicks through the menu bar, which is the system's here."""
+    """Clicks through the menu bar, which is the system's here: whole names, of the BAE of this test (another may be open),
+    and never in the first menu, Apple's, where Log Out and Shut Down are."""
+    ours()
+    assert path[0] != "Apple", path
     item = f'menu item "{path[-1]}"'
     for name in reversed(path[1:-1]):
         item += f' of menu 1 of menu item "{name}"'
-    return osa(f'tell application "System Events" to tell (first process whose name is "bae" or name is "BAE") to click {item} of menu 1 of menu bar item "{path[0]}" of menu bar 1', "AppleScript")
+    return osa(f'tell application "System Events" to tell (first process whose unix id is {ours.pid}) to click {item} of menu 1 of menu bar item "{path[0]}" of menu bar 1', "AppleScript")
+
+
+def leave():
+    """Asks the BAE of this test to quit, by its number: no menu is looked through for it."""
+    osa(f'ObjC.import("AppKit"); $.NSRunningApplication.runningApplicationWithProcessIdentifier({ours.pid}).terminate')
 
 
 def frames(node):
@@ -100,12 +108,15 @@ class Test:
     def start(self):
         log = open(os.path.join(self.out, "bae.txt"), "ab")
         program = os.path.join(self.app, "Contents", "MacOS", "bae")
-        self.bae = subprocess.Popen([program, "--log", "info"], stdout=log, stderr=log, env={**os.environ, "BAE_HOME": self.home})
+        # A home of its own: the system asks nobody about the user's folders.
+        own = os.path.join(self.home, "user")
+        os.makedirs(os.path.join(own, "Documents"), exist_ok=True)
+        self.bae = subprocess.Popen([program, "--log", "info"], stdout=log, stderr=log, env={**os.environ, "HOME": own, "BAE_HOME": self.home})
         ours.pid = self.bae.pid
         self.width, self.height = [int(v) for v in osa('ObjC.import("AppKit"); const f = $.NSScreen.mainScreen.frame.size; f.width + " " + f.height').split()]
         time.sleep(25)
         size = (int(self.width * 0.9), int(self.height * 0.8)) if self.restored else (self.width, self.height - 30)
-        osa(f'tell application "System Events" to tell (first process whose name is "bae" or name is "BAE")\nset frontmost to true\nset position of window 1 to {{0, 30}}\nset size of window 1 to {{{size[0]}, {size[1]}}}\nend tell', "AppleScript")
+        osa(f'tell application "System Events" to tell (first process whose unix id is {ours.pid})\nset frontmost to true\nset position of window 1 to {{0, 30}}\nset size of window 1 to {{{size[0]}, {size[1]}}}\nend tell', "AppleScript")
         self.size = size
         time.sleep(4)
 
@@ -167,7 +178,7 @@ class Test:
         """BAE again, with the pages docked: the layout it saved, changed. (Dragging a floating window by its tab
         moves the system's window here, whatever is under the pointer.)"""
         # (It saves the layout when it quits.)
-        menu("BAE", "Quit BAE")
+        leave()
         try:
             self.bae.wait(40)
         except subprocess.TimeoutExpired:

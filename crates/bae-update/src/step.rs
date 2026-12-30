@@ -234,6 +234,22 @@ impl Step<'_> {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        if let Some(name) = &state.keep {
+            match place.keep_own(name) {
+                Ok(to) => {
+                    (self.log)(&format!("the changed one is kept: {}", to.display()));
+                    state.kept = Some(to);
+                }
+                // (Nothing is exchanged then. It goes on waiting for the next time.)
+                Err(error) => {
+                    let problem = Problem::of(&error, &place.root);
+                    state.why = Some(problem.clone());
+                    let _ = place.set_state(&state);
+                    self.start(then);
+                    return Err(problem);
+                }
+            }
+        }
         (self.log)(&format!("{} becomes {}", state.from, state.to));
         state.why = None;
         let began = Instant::now();

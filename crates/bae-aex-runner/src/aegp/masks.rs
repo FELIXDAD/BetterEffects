@@ -5,7 +5,9 @@
 //! a copy owned by the stream value that gave it (a mask stream's), so
 //! the outline functions that change it change that copy, as in AE until
 //! the value is set back. Changing the layer's masks themselves is not
-//! done while a frame renders (AE refuses project changes then).
+//! done while a frame renders (AE refuses project changes then); in idle
+//! time and while the user works with the plug-in it is, and any layer's
+//! are told of ([`super::scene`]).
 
 // SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
 #![allow(clippy::unnecessary_cast)]
@@ -13,9 +15,10 @@
 use std::sync::Mutex;
 
 use after_effects_sys as ae;
-use bae_aex_host::ipc::{LayerDetail, LayerKind, MaskPath};
+use bae_aex_host::ipc::{LayerDetail, LayerKind, MaskPath, SceneMask};
 
-use super::{STUB_SLOTS, Stub, bad, by_name, fresh, locked, ok};
+use super::streams::{StreamRef, on_stream};
+use super::{STUB_SLOTS, Stub, bad, by_name, draws, fresh, idle, locked, ok, scene};
 use crate::host::tree::TreeEntry;
 use crate::host::{FrameCall, When, running, unsupported};
 
@@ -37,18 +40,115 @@ unsafe fn own(frame: &FrameCall, layer: ae::AEGP_LayerH) -> bool {
     unsafe { layer.cast::<When>().as_ref() }.is_some_and(|w| w.layer.id == frame.when.layer.id)
 }
 
-/// A mask handle: the mask's place among the layer's.
-pub(super) fn new_mask(index: usize) -> ae::AEGP_MaskRefH {
-    Box::into_raw(Box::new(index)).cast()
+/// What a mask handle holds.
+#[derive(Clone, Copy)]
+enum Held {
+    /// Its place among those of the effect's layer, in the frame that is drawn.
+    Drawn(usize),
+    /// The property it is while none is ([`scene::node`]).
+    Node(u32),
+}
+
+fn give(held: Held) -> ae::AEGP_MaskRefH {
+    Box::into_raw(Box::new(held)).cast()
+}
+
+/// Mask `place` of layer `layer` while no frame is drawn.
+fn mask_at(layer: u32, place: usize) -> Option<Held> {
+    // SAFETY: called while the plug-in runs a command or an idle hook.
+    let tree = unsafe { scene::frame_of(layer) }?.slot(layer)?.entries();
+    let parade = tree.iter().find(|e| e.match_name == *"ADBE Mask Parade")?;
+    scene::node(layer, *parade.children.get(place)?).map(Held::Node)
+}
+
+/// The property of mask `h`, while no frame is drawn.
+///
+/// # Safety
+/// `h` is null or from [`give`], not disposed.
+unsafe fn node(h: ae::AEGP_MaskRefH) -> Option<u32> {
+    // SAFETY: as the caller accepts.
+    match unsafe { h.cast::<Held>().as_ref() }? {
+        Held::Node(node) => Some(*node),
+        Held::Drawn(_) => None,
+    }
+}
+
+/// The stream of mask `h` that is called `name` in the layer's tree; `None`: itself. (While a
+/// frame is drawn BAE is asked for the tree if it is not there.)
+///
+/// # Safety
+/// `h` is null or from [`give`], not disposed; called while the plug-in runs a command or an
+/// idle hook.
+pub(super) unsafe fn property(h: ae::AEGP_MaskRefH, name: Option<&str>) -> Option<StreamRef> {
+    // SAFETY: as the caller accepts.
+    let (layer, index) = match unsafe { h.cast::<Held>().as_ref() }? {
+        Held::Node(node) => scene::found(*node)?,
+        Held::Drawn(place) => {
+            // SAFETY: as the caller accepts.
+            let frame = unsafe { frame() }?;
+            let layer = frame.when.layer.id;
+            of(frame, layer)?;
+            let tree = frame.slot(layer)?.entries();
+            let parade = tree.iter().find(|e| e.match_name == *"ADBE Mask Parade")?;
+            (layer, *parade.children.get(*place)?)
+        }
+    };
+    let Some(name) = name else {
+        return Some(StreamRef::Tree { layer, index });
+    };
+    // SAFETY: as the caller accepts.
+    let tree = unsafe { scene::frame_of(layer) }?.slot(layer)?.entries();
+    let parts = &tree.get(index as usize)?.children;
+    let part = (parts.iter()).find(|c| tree[**c as usize].match_name == *name)?;
+    Some(StreamRef::Tree {
+        layer,
+        index: *part,
+    })
+}
+
+/// Mask `h` as it is now, while no frame is drawn.
+///
+/// # Safety
+/// As [`node`].
+unsafe fn now(h: ae::AEGP_MaskRefH) -> Option<(MaskPath, SceneMask)> {
+    // SAFETY: as the caller accepts.
+    let (layer, place) = scene::place(unsafe { node(h) }?)?;
+    let comp = scene::comp_of(layer)?;
+    let facts = comp.mask_facts(layer).get(place)?.clone();
+    Some((comp.masks_of(layer).into_iter().nth(place)?, facts))
+}
+
+/// Runs the ExtendScript `body` with `p` the mask `h`: what it returns.
+///
+/// # Safety
+/// As [`node`].
+unsafe fn on_mask(h: ae::AEGP_MaskRefH, body: &str) -> Result<String, ae::A_Err> {
+    if draws() {
+        return Err(locked());
+    }
+    // SAFETY: as the caller accepts.
+    let mask = unsafe { property(h, None) }.ok_or_else(bad)?;
+    on_stream(mask, body)
+}
+
+/// [`on_mask`], for what only changes it.
+///
+/// # Safety
+/// As [`node`].
+unsafe fn change(h: ae::AEGP_MaskRefH, body: &str) -> ae::A_Err {
+    // SAFETY: as the caller accepts.
+    unsafe { on_mask(h, body) }.map_or_else(|e| e, |_| ok())
 }
 
 /// The mask a handle is, in the running frame.
 ///
 /// # Safety
-/// `mask` is null or from [`new_mask`], not disposed.
+/// `mask` is null or from [`give`], not disposed.
 pub(super) unsafe fn mask<'a>(mask: ae::AEGP_MaskRefH) -> Option<(usize, &'a MaskPath)> {
     // SAFETY: as the caller accepts.
-    let index = *unsafe { mask.cast::<usize>().as_ref() }?;
+    let Held::Drawn(index) = *unsafe { mask.cast::<Held>().as_ref() }? else {
+        return None;
+    };
     // SAFETY: called in a command.
     let frame = unsafe { frame() }?;
     Some((index, frame.masks.get(index)?))
@@ -120,25 +220,29 @@ pub(super) unsafe fn free_outline(outline: ae::AEGP_MaskOutlineValH) {
 
 /// # Safety
 /// `outline` is null or from [`new_outline`], not freed.
-unsafe fn outline<'a>(outline: ae::AEGP_MaskOutlineValH) -> Option<&'a mut MaskPath> {
+pub(super) unsafe fn outline<'a>(outline: ae::AEGP_MaskOutlineValH) -> Option<&'a mut MaskPath> {
     // SAFETY: as the caller accepts.
     unsafe { outline.cast::<MaskPath>().as_mut() }
-}
-
-/// Changing a layer's masks: AE refuses it while a frame renders (and BAE
-/// sends masks only with frames).
-fn no_project_change() -> ae::A_Err {
-    // SAFETY: called in a command or an idle hook.
-    match unsafe { running() } {
-        Some(_) => locked(),
-        None => bad(),
-    }
 }
 
 // ---------------------------------------------------------------- layer masks
 
 /// AEGP_GetLayerNumMasks.
 unsafe extern "C" fn num_masks(layer: ae::AEGP_LayerH, count: *mut ae::A_long) -> ae::A_Err {
+    if !draws() {
+        // SAFETY: layer handles are `When`s first; the plug-in's out value.
+        let (when, out) = unsafe { (layer.cast::<When>().as_ref(), fresh(count)) };
+        let layer = when.map(|w| w.layer.id);
+        // SAFETY: called in a command or an idle hook.
+        let frame = layer.and_then(|id| Some((id, unsafe { scene::frame_of(id) }?)));
+        return match (frame.and_then(|(id, frame)| of(frame, id)), out) {
+            (Some(n), Some(out)) => {
+                *out = n as ae::A_long;
+                ok()
+            }
+            _ => bad(),
+        };
+    }
     // SAFETY: called in a command; `count` the plug-in's out value.
     let (Some(frame), Some(out)) = (unsafe { frame() }, unsafe { fresh(count) }) else {
         return bad();
@@ -178,6 +282,19 @@ unsafe extern "C" fn mask_by_index(
     index: ae::AEGP_MaskIndex,
     out: *mut ae::AEGP_MaskRefH,
 ) -> ae::A_Err {
+    if !draws() {
+        // SAFETY: layer handles are `When`s first; the plug-in's out value.
+        let (when, out) = unsafe { (layer.cast::<When>().as_ref(), fresh(out)) };
+        let place = usize::try_from(index).ok();
+        let mask = when.zip(place).and_then(|(w, i)| mask_at(w.layer.id, i));
+        return match (mask, out) {
+            (Some(mask), Some(out)) => {
+                *out = give(mask);
+                ok()
+            }
+            _ => bad(),
+        };
+    }
     // SAFETY: called in a command; the plug-in's handle and out value.
     let (Some(frame), Some(out)) = (unsafe { frame() }, unsafe { fresh(out) }) else {
         return bad();
@@ -189,7 +306,7 @@ unsafe extern "C" fn mask_by_index(
         .filter(|i| own && *i < frame.masks.len())
     {
         Some(i) => {
-            *out = new_mask(i);
+            *out = give(Held::Drawn(i));
             ok()
         }
         None => bad(),
@@ -201,20 +318,32 @@ unsafe extern "C" fn dispose_mask(mask: ae::AEGP_MaskRefH) -> ae::A_Err {
     if mask.is_null() {
         return bad();
     }
-    // SAFETY: mask handles are boxes from `new_mask`, disposed once.
-    drop(unsafe { Box::from_raw(mask.cast::<usize>()) });
+    // SAFETY: mask handles are boxes from `give`, disposed once.
+    if let Held::Node(node) = *unsafe { Box::from_raw(mask.cast::<Held>()) } {
+        scene::release(node);
+    }
     ok()
 }
 
 /// Writes what `get` makes of mask `handle` to `out`.
 ///
 /// # Safety
-/// `handle` is null or from [`new_mask`]; `out` null or the plug-in's.
+/// `handle` is null or from [`give`]; `out` null or the plug-in's.
 unsafe fn answer<T>(
     handle: ae::AEGP_MaskRefH,
     out: *mut T,
     get: impl FnOnce(&MaskPath) -> T,
 ) -> ae::A_Err {
+    if !draws() {
+        // SAFETY: as the caller accepts.
+        return match unsafe { (now(handle), fresh(out)) } {
+            (Some((m, _)), Some(out)) => {
+                *out = get(&m);
+                ok()
+            }
+            _ => bad(),
+        };
+    }
     // SAFETY: as the caller accepts.
     match unsafe { (mask(handle), fresh(out)) } {
         (Some((_, m)), Some(out)) => {
@@ -223,6 +352,40 @@ unsafe fn answer<T>(
         }
         _ => bad(),
     }
+}
+
+/// AEGP_GetMaskName (to AEGP_MaskSuite4): a buffer of AE's mask name size.
+unsafe extern "C" fn mask_name(m: ae::AEGP_MaskRefH, name: *mut ae::A_char) -> ae::A_Err {
+    let text = match draws() {
+        // SAFETY: the plug-in's handle, in a command.
+        true => unsafe { mask(m) }.map(|(_, m)| m.name.clone()),
+        // SAFETY: the plug-in's handle, in a command or idle hook.
+        false => unsafe { now(m) }.map(|(_, fact)| fact.name),
+    };
+    let (Some(text), false) = (text, name.is_null()) else {
+        return bad();
+    };
+    let bytes = crate::host::platform_text_in(&text, ae::AEGP_MAX_MASK_NAME_SIZE as usize);
+    // SAFETY: the plug-in's buffer of AEGP_MAX_MASK_NAME_SIZE bytes.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr().cast(), name, bytes.len()) };
+    ok()
+}
+
+/// AEGP_SetMaskName (AEGP_MaskSuite3 and 4).
+unsafe extern "C" fn set_mask_name(m: ae::AEGP_MaskRefH, name: *mut ae::A_char) -> ae::A_Err {
+    // SAFETY: the plug-in's NUL-terminated text.
+    let Some(name) = (unsafe { idle::name(name.cast_const().cast(), false) }) else {
+        return bad();
+    };
+    // (As AE 26.2.1: one that does not fit its room is none, and a mask of no name is called
+    // what it is.)
+    let name = match name.len() {
+        0 => "Mask",
+        n if n >= ae::AEGP_MAX_MASK_NAME_SIZE as usize => return bad(),
+        _ => &name,
+    };
+    // SAFETY: the plug-in's handle.
+    unsafe { change(m, &format!("p.name = {};", idle::quoted(name))) }
 }
 
 /// AEGP_GetMaskInvert.
@@ -237,15 +400,41 @@ unsafe extern "C" fn mask_mode(m: ae::AEGP_MaskRefH, out: *mut ae::PF_MaskMode) 
     unsafe { answer(m, out, |m| ae::PF_MaskMode::from(m.mode)) }
 }
 
-/// AEGP_GetMaskMotionBlurState: same as the layer (BAE's masks have no
-/// setting of their own yet).
-unsafe extern "C" fn mask_blur(m: ae::AEGP_MaskRefH, out: *mut ae::AEGP_MaskMBlur) -> ae::A_Err {
-    // SAFETY: the plug-in's handle and out value.
-    unsafe {
-        answer(m, out, |_| {
-            ae::AEGP_MaskMBlur_SAME_AS_LAYER as ae::AEGP_MaskMBlur
-        })
+/// Writes what `get` makes of mask `handle` to `out`, where BAE says it only while no frame is
+/// drawn; `what` it is, and what a frame's plug-in is told instead.
+///
+/// # Safety
+/// As [`answer`].
+unsafe fn fact<T>(
+    handle: ae::AEGP_MaskRefH,
+    out: *mut T,
+    get: impl FnOnce(&SceneMask) -> T,
+    what: &str,
+    drawn: Option<T>,
+) -> ae::A_Err {
+    let known = match draws() {
+        // SAFETY: as the caller accepts.
+        true => unsafe { mask(handle) }.and(drawn),
+        // SAFETY: as the caller accepts.
+        false => unsafe { now(handle) }.map(|(_, m)| get(&m)),
+    };
+    // SAFETY: as the caller accepts; called while the plug-in runs a command.
+    match unsafe { (known, fresh(out), running()) } {
+        (Some(v), Some(out), _) => {
+            *out = v;
+            ok()
+        }
+        (None, Some(_), Some(call)) if draws() => unsupported(call, what),
+        _ => bad(),
     }
+}
+
+/// AEGP_GetMaskMotionBlurState: a frame's plug-in is told that it is as the layer's.
+unsafe extern "C" fn mask_blur(m: ae::AEGP_MaskRefH, out: *mut ae::AEGP_MaskMBlur) -> ae::A_Err {
+    let same = ae::AEGP_MaskMBlur_SAME_AS_LAYER as ae::AEGP_MaskMBlur;
+    let of = |m: &SceneMask| ae::AEGP_MaskMBlur::from(m.blur);
+    // SAFETY: the plug-in's handle and out value.
+    unsafe { fact(m, out, of, "a mask's motion blur", Some(same)) }
 }
 
 /// AEGP_GetMaskFeatherFalloff.
@@ -271,32 +460,154 @@ unsafe extern "C" fn mask_id(m: ae::AEGP_MaskRefH, out: *mut ae::AEGP_MaskIDVal)
     unsafe { answer(m, out, |m| m.id as ae::AEGP_MaskIDVal) }
 }
 
-/// The mask setters and makers (SetMaskInvert … DuplicateMask): AE takes
-/// them only outside renders, where BAE sends no masks.
-unsafe extern "C" fn change_mask() -> ae::A_Err {
-    no_project_change()
+unsafe extern "C" fn mask_color(m: ae::AEGP_MaskRefH, out: *mut ae::AEGP_ColorVal) -> ae::A_Err {
+    let of = |m: &SceneMask| ae::AEGP_ColorVal {
+        alphaF: 1.0,
+        redF: m.color[0],
+        greenF: m.color[1],
+        blueF: m.color[2],
+    };
+    // SAFETY: the plug-in's handle and out value.
+    unsafe { fact(m, out, of, "a mask's colour", None) }
 }
 
-/// AEGP_GetMaskColor / GetMaskLockState / GetMaskIsRotoBezier: not sent
-/// by BAE yet.
-fn not_sent(what: &str) -> ae::A_Err {
-    // SAFETY: called in a command.
-    match unsafe { running() } {
-        Some(call) => unsupported(call, what),
-        None => bad(),
+unsafe extern "C" fn mask_locked(m: ae::AEGP_MaskRefH, out: *mut ae::A_Boolean) -> ae::A_Err {
+    let of = |m: &SceneMask| m.locked.into();
+    // SAFETY: the plug-in's handle and out value.
+    unsafe { fact(m, out, of, "whether a mask is locked", None) }
+}
+
+unsafe extern "C" fn mask_roto(m: ae::AEGP_MaskRefH, out: *mut ae::A_Boolean) -> ae::A_Err {
+    let of = |m: &SceneMask| m.roto_bezier.into();
+    // SAFETY: the plug-in's handle and out value.
+    unsafe { fact(m, out, of, "whether a mask is RotoBezier", None) }
+}
+
+// The functions that change a mask: refused while a frame is drawn, as AE does.
+
+unsafe extern "C" fn set_invert(m: ae::AEGP_MaskRefH, on: ae::A_Boolean) -> ae::A_Err {
+    // SAFETY: the plug-in's handle.
+    unsafe { change(m, &format!("p.inverted = {};", on != 0)) }
+}
+
+unsafe extern "C" fn set_locked(m: ae::AEGP_MaskRefH, on: ae::A_Boolean) -> ae::A_Err {
+    // SAFETY: the plug-in's handle.
+    unsafe { change(m, &format!("p.locked = {};", on != 0)) }
+}
+
+unsafe extern "C" fn set_roto(m: ae::AEGP_MaskRefH, on: ae::A_Boolean) -> ae::A_Err {
+    // SAFETY: the plug-in's handle.
+    unsafe { change(m, &format!("p.rotoBezier = {};", on != 0)) }
+}
+
+unsafe extern "C" fn set_mode(m: ae::AEGP_MaskRefH, mode: ae::PF_MaskMode) -> ae::A_Err {
+    // (BAE's scripting has them in the order of these.)
+    // SAFETY: the plug-in's handle.
+    unsafe { change(m, &format!("p.maskMode = MaskMode.NONE + {mode};")) }
+}
+
+unsafe extern "C" fn set_blur(m: ae::AEGP_MaskRefH, blur: ae::AEGP_MaskMBlur) -> ae::A_Err {
+    let name = match blur as u32 {
+        b if b == ae::AEGP_MaskMBlur_SAME_AS_LAYER as u32 => "SAME_AS_LAYER",
+        b if b == ae::AEGP_MaskMBlur_OFF as u32 => "OFF",
+        b if b == ae::AEGP_MaskMBlur_ON as u32 => "ON",
+        _ => return bad(),
+    };
+    // SAFETY: the plug-in's handle.
+    unsafe { change(m, &format!("p.maskMotionBlur = MaskMotionBlur.{name};")) }
+}
+
+unsafe extern "C" fn set_falloff(
+    m: ae::AEGP_MaskRefH,
+    falloff: ae::AEGP_MaskFeatherFalloff,
+) -> ae::A_Err {
+    let linear = falloff == ae::AEGP_MaskFeatherFalloff_LINEAR as ae::AEGP_MaskFeatherFalloff;
+    let name = if linear { "FFO_LINEAR" } else { "FFO_SMOOTH" };
+    // SAFETY: the plug-in's handle.
+    unsafe {
+        change(
+            m,
+            &format!("p.maskFeatherFalloff = MaskFeatherFalloff.{name};"),
+        )
     }
 }
 
-unsafe extern "C" fn mask_color(_: ae::AEGP_MaskRefH, _: *mut ae::AEGP_ColorVal) -> ae::A_Err {
-    not_sent("a mask's colour")
+unsafe extern "C" fn set_color(m: ae::AEGP_MaskRefH, color: *const ae::AEGP_ColorVal) -> ae::A_Err {
+    // SAFETY: the plug-in's color.
+    let Some(c) = (unsafe { color.as_ref() }) else {
+        return bad();
+    };
+    let body = format!("p.color = [{}, {}, {}];", c.redF, c.greenF, c.blueF);
+    // SAFETY: the plug-in's handle.
+    unsafe { change(m, &body) }
 }
 
-unsafe extern "C" fn mask_locked(_: ae::AEGP_MaskRefH, _: *mut ae::A_Boolean) -> ae::A_Err {
-    not_sent("whether a mask is locked")
+/// AEGP_CreateNewMask: the last one of the layer.
+unsafe extern "C" fn new_mask(
+    layer: ae::AEGP_LayerH,
+    mask: *mut ae::AEGP_MaskRefH,
+    index: *mut ae::A_long,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's out values; layer handles are `When`s first.
+    let (when, mask, index) = unsafe { (layer.cast::<When>().as_ref(), fresh(mask), fresh(index)) };
+    let body = "var m = l.property('ADBE Mask Parade').addProperty('ADBE Mask Atom'); \
+                return String(m.propertyIndex - 1);";
+    let made = idle::change_layer(layer, body);
+    let made = made.and_then(|n| n.trim().parse::<usize>().map_err(|_| bad()));
+    let place = match made {
+        Ok(place) => place,
+        Err(e) => return e,
+    };
+    if let Some(index) = index {
+        *index = place as ae::A_long;
+    }
+    let held = when.and_then(|w| mask_at(w.layer.id, place));
+    match (held, mask) {
+        (Some(held), Some(mask)) => {
+            *mask = give(held);
+            ok()
+        }
+        (Some(_), None) => ok(),
+        (None, _) => bad(),
+    }
 }
 
-unsafe extern "C" fn mask_roto(_: ae::AEGP_MaskRefH, _: *mut ae::A_Boolean) -> ae::A_Err {
-    not_sent("whether a mask is RotoBezier")
+/// AEGP_DeleteMaskFromLayer.
+unsafe extern "C" fn delete_mask(m: ae::AEGP_MaskRefH) -> ae::A_Err {
+    // SAFETY: the plug-in's handle.
+    let (e, node) = unsafe { (change(m, "p.remove();"), node(m)) };
+    if e == ok()
+        && let Some(node) = node
+        && let Some((_, at)) = scene::place(node)
+    {
+        scene::taken(node, at as u32);
+    }
+    e
+}
+
+/// AEGP_DuplicateMask.
+unsafe extern "C" fn duplicate_mask(
+    m: ae::AEGP_MaskRefH,
+    out: *mut ae::AEGP_MaskRefH,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's handle.
+    let made = unsafe { on_mask(m, "return String(p.duplicate().propertyIndex - 1);") };
+    let made = made.and_then(|n| n.trim().parse::<u32>().map_err(|_| bad()));
+    let (made, node, out) = match made {
+        // SAFETY: the plug-in's handle and out value.
+        Ok(made) => unsafe { (made, node(m), fresh(out)) },
+        Err(e) => return e,
+    };
+    let Some(node) = node else { return bad() };
+    scene::put_in(node, made);
+    let layer = scene::place(node).map(|(layer, _)| layer);
+    match (layer.and_then(|l| mask_at(l, made as usize)), out) {
+        (Some(held), Some(out)) => {
+            *out = give(held);
+            ok()
+        }
+        _ => bad(),
+    }
 }
 
 // ---------------------------------------------------------------- outlines
@@ -588,8 +899,7 @@ static OUTLINE_TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::n
 pub(super) fn mask_suite(version: i32) -> Option<*const std::ffi::c_void> {
     type M = ae::AEGP_MaskRefH;
     type E = ae::A_Err;
-    type Change = unsafe extern "C" fn() -> E;
-    let change = slot!(change_mask, Change);
+    type Switch = unsafe extern "C" fn(M, ae::A_Boolean) -> E;
     let given = [
         (
             "AEGP_GetLayerNumMasks",
@@ -608,6 +918,14 @@ pub(super) fn mask_suite(version: i32) -> Option<*const std::ffi::c_void> {
         (
             "AEGP_DisposeMask",
             slot!(dispose_mask, unsafe extern "C" fn(M) -> E),
+        ),
+        (
+            "AEGP_GetMaskName",
+            slot!(mask_name, unsafe extern "C" fn(M, *mut ae::A_char) -> E),
+        ),
+        (
+            "AEGP_SetMaskName",
+            slot!(set_mask_name, unsafe extern "C" fn(M, *mut ae::A_char) -> E),
         ),
         (
             "AEGP_GetMaskInvert",
@@ -662,16 +980,46 @@ pub(super) fn mask_suite(version: i32) -> Option<*const std::ffi::c_void> {
             "AEGP_GetMaskIsRotoBezier",
             slot!(mask_roto, unsafe extern "C" fn(M, *mut ae::A_Boolean) -> E),
         ),
-        ("AEGP_SetMaskInvert", change),
-        ("AEGP_SetMaskMode", change),
-        ("AEGP_SetMaskMotionBlurState", change),
-        ("AEGP_SetMaskFeatherFalloff", change),
-        ("AEGP_CreateNewMask", change),
-        ("AEGP_DeleteMaskFromLayer", change),
-        ("AEGP_SetMaskColor", change),
-        ("AEGP_SetMaskLockState", change),
-        ("AEGP_SetMaskIsRotoBezier", change),
-        ("AEGP_DuplicateMask", change),
+        ("AEGP_SetMaskInvert", slot!(set_invert, Switch)),
+        ("AEGP_SetMaskLockState", slot!(set_locked, Switch)),
+        ("AEGP_SetMaskIsRotoBezier", slot!(set_roto, Switch)),
+        (
+            "AEGP_SetMaskMode",
+            slot!(set_mode, unsafe extern "C" fn(M, ae::PF_MaskMode) -> E),
+        ),
+        (
+            "AEGP_SetMaskMotionBlurState",
+            slot!(set_blur, unsafe extern "C" fn(M, ae::AEGP_MaskMBlur) -> E),
+        ),
+        (
+            "AEGP_SetMaskFeatherFalloff",
+            slot!(
+                set_falloff,
+                unsafe extern "C" fn(M, ae::AEGP_MaskFeatherFalloff) -> E
+            ),
+        ),
+        (
+            "AEGP_SetMaskColor",
+            slot!(
+                set_color,
+                unsafe extern "C" fn(M, *const ae::AEGP_ColorVal) -> E
+            ),
+        ),
+        (
+            "AEGP_CreateNewMask",
+            slot!(
+                new_mask,
+                unsafe extern "C" fn(ae::AEGP_LayerH, *mut M, *mut ae::A_long) -> E
+            ),
+        ),
+        (
+            "AEGP_DeleteMaskFromLayer",
+            slot!(delete_mask, unsafe extern "C" fn(M) -> E),
+        ),
+        (
+            "AEGP_DuplicateMask",
+            slot!(duplicate_mask, unsafe extern "C" fn(M, *mut M) -> E),
+        ),
     ];
     by_name(ae::kAEGPMaskSuite, version, &given, &MASK_TABLES)
 }

@@ -147,13 +147,14 @@ fn shift_snaps_the_ends_of_the_work_area() {
 fn the_middle_of_a_whole_work_area_is_the_ruler() {
     let mut a = Area::new(false);
     a.set(0, 300);
-    let at = a.at(90.0);
+    // (A point after a frame's start: the pointer is in no other frame.)
+    let at = a.at(90.0) + vec2(1.0, 0.0);
     a.h.click(&mut a.tl, at, Modifiers::NONE);
     assert_eq!((a.now(), a.time()), ((0, 300), 90));
-    assert_eq!((a.drag(90.0, 105.0, 0.0, false), a.time()), ((0, 300), 105));
+    assert_eq!((a.drag(90.0, 105.0, 1.0, false), a.time()), ((0, 300), 105));
     // Beside a shorter one, too.
     a.set(30, 240);
-    let at = a.at(276.0);
+    let at = a.at(276.0) + vec2(1.0, 0.0);
     a.h.click(&mut a.tl, at, Modifiers::NONE);
     assert_eq!((a.now(), a.time()), ((30, 240), 276));
     // On it a click leaves the time alone.

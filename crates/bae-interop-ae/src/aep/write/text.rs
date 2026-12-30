@@ -1,4 +1,5 @@
 //! AE 26 text engine dictionaries. Run lengths include the final carriage return.
+use super::super::font_axes;
 use super::streams::mask_id;
 use super::*;
 use bae_model::TextDocument;
@@ -426,6 +427,10 @@ impl Chunks {
             animator.subgroup("ADBE Text Selectors", selectors);
             let mut props = Self::group("-_0_/-");
             props.attributes(a, timing, &["ADBE Text Animator Properties"])?;
+            for (mn, axis, range, name) in font_axes::to_write(&a.spec) {
+                props.font_axis(&mn, &axis, timing, range)?;
+                font_axes::name(&mut props, &name);
+            }
             animator.subgroup("ADBE Text Animator Properties", props);
             animators.subgroup("ADBE Text Animator", animator);
         }

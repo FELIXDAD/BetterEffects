@@ -492,11 +492,24 @@ impl AnimEvaluator {
         }
         // (Kept for [`CompEvaluator::evaluate_beyond`], which asks for the same frame again.)
         let ec = match depth {
-            0 => self.inner.evaluate_comp_shared(stage, comp, time),
-            _ => self.inner.evaluate_comp(stage, comp, time).map(Arc::new),
+            0 => self.evaluated(stage, comp, time)?,
+            _ => {
+                let ec = self.inner.evaluate_comp(stage, comp, time);
+                Arc::new(ec.map_err(|e| RenderError::Other(format!("{comp}: {e}")))?)
+            }
         };
-        let ec = ec.map_err(|e| RenderError::Other(format!("{comp}: {e}")))?;
         self.convert(stage, &ec, depth)
+    }
+
+    /// A comp's layers at `time`, before [`Self::convert`].
+    pub fn evaluated(
+        &mut self,
+        stage: &Stage,
+        comp: &PrimPath,
+        time: Time,
+    ) -> Result<Arc<EvaluatedComp>, RenderError> {
+        let ec = self.inner.evaluate_comp_shared(stage, comp, time);
+        ec.map_err(|e| RenderError::Other(format!("{comp}: {e}")))
     }
 
     /// Converts one evaluated comp (nested comps are evaluated on demand).
@@ -582,7 +595,13 @@ impl AnimEvaluator {
             !read.any(|(l, needed)| *needed && (moves(l) || masks(l)))
         });
         let shutter = switches.shutter.as_deref().filter(|_| !still);
-        let moving = self.motion_samples(stage, ec, instance, shutter)?;
+        // Hidden layers that nothing in the frame uses are not blurred either.
+        let used = match (&needed, shutter) {
+            (Some(needed), _) => Some(needed.clone()),
+            (None, Some(_)) => self.inner.used(ec),
+            (None, None) => None,
+        };
+        let moving = self.motion_samples(stage, ec, instance, shutter, used.as_deref())?;
         let (blur, mut mask_motion, mut inside) = (moving.blur, moving.masks, moving.inside);
         let mut contents = moving.contents;
         let mut samples = match blur {
@@ -690,40 +709,70 @@ impl AnimEvaluator {
     }
 
     /// The comp evaluated at the `times` its shutter is open at (AE-ANI-103),
-    /// `None` where it has no motion blur.
+    /// `None` where it has no motion blur. `used`: the layers whose pictures are used; no
+    /// other is sampled, however many expressions it has.
     fn motion_samples(
         &mut self,
         stage: &Stage,
         ec: &EvaluatedComp,
         instance: &[(&PrimPath, Time)],
         times: Option<&[Time]>,
+        used: Option<&[bool]>,
     ) -> Result<Moving, RenderError> {
         let Some(times) = times else {
             return Ok(Moving::default());
         };
+        let used: Vec<bool> = (0..ec.layers.len())
+            .map(|i| used.is_none_or(|used| used[i]))
+            .collect();
         // Blurred layers of a collapsed pre-comp move with it, whatever its
         // own switch says.
-        let carries: Vec<bool> = ec.layers.iter().map(carries_blur).collect();
-        let any_layer = ec.layers.iter().any(blurred) || carries.contains(&true);
-        // The collapsed pre-comps that need this shutter for what is in them.
-        let opens: Vec<bool> = (ec.layers.iter().zip(&carries))
-            .map(|(l, carries)| *carries || collapsed(l).is_some_and(blurs_masks))
+        let blurs: Vec<bool> = (ec.layers.iter().zip(&used))
+            .map(|(l, used)| *used && blurred(l))
             .collect();
-        if !any_layer && !blurs_masks(ec) {
-            return Ok(Moving::default());
-        }
+        let carries: Vec<bool> = (ec.layers.iter().zip(&used))
+            .map(|(l, used)| *used && carries_blur(l))
+            .collect();
+        let any_layer = blurs.contains(&true) || carries.contains(&true);
+        // The collapsed pre-comps that need this shutter for what is in them.
+        let opens: Vec<bool> = (ec.layers.iter().zip(&carries).zip(&used))
+            .map(|((l, carries), used)| *carries || *used && collapsed(l).is_some_and(blurs_masks))
+            .collect();
         let mut inside: Vec<Vec<Time>> = vec![Vec::new(); ec.layers.len()];
         let mut mask_paths: Vec<Vec<(PrimPath, Vec<bae_model::BezierPath>)>> = ec
             .layers
             .iter()
-            .map(|l| {
+            .zip(&used)
+            .map(|(l, used)| {
                 l.masks
                     .iter()
-                    .filter(|m| blurs_mask(l, m))
+                    .filter(|m| *used && blurs_mask(l, m))
                     .map(|m| (m.path.clone(), Vec::with_capacity(times.len())))
                     .collect()
             })
             .collect();
+        if !any_layer && !opens.contains(&true) && mask_paths.iter().all(Vec::is_empty) {
+            return Ok(Moving::default());
+        }
+        // What moves in a shape or text layer is blurred, too.
+        let draws = |i: usize| {
+            let l = &ec.layers[i];
+            let kind = matches!(l.kind, LayerKind::Shape | LayerKind::Text);
+            blurs[i] && l.mesh.is_none() && kind
+        };
+        let lens = |l: &EvaluatedLayer| matches!(l.kind, LayerKind::Camera | LayerKind::Light);
+        let only: Vec<bae_anim::Sampled> = (ec.layers.iter().enumerate())
+            .map(|(i, l)| {
+                let drawing = draws(i) || !mask_paths[i].is_empty();
+                bae_anim::Sampled {
+                    place: drawing || blurs[i] || opens[i] || lens(l),
+                    drawing,
+                }
+            })
+            .collect();
+        // (What expressions in a circle give goes by which comes first: all of them, as in
+        // the frame.)
+        let only = (!ec.circular).then_some(&only[..]);
         let mut layers: Vec<Vec<LayerSample>> = vec![Vec::new(); ec.layers.len()];
         // (`None`: as in the frame.)
         let mut contents: Vec<Vec<Option<LayerContent>>> = vec![Vec::new(); ec.layers.len()];
@@ -735,7 +784,15 @@ impl AnimEvaluator {
             // Each child samples its own shutter when converted.
             let reads = self.frame_reads.as_mut();
             let at = (self.inner)
-                .evaluate_shutter(stage, &ec.path, (t, ec.time), instance, &ec.outer, reads)
+                .evaluate_shutter(
+                    stage,
+                    &ec.path,
+                    (t, ec.time),
+                    instance,
+                    &ec.outer,
+                    only,
+                    reads,
+                )
                 .map_err(|e| RenderError::Other(format!("{}: {e}", ec.path)))?;
             if at.layers.len() != ec.layers.len() {
                 self.warn(format!(
@@ -749,11 +806,7 @@ impl AnimEvaluator {
                 // Only layers actually used by this shutter participate.
                 let mut sampled = vec![false; at.layers.len()];
                 for (i, l) in ec.layers.iter().enumerate() {
-                    if !blurred(l)
-                        && !opens[i]
-                        && mask_paths[i].is_empty()
-                        && !matches!(l.kind, LayerKind::Camera | LayerKind::Light)
-                    {
+                    if !blurs[i] && !opens[i] && mask_paths[i].is_empty() && !lens(l) {
                         continue;
                     }
                     let mut next = Some(i);
@@ -782,7 +835,7 @@ impl AnimEvaluator {
                 {
                     inside[i].push(*time);
                 }
-                if blurred(l) || carries[i] {
+                if blurs[i] || carries[i] {
                     let s = &at.layers[i];
                     layers[i].push(LayerSample {
                         transform: transform_2d(s),
@@ -790,10 +843,7 @@ impl AnimEvaluator {
                     });
                 }
                 // AE 26.2.1 blurs what moves in a shape or text layer, too.
-                if blurred(l)
-                    && l.mesh.is_none()
-                    && matches!(l.kind, LayerKind::Shape | LayerKind::Text)
-                {
+                if draws(i) {
                     let s = &at.layers[i];
                     let mut changed = None;
                     if l.kind == LayerKind::Text {

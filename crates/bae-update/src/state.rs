@@ -39,6 +39,13 @@ pub struct State {
     /// Those of them that were not there before.
     #[serde(default)]
     pub added: Vec<String>,
+    /// The user changed the installed version: what it is called where it is kept, before the new
+    /// one takes its place ([`Place::changed`]).
+    #[serde(default)]
+    pub keep: Option<String>,
+    /// Where it is.
+    #[serde(default)]
+    pub kept: Option<PathBuf>,
     /// How often the new version was started since it is in place.
     #[serde(default)]
     pub starts: u32,
@@ -148,6 +155,8 @@ mod tests {
             phase: Phase::Trying,
             files: Vec::new(),
             added: Vec::new(),
+            keep: None,
+            kept: None,
             starts: 1,
             returns: 0,
             why: None,

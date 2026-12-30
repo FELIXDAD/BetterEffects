@@ -20,6 +20,7 @@ bae-anim.workspace = true
 bae-ipc.workspace = true
 bae-model.workspace = true
 libloading.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]

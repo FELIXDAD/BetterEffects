@@ -54,8 +54,19 @@ pub fn follow_rename(tx: &mut Transaction<'_>, path: &PrimPath, old: &str, new: 
         .prim(path)
         .and_then(|v| v.prim_type().cloned())
         .is_some_and(|t| NAMED.contains(&t.as_str()));
-    if named {
-        fix_expressions(tx, old, new);
+    if !named {
+        return;
+    }
+    fix_expressions(tx, old, new);
+    // An effect nobody had renamed was found by its name in other languages too.
+    let kind = (tx.stage().prim(path)).and_then(|v| {
+        v.value(crate::schema::effect::MATCH_NAME)?
+            .as_str()
+            .map(str::to_owned)
+    });
+    let defaults = kind.map_or_else(Vec::new, |k| crate::default_effect_names(&k));
+    for old in bae_model::effect::names_elsewhere(&defaults, old) {
+        fix_expressions(tx, &old, new);
     }
 }
 

@@ -196,10 +196,10 @@ fn an_effect_without_room_does_not_end_the_export() {
     left_out("no-room", "image of 1048576×8 exceeds");
 }
 
-/// What there is room for limits only what effects ask for: comps, their layers and the
-/// comps in them are drawn as large as they are.
+/// Where there is no room for a picture an effect asks for its layer is drawn coarser, and the
+/// frame says so; the effect is left out when that does not help either.
 #[test]
-fn only_an_effect_is_left_out_for_want_of_room() {
+fn an_effect_without_room_gets_a_coarser_layer() {
     let Some(gpu) = bae_gpu::testing::shared_context() else {
         return;
     };
@@ -228,11 +228,20 @@ fn only_an_effect_is_left_out_for_want_of_room() {
     }];
     let mut comp = RenderComp::new(path("/comps/outer"), 640, 640);
     comp.layers = vec![layer];
-    for (room, left_out) in [(8 * 640 * 640, 0), (8 * 640 * 640 - 1, 1), (1, 1)] {
+    let coarser = Some(bae_render::DRAWN_COARSER);
+    let all = 8 * 640 * 640;
+    for (room, said) in [
+        (all, None),
+        (all - 1, coarser),
+        (1, Some("image of 640×640")),
+    ] {
         r.set_effect_room(room);
         comp.time = bae_model::Time::from_flicks(room as i64);
         let frame = r.render_frame(&comp, &RenderRequest::default()).unwrap();
-        assert_eq!(frame.effect_failures.len(), left_out, "room for {room}");
+        let failed: Vec<_> = frame.effect_failures.iter().map(|f| &*f.message).collect();
+        assert_eq!(failed.len(), said.iter().len(), "room for {room}");
+        let as_said = said.is_none_or(|said| failed[0].starts_with(said));
+        assert!(as_said, "room for {room}: {failed:?}");
         let raw = bae_gpu::transfer::read_texture(&gpu, &frame.image.texture).unwrap();
         for at in [8, 632] {
             let red = half::f16::from_le_bytes(raw.pixel(at, at)[..2].try_into().unwrap());

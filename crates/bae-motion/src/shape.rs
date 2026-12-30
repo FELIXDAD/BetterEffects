@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::layer::{CreateLayer, CreateLayerParams};
 use crate::query;
+use crate::shape_paint::{Gradient, NewPaint, Paint};
 use crate::util::{child, create, ensure_unlocked, fail, set};
 
 /// What to draw.
@@ -149,6 +150,8 @@ impl Geometry {
 /// A fill for a new shape.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct FillParams {
+    #[serde(flatten)]
+    pub look: PaintLook,
     /// Straight RGBA 0–1.
     pub color: [f64; 4],
     /// Percent (default 100).
@@ -156,9 +159,25 @@ pub struct FillParams {
     pub opacity: Option<f64>,
 }
 
+/// What a new shape's fill or stroke is besides a color.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct PaintLook {
+    /// Solid (default), a linear or radial gradient, or none: there, and off.
+    #[serde(default)]
+    pub paint: Paint,
+    /// A gradient's colors (default: white to black).
+    #[serde(default)]
+    pub gradient: Option<Gradient>,
+    /// `normal` (default), `multiply` ...
+    #[serde(default)]
+    pub blend_mode: Option<String>,
+}
+
 /// A stroke for a new shape.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct StrokeParams {
+    #[serde(flatten)]
+    pub look: PaintLook,
     /// Straight RGBA 0–1.
     pub color: [f64; 4],
     /// Pixels (default 2).
@@ -167,6 +186,20 @@ pub struct StrokeParams {
     /// Percent (default 100).
     #[serde(default)]
     pub opacity: Option<f64>,
+}
+
+impl PaintLook {
+    fn with(&self, color: [f64; 4], opacity: Option<f64>) -> NewPaint<'_> {
+        NewPaint {
+            stroke: false,
+            name: None,
+            paint: self.paint,
+            color,
+            gradient: self.gradient.as_ref(),
+            opacity,
+            blend_mode: self.blend_mode.as_deref(),
+        }
+    }
 }
 
 /// Base names of the items a new shape group contains, numbered by the command
@@ -428,25 +461,22 @@ impl Command for AddShape {
             set(tx, &shape, "path", Value::Bezier(outline.into()))?;
         }
         if let Some(stroke) = &p.stroke {
-            let name = format!("{} 1", names.stroke.as_deref().unwrap_or(local("Stroke")));
-            let s = child(&inner, &query::sanitize_name(&name))?;
-            create(tx, &s, PrimType::STROKE, None)?;
-            set(tx, &s, "name", Value::String(name))?;
-            set(tx, &s, "color", Value::Color(stroke.color))?;
+            let new = stroke.look.with(stroke.color, stroke.opacity);
+            let new = NewPaint {
+                stroke: true,
+                name: names.stroke.as_deref(),
+                ..new
+            };
+            let s = new.create(tx, &inner)?;
             set(tx, &s, "width", Value::Float(stroke.width.unwrap_or(2.0)))?;
-            if let Some(o) = stroke.opacity {
-                set(tx, &s, "opacity", Value::Float(o))?;
-            }
         }
         if let Some(fill) = &p.fill {
-            let name = format!("{} 1", names.fill.as_deref().unwrap_or(local("Fill")));
-            let f = child(&inner, &query::sanitize_name(&name))?;
-            create(tx, &f, PrimType::FILL, None)?;
-            set(tx, &f, "name", Value::String(name))?;
-            set(tx, &f, "color", Value::Color(fill.color))?;
-            if let Some(o) = fill.opacity {
-                set(tx, &f, "opacity", Value::Float(o))?;
-            }
+            let new = fill.look.with(fill.color, fill.opacity);
+            let new = NewPaint {
+                name: names.fill.as_deref(),
+                ..new
+            };
+            new.create(tx, &inner)?;
         }
         Ok(AddShapeOutput { layer, group })
     }
@@ -717,7 +747,8 @@ impl Command for CreateMask {
     ) -> Result<MaskOutput, CommandError> {
         let kind = query::layer_kind(tx.stage(), &p.layer)
             .ok_or_else(|| fail(format!("{} is not a layer", p.layer)))?;
-        if !takes_masks(&kind) {
+        // (A null's is there for scripts and expressions, as in AE; the tools make a shape layer.)
+        if !takes_masks(&kind) && kind != "null" {
             return Err(fail(format!("{kind} layers cannot have masks")));
         }
         ensure_unlocked(tx.stage(), [&p.layer])?;

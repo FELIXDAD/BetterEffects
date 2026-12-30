@@ -633,7 +633,8 @@ fn source_step(timing: LayerTiming, source_rate: f64, output_rate: u32) -> f64 {
     timing.layer_time(second).as_seconds() * source_rate / f64::from(output_rate)
 }
 
-fn db_gain(db: f64) -> f32 {
+/// What a sample is multiplied by at `db` decibels.
+pub fn db_gain(db: f64) -> f32 {
     10.0_f32.powf(db as f32 / 20.0)
 }
 

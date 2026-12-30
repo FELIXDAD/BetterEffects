@@ -116,7 +116,12 @@ impl Plugin {
         let mut in_scripts = Duration::ZERO;
         let done = runner.idle(comp, stamp, &mut |asked_for| {
             let asked = Instant::now();
-            let (result, after) = scripts::run(&self.name, asked_for);
+            // (Its frames wait meanwhile, and what plays or is dragged for them: so it does not.)
+            let asked_for = PluginScript {
+                can_wait: false,
+                ..asked_for.clone()
+            };
+            let (result, after) = scripts::run(&self.name, &asked_for);
             in_scripts += asked.elapsed();
             // (None if it was not run.)
             if after != 0 {
