@@ -3177,8 +3177,9 @@
     layerByPath: function (path) { return mkLayer(path); },
     get rootFolder() { return new FolderItem("/"); },
     get activeItem() {
-      var c = H("context").activeComp;
-      return c ? new CompItem(c) : null;
+      var context = H("context");
+      if (context.activeFolder) return new FolderItem(context.activeFolder);
+      return context.activeComp ? new CompItem(context.activeComp) : null;
     },
     get selection() { return Array.from(selectedItems()).map(function (p) { return mkItem(p); }); },
     get file() { return null; },

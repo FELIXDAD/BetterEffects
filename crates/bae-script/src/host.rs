@@ -52,6 +52,8 @@ pub(crate) struct RunState<'a, 'e, 't> {
     pub installed: Option<bae_app::InstalledEffects>,
     /// The comp `comp.openInViewer()` opened (`app.project.activeItem`).
     pub opened: Option<PrimPath>,
+    /// Creating a folder activates a Project item without replacing the open composition.
+    pub active_folder: Option<PrimPath>,
     /// Where the comp that was open when the run began is, once something moved.
     pub active_now: Option<PrimPath>,
     /// Version of the project and selection visible to this run.
@@ -1579,6 +1581,7 @@ impl RunState<'_, '_, '_> {
         }
         self.active_now.iter_mut().for_each(go);
         self.opened.iter_mut().for_each(go);
+        self.active_folder.iter_mut().for_each(go);
         self.selected.iter_mut().for_each(go);
         self.selected_groups.iter_mut().for_each(go);
         self.selected_items.iter_mut().for_each(go);
@@ -1599,7 +1602,7 @@ impl RunState<'_, '_, '_> {
             .collect()
     }
 
-    /// The comp `app.project.activeItem` returns.
+    /// The composition in the viewer, independent of the Project panel.
     pub(crate) fn active_comp(&self) -> Option<&PrimPath> {
         (self.opened.as_ref())
             .or(self.active_now.as_ref())
@@ -2122,6 +2125,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
         "locale" => Ok(json!(s.application.map_or("en_US", |app| app.locale()))),
         "context" => Ok(json!({
             "activeComp": s.active_comp().map(PrimPath::as_str),
+            "activeFolder": s.active_folder.as_ref().filter(|p|s.stage().has_prim(p)).map(PrimPath::as_str),
             "selected": s.selection(None).iter().map(PrimPath::as_str).collect::<Vec<_>>(),
             "selectedProps": s.selected_props.iter().map(|(p, a)| json!([p, a])).collect::<Vec<_>>(),
             "selectedGroups": s.selected_groups.iter().map(PrimPath::as_str).collect::<Vec<_>>(),
@@ -2588,6 +2592,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }
             s.generation += 1;
             s.opened = Some(comp);
+            s.active_folder = None;
             // In the window its panel comes to the front, whatever was there (AE); an AI does
             // not take the user's away.
             if let Some(desktop) = s.application.filter(|_| !s.by_agent) {
@@ -2866,6 +2871,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
                 params["parent"] = p.clone();
             }
             let out = s.invoke("folder.create", params)?;
+            s.active_folder=Some(path(&out,"path")?);
             Ok(out.get("path").cloned().unwrap_or(Json::Null))
         }
         "deleteItem" => s.invoke("item.delete", json!({ "paths": [path(args, "path")?] })),
