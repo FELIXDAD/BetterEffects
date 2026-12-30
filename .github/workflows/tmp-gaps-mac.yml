@@ -28,13 +28,6 @@ jobs:
           mkdir -p out
           cargo build --locked -p bae -p bae-aex-runner 2>&1 |tee out/build.log|tail -40
           python3 -u tools/mac/audio_hardware.py 2>&1 |tee out/audio.log
-      - name: Check movie output on Mac
-        if: always()
-        shell: bash
-        run: |
-          set -o pipefail
-          export BAE_HOME="$PWD/out/gaps-work/bae"
-          cargo test --locked -p bae-media --lib -- tagged_mov_has_matching_container 2>&1 |tee out/tags.log|tail -40
       - uses: actions/upload-artifact@v4
         if: always()
         with:
