@@ -142,8 +142,9 @@ def blend(walk, height):
     walk.shot("timeline")
     timeline, last = positions("timeline", walk.rows())
     walk.click(mid(last))
-    value = walk.js("String(app.project.activeItem.layer(1).blendingMode);")
-    check(value.split(".")[-1] == "LUMINESCENT_PREMUL", value)
+    value = walk.js('var mode=app.project.activeItem.layer(1).blendingMode;'
+                    'mode===BlendingMode.LUMINESCENT_PREMUL ? "LUMINESCENT_PREMUL" : String(mode);')
+    check(value == "LUMINESCENT_PREMUL", value)
     walk.shot("last-mode")
     walk.menu("Layer", "Blending Mode")
     walk.shot("native")

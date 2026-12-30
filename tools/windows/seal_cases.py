@@ -179,12 +179,22 @@ class Walk(Desktop):
                     self.box("^Quick Search$")
                 elif target == "input":
                     self.click(mid(field))
-                    self.key("G")
-                    self.box("CC Glass")
+                    for letter in "GAU":
+                        self.key(letter)
+                    self.box("^Gaussian Blur$")
                 else:
                     self.tap("^" + target.replace(".", r"\.") + "$")
                     if target == "Keep Frame in Gallery":
-                        wait(lambda: len(list(self.home.rglob("*Seal_*.png"))) >= turn, f"frame {turn}")
+                        def captured():
+                            shots = [file for file in self.home.rglob("*Seal_*.png") if file.parent.name == "frames"]
+                            if len(shots) == turn:
+                                try:
+                                    with Image.open(max(shots, key=lambda p: p.stat().st_mtime_ns)) as image:
+                                        image.load()
+                                        return image.size == (640, 360)
+                                except OSError:
+                                    return False
+                        wait(captured, f"gallery frame {turn} at 640x360", 30)
                     elif target == "Save Picture...":
                         self.box(r"^Save to PNG(?:\s|$)")
                     elif target == "Settings":
