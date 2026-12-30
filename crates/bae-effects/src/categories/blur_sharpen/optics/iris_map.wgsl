@@ -131,8 +131,10 @@ fn summed(p: vec2f, size: f32) -> vec4f {
     return sum;
 }
 
-// Below this many pixels up and down an iris is summed pixel by pixel, at the full size.
+// Below so many pixels from its middle up and down an iris is summed pixel by pixel; below
+// so many its rows are, for every pixel.
 const SMALL: f32 = 4.5;
+const MEDIUM: f32 = 12.0;
 
 // At half the size: a bit less than that as well, for the pixels between.
 @compute @workgroup_size(8, 8)
@@ -142,7 +144,7 @@ fn spread(@builtin(global_invocation_id) id: vec3u) {
     let p = vec2f(xy) + 0.5;
     let size = fx_bilinear(distances, u.distance, p, false).r;
     var c = vec4f(0.0, 0.0, 0.0, -1.0);
-    if u.high * size > SMALL * 0.375 { c = shown(summed(p, size)); }
+    if u.high * size > MEDIUM * 0.375 { c = shown(summed(p, size)); }
     textureStore(out, vec2i(id.xy), c);
 }
 
@@ -181,7 +183,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
     let high = u.high * size;
     var c = vec4f(0.0);
     var all = 0.0;
-    if high >= SMALL {
+    if high >= MEDIUM {
         let at = (p - u.halves.origin) * u.halves.scale - 0.5;
         let base = floor(at);
         let f = at - base;
@@ -197,6 +199,8 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
     }
     if all > 0.0 {
         c = fx_stored(c / all, max(u.store, 1u));
+    } else if high >= SMALL {
+        c = shown(summed(p, size));
     } else if high < 0.5 {
         c = shown(fx_bilinear(light, u.image, p, false));
     } else {

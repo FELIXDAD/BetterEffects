@@ -11,7 +11,7 @@ fn finish(c: vec4f) -> vec4f {
     if enabled(22) { rgb = sign(rgb) * pow(abs(rgb), vec3f(1./2.2)); }
     return output(rgb, c.a);
 }
-// How far out of focus a pixel is: 0 to 1.
+// How far out of focus a pixel is, of the farthest that Blur Focal Distance leaves: 0 to 1.
 fn distance_at(p: vec2f) -> f32 {
     let layer_size = vec2f(u.layer.zw - u.layer.xy);
     let size = vec2f(u.images[1].size) / u.images[1].scale;
@@ -20,8 +20,8 @@ fn distance_at(p: vec2f) -> f32 {
     let map = aux_a(u.images[1].origin + uv);
     var depth = fx_luma(map.rgb);
     if value(11) > 1. { depth = map[u32(value(11)) - 2u]; }
-    if enabled(14) { depth = 1. - depth; }
-    return abs(saturate(depth) - value(13));
+    let far = abs(saturate(depth) - value(13)) / max(value(13), 1. - value(13));
+    return select(far, 1. - far, enabled(14));
 }
 fn aperture_offset(v: vec2f) -> vec2f {
     let a = radians(value(6));

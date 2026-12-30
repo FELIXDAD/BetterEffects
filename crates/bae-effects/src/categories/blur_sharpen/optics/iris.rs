@@ -14,13 +14,13 @@ const ROUND: f64 = 0.552_284_7;
 /// The ring's width, of the radius and in pixels of the layer.
 const RING: [f64; 2] = [0.075, 0.12];
 /// As many as the shader has room for, and as wide as its groups are.
-const SPANS: usize = 384;
+const SPANS: usize = 192;
 const LANES: u32 = 256;
 const HEADER: usize = 80;
 const BYTES: u32 = (HEADER + SPANS * 16) as u32;
 /// Pixels from the middle to the first and last row of the widest shape summed at a
 /// size: the next is at half of it.
-const ROWS: f64 = 80.;
+const ROWS: f64 = 40.;
 
 /// The shape in pixels around the light it comes from, y down.
 pub(super) struct Iris {
@@ -207,10 +207,7 @@ fn rows(shape: &[DVec2], weight: f64, slope: f64, all: &mut Vec<[f32; 4]>) {
     // Where the outline is flat, a row's halves by themselves in a small shape; where it
     // is steep in a large one, two rows at once, from between them.
     let small = halves.len() < 48;
-    let mut left = halves
-        .chunks_exact(2)
-        .map(|row| [row[0], row[1]])
-        .peekable();
+    let mut left = halves.as_chunks::<2>().0.iter().copied().peekable();
     let mut y = top;
     while let Some([a, b]) = left.next() {
         let row = a.with(b);
@@ -433,10 +430,10 @@ mod map {
             if entry != "add_up" {
                 bindings.extend([(2, Binding::Texture), (3, Binding::Storage(format))]);
             }
-            bindings.push(match entry {
-                "resolve" => (5, Binding::Texture),
-                _ => (4, Binding::ReadWriteBuffer),
-            });
+            bindings.push((4, Binding::ReadWriteBuffer));
+            if entry == "resolve" {
+                bindings.push((5, Binding::Texture));
+            }
             Ok(KernelSource {
                 label: "bae.effects.iris-map",
                 wgsl: [
@@ -523,6 +520,24 @@ mod map {
         (u, highs[0] * share)
     }
 
+    fn sums_of(image: &GpuImage) -> u64 {
+        let [w, h] = image.texel_size();
+        (u64::from(w) + 1) * u64::from(h)
+    }
+
+    /// The pictures whose rows are summed, one after the other: how many sums there are.
+    fn with_levels(u: &mut UniformWriter, levels: &[GpuImage], grid: f64) -> u64 {
+        let mut base = 0;
+        for (i, level) in levels.iter().enumerate() {
+            let at = LEVEL_AT + i * 32;
+            image_grid::image_coords(u, at, level, grid);
+            u.u32(at + 12, base as u32);
+            base += sums_of(level);
+        }
+        u.u32(140, levels.len() as u32);
+        base
+    }
+
     /// `away`: how much of the iris every pixel has.
     pub fn render(
         target: &mut dyn EffectTarget,
@@ -563,23 +578,12 @@ mod map {
             left *= 0.5;
         }
         // (A picture whose sums do not fit begins at the next size.)
-        let texels = |image: &GpuImage| {
-            let [w, h] = image.texel_size();
-            (u64::from(w) + 1) * u64::from(h)
-        };
         let most = rt.device.limits().max_storage_buffer_binding_size / 16;
-        while levels.len() > 1 && levels.iter().map(texels).sum::<u64>() > most {
+        while levels.len() > 1 && levels.iter().map(sums_of).sum::<u64>() > most {
             levels.remove(0);
         }
         let whole = 2. * grid;
-        let mut base = 0;
-        for (i, level) in levels.iter().enumerate() {
-            let at = LEVEL_AT + i * 32;
-            image_grid::image_coords(&mut u, at, level, whole);
-            u.u32(at + 12, base as u32);
-            base += texels(level);
-        }
-        u.u32(140, levels.len() as u32);
+        let base = with_levels(&mut u, &levels, whole);
         let sums = rt.scratch("bae.effects.iris", base * 16);
         let add_up = kernel(&rt, format, "add_up")?;
         for (i, level) in levels.iter().enumerate() {
@@ -619,6 +623,7 @@ mod map {
         let image = target.allocate(image_grid::pixel_rect(roi, grid), grid)?;
         let (mut u, _) = told(v, iris, 1., light, away, roi);
         image_grid::image_coords(&mut u, 64, &halves, grid);
+        with_levels(&mut u, &levels, grid);
         u.u32(128, v.p.store() as u32);
         let offset = gpu::push_uniform(&rt, &u);
         let resources = [
@@ -626,6 +631,7 @@ mod map {
             Resource::View(&light.view),
             Resource::View(&away.view),
             Resource::View(&image.view),
+            Resource::Buffer(&sums),
             Resource::View(&halves.view),
         ];
         let group = rt.bind_group(&resolve, &resources);

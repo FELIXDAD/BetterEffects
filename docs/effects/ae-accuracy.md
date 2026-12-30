@@ -117,7 +117,7 @@ BAE 没有的 4 个：Mocha AE、mocha shape 走插件路线；Cineware 暂缓�
 | CC Radial Blur | `CC Radial Blur` | Rust | 按 AE 插件读到的位置重写（2026-12-22）：两组参数各比一帧，平均差 1.43，0.0% 的像素差超过 16 级；AE 的插件在 BAE 里画是 0.85，0.0%。1080p 每帧约 1 毫秒，插件约 124 毫秒 |
 | CC Radial Fast Blur | `CC Radial Fast Blur` | Rust | 15 组参数和 AE 的插件比：16 位平均差 0.03 级以内，8 位 0.6 级以内。每帧 4K 2.7 毫秒（插件 340），1080p 2.1 毫秒（插件 33）（M6）。以前差 1.5 到 6.6 级 |
 | CC Vector Blur | `CC Vector Blur` | Rust | 24 组参数和 AE 的插件比，16 位、8 位都在平均差 0.9 级以内，差在图层边缘 20 像素以内。Type 选 Direction 而 Ridge Smoothness 不是 1 时没有对上。每帧 4K 6.3 毫秒（插件 835），1080p 2.1 毫秒（插件 177）（M6）。以前平均差 8.4 级 |
-| Camera Lens Blur | `ADBE Camera Lens Blur` | Rust | 有实现，没对照 |
+| Camera Lens Blur | `ADBE Camera Lens Blur` | Rust | MEASURED |
 | Camera-Shake Deblur | `ADBE CameraShakeDeblur` | — | 没有 |
 | Channel Blur | `ADBE Channel Blur` | Rust | 有实现，没对照 |
 | Compound Blur | `ADBE Compound Blur` | Rust | 有对照 155 组（宽 4 到 1000 像素，8 / 16 / 32 位）：16 位最大差 1，8 位最大差 3，最差平均 0.88（一致）。32 位用渐变控制图时最大差 54：AE 把控制图亮度取整到每两级一档，BAE 不取整 |
