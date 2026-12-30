@@ -336,6 +336,19 @@ impl TargetEffect for Viewed {
 pub(crate) struct Bumped(pub Sampled, pub bool);
 
 impl Effect for Bumped {
+    fn straight_map(&self, instance: &RenderEffect) -> Option<LayerDependency> {
+        let p = &EffectParams::new(instance);
+        let (id, own) = self.0.inputs[0];
+        let map = layer_input::dependency(p, id, own)?;
+        match self.0.def.match_name.as_str() {
+            "CC Glass" => Some(map),
+            // Preserve the working image's alpha representation when the blob
+            // also cuts away the original layer. A separate height map can
+            // carry straight color without changing the displayed pixels.
+            "CC Blobbylize" if layer_input::own_layer(p).as_ref() != Some(&map.layer) => Some(map),
+            _ => None,
+        }
+    }
     fn def(&self) -> &EffectDef {
         self.0.def()
     }
