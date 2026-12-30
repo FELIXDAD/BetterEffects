@@ -1201,6 +1201,29 @@ mod tests {
     }
 
     #[test]
+    fn undo_at_the_memory_limit_drops_older_versions_first() {
+        let mut cache = FrameCache::new(40).keeping_changed();
+        for t in [0, 100, 200] {
+            cache.insert(key(t), 1_u64, 10, deps(t), 1);
+        }
+        for version in 2..=41 {
+            cache.set_aside(&key(100));
+            cache.insert(key(100), version, 10, deps(100), version);
+            assert_eq!((cache.stats().bytes, cache.stats().aside), (40, 10));
+            assert!(cache.bring_back(&key(100), version - 1));
+            assert_eq!(cache.get(&key(100)), Some(&(version - 1)));
+            assert!(cache.bring_back(&key(100), version));
+            assert_eq!((cache.stats().bytes, cache.stats().aside), (40, 10));
+            assert_eq!(cache.get(&key(0)), Some(&1));
+            assert_eq!(cache.get(&key(200)), Some(&1));
+        }
+        cache.set_budget(30);
+        assert_eq!((cache.stats().bytes, cache.stats().aside), (30, 0));
+        assert_eq!(cache.get(&key(100)), Some(&41));
+        assert!(!cache.bring_back(&key(100), 40));
+    }
+
+    #[test]
     fn inert_layers_depend_only_on_their_switches() {
         // A layer shown only in the middle of the comp: frames outside its
         // in/out points do not depend on its content.
