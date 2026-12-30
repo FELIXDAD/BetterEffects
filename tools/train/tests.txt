@@ -1,0 +1,8 @@
+# 0.2.11, the last round: what draws, on Windows
+a | -p bae-gpu
+a | -p bae-render --lib
+a | -p bae-render --test render --test effect_inputs --test effect_failures --test masks --test ae_golden --test three_d
+a | -p bae-effects --test adjustment_edges --test adjustment_modes --test generate --test cc --test matte --test old_software_card --test channel_3d --test color_3 --test distort --test color_correction
+a | -p bae-text --test font_fallback --test layout --test gpu
+b | -p bae-effects --test whole_layers
+b | -p bae-effects --test kept_pictures
