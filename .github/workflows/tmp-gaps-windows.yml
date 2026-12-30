@@ -1,0 +1,48 @@
+name: tmp gaps Windows FXC
+on:
+  push:
+    branches: ['tmp/gaps-windows-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  RUST_BACKTRACE: '1'
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 70
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 85
+          persist-credentials: false
+      - run: |
+          mkdir -p out/gaps-work/home out/gaps-work/bae
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Compare Lumetri with After Effects on Windows DX12 with FXC
+        env:
+          BAE_REQUIRE_GPU: '1'
+          BAE_GPU_BACKEND: dx12
+          BAE_GPU_ADAPTER: software
+          WGPU_DX12_COMPILER: fxc
+        run: |
+          set -o pipefail
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          export HOME="$PWD/out/gaps-work/home" BAE_HOME="$PWD/out/gaps-work/bae"
+          cargo test --locked -p bae-effects --test color_3 -- lumetri_strong_wheels_alone_in_pairs_and_together --nocapture --test-threads=1 2>&1 |tee out/fxc.log |tail -45
+          grep -q '1 passed' out/fxc.log
+          test "$(grep -c ' error 0[.]' out/fxc.log)" -eq 28
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-pictures
+          path: out/fxc.log
+          retention-days: 5
