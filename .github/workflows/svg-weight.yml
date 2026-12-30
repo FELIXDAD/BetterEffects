@@ -1,7 +1,7 @@
-name: Focused svg-weight
+name: Focused svg-analyze
 on:
   push:
-    branches: [tmp/formats-svg-weight]
+    branches: [tmp/formats-svg-analyze]
 permissions:
   contents: read
 env:
@@ -25,14 +25,15 @@ jobs:
           echo 'opt-level = 0' >> .cargo/config.toml
       - name: Identify SVG symbols with the release link settings
         run: |
-          echo '[profile.size-analysis.package.bae]' >> .cargo/config.toml
-          echo 'strip = false' >> .cargo/config.toml
-          echo 'opt-level = 2' >> .cargo/config.toml
-          cargo build --locked --profile size-analysis -p bae --bin bae
-          nm --demangle=rust -S --size-sort --radix=d target/size-analysis/bae > symbols.txt
+          mkdir -p crates/bae-ui-motion/src/bin
+          echo 'fn main() { std::hint::black_box(bae_ui_motion::import::svg::import as *const ()); }' > crates/bae-ui-motion/src/bin/svg_weight.rs
+          sed -i 's/^mod svg;/pub mod svg;/' crates/bae-ui-motion/src/import.rs
+          sed -i 's/^pub(super) fn import(/pub fn import(/' crates/bae-ui-motion/src/import/svg.rs compact.rs
+          cargo build --locked --profile size-analysis -p bae-ui-motion --bin svg_weight
+          nm --demangle=rust -S --size-sort --radix=d target/size-analysis/svg_weight > symbols.txt
           python symbols.py
-          size target/size-analysis/bae
-          strip -o /tmp/original target/size-analysis/bae
+          size target/size-analysis/svg_weight
+          strip -o /tmp/original target/size-analysis/svg_weight
           stat -c '%s' /tmp/original
       - uses: actions/upload-artifact@v4
         with:
@@ -41,10 +42,10 @@ jobs:
           retention-days: 3
       - name: Price the CSS color conversion path alone
         run: |
-          cp compact.rs crates/bae-ui-motion/src/import/svg.rs
-          cargo build --locked --profile size-analysis -p bae --bin bae
-          nm --demangle=rust -S --size-sort --radix=d target/size-analysis/bae > symbols.txt
+          cp compact.rs  crates/bae-ui-motion/src/import/svg.rs
+          cargo build --locked --profile size-analysis -p bae-ui-motion --bin svg_weight
+          nm --demangle=rust -S --size-sort --radix=d target/size-analysis/svg_weight > symbols.txt
           python symbols.py
-          size target/size-analysis/bae
-          strip -o /tmp/compact target/size-analysis/bae
+          size target/size-analysis/svg_weight
+          strip -o /tmp/compact target/size-analysis/svg_weight
           stat -c '%s' /tmp/compact
