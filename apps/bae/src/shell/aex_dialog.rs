@@ -75,7 +75,9 @@ impl Shell {
         let preview = inv.params.get(PREVIEW).is_some_and(|p| p == true);
         let edit = is_users_edit(&inv.id);
         if preview || matches!(inv.id.as_str(), ids::UNDO | ids::REDO) || !(edit || dialog::any()) {
-            return self.document.run(inv);
+            return self
+                .workspace
+                .run_command(&mut self.document, self.app.resources(), inv);
         }
         let step = (edit || inv.id.starts_with("effect."))
             .then(|| inv.params.as_object_mut())
@@ -87,7 +89,9 @@ impl Shell {
                 serde_json::from_value(step.clone()).ok()
             });
         let before = dialog::before(self.document.stage());
-        let outcome = self.document.run(inv);
+        let outcome = self
+            .workspace
+            .run_command(&mut self.document, self.app.resources(), inv);
         if matches!(outcome, Outcome::Changed) {
             for (effect, action) in dialog::questions(self.document.stage(), before, edit) {
                 self.ask_aex(effect, action, step);

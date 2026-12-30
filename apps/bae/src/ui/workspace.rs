@@ -1561,6 +1561,47 @@ impl Workspace {
         Some(inv)
     }
 
+    /// Show the result of the transaction, including errors applying the
+    /// tree after the AE file was successfully decoded.
+    pub fn run_command(
+        &mut self,
+        doc: &mut Document,
+        resources: &Resources,
+        inv: &Invocation,
+    ) -> crate::document::Outcome {
+        use crate::document::Outcome;
+        use bae_ui::dialog::{Alert, AlertKind};
+
+        let (outcome, output) = doc.run_with_output(inv);
+        if inv.id == "ae.import"
+            && let Some(file) = inv.params["file"].as_str()
+        {
+            match &outcome {
+                Outcome::Failed(error) => {
+                    let path = std::path::Path::new(file);
+                    let message = if crate::files::is_ae_project(path) {
+                        crate::files::open_error(path, &anyhow::anyhow!("{error}"))
+                    } else {
+                        error.to_string()
+                    };
+                    self.alert(PendingAlert::new(Alert::ok(AlertKind::Error, message)));
+                }
+                Outcome::Changed | Outcome::Unchanged => {
+                    if let Some(dialogs) = resources.get::<bae_ui_motion::SharedDialogs>() {
+                        match serde_json::from_value(output) {
+                            Ok(report) => dialogs.ae_project_imported(report),
+                            Err(error) => {
+                                tracing::warn!("cannot display AE import report: {error}")
+                            }
+                        }
+                    }
+                }
+                Outcome::ReadOnly | Outcome::Unknown => {}
+            }
+        }
+        outcome
+    }
+
     /// The menus modules contributed (`Registry<MenuItemSpec>`), for the active
     /// workspace.
     pub fn contributed_menus(&self, app: &App) -> bae_ui::MenuTree {
