@@ -2950,12 +2950,18 @@ fn roto_brush_does_not_damage_the_aep() {
     // The strokes, and what After Effects says of them, go through a project of BAE's too.
     let said = "3,,1,0,1,46,0,0,0,1,24,2077252342,0,0,";
     let brush = r.stage.children(&parade)[0].clone();
-    let Some(Value::Bytes(kept)) = r.value(brush.as_str(), "ae:rotoStrokes") else {
-        panic!("its strokes");
-    };
+    assert_eq!(
+        r.value(brush.as_str(), "ae:rotoStrokes"),
+        None,
+        "none is drawn"
+    );
     // (A group in it, as each stroke is.)
-    let stroke = b"tdmn\0\0\0\x10ADBE Paint Atom\0LIST\0\0\0\x04tdgp";
-    let strokes = Value::Bytes([&stroke[..], &kept[..]].concat().into());
+    let strokes = [
+        &b"tdsb\0\0\0\x04\0\0\0\x01"[..],
+        b"tdmn\0\0\0\x10ADBE Paint Atom\0LIST\0\0\0\x04tdgp",
+        b"tdmn\0\0\0\x10ADBE Group End\0\0",
+    ];
+    let strokes = Value::Bytes(strokes.concat().into());
     for (attr, value) in [
         ("ae:rotoStrokes", strokes.clone()),
         ("ae:rotoText", Value::String(said.into())),

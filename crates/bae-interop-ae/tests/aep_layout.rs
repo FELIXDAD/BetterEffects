@@ -799,11 +799,6 @@ fn shapes_and_texts_are_always_rasterised() {
         let Ok(written) = aep::encode(&doc, &|m: &str| defs.get(m).cloned()) else {
             continue;
         };
-        // (The text before a Roto Brush is only put in when the file is saved.)
-        let written = match name {
-            "roto" => mended(&written).unwrap(),
-            _ => written,
-        };
         let mut old = written.clone();
         for (vector, at) in layers(&written) {
             assert_eq!(written[at] & 0x80 != 0, vector, "{name}");
