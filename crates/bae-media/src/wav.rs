@@ -6,6 +6,8 @@ use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
+#[cfg(any(windows, target_os = "macos"))]
+use crate::AudioBuffer;
 use crate::MediaError;
 #[cfg(target_os = "macos")]
 use crate::apple::AudioFile;
@@ -20,9 +22,8 @@ pub struct SoundWriter {
 enum File {
     Pcm(WavWriter),
     #[cfg(any(windows, target_os = "macos"))]
-    Native(AudioFile, crate::AudioBuffer, PathBuf, tempfile::TempDir),
+    Native(AudioFile, AudioBuffer, PathBuf, tempfile::TempDir, usize),
 }
-
 /// Kilobits per second. The last choice is the default.
 pub fn bitrates(format: &str, channels: u16) -> &'static [&'static str] {
     match format {
@@ -33,7 +34,6 @@ pub fn bitrates(format: &str, channels: u16) -> &'static [&'static str] {
         _ => &[],
     }
 }
-
 impl SoundWriter {
     pub fn create(
         path: &Path,
@@ -67,17 +67,17 @@ impl SoundWriter {
                     channels,
                     codec: if format == "mp3" { "mp3" } else { "aac" }.into(),
                 };
-                let kbps = kbps
-                    .unwrap_or(choices.last().unwrap())
-                    .parse::<u32>()
-                    .unwrap();
-                let sink = AudioFile::new(&temp, &settings, kbps * 1000)?;
-                let buffer = crate::AudioBuffer {
+                let selected = kbps.unwrap_or(choices.last().unwrap());
+                let bps = selected.parse::<u32>().unwrap();
+                let sink = AudioFile::new(&temp, &settings, bps * 1000)?;
+                let buffer = AudioBuffer {
                     sample_rate: rate,
                     channels,
                     samples: Vec::new(),
                 };
-                File::Native(sink, buffer, temp, dir)
+                // Small first buffers make the Windows MP3 encoder drop its tail.
+                let first = if format == "mp3" { 4096 } else { 0 };
+                File::Native(sink, buffer, temp, dir, first)
             }
             _ => return Err(MediaError::Unsupported(format.into())),
         };
@@ -92,13 +92,14 @@ impl SoundWriter {
                 .write_interleaved(samples)
                 .map_err(|e| MediaError::write(&self.path, e)),
             #[cfg(any(windows, target_os = "macos"))]
-            File::Native(w, b, _, _) => {
-                if samples.is_empty() {
-                    return Ok(());
-                }
-                b.samples.clear();
+            File::Native(w, b, _, _, first) => {
                 b.samples.extend_from_slice(samples);
-                w.append(b)
+                if b.samples.len() >= *first && !b.samples.is_empty() {
+                    w.append(b)?;
+                    b.samples.clear();
+                    *first = 0;
+                }
+                Ok(())
             }
         }
     }
@@ -107,13 +108,15 @@ impl SoundWriter {
         match self.file {
             File::Pcm(w) => w.finish().map_err(|e| MediaError::write(path, e)),
             #[cfg(any(windows, target_os = "macos"))]
-            File::Native(w, _, temp, _dir) => {
+            File::Native(mut w, mut b, temp, _dir, first) => {
+                if !b.samples.is_empty() {
+                    b.samples.resize(first, 0.);
+                    w.append(&b)?;
+                }
                 w.finish(&temp)?;
-                let len = std::fs::metadata(&temp)
-                    .map_err(|e| MediaError::write(path, e))?
-                    .len();
+                let file = std::fs::metadata(&temp).map_err(|e| MediaError::write(path, e))?;
                 std::fs::rename(temp, path).map_err(|e| MediaError::write(path, e))?;
-                Ok(len)
+                Ok(file.len())
             }
         }
     }
