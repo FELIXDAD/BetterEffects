@@ -600,6 +600,11 @@ pub enum Pending {
     /// Open the comps a command creates (those not in `before`; New Comp
     /// from Selection) and, with `queue`, add them to the Render Queue.
     NewComps { before: Vec<PrimPath>, queue: bool },
+    /// A tool pin goes first, including on a layer with no effect yet.
+    NewPin {
+        layer: PrimPath,
+        first: Option<PrimPath>,
+    },
     /// Select the shape group a command adds to a shape layer (AE: a shape
     /// tool's new group is selected, its box shown): the first of `layer`'s
     /// groups not in `before`.
@@ -1953,6 +1958,24 @@ impl Session {
                 }
                 continue;
             }
+            if let Pending::NewPin { layer, first } = &what {
+                if let Some(effect) = bae_motion::puppet::effect_on(stage, layer)
+                    && let Some(pin) = bae_motion::puppet::pins_of(stage, &effect)
+                        .into_iter()
+                        .next()
+                    && first.as_ref() != Some(&pin)
+                {
+                    if self.selected_layers.contains(layer) {
+                        self.selected_groups = vec![format!("{layer}#{pin}")];
+                        self.selected_effects.clear();
+                        self.selected_props.clear();
+                        self.selected_keys.clear();
+                    }
+                } else if age < PENDING_FRAMES {
+                    self.pending.push((what, age + 1));
+                }
+                continue;
+            }
             if let Pending::NewGroup { layer, before } = &what {
                 match shape_groups(stage, layer)
                     .into_iter()
@@ -2027,6 +2050,7 @@ impl Session {
                 | Pending::TextParts { .. }
                 | Pending::AddedLayers { .. }
                 | Pending::NewEffects { .. }
+                | Pending::NewPin { .. }
                 | Pending::NewGroup { .. }
                 | Pending::NewContent { .. }
                 | Pending::Keys(_)
@@ -2054,6 +2078,7 @@ impl Session {
                     | Pending::TextParts { .. }
                     | Pending::AddedLayers { .. }
                     | Pending::NewEffects { .. }
+                    | Pending::NewPin { .. }
                     | Pending::NewGroup { .. }
                     | Pending::NewContent { .. }
                     | Pending::Keys(_)
@@ -2075,6 +2100,7 @@ impl Session {
                 | Pending::TextParts { .. }
                 | Pending::AddedLayers { .. }
                 | Pending::NewEffects { .. }
+                | Pending::NewPin { .. }
                 | Pending::NewGroup { .. }
                 | Pending::NewContent { .. }
                 | Pending::Keys(_)
