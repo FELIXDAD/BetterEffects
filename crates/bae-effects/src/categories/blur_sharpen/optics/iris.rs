@@ -15,12 +15,12 @@ const ROUND: f64 = 0.552_284_7;
 const RING: [f64; 2] = [0.075, 0.12];
 /// As many as the shader has room for, and as wide as its groups are.
 const SPANS: usize = 384;
-const LANES: u32 = 128;
+const LANES: u32 = 256;
 const HEADER: usize = 80;
 const BYTES: u32 = (HEADER + SPANS * 16) as u32;
 /// Pixels from the middle to the first and last row of the widest shape summed at a
 /// size: the next is at half of it.
-pub(super) const ROWS: f64 = 96.;
+const ROWS: f64 = 80.;
 
 /// The shape in pixels around the light it comes from, y down.
 pub(super) struct Iris {
@@ -103,7 +103,11 @@ impl Iris {
     /// How often to halve the picture before it is summed.
     fn halvings(&self) -> u32 {
         let reach = self.reach();
-        let rows = (reach.y / ROWS).max(reach.x / (8. * ROWS));
+        let most = std::env::var("BAE_LENS_ROWS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(ROWS); // TEMPORARY
+        let rows = (reach.y / most).max(reach.x / (8. * most));
         if rows > 1. {
             rows.log2().ceil() as u32
         } else {
@@ -116,7 +120,7 @@ impl Iris {
     /// it counts.
     fn spans(&self) -> Vec<[f32; 4]> {
         // (As many rows at once as there is room for.)
-        let mut slope = 1.5;
+        let mut slope = 1.8;
         loop {
             let mut all = Vec::with_capacity(SPANS);
             for (shape, weight) in self.shapes.iter().zip(self.weights) {
@@ -168,6 +172,7 @@ impl Row {
     }
 }
 
+/// Two rows are one where their ends are not further apart than `slope`.
 fn rows(shape: &[DVec2], weight: f64, slope: f64, all: &mut Vec<[f32; 4]>) {
     let ys = shape.iter().map(|p| p.y);
     let top = (ys.clone().fold(f64::MAX, f64::min) + 0.5).floor();
@@ -200,33 +205,68 @@ fn rows(shape: &[DVec2], weight: f64, slope: f64, all: &mut Vec<[f32; 4]>) {
         }
     };
     // Where the outline is flat, a row's halves by themselves in a small shape; where it
-    // is steep in a large one, two rows at once, between which the GPU reads as well.
+    // is steep in a large one, two rows at once, from between them.
     let small = halves.len() < 48;
-    let mut i = 0;
-    while i < halves.len() {
-        let y = top + (i / 2) as f64;
-        let [a, b] = [halves[i], halves[i + 1]];
+    let mut left = halves
+        .chunks_exact(2)
+        .map(|row| [row[0], row[1]])
+        .peekable();
+    let mut y = top;
+    while let Some([a, b]) = left.next() {
         let row = a.with(b);
-        if small && a.step(b) > 0.4 {
+        let next = left.peek().copied().filter(|&[c, d]| {
+            let full = [a, b, c, d].iter().all(|half| half.height > 0.499);
+            !small && full && row.step(c.with(d)) < slope
+        });
+        if let Some([c, d]) = next {
+            put(row.with(c.with(d)), y + 0.5);
+            left.next();
+            y += 1.;
+        } else if small && a.step(b) > 0.4 {
             put(a, y);
             put(b, y);
-        } else if let Some(&[c, d]) = halves.get(i + 2..i + 4)
-            && !small
-            && row.step(c.with(d)) < slope
-            && [a, b, c, d].iter().all(|half| half.height > 0.499)
-        {
-            put(row.with(c.with(d)), y + 0.5);
-            i += 2;
         } else {
             put(row, y);
         }
-        i += 2;
+        y += 1.;
     }
 }
 
-fn kernel(rt: &Runtime, format: wgpu::TextureFormat) -> Result<(Arc<Kernel>, bool), RenderError> {
-    let source = crate::wgsl!("iris.wgsl");
-    image_grid::kernel_filtered(rt, format, "bae.effects.iris", source, BYTES, [LANES, 1, 1])
+fn kernel(rt: &Runtime, format: wgpu::TextureFormat) -> Result<Arc<Kernel>, RenderError> {
+    let filtered = rt.filterable(format);
+    let key = KernelKey {
+        owner: "bae.effects.iris".into(),
+        entry: "main".into(),
+        variant: gpu::format_key(format),
+    };
+    rt.kernel(&key, || {
+        let mut bindings = vec![
+            (0, Binding::Uniform(BYTES)),
+            (1, Binding::Texture),
+            (2, Binding::Storage(format)),
+        ];
+        let mut read = image_grid::UNFILTERED;
+        if filtered {
+            bindings[1].1 = Binding::FilterableTexture;
+            bindings.push((4, Binding::LinearSampler));
+            read = image_grid::FILTERED;
+        }
+        Ok(KernelSource {
+            label: "bae.effects.iris",
+            wgsl: [
+                image_grid::CHANNEL_MATH,
+                common::STORED,
+                crate::wgsl!("../../../shaders/image_grid.wgsl"),
+                bae_gpu::Wgsl::plain(read),
+                crate::wgsl!("iris.wgsl"),
+            ]
+            .concat()
+            .replace("WORKING_FORMAT", blur::format_name(format)?),
+            entry: "main",
+            bindings,
+            workgroup: [LANES, 1, 1],
+        })
+    })
 }
 
 pub(super) fn prewarm(rt: &Runtime, format: wgpu::TextureFormat) -> Result<(), RenderError> {
@@ -245,7 +285,7 @@ fn spread(
     store: u32,
 ) -> Result<GpuImage, RenderError> {
     let rt = gpu::runtime(target.gpu());
-    let (kernel, filtered) = kernel(&rt, target.format())?;
+    let kernel = kernel(&rt, target.format())?;
     let place = Place::new(v, light);
     let out = target.allocate(image_grid::pixel_rect(roi, place.grid), place.grid)?;
     let spans = iris.spans();
@@ -262,11 +302,10 @@ fn spread(
     let resources = [
         Resource::Uniform,
         Resource::View(&light.view),
-        Resource::View(&light.view),
         Resource::View(&out.view),
         Resource::LinearSampler,
     ];
-    let group = rt.bind_group(&kernel, &resources[..4 + usize::from(filtered)]);
+    let group = rt.bind_group(&kernel, &resources[..kernel.bindings.len()]);
     gpu::dispatch(
         target.compute_pass(),
         &kernel,
@@ -528,7 +567,7 @@ mod map {
             let [w, h] = image.texel_size();
             (u64::from(w) + 1) * u64::from(h)
         };
-        let most = u64::from(rt.device.limits().max_storage_buffer_binding_size) / 16;
+        let most = rt.device.limits().max_storage_buffer_binding_size / 16;
         while levels.len() > 1 && levels.iter().map(texels).sum::<u64>() > most {
             levels.remove(0);
         }

@@ -1,6 +1,6 @@
 // Every pixel's light from all of the iris (iris.rs), row by row of it. From one pixel to
 // the next a row takes one in at its one end and leaves one out at the other, so only the
-// first of a group of 128 adds up whole rows.
+// first of a group of 256 adds up whole rows.
 struct Iris {
     image: FxImage,
     roi: vec4i,
@@ -13,13 +13,13 @@ struct Iris {
 }
 @group(0) @binding(0) var<uniform> u: Iris;
 @group(0) @binding(1) var light: texture_2d<f32>;
-@group(0) @binding(3) var out: texture_storage_2d<WORKING_FORMAT, write>;
+@group(0) @binding(2) var out: texture_storage_2d<WORKING_FORMAT, write>;
 
-const LANES: u32 = 128u;
+const LANES: u32 = 256u;
 // Off the middle between two of the 256 places the GPU has from texel to texel, whichever
 // way it rounds.
 const BIAS: vec2f = vec2f(1.0 / 1024.0);
-var<workgroup> sums: array<vec4f, 128>;
+var<workgroup> sums: array<vec4f, 256>;
 
 fn at(p: vec2f) -> vec4f {
     var q = p;
@@ -33,17 +33,21 @@ fn shown(sum: vec4f) -> vec4f {
     return fx_stored(fx_output(rgb, sum.a, u32(u.store == 1u)), max(u.store, 1u));
 }
 
-@compute @workgroup_size(128)
+@compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
     let first = vec2i(u.roi.x + i32(group.x * LANES), u.roi.y + i32(group.y));
     let start = vec2f(first) + 0.5;
     var sum = vec4f(0.0);
-    for (var e = lane; e < u.count; e += LANES) {
+    // (The rows are shared out: some lanes for each, or some for each lane.)
+    let shares = i32(max(LANES / max(u.count, 1u), 1u));
+    let share = i32(lane / max(u.count, 1u));
+    for (var e = select(lane, lane % max(u.count, 1u), u.count < LANES); e < u.count; e += LANES) {
+        if share >= shares { break; }
         let row = u.spans[e];
         let left = -row.x - 0.5;
         let right = -row.y - 0.5;
         let last = i32(floor(right + 0.5));
-        for (var i = i32(floor(left + 0.5)); i <= last; i += 2) {
+        for (var i = i32(floor(left + 0.5)) + 2 * share; i <= last; i += 2 * shares) {
             // Two texels at once, as much of each as the row covers.
             let x = vec2f(f32(i), f32(i + 1));
             let part = saturate(min(x + 0.5, vec2f(right)) - max(x - 0.5, vec2f(left)));

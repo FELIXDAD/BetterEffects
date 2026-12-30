@@ -155,7 +155,7 @@ pub(crate) fn kernel_of(
 /// beyond its edges, read with one sample of the GPU's. The texture can be larger
 /// than the image in it, and hold what others left there: see
 /// `GpuContext::loads_edge_texels`.
-const FILTERED: &str = "
+pub(crate) const FILTERED: &str = "
 override LOAD_EDGE_TEXELS: bool = false;
 @group(0) @binding(4) var fx_linear: sampler;
 fn fx_filtered(t: texture_2d<f32>, img: FxImage, p: vec2f) -> vec4f {
@@ -168,7 +168,7 @@ fn fx_filtered(t: texture_2d<f32>, img: FxImage, p: vec2f) -> vec4f {
 }
 ";
 /// The same on a device that does not filter floats.
-const UNFILTERED: &str = "
+pub(crate) const UNFILTERED: &str = "
 fn fx_filtered(t: texture_2d<f32>, img: FxImage, p: vec2f) -> vec4f {
     return fx_bilinear(t, img, p, false);
 }
@@ -182,7 +182,6 @@ pub(crate) fn kernel_filtered(
     label: &'static str,
     source: bae_gpu::Wgsl,
     uniform_size: u32,
-    workgroup: [u32; 3],
 ) -> Result<(Arc<Kernel>, bool), RenderError> {
     let filtered = rt.filterable(format);
     let key = KernelKey {
@@ -214,7 +213,7 @@ pub(crate) fn kernel_filtered(
             .replace("WORKING_FORMAT", crate::blur::format_name(format)?),
             entry: "main",
             bindings,
-            workgroup,
+            workgroup: [8, 8, 1],
         })
     })?;
     Ok((kernel, filtered))

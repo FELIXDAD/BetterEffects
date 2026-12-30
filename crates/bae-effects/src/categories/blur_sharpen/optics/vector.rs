@@ -19,14 +19,7 @@ fn line_kernel(
     format: wgpu::TextureFormat,
 ) -> Result<(Arc<Kernel>, bool), RenderError> {
     let source = crate::wgsl!("vector_line.wgsl");
-    image_grid::kernel_filtered(
-        rt,
-        format,
-        "bae.effects.vector-line",
-        source,
-        LINE_BYTES,
-        [8, 8, 1],
-    )
+    image_grid::kernel_filtered(rt, format, "bae.effects.vector-line", source, LINE_BYTES)
 }
 
 pub(super) fn prewarm(rt: &Runtime, format: wgpu::TextureFormat) -> Result<(), RenderError> {

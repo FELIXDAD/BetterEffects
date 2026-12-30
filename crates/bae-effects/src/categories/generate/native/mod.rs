@@ -59,7 +59,7 @@ impl Pass {
     ) -> Result<(std::sync::Arc<gpu::Kernel>, bool), RenderError> {
         let (label, shader, bytes) = (self.label, self.shader, self.bytes);
         if self.filtered {
-            return image_grid::kernel_filtered(rt, format, label, shader, bytes, [8, 8, 1]);
+            return image_grid::kernel_filtered(rt, format, label, shader, bytes);
         }
         Ok((image_grid::kernel(rt, format, label, shader, bytes)?, false))
     }
