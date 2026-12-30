@@ -340,14 +340,12 @@ impl Effect for Bumped {
         let p = &EffectParams::new(instance);
         let (id, own) = self.0.inputs[0];
         let map = layer_input::dependency(p, id, own)?;
-        match self.0.def.match_name.as_str() {
-            "CC Glass" => Some(map),
-            // Preserve the working image's alpha representation when the blob
-            // also cuts away the original layer. A separate height map can
-            // carry straight color without changing the displayed pixels.
-            "CC Blobbylize" if layer_input::own_layer(p).as_ref() != Some(&map.layer) => Some(map),
-            _ => None,
-        }
+        // A self map shares its decode with the displayed picture. Hidden
+        // RGB changes the slope at a transparent edge in Glass and the cutout
+        // in Blobbylize. Keep the original premultiplied input for both.
+        (matches!(self.0.def.match_name.as_str(), "CC Glass" | "CC Blobbylize")
+            && layer_input::own_layer(p).as_ref() != Some(&map.layer))
+        .then_some(map)
     }
     fn def(&self) -> &EffectDef {
         self.0.def()
