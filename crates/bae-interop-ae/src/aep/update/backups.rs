@@ -18,7 +18,13 @@ impl Backup {
         let stem = project
             .file_stem()
             .ok_or_else(|| io::Error::other("missing file name"))?;
-        let folder = project.with_file_name(bae_i18n::tr("BAE Backups"));
+        // Continue the same history after a change of UI language.
+        const FOLDER: &str = "BAE Backups";
+        let folder = std::iter::once(FOLDER)
+            .chain(bae_i18n::translation(FOLDER))
+            .map(|name| project.with_file_name(name))
+            .find(|dir| fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))
+            .unwrap_or_else(|| project.with_file_name(bae_i18n::tr(FOLDER)));
         let created_folder = fs::create_dir(&folder).is_ok();
         if fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir() && !m.permissions().readonly()) {
             let date = chrono::Local::now().format("%Y-%m-%d %H-%M-%S").to_string();
@@ -161,7 +167,10 @@ fn rotate(project: &Path, saved: &Path, stamp: String) -> io::Result<()> {
             if let Ok(m) = fs::symlink_metadata(&path)
                 && m.is_file()
                 && m.len() == old.size
-                && m.modified().ok() == Some(old.modified)
+                // FAT and some shares round to a two-second boundary.
+                && let Ok(time) = m.modified()
+                && time.max(old.modified).duration_since(time.min(old.modified))
+                    .is_ok_and(|d| d <= std::time::Duration::from_secs(2))
             {
                 let _ = fs::remove_file(path);
             }

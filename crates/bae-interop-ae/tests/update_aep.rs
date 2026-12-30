@@ -98,7 +98,9 @@ fn backups_keep_the_first_and_last_ten_per_project() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("Film.aep");
     let other = dir.path().join("Film 2.aep");
-    let folder = dir.path().join("BAE Backups");
+    // The existing folder was made while the interface was in Chinese.
+    bae_i18n::register(&[("BAE Backups", "BAE 备份")]);
+    let folder = dir.path().join("BAE 备份");
     fs::create_dir(&folder).unwrap();
     let version = |i| file(&layer(1, i, "Scene", &[]));
     let unrelated = folder.join("Film 2025-01-02 03-04-05.aep");
@@ -120,6 +122,12 @@ fn backups_keep_the_first_and_last_ten_per_project() {
                 .unwrap()
                 .starts_with("Film 20")
         );
+        if i == 2 {
+            let f = fs::File::options().write(true).open(&p).unwrap();
+            let time = f.metadata().unwrap().modified().unwrap();
+            f.set_modified(time - std::time::Duration::from_secs(2))
+                .unwrap();
+        }
         backups.push(p);
     }
     for (i, path) in backups.iter().enumerate() {
