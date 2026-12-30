@@ -674,7 +674,20 @@ pub(crate) fn frame(
         } else if let Some(kind) = kind {
             if let Some((layer, at, rest)) = target(cx, comp, view, p, kind, selected) {
                 // A new pin where the click is on the layer.
-                session.lock().selected_layers = vec![layer.clone()];
+                {
+                    let first =
+                        bae_motion::puppet::effect_on(cx.stage, &layer).and_then(|effect| {
+                            bae_motion::puppet::pins_of(cx.stage, &effect)
+                                .into_iter()
+                                .next()
+                        });
+                    let mut s = session.lock();
+                    s.selected_layers = vec![layer.clone()];
+                    s.expect(crate::session::Pending::NewPin {
+                        layer: layer.clone(),
+                        first,
+                    });
+                }
                 picked.clear();
                 let o = {
                     let tools = crate::tools::shared(cx.resources);
@@ -709,6 +722,7 @@ pub(crate) fn frame(
             }
         }
     }
+    let mut boxed = false;
     if let Some((from, base)) = &state.marquee
         && let Some(to) = resp.interact_pointer_pos().or(resp.hover_pos())
     {
@@ -721,14 +735,23 @@ pub(crate) fn frame(
             }
         }
         if r.area() > 0.0 {
+            boxed = !ui.input(|i| i.pointer.primary_down());
             super::transform::paint_marquee(painter, r);
         }
         if !ui.input(|i| i.pointer.primary_down()) {
             state.marquee = None;
         }
     }
-    if picked != before {
-        select(cx.stage, &mut session.lock(), &picked);
+    if picked != before || boxed {
+        let mut s = session.lock();
+        select(cx.stage, &mut s, &picked);
+        // AE's marquee selects the position properties too, unlike a click.
+        if boxed {
+            s.selected_props = picked
+                .iter()
+                .map(|p| (p.clone(), "position".to_owned()))
+                .collect();
+        }
     }
     if let Some(r) = state.record.as_mut() {
         out.cursor = Some(CursorIcon::Grabbing);
