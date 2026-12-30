@@ -643,6 +643,20 @@ impl QueueState {
             && !self.failures.contains_key(&key)
             && !cache.contains(&key)
         {
+            // A temporal effect can ask for the current picture before
+            // earlier ones. Start at the earliest nearby miss so the
+            // decoder only has to seek to the keyframe once.
+            if job.file.info.kind == MediaKind::Movie {
+                let window = continue_window(&job.file.info) as u64;
+                if let Some(i) = self.pending.iter().position(|p| {
+                    p.file.id == key.source
+                        && p.request.index > key.index
+                        && p.request.index.abs_diff(key.index) <= window
+                }) {
+                    self.pending.insert(i, job);
+                    return;
+                }
+            }
             self.pending.push_back(job);
         }
     }
@@ -899,7 +913,20 @@ impl QueueState {
                 && (j.working_bytes() <= self.free()
                     || (self.working_bytes == 0 && self.previous.contains(&j.key())))
         };
-        let direct = self.pending.iter().position(|j| !staged(j) && fits(j));
+        // Two workers can acquire a decoder in the opposite order, or
+        // each open one. Keep one forward pass per playhead. A superseded
+        // request must not block a scrub to another frame.
+        let direct = self.pending.iter().position(|j| {
+            if staged(j) || !fits(j) {
+                return false;
+            }
+            j.file.info.kind != MediaKind::Movie
+                || !self.running.iter().any(|k| {
+                    k.source == j.file.id
+                        && k.index.abs_diff(j.request.index) <= continue_window(&j.file.info) as u64
+                        && self.wanted.contains(k)
+                })
+        });
         let visible = |j: &FrameJob| self.previous.contains(&j.key());
         let ready = self
             .ready
