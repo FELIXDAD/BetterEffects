@@ -4357,8 +4357,11 @@ impl Builder<'_, '_> {
                     units(&rect_union(Some(c.rect()), seen), scale)
                 };
                 let gentle = effects.iter().all(|(e, _)| e.is_gentle());
-                let (node, drawn) =
-                    self.gently(gentle, |b| b.composite_drawn(c, region, scale, depth + 1))?;
+                let (node, drawn) = self.gently(gentle, |b| {
+                    b.with_nested_ahead(comp, layer, c, pass, |b| {
+                        b.composite_drawn(c, region, scale, depth + 1)
+                    })
+                })?;
                 let drawn = drawn.to_rect().transformed_bounds(&scale_affine(scale));
                 if effects.is_empty() {
                     if layer.masks.is_empty() {
@@ -4971,7 +4974,9 @@ impl Builder<'_, '_> {
                     let whole = matches!(&placement, Placement::Affine(t) if whole_texels(t, scale).is_some());
                     let gentle = whole && effects.iter().all(|(e, _)| e.is_gentle());
                     self.gently(gentle, |b| {
-                        b.composited(&nested, Some(&nested), 0, roi, scale, depth + 1, true)
+                        b.with_nested_ahead(comp, layer, &nested, pass, |b| {
+                            b.composited(&nested, Some(&nested), 0, roi, scale, depth + 1, true)
+                        })
                     })?
                 }
             }),
@@ -6565,8 +6570,8 @@ impl Builder<'_, '_> {
         {
             asked.hash(&mut h);
         }
-        // Only the rendered comp's own effects at its time see the times
-        // that come next (not those of other times or nested comps).
+        // Only the rendered comp's (or uniquely nested pre-comp's) effects at
+        // its current time see the times that come next.
         let ahead = match &self.ahead {
             Some((path, time, next)) if *path == comp.path && *time == comp.time => next.clone(),
             _ => Vec::new(),
@@ -7717,6 +7722,96 @@ impl Builder<'_, '_> {
         Ok(moments)
     }
 
+    /// Runs `f` with `self.ahead` mapped into nested pre-comp `nested` when `self.ahead`
+    /// is active for `comp` at `comp.time` and `layer` is the sole active linear-timed
+    /// instance of `nested.path` in `comp`.
+    fn with_nested_ahead<T>(
+        &mut self,
+        comp: &RenderComp,
+        layer: &RenderLayer,
+        nested: &RenderComp,
+        pass: LayerPass,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let nested_ahead = self.nested_ahead(comp, layer, nested, pass);
+        let prev = match nested_ahead {
+            Some(ahead) => self.ahead.replace(ahead),
+            None => return f(self),
+        };
+        let out = f(self);
+        self.ahead = prev;
+        out
+    }
+
+    fn nested_ahead(
+        &self,
+        comp: &RenderComp,
+        layer: &RenderLayer,
+        nested: &RenderComp,
+        pass: LayerPass,
+    ) -> Option<(PrimPath, Time, Vec<Time>)> {
+        if pass != LayerPass::Composite || self.until.is_some() {
+            return None;
+        }
+        let (path, time, next) = self.ahead.as_ref()?;
+        if *path != comp.path || *time != comp.time || nested.path == comp.path {
+            return None;
+        }
+        if !layer.time_scale.is_finite() || layer.time_scale == 0.0 {
+            return None;
+        }
+        // Only propagate when this pre-comp appears once among active visible layers,
+        // so sibling instances at different offsets cannot discard each other's ahead frames.
+        let instances = comp
+            .layers
+            .iter()
+            .filter(|l| {
+                l.active
+                    && l.visible
+                    && matches!(&l.content, LayerContent::Comp(c) if c.path == nested.path)
+            })
+            .count();
+        if instances != 1 {
+            return None;
+        }
+        let time_remap = self
+            .frames
+            .as_ref()
+            .and_then(|f| f.layer_facts(&layer.path))
+            .is_some_and(|f| f.time_remap);
+        if time_remap {
+            return None;
+        }
+        let map_time = |outer: Time| -> Time {
+            let d = outer.0 as i128 - layer.start_time.0 as i128;
+            if layer.time_scale == 1.0 {
+                Time(d as i64)
+            } else if layer.time_scale == -1.0 {
+                Time((-d) as i64)
+            } else {
+                Time((d as f64 / layer.time_scale).round() as i64)
+            }
+        };
+        if map_time(comp.time) != nested.time {
+            return None;
+        }
+        let (lo, hi) = if layer.in_point <= layer.out_point {
+            (layer.in_point, layer.out_point)
+        } else {
+            (layer.out_point, layer.in_point)
+        };
+        let mut mapped = Vec::with_capacity(next.len());
+        for &outer_t in next {
+            if outer_t >= lo && outer_t < hi {
+                let inner_t = map_time(outer_t);
+                if mapped.last() != Some(&inner_t) {
+                    mapped.push(inner_t);
+                }
+            }
+        }
+        (!mapped.is_empty()).then(|| (nested.path.clone(), nested.time, mapped))
+    }
+
     /// An effect's own animated controls at the times it asks for
     /// ([`Effect::parameter_times`]).
     fn parameter_samples(
@@ -8636,5 +8731,130 @@ mod tests {
         inner.layers[0].opacity = 0.5;
         let (_, k3) = nested_key(&inner);
         assert_ne!(k1, k3);
+    }
+
+    #[test]
+    fn nested_precomp_propagates_ahead_times() {
+        use std::sync::Mutex;
+
+        struct RecordAhead(Arc<Mutex<Vec<Vec<Time>>>>);
+        impl Effect for RecordAhead {
+            fn def(&self) -> &bae_model::EffectDef {
+                static DEF: std::sync::OnceLock<bae_model::EffectDef> = std::sync::OnceLock::new();
+                DEF.get_or_init(|| bae_model::EffectDef {
+                    match_name: "test.record_ahead".into(),
+                    name: "Record Ahead".into(),
+                    category: String::new(),
+                    plugin: None,
+                    params: Vec::new(),
+                    thread_safe: true,
+                    gpu: false,
+                })
+            }
+
+            fn starts_ahead(
+                &self,
+                params: &EffectParams<'_>,
+            ) -> Vec<(Time, crate::effect::LayerDependency)> {
+                self.0.lock().unwrap().push(params.ahead.to_vec());
+                Vec::new()
+            }
+
+            fn render(
+                &self,
+                _ctx: &mut crate::EncodeContext<'_>,
+                _params: &EffectParams<'_>,
+                input: &crate::GpuImage,
+                _output_roi: IRect,
+            ) -> Result<crate::GpuImage, RenderError> {
+                Ok(input.clone())
+            }
+        }
+
+        struct Frames {
+            next: Vec<Time>,
+            time_remap: bool,
+        }
+        impl CompFrames for Frames {
+            fn comp_at(
+                &mut self,
+                _comp: &PrimPath,
+                _time: Time,
+            ) -> Result<Option<RenderComp>, RenderError> {
+                Ok(None)
+            }
+            fn next_times(&self) -> &[Time] {
+                &self.next
+            }
+            fn layer_facts(&self, _layer: &PrimPath) -> Option<crate::effect::LayerFacts> {
+                Some(crate::effect::LayerFacts {
+                    time_remap: self.time_remap,
+                    ..crate::effect::LayerFacts::default()
+                })
+            }
+        }
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut effects = EffectLibrary::new();
+        effects.register(Arc::new(RecordAhead(seen.clone())));
+
+        let run = |duplicate: bool, time_remap: bool| {
+            seen.lock().unwrap().clear();
+            let mut inner = RenderComp::new(p("/comps/inner"), 50, 50);
+            inner.time = Time::from_seconds(1.0);
+            let mut l = solid("a", 20, 20, [1.0; 4], (0.0, 0.0));
+            l.effects.push(RenderEffect {
+                path: p("/comps/inner/layers/a/effects/fx"),
+                effect: "test.record_ahead".into(),
+                enabled: true,
+                params: Vec::new(),
+            });
+            inner.layers.push(l);
+
+            let mut comp = RenderComp::new(p("/comps/main"), 100, 100);
+            comp.time = Time::from_seconds(3.0);
+            let mut pre = RenderLayer::new(
+                p("/comps/main/layers/pre"),
+                LayerContent::Comp(Arc::new(inner.clone())),
+            );
+            pre.start_time = Time::from_seconds(2.0);
+            pre.in_point = Time::from_seconds(2.0);
+            pre.out_point = Time::from_seconds(5.0);
+            pre.time = Time::from_seconds(1.0);
+            comp.layers.push(pre.clone());
+            if duplicate {
+                pre.path = p("/comps/main/layers/pre2");
+                comp.layers.push(pre);
+            }
+
+            let mut frames = Frames {
+                next: vec![
+                    Time::from_seconds(4.0),
+                    Time::from_seconds(4.5),
+                    Time::from_seconds(5.5), // past out_point
+                ],
+                time_remap,
+            };
+            let mut sources = NoSources;
+            build_with(
+                &comp,
+                &RenderRequest::full(),
+                &mut sources,
+                &effects,
+                Some(&mut frames),
+            )
+            .unwrap();
+            seen.lock().unwrap().clone()
+        };
+
+        // Single linear pre-comp maps [4.0s, 4.5s] -> [2.0s, 2.5s] and filters out 5.5s.
+        assert_eq!(
+            run(false, false),
+            vec![vec![Time::from_seconds(2.0), Time::from_seconds(2.5)]]
+        );
+        // Duplicate active instances do not propagate ahead times.
+        assert!(run(true, false).iter().all(Vec::is_empty));
+        // Time-remapped pre-comps do not propagate ahead times.
+        assert_eq!(run(false, true), vec![Vec::<Time>::new()]);
     }
 }
