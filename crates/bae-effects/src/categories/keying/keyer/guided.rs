@@ -47,6 +47,15 @@ pub(super) fn encode(
     };
     let shader = shader!("refine");
     let radius = radius(kind, v);
+    if kind == Kind::Soft && v.b(26) {
+        // View Edge Region shows the original matte expanded by Additional
+        // Edge Radius, independent of the later feather and colour cleanup.
+        let r = if v.b(24) { v.f(25) * v.p.scale } else { 0. };
+        let halo = r.ceil() as i32;
+        let rows = IRect::new(roi.x0, roi.y0 - halo, roi.x1, roi.y1 + halo);
+        let horizontal = shader.dispatch(target, v, rows, input, [None; 3], [mode, 8])?;
+        return shader.dispatch_last(target, v, roi, input, [Some(&horizontal)], [mode, 9]);
+    }
     if radius <= 0. {
         return shader.dispatch_last(target, v, roi, input, [previous, None, None], [mode, 7]);
     }

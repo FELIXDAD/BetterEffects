@@ -79,3 +79,132 @@ fn input_region_matches_the_sampling_operation() {
         );
     }
 }
+
+fn with_source(
+    gpu: &std::sync::Arc<bae_gpu::GpuContext>,
+    name: &str,
+    params: Vec<(u32, Value)>,
+    base: [f32; 4],
+    source: &Pixels,
+) -> [f32; 4] {
+    let fx = builtin(name);
+    let inst = instance(name, params);
+    let p = bae_render::EffectParams {
+        layer_bounds: source.rect,
+        float: true,
+        ..bae_render::EffectParams::new(&inst)
+    };
+    let dep = fx.effect().layer_dependencies(&p).pop().unwrap();
+    let mut target = bae_effects::Standalone::new(gpu.clone(), F32);
+    target.set_effect_inputs(vec![(dep, source.upload(gpu, F32))], vec![]);
+    let input = Pixels::new(source.rect, |_, _| base).upload(gpu, F32);
+    let out = fx.render(&mut target, &p, &input, source.rect).unwrap();
+    target.finish().unwrap();
+    Pixels::download(gpu, &out).get(0, 0)
+}
+
+#[test]
+fn calculations_masks_the_second_layer_before_blending() {
+    let Some(gpu) = context() else { return };
+    let source = Pixels::new(IRect::from_size(4, 3), |_, _| [0., 0.5, 0., 0.5]);
+    for (mode, expected) in [
+        (1, [0.4375, 0.125, 0., 0.5625]),
+        (2, [0., 0.125, 0., 0.125]),
+        (31, [0.0625, 0., 0., 0.0625]),
+    ] {
+        let params = vec![(8, Value::Float(0.5)), (12, Value::Int(mode))];
+        let got = with_source(
+            &gpu,
+            "ADBE Calculations",
+            params,
+            [0.5, 0., 0., 0.5],
+            &source,
+        );
+        assert_eq!(got, expected, "mode {mode}");
+    }
+}
+
+#[test]
+fn channel_combiner_converts_the_whole_second_layer() {
+    let Some(gpu) = context() else { return };
+    let source = Pixels::new(IRect::from_size(4, 3), |_, _| [0.25, 0., 0., 0.25]);
+    let params = vec![(2, Value::Bool(true))];
+    let got = with_source(
+        &gpu,
+        "ADBE Channel Combiner",
+        params,
+        [0., 1., 0., 1.],
+        &source,
+    );
+    assert_eq!(got, [0., 0.125, 0.25, 0.25]);
+}
+
+#[test]
+fn compound_arithmetic_selects_whole_colors_and_uses_the_right_light_source() {
+    let Some(gpu) = context() else { return };
+    let source = Pixels::new(IRect::from_size(4, 3), |_, _| [0., 0.75, 0., 1.]);
+    let base = [0.75, 0., 0., 1.];
+    for (op, expected) in [
+        (9, [0., 0.75, 0., 1.]),
+        (10, base),
+        (14, [0., 0.5, 0., 1.]),
+        (15, [0.5, 0., 0., 1.]),
+    ] {
+        let got = with_source(
+            &gpu,
+            "ADBE Compound Arithmetic",
+            vec![(2, Value::Int(op))],
+            base,
+            &source,
+        );
+        assert_eq!(got, expected, "operator {op}");
+    }
+}
+
+#[test]
+fn arithmetic_limits_blocks_and_slices_channels_at_zero() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(4, 3);
+    let c = [0.125, 0., 0.375, 0.5];
+    let black = [0., 0., 0., 0.5];
+    let input = Pixels::new(rect, |_, _| c);
+    for (op, want) in [
+        (7, c),
+        (8, black),
+        (9, black),
+        (10, c),
+        (11, [0.5, 0., 0.5, 0.5]),
+    ] {
+        let params = vec![(1, Value::Int(op))];
+        let got = run(
+            &gpu,
+            F32,
+            builtin("ADBE Arithmetic"),
+            params,
+            &input,
+            rect,
+            1.,
+        );
+        assert_eq!(got.get(0, 0), want, "operator {op}");
+    }
+}
+
+#[test]
+fn color_link_averages_all_levels_and_keeps_sampled_alpha() {
+    let Some(gpu) = context() else { return };
+    let source = Pixels::new(IRect::from_size(4, 4), |x, _| {
+        if x == 0 {
+            [1., 0., 0., 1.]
+        } else {
+            [0., 0., 0., 0.]
+        }
+    });
+    for (sample, expected) in [(1, [1., 0., 0., 1.]), (8, [0.25; 4])] {
+        let params = vec![(2, Value::Int(sample)), (6, Value::Float(37.5))];
+        let got = with_source(&gpu, "ADBE Color Link", params, [0.; 4], &source);
+        assert!(
+            got.iter().zip(expected).all(|(a, b)| (a - b).abs() < 0.005),
+            "{got:?}"
+        );
+    }
+}

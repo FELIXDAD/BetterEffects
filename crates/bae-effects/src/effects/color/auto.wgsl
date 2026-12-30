@@ -36,7 +36,8 @@ fn auto_histogram(@builtin(global_invocation_id) id: vec3u, @builtin(workgroup_i
                 // The average colour of what is visible: a transparent pixel's
                 // colour is undefined.
                 if c.a<=0.0 { continue; }
-                let bin=u32(round(fx_luma(vec3f(rgb))));
+                // Brightest and Darkest rank by the mean of R, G and B.
+                let bin=(rgb.r+rgb.g+rgb.b)/3u;
                 atomicAdd(&counts[bin],rgb.r);
                 atomicAdd(&counts[256u+bin],rgb.g);
                 atomicAdd(&counts[512u+bin],rgb.b);
@@ -179,8 +180,20 @@ fn auto_mapping(@builtin(local_invocation_index) lane: u32) {
     if u.mode>=4u {
         if lane!=0u { return; }
         let mode=u.equalize;
+        if u.mode==5u {
+            // Average the selected tail, including all pixels tied at its
+            // boundary. Zero clip still selects one occupied bin.
+            var tail=vec4f(0);
+            for(var k=0u;k<256u;k++) {
+                tail+=density[select(k,255u-k,mode==3u)];
+                if tail.w>0. && tail.w>=total.w*u.black { break; }
+            }
+            textureStore(dst,vec2u(0),vec4f(tail.rgb/max(tail.w,1e-10),1));
+            return;
+        }
         // Find the clipped low/high quantiles and the median of each channel.
-        let trim=min(u.black,0.49999);
+        // Both averages use the entire distribution regardless of Clip.
+        let trim=select(min(u.black,0.49999),0.,mode==1u || mode==8u);
         let low_cut=trim*total;
         let high_cut=total-low_cut;
         var cum=vec4f(0); var sums=vec4f(0); var median=vec4f(0);
@@ -197,16 +210,12 @@ fn auto_mapping(@builtin(local_invocation_index) lane: u32) {
         var linked=sums/max(vec4f(1e-10),high_cut-low_cut)/255.0;
         switch mode {
             case 2u,9u: { linked=median/255.0; }
-            case 3u,4u: {
-                let bin=u32(select(low.w,high.w,mode==3u));
-                let v=density[bin]; linked=vec4f(v.xyz/max(1e-10,v.w),1);
-            }
             case 5u,10u: { linked=high/255.0; }
             case 6u,11u: { linked=low/255.0; }
             default: {}
         }
-        if mode>=8u { linked=vec4f(linked.www,1); }
-        textureStore(dst,vec2u(0),vec4f(linked.rgb,1));
+        // Alpha samples produce premultiplied white at the selected opacity.
+        textureStore(dst,vec2u(0),select(vec4f(linked.rgb,1),linked.wwww,mode>=8u));
         return;
     }
     var lo = clip_level(u.black, total, false);
