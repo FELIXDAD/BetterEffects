@@ -430,6 +430,9 @@ fn hold_rate(writer: &IMFSinkWriter, stream: u32, bit_rate: u32) -> windows::cor
     }
 }
 
+/// What an AAC packet has of each channel.
+const AAC_PACKET: i64 = 1024;
+
 fn add_audio(
     platform: &Platform,
     writer: &IMFSinkWriter,
@@ -497,14 +500,21 @@ impl Encoder for Writer {
         if pcm.frames() == 0 {
             return Ok(());
         }
-        let bytes: Vec<u8> = pcm
-            .samples
-            .iter()
-            .flat_map(|v| ((v.clamp(-1.0, 1.0) * 32768.0).round() as i16).to_le_bytes())
-            .collect();
+        // The encoder writes no packet from before its first one, which that needs to be heard
+        // from its first sample on: silence goes ahead, and an edit takes it off ([`Self::finish`]).
+        let ahead = if self.audio_frames == 0 {
+            AAC_PACKET
+        } else {
+            0
+        };
+        let mut bytes = vec![0; (ahead * i64::from(pcm.channels) * 2) as usize];
+        bytes.extend((pcm.samples.iter()).flat_map(|v| {
+            let level = (v.clamp(-1.0, 1.0) * 32768.0).round() as i16;
+            level.to_le_bytes()
+        }));
         let at =
             |sample: i64| ((i128::from(sample) * 10_000_000) / i128::from(pcm.sample_rate)) as i64;
-        let end = self.audio_frames + pcm.frames() as i64;
+        let end = self.audio_frames + ahead + pcm.frames() as i64;
         self.write_sample(
             stream,
             &bytes,
@@ -522,16 +532,30 @@ impl Encoder for Writer {
             self.abort();
             return Err(error);
         }
+        let Self {
+            writer,
+            audio_frames,
+            settings,
+            frames,
+            ..
+        } = *self;
+        // Release the file before editing it.
+        drop(writer);
+        let path = settings.path;
+        if let Some(sound) = settings.audio.filter(|_| audio_frames > 0) {
+            let ahead = AAC_PACKET * 10_000_000 / i64::from(sound.sample_rate);
+            crate::mp4::add_sound_edit(&path, ahead).map_err(|e| MediaError::write(&path, e))?;
+        }
         Ok(EncodeOutput {
-            files: vec![self.settings.path.clone()],
-            frames: self.frames,
+            frames,
             stats: crate::EncodeStats {
                 threads: 1,
-                bytes: std::fs::metadata(&self.settings.path)
-                    .map_err(|e| MediaError::io(&self.settings.path, e))?
+                bytes: std::fs::metadata(&path)
+                    .map_err(|e| MediaError::io(&path, e))?
                     .len(),
                 ..Default::default()
             },
+            files: vec![path],
         })
     }
     fn abort(self: Box<Self>) {

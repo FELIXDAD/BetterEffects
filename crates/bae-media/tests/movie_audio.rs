@@ -65,6 +65,20 @@ fn movie_has_decodable_audio_aligned_with_ntsc_frames() {
             "{} audio frames",
             pcm.frames()
         );
+        // From the first sample on, and none too late.
+        let off = (pcm
+            .samples
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .take(20_000)
+            .enumerate())
+        .map(|(s, pair)| {
+            let tone = (std::f32::consts::TAU * 440.0 * s as f32 / 48000.0).sin();
+            (pair[0] - 0.5 * tone).abs()
+        })
+        .fold(0.0, f32::max);
+        assert!(off < 0.05, "{ext}, {codec}: off by {off}");
         let mut energy = [0f64; 2];
         for pair in pcm.samples[8000..32000].as_chunks::<2>().0 {
             for (sum, &sample) in energy.iter_mut().zip(pair) {
