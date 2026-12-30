@@ -52,6 +52,7 @@ pub struct PluginRuntime {
     problems: Arc<Mutex<PackageProblems>>,
     notices: crate::native::Notices,
     settings: Option<SettingsFile<PluginSettings>>,
+    interrupted: Arc<Mutex<Option<String>>>,
 }
 
 /// A file of a loaded plug-in that is there to be used as it is.
@@ -86,6 +87,7 @@ impl PluginRuntime {
         }
         Self {
             settings,
+            interrupted: Arc::default(),
             host: Arc::new(Mutex::new(host)),
             registries,
             problems: Arc::default(),
@@ -103,15 +105,20 @@ impl PluginRuntime {
         f(&self.host.lock())
     }
 
+    /// Keep a partially moved package out of scans until its files are back.
+    pub fn set_interrupted(&self, id: Option<String>) {
+        *self.interrupted.lock() = id;
+    }
+
     /// The host, with what the user decided about plug-ins as it is on the disk now.
     fn host_as_set(&self) -> parking_lot::MutexGuard<'_, PluginHost> {
         let settings = self.settings.as_ref().map(|file| file.load().value);
         let mut host = self.host.lock();
-        if let Some(settings) = settings {
-            let slow = settings.disabled.iter().filter(|id| settings.too_slow(id));
-            host.set_slow(slow.cloned().collect());
-            host.set_disabled(settings.disabled);
-        }
+        let mut settings = settings.unwrap_or_default();
+        let slow = settings.disabled.iter().filter(|id| settings.too_slow(id));
+        host.set_slow(slow.cloned().collect());
+        settings.disabled.extend(self.interrupted.lock().clone());
+        host.set_disabled(settings.disabled);
         host
     }
 

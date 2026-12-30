@@ -156,6 +156,19 @@ impl Store {
         Ok(())
     }
 
+    /// The plug-in whose files still need to go back, and where they are now.
+    pub fn interrupted(&self) -> Option<(String, PathBuf)> {
+        moving::interrupted(&self.root)
+    }
+
+    /// Recovery failure only holds back the affected plug-in, including on later scans.
+    pub fn prepare_scan(&self, runtime: &bae_plugin::PluginRuntime) {
+        if let Err(problem) = self.recover() {
+            tracing::error!("plug-in recovery: {}", problem.sentence());
+        }
+        runtime.set_interrupted(self.interrupted().map(|(id, _)| id));
+    }
+
     /// Unpacks a `.baeplugin` or a folder to be looked at ([`Staged`]).
     pub fn stage(&self, from: &Path) -> Result<Staged, Problem> {
         Staged::new(from, &self.root)

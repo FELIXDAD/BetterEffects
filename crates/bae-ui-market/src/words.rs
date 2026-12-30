@@ -54,6 +54,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Asking the plug-in market...", "正在读取插件市场……"),
     ("The plug-in market is empty.", "插件市场里还没有东西。"),
     ("Try Again", "重试"),
+    (
+        "{id}: the last update did not finish. Files are in {folder}.",
+        "{id} 上次更新没做完，文件在 {folder}。",
+    ),
     ("Back", "返回"),
     ("What It Can Do on This Computer", "它能在这台电脑上做什么"),
     (

@@ -342,6 +342,47 @@ fn what_does_not_belong_into_a_plug_in_is_not_installed() {
 /// BAE's own effects and presets are there without being installed. Nobody can remove them: they
 /// are switched off, and stay so. A newer one from the market takes their place.
 #[test]
+fn interrupted_update_holds_back_only_its_own_plugin() {
+    let mut place = Place::new();
+    let program = place.root.path().join("app");
+    place.dirs.bundled_plugins = Some(program.join("Plug-ins"));
+    place.store = Store::new(&place.dirs);
+    let ours = program.join("market/built-in").join(TINT);
+    fs::create_dir_all(ours.parent().unwrap()).unwrap();
+    fs::rename(place.tint("1.0.0"), &ours).unwrap();
+    let ids = ["org.test.broken", "org.test.second", "org.test.third"];
+    for id in ids {
+        let preset = "[[preset]]\nid = \"soft\"\nname = \"Soft\"\nfile = \"soft.baepreset\"";
+        let text = manifest(id, "1.0.0", preset);
+        place
+            .install(&place.folder(id, &[("bae-plugin.toml", &text), ("soft.baepreset", "{}")]))
+            .unwrap();
+    }
+    let root = &place.dirs.user_plugins;
+    let to = root.join(".old-12");
+    fs::create_dir(&to).unwrap();
+    fs::write(to.join("soft.baepreset"), b"new").unwrap();
+    let journal = serde_json::json!({"from": "org.test.broken/1.0.0", "to": ".old-12", "files": ["soft.baepreset"]});
+    fs::write(root.join(".moving.json"), journal.to_string()).unwrap();
+    let app = place.app();
+    let runtime = app.resource::<PluginRuntime>().unwrap();
+    place.store.prepare_scan(runtime);
+    assert_eq!(place.store.interrupted(), Some((ids[0].to_owned(), to)));
+    bae_plugin::load_installed(&app);
+    let loaded = |id: &str| runtime.with_host(|h| h.plugins().any(|p| p.id() == id));
+    assert!(!loaded(ids[0]));
+    assert!(loaded(ids[1]) && loaded(ids[2]) && loaded(TINT));
+    fs::rename(
+        root.join("org.test.broken/1.0.0/soft.baepreset"),
+        root.join("kept"),
+    )
+    .unwrap();
+    place.store.prepare_scan(runtime);
+    runtime.search_again(&plugin_dirs(&place.dirs));
+    assert!(loaded(ids[0]));
+}
+
+#[test]
 fn what_comes_with_bae_is_there_until_it_is_switched_off() {
     let mut place = Place::new();
     let program = place.root.path().join("app");
