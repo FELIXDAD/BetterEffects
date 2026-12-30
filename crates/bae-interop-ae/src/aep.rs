@@ -3843,7 +3843,7 @@ impl Effects<'_> {
             } else if mn == roto::STROKES {
                 set(spec, roto::KEPT, Value::Bytes(c.data.to_vec().into()));
                 if items(c).iter().any(|(_, k)| k.is_list(b"tdgp")) {
-                    unsupported(report, path, None, roto::NOT_USED);
+                    unsupported(report, path, None, roto::KEPT_NOTE);
                 }
             } else if c.is_list(b"tdgp") {
                 self.params(c, spec, path, written, report);
@@ -4322,7 +4322,7 @@ fn keep_unread(comps: &mut [PrimTree], report: &[ReportItem]) {
     // (Of these nothing is lost.)
     let lost = |i: &&ReportItem| {
         let said = i.message.as_deref();
-        let kept = [LETTERS_KEPT, puppet::ON_NO_MESH, roto::NOT_USED];
+        let kept = [LETTERS_KEPT, puppet::ON_NO_MESH, roto::KEPT_NOTE];
         !said.is_some_and(|said| kept.contains(&said))
     };
     for item in report.iter().filter(lost) {
