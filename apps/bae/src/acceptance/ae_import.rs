@@ -74,7 +74,7 @@ fn import_ae_project_from_the_file_menu() {
     assert_eq!(comps.len(), 4, "{comps:?}");
     let (undo, _) = h.state().doc.undo_state();
     assert_eq!(undo.as_deref(), Some("Import AE Project"));
-    // The report opens once the background thread has it.
+    // The report is the result of the command that actually ran.
     wait_for_report(&mut h);
     // The dialog can open a frame before its text is painted (Windows CI).
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
