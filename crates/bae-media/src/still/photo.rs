@@ -40,7 +40,9 @@ impl MediaFormat for Photo {
         let avif = matches!(major, b"avif" | b"avis")
             || (matches!(major, b"mif1" | b"msf1")
                 && compatible
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .any(|brand| matches!(brand, b"avif" | b"avis")));
         match self {
             Self::Avif => avif,
