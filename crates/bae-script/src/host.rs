@@ -830,6 +830,13 @@ impl RunState<'_, '_, '_> {
         let Some(view) = self.env.view else {
             return Ok(json!(false));
         };
+        // A selected key selects its layer as well. Let the Timeline do
+        // these commands synchronously, before Cut can delete that layer.
+        if (matches!(action, "edit.copy" | "edit.cut") && !self.selected_keys.is_empty())
+            || (action == "edit.paste" && view.has_key_clipboard())
+        {
+            return Ok(json!(false));
+        }
         let stage = self.tx.stage();
         let groups: Vec<PrimPath> = self
             .selected_groups
@@ -2534,8 +2541,8 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             Ok(Json::Null)
         }
         // `app.executeCommand(id)`: Edit's Copy, Cut, Paste and Duplicate and
-        // Layer Styles run here, in the run's transaction (a CEP session's too); `false` for
-        // every other command: the script waits until the app has done it.
+        // Layer Styles run here for layers and contents. For keys and other
+        // commands the script waits until the app has done it.
         "scriptCommand" => {
             let Some(desktop) = s.application else {
                 return Ok(json!(false));
