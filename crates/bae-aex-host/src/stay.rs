@@ -71,11 +71,13 @@ pub struct MenuCommand {
     pub checked: bool,
 }
 
-/// File formats are identified within a plug-in by signature, not by their
-/// translated display name. No addresses from the registering process.
+/// File formats in registration order. No addresses from the registering process.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileFormat {
-    /// The module's four-byte ID.
+    /// Zero-based index among the modules kept from this plug-in.
+    #[serde(default)]
+    pub index: usize,
+    /// The module's four-byte ID. Multiple modules can share one.
     pub signature: i32,
     /// The plug-in's name for this format.
     pub name: String,

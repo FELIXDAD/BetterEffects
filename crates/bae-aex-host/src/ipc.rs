@@ -1617,7 +1617,7 @@ pub enum Request {
     /// Start a general plug-in in a dedicated file I/O process.
     FileFormats(PathBuf),
     /// Ask one registered reader whether it can open this file.
-    VerifyFile(i32, PathBuf),
+    VerifyFile(usize, i32, PathBuf),
     /// Every effect of a plug-in file (a scan: each is set up, then let go).
     Describe {
         /// `.plugin` bundle or `.aex`.
@@ -2873,8 +2873,9 @@ impl Runner {
     }
 
     /// Test a file in the process that owns the callbacks.
-    pub fn verify_file(&mut self, signature: i32, path: &Path) -> Result<bool, RunnerError> {
-        match self.exchange_frame(&Request::VerifyFile(signature, path.to_owned()))? {
+    pub fn verify_file(&mut self, reader: &FileFormat, path: &Path) -> Result<bool, RunnerError> {
+        let ask = Request::VerifyFile(reader.index, reader.signature, path.to_owned());
+        match self.exchange_frame(&ask)? {
             Reply::Verified(yes) => Ok(yes),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }

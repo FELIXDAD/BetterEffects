@@ -840,11 +840,11 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
-            Request::VerifyFile(signature, path) => {
+            Request::VerifyFile(index, signature, path) => {
                 let Some(files) = &self.files else {
                     return Reply::Failed("no file plug-in loaded".into());
                 };
-                match files.verify(signature, &path) {
+                match files.verify(index, signature, &path) {
                     Ok(yes) => Reply::Verified(yes),
                     Err(e) => Reply::Failed(e),
                 }

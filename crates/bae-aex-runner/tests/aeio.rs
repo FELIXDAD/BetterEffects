@@ -25,6 +25,7 @@ fn startup_reports_a_reader_even_when_it_does_not_stay() {
         .expect("missing registered file formats");
     assert_eq!(formats.len(), 1);
     let reader = &formats[0];
+    assert_eq!(reader["index"], 0);
     assert_eq!(reader["signature"], i32::from_be_bytes(*b"B3fr"));
     assert_eq!(reader["name"], "BAE Three");
     assert_eq!(reader["extensions"], serde_json::json!(["b3f"]));

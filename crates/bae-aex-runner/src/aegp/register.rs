@@ -191,10 +191,9 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
 /// The examiner found a different function in slot 7 in both later
 /// versions. Do not inspect any arguments until their layout is known.
 unsafe extern "C" fn unsupported_io() -> ae::A_Err {
-    crate::gaps::refused_for(
-        ae::PF_Err_INVALID_CALLBACK as _,
-        "AEGP_RegisterIO in Register Suite v7/v8 is not supported yet",
-    )
+    // Keep the rest of the plug-in (e.g. Cineware's commands) available.
+    not_yet("AEGP_RegisterIO in Register Suite v7/v8");
+    ok()
 }
 
 pub(super) fn suite(version: i32) -> &'static [Stub; STUB_SLOTS] {
@@ -369,7 +368,7 @@ mod tests {
             }
             assert_eq!(later[7] as usize, unsupported_io as *const () as usize);
         }
-        // SAFETY: this refusal reads no parameters.
-        assert_ne!(unsafe { unsupported_io() }, ok());
+        // SAFETY: this startup acknowledgement reads no parameters.
+        assert_eq!(unsafe { unsupported_io() }, ok());
     }
 }
