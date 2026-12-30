@@ -1,6 +1,6 @@
 from pathlib import Path
 p=Path("crates/bae-aex-runner/examples/stays.rs")
-s=p.read_text().replace("ae::AEGP_MENU_INSERT_SORTED as _,","-1,")
+s=p.read_text().replace("ae::AEGP_MENU_INSERT_SORTED as _,","ae::AEGP_MENU_INSERT_AT_TOP as _,")
 s=s.replace("assert_eq!(command as i32,", 'say("entered"); assert_eq!(command as i32,')
 s=s.replace('commands.AEGP_EnableCommand.expect', 'say("asked"); if file().with_extension("disabled").exists() { return 0; } commands.AEGP_EnableCommand.expect')
 s=s.replace('say("idle");', """

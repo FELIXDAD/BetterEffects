@@ -57,9 +57,7 @@ try:
             return r and r[2] > r[0] and r[3] > r[1] and r[1] >= bounds.top and r[3] <= bounds.bottom and (r[1]+r[3])/2 < bounds.bottom-9
         pos = find()
         if not inside(pos):
-            mouse.hand.go((bounds.left+40, bounds.bottom-7))
-            time.sleep(2)
-            mouse.hand.go((bounds.left+40, bounds.bottom-36), 1)
+            press("End")
             time.sleep(0.35)
             pos = find()
         print(tag, "target", pos, "bounds", bounds.top, bounds.bottom, "native state", in_the_menus(bae.window))
