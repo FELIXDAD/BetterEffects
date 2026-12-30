@@ -27,6 +27,51 @@ use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 
 use crate::i18n::tr;
 
+#[cfg(any(test, windows, target_os = "macos"))]
+const ENCODER_ITEM: &str = "Add to Adobe Media Encoder Queue...";
+
+#[cfg(any(test, windows, target_os = "macos"))]
+pub(super) fn encoder_tip(label: &str) -> Option<&'static str> {
+    // Muda adds the accelerator after a tab. Windows underlines a letter
+    // in the title or puts its mnemonic in parentheses at the end.
+    let title = label.split('\t').next()?.replace('&', "");
+    let base = title.trim_end_matches("...").split('(').next()?.trim_end();
+    (base == tr(ENCODER_ITEM).trim_end_matches("..."))
+        .then(|| tr("Export with BAE's Render Queue. Media Encoder is not required."))
+}
+
+#[cfg(target_os = "macos")]
+fn set_encoder_tips(menu: &Menu) {
+    use muda::ContextMenu as _;
+    use objc2::{msg_send, rc::Retained, runtime::AnyObject};
+    use objc2_foundation::NSString;
+    let Some(tip) = encoder_tip(tr(ENCODER_ITEM)) else {
+        return;
+    };
+    let text = NSString::from_str(tip);
+    // SAFETY: this is the live NSMenu owned by the menu bar, on the main
+    // thread. Retain the intermediate menus while following the two paths.
+    unsafe {
+        let root = &*menu.ns_menu().cast::<AnyObject>();
+        let named = |menu: &AnyObject, title: &str| -> Option<Retained<AnyObject>> {
+            msg_send![menu, itemWithTitle: &*NSString::from_str(tr(title))]
+        };
+        for path in [&["Composition"][..], &["File", "Export"][..]] {
+            let mut parent: Option<Retained<AnyObject>> = None;
+            for title in path {
+                parent = named(parent.as_deref().unwrap_or(root), title)
+                    .and_then(|item| msg_send![&*item, submenu]);
+                if parent.is_none() {
+                    break;
+                }
+            }
+            if let Some(item) = parent.as_deref().and_then(|menu| named(menu, ENCODER_ITEM)) {
+                let _: () = msg_send![&*item,setToolTip:&*text];
+            }
+        }
+    }
+}
+
 /// Turns a menu item id back into an invocation.
 pub fn invocation(menu_id: &str) -> Invocation {
     match menu_id.split_once(':') {
@@ -521,6 +566,8 @@ impl AppMenu {
             }
             menu.append(&sub)?;
         }
+        #[cfg(target_os = "macos")]
+        set_encoder_tips(&menu);
         let mut bar = Self {
             menu,
             #[cfg(windows)]
@@ -1647,6 +1694,32 @@ mod tests {
     /// The File menu is AE's (New ▸, Open Project…, Open Recent ▸ …) with AE's
     /// shortcuts; BAE's own panels follow AE's in Window, the Agent workspace is
     /// sorted among AE's workspaces.
+    #[test]
+    fn both_disabled_media_encoder_entries_explain_local_rendering() {
+        let tree = app_menu_tree();
+        fn check(entries: &[MenuEntry]) -> usize {
+            let mut found = 0;
+            for entry in entries {
+                match entry {
+                    MenuEntry::Item { spec, .. }
+                        if spec.action == "motion.comp.add_to_adobe_media_encoder_queue" =>
+                    {
+                        assert!(spec.handler_needed);
+                        let label = menu_text(spec.display_title(), spec.mnemonic);
+                        assert!(encoder_tip(&format!("{label}\tCtrl+Alt+M")).is_some());
+                        found += 1;
+                    }
+                    MenuEntry::Submenu { entries, .. } => found += check(entries),
+                    _ => {}
+                }
+            }
+            found
+        }
+        let count: usize = tree.menus.iter().map(|(_, entries)| check(entries)).sum();
+        assert_eq!(count, 2);
+        assert!(encoder_tip(tr("Add to Render Queue")).is_none());
+    }
+
     #[test]
     fn menu_bar_is_ae_with_bae_extras() {
         let tree = app_menu_tree();
