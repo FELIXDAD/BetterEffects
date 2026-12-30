@@ -1,0 +1,120 @@
+Windows-2025Server-10.0.26100-SP0
+-- tmp_ci/edits/movies
+Windows: Windows Server 2025 Datacenter 24H2 build 26100.34034 Server
+files: mfmp4srcsnk.dll 10.0.26100.33822, mfplat.dll 10.0.26100.33648, mfreadwrite.dll 10.0.26100.33296, msmpeg2vdec.dll 10.0.26100.34029, hevcdecoder.dll none
+who opens .mp4: MPEG4 Byte Stream Handler | video/mp4: MPEG4 Byte Stream Handler
+copy-noedit.mp4            vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@80 87@200 35@120 57@160
+copy-sound.mp4             vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 87@120 35@40 57@80
+copy-sound.mp4             soun 76 packets, in the table 76: the same sizes; first ones 152@0 199@0 86@21 118@43
+copy.mp4                   vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 87@120 35@40 57@80
+cut10-b0.mp4               vide 60 packets, in the table 60: 1 OTHER SIZES (which, table, given) [(0, 722, 756)]; first ones 756@0 67@0 109@0 50@0
+cut10-b2-sound.mp4         vide 62 packets, in the table 62: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 87@0 35@0 57@0
+cut10-b2-sound.mp4         soun 114 packets, in the table 114: the same sizes; first ones 352@0 305@0 4@0 4@0
+cut10-b2.mp4               vide 62 packets, in the table 62: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 87@0 35@0 57@0
+h264-25-b0.mp4             vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 722, 756)]; first ones 756@0 67@40 109@80 50@120
+h264-25-b2-faststart.mp4   vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 87@120 35@40 57@80
+h264-25-b2-faststart.mp4   soun 76 packets, in the table 76: the same sizes; first ones 152@0 199@0 86@21 118@43
+h264-25-b2-isom2.mp4       vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 87@120 35@40 57@80
+h264-25-b2-negcts.mp4      vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 87@120 35@40 57@80
+h264-25-b2-noedit.mp4      vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@80 87@200 35@120 57@160
+h264-25-b2-sound.mp4       vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 87@120 35@40 57@80
+h264-25-b2-sound.mp4       soun 76 packets, in the table 76: the same sizes; first ones 152@0 199@0 86@21 118@43
+h264-25-b2.mp4             vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 87@120 35@40 57@80
+h264-25-b3-pyramid.mp4     vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 73@160 66@80 52@40
+h264-25-b3.mp4             vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 87@120 35@40 57@80
+h264-29-b2.mp4             vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 827)]; first ones 827@0 87@100 35@33 56@67
+h264-30-b2.mp4             vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 87@100 35@33 56@67
+h264-60-b2.mp4             vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 794, 829)]; first ones 829@0 85@50 33@17 56@33
+hevc-25.mp4                vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 92, 177)]; first ones 177@0 114@200 34@120 30@40
+hevc-2997-sound.mp4        vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 93, 176)]; first ones 176@0 112@167 34@100 30@33
+hevc-2997-sound.mp4        soun 63 packets, in the table 63: the same sizes; first ones 152@0 199@0 86@21 118@43
+late5-b2-sound.mp4         vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@200 87@320 35@240 57@280
+late5-b2-sound.mp4         soun 86 packets, in the table 86: the same sizes; first ones 152@0 199@0 86@21 118@43
+qt-cut25-b0.mp4            vide 100 packets, in the table 100: 10 OTHER SIZES (which, table, given) [(0, 719, 753), (10, 197, 231), (20, 200, 234), (30, 155, 189), (40, 197, 231)]; first ones 753@0 67@0 109@0 50@0
+qt-cut25-b2.mp4            vide 100 packets, in the table 100: 10 OTHER SIZES (which, table, given) [(0, 790, 826), (10, 204, 240), (20, 203, 239), (30, 167, 203), (40, 204, 240)]; first ones 826@0 87@0 35@0 57@0
+sync.mp4                   vide 100 packets, in the table 100: 1 OTHER SIZES (which, table, given) [(0, 793, 829)]; first ones 829@0 87@120 35@40 57@80
+sync.mp4                   soun 189 packets, in the table 189: the same sizes; first ones 352@0 305@0 4@21 4@43
+-- tmp_ci/edits/jumps
+Windows: Windows Server 2025 Datacenter 24H2 build 26100.34034 Server
+files: mfmp4srcsnk.dll 10.0.26100.33822, mfplat.dll 10.0.26100.33648, mfreadwrite.dll 10.0.26100.33296, msmpeg2vdec.dll 10.0.26100.34029, hevcdecoder.dll none
+who opens .mp4: MPEG4 Byte Stream Handler | video/mp4: MPEG4 Byte Stream Handler
+gop10-b0.mp4               vide 100 packets, in the table 100: 10 OTHER SIZES (which, table, given) [(0, 719, 753), (10, 197, 231), (20, 200, 234), (30, 155, 189), (40, 197, 231)]; first ones 753@0 67@40 109@80 50@120
+gop10-b2.mp4               vide 100 packets, in the table 100: 10 OTHER SIZES (which, table, given) [(0, 790, 826), (10, 204, 240), (20, 203, 239), (30, 167, 203), (40, 204, 240)]; first ones 826@0 87@120 35@40 57@80
+gop10-cut25-b0.mp4         vide 80 packets, in the table 80: 8 OTHER SIZES (which, table, given) [(0, 200, 234), (10, 155, 189), (20, 197, 231), (30, 193, 227), (40, 156, 190)]; first ones 234@0 71@0 49@0 38@0
+gop10-cut25-b2.mp4         vide 80 packets, in the table 80: 8 OTHER SIZES (which, table, given) [(0, 203, 239), (10, 167, 203), (20, 204, 240), (30, 224, 260), (40, 150, 186)]; first ones 239@0 70@0 35@0 51@0
+-- tmp_ci/edits/trims
+Windows: Windows Server 2025 Datacenter 24H2 build 26100.34034 Server
+files: mfmp4srcsnk.dll 10.0.26100.33822, mfplat.dll 10.0.26100.33648, mfreadwrite.dll 10.0.26100.33296, msmpeg2vdec.dll 10.0.26100.34029, hevcdecoder.dll none
+who opens .mp4: MPEG4 Byte Stream Handler | video/mp4: MPEG4 Byte Stream Handler
+both.mp4                   vide 100 packets, in the table 100: 10 OTHER SIZES (which, table, given) [(0, 754, 789), (10, 124, 159), (20, 118, 153), (30, 103, 138), (40, 118, 153)]; first ones 789@0 68@40 64@80 68@200
+both.mp4                   soun 189 packets, in the table 189: the same sizes; first ones 286@0 204@0 4@21 4@43
+cut.mp4                    vide 80 packets, in the table 80: 8 OTHER SIZES (which, table, given) [(0, 118, 153), (10, 103, 138), (20, 118, 153), (30, 111, 146), (40, 82, 117)]; first ones 153@0 69@0 43@0 58@0
+cut.mp4                    soun 155 packets, in the table 155: the same sizes; first ones 4@0 4@0 4@0 173@0
+late.mp4                   vide 100 packets, in the table 100: 10 OTHER SIZES (which, table, given) [(0, 754, 789), (10, 124, 159), (20, 118, 153), (30, 103, 138), (40, 118, 153)]; first ones 789@120 68@160 64@200 68@320
+late.mp4                   soun 189 packets, in the table 189: the same sizes; first ones 286@0 204@0 4@21 4@43
+only-picture.mp4           vide 100 packets, in the table 100: 10 OTHER SIZES (which, table, given) [(0, 754, 789), (10, 124, 159), (20, 118, 153), (30, 103, 138), (40, 118, 153)]; first ones 789@0 68@40 64@80 68@200
+only-picture.mp4           soun 189 packets, in the table 189: the same sizes; first ones 286@0 204@21 4@43 4@64
+only-sound.mp4             vide 100 packets, in the table 100: 10 OTHER SIZES (which, table, given) [(0, 692, 726), (10, 123, 157), (20, 117, 151), (30, 103, 137), (40, 117, 151)]; first ones 726@0 67@40 63@80 38@120
+only-sound.mp4             soun 189 packets, in the table 189: the same sizes; first ones 286@0 204@0 4@21 4@43
+-- crates/bae-media/tests/fixtures
+Windows: Windows Server 2025 Datacenter 24H2 build 26100.34034 Server
+files: mfmp4srcsnk.dll 10.0.26100.33822, mfplat.dll 10.0.26100.33648, mfreadwrite.dll 10.0.26100.33296, msmpeg2vdec.dll 10.0.26100.34029, hevcdecoder.dll none
+who opens .mp4: MPEG4 Byte Stream Handler | video/mp4: MPEG4 Byte Stream Handler
+ac3.mp4                    vide 10 packets, in the table 10: 1 OTHER SIZES (which, table, given) [(0, 1215, 1253)]; first ones 1253@0 67@100 80@200 73@300
+ac3.mp4                    soun 32 packets, in the table 32: the same sizes; first ones 256@0 256@27 256@59 256@91
+clicks-cut.mp4             vide 80 packets, in the table 80: 8 OTHER SIZES (which, table, given) [(0, 118, 153), (10, 103, 138), (20, 118, 153), (30, 111, 146), (40, 82, 117)]; first ones 153@0 69@0 43@0 58@0
+clicks-cut.mp4             soun 155 packets, in the table 155: the same sizes; first ones 4@0 4@0 4@0 173@0
+clicks.mp4                 vide 100 packets, in the table 100: 10 OTHER SIZES (which, table, given) [(0, 754, 789), (10, 124, 159), (20, 118, 153), (30, 103, 138), (40, 118, 153)]; first ones 789@0 68@40 64@80 68@200
+clicks.mp4                 soun 189 packets, in the table 189: the same sizes; first ones 286@0 204@0 4@21 4@43
+fragmented.mp4             vide 40 packets, in the table 0: the same sizes; first ones 699@0 15@61 15@101 15@141
+fragmented.mp4             soun 76 packets, in the table 0: the same sizes; first ones 4@0 4@21 4@43 4@64
+h264-192x128.mp4           vide 48 packets, in the table 48: 4 OTHER SIZES (which, table, given) [(0, 789, 823), (12, 95, 129), (24, 96, 130), (36, 96, 130)]; first ones 823@500 108@567 13@533 103@633
+h264-192x128.mp4           soun 142 packets, in the table 142: the same sizes; first ones 21@0 4@0 4@21 4@43
+h264-422-10-rows.mp4       vide 3 packets, in the table 3: 1 OTHER SIZES (which, table, given) [(0, 351, 390)]; first ones 390@0 14@80 12@40
+h264-422-10.mp4            vide 1 packets, in the table 1: 1 OTHER SIZES (which, table, given) [(0, 742, 779)]; first ones 779@0
+hevc-192x128.mov           vide 48 packets, in the table 48: 4 OTHER SIZES (which, table, given) [(0, 183, 265), (12, 162, 244), (24, 148, 230), (36, 126, 208)]; first ones 265@0 58@67 16@33 58@100
+hevc-192x128.mp4           vide 48 packets, in the table 48: 4 OTHER SIZES (which, table, given) [(0, 183, 265), (12, 162, 244), (24, 148, 230), (36, 126, 208)]; first ones 265@0 58@67 16@33 58@100
+hevc-444-10-rows.mp4       vide 3 packets, in the table 3: 1 OTHER SIZES (which, table, given) [(0, 285, 371)]; first ones 371@0 19@80 14@40
+hevc-open-gop.mp4          vide 30 packets, in the table 30: 3 OTHER SIZES (which, table, given) [(0, 188, 273), (9, 206, 291), (17, 218, 303)]; first ones 273@0 32@133 28@67 27@33
+hevc10-192x128.mov         vide 48 packets, in the table 48: 4 OTHER SIZES (which, table, given) [(0, 238, 320), (12, 79, 161), (24, 264, 346), (36, 262, 344)]; first ones 320@0 69@67 16@33 194@100
+hevc10-192x128.mp4         vide 48 packets, in the table 48: 4 OTHER SIZES (which, table, given) [(0, 238, 320), (12, 79, 161), (24, 264, 346), (36, 262, 344)]; first ones 320@0 69@67 16@33 194@100
+hevc10-bt2020-hlg-full.mp4 vide 8 packets, in the table 8: 2 OTHER SIZES (which, table, given) [(0, 1272, 1358), (4, 2594, 2680)]; first ones 1358@0 249@100 203@67 18@33
+hevc10-bt2020-pq.mp4       vide 8 packets, in the table 8: 2 OTHER SIZES (which, table, given) [(0, 1220, 1306), (4, 778, 864)]; first ones 1306@0 249@100 201@67 18@33
+hevc10-bt709-full.mp4      vide 8 packets, in the table 8: 2 OTHER SIZES (which, table, given) [(0, 1210, 1296), (4, 1074, 1160)]; first ones 1296@0 249@100 203@67 18@33
+hevc10-open-gop.mp4        vide 30 packets, in the table 30: 3 OTHER SIZES (which, table, given) [(0, 138, 222), (9, 147, 231), (17, 141, 225)]; first ones 222@0 55@133 29@67 27@33
+high-byte-first.mov        soun 1 packets, in the table 4800: 1 OTHER SIZES (which, table, given) [(0, 3, 14400)]; first ones 14400@0
+late-picture-he.mp4        vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 727, 763)]; first ones 763@520 16@680 13@600 13@560
+late-picture-he.mp4        soun 53 packets, in the table 53: the same sizes; first ones 111@0 171@0 170@41 171@84
+late-picture.mp4           vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 727, 763)]; first ones 763@520 16@680 13@600 13@560
+late-picture.mp4           soun 100 packets, in the table 100: the same sizes; first ones 4@0 4@0 4@21 4@43
+late-sound-he.mp4          vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 727, 763)]; first ones 763@0 16@160 13@80 13@40
+late-sound-he.mp4          soun 29 packets, in the table 29: the same sizes; first ones 111@456 171@499 170@541 171@584
+late-sound.mp4             vide 40 packets, in the table 40: 1 OTHER SIZES (which, table, given) [(0, 727, 763)]; first ones 763@0 16@160 13@80 13@40
+late-sound.mp4             soun 53 packets, in the table 53: the same sizes; first ones 4@478 4@499 4@521 4@542
+pieces.mp4                 vide 40 packets, in the table 13: 1 OTHER SIZES (which, table, given) [(0, 663, 697)]; first ones 697@0 15@61 15@101 15@141
+pieces.mp4                 soun 76 packets, in the table 26: the same sizes; first ones 4@0 4@21 4@43 4@64
+prores422.mov              vide 1 packets, in the table 1: the same sizes; first ones 5314@0
+prores4444-alpha.mov       vide 1 packets, in the table 1: the same sizes; first ones 40979@0
+-- crates/bae-media/tests/fixtures/uneven
+Windows: Windows Server 2025 Datacenter 24H2 build 26100.34034 Server
+files: mfmp4srcsnk.dll 10.0.26100.33822, mfplat.dll 10.0.26100.33648, mfreadwrite.dll 10.0.26100.33296, msmpeg2vdec.dll 10.0.26100.34029, hevcdecoder.dll none
+who opens .mp4: MPEG4 Byte Stream Handler | video/mp4: MPEG4 Byte Stream Handler
+cut-deep.mp4               vide 60 packets, in the table 60: 6 OTHER SIZES (which, table, given) [(0, 754, 789), (10, 124, 159), (20, 118, 153), (30, 109, 144), (40, 118, 153)]; first ones 789@0 64@0 64@0 74@0
+cut-far.mp4                vide 100 packets, in the table 100: 1 OTHER SIZES (which, table, given) [(0, 756, 791)]; first ones 791@0 64@0 64@0 74@0
+cut-plain.mp4              vide 60 packets, in the table 60: 6 OTHER SIZES (which, table, given) [(0, 692, 726), (10, 123, 157), (20, 117, 151), (30, 108, 142), (40, 117, 151)]; first ones 726@0 63@0 63@0 40@0
+cut.mp4                    vide 20 packets, in the table 20: 1 OTHER SIZES (which, table, given) [(0, 118, 153)]; first ones 153@0 65@0 42@0 58@0
+end.mp4                    vide 30 packets, in the table 30: 2 OTHER SIZES (which, table, given) [(0, 754, 789), (15, 74, 109)]; first ones 789@0 64@33 64@67 74@167
+fast.mp4                   vide 200 packets, in the table 240: 4 OTHER SIZES (which, table, given) [(0, 752, 787), (60, 82, 117), (120, 101, 136), (180, 144, 179)]; first ones 787@0 62@8 60@17 91@42
+gap-b.mp4                  vide 40 packets, in the table 40: 2 OTHER SIZES (which, table, given) [(0, 754, 789), (24, 102, 137)]; first ones 789@0 64@33 64@67 74@167
+gap.mp4                    vide 40 packets, in the table 40: 4 OTHER SIZES (which, table, given) [(0, 692, 726), (12, 81, 115), (24, 102, 136), (36, 117, 151)]; first ones 726@0 63@33 63@67 40@100
+late.mp4                   vide 40 packets, in the table 40: 2 OTHER SIZES (which, table, given) [(0, 754, 789), (24, 102, 137)]; first ones 789@500 64@533 64@567 74@667
+late.mp4                   soun 133 packets, in the table 133: the same sizes; first ones 19@0 4@0 4@21 4@43
+parts-b.mp4                vide 100 packets, in the table 0: the same sizes; first ones 789@67 64@100 64@133 74@233
+parts.mp4                  vide 100 packets, in the table 10: 1 OTHER SIZES (which, table, given) [(0, 692, 726)]; first ones 726@0 63@33 63@67 40@100
+phone.mp4                  vide 120 packets, in the table 120: 4 OTHER SIZES (which, table, given) [(0, 754, 789), (30, 109, 144), (60, 82, 117), (90, 149, 184)]; first ones 789@0 64@33 64@67 68@166
+plain.mp4                  vide 40 packets, in the table 40: 2 OTHER SIZES (which, table, given) [(0, 754, 789), (20, 118, 153)]; first ones 789@67 64@100 64@133 74@233
+pulldown.mp4               vide 48 packets, in the table 48: 2 OTHER SIZES (which, table, given) [(0, 754, 789), (24, 103, 138)]; first ones 789@0 68@33 64@83 68@200
+rest.mp4                   vide 100 packets, in the table 100: 2 OTHER SIZES (which, table, given) [(0, 754, 789), (50, 111, 146)]; first ones 789@0 64@33 64@67 74@167
+screen.mp4                 vide 77 packets, in the table 77: 1 OTHER SIZES (which, table, given) [(0, 756, 791)]; first ones 791@0 63@17 63@33 93@83
+shaky.mp4                  vide 120 packets, in the table 120: 4 OTHER SIZES (which, table, given) [(0, 754, 789), (30, 109, 144), (60, 82, 117), (90, 150, 185)]; first ones 789@0 64@35 64@65 74@171
+twice.mp4                  vide 40 packets, in the table 40: 4 OTHER SIZES (which, table, given) [(0, 692, 726), (10, 117, 151), (20, 118, 152), (30, 102, 136)]; first ones 726@0 49@0 58@67 41@67
