@@ -77,6 +77,18 @@ jobs:
           for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
             cargo clippy --locked --keep-going --target "$target" -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "after-$target.txt" | tail -70
           done
+      - name: Compare AE inversion before and after refreezing
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          git restore -- Cargo.toml crates assets
+          git switch --detach a7edf8c2208
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+          git restore --source=0e6cfaa817f -- crates/bae-effects/src/categories/matte/roto.rs
+          cargo test --locked -q -p bae-effects --features bae-gpu/vulkan --test matte roto_ae_inversion_is_already 2>&1 | tee before-invert.txt | tail -22 || true
+          git restore -- crates
+          cargo test --locked -q -p bae-effects --features bae-gpu/vulkan --test matte roto_ae_inversion_is_already 2>&1 | tee after-invert.txt | tail -22
+          cargo clippy --locked -q -p bae-effects --all-targets --no-deps -- -D warnings 2>&1 | tee after-roto-lint.txt
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
