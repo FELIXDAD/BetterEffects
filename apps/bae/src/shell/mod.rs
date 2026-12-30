@@ -855,6 +855,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         cep_host: None,
         #[cfg(any(target_os = "macos", windows))]
         cep_sessions: Default::default(),
+        #[cfg(any(target_os = "macos", windows))]
+        cep_last_caught: Default::default(),
     };
     shell.pending.extend(startup_ae.flatten());
     shell.workspace.updates = updates.map(|mut updates| {
@@ -1208,6 +1210,9 @@ struct Shell {
     /// The ExtendScript session of each open CEP panel's extension.
     #[cfg(any(target_os = "macos", windows))]
     cep_sessions: std::collections::HashMap<bae_ui::PanelId, String>,
+    /// A page can ask the same failing question on every timer tick.
+    #[cfg(any(target_os = "macos", windows))]
+    cep_last_caught: std::collections::HashMap<bae_ui::PanelId, String>,
 }
 
 /// Everything tied to the window and the current GPU device.
@@ -3666,6 +3671,7 @@ impl Shell {
         // panel uses it; AE's shared "main" stays.
         for panel in closed {
             frame.forget(&panel);
+            self.cep_last_caught.remove(&panel);
             if let Some(session) = self.cep_sessions.remove(&panel)
                 && session != "main"
                 && !self.cep_sessions.values().any(|s| *s == session)
@@ -4002,20 +4008,32 @@ impl Shell {
         }
         match report {
             Some(report) if report.error.is_none() => {
+                if let Some(at) = report.error_at
+                    && self.cep_last_caught.get(panel) != Some(&at)
+                {
+                    let where_ = bae_cep::quiet::quiet(&at);
+                    tracing::info!("CEP panel {}: caught {where_}", loaded.extension.id);
+                    self.cep_last_caught.insert(panel.clone(), at);
+                }
                 bae_cep::bridge::eval_result(Ok(&report.result))
             }
             report => {
+                let located = report.as_ref().is_some_and(|r| r.error_at.is_some());
                 if let Some(error) = report.and_then(said_where) {
                     // (What the page asked for: the functions are the host script's. Cut
                     // after its keys are out: a part of one is none to be told by.)
                     use bae_cep::quiet::quiet;
                     let error = quiet(&error);
-                    let asked: String = code.chars().take(600).collect();
-                    let asked: String = quiet(&asked).chars().take(120).collect();
-                    tracing::info!(
-                        "CEP panel {}: {error}, asked for {asked}",
-                        loaded.extension.id
-                    );
+                    if located {
+                        tracing::info!("CEP panel {}: {error}", loaded.extension.id);
+                    } else {
+                        let asked: String = code.chars().take(600).collect();
+                        let asked: String = quiet(&asked).chars().take(120).collect();
+                        tracing::info!(
+                            "CEP panel {}: {error}, asked for {asked}",
+                            loaded.extension.id
+                        );
+                    }
                 }
                 bae_cep::bridge::eval_result(Err(()))
             }
@@ -5651,7 +5669,9 @@ fn double_click_time() -> f64 {
 /// The error of an extension's script as the log has it: with the line it was in.
 #[cfg(any(target_os = "macos", windows))]
 fn said_where(report: bae_script::ScriptReport) -> Option<String> {
-    let error = report.error?;
+    let Some(error) = report.error else {
+        return report.error_at;
+    };
     Some(match report.error_at {
         Some(at) => format!("{error} ({at})"),
         None => error,

@@ -13,6 +13,7 @@ type Reply = Result<Value, String>;
 pub(crate) enum Request {
     Host(String, Value, mpsc::SyncSender<(Reply, Versions)>),
     Display(Value),
+    Location(String),
     Done(Reply),
 }
 
@@ -439,6 +440,7 @@ impl ScriptWindows {
             };
             match request {
                 Request::Done(Err(error)) if error == STOPPED => return Ok(Value::Null),
+                Request::Location(at) => state.report.error_at = Some(at),
                 Request::Done(result) => return result,
                 Request::Host(method, args, reply) => {
                     let result = host::call(state, &method, &args);

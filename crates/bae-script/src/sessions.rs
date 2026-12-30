@@ -229,6 +229,7 @@ impl Session {
                 .recv_timeout((limit + Duration::from_secs(1)).saturating_sub(start.elapsed()))
                 .map_err(|_| ENDED)?;
             match request {
+                Request::Location(at) => state.report.error_at = Some(at),
                 Request::Done(result) => return result,
                 Request::Host(method, args, reply) => {
                     let result = host::call(state, &method, &args);

@@ -598,6 +598,9 @@ pub(crate) fn session(code: Receiver<String>, requests: SyncSender<Request>, lim
             let r = e.run(&source, "script");
             finish(&mut e, r, Some(limit), false)
         });
+        if let Some(at) = e.vm.object_error.take() {
+            let _ = requests.send(Request::Location(at));
+        }
         if requests.send(Request::Done(result)).is_err() {
             return;
         }

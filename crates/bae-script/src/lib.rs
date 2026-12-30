@@ -79,7 +79,7 @@ pub struct ScriptReport {
     /// …`). Changes made before it are kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Where that was: the file's name, the line and what is in it, for BAE's log. (`error` is
+    /// Where that was, or the first invalid property access caught in a session. (`error` is
     /// what After Effects says; "undefined is not an object" alone helps nobody find it.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_at: Option<String>,
@@ -784,7 +784,9 @@ impl bae_model::Command for RunScript {
             Ok(v) => state.report.result = v,
             Err(e) => {
                 state.report.error = Some(e);
-                state.report.error_at = native::last_place();
+                if state.report.error_at.is_none() && p.session.is_none() {
+                    state.report.error_at = native::last_place();
+                }
             }
         }
         host::note_moves(&mut state);
