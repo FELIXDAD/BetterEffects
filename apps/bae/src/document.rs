@@ -157,7 +157,7 @@ pub struct Document {
     /// The version shown read-only in place of the project.
     viewing: Option<Viewing>,
     /// The source and baseline used for the next AE project save.
-    aep: Option<AepSource>,
+    aep: Option<Arc<AepSource>>,
     /// See [`Document::recovered`].
     recovered: Option<Recovered>,
     /// AE projects are saved without what they cannot have
@@ -1083,7 +1083,7 @@ impl Document {
 
     /// The active AE project, if any.
     pub fn origin(&self) -> Option<&Path> {
-        self.aep.as_ref().map(AepSource::path)
+        self.aep.as_deref().map(AepSource::path)
     }
 
     /// Window title: project name, with AE's `*` after it while there are unsaved
@@ -1789,8 +1789,10 @@ impl Document {
     /// not written; if not, they go along with the next save.
     pub fn save_versions(&mut self, asked: bool) -> anyhow::Result<()> {
         match self.goes_to() {
-            Some(location) => self.begin_save(&location, Kind::Versions { asked }),
-            None => Ok(()),
+            Some(location) if !crate::files::is_ae_project(&location) => {
+                self.begin_save(&location, Kind::Versions { asked })
+            }
+            _ => Ok(()),
         }
     }
 
@@ -1978,7 +1980,7 @@ impl Document {
     /// Adopt the exact bytes and model loaded by the Open Project worker.
     pub fn replace_from_ae(&mut self, opened: impl Into<ReadProject>, source: AepSource) {
         self.replace(opened);
-        self.aep = Some(source);
+        self.aep = Some(source.into());
         // Every layer is a new operation to encode: do it before the user saves.
         self.project.encode_ahead();
     }
@@ -2176,7 +2178,7 @@ impl Document {
     /// [`Document::save_as`]).
     pub fn save(&mut self) -> anyhow::Result<()> {
         let location = self
-            .location()
+            .save_destination()
             .map(Path::to_owned)
             .context("the project has not been saved yet")?;
         self.write(&location)
@@ -2284,9 +2286,12 @@ impl Document {
             self.leave_ae()?;
             return self.begin_save(target, Kind::Project);
         }
+        if self.saves_on_worker() {
+            return self.begin_save(target, Kind::Project);
+        }
         let unsent_offline = self.unsent_offline();
         let (saved, notes) = self.write_aep(target)?;
-        self.aep = Some(saved);
+        self.aep = Some(saved.into());
         self.recovered = None;
         self.save_notes.extend(notes);
         self.mark_saved();

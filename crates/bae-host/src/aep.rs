@@ -165,10 +165,21 @@ pub fn write_aep(
     without: bool,
     path: &Path,
 ) -> anyhow::Result<(AepSource, Vec<String>)> {
+    write_aep_reporting(what, source, without, path, &|_| {})
+}
+
+/// Like [`write_aep`], reporting the start of export, encoding and finalization.
+pub fn write_aep_reporting(
+    what: Saving<'_>,
+    source: Option<&AepSource>,
+    without: bool,
+    path: &Path,
+    phase: &dyn Fn(u8),
+) -> anyhow::Result<(AepSource, Vec<String>)> {
     // Effects BAE has are matched by the registries the effect crates
     // published (as when opening an `.aep`).
     let effects = ae_effect_lookup(&bae_app::Resources::default());
-    write_aep_with(what, source, without, path, effects)
+    write_aep_with(what, source, without, path, effects, phase)
 }
 
 /// An animation preset (`.ffx`) of `what`, and what of it no AE preset can have,
@@ -226,7 +237,7 @@ fn write_older_with(
     effects: impl Fn(&str) -> Option<bae_model::EffectDef> + Sync,
 ) -> anyhow::Result<Vec<String>> {
     let effects = AppEffects(effects);
-    let made = |without| made(what, source, without, path, &effects);
+    let made = |without| made(what, source, without, path, &effects, &|_| {});
     // What no AE file can have is asked about together with what this one cannot.
     let (mut lines, whole) = match made(without) {
         Ok(whole) => (Vec::new(), whole),
@@ -353,8 +364,9 @@ fn write_aep_with(
     without: bool,
     path: &Path,
     effects: impl Fn(&str) -> Option<bae_model::EffectDef> + Sync,
+    phase: &dyn Fn(u8),
 ) -> anyhow::Result<(AepSource, Vec<String>)> {
-    let made = made(what, source, without, path, &AppEffects(effects))?;
+    let made = made(what, source, without, path, &AppEffects(effects), phase)?;
     made.write_luts(path)?;
     let source = source.filter(|s| aep::is_aep(&s.bytes));
     let expected = source
@@ -416,7 +428,9 @@ fn made(
     without: bool,
     path: &Path,
     effects: &AppEffects<impl Fn(&str) -> Option<bae_model::EffectDef> + Sync>,
+    phase: &dyn Fn(u8),
 ) -> anyhow::Result<Made> {
+    phase(1);
     let Saving {
         stage,
         base_dir,
@@ -460,6 +474,7 @@ fn made(
     let mut written = None;
     // The file as it is opened again, where it is another one.
     let mut back = None;
+    phase(2);
     let mut bytes = match source {
         Some(prev)
             if prev.older.is_none()
@@ -559,6 +574,7 @@ fn made(
             }
         }
     };
+    phase(3);
     // What BAE wrote before 0.2 opens in AE once saved again.
     if let Some(mended) = aep::mended(&bytes) {
         bytes = mended;
@@ -1816,7 +1832,15 @@ mod tests {
             (opened.project, Some(source))
         };
         let write = |project: &Project, source: Option<&AepSource>, file: &Path| {
-            write_aep_with(Saving::of(project, None), source, false, file, defs).unwrap()
+            write_aep_with(
+                Saving::of(project, None),
+                source,
+                false,
+                file,
+                defs,
+                &|_| {},
+            )
+            .unwrap()
         };
         let effect_of = |stage: &Stage, layer: &str| {
             let comp = &bae_motion::query::comps(stage)[0];

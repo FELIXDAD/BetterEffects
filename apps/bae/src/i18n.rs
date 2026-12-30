@@ -564,6 +564,12 @@ const ZH: &[(&str, &str)] = &[
         "清除所有版本的 3D 缓存。",
     ),
     ("Saving project...", "正在保存项目…"),
+    ("Saving project... ({step}/3)", "正在保存…（{step}/3）"),
+    (
+        "Auto-saving... ({seconds}s)",
+        "正在自动保存…（{seconds} 秒）",
+    ),
+    ("Auto-saved.", "已自动保存。"),
     (
         "Saving project: {percent}% of {size}...",
         "正在保存项目：已完成 {percent}%，共 {size}…",

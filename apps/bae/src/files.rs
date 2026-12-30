@@ -61,7 +61,7 @@ pub const QUIT_ANYWAY: &str = "Quit Anyway";
 
 /// The status bar while a save runs: how much of a file full of footage it
 /// has copied (`progress`: bytes, of bytes).
-pub fn saving_text(progress: Option<(u64, u64)>) -> String {
+pub fn saving_text(progress: Option<(u64, u64)>, phase: u8) -> String {
     match progress {
         Some((copied, total)) if copied > 0 && total > 0 => {
             tr("Saving project: {percent}% of {size}...")
@@ -70,6 +70,9 @@ pub fn saving_text(progress: Option<(u64, u64)>) -> String {
         }
         // A copy the file server makes itself says nothing until it is done.
         Some((_, total)) => tr("Saving project ({size})...").replace("{size}", &size_text(total)),
+        None if phase > 0 => {
+            tr("Saving project... ({step}/3)").replace("{step}", &phase.to_string())
+        }
         None => tr("Saving project...").to_owned(),
     }
 }
@@ -144,6 +147,10 @@ pub trait FileDialogs {
     }
     /// Whether [`confirm_without`](Self::confirm_without) answers.
     fn asks_without(&self) -> bool {
+        false
+    }
+    /// Scripts need a format warning before the script resumes.
+    fn wait_for_ae(&self) -> bool {
         false
     }
     /// Tell the user something failed.
@@ -855,6 +862,9 @@ impl FileDialogs for Unasked<'_> {
         self.refused = Some(refused.clone());
         true
     }
+    fn wait_for_ae(&self) -> bool {
+        true
+    }
     fn error(&mut self, message: &str) {
         self.errors.push(message.to_owned());
     }
@@ -906,7 +916,7 @@ pub fn save_for_script(
     target: Option<&Path>,
     picks: bool,
 ) -> (FileOutcome, String) {
-    if target.is_none() && doc.location().is_none() && !picks {
+    if target.is_none() && doc.save_destination().is_none() && !picks {
         return (FileOutcome::Failed, no_file(doc.converted()));
     }
     let (mut outcome, mut lacks, mut errors) = unasked(doc, dialogs, |doc, dialogs| match target {
@@ -948,10 +958,9 @@ pub fn save_for_script(
 
 /// Save to the current location; an untitled project asks where (Save As).
 pub fn save(doc: &mut Document, dialogs: &mut dyn FileDialogs) -> FileOutcome {
-    if doc.location().is_none() {
+    let Some(location) = doc.save_destination().map(Path::to_owned) else {
         return save_as(doc, dialogs);
-    }
-    let location = doc.location().map(Path::to_owned).unwrap_or_default();
+    };
     saved_to(doc, dialogs, &location, Document::save)
 }
 
@@ -1160,6 +1169,16 @@ fn saved_to(
     path: &Path,
     save: impl Fn(&mut Document) -> anyhow::Result<()>,
 ) -> FileOutcome {
+    let wait = dialogs.wait_for_ae() && is_ae_project(path);
+    let save = |doc: &mut Document| {
+        save(doc)?;
+        if wait {
+            while let Some(done) = doc.wait_save() {
+                done.result?;
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    };
     let mut result = save(doc);
     let refused = result.as_ref().err().and_then(|e| {
         let refused = e.downcast_ref::<AeRefused>()?;
@@ -2160,5 +2179,32 @@ mod tests {
         edit(&mut doc, "/More");
         let (outcome, alerts) = ask(&mut doc, &mut d, &Invocation::new(ids::SAVE));
         assert_eq!((outcome, alerts.len()), (FileOutcome::Cancelled, 1));
+
+        // Desktop: the worker stops before writing, including before replacing
+        // a file. Save Anyway uses that snapshot even after another edit.
+        let before = fs::read(&aep).unwrap();
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        for accept in [false, true] {
+            doc.save().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while doc.save_question().is_none() {
+                assert!(doc.poll_save().is_none() && Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(doc.is_saving() && fs::read(&aep).unwrap() == before);
+            if accept {
+                edit(&mut doc, "/Later");
+            }
+            doc.answer_save(accept);
+            let done = doc.wait_save().unwrap();
+            assert_eq!(done.result.is_ok(), accept, "{done:?}");
+            assert!(doc.is_dirty());
+        }
+        back.open(&aep).unwrap();
+        assert!(!has(&back, "/Later"));
+        let (outcome, note) = save_for_script(&mut doc, &mut d, None, false);
+        assert_eq!(outcome, FileOutcome::Saved, "{note}");
+        assert!(note.contains("file:trim_start"), "{note}");
+        assert!(!doc.is_saving() && !doc.is_dirty());
     }
 }

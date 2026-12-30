@@ -10,7 +10,7 @@ use bae_model::ColdSort as _;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -45,6 +45,7 @@ pub(super) enum Kind {
 
 /// A save, ready to run on any thread.
 pub(super) struct Job {
+    ae: Option<Box<AeSave>>,
     contents: ProjectContents,
     target: PathBuf,
     /// The target is where the project is already.
@@ -85,6 +86,7 @@ impl Shown {
 /// How far a write is with copying a file full of footage.
 #[derive(Debug, Default)]
 pub(super) struct Progress {
+    phase: AtomicU8,
     copied: AtomicU64,
     total: AtomicU64,
     pub cancel: AtomicBool,
@@ -122,6 +124,8 @@ pub(super) struct Written {
 
 /// How far a [`Job`] got on its thread.
 pub(super) enum Step {
+    AeWritten(Box<super::AepSource>, Vec<String>, VersionVector),
+    Confirm(Box<Confirmation>),
     /// Footage that is not in the file yet was found: the project says so
     /// before it is written.
     Found(Box<(Preparation, Job)>),
@@ -133,6 +137,54 @@ pub(super) enum Step {
     /// [`Kind::Versions`]: which version of their document was written.
     /// `None`: the project is not there any more.
     Versions(Option<VersionVector>),
+}
+
+/// Keep the same snapshot and the original file's bytes through Save Anyway.
+struct AeSave {
+    stage: Stage,
+    source: Option<Arc<super::AepSource>>,
+    base: Option<PathBuf>,
+    view: Option<bae_host::view::ViewState>,
+    version: VersionVector,
+    without: bool,
+}
+
+pub(super) struct Confirmation {
+    save: Box<AeSave>,
+    refused: super::AeRefused,
+    shown: bool,
+    answer: Option<bool>,
+}
+
+impl AeSave {
+    fn write(self: Box<Self>, target: &Path, progress: &Progress) -> anyhow::Result<Step> {
+        let what = bae_host::aep::Saving {
+            stage: &self.stage,
+            base_dir: self.base.as_deref(),
+            view: self.view.as_ref(),
+        };
+        let result = bae_host::aep::write_aep_reporting(
+            what,
+            self.source.as_deref(),
+            self.without,
+            target,
+            &|phase| progress.phase.store(phase, Ordering::Release),
+        );
+        if !self.without
+            && let Err(error) = &result
+            && let Some(refused) = error.downcast_ref::<super::AeRefused>()
+            && refused.without.is_some()
+        {
+            return Ok(Step::Confirm(Box::new(Confirmation {
+                save: self,
+                refused: refused.clone(),
+                shown: false,
+                answer: None,
+            })));
+        }
+        let (source, notes) = result?;
+        Ok(Step::AeWritten(Box::new(source), notes, self.version))
+    }
 }
 
 pub(super) struct Upgrading {
@@ -147,6 +199,10 @@ impl Job {
     }
 
     fn write(mut self) -> anyhow::Result<Step> {
+        if let Some(ae) = self.ae.take() {
+            return ae.write(&self.target, &self.progress);
+        }
+        self.progress.phase.store(1, Ordering::Release);
         if let Some((shown, carried)) = self.footage.take() {
             let cancel = Some(&self.progress.cancel);
             let footage = shown.footage();
@@ -163,6 +219,7 @@ impl Job {
             self.contents = self.contents.edited(|stage| found.apply(stage))?;
         }
         self.contents = found.into_contents(self.contents);
+        self.progress.phase.store(2, Ordering::Release);
         let folder = self.target.is_dir();
         if folder && !self.in_place {
             // Another project's folder, or an empty one: the user chose to
@@ -194,6 +251,7 @@ impl Job {
     }
 
     fn written(mut self, saved: Saved) -> anyhow::Result<Box<Written>> {
+        self.progress.phase.store(3, Ordering::Release);
         // (Where it was renamed to while it was open.)
         let target = &saved.path.clone();
         let folder = target.is_dir();
@@ -320,6 +378,7 @@ pub struct SaveDone {
 /// The saves of a [`Document`].
 #[derive(Default)]
 pub(super) struct Saves {
+    confirmation: Option<Box<Confirmation>>,
     /// Saves run on another thread; called there when one ends.
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
     running: Option<Running>,
@@ -351,6 +410,40 @@ impl Document {
     /// A save is being written.
     pub fn is_saving(&self) -> bool {
         self.saves.running.is_some()
+    }
+
+    pub(super) fn saves_on_worker(&self) -> bool {
+        self.saves.wake.is_some()
+    }
+
+    /// Ctrl+S during Save As follows that save, including the first one.
+    pub fn save_destination(&self) -> Option<&Path> {
+        self.pending_destination().or_else(|| self.location())
+    }
+
+    pub fn save_phase(&self) -> u8 {
+        self.saves
+            .running
+            .as_ref()
+            .map_or(0, |running| running.progress.phase.load(Ordering::Acquire))
+    }
+
+    pub fn can_cancel_save(&self) -> bool {
+        self.saves
+            .running
+            .as_ref()
+            .is_some_and(|running| !crate::files::is_ae_project(&running.begun.target))
+    }
+
+    pub fn save_question(&mut self) -> Option<String> {
+        let question = self.saves.confirmation.as_mut()?;
+        (!std::mem::replace(&mut question.shown, true)).then(|| question.refused.question())
+    }
+
+    pub fn answer_save(&mut self, answer: bool) {
+        if let Some(question) = &mut self.saves.confirmation {
+            question.answer = Some(answer);
+        }
     }
 
     /// How much of a file full of footage the running save has copied, and how
@@ -449,12 +542,47 @@ impl Document {
     /// The save that ended since the last call, and begins the next one asked
     /// for. Does not block.
     pub fn poll_save(&mut self) -> Option<SaveDone> {
+        self.poll_write(false)
+    }
+
+    fn poll_write(&mut self, blocking: bool) -> Option<SaveDone> {
         let running = self.saves.running.as_ref()?;
-        let step = match running.rx.try_recv() {
-            Ok(step) => step,
-            Err(mpsc::TryRecvError::Empty) => return None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Err(anyhow::anyhow!("the save stopped unexpectedly"))
+        let step = if let Some(question) = &self.saves.confirmation {
+            let accepted = if blocking {
+                question.answer.unwrap_or(false)
+            } else {
+                question.answer?
+            };
+            let mut question = self.saves.confirmation.take().unwrap();
+            if accepted {
+                let target = running.begun.target.clone();
+                let progress = running.progress.clone();
+                question.save.without = true;
+                let retry =
+                    move || named(&target, &progress, question.save.write(&target, &progress));
+                match self.on_save_thread(retry) {
+                    Ok(rx) => {
+                        self.saves.running.as_mut().unwrap().rx = rx;
+                        return None;
+                    }
+                    Err(error) => Err(error),
+                }
+            } else {
+                Err(SaveCanceled.into())
+            }
+        } else {
+            match running.rx.try_recv() {
+                Ok(Ok(Step::Confirm(question))) if blocking => Err(question.refused.into()),
+                Ok(Ok(Step::Confirm(question))) if running.begun.generation == self.generation => {
+                    self.saves.confirmation = Some(question);
+                    return None;
+                }
+                Ok(Ok(Step::Confirm(_))) => Err(SaveCanceled.into()),
+                Ok(step) => step,
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Err(anyhow::anyhow!("the save stopped unexpectedly"))
+                }
             }
         };
         if let Kind::Versions { .. } = running.begun.kind {
@@ -464,6 +592,20 @@ impl Document {
             return Some(self.begin_waiting().unwrap_or(SaveDone {
                 target,
                 copy: true,
+                result,
+            }));
+        }
+        if crate::files::is_ae_project(&running.begun.target) {
+            let begun = self.saves.running.take().unwrap().begun;
+            let target = begun.target.clone();
+            let result = self.finish_ae(begun, step);
+            if result.is_err() {
+                // In particular, never repeat a rejected write without asking.
+                self.saves.waiting.retain(|(to, _)| *to != target);
+            }
+            return Some(self.begin_waiting().unwrap_or(SaveDone {
+                target,
+                copy: false,
                 result,
             }));
         }
@@ -482,7 +624,9 @@ impl Document {
                     result: Err(error),
                 });
             }
-            Ok(Step::Versions(_)) => unreachable!("handled above"),
+            Ok(Step::Versions(_) | Step::Confirm(_) | Step::AeWritten(..)) => {
+                unreachable!("handled above")
+            }
             Ok(Step::Upgrade(upgrading)) => match self.finish_upgrade(upgrading) {
                 Ok(()) => return None,
                 Err(error) => Err(error),
@@ -517,8 +661,27 @@ impl Document {
         })
     }
 
-    /// Where the project is once the saves asked for are written.
-    pub(super) fn goes_to(&self) -> Option<PathBuf> {
+    fn finish_ae(&mut self, begun: Begun, step: anyhow::Result<Step>) -> anyhow::Result<()> {
+        let Step::AeWritten(source, notes, version) = step? else {
+            unreachable!("an AE project was written")
+        };
+        if self.generation == begun.generation {
+            if let Some(old) = self.aep.replace(Arc::new(*source)) {
+                std::thread::spawn(move || drop(old));
+            }
+            self.save_notes.extend(notes);
+            self.recovered = None;
+            self.saved = begun.points;
+            self.lost_on_close = false;
+            self.closing.disown();
+            self.versions.lock().mark_saved_at(version);
+            self.named_saved.replace(begun.named);
+            self.leave_if_moved(begun.unsent_offline);
+        }
+        Ok(())
+    }
+
+    fn pending_destination(&self) -> Option<&Path> {
         // (Not that of the project that was open before.)
         let running = self.saves.running.as_ref();
         let running = running.filter(|r| r.begun.generation == self.generation);
@@ -526,9 +689,13 @@ impl Document {
         let waiting = self.saves.waiting.iter().map(|(to, kind)| (to, *kind));
         let mut saves = running.into_iter().chain(waiting);
         let last = saves.rfind(|(_, kind)| *kind == Kind::Project);
-        let there = last.map(|(target, _)| target.clone());
+        last.map(|(target, _)| target.as_path())
+    }
+
+    /// Where the project is once the saves asked for are written.
+    pub(super) fn goes_to(&self) -> Option<PathBuf> {
         let here = self.project.location().filter(|_| self.recovered.is_none());
-        there.or_else(|| here.map(Path::to_owned))
+        self.pending_destination().or(here).map(Path::to_owned)
     }
 
     /// Begins the save asked for next; it, if it did not even begin.
@@ -552,7 +719,7 @@ impl Document {
     /// once its project is saved). `None`: nothing is being saved.
     pub fn wait_save(&mut self) -> Option<SaveDone> {
         while self.is_saving() {
-            if let Some(done) = self.poll_save() {
+            if let Some(done) = self.poll_write(true) {
                 return Some(done);
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -628,7 +795,9 @@ impl Document {
             };
             let result = step.and_then(|step| match step {
                 Step::Written(written) => Ok(*written),
-                Step::Found(_) | Step::Versions(_) => unreachable!("handled above"),
+                Step::Found(_) | Step::Versions(_) | Step::Confirm(_) | Step::AeWritten(..) => {
+                    unreachable!("not a native write")
+                }
                 Step::Upgrade(upgrading) => {
                     let (link, alone) = self.let_go_to_upgrade(&mut begun);
                     upgrading.finish(link, alone)
@@ -776,13 +945,24 @@ impl Document {
             && self.folder
             && self.unread.first().is_none()
             && self.alone();
+        let ae = crate::files::is_ae_project(target);
         let job = Job {
+            ae: ae.then(|| {
+                Box::new(AeSave {
+                    stage: self.stage().reading_copy(),
+                    source: self.aep.clone(),
+                    base: self.project.base_dir().map(Path::to_owned),
+                    view: bae_host::view::ViewState::saved_in(&self.project.manifest),
+                    version: self.versions.lock().history.version(),
+                    without: self.ae_without,
+                })
+            }),
             contents: self.contents(),
             target: target.to_owned(),
             in_place,
             copy: kind == Kind::Copy,
             upgrade,
-            footage: (is_baez(target) || !in_place)
+            footage: (!ae && (is_baez(target) || !in_place))
                 .then(|| (self.shown(), self.saves.carried.clone())),
             found: Preparation::default(),
             left_out: None,

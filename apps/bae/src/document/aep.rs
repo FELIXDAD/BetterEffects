@@ -30,7 +30,7 @@ impl Document {
     /// it besides ([`Document::take_save_notes`]).
     pub(super) fn write_aep(&self, path: &Path) -> anyhow::Result<(AepSource, Vec<String>)> {
         let view = ViewState::saved_in(&self.project.manifest);
-        let (what, source) = (self.saving(view.as_ref()), self.aep.as_ref());
+        let (what, source) = (self.saving(view.as_ref()), self.aep.as_deref());
         bae_host::aep::write_aep(what, source, self.ae_without, path)
     }
 
@@ -42,7 +42,7 @@ impl Document {
         to: bae_interop_ae::aep::Older,
     ) -> anyhow::Result<Vec<String>> {
         let view = ViewState::saved_in(&self.project.manifest);
-        let (what, source) = (self.saving(view.as_ref()), self.aep.as_ref());
+        let (what, source) = (self.saving(view.as_ref()), self.aep.as_deref());
         bae_host::aep::write_older_copy(what, source, self.ae_without, path, to)
     }
 
