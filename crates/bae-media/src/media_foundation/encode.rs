@@ -316,7 +316,9 @@ impl Writer {
                     match start_writer(constant, true) {
                         Ok(writer) => return Ok(writer),
                         Err(error) => {
-                            tracing::warn!("H.264 High unavailable ({error}), using device defaults");
+                            tracing::warn!(
+                                "H.264 High unavailable ({error}), using device defaults"
+                            );
                             output.DeleteItem(&MF_MT_MPEG2_PROFILE)?;
                             if hd {
                                 output.DeleteItem(&MF_MT_MPEG2_LEVEL)?;
@@ -704,8 +706,8 @@ mod tests {
             .collect();
         times.sort_unstable();
         assert_eq!(times, (0..11).map(|i| i * 400_000).collect::<Vec<_>>());
-        let stsd = crate::mp4::find_path(&moov, &[b"trak", b"mdia", b"minf", b"stbl", b"stsd"])
-            .unwrap();
+        let stsd =
+            crate::mp4::find_path(&moov, &[b"trak", b"mdia", b"minf", b"stbl", b"stsd"]).unwrap();
         let avcc = crate::mp4::find(&stsd[8 + 8 + 78..], b"avcC").unwrap();
         assert_eq!(avcc[1], eAVEncH264VProfile_High.0 as u8);
     }
