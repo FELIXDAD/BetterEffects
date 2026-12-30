@@ -48,7 +48,10 @@ impl Shell {
         inv: &mut Invocation,
     ) -> Outcome {
         if !script_commands::runs_script(inv) {
-            return self.run_watched(inv).0;
+            let result = self.run_watched(inv);
+            return self
+                .workspace
+                .command_result(self.app.resources(), inv, result);
         }
         let mut host = ForScript {
             shell: self,

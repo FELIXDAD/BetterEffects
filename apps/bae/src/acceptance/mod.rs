@@ -566,7 +566,11 @@ impl Gui {
                 // until the next change.
                 let ran = match crate::script_commands::runs_script(&inv) {
                     true => self.run_script(inv.params.clone(), false).0,
-                    false => self.doc.run(&inv),
+                    false => self.workspace.command_result(
+                        self.app.resources(),
+                        &inv,
+                        self.doc.run_with_output(&inv),
+                    ),
                 };
                 let outcome = match ran {
                     Outcome::Changed => {

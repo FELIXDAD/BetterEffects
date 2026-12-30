@@ -134,6 +134,24 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("“{file}” could not be opened.", "无法打开“{file}”。"),
     (
+        "Could not read the AE project “{file}”.\n{reason}",
+        "无法读取 AE 项目“{file}”。\n{reason}",
+    ),
+    ("Log file: {path}", "日志文件：{path}"),
+    ("No log file is available.", "当前没有可用的日志文件。"),
+    (
+        "The {id} data extends beyond its containing block.",
+        "数据块 {id} 的长度超出了上级数据块。",
+    ),
+    (
+        "not an After Effects project (no RIFX/Egg! header)",
+        "缺少 AE 文件头（RIFX/Egg!）。",
+    ),
+    ("no project folder (Fold)", "缺少项目文件夹（Fold）。"),
+    ("chunks nested too deep", "项目中的数据块嵌套过深。"),
+    ("truncated", "项目文件不完整。"),
+    ("Marker parameter name too long", "标记参数名过长，已跳过"),
+    (
         "The latest auto-saved copy of it is “{copy}”.",
         "最近一次自动保存的副本在“{copy}”。",
     ),
