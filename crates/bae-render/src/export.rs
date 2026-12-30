@@ -1575,37 +1575,6 @@ fn rgb_profile(space: &bae_color::ColorSpace) -> Option<Vec<u8>> {
     Some(bae_model::icc::rgb_profile(&space.name, colorants, &points))
 }
 
-/// Recognize only exact profiles written by this exporter. The description
-/// selects a candidate, but cannot override the matrix or tone curve.
-#[cfg(feature = "media")]
-pub(crate) fn exported_tags(profile: &[u8]) -> Option<bae_color::SourceTags> {
-    use bae_color::{ae_working_space, builtin};
-    if profile.get(132..136)? != b"desc" {
-        return None;
-    }
-    let offset = u32::from_be_bytes(profile.get(136..140)?.try_into().ok()?) as usize;
-    let desc = profile.get(offset..)?.get(12..)?;
-    let name = std::str::from_utf8(desc.split(|b| *b == 0).next()?).ok()?;
-    let base = name.strip_suffix(" (linear)").unwrap_or(name);
-    let mut space = builtin::ALL
-        .into_iter()
-        .find(|space| space.name == base)
-        .or_else(|| {
-            ["ProPhoto RGB", "P3 D65 Gamma 2.4", "P3 D65 Gamma 2.6"]
-                .into_iter()
-                .find(|n| *n == base)
-                .and_then(ae_working_space)
-        })?;
-    if base != name {
-        space = space.linearized()?;
-    }
-    (rgb_profile(&space)? == profile).then(|| bae_color::SourceTags {
-        primaries: space.gamut(),
-        transfer: space.transfer(),
-        coded: false,
-    })
-}
-
 impl ExportSettings {
     /// Build once per sequence, outside the per-frame encoder.
     #[cfg(feature = "media")]
