@@ -1,0 +1,84 @@
+   Compiling bae-model v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-model)
+   Compiling bae-app v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-app)
+   Compiling bae-color v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-color)
+   Compiling bae-render v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-render)
+   Compiling bae-i18n v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-i18n)
+   Compiling bae-platform v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-platform)
+   Compiling bae-catalog v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-catalog)
+   Compiling bae-ipc v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-ipc)
+   Compiling bae-effects v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-effects)
+   Compiling bae-plugin-sdk v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-plugin-sdk)
+   Compiling bae-gpu v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-gpu)
+   Compiling bae-prefs v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-prefs)
+   Compiling bae-track v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-track)
+   Compiling bae-ui-motion v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-ui-motion)
+   Compiling bae-anim v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-anim)
+   Compiling bae-interop-psd v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-interop-psd)
+   Compiling bae-vision v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-vision)
+   Compiling bae-actions v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-actions)
+   Compiling bae-aex-host v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-aex-host)
+   Compiling bae-ui v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-ui)
+   Compiling bae-media v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-media)
+   Compiling bae-package v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-package)
+   Compiling bae-interop-ae v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-interop-ae)
+   Compiling bae-vector v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-vector)
+   Compiling bae-text v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-text)
+   Compiling bae-interop-ai v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-interop-ai)
+   Compiling bae-motion v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-motion)
+   Compiling bae-script v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-script)
+   Compiling bae-import v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-import)
+   Compiling bae-plugin v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-plugin)
+   Compiling bae-aex v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-aex)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 52s
+     Running unittests src/lib.rs (target/debug/build/bae-ui-motion/13fcf754ba23bba3/out/bae_ui_motion-13fcf754ba23bba3)
+
+running 38 tests
+test catalog::tests::ae_notation_becomes_bae_chords ... ok
+test catalog::tests::action_ids_follow_the_naming_rule ... ok
+test catalog::tests::every_ae_shortcut_command_is_mapped ... ok
+test catalog::shortcuts::tests::shortcuts_changed_in_ae_are_changed_in_bae ... ok
+test catalog::tests::mac_system_chords_get_control ... ok
+test catalog::tests::mac_chords_follow_the_mac_file ... ok
+test catalog::tests::mac_menu_bar_matches_ae_mac ... ok
+test catalog::tests::menu_items_show_the_chord_ae_shows ... ok
+test catalog::tests::catalog_doc_is_up_to_date ... ok
+test catalog::tests::menus_mark_what_changes_the_project ... ok
+test catalog::tests::menu_items_use_ae_chinese_labels ... ok
+test plugin_menus::tests::commands_are_where_ae_has_them ... ok
+test catalog::tests::menu_shortcuts_run_the_menu_action ... ok
+test scriptui::tests::a_control_hears_where_the_pointer_is_until_it_lets_go ... ok
+test scriptui::tests::a_docked_panel_hears_how_large_its_place_is ... ok
+test scriptui::tests::a_drawn_path_is_filled_as_it_is ... ok
+test catalog::tests::sorted_entries_follow_ae_chinese_order ... ok
+test scriptui::tests::a_script_is_told_of_a_size_and_not_of_its_own_answer ... ok
+test catalog::tests::menu_tree_matches_ae ... ok
+test scriptui::tests::a_long_curve_does_not_hold_the_window ... ok
+ALSA lib confmisc.c:855:(parse_card) [error.core] cannot find card '0'
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_card_inum returned error: No such file or directory
+ALSA lib confmisc.c:422:(snd_func_concat) [error.core] error evaluating strings
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_concat returned error: No such file or directory
+ALSA lib confmisc.c:1342:(snd_func_refer) [error.core] error evaluating name
+ALSA lib conf.c:5211:(_snd_config_evaluate) [error.core] function snd_func_refer returned error: No such file or directory
+ALSA lib conf.c:5734:(snd_config_expand) [error.core] Evaluate error: No such file or directory
+ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) [error.pcm] Unknown PCM default
+test tests::menu_bar_follows_the_ae_catalog ... ok
+test tests::project_rows::a_thousand_rows_go_by ... ignored, a measurement
+test scriptui::tests::scripts_panels_are_last_in_the_window_menu ... ok
+test plugin_menus::tests::the_menu_bar_shows_them_there ... ok
+test thumbnails::cells::tests::the_pictures_of_a_video_are_one_on_the_disk ... ok
+test thumbnails::cells::tests::those_not_seen_for_the_longest_time_make_room ... ok
+test thumbnails::items::tests::only_the_item_selected_last_gets_its_picture ... ok
+test thumbnails::items::tests::what_is_no_picture_is_not_a_broken_one ... ok
+test thumbnails::rows::tests::the_picture_not_seen_for_the_longest_time_makes_room ... ok
+test thumbnails::store::tests::what_was_not_looked_at_for_the_longest_time_makes_room ... ok
+test thumbnails::tests::browser_and_import_read_the_same_media_and_its_sidecar ... ok
+test timeline::tests::layers::layer_menu_entries_come_from_the_command_catalog ... ok
+test timeline::tests::system_menus::column_header_menu_system_lines_are_the_drawn_ones ... ok
+test timeline::tests::system_menus::keyframe_menu_system_lines_are_the_drawn_ones ... ok
+test timeline::tests::system_menus::parent_list_system_lines_are_the_drawn_ones ... ok
+test tests::project_rows::files_that_change_meanwhile_have_their_pictures ... ok
+test tests::project_rows::the_rows_that_are_seen_have_their_pictures ... ok
+test tests::project_cells::the_cells_have_their_pictures_and_keep_them_on_the_disk ... ok
+
+test result: ok. 37 passed; 0 failed; 1 ignored; 0 measured; 1205 filtered out; finished in 2.27s
+

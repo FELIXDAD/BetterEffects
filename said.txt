@@ -1,0 +1,34 @@
+clippy 0
+clippy of bae for x86_64-pc-windows-msvc: 0
+clippy of bae for aarch64-apple-darwin: 0
+== -p bae-script --lib
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 51.37s
+
+== -p bae-media --lib -- small
+test cache::tests::pictures_that_turn_out_small_make_room_for_the_others ... FAILED
+test mov_animation::tests::half_a_prores_frame_looks_like_the_whole_one_made_smaller ... FAILED
+test mp4::tests::audio_tracks_skip_unrelated_video_even_across_small_reads ... ok
+test small::tests::small_pictures_are_scaled_and_kept ... ok
+test small::tests::a_frame_gets_as_small_as_asked_for ... ok
+test small::tests::the_preview_of_a_document_is_found ... ok
+--
+thread 'cache::tests::pictures_that_turn_out_small_make_room_for_the_others' (13402) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- mov_animation::tests::half_a_prores_frame_looks_like_the_whole_one_made_smaller stdout ----
+--
+thread 'mov_animation::tests::half_a_prores_frame_looks_like_the_whole_one_made_smaller' (13406) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+
+failures:
+--
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 209 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p bae-media --lib`
+error: 1 target failed:
+    `-p bae-media --lib`
+== -p bae-ui-motion --lib -- catalog scriptui menus:: thumbnails project_cells project_rows
+test result: ok. 37 passed; 0 failed; 1 ignored; 0 measured; 1205 filtered out; finished in 2.27s
+

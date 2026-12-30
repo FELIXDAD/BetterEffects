@@ -1,0 +1,112 @@
+   Compiling syn v3.0.10
+   Compiling stable_deref_trait v1.2.1
+   Compiling arrayvec v0.7.8
+   Compiling ahash v0.8.12
+   Compiling heapless v0.9.4
+   Compiling heapless v0.8.0
+   Compiling blake3 v1.8.7
+   Compiling fax v0.2.7
+   Compiling generic-btree v0.10.8
+   Compiling rustix v1.1.6
+   Compiling serde_derive_internals v0.30.0
+   Compiling loro-delta v1.18.0
+   Compiling tempfile v3.27.0
+   Compiling serde_derive v1.0.229
+   Compiling bytemuck_derive v1.12.1
+   Compiling thiserror-impl v2.0.21
+   Compiling derive_arbitrary v1.5.0
+   Compiling arbitrary v1.5.0
+   Compiling ref-cast-impl v1.0.27
+   Compiling bytemuck v1.25.2
+   Compiling half v2.7.1
+   Compiling safe_arch v0.7.4
+   Compiling wide v0.7.33
+   Compiling ref-cast v1.0.27
+   Compiling schemars_derive v1.2.3
+   Compiling thiserror v2.0.21
+   Compiling cobs v0.3.0
+   Compiling gpu-allocator v0.28.0
+   Compiling imbl v7.0.2
+   Compiling tiff v0.11.3
+   Compiling image v0.25.10
+   Compiling serde v1.0.229
+   Compiling smallvec v1.16.6
+   Compiling parking_lot_core v0.9.12
+   Compiling parking_lot v0.12.5
+   Compiling symphonia-core v0.6.1
+   Compiling heapless v0.7.17
+   Compiling postcard v1.1.3
+   Compiling naga-types v30.0.2
+   Compiling serde_columnar v0.3.14
+   Compiling loro-rle v1.6.0
+   Compiling loro-common v1.18.0 (/home/runner/work/BetterEffects/BetterEffects/vendor/loro-common)
+   Compiling symphonia-metadata v0.6.1
+   Compiling wgpu-types v30.0.2
+   Compiling naga v30.0.2
+   Compiling quick_cache v0.6.24
+   Compiling loro-kv-store v1.18.0
+   Compiling loro_fractional_index v1.18.0
+   Compiling loro-internal v1.18.0 (/home/runner/work/BetterEffects/BetterEffects/vendor/loro-internal)
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling wgpu-hal v30.0.2 (/home/runner/work/BetterEffects/BetterEffects/vendor/wgpu-hal)
+   Compiling symphonia-common v0.6.1
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling schemars v1.2.3
+   Compiling wgpu-core v30.0.2 (/home/runner/work/BetterEffects/BetterEffects/vendor/wgpu-core)
+   Compiling loro v1.18.0
+   Compiling bae-model v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-model)
+   Compiling bae-app v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-app)
+   Compiling tracing-subscriber v0.3.23
+   Compiling rust-motion-color v1.1.0
+   Compiling rust-motion-psd v1.1.0
+   Compiling bae-platform v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-platform)
+   Compiling wgpu v30.0.2
+   Compiling symphonia-format-isomp4 v0.6.1
+   Compiling symphonia-codec-aac v0.6.1
+   Compiling symphonia-bundle-flac v0.6.1
+   Compiling symphonia-format-riff v0.6.1
+   Compiling symphonia-codec-pcm v0.6.1
+   Compiling symphonia-bundle-mp3 v0.6.1
+   Compiling bae-gpu v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-gpu)
+   Compiling symphonia v0.6.1
+   Compiling bae-interop-psd v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-interop-psd)
+   Compiling bae-anim v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-anim)
+   Compiling exr v1.74.3
+   Compiling bae-media v0.2.12 (/home/runner/work/BetterEffects/BetterEffects/crates/bae-media)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 22s
+     Running unittests src/lib.rs (target/debug/build/bae-media/a445b1fbe1f487f0/out/bae_media-a445b1fbe1f487f0)
+
+running 9 tests
+test memory::tests::a_small_card_borrows_what_the_computer_can_spare ... ok
+test memory::tests::a_small_card_is_used_whole ... ok
+test memory::tests::memory_comes_in_small_blocks_only_on_a_full_card ... ok
+test cache::tests::pictures_that_turn_out_small_make_room_for_the_others ... FAILED
+test mov_animation::tests::half_a_prores_frame_looks_like_the_whole_one_made_smaller ... FAILED
+test mp4::tests::audio_tracks_skip_unrelated_video_even_across_small_reads ... ok
+test small::tests::small_pictures_are_scaled_and_kept ... ok
+test small::tests::a_frame_gets_as_small_as_asked_for ... ok
+test small::tests::the_preview_of_a_document_is_found ... ok
+
+failures:
+
+---- cache::tests::pictures_that_turn_out_small_make_room_for_the_others stdout ----
+
+thread 'cache::tests::pictures_that_turn_out_small_make_room_for_the_others' (13402) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- mov_animation::tests::half_a_prores_frame_looks_like_the_whole_one_made_smaller stdout ----
+
+thread 'mov_animation::tests::half_a_prores_frame_looks_like_the_whole_one_made_smaller' (13406) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+
+
+failures:
+    cache::tests::pictures_that_turn_out_small_make_room_for_the_others
+    mov_animation::tests::half_a_prores_frame_looks_like_the_whole_one_made_smaller
+
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 209 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p bae-media --lib`
+error: 1 target failed:
+    `-p bae-media --lib`
