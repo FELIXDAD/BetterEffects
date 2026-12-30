@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from seal_menus import Row, ROOTS, DISPLAYS, Evidence, check_folder, name, report, targets
+from seal_menus import Row, ROOTS, DISPLAYS, Evidence, arrow, check_folder, name, report, targets
 
 
 class Menus(unittest.TestCase):
@@ -13,6 +13,14 @@ class Menus(unittest.TestCase):
         self.assertEqual([r.index for r in targets(rows)], [1, 2, 5, 7])
         self.assertEqual(targets(rows[:1]), [])
         self.assertEqual(targets(rows[:2]), rows[1:2])
+
+    def test_scroll_arrow_is_in_the_gutter(self):
+        for frame, dpi, tip in [((32, 9, 368, 768), 96, (58, 757)),
+                                ((48, 11, 532, 1080), 144, (89, 1064))]:
+            x, y = arrow(frame, dpi, False)
+            self.assertLessEqual(abs(x-tip[0]), 3)
+            self.assertLessEqual(abs(y-tip[1]), 2)
+            self.assertLess(arrow(frame, dpi, True)[1], frame[1] + 20)
 
     def test_missing_picture_and_unvisited_root(self):
         with tempfile.TemporaryDirectory() as tmp:

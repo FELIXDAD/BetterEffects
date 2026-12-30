@@ -43,6 +43,12 @@ def center(rect):
     return (l+r)//2, (t+b)//2
 
 
+def arrow(frame, dpi, up):
+    # On a tall Windows menu the scroll arrow is in the checkmark gutter.
+    l, t, _, b = frame
+    return l + round(26*dpi/96), t + round(11*dpi/96) if up else b - round(11*dpi/96)
+
+
 def require(good, detail):
     if not good:
         raise AssertionError(str(detail))
@@ -122,17 +128,35 @@ class Native:
         require(window, f"popup closed before {row.title}")
         frame = W.RECT()
         self.u.GetWindowRect(window, C.byref(frame))
-        deadline = time.monotonic() + 6
+        from press_keys import press
+        dpi = self.u.GetDpiForWindow(self.win)
+        bounds = frame.left, frame.top, frame.right, frame.bottom
+        start = time.monotonic()
+        tried_key = False
         while True:
             l, t, r, b = self.rect(menu, row)
             x, y = center((l, t, r, b))
             if (frame.top <= t < b <= frame.bottom and 0 <= t < b <= self.d.hand.size[1]
                     and self.u.MenuItemFromPoint(None, menu, W.POINT(x, y)) == row.index):
                 return x, y
-            require(time.monotonic() < deadline, f"cannot scroll to {row.title} at {l,t,r,b}, window {frame.top,frame.bottom}")
-            # Native menu scroll arrows respond to dwelling, not just wheel events.
-            self.d.hand.put((frame.left+frame.right)//2, frame.top+6 if y < (frame.top+frame.bottom)//2 else frame.bottom-6)
-            time.sleep(.1)
+            elapsed = time.monotonic() - start
+            require(elapsed < 7, f"cannot scroll to {row.title} at {l,t,r,b}, window {bounds}")
+            require(menu in self.popups(), "menu closed while scrolling")
+            up = y < (frame.top+frame.bottom)//2
+            point = arrow(bounds, dpi, up)
+            if not tried_key and elapsed > 2:
+                # A non-scrolling arrow must not keep the remaining paths from being checked.
+                # Move focus to the end, then AWAY, so only a real hover can pass.
+                tried_key = True
+                press("Home" if up else "End")
+                time.sleep(.15)
+                print("Keyboard reposition", row.title, self.rect(menu, row), flush=True)
+                press("Down" if up else "Up")
+            else:
+                self.d.hand.put(*point)
+                if elapsed > .7:
+                    self.d.hand.event(0x800, 120 if up else -120)
+            time.sleep(.12)
 
     def visit(self, menu, path):
         from PIL import ImageGrab
@@ -195,7 +219,8 @@ SIGNATURES = {
 }
 # Submenus not also found in the native bar (dynamically populated and renamed groups).
 BRANCHES = {"Label", "About...", "Track & Stabilize", "New", "Effect", "Open", "Select",
-            "Reveal in Composition", "Layer Styles", "Select Keyframe Label Group"}
+            "Reveal in Composition", "Layer Styles", "Select Keyframe Label Group",
+            "Property", "Selector", "Fill Color", "Stroke Color", "Variable Font Axes"}
 
 
 def distinct(nodes, baseline):
@@ -229,6 +254,7 @@ class Drawn:
         self.branches.update(map(canonical, BRANCHES))
         self.seen = set()
         self.controls = set()
+        self.visited = set()
 
     def nodes(self):
         a = self.panels
@@ -301,6 +327,7 @@ class Drawn:
         require(len(path) <= 9, f"recursive popup {path}")
         require(rows, f"no popup rows for {path}")
         print("POPUP", path, rows, flush=True)
+        self.visited.add(tuple(map(canonical, path)))
         self.log.write(path, f"{len(rows)} 项，禁用 {[r.title for r in rows if not r.enabled]}", shot=ImageGrab.grab())
         on = [r for r in rows if r.enabled and r.index != 50019]
         if len(path) == 1:
@@ -332,7 +359,7 @@ class Drawn:
                 child = poll(lambda: self.lines(baseline, current), 1.05 if candidate else .25)
                 if child:
                     self.visit([*path, current.title], baseline, child, current)
-                elif candidate and path[0] != "Dropdown":
+                elif candidate and (path[0] != "Dropdown" or path[1] == "Animator Add"):
                     self.log.write([*path, item.title], "未弹出子菜单", False, ImageGrab.grab())
             except Exception as error:
                 self.log.fail([*path, item.title], error)
@@ -400,6 +427,29 @@ class Drawn:
             self.seen.add(field.title)
             self.open(["Dropdown", field.title], center(field.rect), right=False)
 
+    def animator(self):
+        # The nested font-axis case in motion_menus.py. Create an animator in
+        # the fixture so we never invoke an action by clicking a menu item.
+        from bae_window import write
+        from use_mouse import TIMELINE
+        w = self.walk
+        w.js('var c=app.project.activeItem;var t=c.layers.addText("Axes");t.name="Axes";'
+             'var tp=t.property("ADBE Text Properties");var p=tp.property("ADBE Text Document");'
+             'var v=p.value;v.font="Bahnschrift";p.setValue(v);'
+             'var a=tp.property("ADBE Text Animators").addProperty("ADBE Text Animator");'
+             'a.property("ADBE Text Selectors").addProperty("ADBE Text Selector");'
+             'a.property("ADBE Text Animator Properties").addProperty("ADBE Text Rotation");'
+             't.selected=true;1;')
+        w.tap("Layer 1 .*Axes")
+        w.click(w.d.middle("^Search$", TIMELINE))
+        w.key("Ctrl+A")
+        write("Range Selector")
+        w.d.settle()
+        at = w.d.middle("“Axes” · Add:$", TIMELINE)
+        self.open(["Dropdown", "Animator Add"], at, right=False)
+        require(("Dropdown", "Animator Add", "Property", "Variable Font Axes") in self.visited,
+                "Add > Property > Variable Font Axes was not reached")
+
     def popup(self):
         w = self.walk
         red = r"Layer \d+ .*Red”$"
@@ -444,6 +494,10 @@ class Drawn:
             except Exception as error:
                 self.log.fail([root], error)
                 w.key("Esc")
+        try:
+            self.animator()
+        except Exception as error:
+            self.log.fail(["Dropdown", "Animator Add"], error)
 
 
 def scan(args, display):
