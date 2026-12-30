@@ -899,6 +899,11 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
     );
 }
 
+#[test]
+fn svg_available_for_shape_import() {
+    assert!(other_extensions().any(|e| e == "svg"));
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
