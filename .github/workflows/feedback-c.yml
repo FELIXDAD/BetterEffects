@@ -1,0 +1,45 @@
+name: Check background AE import and error dialogs
+on:
+  push:
+    branches: [tmp/feedback-c-aep-only]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  preparation:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 36857972999f422dcc9bd72a304dc912e8ba0a98
+          fetch-depth: 2
+          persist-credentials: false
+      - run: |
+          rustup show
+          New-Item -ItemType Directory -Force results
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: AE import reports after background preparation
+        shell: bash
+        run: |
+          set -eo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+          git restore --source=7aa8101a96d -- apps/bae/src/acceptance/mod.rs apps/bae/src/shell/mod.rs apps/bae/src/ui/workspace.rs crates/bae-ui-motion/src/dialogs
+          cargo test --locked -p bae-shell --lib import_ae_expired_command_explains 2>&1 | tee results/preparation-before.txt | tail -21 || true
+          git restore -- apps/bae/src crates
+          cargo test --locked -p bae-shell --lib acceptance::ae_import:: -- --test-threads=1 2>&1 | tee results/preparation-after.txt | tail -30
+          grep -q '3 passed' results/preparation-after.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preparation
+          path: results/preparation-*.txt
+          retention-days: 2
