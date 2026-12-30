@@ -195,6 +195,11 @@ impl Service {
         (self.changed)(Changed::Shown);
     }
 
+    /// Refresh localized names in the menus and preset index without reloading any plug-in.
+    pub fn language_changed(&self) {
+        (self.changed)(Changed::PlugIns);
+    }
+
     fn thread(self: &Arc<Self>, name: &str, work: impl FnOnce(&Arc<Self>) + Send + 'static) {
         self.begin_thread(name, Box::new(work));
     }

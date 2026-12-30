@@ -16,6 +16,10 @@ use bae_plugin::{DirSource, PluginManifest, PluginSettings, locale::Locale};
 use bae_update::patience::patiently;
 use serde::{Deserialize, Serialize};
 
+mod moving;
+pub(crate) use moving::JOURNAL;
+use moving::move_folder;
+
 use crate::files;
 use crate::staged::{COMING, GOING, passing};
 use crate::{Problem, Repository, Staged};
@@ -144,6 +148,14 @@ impl Store {
         }
     }
 
+    /// Before loading plug-ins, put back files left by an interrupted Windows move.
+    pub fn recover(&self) -> Result<(), Problem> {
+        if self.root.join(JOURNAL).try_exists()? {
+            drop(self.turn()?);
+        }
+        Ok(())
+    }
+
     /// Unpacks a `.baeplugin` or a folder to be looked at ([`Staged`]).
     pub fn stage(&self, from: &Path) -> Result<Staged, Problem> {
         Staged::new(from, &self.root)
@@ -234,7 +246,7 @@ impl Store {
         if place.exists() {
             self.discard(&place)?;
         }
-        patiently(|| move_folder(staged.folder(), &place))?;
+        patiently(|| move_folder(&self.root, staged.folder(), &place))?;
         self.write(&home, &record)?;
         let kept = there.as_ref().map(|t| home.join(t.version.to_string()));
         for old in versions(&home)? {
@@ -281,7 +293,9 @@ impl Store {
         }
         fs::create_dir_all(&kept)?;
         let name = old.file_name().expect("the folder of a version");
-        Ok(patiently(|| move_folder(old, &kept.join(name)))?)
+        Ok(patiently(|| {
+            move_folder(&self.root, old, &kept.join(name))
+        })?)
     }
 
     /// The version before takes the place of this one, which is kept in turn. Nothing is asked of
@@ -308,7 +322,7 @@ impl Store {
         if place.exists() {
             self.discard(&place)?;
         }
-        patiently(|| move_folder(&kept, &place))?;
+        patiently(|| move_folder(&self.root, &kept, &place))?;
         let left = &now.record.version;
         record.unwanted = (*left > record.version).then(|| left.clone());
         record.before = Some(now.record.alone());
@@ -479,7 +493,7 @@ impl Store {
     /// Takes a folder away in one step, and then deletes it.
     fn discard(&self, folder: &Path) -> Result<(), Problem> {
         let going = passing(&self.root, GOING);
-        patiently(|| move_folder(folder, &going))?;
+        patiently(|| move_folder(&self.root, folder, &going))?;
         // (Else it is deleted some other time: nobody looks there.)
         if let Err(error) = fs::remove_dir_all(&going) {
             tracing::info!("{}: {error}", going.display());
@@ -503,6 +517,7 @@ impl Store {
                 Err(fs::TryLockError::Error(_)) => break,
             }
         }
+        moving::recover(&self.root)?;
         self.sweep();
         Ok(Turn(file))
     }
@@ -520,43 +535,6 @@ impl Store {
             }
         }
     }
-}
-
-/// Moves the folder `from` to where `to` is. Windows moves none with a file in it that somebody
-/// uses, a font that is drawn with or a plug-in that runs, but the file itself it does.
-fn move_folder(from: &Path, to: &Path) -> io::Result<()> {
-    let done = fs::rename(from, to);
-    match &done {
-        Err(error) if cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied => {}
-        _ => return done,
-    }
-    let (mut files, mut folders) = (Vec::new(), vec![from.to_owned()]);
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(folder)? {
-            let entry = entry?;
-            match entry.file_type()?.is_dir() {
-                true => folders.push(entry.path()),
-                false => files.push(entry.path()),
-            }
-        }
-    }
-    let mut moved: Vec<(&Path, PathBuf)> = Vec::new();
-    for file in &files {
-        let there = to.join(file.strip_prefix(from).unwrap_or(file));
-        let folder = there.parent().unwrap_or(to);
-        if let Err(error) = fs::create_dir_all(folder).and_then(|()| fs::rename(file, &there)) {
-            // (All of it or nothing: half a plug-in is none.)
-            for (file, there) in moved.iter().rev() {
-                let _ = fs::rename(there, file);
-            }
-            let _ = fs::remove_dir_all(to);
-            return Err(error);
-        }
-        moved.push((file, there));
-    }
-    // (Only empty folders are left.)
-    let _ = fs::remove_dir_all(from);
-    Ok(())
 }
 
 impl Record {
