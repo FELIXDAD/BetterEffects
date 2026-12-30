@@ -1,0 +1,10 @@
+<svg width="240" height="160" viewBox="0 0 240 160" fill="none" xmlns="http://www.w3.org/2000/svg">
+ <g clip-path="url(#clip0)">
+  <rect width="240" height="160" fill="#ecf1f8"/>
+  <rect x="30" y="24" width="180" height="112" rx="18" fill="#132847"/>
+  <circle cx="92" cy="80" r="36" fill="url(#p)"/>
+  <path d="M138 60H183 M138 80H172 M138 100H158" stroke="#F0F6FF" stroke-width="8" stroke-linecap="round"/>
+ </g>
+ <defs><radialGradient id="p"><stop stop-color="#f6ffcf"/><stop offset="1" stop-color="#39bb91"/></radialGradient>
+ <clipPath id="clip0"><rect width="240" height="160" fill="white"/></clipPath></defs>
+</svg>

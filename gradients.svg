@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="-10 -10 120 80">
+<style>.badge{fill:url(#rad);stroke:url(#bar);stroke-width:3}</style>
+<defs><linearGradient id="bar"><stop stop-color="#dc5228"/><stop offset="100%" stop-color="#1234aa"/></linearGradient>
+<radialGradient id="rad" fx="35%" fy="40%"><stop style="stop-color:#fffaee"/><stop offset="1" stop-color="#1b5931"/></radialGradient>
+<g id="mark"><circle cx="20" cy="30" r="20" class="badge"/></g></defs>
+<use href="#mark"/><use href="#mark" x="60"/><rect x="1" y="1" width="98" height="3" style="fill:url(#bar)"/></svg>
