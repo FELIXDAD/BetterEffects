@@ -1101,7 +1101,7 @@ fn for_another(table: &toml::Table) -> Option<(bool, ManifestError)> {
         .and_then(toml::Value::as_integer);
     let later = schema.is_some_and(|n| n > i64::from(SCHEMA_VERSION))
         || api.is_some_and(|api| {
-            let known = bae_plugin_sdk::HostApiSupport::SDK_DEFAULT.check(api);
+            let known = bae_plugin_sdk::HostApiSupport::MANIFEST.check(api);
             matches!(known, Err(bae_plugin_sdk::ApiMismatch::HostTooOld { .. }))
         });
     if !later && needs.is_none() {
@@ -1340,7 +1340,7 @@ impl Validator {
                 unique(self, table, &o.id);
                 self.warn(format!(
                     "[[{table}]] contributions are parsed but not loaded by plugin API {}",
-                    ApiVersion::CURRENT
+                    ApiVersion::MANIFEST
                 ));
             }
         }
@@ -1408,7 +1408,7 @@ impl Validator {
         if p.name.trim().is_empty() {
             self.err("name must not be empty");
         }
-        if let Err(e) = bae_plugin_sdk::HostApiSupport::SDK_DEFAULT.check(p.api) {
+        if let Err(e) = bae_plugin_sdk::HostApiSupport::MANIFEST.check(p.api) {
             self.err(format!("api = \"{}\": {e}", p.api));
         }
         for platform in &p.platforms {

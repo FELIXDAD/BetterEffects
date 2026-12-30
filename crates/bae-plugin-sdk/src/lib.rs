@@ -12,7 +12,7 @@
 //! | module | contents | spec |
 //! |---|---|---|
 //! | [`version`] | plugin API version, host/plugin negotiation | §6.6, §14 |
-//! | [`abi`] | `#[repr(C)]` mirror of `bae_plugin.h` (ABI 1.1) | §14 |
+//! | [`abi`] | `#[repr(C)]` mirror of `bae_plugin.h` (ABI 1.0) | §14 |
 //! | [`effect`] | writing native CPU effects in Rust: [`effect::CpuEffect`], [`export_plugin!`] | §8 |
 #![forbid(unsafe_op_in_unsafe_fn)]
 #![warn(missing_docs)]

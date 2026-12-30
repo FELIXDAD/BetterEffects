@@ -499,7 +499,7 @@ pub fn load_plugin(
         return Err(err(format!("native library `{rel}` has not been built")));
     }
     let presented = HOST_API
-        .check(manifest.plugin.api)
+        .check(manifest.plugin.api.native())
         .expect("validated manifest");
     let out_of_process = config.out_of_process(id, scope, native.isolation);
     let (backend, info) = if out_of_process {
@@ -538,7 +538,7 @@ fn check_exports(manifest: &PluginManifest, info: &LibraryInfo) -> Result<(), St
         ));
     }
     HOST_API
-        .check_binary(p.api, info.abi_required)
+        .check_binary(p.api.native(), info.abi_required)
         .map_err(|e| e.to_string())?;
     for decl in manifest
         .effects

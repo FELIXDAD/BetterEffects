@@ -250,13 +250,22 @@ fn panel_package_preserves_web_files_and_requests_grants() {
     );
     let packed = pack(&staged, place.root.path()).unwrap();
     let archive = bae_model::project::open_zip(fs::File::open(&packed.file).unwrap()).unwrap();
-    for name in archive.file_names() {
-        let name = name.unwrap();
-        assert!(!name.ends_with(".html") && !name.ends_with(".css"));
-    }
+    let names: Vec<_> = archive.file_names().map(Result::unwrap).collect();
+    assert!(names.iter().any(|name| name == "panel/index.html"));
+    assert!(names.iter().any(|name| name == "panel/a.css"));
     let from_file = place.store.stage(&packed.file).unwrap();
     assert_eq!(staged.fingerprint, from_file.fingerprint);
     assert_eq!(from_file.ask().unwrap().approval, ask.approval);
+    fs::write(
+        folder.join("bae-plugin.toml"),
+        text.replace("0.2.14", "0.2.12"),
+    )
+    .unwrap();
+    let old = place.store.stage(&folder).unwrap();
+    assert!(matches!(
+        pack(&old, place.root.path()),
+        Err(Problem::Listing(_))
+    ));
     fs::remove_file(folder.join("panel/index.html")).unwrap();
     assert!(matches!(
         place.store.stage(&folder),

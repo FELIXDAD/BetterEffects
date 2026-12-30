@@ -13,7 +13,7 @@
 //! | [`package`] | loading and checking a package from disk or memory | §5.1, §5.4 |
 //! | [`declarative`] | `DeclarativeEffect`: declarative effects on the GPU via `bae_render::Effect` | §11 |
 //! | [`host`] | `PluginHost`: discovery, version selection, registration, runtime unload | §6, §7 |
-//! | [`native`] | native plugins (C ABI 1.1): loading, host suites, out-of-process runner, `NativeEffect` | §7.2, §8, §14, §15 |
+//! | [`native`] | native plugins (C ABI 1.0): loading, host suites, out-of-process runner, `NativeEffect` | §7.2, §8, §14, §15 |
 //! | [`module`] | `PluginModule` (app module, `bae plugin check\|list`), `load_installed` | §6 |
 //! | [`diag`] | diagnostics (`file:line:column: error: …`) | §16 |
 //!

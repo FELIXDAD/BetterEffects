@@ -1,7 +1,7 @@
 /*
  * bae_plugin.h - BAE native plugin C ABI.
  *
- * Status: ABI 1.1, stable since milestone M1 (see docs/spec/plugin-architecture.md
+ * Status: ABI 1.0, stable since milestone M1 (see docs/spec/plugin-architecture.md
  * section 14.5). Within major 1 only additive changes are made: plugins built
  * against 1.0 keep running on every 1.x host. Plugins built against the 0.1
  * pre-release are still accepted (identical layout).
@@ -62,7 +62,7 @@ extern "C" {
 /* ======================================================================= */
 
 #define BAE_ABI_VERSION_MAJOR 1u
-#define BAE_ABI_VERSION_MINOR 1u
+#define BAE_ABI_VERSION_MINOR 0u
 
 /* A version is packed as (major << 16) | minor. */
 #define BAE_MAKE_VERSION(major, minor) \

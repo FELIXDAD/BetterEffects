@@ -1,8 +1,6 @@
 //! Plugin API version and host/plugin negotiation (spec §6.6, §14.6).
 //!
-//! BAE has **one** plugin API version `MAJOR.MINOR` covering the C ABI
-//! (`BAE_ABI_VERSION` in `bae_plugin.h`), the declarative shader interface
-//! (spec §11) and the script API (spec §17). A plugin states the *minimum* API it
+//! A manifest may add web features without changing the native ABI. A plugin states the *minimum* API it
 //! needs (`api = "0.1"` in `bae-plugin.toml`, `abi_required` in
 //! `BaePluginExports`).
 //!
@@ -40,8 +38,20 @@ pub struct ApiVersion {
 }
 
 impl ApiVersion {
-    /// The API version this SDK was built against (`BAE_ABI_VERSION_MAJOR/MINOR`).
-    pub const CURRENT: ApiVersion = ApiVersion::new(1, 1);
+    /// Native ABI used by this SDK (`BAE_ABI_VERSION_MAJOR/MINOR`).
+    pub const CURRENT: ApiVersion = ApiVersion::new(1, 0);
+
+    /// The manifest API. Web panels need no changes to native libraries.
+    pub const MANIFEST: ApiVersion = ApiVersion::new(1, 1);
+
+    /// The native ABI corresponding to this manifest version.
+    pub fn native(self) -> Self {
+        if self == Self::new(1, 1) {
+            Self::new(1, 0)
+        } else {
+            self
+        }
+    }
 
     /// Creates a version.
     pub const fn new(major: u16, minor: u16) -> Self {
@@ -168,6 +178,12 @@ impl HostApiSupport {
     pub const SDK_DEFAULT: HostApiSupport = HostApiSupport {
         current: ApiVersion::CURRENT,
         compatible_0x_minors: &[1],
+    };
+
+    /// Manifest features understood by this host.
+    pub const MANIFEST: Self = Self {
+        current: ApiVersion::MANIFEST,
+        ..Self::SDK_DEFAULT
     };
 
     /// Checks a plugin's required API version (spec §6.6 rule 1).
@@ -305,6 +321,19 @@ mod tests {
     }
 
     #[test]
+    fn panel_manifest_keeps_the_native_abi() {
+        let api = v(1, 1);
+        assert_eq!(HostApiSupport::MANIFEST.check(api), Ok(api));
+        assert_eq!(api.native(), v(1, 0));
+        assert_eq!(ApiVersion::CURRENT.pack(), crate::abi::BAE_ABI_VERSION);
+        assert_eq!(
+            HostApiSupport::SDK_DEFAULT.check_binary(api.native(), crate::abi::BAE_ABI_VERSION),
+            Ok(v(1, 0))
+        );
+        assert_eq!(v(0, 1).native(), v(0, 1));
+    }
+
+    #[test]
     fn sdk_default_accepts_itself() {
         assert_eq!(
             HostApiSupport::SDK_DEFAULT.check(ApiVersion::CURRENT),
@@ -315,8 +344,7 @@ mod tests {
     #[test]
     fn stable_host_serves_listed_pre_releases_as_themselves() {
         let host = HostApiSupport::SDK_DEFAULT;
-        assert_eq!(ApiVersion::CURRENT, v(1, 1));
-        assert_eq!(host.check(v(1, 0)), Ok(v(1, 1)));
+        assert_eq!(ApiVersion::CURRENT, v(1, 0));
         assert_eq!(host.check(v(0, 1)), Ok(v(0, 1)));
         assert!(plugin_accepts_host(v(0, 1), host.check(v(0, 1)).unwrap()));
         assert!(matches!(
@@ -324,7 +352,7 @@ mod tests {
             Err(ApiMismatch::MajorUnsupported { .. })
         ));
         assert!(matches!(
-            host.check(v(1, 2)),
+            host.check(v(1, 1)),
             Err(ApiMismatch::HostTooOld { .. })
         ));
     }

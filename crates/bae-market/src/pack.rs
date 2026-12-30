@@ -29,7 +29,15 @@ pub struct Packed {
 pub fn pack(staged: &Staged, to: &Path) -> Result<Packed, Problem> {
     if !staged.manifest().panels.is_empty() {
         let host = staged.manifest().plugin.host.as_ref();
-        if host.is_none_or(|v| v.matches(&semver::Version::new(0, 2, 13))) {
+        let minimum = |c: &semver::Comparator| {
+            let version = (c.major, c.minor.unwrap_or(0), c.patch.unwrap_or(0));
+            match c.op {
+                semver::Op::Greater => version >= (0, 2, 13),
+                semver::Op::Less | semver::Op::LessEq => false,
+                _ => version >= (0, 2, 14),
+            }
+        };
+        if !host.is_some_and(|v| v.comparators.iter().any(minimum)) {
             return Err(Problem::Listing("[plugin] host = \">=0.2.14\"".into()));
         }
     }
@@ -88,28 +96,14 @@ pub(crate) fn release(staged: &Staged, package: Remote, published: &str) -> Rele
 
 fn write(staged: &Staged, to: &Path) -> io::Result<()> {
     let mut zip = zip::ZipWriter::new(fs::File::create(to)?);
-    let panel = !staged.manifest().panels.is_empty();
-    if panel {
-        zip.set_comment(crate::files::PANEL_TEXT)
-            .map_err(io::Error::other)?;
-    }
     // (Without a time: it would be another package every time.)
     let options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::default())
         .unix_permissions(0o644);
     for (name, path) in &staged.files {
-        let encoded;
-        let file = if panel && crate::files::panel_text(name) {
-            encoded = format!("{name}.txt");
-            if !crate::files::is_plain(&encoded) {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, name.clone()));
-            }
-            encoded.as_str()
-        } else {
-            name.as_str()
-        };
-        zip.start_file(file, options).map_err(io::Error::other)?;
+        zip.start_file(name.as_str(), options)
+            .map_err(io::Error::other)?;
         zip.write_all(&fs::read(path)?)?;
     }
     zip.finish().map_err(io::Error::other)?.sync_all()

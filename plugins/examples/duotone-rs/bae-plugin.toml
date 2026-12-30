@@ -6,7 +6,7 @@ schema_version = 1
 [plugin]
 id = "com.example.duotone-rs"
 version = "0.1.0"                          # = export_plugin! version in src/lib.rs
-api = "1.1"                                # the API of bae-plugin-sdk
+api = "1.0"                                # the API of bae-plugin-sdk (ABI 1.0)
 name = "Duotone (Rust example)"
 description = "Maps the luminance of a layer to a gradient between two colors. Native CPU effect written in Rust with bae-plugin-sdk."
 authors = ["BAE contributors"]
