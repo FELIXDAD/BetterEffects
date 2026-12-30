@@ -807,6 +807,9 @@ pub struct OutlineTile {
 
 /// Largest side (texels) of an outline tile on the boundary.
 const OUTLINE_TILE: u32 = 16;
+/// The same for a path that moves, which has several outlines: fewer tiles are made and handed
+/// over in less than half the time, and what the graphics card has to do more is little.
+const MOVING_TILE: u32 = 48;
 
 /// Distance from `p` to the segment `s` (`[x0, y0, x1, y1]`).
 fn point_segment(p: [f64; 2], s: &[f64; 4]) -> f64 {
@@ -917,6 +920,11 @@ fn outline(
         stack.push(([0, 0, texels[0], texels[1]], [0, among.len()]));
     }
     let mut reach: Vec<(f64, f64)> = Vec::new();
+    let side = if share.is_some() {
+        MOVING_TILE
+    } else {
+        OUTLINE_TILE
+    };
     while let Some((t, [first, end])) = stack.pop() {
         among.truncate(end);
         // The texel centres' bounds, in layer pixels.
@@ -931,7 +939,7 @@ fn outline(
             0.5 * (centres[1] + centres[3]),
         ];
         let (w, h) = (t[2] - t[0], t[3] - t[1]);
-        let small = w <= OUTLINE_TILE && h <= OUTLINE_TILE;
+        let small = w <= side && h <= side;
         // How near a segment is to the centres and how far at most: of a large tile by its
         // middle, which is quicker and never too little.
         let half = 0.5 * (centres[2] - centres[0]).hypot(centres[3] - centres[1]) + 1e-9;
@@ -992,8 +1000,8 @@ fn outline(
             out.segments.extend(among[kept..].iter().map(line));
             continue;
         }
-        let xm = if w > OUTLINE_TILE { t[0] + w / 2 } else { t[2] };
-        let ym = if h > OUTLINE_TILE { t[1] + h / 2 } else { t[3] };
+        let xm = if w > side { t[0] + w / 2 } else { t[2] };
+        let ym = if h > side { t[1] + h / 2 } else { t[3] };
         for (x0, x1) in [(t[0], xm), (xm, t[2])] {
             for (y0, y1) in [(t[1], ym), (ym, t[3])] {
                 if x0 < x1 && y0 < y1 {
