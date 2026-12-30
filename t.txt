@@ -1,0 +1,38 @@
+   Compiling bae-anim v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-anim)
+   Compiling bae-media v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-media)
+   Compiling bae-package v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-package)
+   Compiling bae-agent v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-agent)
+   Compiling bae-color v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-color)
+   Compiling bae-render v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-render)
+   Compiling bae-interop-ae v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-interop-ae)
+   Compiling bae-vector v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-vector)
+   Compiling bae-text v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-text)
+   Compiling bae-interop-ai v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-interop-ai)
+   Compiling bae-motion v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-motion)
+   Compiling bae-script v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-script)
+   Compiling bae-import v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-import)
+   Compiling bae-track v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-track)
+   Compiling bae-ui-collab v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-ui-collab)
+   Compiling bae-plugin v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-plugin)
+   Compiling bae-effects v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-effects)
+   Compiling bae-market v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-market)
+   Compiling bae-aex v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-aex)
+   Compiling bae-ui-market v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-ui-market)
+   Compiling bae-host v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-host)
+   Compiling bae-ui-motion v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-ui-motion)
+   Compiling bae-shell v0.2.11 (D:\a\BetterEffects\BetterEffects\crates\bae-shell)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 19s
+     Running unittests ..\..\apps\bae\src\main.rs (target\debug\build\bae-shell/7adccc37ea807c5f\out\bae_shell-7adccc37ea807c5f.exe)
+
+running 8 tests
+test acceptance::expression_preferences::expression_themes_save_and_delete_through_preferences ... ok
+test acceptance::expression_preferences::expression_gutter_and_guides_follow_preferences_in_the_timeline ... ok
+test acceptance::expression_preferences::settings_sample_folds_and_restores_its_expression ... ok
+test acceptance::expression_preferences::expression_syntax_and_brace_colors_reach_the_timeline_text ... ok
+test acceptance::expression_preferences::escape_discards_the_expression_draft_after_ime_input ... ok
+test acceptance::expression_preferences::the_magnifier_of_the_error_bar_opens_the_text_at_the_error ... ok
+test acceptance::expression_preferences::timeline_shows_the_evaluated_expression_error_inline ... ok
+test acceptance::expression_preferences::expression_typing_honours_pairing_and_indentation_in_the_workbench ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 615 filtered out; finished in 1.86s
+

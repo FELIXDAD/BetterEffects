@@ -1,0 +1,21 @@
+2026-12-30T08:59:25.522000Z  INFO bae_shell::startup: BAE 0.2.11 (x86_64-windows, debug)
+2026-12-30T08:59:25.524124Z  WARN bae_plugin::native: Plugin bae-aex-runner.exe could not be loaded and is disabled: cannot start the plug-in runner: it is not there
+2026-12-30T08:59:25.531770Z  INFO bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (6.1 ms)
+2026-12-30T08:59:25.537477Z  INFO bae_shell::cep: CEP extension folders ["D:\\a\\_temp\\walk\\r_err\\err\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-30T08:59:25.539613Z  INFO bae_agent::http: MCP endpoint on http://127.0.0.1:49609/mcp
+2026-12-30T08:59:25.539747Z  INFO bae_shell::agent_host: MCP endpoint on http://127.0.0.1:49609/mcp
+2026-12-30T08:59:25.596440Z  INFO bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T08:59:25.596783Z  WARN bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T08:59:25.714179Z  INFO bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T08:59:25.719908Z  INFO bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-30T08:59:25.730072Z  WARN bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T08:59:25.731098Z  WARN bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+ICU4X data error: No segmentation model for complex script: Chinese/Japanese
+2026-12-30T08:59:25.737299Z  INFO bae_shell: the names of 262 fonts read in 14µs
+2026-12-30T09:00:03.571329Z  INFO bae_gpu::warm_up: warm-up done in 38s (audio output 1ms, fonts 7ms, font names 634µs, vector renderer 3µs, built-in script panels 89ms, compositor (text and shapes) 2s, vertical text 1ms, compositor 21s, expressions 7ms, Photoshop decoder 220µs, Windows movie decoders 23ms, render queue templates 158µs, Lumetri Scopes 2s, media browser thumbnails 198µs, footage focus watcher 91µs, import format registry 118µs, script prelude 32µs, animation preset directory 73µs, AE plug-in frames 1s, conformed audio and media index 165µs, disk preview cache 331µs, compositor (blend modes) 6µs, motion tracker 11s, vision sequence renderer 45µs, content-aware fill target 230µs, agent frames 771ms)
+2026-12-30T09:00:05.760409Z  INFO bae_agent::server: agent paste-keys connected (any-layer permission)
+2026-12-30T09:00:06.025293Z  INFO bae_ui_motion::footage_status: looked at 1 files for whether a decoder is missing in 52.6µs
+2026-12-30T09:00:09.971087Z  WARN bae_render::exec::submitter: part 2 waited 2.0000312s for the GPU to do 2 nodes, 3 parts left
+2026-12-30T09:00:11.972201Z  WARN bae_render::exec::submitter: part 3 waited 2.0003668s for the GPU to do 2 nodes, 2 parts left
+2026-12-30T09:00:16.974881Z  WARN bae_render::exec::submitter: part 1 waited 2.0002051s for the GPU to do 4 nodes, 1 parts left
+2026-12-30T09:00:25.953698Z  INFO bae_shell::shell: the window was drawn 266 times in 60 s without input: bae-ui-motion/src/footage_status.rs:481 182×, bae/src/ui/workspace.rs:1725 118×, bae/src/shell/mod.rs:6144 98×, bae/src/shell/mod.rs:1518 45×, once more 38×

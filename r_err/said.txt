@@ -1,0 +1,17 @@
+window -8 -8 1928 1040 in front: True
+prepared after 27 s
+window -8 -8 1928 1040 in front: True
+scene: {"changed":["/assets","/assets/picture_png","/Folder","/comps","/comps/MOUSE","/comps/MOUSE/layers","/comps/MOUSE/layers/Green","/assets/solids","/assets/solids/Green","/comps/MOUSE/layers/Green/masks","/comps/MOUSE/layers/Green/masks/Mask_1","/comps/MOUSE/layers/Red","/assets/solids/Red","/comps/MO
+the window follows after [2.01, 2.5, 2.43] s
+   made: 1
+== the bar about errors
+   the bar: ['This project contains expression errors: error 1 of 2 Error at line 1 in property ‘Rotation’ of layer 4 (‘Red’) in comp ‘MOUSE’. ReferenceError: bad is not defined, an expression was disabled as a result of an error.']
+   ok  two errors are told
+   ok  the arrows stay in the comp: MOUSE, This project contains expression errors: error 2 of 2 Error at line 2 in property ‘Opacity’ of layer 11 (‘Deep’) in comp
+   ok  the magnifier: Inner|Deep
+   ok  the shy layer is seen
+   the text after a Q was typed: 'var a = 1;\nQnope(3)'
+   ok  the cursor was on the line of the error
+   ok  with another layer selected the shy one is hidden again
+   (33 s)
+RESULT r_err failed: 0 []
