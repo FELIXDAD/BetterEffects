@@ -42,7 +42,7 @@ impl Iris {
             v.popup(3) as u32 + 2,
             round,
             place * scale,
-            v.f(7) * 0.01,
+            v.f(7).clamp(0., 500.) * 0.01,
         )
     }
 
@@ -103,11 +103,7 @@ impl Iris {
     /// How often to halve the picture before it is summed.
     fn halvings(&self) -> u32 {
         let reach = self.reach();
-        let most = std::env::var("BAE_LENS_ROWS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(ROWS); // TEMPORARY
-        let rows = (reach.y / most).max(reach.x / (8. * most));
+        let rows = (reach.y / ROWS).max(reach.x / (8. * ROWS));
         if rows > 1. {
             rows.log2().ceil() as u32
         } else {
@@ -369,22 +365,6 @@ pub(super) fn lens(
         let away = shader.dispatch(target, v, source, input, [Some(map)], [1, 0])?;
         return map::render(target, v, &light, &away, &iris, roi);
     }
-    if std::env::var_os("BAE_LENS_HEXAGON").is_some() && radius >= aperture::HALF_RADIUS {
-        // TEMPORARY: what there was, for its speed.
-        let low = EffectParams {
-            scale: v.p.scale * 0.5,
-            ..*v.p
-        };
-        let stage = Params::new(v.def, &low);
-        let working = image_grid::half_level(target, &light, IRect::EMPTY, grid, v.b(21))?;
-        let out = aperture::half_rect(roi).inflate(1);
-        let margin = (stage.f(1) * stage.p.scale * stage.f(5).max(1.)).ceil() as i32 + 1;
-        let needed = out.inflate(margin);
-        let a = shader.dispatch(target, stage, needed, &working, [], [3, 0])?;
-        let b = shader.dispatch(target, stage, needed, &working, [], [3, 1])?;
-        let done = shader.dispatch(target, stage, out, &working, [Some(&a), Some(&b)], [4, 0])?;
-        return shader.dispatch_last(target, v, roi, input, [Some(&done)], [5, 0]);
-    }
     let halvings = halvings(v, &iris);
     if halvings == 0 {
         return spread(target, v, &light, &iris, roi, v.p.store() as u32);
@@ -399,7 +379,7 @@ pub(super) fn lens(
     let small = EffectParams { scale, ..*v.p };
     let stage = Params::new(v.def, &small);
     let spread = spread(target, stage, &light, &iris, out, v.p.step() as u32)?;
-    shader.dispatch_last(target, v, roi, input, [Some(&spread)], [5, 0])
+    shader.dispatch_last(target, v, roi, input, [Some(&spread)], [2, 0])
 }
 
 /// With a blur map: `iris_map.wgsl`.
