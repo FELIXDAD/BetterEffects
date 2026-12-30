@@ -1,0 +1,47 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 85
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+          pip install -q pillow comtypes
+          curl --retry 3 -fLsS "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.2.13/BAE-0.2.13-x86_64-windows.zip" -o pkg.zip
+          python -m zipfile -e pkg.zip kit
+      - run: |
+          set -o pipefail
+          exe=$(find kit -iname bae.exe | head -1)
+          python -u visible.py "$exe" baseline 2>&1 | tee results/baseline.txt
+        if: always()
+      - run: |
+          set -o pipefail
+          exe=$(find kit -iname bae.exe | head -1)
+          python -u console.py "$exe" 1 2>&1 | tee results/console.txt
+        if: always()
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for p in Path("results").rglob("*.bmp"):
+              Image.open(p).save(p.with_suffix(".png"))
+          PY
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visible
+          path: |
+            results/**/*.txt
+            results/**/*.png
+            results/*/runner.log
+            !results/**/home/**
+          retention-days: 2
