@@ -1010,6 +1010,7 @@ mod footage;
 mod hash;
 mod idle;
 mod idle_effects;
+pub(crate) mod input;
 mod item_sound;
 mod items;
 mod iterate;
@@ -1112,6 +1113,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
             register::suite(version).as_ptr().cast()
         }
         n if n == ae::kAEGPFIMSuite => register::import_suite(version)?,
+        b"AEGP IO In Suite\0" => input::suite(version)?,
         n if n == ae::kAEGPCommandSuite && v(ae::kAEGPCommandSuiteVersion1) => {
             (&raw const *menus::SUITE1).cast()
         }

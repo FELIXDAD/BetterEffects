@@ -1611,6 +1611,27 @@ pub struct UndoStep {
 /// Runs a script a plug-in asks for while the user uses it ([`Reply::Script`]).
 pub type RunScript<'a> = &'a mut dyn FnMut(&PluginScript) -> ScriptOutcome;
 
+/// File alpha interpretation as given by the reader, including the matte colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileAlpha {
+    pub version: i16,
+    pub flags: u32,
+    pub color: [u8; 3],
+    pub kind: u8,
+}
+
+/// Metadata returned by an AEIO file reader. Keep the original time bases.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileInfo {
+    pub size: [i32; 2],
+    pub depth: i16,
+    /// Frames per second in signed 16.16 fixed point.
+    pub fps: i32,
+    /// Ticks and ticks per second.
+    pub duration: (i32, u32),
+    pub alpha: Option<FileAlpha>,
+}
+
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
@@ -1618,6 +1639,10 @@ pub enum Request {
     FileFormats(PathBuf),
     /// Ask one registered reader whether it can open this file.
     VerifyFile(usize, i32, PathBuf),
+    /// Keep a file open in the registered reader.
+    OpenFile(usize, i32, PathBuf),
+    /// Dispose of one of this process's inputs.
+    CloseFile(usize),
     /// Every effect of a plug-in file (a scan: each is set up, then let go).
     Describe {
         /// `.plugin` bundle or `.aex`.
@@ -1738,6 +1763,8 @@ pub enum Reply {
     FileFormats(Vec<FileFormat>),
     /// The result of file verification, distinct from a failed call.
     Verified(bool),
+    /// The process-local input number and its description, never any pointers.
+    OpenedFile(usize, FileInfo),
     /// [`Request::Describe`]: each effect, or why it could not be set up.
     Described(Vec<Result<EffectInfo, String>>),
     /// [`Request::Load`].
@@ -2877,6 +2904,27 @@ impl Runner {
         let ask = Request::VerifyFile(reader.index, reader.signature, path.to_owned());
         match self.exchange_frame(&ask)? {
             Reply::Verified(yes) => Ok(yes),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Start a reader and keep its private options in this process.
+    pub fn open_file(
+        &mut self,
+        reader: &FileFormat,
+        path: &Path,
+    ) -> Result<(usize, FileInfo), RunnerError> {
+        let ask = Request::OpenFile(reader.index, reader.signature, path.to_owned());
+        match self.exchange(&ask, LOAD_TIMEOUT)? {
+            Reply::OpenedFile(id, info) => Ok((id, info)),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Close the input. The reader can open more files without another startup.
+    pub fn close_file(&mut self, id: usize) -> Result<(), RunnerError> {
+        match self.exchange(&Request::CloseFile(id), LOAD_TIMEOUT)? {
+            Reply::Done => Ok(()),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
     }
