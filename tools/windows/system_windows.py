@@ -18,7 +18,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bae_window import C, Bae, Results, U, W, until  # noqa: E402
+from bae_window import C, Bae, Results, U, W, until, write  # noqa: E402
 from plugin_menus import says_what_it_is  # noqa: E402
 from press_keys import press  # noqa: E402
 from use_mouse import Mouse  # noqa: E402
@@ -47,6 +47,48 @@ def begins(log):
     """Tells the plug-in to begin."""
     with open(os.path.splitext(log)[0] + ".go", "w") as file:
         file.write("go")
+
+
+def really(bae, d, results, out, choose):
+    """Save, Save As and Choose Folder, each to its end: the files are there, and the folder is taken."""
+
+    def answered(keys, text, what):
+        bae.front()
+        keys()
+        if not results_of(until(bae.dialog, 25, None), what + ": the system's window opens"):
+            return
+        time.sleep(2)
+        write(text)
+        time.sleep(1)
+        bae.shot("answer " + what)
+        press("Enter")
+        results_of(until(lambda: not bae.dialog(), 15, None), what + ": Enter closes it")
+
+    def results_of(good, text):
+        results.add(good, text)
+        return good
+
+    def written(path, since=0):
+        return until(lambda: os.path.exists(path) and os.path.getsize(path) > 0 and os.path.getmtime(path) > since, 40, None)
+
+    first, second, folder = (os.path.join(out, name) for name in ("saved.aep", "saved as.aep", "a folder"))
+    os.makedirs(folder, exist_ok=True)
+    answered(lambda: press("Ctrl+S"), first, "save")
+    results.add(written(first), "save: the file is there")
+    d.script('app.project.activeItem.comment = "changed"; "";')
+    before = os.path.getmtime(first) if os.path.exists(first) else 0
+    time.sleep(2)
+    bae.front()
+    press("Ctrl+S")
+    results.add(written(first, before), "save: once more, without a question")
+    answered(lambda: press("Ctrl+Shift+S"), second, "save as")
+    results.add(written(second), "save as: the file is there")
+    d.settle()
+    bae.shot("saved as")
+    answered(choose, folder, "choose folder")
+    results.add(until(lambda: d.rects("a folder$"), 15, None), "choose folder: Preferences have it")
+    bae.shot("chosen")
+    press("Esc")
 
 
 def main():
@@ -157,6 +199,8 @@ def main():
         results.add(until(lambda: asked() > now + 5, 15, None), f"{name}: the plug-in gets its answers again")
         results.add(answers(bae.window), f"{name}: BAE goes on")
         closes()
+    if not a.only or "really" in a.only:
+        really(bae, d, results, out, preferences("Disk...", "^Choose Folder...$"))
     results.end(bae)
 
 
