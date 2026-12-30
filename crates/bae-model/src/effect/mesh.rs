@@ -464,6 +464,31 @@ mod tests {
         assert_eq!(between(&[1, 2, 3], &to, 0.5), None);
     }
 
+    /// A grid is the same to the bit on every computer: a project goes from one to the other
+    /// and its meshes are still known by their grids. (Only adding and multiplying makes it.)
+    #[test]
+    fn a_grid_is_the_same_everywhere() {
+        let mut mesh = Mesh::still([7, 5]);
+        for i in 0..mesh.vertices.len() {
+            let by = |n: usize| ((i * 37 + n * 11) % 23) as f64 / 230. - 0.05;
+            mesh.move_vertex(i, [by(0), by(1)]);
+        }
+        let digest = |bytes: &[u8]| {
+            let next = |h: u64, b: &u8| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+            bytes.iter().fold(0xcbf2_9ce4_8422_2325, next)
+        };
+        let half = between(&Mesh::still([7, 5]).grid(), &mesh.grid(), 0.3).unwrap();
+        let all = [mesh.data(), mesh.grid(), half].map(|b| digest(&b));
+        assert_eq!(
+            all,
+            [
+                0xbfe5_3abc_6b50_94e4,
+                0xc70d_ee83_0997_62d8,
+                0x072c_ae49_07f9_4fd4,
+            ]
+        );
+    }
+
     /// A handle moved on a layer of 600 × 400 with 3 × 3 cells: what After Effects 26.2.1 had
     /// in its file then.
     #[test]
