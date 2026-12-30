@@ -65,6 +65,37 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn aep_saves_on_the_worker_and_later_edits_stay_dirty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Scene.aep");
+        let mut doc = Document::new(None);
+        bae_motion::register_commands(&mut doc.commands);
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        let add = |doc: &mut Document, name: &str| {
+            let create = Invocation::with_params("comp.create", json!({"name": name}));
+            assert!(matches!(doc.run(&create), Outcome::Changed));
+        };
+        let count = || {
+            let mut opened = Document::new(None);
+            opened.open(&path).unwrap();
+            bae_motion::query::comps(opened.stage()).len()
+        };
+        add(&mut doc, "First");
+        doc.save_as(&path).unwrap();
+        assert!(doc.is_saving());
+        add(&mut doc, "Second");
+        doc.wait_save().unwrap().result.unwrap();
+        assert_eq!(doc.location(), Some(path.as_path()));
+        assert!(doc.is_dirty());
+        assert_eq!(count(), 1);
+        doc.save().unwrap();
+        assert!(doc.is_saving());
+        doc.wait_save().unwrap().result.unwrap();
+        assert!(!doc.is_dirty());
+        assert_eq!(count(), 2);
+    }
+
+    #[test]
     fn new_solid_save_copy_and_format_switch() {
         let dir = tempfile::tempdir().unwrap();
         let aep = dir.path().join("New.aep");
