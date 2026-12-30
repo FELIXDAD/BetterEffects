@@ -9,7 +9,7 @@ env:
 jobs:
   reader:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 100
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +24,7 @@ jobs:
         run: |
           echo "R=$RUNNER_TEMP/report" >> "$GITHUB_ENV"
           echo "new=4e2b05b90178e09d67f248fc90b7b74d3dd6d176" >> "$GITHUB_ENV"
-          cp rd.rs rd_spoil.py reopen.rs encode_probe.rs expr_probe.rs "$RUNNER_TEMP/"
+          cp rd.rs rd_spoil.py reopen.rs encode_probe.rs expr_probe.rs *_vs.rs cold-vs.sh "$RUNNER_TEMP/"
           echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
           echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
           cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-model --lib read::tests 2>&1 | tee "$RUNNER_TEMP/report/tests.log"
@@ -104,6 +104,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: parser, path: '${{ runner.temp }}/expr', retention-days: 7 }
+      - name: Compare release logging, script sessions and menu registration
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/cold"
+          bash "$RUNNER_TEMP/cold-vs.sh" 2>&1 | tee "$RUNNER_TEMP/cold/cold.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: cold, path: '${{ runner.temp }}/cold', retention-days: 7 }
       - name: Screen effect encoding cost before changing the profile
         if: ${{ !cancelled() }}
         env:
