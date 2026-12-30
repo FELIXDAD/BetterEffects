@@ -9223,3 +9223,23 @@ fn alerts_wait_for_the_open_dialog() {
         assert_eq!(h.dialogs().is_open(), next != "nothing");
     }
 }
+
+#[test]
+fn font_picker_clicking_a_family_accepts_text_and_escape_releases_focus() {
+    let h = Harness::new();
+    let mut panel = crate::ae_panels::character::CharacterPanel::default();
+    let frame = |panel: &mut dyn Panel, events| h.frame("character", panel, events);
+    frame(&mut panel, vec![]);
+    let at = pos2(45.0, 15.0);
+    for pressed in [None, Some(true), Some(false), None, None] {
+        let mut events = Vec::new();
+        pointer(&mut events, at, pressed);
+        frame(&mut panel, events);
+    }
+    assert!(h.ctx.text_edit_focused());
+    frame(&mut panel, vec![Event::Text("sans".into())]);
+    assert!(h.ctx.text_edit_focused());
+    frame(&mut panel, vec![key(egui::Key::Escape)]);
+    frame(&mut panel, vec![]);
+    assert!(!h.ctx.text_edit_focused());
+}

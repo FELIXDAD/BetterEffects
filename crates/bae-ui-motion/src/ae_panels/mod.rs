@@ -93,6 +93,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Distribute Right", "按右分布"),
     // Character ($$$/AE/Character_Palette/*, $$$/AE/Plugin/CharPal/*).
     ("Set the font family", "设置字体系列"),
+    ("Show Favorite Fonts Only", "只看收藏"),
+    ("Show Variable Fonts Only", "只看可变字体"),
+    ("Favorite Fonts", "收藏的字体"),
+    ("Add to Favorites", "添加到收藏"),
+    ("Remove from Favorites", "取消收藏"),
+    ("No matching fonts", "没有匹配的字体"),
     ("Recent Fonts", "最近使用的字体"),
     ("Resolve Fonts", "解决字体问题"),
     (
