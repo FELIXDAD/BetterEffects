@@ -1,7 +1,7 @@
-name: Save, menu and viewer checks
+name: Check desktop Mac targets
 on:
   push:
-    branches: [tmp/feedback-c-idle]
+    branches: [tmp/feedback-c-darwin]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
@@ -30,57 +30,17 @@ jobs:
           shared-key: feedback-c
           cache-on-failure: true
           cache-all-crates: true
-      - name: Expect failures before the fix
-        if: success() || failure()
+      - name: Check changed desktop targets
         run: |
           set -eo pipefail
-          failed=0
-          git restore --source=04881c9fc84 -- crates/bae-aex/src/stay.rs
-          git restore --source=c36d0c5690d -- crates/bae-ui/src/skin/tests.rs crates/bae-ui/src/theme.rs crates/bae-ui/src/dialog.rs crates/bae-ui/src/color_picker.rs assets/skins crates/bae-ui/src/workbench/shortcuts/mod.rs
-          git restore --source=e953f70787a -- crates/bae-script/src/puppet.js crates/bae-motion/src/puppet.rs crates/bae-ui-motion/src/viewer/puppet_tool.rs crates/bae-ui-motion/src/viewer/overlay.rs crates/bae-ui-motion/src/viewer/motion_path.rs crates/bae-ui-motion/src/viewer/path_edit.rs
-          git restore --source=e92eed13b9b -- crates/bae-ui-motion/src/session.rs crates/bae-script/src/prelude.js
-          cat timing.rs >> crates/bae-ui-motion/src/viewer/tests/puppet.rs
-          for entry in "bae-aex --lib idle_menu_changes_ask_for_one_refresh" "bae-ui --lib primary_buttons_selections" "bae-ui-motion --features bae-gpu/vulkan --lib -- puppet_pins_can_be_grabbed_nine feedback_puppet_overlay_cost --nocapture --test-threads=1"; do
-            log=before-${entry%% *}.txt
-            cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
-          done
-          true
-      - name: After the fix
-        if: success() || failure()
-        run: |
-          set -eo pipefail
-          failed=0
-          git restore -- crates assets
-          for entry in "bae-aex --lib idle_menu_changes_ask_for_one_refresh" "bae-ui-motion --features bae-gpu/vulkan --lib -- a_selected_pin_shows_its_motion_path pins_show_with_other_tools_while --test-threads=1"; do
-            log=after-${entry%% *}.txt
-            cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
-          done
-          exit "$failed"
-      - name: Format and lint
-        if: success() || failure()
-        run: |
-          set -eo pipefail
-          cargo fmt --all -- --check > format.txt
-          cargo clippy --locked -q -p bae-ui -p bae-ui-motion -p bae-script -p bae-catalog -p bae-motion -p bae-aex-host -p bae-aex -p bae-host --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee lint.txt
-      - name: Check desktop integration
-        if: success() || failure()
-        run: |
-          set -eo pipefail
-          for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do
-            for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done
-          done
+          for v in CC CXX AR RANLIB; do export "${v}_aarch64_apple_darwin=$PWD/tools/ci/no_cc.sh"; done
           mkdir -p /tmp/no-sdk
           export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
-          for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
-            cargo clippy --locked --keep-going --target "$target" -p bae-shell -p bae-aex-runner --all-targets --no-deps -- -D warnings 2>&1 | tee "after-$target.txt" | tail -70
-          done
+          cargo clippy --locked --target aarch64-apple-darwin -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee after-app.txt | tail -40
+          cargo clippy --locked --target aarch64-apple-darwin -p bae-aex-runner --bins --lib --no-deps -- -D warnings 2>&1 | tee after-runner.txt | tail -40
       - uses: actions/upload-artifact@v4
-        if: success() || failure()
+        if: always()
         with:
           name: focused
-          path: |
-            before-*.txt
-            after-*.txt
-            format.txt
-            lint.txt
+          path: after-*.txt
           retention-days: 1
