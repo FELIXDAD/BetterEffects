@@ -63,6 +63,25 @@ fn tetra_hit(o: vec3f, d: vec3f) -> vec4f {
     }
     return select(vec4f(0.), vec4f(normal, 1.), near <= far);
 }
+fn star_weight(p: vec2f, opacity: f32) -> f32 {
+    let far = pow(saturate(1. - .5 * abs(p)), vec2f(1.5)) * saturate(1. - abs(p.yx) / .3);
+    // As bright as can be in the middle, however faint it is.
+    return min(1., 3. * max(far.x, far.y) * opacity) / max(opacity, .00001);
+}
+
+// Keep the original quad: changing its triangles changes interpolation and fwidth.
+// Neither arm reaches the corners outside both strips of half-width 0.3 radii.
+@fragment
+fn classic_star(v: Vary) -> @location(0) vec4f {
+    let size = max(1. / length(fwidth(v.local)) * 1.41421356, .001);
+    let p = v.local * size / max((size - 1.) / 2., .001);
+    if all(abs(p) >= vec2f(.3)) { discard; }
+    let alpha = saturate(star_weight(p, v.color.a) * v.color.a);
+    if alpha <= 0. { discard; }
+    let color = select(v.color.rgb, saturate(v.color.rgb), cfg.limited != 0u);
+    return vec4f(color * alpha, alpha);
+}
+
 // The shapes of CC Particle Systems II, of CC Particle World and CC Bubbles.
 fn shape(v: Vary, which: u32) -> vec4f {
     let c = v.color;
@@ -97,11 +116,7 @@ fn shape(v: Vary, which: u32) -> vec4f {
     var alpha = 1.;
     var rgb_ = c.rgb;
     switch kind {
-        case 22u: {
-            let far = pow(saturate(1. - .5 * abs(p)), vec2f(1.5)) * saturate(1. - abs(p.yx) / .3);
-            // (As bright as can be in the middle, however faint it is.)
-            alpha = min(1., 3. * max(far.x, far.y) * c.a) / max(c.a, .00001);
-        }
+        case 22u: { alpha = star_weight(p, c.a); }
         case 24u: { alpha = rim; rgb_ *= 1. - min(r * r, 1.); }
         case 25u: { alpha = saturate(1. - r * r) / (1. + 4.1 * r * r); }
         case 26u: { alpha = saturate(1. - r * r) / (1. + r * r); rgb_ *= 1. - min(r * r, 1.); }
