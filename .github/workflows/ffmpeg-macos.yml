@@ -1,7 +1,7 @@
 name: Optional FFmpeg decoder for macOS
 on:
   push:
-    branches: [tmp/formats-noise-mac]
+    branches: [tmp/formats-codec-load-mac]
 permissions:
   contents: read
 jobs:
