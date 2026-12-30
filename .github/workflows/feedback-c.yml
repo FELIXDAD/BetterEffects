@@ -1,0 +1,89 @@
+name: Save, menu and viewer checks
+on:
+  push:
+    branches: [tmp/feedback-c-review]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+  XDG_RUNTIME_DIR: /tmp
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-c
+          cache-on-failure: true
+          cache-all-crates: true
+      - name: Expect failures before the fix
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          failed=0
+          git restore --source=a886348772a -- crates/bae-aex-host/src/ipc.rs crates/bae-aex-runner/src/main.rs
+          git restore --source=c36d0c5690d -- crates/bae-ui/src/skin/tests.rs crates/bae-ui/src/theme.rs crates/bae-ui/src/dialog.rs crates/bae-ui/src/color_picker.rs assets/skins
+          git restore --source=e953f70787a -- crates/bae-script/src/puppet.js crates/bae-motion/src/puppet.rs crates/bae-ui-motion/src/viewer/puppet_tool.rs crates/bae-ui-motion/src/viewer/overlay.rs crates/bae-ui-motion/src/viewer/motion_path.rs crates/bae-ui-motion/src/viewer/path_edit.rs
+          git restore --source=e92eed13b9b -- crates/bae-ui-motion/src/session.rs crates/bae-script/src/prelude.js
+          git diff 198949b0d1f^ 198949b0d1f -- crates/bae-host/src/aep.rs |git apply -R
+          cat timing.rs >> crates/bae-ui-motion/src/viewer/tests/puppet.rs
+          for entry in "bae-aex-host --lib a_plugin_that_hangs_on_a_quiet_question" "bae-host --lib -- a_new_effect_must_not new_tool_pin_indices" "bae-ui --lib primary_buttons_selections" "bae-script --test scripts puppet_pins_are_properties" "bae-motion --test two_people concurrent_puppet_pins" "bae-ui-motion --features bae-gpu/vulkan --lib -- puppet_pins_can_be_grabbed_nine feedback_puppet_overlay_cost --nocapture --test-threads=1"; do
+            log=before-${entry%% *}.txt
+            cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
+          done
+          true
+      - name: After the fix
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          failed=0
+          git restore -- crates assets
+          cat timing.rs >> crates/bae-ui-motion/src/viewer/tests/puppet.rs
+          for entry in "bae-aex-host --lib a_plugin_that_hangs_on_a_quiet_question" "bae-host --lib -- a_new_effect_must_not new_tool_pin_indices" "bae-ui --lib -- skin::tests::primary_buttons skin::tests::designed_skins_meet skin::tests::adobe_preset" "bae-script --test scripts puppet_pins_are_properties" "bae-motion --test two_people concurrent_puppet_pins" "bae-ui-motion --features bae-gpu/vulkan --lib viewer::tests::puppet:: -- --nocapture --test-threads=1" "bae-catalog --lib script::"; do
+            log=after-${entry%% *}.txt
+            cargo test --locked -q -p $entry 2>&1 | tee -a "$log" | tail -c 2300 || failed=1
+          done
+          exit "$failed"
+      - name: Format and lint
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          git restore -- crates/bae-ui-motion/src/viewer/tests/puppet.rs
+          cargo fmt --all -- --check > format.txt
+          cargo clippy --locked -q -p bae-ui -p bae-ui-motion -p bae-script -p bae-catalog -p bae-motion -p bae-aex-host -p bae-aex-runner -p bae-aex -p bae-host --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee lint.txt
+      - name: Check desktop integration
+        if: success() || failure()
+        run: |
+          set -eo pipefail
+          for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do
+            for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done
+          done
+          mkdir -p /tmp/no-sdk
+          export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
+          for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
+            cargo clippy --locked --keep-going --target "$target" -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "after-$target.txt" | tail -70
+          done
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: focused
+          path: |
+            before-*.txt
+            after-*.txt
+            format.txt
+            lint.txt
+          retention-days: 1
