@@ -1510,6 +1510,42 @@ mod tests {
     }
 
     #[test]
+    fn another_save_queues_while_aep_save_as_holds_close_and_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Scene.aep");
+        let mut doc = Document::new(None);
+        let mut builder = bae_app::AppBuilder::new();
+        builder.add_module(bae_ui_motion::MotionUiModule);
+        doc.add_module_commands(&builder.build());
+        let mut dialogs = Script::default();
+        dialogs.save.push_back(Some(path.clone()));
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        let add = |doc: &mut Document, name: &str| {
+            let create = Invocation::with_params("comp.create", serde_json::json!({"name": name}));
+            assert!(matches!(doc.run(&create), Outcome::Changed));
+        };
+        add(&mut doc, "One");
+        assert_eq!(
+            cmd(&mut doc, &mut dialogs, ids::SAVE_AS),
+            FileOutcome::Saving
+        );
+        add(&mut doc, "Two");
+        for id in [ids::SAVE, ids::CLOSE_PROJECT, ids::OPEN_PROJECT] {
+            assert_eq!(cmd(&mut doc, &mut dialogs, id), FileOutcome::Saving);
+        }
+        assert_eq!(discard(&mut doc, &mut dialogs), Discard::Saving);
+        assert!(dialogs.asked.is_empty() && dialogs.errors.is_empty());
+        for _ in 0..2 {
+            let done = doc.wait_save().unwrap();
+            done.result.unwrap();
+            assert_eq!(done.target, path);
+        }
+        assert!(!doc.is_saving() && !doc.is_dirty());
+        doc.open(&path).unwrap();
+        assert_eq!(bae_motion::query::comps(doc.stage()).len(), 2);
+    }
+
+    #[test]
     fn stale_ae_save_refuses_to_close_or_replace_the_external_edit() {
         let dir = tempfile::tempdir().unwrap();
         let aep = dir.path().join("Film.aep");
@@ -1528,6 +1564,13 @@ mod tests {
         assert!(doc.is_dirty());
         assert!(d.errors[0].contains("changed on disk"));
         assert_eq!(doc.location(), Some(aep.as_path()));
+        doc.save_on_worker(std::sync::Arc::new(|| {}));
+        assert_eq!(cmd(&mut doc, &mut d, ids::SAVE), FileOutcome::Saving);
+        let done = doc.wait_save().unwrap();
+        assert!(save_error(&done.target, &done.result.unwrap_err()).contains("changed on disk"));
+        assert_eq!(done.target, aep);
+        assert_eq!(fs::read(&aep).unwrap(), b"external");
+        assert!(doc.is_dirty());
     }
 
     /// The `.aep` was deleted after it was opened: it is written there again, with the changes,
