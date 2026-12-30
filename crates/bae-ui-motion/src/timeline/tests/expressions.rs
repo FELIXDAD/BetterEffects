@@ -460,8 +460,11 @@ fn a_property_is_linked_to_a_slider_by_its_own_pick_whip() {
     };
     let source = |h: &H, attr: &str| h.spec(attr).expression.map(|e| e.source);
     for (attr, wanted) in [
-        (ROT, "effect(\"Slider Control\")(1)"),
-        (POS, "temp = effect(\"Slider Control\")(1);\n[temp, temp]"),
+        (ROT, "effect(\"Slider Control\")(\"Slider\")"),
+        (
+            POS,
+            "temp = effect(\"Slider Control\")(\"Slider\");\n[temp, temp]",
+        ),
     ] {
         assert_eq!(source(&h, attr), None);
         let (from, to) = (whip(&tl, attr), whip(&tl, "param:0001"));

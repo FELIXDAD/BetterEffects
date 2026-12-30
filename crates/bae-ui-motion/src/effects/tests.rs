@@ -4630,3 +4630,52 @@ fn right_click_effect_value_resets_parameter_to_default() {
     covered(vec![button(false)]);
     assert!(!covered(vec![]), "the menu came through what is over it");
 }
+
+#[test]
+fn effect_pick_whip_writes_unique_names_and_keeps_repeated_positions() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let blur = fx.apply(&layer, "ADBE Gaussian Blur 2");
+    let lumetri = fx.apply(&layer, "ADBE Lumetri");
+    let def = registries(&fx.resources)
+        .unwrap()
+        .def("ADBE Lumetri")
+        .unwrap();
+    let pick = |path: &PrimPath, id: u32| {
+        let mut requests = PanelRequests::default();
+        let panel = PanelId::new("timeline");
+        let mut cx = PanelContext::new(
+            &panel,
+            "Timeline",
+            &fx.stage,
+            &fx.author,
+            &fx.resources,
+            &mut requests,
+        );
+        let whip = crate::expr::Whip {
+            path: layer.clone(),
+            attr: "transform:rotation".into(),
+            insert: None,
+        };
+        crate::expr::link(
+            &mut cx,
+            &mut bae_anim::Evaluator::new(),
+            &whip,
+            path,
+            Some(&bae_model::effect::param_attr(id)),
+            bae_model::Time::ZERO,
+        );
+        let edit = requests
+            .invocations
+            .iter()
+            .find(|i| i.id == "attr.set_expression")
+            .unwrap();
+        edit.params["source"].as_str().unwrap().to_string()
+    };
+    assert!(pick(&blur, 1).ends_with(r#"("Blurriness")"#));
+    for id in [12, 88] {
+        assert_eq!(def.param(id).unwrap().name, "Contrast");
+        let index = param_position(&def, id).unwrap();
+        assert!(pick(&lumetri, id).ends_with(&format!("({index})")));
+    }
+}
