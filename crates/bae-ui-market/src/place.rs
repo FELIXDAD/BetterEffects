@@ -124,7 +124,7 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
                 true => way(&["Window"]),
                 false => of_kind(Kind::AeScript),
             },
-            shows: None,
+            shows: script.panel.then(|| button.1.clone()),
             button: Button {
                 text: button.0,
                 wants_layers: false,
