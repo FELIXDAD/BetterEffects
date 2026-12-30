@@ -1,0 +1,5 @@
+# 0.2.11, candidate 3 on the Mac: what round 332 does not have
+m | -p bae-interop-ae
+m | -p bae-platform
+m | -p bae-cep
+m | -p bae-update
