@@ -521,23 +521,18 @@ fn add_audio(
         for ty in [&pcm, &encoded] {
             ty.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, channels)?;
             ty.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, settings.sample_rate)?;
-            ty.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
         }
+        pcm.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
         pcm.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, channels * 2)?;
         pcm.SetUINT32(
             &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
             settings.sample_rate * channels * 2,
         )?;
-        let mp3 = codec == MFAudioFormat_MP3;
-        let rate = bps / 8;
-        encoded.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate)?;
-        if mp3 {
-            // MPEGLAYER3WAVEFORMAT extension: MPEG, ISO padding, one frame per block.
-            let mut extra = [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
-            let block = (rate * 1152 / settings.sample_rate) as u16;
-            extra[6..8].copy_from_slice(&block.to_le_bytes());
-            encoded.SetBlob(&MF_MT_USER_DATA, &extra)?;
+        // The MP3 sink negotiates its own format extension and rejects PCM sample depth.
+        if codec == MFAudioFormat_AAC {
+            encoded.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
         }
+        encoded.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bps / 8)?;
         let stream = writer.AddStream(&encoded)?;
         writer.SetInputMediaType(stream, &pcm, None)?;
         Ok(stream)

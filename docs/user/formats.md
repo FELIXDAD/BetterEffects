@@ -26,7 +26,7 @@
 
 还能导出 JPEG、TIFF、Targa（0.2.7 起）序列，和无损的 QuickTime 动画。
 
-AIFF 保存未压缩整数音频。AAC 和 MP3 可选 44.1 或 48 kHz。在音频“格式选项”里选码率，MP3 默认 320 kb/s，AAC 默认 192 kb/s（Mac 单声道 128 kb/s）。命令行例如 `--format m4a --compression 128`。Mac 上 MP3 是灰色的，可用 AAC (M4A) 导出压缩音频。需要精确对齐首尾时用 WAV 或 AIFF，压缩音频可能有编码延迟或尾部填充。
+AIFF 保存未压缩整数音频。AAC 和 MP3 可选 44.1 或 48 kHz。在音频“格式选项”里选码率，MP3 立体声默认 320 kb/s，单声道仅 128 kb/s，AAC 默认 192 kb/s（Mac 单声道 128 kb/s）。命令行例如 `--format m4a --compression 128`。Mac 上 MP3 是灰色的，可用 AAC (M4A) 导出压缩音频。需要精确对齐首尾时用 WAV 或 AIFF，压缩音频可能有编码延迟或尾部填充。
 
 实测每声道 48,001 个采样、48 kHz 的片段，解码 WAV 和 AIFF 后采样数相同。AAC 起点没变，Mac 结尾多 63 个采样，Windows 多 127 个。其他时长、编码器或播放器的结果可能不同。
 

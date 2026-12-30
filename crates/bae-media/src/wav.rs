@@ -26,6 +26,7 @@ enum File {
 /// Kilobits per second. The last choice is the default.
 pub fn bitrates(format: &str, channels: u16) -> &'static [&'static str] {
     match format {
+        "mp3" if channels == 1 => &["128"],
         "mp3" => &["128", "192", "256", "320"],
         "m4a" if cfg!(target_os = "macos") && channels == 1 => &["96", "128"],
         "m4a" => &["96", "128", "160", "192"],

@@ -1570,7 +1570,7 @@ impl OutputModule {
                                     .changed()
                                 {
                                     a.channels = if i == 0 { 1 } else { 2 };
-                                    if format == ExportFormat::M4a && cfg!(target_os = "macos") {
+                                    if matches!(format, ExportFormat::Mp3 | ExportFormat::M4a) {
                                         self.o.compression = None;
                                     }
                                 }
@@ -2463,6 +2463,8 @@ mod tests {
     #[test]
     fn standalone_audio_formats_have_file_extensions() {
         let menu = format_menu(ExportFormat::H264);
+        assert_eq!(bae_media::wav::bitrates("mp3", 1), &["128"]);
+        assert_eq!(bae_media::wav::bitrates("mp3", 2).last(), Some(&"320"));
         for (name, ext) in [("AIFF", "aiff"), ("AAC (M4A)", "m4a"), ("MP3", "mp3")] {
             let f = ExportFormat::parse(ext).expect("audio format missing");
             assert!(audio_only(f));
