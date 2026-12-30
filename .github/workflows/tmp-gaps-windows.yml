@@ -27,6 +27,10 @@ jobs:
         with:
           shared-key: x86_64-pc-windows-msvc-build
           save-if: false
+      - name: Test native history in the combined app
+        run: |
+          set -o pipefail
+          cargo test --locked -p bae-shell --lib -- history_jumps_preserve_each_undo history_menu_lists_redo commands_and_undo_go_through_the_model clear_undo_forgets_the_steps --test-threads=1 2>&1 |tee out/history-test.log|tail -30
       - name: Compare release sizes with one base
         if: always()
         run: |
