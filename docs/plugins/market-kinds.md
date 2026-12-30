@@ -1,6 +1,6 @@
 # 插件市场的种类和分类 / Kinds and categories of the plug-in market
 
-全表版本 1.0 · 2026-12-30 · Table version 1.0
+全表版本 1.1 · 2026-12-30 · Table version 1.1
 
 [插件市场提交指南](market.md) · [Plug-in market submission guide](market.en.md)
 
@@ -13,7 +13,7 @@
 
 | 状态 / Status | 意思 | Meaning |
 |---|---|---|
-| ● | 现在能提交，能安装 | You can submit it, and people can install it |
+| ● | 现在能提交，能安装。字体、皮肤、AE 脚本要 BAE 0.2.13 | You can submit it, and people can install it. Fonts, skins and AE scripts need BAE 0.2.13 |
 | ◐ | 现在能登记，我们正在做 | You can register it, we are working on it |
 | ○ | 现在能登记，以后做 | You can register it, it comes later |
 
@@ -30,7 +30,7 @@
 | 动画 Animation | `preset` | 动画预设 | Animation preset | 效果和预设 ▸ 动画预设 ▸ 〈插件名〉 | Effects & Presets ▸ Animation Presets ▸ 〈plug-in〉 | ● |
 | | `easing` | 缓动曲线 | Easing curve | 接口出来再定 | not decided | ○ |
 | | `expression` | 表达式 | Expression | 接口出来再定 | not decided | ○ |
-| 文字和图形 Text and graphics | `font` | 字体 | Font | 字符面板的字体列表 | The font list of the Character panel | ◐ |
+| 文字和图形 Text and graphics | `font` | 字体 | Font | 字符面板的字体列表 | The font list of the Character panel | ● |
 | | `text-style` | 文字样式 | Text style | 接口出来再定 | not decided | ○ |
 | | `graphic` | 图形 | Graphic | 接口出来再定 | not decided | ○ |
 | | `brush` | 画笔 | Brush | 画笔面板 | Brushes panel | ○ |
@@ -44,13 +44,13 @@
 | | `music` | 音乐 | Music | 接口出来再定 | not decided | ○ |
 | | `model` | 三维模型和环境光 | 3D models and environment lights | 接口出来再定 | not decided | ○ |
 | AE 的东西 For After Effects | `ae-plugin` | AE 插件（`.aex`、`.plugin`） | AE plug-in (`.aex`, `.plugin`) | 效果 ▸ 〈它自己的分类〉 | Effect ▸ 〈its own category〉 | ◐ |
-| | `ae-script` | AE 脚本（`.jsx`，含脚本面板） | AE script (`.jsx`, script panels too) | 文件 ▸ 脚本；脚本面板在“窗口”菜单最下面 | File ▸ Scripts; panels at the end of the Window menu | ◐ |
+| | `ae-script` | AE 脚本（`.jsx`，含脚本面板） | AE script (`.jsx`, script panels too) | 文件 ▸ 脚本；脚本面板在“窗口”菜单最下面 | File ▸ Scripts; panels at the end of the Window menu | ● |
 | | `ae-extension` | AE 扩展面板（CEP） | AE extension panel (CEP) | 窗口 ▸ 扩展 | Window ▸ Extensions | ◐ |
 | BAE 扩展 BAE extensions | `panel` | 加面板 | A new panel | 窗口 ▸ 扩展 | Window ▸ Extensions | ◐ |
 | | `tool` | 换工具 | Another tool in place of BAE's | 接口出来再定 | not decided | ◐ |
 | | `viewer-guide` | 查看器辅助 | Viewer guides | 接口出来再定 | not decided | ○ |
 | | `agent-skill` | Agent 技能 | Agent skill | 接口出来再定 | not decided | ○ |
-| 界面 Interface | `skin` | 皮肤 | Skin | 首选项 ▸ 外观 ▸ 皮肤 | Preferences ▸ Appearance ▸ Skin | ◐ |
+| 界面 Interface | `skin` | 皮肤 | Skin | 首选项 ▸ 外观 ▸ 皮肤 | Preferences ▸ Appearance ▸ Skin | ● |
 | | `workspace` | 工作区 | Workspace | 窗口 ▸ 工作区 | Window ▸ Workspace | ○ |
 | | `keymap` | 快捷键方案 | Keyboard shortcuts | 键盘快捷键 ▸ 预设 | Keyboard Shortcuts ▸ Preset | ○ |
 | | `language` | 语言包 | Language pack | 首选项里的“语言” | “Language” in Preferences | ○ |

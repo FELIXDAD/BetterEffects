@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check as checks  # noqa: E402
 import follow  # noqa: E402
 import kinds  # noqa: E402
+import samples  # noqa: E402
 
 
 def version(number, **more):
@@ -150,6 +151,10 @@ class Follow(unittest.TestCase):
              "kinds": [{"id": "b", "name": {"en": "B", "de": "b"}}, {"id": "c", "name": {"en": "C"}}]}])
         there = checks.places(kinds.FILE)
         self.assertLessEqual({"effect/stylize", "ae-plugin/tool", "font", "tool/mask-path"}, there)
+
+    def test_the_archive_of_samples_is_what_is_in_the_folders(self):
+        self.assertEqual(samples.there().keys(), samples.files().keys())
+        self.assertEqual(samples.there(), samples.files())
 
     def test_the_issue_calls_nobody(self):
         state = {"com.a.glow": {"tag": "v1", "failed": 3, "why": "`@somebody` broke\nit"}}

@@ -1,6 +1,6 @@
 # 插件市场提交指南
 
-指南版本 1.0 · 2026-12-30 · 适用于 BAE 0.2.11 和更新的版本 · [English](market.en.md)
+指南版本 1.1 · 2026-12-30 · 适用于 BAE 0.2.11 和更新的版本。字体、皮肤、AE 脚本要 0.2.13 · [English](market.en.md)
 
 这份指南教你把插件交到 BAE 的插件市场。照第 3 节一步一步做。每一步只做一件事，后面写着你应该看到什么。
 
@@ -13,7 +13,8 @@
 | 查一条规定 | [第 2 节](#2-规定) |
 | 命令报错，或者审核没过 | [第 7 节](#7-出错对照) |
 | 发新版本，或者撤下插件 | [第 5 节](#5-更新和撤下) |
-| 交字体、皮肤、AE 插件、AE 脚本，或者别的种类 | [0.1](#01-收哪些种类)，再做 [3.4](#34-提交办法-a填表) |
+| 交字体、皮肤或 AE 脚本 | 从[第 1 节](#1-准备什么)开始，规定在 [2.14](#214-字体) 到 [2.16](#216-ae-脚本) |
+| 交 AE 插件、AE 扩展面板，或者别的种类 | [0.1](#01-收哪些种类)，再做 [3.4](#34-提交办法-a填表) |
 | 给 BAE 加面板，或者换掉一样工具 | [第 8 节](#8-bae-扩展) |
 | 提交前最后看一遍 | [附录 A](#附录-a-提交前检查单) |
 
@@ -23,7 +24,7 @@
 
 0.1.1 种类决定插件装好以后在哪里。你不可以自己定位置。
 
-0.1.2 下面五种现在能提交，能安装。
+0.1.2 下面八种现在能提交，能安装。后三种要 BAE 0.2.13 或更新的版本。
 
 | 种类 | 清单里写 | 装好以后在哪里 |
 |---|---|---|
@@ -32,15 +33,15 @@
 | 动画预设 | `[[preset]]` | 效果和预设 ▸ 动画预设 ▸ 〈插件名〉 |
 | 工程模板 | `[[template]]` | 文件 ▸ 新建 ▸ 从模板新建 |
 | 脚本工具 | `[[command]]` | 动画 ▸ 脚本工具 |
+| 字体 | `[[font]]` | 字符面板的字体列表 |
+| 皮肤 | `[[skin]]` | 首选项 ▸ 外观 ▸ 皮肤 |
+| AE 脚本 | `[[ae_script]]` | 文件 ▸ 脚本。脚本面板在“窗口”菜单最下面 |
 
 0.1.3 下面这些现在能登记，还不能安装。我们正在做。
 
 | 种类 | 是什么 |
 |---|---|
-| 字体 | `.ttf`、`.otf` 文件，只给 BAE 用 |
-| 皮肤 | BAE 界面的颜色 |
 | AE 插件 | `.aex`、`.plugin` 文件 |
-| AE 脚本 | `.jsx` 文件，含脚本面板 |
 | AE 扩展面板 | CEP 扩展 |
 | BAE 扩展 | 给 BAE 加面板，或者换掉一样工具，见[第 8 节](#8-bae-扩展) |
 
@@ -48,7 +49,7 @@
 
 0.1.5 “登记”就是填 3.4 的表。我们记下来。能安装的 BAE 版本出来以后，我们在原来的地方告诉你。
 
-0.1.6 只能登记的种类，不可以写进清单。BAE 0.2.11 不认识它们，会拒绝整个插件。
+0.1.6 只能登记的种类，不可以写进清单。BAE 不认识它们，会拒绝整个插件。
 
 ### 0.2 固定意思的词
 
@@ -190,9 +191,11 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 
 2.1.3 仓库必须公开。插件的源文件必须在里面。
 
-2.1.4 一个插件可以含几个种类。市场只按一个种类列出它，次序是：脚本工具、效果、工程模板、动画预设。
+2.1.4 一个插件可以含几个种类。它先按主要的种类列出。主要的种类按次序定：脚本工具、效果、转场、AE 脚本、工程模板、动画预设、字体、皮肤。
 
-2.1.5 装上插件以后，用户必须马上能用。插件不可以要求注册、付费或另外下载。2.13.3 的除外。
+2.1.5 `api` 是 `"1.1"` 时，你可以自己定主要的种类。把种类的编号写在 `[market]` 的 `kind`，例如 `kind = "font"`。编号在[种类全表](market-kinds.md)里。
+
+2.1.6 装上插件以后，用户必须马上能用。插件不可以要求注册、付费或另外下载。2.13.3 的除外。
 
 ### 2.2 清单
 
@@ -203,7 +206,8 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 | 最上面 | `schema_version` | 固定写 `1` |
 | `[plugin]` | `id` | 插件编号，见 2.3 |
 | `[plugin]` | `version` | 版本号，见 2.9 |
-| `[plugin]` | `api` | 固定写 `"1.0"` |
+| `[plugin]` | `api` | 写 `"1.0"`。有字体、皮肤或 AE 脚本时，写 `"1.1"` |
+| `[plugin]` | `host` | `api` 是 `"1.1"` 时必须写 `">=0.2.13"`。别的不用写 |
 | `[plugin]` | `name` | 英文名字，见 2.4 |
 | `[plugin]` | `description` | 一句英文说明，显示在列表里 |
 | `[plugin]` | `authors` | 作者。名字会公开 |
@@ -275,7 +279,7 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 
 ### 2.5 分类
 
-2.5.1 市场的分类写在 `[market]` 的 `category`。必须用下面的一个词。
+2.5.1 市场的分类写在 `[market]` 的 `category`。`api` 是 `"1.0"` 时，必须用下面的一个词。
 
 | 写 | 意思 | 写 | 意思 |
 |---|---|---|---|
@@ -286,7 +290,7 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 | `generate` | 生成 | `other` | 其他 |
 | `transition` | 过渡 | | |
 
-2.5.2 [种类全表](market-kinds.md)里还有更细的分类。把它写在 3.4 的表里，不可以写进清单。
+2.5.2 [种类全表](market-kinds.md)里还有更细的分类。`api` 是 `"1.0"` 时，把它写在 3.4 的表里。`api` 是 `"1.1"` 时，`category` 必须写主要种类的一个分类编号，例如字体的 `"sans"`。
 
 2.5.3 效果的分类写在 `[[effect]]` 的 `category`。它决定效果在“效果”菜单的哪一组。必须用下面的一个，写英文。
 
@@ -309,10 +313,11 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 
 | 用来做什么 | 结尾 |
 |---|---|
-| BAE 读的 | `.toml` `.json` `.wgsl` `.js` `.mjs` `.jsx` |
+| BAE 读的 | `.toml` `.json` `.wgsl` `.js` `.mjs` `.jsx` `.jsxinc` |
 | 直接用的 | `.baepreset` `.ffx` `.bae` `.baez` `.cube` `.3dl` |
 | 给人看的 | `.png` `.jpg` `.jpeg` `.webp` `.svg` `.md` `.txt` |
 | 没有结尾的 | `LICENSE` `COPYING` `NOTICE` `README` `AUTHORS` `CHANGELOG` |
+| 字体，必须写在 `[[font]]` 的 `files` 里 | `.otf` `.ttf` `.ttc` `.otc` |
 
 **说明**：名字以 `.` 开头的文件和 `Thumbs.db` 会被跳过，不算错。
 
@@ -344,7 +349,7 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 
 2.8.3 下面这些许可证可以直接用：
 
-`MIT` `MIT-0` `Apache-2.0` `BSD-2-Clause` `BSD-3-Clause` `0BSD` `ISC` `Zlib` `Unlicense` `CC0-1.0` `CC-BY-4.0` `CC-BY-SA-4.0` `MPL-2.0` `LGPL-3.0-only` `LGPL-3.0-or-later` `GPL-3.0-only` `GPL-3.0-or-later`
+`MIT` `MIT-0` `Apache-2.0` `BSD-2-Clause` `BSD-3-Clause` `0BSD` `ISC` `Zlib` `Unlicense` `CC0-1.0` `CC-BY-4.0` `CC-BY-SA-4.0` `MPL-2.0` `LGPL-3.0-only` `LGPL-3.0-or-later` `GPL-3.0-only` `GPL-3.0-or-later` `OFL-1.1`（字体）
 
 2.8.4 写了别的许可证，由人来判断。它必须允许任何人使用和转发。
 
@@ -414,7 +419,7 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 
 ### 2.13 看不到源码的插件
 
-这一节管 `.aex`、`.plugin`、`.jsxbin`，和压缩过的 CEP 扩展。它们现在只能登记。
+这一节管 `.aex`、`.plugin`、`.jsxbin`，和 CEP 扩展。它们现在只能登记。
 
 2.13.1 必须由作者本人登记，或者许可证写明可以转发。
 
@@ -429,6 +434,48 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 2.13.6 每一个版本都由人放行。市场不会自己收新版本，也不会自己更新。
 
 **说明**：用户安装以前，会看到作者是谁，和“这里面有我们看不到的程序”。用户同意以后才能安装。有源码的插件优先，会标上“源码公开”。
+
+### 2.14 字体
+
+2.14.1 字体必须是 `.otf`、`.ttf`、`.ttc` 或 `.otc` 文件。每个字重一个文件，都写在 `files` 里。
+
+2.14.2 字体的许可证必须允许别人转发字体文件。买来的字体、系统带的字体和软件送的字体，几乎都不允许。
+
+2.14.3 改别人的开源字体时，必须看它的许可证。`OFL-1.1` 的字体写明了保留名字时，改过的字体必须换一个名字。
+
+2.14.4 `languages` 必须写这个字体能写的语言。写代号：`en`、`zh-CN`、`zh-TW`、`ja`、`ko`。只有几个汉字时，不可以写 `zh-CN`。
+
+2.14.5 封面必须用这个字体写字。
+
+**说明**：字体只给 BAE 用，不装进系统。系统里有同名的字体时，用系统的那一个。
+
+### 2.15 皮肤
+
+2.15.1 皮肤是一个 `.toml` 文件。先在“首选项 ▸ 外观”里做好，再用“导出皮肤...”存出来。
+
+2.15.2 文字和它后面的底色，对比度必须是 4.5 或更高。`bae plugin check` 会算，不够时会说是哪两个颜色。
+
+2.15.3 皮肤的名字不可以是别的软件的名字。用了别人配色的，写“××风格”，并照 2.8.5 写明出处。
+
+2.15.4 封面必须是 BAE 用上这个皮肤以后的界面。
+
+**说明**：皮肤只改界面。查看器里的画面不变。
+
+### 2.16 AE 脚本
+
+2.16.1 AE 脚本必须是能读的 `.jsx` 或 `.js` 文件。`.jsxbin` 不收。
+
+2.16.2 脚本有自己的面板时，写 `panel = true`。它在“窗口”菜单最下面。没有写的，在“文件 ▸ 脚本”里。
+
+2.16.3 脚本用到的别的文件，必须放在插件文件夹里。用相对路径读它们。
+
+2.16.4 脚本必须在 BAE 里能用。它也在 After Effects 里能用时，写在 `about` 里。
+
+2.16.5 脚本必须把要做的一步放进 `app.beginUndoGroup` 和 `app.endUndoGroup`。用户按一次撤消，就全部还原。
+
+2.16.6 脚本要读写工程以外的文件或上网时，说明里必须写清楚为什么。
+
+**警告**：AE 脚本能读用户电脑上的文件。所以装以前一定会问用户，换一个版本再问一次。每一个版本都由人看过。
 
 ## 3 步骤
 
@@ -446,7 +493,7 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 1. 下载 [samples.zip](https://github.com/FELIXDAD/BetterEffects/raw/main/docs/plugins/samples.zip)。
    → 你应该看到一个文件 `samples.zip`。
 2. 解压它。
-   → 你应该看到四个文件夹：`soft-tint`（效果）、`soft-start`（动画预设）、`plain-title`（工程模板）、`number-layers`（脚本工具）。
+   → 你应该看到七个文件夹：`soft-tint`（效果）、`soft-start`（动画预设）、`plain-title`（工程模板）、`number-layers`（脚本工具）、`signal-dots`（字体）、`night-harbor`（皮肤）、`quick-rename`（AE 脚本）。
 3. 把你要的那一个文件夹，复制到一个新建的空文件夹里。
    → 你应该看到空文件夹里只有这一个插件文件夹。
 4. 用文字编辑器打开插件文件夹里的 `bae-plugin.toml`。
@@ -457,10 +504,10 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 5. 把 `id` 改成你的插件编号，照 2.3 写。
 6. 改 `name`、`description`、`authors` 和 `license`，照 2.4 和 2.8 写。
 7. 改 `[market]` 里的 `category`、`about` 和 `repository`，照 2.2 和 2.5 写。
-8. 把你做的效果、预设、模板或脚本放进插件文件夹，替换样例里的那一个。
+8. 把你做的效果、预设、字体或别的东西放进插件文件夹，替换样例里的那一个。
    - 效果和脚本要写代码。不会写时，让 AI 来做，见 0.5。
    - 预设和模板不用写代码，在 BAE 里做好、存出来就行，见附录 B.2 和 B.3。
-9. 改清单里 `[[effect]]`、`[[preset]]`、`[[template]]` 或 `[[command]]` 那一段，写你自己的文件和名字。
+9. 改清单里 `[[effect]]`、`[[preset]]`、`[[font]]` 这样的那一段，写你自己的文件和名字。
 10. 保存清单。
     → 你应该在清单里查找不到 `com.example`、`Example Studio` 和 `github.com/example/`。
 11. 把你的封面图存成 `images/cover.jpg`，替换样例的图。
@@ -790,7 +837,7 @@ soft-tint/
 | E16 | “写的菜单位置不起作用了” | 只是提醒。把 `menu` 改成 `"Animation/Script Tools"`（2.12.6）。 |
 | E17 | “里面的‘…’不是插件可以带的文件” | 从插件文件夹里拿走它（2.6.1）。 |
 | E18 | “文件名‘…’在有的系统上不能用” | 改文件名（2.6.3）。 |
-| E19 | `it is for a newer BAE than …` | `api` 写 `"1.0"`（2.2.1），或者更新 BAE。 |
+| E19 | `it is for a newer BAE than …` | 更新 BAE。没有字体、皮肤和 AE 脚本时，`api` 写 `"1.0"`（2.2.1）。 |
 | E26 | `param "…": default … is outside range […]` | 改 `default` 或 `range`，让默认值在范围里面。 |
 
 ### 7.2 安装和发布时
@@ -1023,8 +1070,19 @@ export function number() {
 }
 ```
 
+### B.5 字体、皮肤、AE 脚本
+
+这三个样例是市场里真的插件，编号换成了 `com.example`。
+
+- `signal-dots`：两个字体文件，和清单里的 `[[font]]`。
+- `night-harbor`：一个皮肤文件，和清单里的 `[[skin]]`。
+- `quick-rename`：一个脚本面板，和清单里的 `[[ae_script]]`。
+
+它们的清单都写着 `api = "1.1"` 和 `host = ">=0.2.13"`。
+
 ## 附录 C 改版记录
 
 | 指南版本 | 日期 | 改了什么 |
 |---|---|---|
+| 1.1 | 2026-12-30 | 字体、皮肤、AE 脚本能提交、能安装了，要 BAE 0.2.13。新增 2.14 到 2.16。 |
 | 1.0 | 2026-12-30 | 第一版。效果、转场、动画预设、工程模板、脚本工具能提交。别的种类先登记。 |

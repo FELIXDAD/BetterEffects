@@ -19,10 +19,10 @@ body:
         - 动画预设 / Animation preset
         - 工程模板 / Project template
         - 脚本工具 / Script tool
-        - 登记：字体 / Register a font
-        - 登记：皮肤 / Register a skin
+        - 字体 / Font
+        - 皮肤 / Skin
+        - AE 脚本（.jsx）/ AE script
         - 登记：AE 插件（.aex、.plugin）/ Register an AE plug-in
-        - 登记：AE 脚本（.jsx）/ Register an AE script
         - 登记：AE 扩展面板（CEP）/ Register an AE extension panel
         - 登记：BAE 扩展：加面板 / Register a BAE extension, new panel
         - 登记：BAE 扩展：换工具 / Register a BAE extension, replacement tool
@@ -66,6 +66,7 @@ body:
         - CC0-1.0
         - CC-BY-4.0
         - CC-BY-SA-4.0
+        - OFL-1.1（字体 / fonts）
         - 指南 2.8.3 里的另一种，写在最下面 / Another one from rule 2.8.3, write it at the bottom
         - 别的，写在最下面 / A different one, write it at the bottom
         - 收费或者要登录，只放官网的按钮（2.13.3）/ Costs money or needs a login, only a button to its website (2.13.3)
