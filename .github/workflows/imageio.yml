@@ -1,0 +1,40 @@
+name: HEIC native probe
+on:
+  push:
+    branches: [tmp/formats-imageio]
+permissions:
+  contents: read
+jobs:
+  photos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir photos
+          echo "PHOTO_DIR=$PWD/photos" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/empty" >> "$GITHUB_ENV"
+          cp photo_directions.rs crates/bae-media/tests/
+          cd photos
+          python3 ../samples.py
+      - name: Trace the system ImageIO thumbnail sizes
+        run: cd photos && swift ../imageio.swift
+      - name: Actual media source, ICC, thumbnails and times
+        if: always()
+        run: |
+          cargo fmt -p bae-media --check
+          cargo test --release --locked -p bae-media --test photo_directions -- --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-photo
+          path: |
+            photos/*.heic
+            photos/same.jpg
+            photos/mac/*.png
+          retention-days: 7
+      - name: Mac lint
+        if: always()
+        run: cargo clippy --release --locked -p bae-media --lib --no-deps -- -D warnings
