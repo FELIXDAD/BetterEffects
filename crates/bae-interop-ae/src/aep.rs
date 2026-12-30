@@ -102,7 +102,7 @@ pub use packet::with_packet;
 pub use pard::is_pseudo;
 pub(crate) use queue::ATTR as RENDER_QUEUE;
 pub use queue::{QueueChange, reconcile_render_queue, with_original_queue};
-pub use update::{back_up_aep, mended, patch, save_aep};
+pub use update::{back_up_aep, mended, patch, save_aep, save_aep_copy};
 pub use verify::{Missing, ReadBack, missing};
 pub use versions::{Newer, NotThere, Older, current, for_older, older};
 

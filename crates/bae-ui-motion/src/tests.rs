@@ -9303,3 +9303,102 @@ fn font_picker_clicking_a_family_accepts_text_and_escape_releases_focus() {
     frame(&mut panel, vec![]);
     assert!(!h.ctx.text_edit_focused());
 }
+
+#[test]
+fn items_dropped_on_new_folder_select_just_the_folder() {
+    use crate::project::ItemDrag;
+    let mut h = Harness::new();
+    let item: PrimPath =
+        serde_json::from_value(h.run("folder.create", json!({"name":"Original"}))["path"].clone())
+            .unwrap();
+    h.session().lock().selected_items = vec![item.clone()];
+    let mut project = ProjectPanel::default();
+    crate::drag_feedback::install(&h.ctx);
+    h.frame("project", &mut project, Vec::new());
+    let button = project.new_comp_button.unwrap().center() - egui::vec2(24., 0.);
+    egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(vec![item]));
+    for state in [None, Some(false)] {
+        let mut events = Vec::new();
+        pointer(&mut events, button, state);
+        let r = h.frame("project", &mut project, events);
+        assert!(crate::drag_feedback::accepted(&h.ctx));
+        if state.is_some() {
+            assert_eq!(r.invocations.len(), 1);
+            assert_eq!(r.invocations[0].id, "folder.create");
+            h.apply(r);
+        }
+    }
+    h.frame("project", &mut project, Vec::new());
+    let selected = h.session().lock().selected_items.clone();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].parent(), Some(PrimPath::root()));
+    assert_eq!(h.stage.children(&selected[0]).len(), 1);
+    h.frame("project", &mut project, Vec::new());
+    assert!(project.is_renaming());
+}
+
+#[test]
+fn importing_a_project_defers_the_file_read_and_the_command() {
+    let mut h = Harness::new();
+    h.resources
+        .insert(bae_interop_ae::ImportAe::new(std::sync::Arc::new(|_| None)));
+    h.resources.insert(crate::dialogs::SharedDialogs::default());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Motion.aep");
+    std::fs::write(&file, b"RIFX").unwrap();
+    let panel = PanelId::new("project");
+    let mut requests = PanelRequests::default();
+    let mut cx = PanelContext::new(
+        &panel,
+        "Project",
+        &h.stage,
+        &h.author,
+        &h.resources,
+        &mut requests,
+    );
+    crate::dialogs::ae_import::import_path(&mut cx, &file);
+    assert!(
+        crate::dialogs::shared(&h.resources)
+            .lock()
+            .ae_import
+            .is_some()
+    );
+    assert!(
+        requests.invocations.is_empty(),
+        "the input frame must not run ae.import"
+    );
+}
+
+#[test]
+fn gaps_toolbar_home_requests_the_start_page() {
+    let mut h = Harness::new();
+    h.resources.insert(crate::tools::SharedTools::default());
+    let mut panel = crate::ae_shells::ToolsPanel::new(crate::tools::shared(&h.resources));
+    let pos = pos2(13.0, 13.0);
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.frame("tools_shell", &mut panel, vec![Event::PointerMoved(pos)]);
+    h.frame("tools_shell", &mut panel, vec![button(true)]);
+    let r = h.frame("tools_shell", &mut panel, vec![button(false)]);
+    assert_eq!(r.invocations.len(), 1);
+    assert_eq!(r.invocations[0].id, "app.home");
+}
+
+#[test]
+fn gaps_effects_and_presets_have_accessible_row_icons() {
+    let h = Harness::new();
+    let mut panel = crate::effects::browser::EffectsPanel::default();
+    for (search, label) in [
+        ("Gaussian Blur", "Effect"),
+        ("Gaussian Blur", "GPU Accelerated"),
+        ("Fade", "Animation Preset"),
+    ] {
+        panel.search(search);
+        let labels = h.labels("effects", &mut panel);
+        assert!(labels.iter().any(|l| l == label), "{labels:?}");
+    }
+}

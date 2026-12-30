@@ -105,8 +105,38 @@ use bae_ui::Invocation;
 use bae_ui::action::ids;
 use bae_ui::dialog::{Alert, AlertButton, AlertKind};
 
+fn save_notice_text(automatic: bool, when: &str, notes: &[String]) -> String {
+    if notes.iter().any(|note| note.starts_with(tr("Saved."))) {
+        return notes.join("  ");
+    }
+    let text = if automatic {
+        tr("Auto-saved {time}")
+    } else {
+        tr("Saved {time}")
+    };
+    let mut text = text.replace("{time}", when);
+    for note in notes {
+        text.push_str("  ");
+        text.push_str(note);
+    }
+    text
+}
+
+#[test]
+fn a_save_note_that_reports_success_needs_no_second_confirmation() {
+    let note = format!("{} Missing fonts", tr("Saved."));
+    assert_eq!(
+        save_notice_text(false, "22:21", std::slice::from_ref(&note)),
+        note
+    );
+    assert!(save_notice_text(false, "22:21", &[]).ends_with("22:21"));
+    assert!(save_notice_text(false, "22:21", &["Warning".into()]).contains("22:21"));
+}
+
 /// The status bar's Cancel while a save runs.
 const CANCEL_SAVE: &str = "file.cancel_save";
+const CONFIRM_AE_SAVE: &str = "file.confirm_ae_save";
+const SHOW_SAVE_AFTER: Duration = Duration::from_millis(300);
 /// The alert after a failed GPU allocation.
 pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.";
 /// `BAE_DEBUG_LOSE_CARD=<file>`: once the file is there the device is removed as by the
@@ -821,6 +851,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         autosave: crate::autosave::AutoSave::default(),
         ask_about_left: false,
         saving: None,
+        auto_save_seconds: None,
         after_save: None,
         emergency: None,
         agents: None,
@@ -1103,6 +1134,7 @@ struct Shell {
     ask_about_left: bool,
     /// Since when a save is being written, and whether the status bar says so.
     saving: Option<(Instant, bool)>,
+    auto_save_seconds: Option<u64>,
     /// What asked to save first (Close, Open, Quit): runs again once saved.
     after_save: Option<Invocation>,
     /// The crash recovery copy of the open project (not for smoke tests).
@@ -1658,6 +1690,10 @@ impl Shell {
                 self.document.cancel_save();
                 self.set_notice(String::new());
             }
+            CONFIRM_AE_SAVE => {
+                self.document.answer_save(inv.params["accept"] == true);
+                self.request_redraw();
+            }
             id if crate::collab::is_command(id) => self.run_collab(&inv),
             id if crate::collab::is_version_command(id) => self.run_version(&inv),
             id if files::is_file_command(id) => {
@@ -1714,7 +1750,7 @@ impl Shell {
             // undo steps and the disk cache belong to the shell.
             "motion.edit.purge" => self.purge(inv.params.get("what").and_then(|w| w.as_str())),
             _ => match self.run_to_its_end(event_loop, &mut inv) {
-                Outcome::Changed => {
+                (Outcome::Changed, output) => {
                     if let Some(recent) =
                         self.app.resource::<bae_ui_motion::import::RecentFootage>()
                     {
@@ -1724,7 +1760,10 @@ impl Shell {
                     if let Some(taken) = self.app.resource::<Arc<crate::agent_feed::TakeOvers>>() {
                         taken.record(&notes);
                     }
-                    let text = crate::ui::edit_notice(self.document.stage(), &notes);
+                    let mut text = crate::ui::edit_notice(self.document.stage(), &notes);
+                    if text.is_empty() && inv.id == "layer.unprecompose" {
+                        text = bae_ui_motion::unprecompose_notice(&output);
+                    }
                     let text = self.step_notice.after(&inv, None).unwrap_or(text);
                     // The drag that started “… is editing …” ending does not
                     // clear it.
@@ -1743,16 +1782,16 @@ impl Shell {
                         view.status.notice_action = action;
                     }
                 }
-                Outcome::Unchanged => {}
-                Outcome::Unknown => self.not_taken(&inv),
-                Outcome::ReadOnly if self.document.read_only() => {
+                (Outcome::Unchanged, _) => {}
+                (Outcome::Unknown, _) => self.not_taken(&inv),
+                (Outcome::ReadOnly, _) if self.document.read_only() => {
                     self.set_notice(tr(crate::document::READ_ONLY_SHARED).to_owned())
                 }
-                Outcome::ReadOnly => self.set_notice(
+                (Outcome::ReadOnly, _) => self.set_notice(
                     tr("This version is read-only. Return to the current version to edit.")
                         .to_owned(),
                 ),
-                Outcome::Failed(error) => {
+                (Outcome::Failed(error), _) => {
                     tracing::warn!("command `{}` failed: {error}", inv.id);
                     let failure = Some(ui::failure_notice(&error));
                     let text = self.step_notice.after(&inv, failure);
@@ -1863,29 +1902,70 @@ impl Shell {
     /// it was the save itself.
     fn save_begun(&mut self, inv: &Invocation) {
         self.saving.get_or_insert((Instant::now(), false));
-        self.after_save = (!matches!(
+        if !matches!(
             inv.id.as_str(),
             ids::SAVE | ids::SAVE_AS | ids::SAVE_A_COPY | ids::INCREMENT_AND_SAVE
-        ))
-        .then(|| inv.clone());
+        ) {
+            self.after_save = Some(inv.clone());
+        }
+    }
+
+    fn saved_notice(&mut self, automatic: bool, notes: &[String]) {
+        let when = chrono::Local::now().format("%H:%M").to_string();
+        let text = save_notice_text(automatic, &when, notes);
+        self.set_notice(text);
+        // Keep warnings up for the full reading time.
+        if notes.is_empty()
+            && let Some(view) = &mut self.view
+        {
+            view.status.saved = true;
+        }
+        self.request_redraw();
     }
 
     /// A save written on another thread that is done: what follows a save,
     /// or the alert if it failed. Returns when to look again (the status bar
     /// says so when a save takes longer than a moment).
     fn poll_save(&mut self) -> Option<Instant> {
-        const SHOWN_AFTER: Duration = Duration::from_millis(400);
         const PROGRESS_EVERY: Duration = Duration::from_millis(250);
         while self.document.is_saving() {
+            let current = self.document.saving_current_project();
             let before = self.document.location().map(std::path::Path::to_owned);
             let Some(done) = self.document.poll_save() else {
+                if !current {
+                    if self.saving.take().is_some_and(|(_, shown)| shown) {
+                        self.set_notice(String::new());
+                    }
+                    return None;
+                }
+                if let Some(question) = self.document.save_question() {
+                    let reply = |accept: bool| {
+                        Some(Invocation::with_params(
+                            CONFIRM_AE_SAVE,
+                            serde_json::json!({"accept": accept}),
+                        ))
+                    };
+                    self.workspace.alert(PendingAlert {
+                        alert: Alert::new(
+                            AlertKind::Warning,
+                            question,
+                            vec![
+                                AlertButton::new(tr("Save Anyway")).key('A'),
+                                AlertButton::new(tr("Cancel")).cancel().default(),
+                            ],
+                        ),
+                        then: vec![reply(true), reply(false)],
+                    });
+                    self.request_redraw();
+                }
                 let (since, shown) = self.saving.get_or_insert((Instant::now(), false));
-                let at = *since + SHOWN_AFTER;
+                let at = *since + SHOW_SAVE_AFTER;
                 if Instant::now() < at {
                     return Some(at);
                 }
                 // With how far it is while a file full of footage is copied.
-                let text = files::saving_text(self.document.save_progress());
+                let text =
+                    files::saving_text(self.document.save_progress(), self.document.save_phase());
                 let same = self
                     .view
                     .as_ref()
@@ -1893,7 +1973,9 @@ impl Shell {
                 if !*shown || !same {
                     *shown = true;
                     self.set_notice(text);
-                    if let Some(view) = &mut self.view {
+                    if self.document.can_cancel_save()
+                        && let Some(view) = &mut self.view
+                    {
                         view.status.notice_action = Some(ui::NoticeAction {
                             label: tr("Cancel").to_owned(),
                             invocation: Invocation::new(CANCEL_SAVE),
@@ -1904,9 +1986,24 @@ impl Shell {
                     // Stays up as long as the save goes on.
                     view.status.notice_at = Some(Instant::now());
                 }
+                if let Some(view) = &mut self.view {
+                    let phase = self.document.save_phase();
+                    view.status.save_progress = Some(match self.document.save_progress() {
+                        Some((copied, total)) if total > 0 => copied as f32 / total as f32,
+                        _ => f32::from(phase.max(1)) / 4.0,
+                    });
+                }
                 return Some(Instant::now() + PROGRESS_EVERY);
             };
-            let after = if self.document.is_saving() {
+            if !current {
+                if self.saving.take().is_some_and(|(_, shown)| shown) {
+                    self.set_notice(String::new());
+                }
+                if done.result.is_ok() {
+                    continue;
+                }
+            }
+            let after = if done.result.is_ok() && self.document.is_saving() {
                 None
             } else {
                 self.after_save.take()
@@ -1918,11 +2015,19 @@ impl Shell {
             });
             if done.result.is_err() {
                 self.pending.extend(script);
+                if self.saving.take().is_some_and(|(_, shown)| shown) {
+                    self.set_notice(String::new());
+                }
             }
             match done.result {
                 Ok(()) => {
                     tracing::info!("saved {}", done.target.display());
                     self.after_file_command(!done.copy, before.as_deref());
+                    let notes = self.document.take_save_notes();
+                    if !notes.is_empty() || !self.document.is_saving() {
+                        self.saving = None;
+                        self.saved_notice(false, &notes);
+                    }
                     // Not between the user and what they are closing.
                     let left_out = self.document.take_left_out().filter(|_| after.is_none());
                     if let Some(left_out) = left_out {
@@ -1949,9 +2054,6 @@ impl Shell {
                 menu.set_undo_state(self.document.undo_state());
             }
             self.request_redraw();
-        }
-        if self.saving.take().is_some_and(|(_, shown)| shown) {
-            self.set_notice(tr("Project saved.").to_owned());
         }
         None
     }
@@ -2961,6 +3063,15 @@ impl Shell {
             }) {
                 continue;
             }
+            #[cfg(any(windows, target_os = "macos"))]
+            if request == crate::ui::AUDIO_HARDWARE {
+                #[cfg(windows)]
+                let panel = "ms-settings:sound";
+                #[cfg(target_os = "macos")]
+                let panel = "/System/Applications/Utilities/Audio MIDI Setup.app";
+                bae_platform::open(std::path::Path::new(panel));
+                continue;
+            }
             if request == "disk.clean_database_and_cache" {
                 if let (Some(cache), Some(dirs)) = (
                     self.app
@@ -3176,6 +3287,36 @@ impl Shell {
             None => None,
         };
         self.autosave.settle(&self.document);
+        let mut next = self.autosave.deadline(&prefs);
+        if self.document.is_saving() {
+            self.auto_save_seconds = None;
+            // The save thread wakes us. Do not spin on an overdue auto-save.
+            next = None;
+        } else if let Some(started) = self.autosave.running_since(&self.document) {
+            let elapsed = started.elapsed();
+            let seconds = elapsed.as_secs();
+            next = Some(
+                started
+                    + if elapsed < SHOW_SAVE_AFTER {
+                        SHOW_SAVE_AFTER
+                    } else {
+                        Duration::from_secs(seconds + 1)
+                    },
+            );
+            if elapsed >= SHOW_SAVE_AFTER && self.auto_save_seconds != Some(seconds) {
+                self.auto_save_seconds = Some(seconds);
+                self.set_notice(
+                    tr("Auto-saving... ({seconds}s)")
+                        .replace("{seconds}", &format!("{:.1}", elapsed.as_secs_f32())),
+                );
+                self.request_redraw();
+            }
+        } else {
+            self.auto_save_seconds = None;
+            if told.is_none() && matches!(result, Some(Ok(_))) {
+                self.saved_notice(true, &[]);
+            }
+        }
         if self.autosave.looked_at_left()
             && std::mem::take(&mut self.ask_about_left)
             && let Some(offer) = self.autosave.newest_left()
@@ -3192,7 +3333,7 @@ impl Shell {
             Some(crate::autosave::Told::Status(text)) => self.set_notice(text),
             None => {}
         }
-        self.autosave.deadline(&prefs)
+        next
     }
 
     /// The project at `location` was opened (`opened`), or could not be: asks about
@@ -4160,6 +4301,10 @@ impl Shell {
     fn quit(&mut self, event_loop: &ActiveEventLoop, inv: &Invocation) {
         let flag = |key: &str| inv.params.get(key).and_then(|v| v.as_bool()) == Some(true);
         let update = flag(crate::updates::RESTART);
+        if update && self.document.is_saving() {
+            self.save_begun(inv);
+            return;
+        }
         let updates = self.workspace.updates.as_ref().filter(|_| update);
         let is_free = updates.is_none_or(|updates| updates.may_restart());
         if update && (self.busy().is_some() || !is_free) {

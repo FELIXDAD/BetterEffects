@@ -18,13 +18,29 @@ pub struct AepSource {
     model: Interchange,
     /// The After Effects before 26 the file is of ("18.4"), until it is saved.
     older: Option<String>,
+    /// Only for an explicit Save As 25.x in this session. Keep the 26 edit
+    /// baseline above so a subsequent Save As 26 still has the full project.
+    saved_25: Option<OlderFile>,
     /// Footage that was found beside the file, not where the file says.
     found: aep::FoundFootage,
+}
+
+struct OlderFile {
+    bytes: Vec<u8>,
+    omitted: Vec<(String, String)>,
 }
 
 pub type AeRead = (AepSource, ImportReport);
 
 impl AepSource {
+    pub fn saved_as_25(&self) -> bool {
+        self.saved_25.is_some()
+    }
+
+    fn on_disk(&self) -> &[u8] {
+        self.saved_25.as_ref().map_or(&self.bytes, |s| &s.bytes)
+    }
+
     /// The project's file.
     pub fn path(&self) -> &Path {
         &self.path
@@ -123,6 +139,7 @@ pub fn load_ae(path: &Path, effects: EffectLookup<'_>) -> anyhow::Result<(Opened
     let source = AepSource {
         path: path.to_owned(),
         older: aep::older(&bytes),
+        saved_25: None,
         found: aep::FoundFootage::of(&input, &model),
         bytes,
         model,
@@ -165,10 +182,21 @@ pub fn write_aep(
     without: bool,
     path: &Path,
 ) -> anyhow::Result<(AepSource, Vec<String>)> {
+    write_aep_reporting(what, source, without, path, &|_| {})
+}
+
+/// Like [`write_aep`], reporting the start of export, encoding and finalization.
+pub fn write_aep_reporting(
+    what: Saving<'_>,
+    source: Option<&AepSource>,
+    without: bool,
+    path: &Path,
+    phase: &dyn Fn(u8),
+) -> anyhow::Result<(AepSource, Vec<String>)> {
     // Effects BAE has are matched by the registries the effect crates
     // published (as when opening an `.aep`).
     let effects = ae_effect_lookup(&bae_app::Resources::default());
-    write_aep_with(what, source, without, path, effects)
+    write_aep_with(what, source, without, path, effects, phase)
 }
 
 /// An animation preset (`.ffx`) of `what`, and what of it no AE preset can have,
@@ -176,7 +204,7 @@ pub fn write_aep(
 pub fn write_preset(
     what: bae_motion::preset_save::ToWrite,
 ) -> Result<(Vec<u8>, Vec<String>), String> {
-    let effects = AppEffects(ae_effect_lookup(&bae_app::Resources::default()));
+    let effects = AppEffects::new(ae_effect_lookup(&bae_app::Resources::default()));
     let mut model = aep::with_ids(what.doc, None);
     {
         let fonts = bae_text::system_fonts();
@@ -213,22 +241,65 @@ pub fn write_older_copy(
     path: &Path,
     to: aep::Older,
 ) -> anyhow::Result<Vec<String>> {
-    let effects = ae_effect_lookup(&bae_app::Resources::default());
-    write_older_with(what, source, without, path, to, effects)
+    let (whole, copy) = for_older(what, source, without, path, to, &|_| {})?;
+    whole.write_luts(path)?;
+    let (_, notes) = whole.save(path, source, &copy.bytes, Destination::Project(None))?;
+    Ok(notes)
 }
 
-fn write_older_with(
+/// A desktop copy, including one requested while another save is running.
+/// The file name was free when picked, but may be in use by now.
+pub fn write_ae_copy(
+    what: Saving<'_>,
+    source: Option<&AepSource>,
+    without: bool,
+    path: &Path,
+    to: Option<aep::Older>,
+    phase: &dyn Fn(u8),
+) -> anyhow::Result<Vec<String>> {
+    // Avoid creating side files for an occupied name. The final write also
+    // requires a new file, in case the name is taken during encoding.
+    if path.try_exists()? {
+        return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+            .with_context(|| path.display().to_string());
+    }
+    let whole = if let Some(to) = to {
+        let (mut whole, copy) = for_older(what, source, without, path, to, phase)?;
+        whole.bytes = copy.bytes;
+        whole
+    } else {
+        let effects = AppEffects::new(ae_effect_lookup(&bae_app::Resources::default()));
+        made(what, source, without, path, &effects, phase)?
+    };
+    whole.write_luts(path)?;
+    let (_, notes) = whole.save(path, source, &whole.bytes, Destination::Copy)?;
+    Ok(saved_notes(notes, whole.anew, source.map(AepSource::path)))
+}
+
+/// Explicit Save As 25.x, or Save of that project until it is closed.
+pub fn write_aep_25(
+    what: Saving<'_>,
+    source: Option<&AepSource>,
+    without: bool,
+    path: &Path,
+    phase: &dyn Fn(u8),
+) -> anyhow::Result<(AepSource, Vec<String>)> {
+    let (whole, copy) = for_older(what, source, without, path, aep::Older::V25, phase)?;
+    commit_aep(whole, source, path, Some(copy))
+}
+
+fn for_older(
     what: Saving<'_>,
     source: Option<&AepSource>,
     without: bool,
     path: &Path,
     to: aep::Older,
-    effects: impl Fn(&str) -> Option<bae_model::EffectDef> + Sync,
-) -> anyhow::Result<Vec<String>> {
-    let effects = AppEffects(effects);
-    let made = |without| made(what, source, without, path, &effects);
+    phase: &dyn Fn(u8),
+) -> anyhow::Result<(Made, OlderFile)> {
+    let effects = AppEffects::new(ae_effect_lookup(&bae_app::Resources::default()));
+    let made = |without| made(what, source, without, path, &effects, phase);
     // What no AE file can have is asked about together with what this one cannot.
-    let (mut lines, whole) = match made(without) {
+    let (mut lines, mut whole) = match made(false) {
         Ok(whole) => (Vec::new(), whole),
         Err(error) => match error.downcast_ref::<AeRefused>().map(|r| &r.without) {
             Some(Some(lines)) => (lines.clone(), made(true)?),
@@ -237,7 +308,6 @@ fn write_older_with(
     };
     let (mut bytes, lost) = aep::for_older(&whole.bytes, to)?;
     aep::reconcile_render_queue(Some(&whole.bytes), &whole.model, &mut bytes)?;
-    let mut notes = whole.notes.clone();
     let kept = |one: &&aep::NotThere| one.what == aep::Newer::MeshKept;
     if lost.iter().any(|one| kept(&one)) {
         let places = lost
@@ -245,7 +315,7 @@ fn write_older_with(
             .filter(kept)
             .map(|one| (one.place.clone(), String::new()));
         let places = grouped_lines(places, 1, REFUSED_PLACES).concat();
-        notes.push(
+        whole.notes.push(
             tr("The 3D meshes are in the copy as After Effects 2026 leaves them there; nobody has seen yet whether After Effects {version} opens it: {places}")
                 .replace("{version}", to.name())
                 .replace("{places}", places.trim_start_matches(": ")),
@@ -253,6 +323,14 @@ fn write_older_with(
     }
     let lost = lost.iter().filter(|one| !kept(one));
     lines.extend(lost.map(|one| (one.place.clone(), newer_text(one.what))));
+    let omitted = lines.clone();
+    if to == aep::Older::V25
+        && let Some(previous) = source
+            .filter(|s| same_path(&s.path, path))
+            .and_then(|s| s.saved_25.as_ref())
+    {
+        newly_omitted(&mut lines, &previous.omitted);
+    }
     if !without && !lines.is_empty() {
         let head = tr("After Effects {version} has no place for these:");
         let list = grouped_lines(lines.iter().cloned(), REFUSED_LINES, REFUSED_PLACES);
@@ -274,9 +352,22 @@ fn write_older_with(
     if let Some(missing) = missing {
         return Err(not_whole(&missing).into());
     }
-    whole.write_luts(path)?;
-    whole.save(path, source, &bytes, None, &mut notes)?;
-    Ok(notes)
+    Ok((whole, OlderFile { bytes, omitted }))
+}
+
+/// Even a second occurrence at the same place is a new omission.
+fn newly_omitted(lines: &mut Vec<(String, String)>, previous: &[(String, String)]) {
+    let mut known = std::collections::HashMap::new();
+    for line in previous {
+        *known.entry(line).or_insert(0usize) += 1;
+    }
+    lines.retain(|line| match known.get_mut(line) {
+        Some(count) if *count > 0 => {
+            *count -= 1;
+            false
+        }
+        _ => true,
+    });
 }
 
 /// [`write_older_copy`] when nobody is asked: what an AE project of that version cannot
@@ -354,35 +445,57 @@ fn write_aep_with(
     without: bool,
     path: &Path,
     effects: impl Fn(&str) -> Option<bae_model::EffectDef> + Sync,
+    phase: &dyn Fn(u8),
 ) -> anyhow::Result<(AepSource, Vec<String>)> {
-    let made = made(what, source, without, path, &AppEffects(effects))?;
+    let made = made(
+        what,
+        source,
+        without,
+        path,
+        &AppEffects::new(effects),
+        phase,
+    )?;
+    commit_aep(made, source, path, None)
+}
+
+fn commit_aep(
+    made: Made,
+    source: Option<&AepSource>,
+    path: &Path,
+    saved_25: Option<OlderFile>,
+) -> anyhow::Result<(AepSource, Vec<String>)> {
     made.write_luts(path)?;
     let source = source.filter(|s| aep::is_aep(&s.bytes));
     let expected = source
         .filter(|s| same_path(&s.path, path))
-        .map(|s| s.bytes.as_slice());
-    let mut notes = made.notes.clone();
-    let backup = made.save(path, source, &made.bytes, expected, &mut notes)?;
-    if made.anew
-        && let Some(old) = backup.as_deref().or(source.map(|s| s.path.as_path()))
-    {
-        let old = old.file_name().unwrap_or(old.as_os_str());
-        notes.push(
-            tr("Saved. The AE project was written anew this time: what BAE does not know of the old file is only in “{file}”.")
-                .replace("{file}", &old.to_string_lossy()),
-        );
-    }
+        .map(AepSource::on_disk);
+    let bytes = saved_25.as_ref().map_or(&made.bytes, |s| &s.bytes);
+    let (backup, notes) = made.save(path, source, bytes, Destination::Project(expected))?;
+    let old = backup.as_deref().or(source.map(AepSource::path));
+    let notes = saved_notes(notes, made.anew, old);
     let saved = AepSource {
         path: path.to_owned(),
         bytes: made.bytes,
         model: made.model,
         older: None,
+        saved_25,
         found: match source {
             Some(source) if source.is_beside(path) => source.found.clone(),
             _ => Default::default(),
         },
     };
     Ok((saved, notes))
+}
+
+fn saved_notes(mut notes: Vec<String>, anew: bool, old: Option<&Path>) -> Vec<String> {
+    if anew && let Some(old) = old {
+        let old = old.file_name().unwrap_or(old.as_os_str());
+        notes.push(
+            tr("Saved. The AE project was written anew this time: what BAE does not know of the old file is only in “{file}”.")
+                .replace("{file}", &old.to_string_lossy()),
+        );
+    }
+    notes
 }
 
 /// A project as an AE file, not written yet.
@@ -398,22 +511,30 @@ struct Made {
     anew: bool,
 }
 
+/// Copies must still have a free destination when they reach the disk.
+enum Destination<'a> {
+    Project(Option<&'a [u8]>),
+    Copy,
+}
+
 impl Made {
     fn save(
         &self,
         path: &Path,
         source: Option<&AepSource>,
         bytes: &[u8],
-        expected: Option<&[u8]>,
-        notes: &mut Vec<String>,
-    ) -> anyhow::Result<Option<PathBuf>> {
+        destination: Destination<'_>,
+    ) -> anyhow::Result<(Option<PathBuf>, Vec<String>)> {
         use aep::QueueChange;
+        let mut notes = self.notes.clone();
         // In-place saves already back up the exact input. For Save As,
         // the destination's previous bytes may be a different project.
-        let extra = if self.queue == QueueChange::Unreadable && expected.is_none() {
+        let extra = if self.queue == QueueChange::Unreadable
+            && !matches!(destination, Destination::Project(Some(_)))
+        {
             let recovered;
             let old = if let Some(s) = source {
-                &s.bytes
+                s.on_disk()
             } else {
                 recovered = aep::with_original_queue(&self.model, bytes.to_vec())?;
                 &recovered
@@ -422,8 +543,11 @@ impl Made {
         } else {
             None
         };
-        let backup =
-            aep::save_aep(path, bytes, expected).with_context(|| path.display().to_string())?;
+        let backup = match destination {
+            Destination::Copy => aep::save_aep_copy(path, bytes).map(|()| None),
+            Destination::Project(expected) => aep::save_aep(path, bytes, expected),
+        }
+        .with_context(|| path.display().to_string())?;
         match self.queue {
             QueueChange::Removed(n) => notes.push(
                 tr("Removed {count} render queue items whose compositions were deleted.")
@@ -439,7 +563,7 @@ impl Made {
             }
             QueueChange::Kept => {}
         }
-        Ok(backup)
+        Ok((backup, notes))
     }
 
     /// The files the project at `path` needs beside it.
@@ -460,7 +584,9 @@ fn made(
     without: bool,
     path: &Path,
     effects: &AppEffects<impl Fn(&str) -> Option<bae_model::EffectDef> + Sync>,
+    phase: &dyn Fn(u8),
 ) -> anyhow::Result<Made> {
+    phase(1);
     let Saving {
         stage,
         base_dir,
@@ -504,9 +630,11 @@ fn made(
     let mut written = None;
     // The file as it is opened again, where it is another one.
     let mut back = None;
+    phase(2);
     let mut bytes = match source {
         Some(prev)
             if prev.older.is_none()
+                && prev.saved_25.is_none()
                 && prev.model.prims == model.prims
                 && prev.model.report.unsupported == model.report.unsupported
                 && !(aep::only_first_frames(&prev.bytes, &model).iter())
@@ -603,6 +731,7 @@ fn made(
             }
         }
     };
+    phase(3);
     // What BAE wrote before 0.2 opens in AE once saved again.
     if let Some(mended) = aep::mended(&bytes) {
         bytes = mended;
@@ -649,6 +778,33 @@ fn made(
             tr("Saved. The folders of these image sequences could not be read, so the AE file has only their first frame. Save once more when they can: {files}")
                 .replace("{files}", &names.join(", ")),
         );
+    }
+    let failed = effects.unanswered.lock().unwrap();
+    if !failed.is_empty() {
+        let names = failed.iter().cloned().collect::<Vec<_>>().join(", ");
+        // Only instances without private data need the default-state query.
+        // A second instance of the same effect may already have saved data.
+        notes.push(plug_in_note(&names, false));
+        let mut kept = std::collections::BTreeSet::new();
+        for path in stage.traverse() {
+            if let Some(effect) = stage.prim(&path)
+                && effect.is_a(&bae_model::PrimType::EFFECT)
+                && matches!(
+                    effect.value(bae_model::effect::STATE_ATTR),
+                    Some(bae_model::Value::Bytes(_))
+                )
+                && let Some(name) = effect.value("match_name").and_then(|v| v.as_str())
+                && failed.contains(name)
+            {
+                kept.insert(name.to_owned());
+            }
+        }
+        if !kept.is_empty() {
+            notes.push(plug_in_note(
+                &kept.into_iter().collect::<Vec<_>>().join(", "),
+                true,
+            ));
+        }
     }
     Ok(Made {
         queue,
@@ -791,11 +947,40 @@ pub fn each_text(
 /// BAE's effect definitions (the registries the effect crates published),
 /// and the names AE shows for each of its effects that is not renamed (in
 /// English and in Chinese).
-struct AppEffects<F>(F);
+struct AppEffects<F> {
+    lookup: F,
+    unanswered: std::sync::Mutex<std::collections::BTreeSet<String>>,
+}
+
+impl<F> AppEffects<F> {
+    fn new(lookup: F) -> Self {
+        Self {
+            lookup,
+            unanswered: Default::default(),
+        }
+    }
+
+    fn state_or_keep<E>(
+        &self,
+        name: &str,
+        ask: impl FnOnce() -> Result<Option<Vec<u8>>, E>,
+    ) -> Option<Vec<u8>> {
+        if self.unanswered.lock().unwrap().contains(name) {
+            return None;
+        }
+        match ask() {
+            Ok(state) => state,
+            Err(_) => {
+                self.unanswered.lock().unwrap().insert(name.to_owned());
+                None
+            }
+        }
+    }
+}
 
 impl<F: Fn(&str) -> Option<bae_model::EffectDef>> aep::EffectDefs for AppEffects<F> {
     fn def(&self, match_name: &str) -> Option<bae_model::EffectDef> {
-        (self.0)(match_name)
+        (self.lookup)(match_name)
     }
     fn default_names(&self, match_name: &str) -> Vec<String> {
         bae_catalog::ae_effects()
@@ -813,7 +998,9 @@ impl<F: Fn(&str) -> Option<bae_model::EffectDef>> aep::EffectDefs for AppEffects
     fn new_state(&self, match_name: &str) -> Option<Vec<u8>> {
         // (Read by now, wherever the scan is.)
         self.def(match_name)?;
-        bae_aex::effect::dialog::new_state(match_name)
+        self.state_or_keep(match_name, || {
+            bae_aex::effect::dialog::try_new_state(match_name)
+        })
     }
     fn as_ae_keeps(
         &self,
@@ -825,6 +1012,15 @@ impl<F: Fn(&str) -> Option<bae_model::EffectDef>> aep::EffectDefs for AppEffects
             a.value.clone().filter(|_| a.keyframes.is_empty())
         })
     }
+}
+
+fn plug_in_note(names: &str, existing: bool) -> String {
+    let text = if existing {
+        tr("No reply from {names}. Existing plug-in data was kept.")
+    } else {
+        tr("No reply from {names}. New plug-in data was not written. Save again to include it.")
+    };
+    text.replace("{names}", names)
 }
 
 /// Asks the plug-ins of the effects that have nothing of their plug-in's own
@@ -1148,9 +1344,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unreadable_render_queue_keeps_a_backup_and_saves_the_edit() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("Test.aep");
+    fn a_new_effect_must_not_claim_to_have_kept_private_data() {
+        let missing = plug_in_note("Probe", false);
+        assert!(missing.contains("Probe"));
+        assert_ne!(missing, plug_in_note("Probe", true));
+    }
+
+    #[test]
+    fn an_unanswered_state_request_is_not_repeated_for_every_layer() {
+        let effects = AppEffects::new(());
+        assert_eq!(effects.state_or_keep("Slow", || Err(())), None);
+        assert_eq!(
+            effects.state_or_keep::<()>("Slow", || panic!("retried")),
+            None
+        );
+        assert_eq!(effects.state_or_keep::<()>("Empty", || Ok(None)), None);
+        assert_eq!(effects.unanswered.lock().unwrap().len(), 1);
+        let next = AppEffects::new(());
+        assert_eq!(
+            next.state_or_keep::<()>("Slow", || Ok(Some(vec![7]))),
+            Some(vec![7])
+        );
+    }
+
+    fn unreadable_queue() -> Vec<u8> {
         let mut bytes = Vec::new();
         let file = include_bytes!("../../bae-interop-ae/tests/aep/t2.aep.gz");
         let mut packed = flate2::read::GzDecoder::new(&file[..]);
@@ -1158,6 +1375,60 @@ mod tests {
         let q = bytes.windows(4).position(|s| s == b"LRdr").unwrap();
         let h = q + bytes[q..].windows(4).position(|s| s == b"lhd3").unwrap();
         bytes[h + 19] = 1; // One record claimed, no LItm pair.
+        bytes
+    }
+
+    #[test]
+    fn unreadable_render_queue_in_copies_retains_the_original_and_never_replaces_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Source.aep");
+        let bytes = unreadable_queue();
+        std::fs::write(&path, &bytes).unwrap();
+        let (opened, (source, _)) = load_ae(&path, &|_| None).unwrap();
+        let what = Saving::of(&opened.project, None);
+        for (name, to) in [("Current", None), ("Older", Some(aep::Older::V25))] {
+            let copy = dir.path().join(format!("{name}.aep"));
+            let save = || write_ae_copy(what, Some(&source), true, &copy, to, &|_| {});
+            let notes = save().unwrap();
+            let backups = || {
+                std::fs::read_dir(dir.path())
+                    .unwrap()
+                    .flatten()
+                    .filter(|e| {
+                        e.file_name()
+                            .to_string_lossy()
+                            .starts_with(&format!("{name}.BAE-Queue-"))
+                    })
+                    .map(|e| e.path())
+                    .collect::<Vec<_>>()
+            };
+            let original = backups();
+            assert_eq!(original.len(), 1);
+            assert_eq!(std::fs::read(&original[0]).unwrap(), bytes);
+            assert!(
+                notes
+                    .iter()
+                    .any(|n| n.contains(&*original[0].to_string_lossy()))
+            );
+            let copy_bytes = std::fs::read(&copy).unwrap();
+            assert_eq!(aep::older(&copy_bytes).as_deref(), to.map(|_| "25.6"));
+            std::fs::write(&copy, b"Other file").unwrap();
+            assert!(save().is_err());
+            assert_eq!(std::fs::read(&copy).unwrap(), b"Other file");
+            assert_eq!(backups(), original);
+        }
+        let (saved, notes) = write_aep_25(what, Some(&source), true, &path, &|_| {}).unwrap();
+        assert!(notes.iter().any(|n| n.contains(".aep")));
+        assert_eq!(std::fs::read(&path).unwrap(), saved.on_disk());
+        assert_ne!(saved.on_disk(), saved.bytes);
+        write_aep_25(what, Some(&saved), true, &path, &|_| {}).unwrap();
+    }
+
+    #[test]
+    fn unreadable_render_queue_keeps_a_backup_and_saves_the_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Test.aep");
+        let bytes = unreadable_queue();
         std::fs::write(&path, &bytes).unwrap();
         let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
         let (mut opened, (source, _)) = load_ae(&path, &defs).unwrap();
@@ -1384,7 +1655,7 @@ mod tests {
         // AE always has a colour there; nobody picked it.
         assert_eq!(param("neutral", 1017), Some(Value::Bool(false)));
         // A new project of it.
-        let effects = AppEffects(defs);
+        let effects = AppEffects::new(defs);
         let model = export::export(stage, &Default::default());
         let left_out = aep::unwritable(&model, &effects);
         let left_out: Vec<String> = left_out.iter().map(|i| i.to_string()).collect();
@@ -1498,7 +1769,7 @@ mod tests {
         }
 
         // A new project of it: all is there again.
-        let app = AppEffects(defs);
+        let app = AppEffects::new(defs);
         let model = export::export(&stage, &Default::default());
         let left_out = aep::unwritable(&model, &app);
         let left_out: Vec<String> = left_out.iter().map(|i| i.to_string()).collect();
@@ -1661,6 +1932,7 @@ mod tests {
                 .unwrap();
             let source = AepSource {
                 older: None,
+                saved_25: None,
                 found: Default::default(),
                 path: file,
                 model: export::export(&project.stage, &Default::default()),
@@ -1964,7 +2236,15 @@ mod tests {
             (opened.project, Some(source))
         };
         let write = |project: &Project, source: Option<&AepSource>, file: &Path| {
-            write_aep_with(Saving::of(project, None), source, false, file, defs).unwrap()
+            write_aep_with(
+                Saving::of(project, None),
+                source,
+                false,
+                file,
+                defs,
+                &|_| {},
+            )
+            .unwrap()
         };
         let effect_of = |stage: &Stage, layer: &str| {
             let comp = &bae_motion::query::comps(stage)[0];
@@ -2281,6 +2561,77 @@ mod tests {
             let opened = &opened.project.stage;
             assert_eq!(layers(&again.project.stage), layers(opened));
         }
+    }
+
+    #[test]
+    fn desktop_ae_copy_does_not_replace_a_late_arrival() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Source.aep");
+        let fixture = include_bytes!("../../bae-interop-ae/tests/aep/t2.aep.gz");
+        let mut bytes = Vec::new();
+        let mut packed = flate2::read::GzDecoder::new(&fixture[..]);
+        std::io::Read::read_to_end(&mut packed, &mut bytes).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        let (opened, (source, _)) = load_ae(&file, &|_| None).unwrap();
+        let what = Saving::of(&opened.project, None);
+        for (name, to, version) in [
+            ("Current.aep", None, None),
+            ("Older.aep", Some(aep::Older::V25), Some("25.6")),
+        ] {
+            let path = dir.path().join(name);
+            let save = || write_ae_copy(what, Some(&source), false, &path, to, &|_| {});
+            save().unwrap();
+            let copy = std::fs::read(&path).unwrap();
+            assert_eq!(aep::older(&copy).as_deref(), version);
+            let error = save().unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<std::io::Error>().unwrap().kind(),
+                std::io::ErrorKind::AlreadyExists
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), copy);
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    }
+
+    #[test]
+    fn save_25_only_asks_about_new_omissions_and_preserves_the_26_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Meshes.aep");
+        let fixture = include_bytes!("../../bae-interop-ae/tests/aep/meshes.aep.gz");
+        let mut bytes = Vec::new();
+        let mut packed = flate2::read::GzDecoder::new(&fixture[..]);
+        std::io::Read::read_to_end(&mut packed, &mut bytes).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
+        let (opened, (source, _)) = load_ae(&file, &defs).unwrap();
+        let what = Saving::of(&opened.project, None);
+        let save =
+            |source: &AepSource, allow| write_aep_25(what, Some(source), allow, &file, &|_| {});
+        let error = save(&source, false).err().unwrap();
+        assert!(
+            error
+                .downcast_ref::<AeRefused>()
+                .unwrap()
+                .text
+                .contains("Invert Slice")
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        let (saved, _) = save(&source, true).unwrap();
+        let old = &saved.saved_25.as_ref().unwrap().omitted;
+        let mut more = old.clone();
+        more.push(old[0].clone());
+        more.push(("New layer".into(), "New effect".into()));
+        newly_omitted(&mut more, old);
+        assert_eq!(
+            more,
+            [old[0].clone(), ("New layer".into(), "New effect".into())]
+        );
+        let (again, _) = save(&saved, false).unwrap();
+        assert_eq!(aep::older(again.on_disk()).as_deref(), Some("25.6"));
+        assert!(aep::older(&again.bytes).is_none());
+        std::fs::write(&file, b"external").unwrap();
+        assert!(save(&again, false).is_err());
+        assert_eq!(std::fs::read(file).unwrap(), b"external");
     }
 
     /// Changes that cannot be put into the AE file: the project is written

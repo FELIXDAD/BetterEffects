@@ -45,10 +45,10 @@ DPX、AVI、AIFF、MP3 在菜单里是灰的，现在还不能导出。要 AVI �
 
 | | 直接能用 | 要先装解码组件 |
 | --- | --- | --- |
-| 视&NoBreak;频 | mp4、mov 里的 H.264、H.265、ProRes、QuickTime 动画；GIF、动态 WebP | MKV、WebM、AVI、MXF、FLV、WMV、MPG、TS；AV1、VP9、DNxHR、CineForm、MJPEG |
-| 图&NoBreak;片 | PNG、JPG、TIFF、PSD、EXR、HDR；TGA、BMP（0.2.7 起） | |
+| 视&NoBreak;频 | mp4、mov 里的 H.264、H.265、ProRes、QuickTime 动画；GIF、动态 WebP | MKV、WebM、AVI、MXF、FLV、WMV、MPG、TS、M2T；AV1、VP9、DNxHR、CineForm、MJPEG |
+| 图&NoBreak;片 | PNG、JPG、TIFF、PSD、EXR（含 MXR、SXR）、HDR（含 RGBE、XYZE）、系统支持的 HEIC、HEIF 和 AVIF 静图；TGA、BMP（0.2.7 起） | |
 | 矢&NoBreak;量 | AI、PDF、SVG（导入为形状图层） | |
-| 声&NoBreak;音 | WAV、MP3、M4A、AAC、AIFF、FLAC、WMA | Ogg、Opus、杜比（AC-3） |
+| 声&NoBreak;音 | WAV、BWF、MP3、M4A、AAC、AIFF、FLAC、WMA | Ogg、Opus、杜比（AC-3） |
 | 三&NoBreak;维 | glTF、GLB、OBJ、FBX | |
 | 数&NoBreak;据 | JSON、CSV | |
 | 工&NoBreak;程 | `.aep`、`.mogrt`、`.bae`、`.baez` | |
@@ -67,7 +67,8 @@ Windows 上常见的 H.264 4:2:0 8 位视频优先用系统解码。H.264 4:2:2 
 ## 素材打不开
 
 - **提示要解码组件**：点“下载”，装好以后画面自己出来，工程不用重开。
-- **iPhone 照片（HEIC）、相机 RAW 照片**：现在还不能读。照片转成 JPG 或 PNG。
+- **手机照片**用系统解码，取主图，按 8 位静图导入。Windows 读不了 HEIC、HEIF 时，在 Microsoft Store 检查“HEIF 图像扩展”和“HEVC 视频扩展”。AVIF 需要“HEIF 图像扩展”和“AV1 视频扩展”，也能用已装的解码组件。Mac 遇到系统不支持的照片，可先转成 PNG。
+- **相机 RAW 照片**暂时不能读。照片转成 JPG 或 PNG。
 - **R3D、BRAW、ARRIRAW**：读不了，先用厂家的软件转成 ProRes。
 - **动态 WebP** 导入一次完整动画，保留每帧的停留时间。文件把某帧时长写为零时，这一帧显示 0.1 秒。
 - **一边超过 16384 像素的长图**：先缩小或者切成几段。

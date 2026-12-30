@@ -67,6 +67,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "无法将效果应用于灯或摄像机。",
     ),
     ("Effect", "效果"),
+    ("GPU Accelerated", "GPU 加速"),
     ("Effects & Presets", "效果和预设"),
     ("Search", "搜索"),
     ("Scanning…", "正在扫描…"),

@@ -683,9 +683,16 @@ impl AexEffect {
 /// count on it when it is opened. `None` when it keeps nothing. Waits for the
 /// plug-in, the first time.
 pub fn new_state(name: &str) -> Option<Vec<u8>> {
-    let fx = find(name)?;
+    try_new_state(name).ok().flatten()
+}
+
+/// Distinguish a failed query from an effect that keeps no private data.
+pub fn try_new_state(name: &str) -> Result<Option<Vec<u8>>, RunnerError> {
+    let Some(fx) = find(name) else {
+        return Ok(None);
+    };
     if let Some(state) = fx.new_state.get() {
-        return state.clone();
+        return Ok(state.clone());
     }
     let instance = bae_render::RenderEffect {
         path: PrimPath::root(),
@@ -722,11 +729,11 @@ pub fn new_state(name: &str) -> Option<Vec<u8>> {
     match asked {
         Ok(result) => {
             let state = result.kept.map(|KeptData(data)| data);
-            fx.new_state.get_or_init(|| state).clone()
+            Ok(fx.new_state.get_or_init(|| state).clone())
         }
         Err(e) => {
             tracing::warn!("what plug-in {name} keeps of a new effect is not known: {e}");
-            None
+            Err(e)
         }
     }
 }

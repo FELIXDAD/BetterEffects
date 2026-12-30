@@ -202,8 +202,9 @@ pub struct Dialogs {
     pub light: LightSettingsMemory,
     /// Pre-compose options.
     pub precompose: PrecomposeMemory,
-    /// File ▸ Import ▸ AE Project: the report being worked out.
-    pub(crate) ae_report: Option<ae_import::Pending>,
+    /// File ▸ Open Project: the report displayed after any missing-font warnings.
+    pub(crate) ae_report: Option<Box<bae_interop_ae::ImportReport>>,
+    pub(crate) ae_import: Option<ae_import::Batch>,
     /// The paint tools' warning was shown this session (AE: Once Per Session).
     pub(crate) layer_panel_tools_warned: bool,
     /// Its Never Again (remembered across runs).
@@ -245,6 +246,7 @@ impl SharedDialogs {
     pub fn is_open(&self) -> bool {
         let d = self.lock();
         d.open.is_some()
+            || d.ae_import.is_some()
             || !d.waiting.is_empty()
             || !d.decoder_queue.is_empty()
             || !d.photoshop_queue.is_empty()
@@ -850,7 +852,7 @@ impl bae_ui::DialogHost for MotionDialogs {
     }
 
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
-        if crate::import::locate::poll(ctx, cx) {
+        if ae_import::poll(ctx, cx) || crate::import::locate::poll(ctx, cx) {
             return;
         }
         crate::timeline::navigation::show(ctx, &crate::common::session(cx.resources));
@@ -881,7 +883,7 @@ impl bae_ui::DialogHost for MotionDialogs {
                 .or_else(|| d.frame_checks.next_notice())
                 .or_else(|| project_fonts::warning(&mut d.pending_fonts))
                 .or_else(|| missing_footage::warning(&mut d.pending_footage, ctx, cx))
-                .or_else(|| ae_import::ready(&mut d.ae_report))
+                .or_else(|| d.ae_report.take().map(Dialog::AeImportReport))
                 .or_else(|| {
                     d.decoder_queue
                         .pop_front()

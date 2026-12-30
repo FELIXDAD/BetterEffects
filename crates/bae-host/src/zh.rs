@@ -238,6 +238,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "已保存。这台电脑上没有这些字体，字体名照原样写进了 AE 文件：{fonts}。AE 里可能显示成别的字体。",
     ),
     (
+        "No reply from {names}. Existing plug-in data was kept.",
+        "{names} 没有回应，保留了已有的插件数据。",
+    ),
+    (
+        "No reply from {names}. New plug-in data was not written. Save again to include it.",
+        "{names} 没有回应，它的内部数据没写进去，再存一次就好。",
+    ),
+    (
         "Saved. The AE project was written anew this time: what BAE does not know of the old file is only in “{file}”.",
         "已保存。这次是整份重写的：原来文件里 BAE 不认识的内容只在“{file}”里。",
     ),

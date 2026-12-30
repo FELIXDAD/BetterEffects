@@ -1274,6 +1274,20 @@ pub fn back_up_aep(path: &Path, old: &[u8]) -> io::Result<PathBuf> {
 /// is gone (deleted, moved, renamed), the project is written there again, as After Effects
 /// 26.2.1 does, and those bytes are the backup. The folder is left as it was if it fails.
 pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Result<Option<PathBuf>> {
+    save_at(path, bytes, expected, false)
+}
+
+/// A copy must not replace a file created while its write was queued.
+pub fn save_aep_copy(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    save_at(path, bytes, None, true).map(|_| ())
+}
+
+fn save_at(
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<&[u8]>,
+    copy: bool,
+) -> io::Result<Option<PathBuf>> {
     body(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1295,9 +1309,14 @@ pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Resul
         bae_model::durable::sync_file(&file)?;
         drop(file);
         match fs::symlink_metadata(path) {
+            Ok(_) if copy => Err(io::ErrorKind::AlreadyExists.into()),
             Ok(meta) => {
                 if !meta.is_file() {
                     return Err(io::Error::other("the destination is not a regular file"));
+                }
+                // On Unix a writable parent permits renaming over a read-only file.
+                if meta.permissions().readonly() {
+                    return Err(io::ErrorKind::PermissionDenied.into());
                 }
                 let old = fs::read(path)?;
                 if expected.is_some_and(|original| original != old) {

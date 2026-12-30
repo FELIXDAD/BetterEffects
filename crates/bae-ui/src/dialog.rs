@@ -1194,13 +1194,14 @@ fn choice_dropdown(
         .stroke(Stroke::new(1.0, MENU_BORDER))
         .corner_radius(GROUP_RADIUS)
         .inner_margin(egui::Margin::symmetric(0, MENU_PAD as i8));
-    egui::Popup::menu(&resp)
-        .id(id)
-        .gap(6.0)
-        .frame(frame)
-        .width(width - 2.0)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
+    crate::native_menu::show_popup(
+        egui::Popup::menu(&resp)
+            .id(id)
+            .gap(6.0)
+            .frame(frame)
+            .width(width - 2.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+        &mut |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let mut filter = String::new();
             // The search field owns Enter while the menu is open. Do not OK the dialog.
@@ -1298,7 +1299,8 @@ fn choice_dropdown(
                     row.on_hover_text(*reason);
                 }
             }
-        });
+        },
+    );
     if let Some(i) = picked {
         egui::Popup::close_id(ui.ctx(), id);
         if i != *selected {
