@@ -52,5 +52,9 @@ fn advanced_lightning(input_color: vec4f, px: BaePixel) -> vec4f {
     let a = core*params.core_opacity*0.01*(1.0-obstacle);
     let g = glow*select(1.0-obstacle,1.0,params.main_core_collisions_only!=0u);
     let light = vec4f(params.core_color.rgb*a+params.glow_color.rgb*g*(1.0-a),a+g*(1.0-a));
-    return light+select(vec4f(0),src*(1.0-light.a),params.composite_on_original!=0u);
+    if params.composite_on_original!=0u {
+        // Add light to the original color without expanding the layer matte.
+        return bae_depth_clamp(vec4f(src.rgb+light.rgb*src.a,src.a));
+    }
+    return light;
 }
