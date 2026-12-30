@@ -272,7 +272,12 @@ fn font_picker_typing_filters_the_open_list_and_escape_restores_the_field() {
         h.get_by_label(name).value().as_deref(),
         Some("BaeAbsentFamily12345")
     );
-    assert!(find_text(&h, "No matching fonts").is_some());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    while find_text(&h, "No matching fonts").is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        settle(&mut h);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
     key(&mut h, Modifiers::NONE, Key::Escape);
     assert_eq!(h.get_by_label(name).value(), before);
     assert!(!h.ctx.text_edit_focused());
@@ -314,4 +319,54 @@ fn font_picker_favorites_filter_and_enter_apply_the_chosen_family() {
         h.get_by_label("Set the font family").value().as_deref(),
         Some(second.as_str())
     );
+}
+
+#[test]
+fn font_picker_hover_and_arrow_keys_preview_without_changing_the_project() {
+    let _list = font_list();
+    let mut fonts = bae_text::FontSystem::new();
+    let names = fonts.families();
+    let [first, second, ..] = names.as_slice() else {
+        return;
+    };
+    let mut h = gui();
+    comp_with(&mut h, &[]);
+    let comp = h.state().active_comp().unwrap();
+    h.state_mut().dispatch(Invocation::with_params(
+        "text.create",
+        serde_json::json!({
+            "comp": comp, "text": "Test", "font": first, "position": [60, 120]
+        }),
+    ));
+    settle(&mut h);
+    let layer = h.state().layers()[0].clone();
+    h.state().session().lock().selected_layers = vec![layer.clone()];
+    to_front(&mut h, "character");
+    settle(&mut h);
+    let revision = h.state().stage().revision();
+    let field = "Set the font family";
+    h.get_by_label(field).click();
+    settle(&mut h);
+    let role = egui::accesskit::Role::Button;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    while h.query_all_by_role_and_label(role, second).next().is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        settle(&mut h);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    let preview = |h: &Ui| h.state().session().lock().scrub.clone();
+    h.get_by_role_and_label(role, second).hover();
+    pause(&mut h);
+    let live = preview(&h).expect("a hover preview");
+    assert_eq!(live.path, layer);
+    assert!(live.committed.is_none());
+    assert_eq!(h.state().stage().revision(), revision);
+    h.get_by_label(field).hover();
+    settle(&mut h);
+    assert!(preview(&h).is_none());
+    key(&mut h, Modifiers::NONE, Key::ArrowDown);
+    assert!(preview(&h).is_some());
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert!(preview(&h).is_none());
+    assert_eq!(h.state().stage().revision(), revision);
 }

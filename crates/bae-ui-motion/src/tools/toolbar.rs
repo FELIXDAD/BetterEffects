@@ -457,7 +457,19 @@ impl AeToolbar {
                 snapping(ui, &mut o);
                 auto_open(ui, cx, &mut o);
             }
-            Group::Type | Group::Brush | Group::CloneStamp | Group::Eraser => {
+            Group::Type => {
+                let selection = crate::ae_panels::text_menu::Selection::read(cx);
+                let font = selection
+                    .styles()
+                    .character(|s| s.font.clone())
+                    .unwrap_or_default();
+                let id = ui.id().with("tools-font-family");
+                ui.add_enabled_ui(!bae_ui::ProjectReadOnly::of(cx.resources), |ui| {
+                    crate::ae_panels::character::font_menu::family_field(ui, id, cx, &font, 140.0);
+                });
+                auto_open(ui, cx, &mut o);
+            }
+            Group::Brush | Group::CloneStamp | Group::Eraser => {
                 auto_open(ui, cx, &mut o);
             }
             Group::Puppet => puppet_options(ui, cx, &session, tool, &selected, &mut o),
