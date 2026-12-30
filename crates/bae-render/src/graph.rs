@@ -6359,7 +6359,12 @@ impl Builder<'_, '_> {
                 // One that wants all there is for a single pixel does not say how far it
                 // reaches.
                 alls[i] = match shown.filter(|_| !effect.full_surface() && !measures) {
-                    Some(shown) => domain.union(&shown.intersect(&wide)),
+                    // (In steps: for a picture that shakes each frame would need textures of
+                    // another size, and those of the last ones are still there.)
+                    Some(shown) if !domain.contains(&shown) => {
+                        domain.union(&on_grid(shown.intersect(&wide), 64).intersect(&wide))
+                    }
+                    Some(_) => domain,
                     None => steady(all),
                 };
             }
