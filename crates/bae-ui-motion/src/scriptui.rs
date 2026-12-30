@@ -88,7 +88,7 @@ pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PanelFil
 /// How the ids of scripts' panels begin.
 const KEY: &str = "scriptui.";
 /// Those of the panels plug-ins bring. (The others go on with a file name in hexadecimal.)
-const PLUGGED: &str = "scriptui.market:";
+const PLUGGED: &str = "scriptui.market.";
 
 /// The panel of the script `<plug-in>/<script>`.
 pub fn plugged_key(id: &str) -> String {

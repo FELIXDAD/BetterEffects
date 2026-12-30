@@ -124,7 +124,7 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
                 "Open",
                 Invocation::with_params(
                     bae_ui::action::ids::OPEN_PANEL,
-                    json!({ "id": format!("scriptui.market:{id}/{}", script.id) }),
+                    json!({ "id": format!("scriptui.market.{id}/{}", script.id) }),
                 ),
             ),
             false => (
@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(panel.id, bae_ui::action::ids::OPEN_PANEL);
         assert_eq!(
             panel.params["id"],
-            "scriptui.market:com.example.tools/panel"
+            "scriptui.market.com.example.tools/panel"
         );
     }
 
