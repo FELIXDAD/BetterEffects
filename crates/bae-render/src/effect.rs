@@ -1289,8 +1289,8 @@ pub trait Effect: Send + Sync {
     }
 
     /// What of its input shows in `output`, for an effect that asks for all of it although it
-    /// could tell: how much has to be there of what an effect before it draws beyond the comp.
-    /// Default: not known.
+    /// could tell: how much has to be there of what an effect before it draws beyond the comp,
+    /// or far beyond its layer. Default: not known.
     fn shown_input(&self, _params: &EffectParams<'_>, _output: IRect) -> Option<IRect> {
         None
     }
@@ -1481,6 +1481,13 @@ pub trait Effect: Send + Sync {
     /// ([`EffectParams::scale`] is 1 here).
     fn moved(&self, _params: &EffectParams<'_>) -> Option<Moved> {
         None
+    }
+
+    /// As the first effect of an adjustment layer it gets what the layers below draw beyond the
+    /// comp, too, as far as it needs that. AE 26.2.1, measured effect by effect: Transform, blurs
+    /// and a glow do, and SmartFX plug-ins; the others see the comp alone.
+    fn reads_beyond_comp(&self) -> bool {
+        false
     }
 
     /// How much more than the comp shows of its layer the effect is asked to
