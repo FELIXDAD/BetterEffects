@@ -1,0 +1,90 @@
+name: Windows 11 native popups and single display restoration
+on:
+  push:
+    branches: ['tmp/icons-restore-win']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  window:
+    if: '!cancelled()'
+    runs-on: windows-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Measure all changes
+        if: '!cancelled()'
+        run: cargo xtask size --json size-report.json
+        continue-on-error: true
+      - name: Check single display full drag and restoration
+        if: '!cancelled()'
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python tools/windows/check_restore.py (Get-Content size-report.json | ConvertFrom-Json).binary after | Tee-Object -FilePath after.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: restore
+          path: |
+            floats/*/*.png
+            after.txt
+          retention-days: 7
+      - name: Save executable for Windows 11
+        if: '!cancelled()'
+        run: Copy-Item (Get-Content size-report.json | ConvertFrom-Json).binary .\bae.exe
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with:
+          name: windows-program
+          path: bae.exe
+          retention-days: 1
+  menus:
+    needs: window
+    if: '!cancelled()'
+    runs-on: windows-11-arm
+    timeout-minutes: 48
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-program
+      - name: Record actual Windows edition and prepare the desktop
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { Set-DisplayResolution -Width 1920 -Height 1080 -Force }
+          python -m pip install pillow comtypes --quiet
+      - name: Menu theme - theme
+        if: '!cancelled()'
+        run: python tools/windows/desktop.py tools/windows/check_theme.py .\bae.exe theme
+      - name: Menu theme - light
+        if: '!cancelled()'
+        run: python tools/windows/desktop.py tools/windows/check_theme.py .\bae.exe light
+      - name: Menu theme - contrast
+        if: '!cancelled()'
+        run: python tools/windows/desktop.py tools/windows/check_theme.py .\bae.exe contrast
+      - name: Menu theme - save
+        if: '!cancelled()'
+        run: python tools/windows/desktop.py tools/windows/check_theme.py .\bae.exe save
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menus
+          path: native/*/*.png
+          retention-days: 7

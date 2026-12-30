@@ -203,6 +203,65 @@ fn animate_text_adds_an_animator_that_the_timeline_shows() {
 }
 
 #[test]
+fn blend_dropdown_keeps_all_groups_in_catalog_order() {
+    let node = crate::timeline::menus::catalog_entry("Layer", "Blending Mode").unwrap();
+    let crate::catalog::Node::Submenu(sub) = node else {
+        panic!()
+    };
+    let rows = crate::timeline::menus::modes_in(sub.children);
+    let modes: Vec<_> = rows
+        .iter()
+        .filter(|(_, key)| !key.is_empty())
+        .map(|(_, key)| key.as_str())
+        .collect();
+    assert_eq!(modes, bae_model::schema::BLEND_MODES);
+    let groups: Vec<_> = rows
+        .split(|(_, key)| key.is_empty())
+        .map(<[_]>::len)
+        .collect();
+    assert_eq!(groups, [3, 6, 7, 7, 5, 4, 4, 2]);
+    let mut layer_menu = crate::menus::items()
+        .into_iter()
+        .filter(|(_, item)| item.action == crate::actions::ids::BLENDING_MODE);
+    for (group, entries) in rows.split(|(_, key)| key.is_empty()).enumerate() {
+        for (title, token) in entries {
+            let (_, item) = layer_menu.next().unwrap();
+            assert_eq!(item.title, *title);
+            assert_eq!(item.params["mode"], token.as_str());
+            assert_eq!(item.levels.last().unwrap().group, group as i32);
+        }
+    }
+    assert!(layer_menu.next().is_none());
+}
+
+#[test]
+fn blend_dropdown_last_mode_is_clickable_in_the_second_column() {
+    let mut h = H::new();
+    h.ctx.all_styles_mut(|s| s.spacing.interact_size.y = 22.0);
+    let mut tl = h.bars();
+    show_modes(&mut h, &mut tl);
+    let (preserve, ..) = modes_cell(&tl, &h.layer);
+    h.painted_text = Some(Vec::new());
+    h.click(
+        &mut tl,
+        preserve.center() - vec2(52.0, 0.0),
+        Modifiers::NONE,
+    );
+    for _ in 0..3 {
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    }
+    let text = h.painted_text.as_ref().unwrap();
+    let row = |name| text.iter().find(|(t, _)| t == bae_ui::tr(name)).unwrap().1;
+    let last = row("Luminescent Premul");
+    assert!(last.left() > row("Dancing Dissolve").right());
+    assert!(last.bottom() < 800.0);
+    let r = h.click(&mut tl, last.center(), Modifiers::NONE);
+    h.apply(&r);
+    let mode = query::static_value(&h.stage.prim(&h.layer).unwrap(), "blend_mode");
+    assert_eq!(mode, Some(Value::Enum("luminescent_premul".into())));
+}
+
+#[test]
 fn blending_mode_menu_sets_and_steps_the_selected_layers() {
     use crate::actions::ids;
     let mut h = H::new();
@@ -1939,11 +1998,7 @@ fn a_dragged_layer_scrolls_the_list_and_lands_where_it_is_dropped() {
     assert!((place - expected).abs() <= 2.0, "{place}, not {expected}");
 }
 
-/// Return with an effect selected renames it in its row; where the layer is folded, though
-/// Effect Controls has the effect selected, it renames the layer (AE 26.2.1).
-#[test]
-fn return_renames_the_effect_whose_row_shows() {
-    let mut h = H::new();
+pub(super) fn slider(h: &mut H) -> PrimPath {
     let layer = h.layer.clone();
     h.reg = {
         let mut reg = CommandRegistry::with_builtins();
@@ -1964,7 +2019,16 @@ fn return_renames_the_effect_whose_row_shows() {
         reg
     };
     let params = json!({"layers": [layer], "match_name": "ADBE Slider Control"});
-    let effect = path(&h.run("effect.apply", params)["effects"][0]);
+    path(&h.run("effect.apply", params)["effects"][0])
+}
+
+/// Return with an effect selected renames it in its row; where the layer is folded, though
+/// Effect Controls has the effect selected, it renames the layer (AE 26.2.1).
+#[test]
+fn return_renames_the_effect_whose_row_shows() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    let effect = slider(&mut h);
     h.session().lock().select_effects(vec![effect.clone()]);
 
     let mut tl = TimelinePanel::default();

@@ -792,7 +792,8 @@ impl Outline<'_> {
                     label,
                     children,
                 } => {
-                    let expandable = !children.is_empty() || !id.ends_with("#contents");
+                    let expandable = !(children.is_empty()
+                        && (id.ends_with("#contents") || id.contains("#styles#")));
                     let open = expandable && is_open(id);
                     let kind = RowKind::Group {
                         id: id.clone(),
