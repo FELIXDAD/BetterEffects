@@ -3,7 +3,8 @@
 //! Composition / Delete buttons. Double-click a comp to open it; drag an item into
 //! the timeline or viewer to add it as a layer.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 
 use bae_anim::glam::DVec2;
 use bae_model::{LayerKind, PrimPath, PrimType, Stage, Time, Value};
@@ -183,7 +184,7 @@ pub(crate) fn item_size(stage: &Stage, item: &PrimPath) -> Option<(f64, f64)> {
 
 #[derive(Default)]
 pub struct ProjectPanel {
-    collapsed: HashSet<PrimPath>,
+    collapsed: Arc<BTreeSet<PrimPath>>,
     search: String,
     columns: Columns,
     /// User-defined order of movable (non-fixed) columns by English title.
@@ -286,7 +287,7 @@ struct RowsCache {
     files: u64,
     sort: Order,
     search: String,
-    collapsed: HashSet<PrimPath>,
+    collapsed: Arc<BTreeSet<PrimPath>>,
     rows: Vec<Row>,
 }
 
@@ -666,7 +667,7 @@ impl ProjectPanel {
         if cacheable
             && let Some(c) = self.rows_cache.borrow_mut().as_mut()
             && c.search == self.search
-            && c.collapsed == self.collapsed
+            && Arc::ptr_eq(&c.collapsed, &self.collapsed)
             && c.sort == self.sort
             && c.files == files
             && stage.holds_since(c.revision, shows)
@@ -1342,7 +1343,11 @@ impl Panel for ProjectPanel {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let panel_rect = ui.max_rect();
         let session = common::session(cx.resources);
-        session.lock().sync(cx.stage);
+        {
+            let mut s = session.lock();
+            s.sync(cx.stage);
+            self.collapsed.clone_from(&s.closed_folders);
+        }
         let stage = cx.stage;
         self.unavailable = crate::footage_status::FootageStatus::shared(ui.ctx()).items(
             stage,
@@ -1365,7 +1370,7 @@ impl Panel for ProjectPanel {
             && stage.has_prim(&item)
         {
             for folder in item.ancestors() {
-                self.collapsed.remove(&folder);
+                Arc::make_mut(&mut self.collapsed).remove(&folder);
             }
             self.search.clear();
             session.lock().selected_items = vec![item.clone()];
@@ -1751,9 +1756,9 @@ impl Panel for ProjectPanel {
                         icons::paint(p, tw, if open { Icon::ChevronDown } else { Icon::ChevronRight }, color::ICON);
                         if clicked.is_some_and(|pos| tw.contains(pos)) {
                             if open {
-                                self.collapsed.insert(row.path.clone());
+                                Arc::make_mut(&mut self.collapsed).insert(row.path.clone());
                             } else {
-                                self.collapsed.remove(&row.path);
+                                Arc::make_mut(&mut self.collapsed).remove(&row.path);
                             }
                         }
                     }
@@ -1887,10 +1892,12 @@ impl Panel for ProjectPanel {
                             ItemKind::Footage | ItemKind::Solid => {
                                 open_footage = Some(row.path.clone())
                             }
-                            ItemKind::Folder if !self.collapsed.remove(&row.path) => {
-                                self.collapsed.insert(row.path.clone());
+                            ItemKind::Folder => {
+                                let closed = Arc::make_mut(&mut self.collapsed);
+                                if !closed.remove(&row.path) {
+                                    closed.insert(row.path.clone());
+                                }
                             }
-                            _ => {}
                         }
                     }
                     // A drag by the picture, the name (all of its column) or the label takes the
@@ -2238,6 +2245,7 @@ impl Panel for ProjectPanel {
         {
             self.rename = Some((p.clone(), query::display_name_of(stage, p)));
         }
+        session.lock().closed_folders.clone_from(&self.collapsed);
     }
 
     fn on_action(&mut self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
@@ -2258,6 +2266,7 @@ impl Panel for ProjectPanel {
             action.id.as_str(),
             crate::render_queue::keys::SELECT_NEXT | crate::render_queue::keys::SELECT_PREVIOUS
         ) {
+            self.collapsed.clone_from(&session.lock().closed_folders);
             let effects = crate::effects::registries(cx.resources);
             let rows: Vec<PrimPath> = self
                 .rows(cx.stage, effects.as_ref())
@@ -2277,15 +2286,18 @@ impl Panel for ProjectPanel {
             crate::render_queue::keys::TWIRL_OPEN | crate::render_queue::keys::TWIRL_CLOSED
         ) {
             let open = action.id == crate::render_queue::keys::TWIRL_OPEN;
-            for item in session.lock().selected_items.clone() {
-                if item_kind(cx.stage, &item) == Some(ItemKind::Folder) {
+            let mut s = session.lock();
+            self.collapsed.clone_from(&s.closed_folders);
+            for item in &s.selected_items {
+                if item_kind(cx.stage, item) == Some(ItemKind::Folder) {
                     if open {
-                        self.collapsed.remove(&item);
+                        Arc::make_mut(&mut self.collapsed).remove(item);
                     } else {
-                        self.collapsed.insert(item);
+                        Arc::make_mut(&mut self.collapsed).insert(item.clone());
                     }
                 }
             }
+            s.closed_folders.clone_from(&self.collapsed);
             return true;
         }
         // Numpad Enter (AE: Open Footage Item in Footage Panel): the selected
