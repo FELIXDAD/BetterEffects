@@ -1,0 +1,100 @@
+2026-12-30T06:15:01.831903Z  INFO main bae_shell::startup: BAE 0.2.11 (x86_64-windows, release)
+2026-12-30T06:15:01.838812Z  INFO main bae_plugin::module: plugins loaded: org.bae.crosshatch, org.bae.crt-screen, org.bae.duotone, org.bae.entrances, org.bae.flowing-gradient, org.bae.halftone, org.bae.honeycomb, org.bae.light-leak, org.bae.loops, org.bae.motion-grid, org.bae.pixel-dither, org.bae.prism-split, org.bae.text-motion
+2026-12-30T06:15:01.908585Z  WARN bae-audio-device bae_ui_motion::session: Audio output unavailable error=Audio output device unavailable
+2026-12-30T06:15:01.908757Z  INFO     bae-aex-scan bae_aex: AE plug-ins: 0 effects
+2026-12-30T06:15:01.910640Z  INFO             main bae_shell::cep: CEP extension folders ["D:\\a\\BetterEffects\\BetterEffects\\out\\home\\data\\CEP/extensions"], PlayerDebugMode off
+2026-12-30T06:15:01.911862Z  INFO             main bae_agent::http: MCP endpoint on http://127.0.0.1:55343/mcp
+2026-12-30T06:15:01.911975Z  INFO             main bae_shell::agent_host: MCP endpoint on http://127.0.0.1:55343/mcp
+2026-12-30T06:15:02.207771Z  INFO             main bae_gpu::level: performance level machine=Machine { kind: Software, ram: 17174360064 } level="low"
+2026-12-30T06:15:02.207947Z  WARN             main bae_gpu::software_card: no graphics card, and an old software one: most layer styles are left out
+2026-12-30T06:15:02.425247Z  INFO             main bae_gpu::context: GPU device created adapter=Microsoft Basic Render Driver backend=Dx12 device_type=Cpu driver=10.0.26100.33648
+2026-12-30T06:15:02.437880Z  INFO             main bae_shell::shell: window surface: Bgra8Unorm, Mailbox
+2026-12-30T06:15:02.668457Z  INFO     bae-ui-fonts bae_ui::theme: UI fonts: Segoe UI, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI Symbol, Segoe UI, Microsoft YaHei UI (761.5 ms)
+2026-12-30T06:15:05.391151Z  INFO    mcp-http-conn bae_agent::server: agent walk connected (any-layer permission)
+2026-12-30T06:15:05.758804Z  INFO             main bae_shell::files: saving D:\a\BetterEffects\BetterEffects\out\Film.bae
+2026-12-30T06:15:05.792222Z  INFO         bae-save loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T06:15:05.792339Z  INFO         bae-save loro_internal::oplog::change_store::block_encode:   header 20 bytes
+2026-12-30T06:15:05.792438Z  INFO         bae-save loro_internal::oplog::change_store::block_encode:   change_meta 168 bytes
+2026-12-30T06:15:05.792534Z  INFO         bae-save loro_internal::oplog::change_store::block_encode:   cids: 421 bytes
+2026-12-30T06:15:05.792628Z  INFO         bae-save loro_internal::oplog::change_store::block_encode:   keys: 2751 bytes
+2026-12-30T06:15:05.792718Z  INFO         bae-save loro_internal::oplog::change_store::block_encode:   positions: 18 bytes
+2026-12-30T06:15:05.792807Z  INFO         bae-save loro_internal::oplog::change_store::block_encode:   ops: 401 bytes
+2026-12-30T06:15:05.792899Z  INFO         bae-save loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T06:15:05.793000Z  INFO         bae-save loro_internal::oplog::change_store::block_encode:   values: 3914 bytes
+2026-12-30T06:15:06.325393Z  INFO bae-footage-status bae_ui_motion::footage_status: looked at 1 files for whether a decoder is missing in 681.9µs
+2026-12-30T06:15:13.346639Z  WARN        bae-warm-up bae_vector::render: vector shapes and text are rasterized on the CPU (adapter "Microsoft Basic Render Driver" is Cpu)
+2026-12-30T06:15:13.348865Z  INFO         font names bae_shell: the names of 262 fonts read in 1µs
+2026-12-30T06:15:43.808090Z  INFO bae-market-keep-up bae_market::market: market: catalog 1 from https://raw.githubusercontent.com/FELIXDAD/BetterEffects/market-catalog
+2026-12-30T06:16:03.312988Z  INFO               main bae_shell::shell: the window was drawn 524 times in 60 s without input: bae-ui-motion/src/footage_status.rs:481 485×, bae/src/shell/mod.rs:1521 82×, bae/src/ui/workspace.rs:1725 63×, bae/src/shell/mod.rs:6041 58×, bae-ui-motion/src/viewer/mod.rs:1980 50×
+2026-12-30T06:16:10.994850Z  INFO        bae-warm-up bae_gpu::warm_up: warm-up done in 69s (audio output 39µs, fonts 11s, font names 58µs, vector renderer 500ns, built-in script panels 48ms, compositor (text and shapes) 868ms, vertical text 1ms, compositor 47s, expressions 5ms, Photoshop decoder 84µs, Windows movie decoders 922ms, render queue templates 116µs, Lumetri Scopes 3s, media browser thumbnails 82µs, footage focus watcher 33µs, import format registry 6µs, script prelude 1µs, animation preset directory 26µs, AE plug-in frames 2s, conformed audio and media index 278µs, disk preview cache 659µs, compositor (blend modes) 2µs, motion tracker 2s, vision sequence renderer 2µs, content-aware fill target 18µs, agent frames 2s)
+2026-12-30T06:16:23.841444Z  INFO               main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 169}) }}: loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T06:16:23.841570Z  INFO               main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 169}) }}: loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T06:16:23.841675Z  INFO               main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 169}) }}: loro_internal::oplog::change_store::block_encode:   change_meta 96 bytes
+2026-12-30T06:16:23.841779Z  INFO               main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 169}) }}: loro_internal::oplog::change_store::block_encode:   cids: 353 bytes
+2026-12-30T06:16:23.841885Z  INFO               main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 169}) }}: loro_internal::oplog::change_store::block_encode:   keys: 2376 bytes
+2026-12-30T06:16:23.841997Z  INFO               main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 169}) }}: loro_internal::oplog::change_store::block_encode:   positions: 15 bytes
+2026-12-30T06:16:23.842155Z  INFO               main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 169}) }}: loro_internal::oplog::change_store::block_encode:   ops: 312 bytes
+2026-12-30T06:16:23.842272Z  INFO               main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 169}) }}: loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T06:16:23.842383Z  INFO               main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 169}) }}: loro_internal::oplog::change_store::block_encode:   values: 2602 bytes
+2026-12-30T06:16:24.290243Z  INFO       bae-premiere loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T06:16:24.290426Z  INFO       bae-premiere loro_internal::oplog::change_store::block_encode:   header 23 bytes
+2026-12-30T06:16:24.290595Z  INFO       bae-premiere loro_internal::oplog::change_store::block_encode:   change_meta 257 bytes
+2026-12-30T06:16:24.290716Z  INFO       bae-premiere loro_internal::oplog::change_store::block_encode:   cids: 810 bytes
+2026-12-30T06:16:24.290885Z  INFO       bae-premiere loro_internal::oplog::change_store::block_encode:   keys: 4909 bytes
+2026-12-30T06:16:24.291004Z  INFO       bae-premiere loro_internal::oplog::change_store::block_encode:   positions: 21 bytes
+2026-12-30T06:16:24.291123Z  INFO       bae-premiere loro_internal::oplog::change_store::block_encode:   ops: 712 bytes
+2026-12-30T06:16:24.291241Z  INFO       bae-premiere loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T06:16:24.291442Z  INFO       bae-premiere loro_internal::oplog::change_store::block_encode:   values: 6516 bytes
+2026-12-30T06:16:24.327434Z  WARN bae-footage-status symphonia_core::formats::probe: skipped 4 bytes of junk at 0
+2026-12-30T06:16:24.327607Z  INFO bae-footage-status symphonia_format_isomp4::demuxer: stream is seekable with len=164785 bytes.
+2026-12-30T06:16:24.327770Z  INFO bae-footage-status symphonia_format_isomp4::demuxer: skipping top-level atom: Other([119, 105, 100, 101]).
+2026-12-30T06:16:24.332578Z  INFO bae-footage-status bae_ui_motion::footage_status: looked at 2 files for whether a decoder is missing in 48.0ms
+2026-12-30T06:16:24.637066Z  INFO   bae-media-decode bae_media::media_foundation::edits: Picture times Windows gives of the edited movie clip_a.mov: as the file says, nothing to correct
+2026-12-30T06:16:24.935057Z  INFO bae-media-thumbnails bae_media::media_foundation::edits: Picture times Windows gives of the edited movie clip_a.mov: as the file says, nothing to correct
+2026-12-30T06:16:24.978298Z  INFO     bae-media-decode bae_media::media_foundation: Media Foundation: h264 8-bit 1280×720: Microsoft H264 Video Decoder MFT (decoder, D3D11-aware, best registered match) → NV12, frames in system memory (software decoding) path=D:\a\BetterEffects\BetterEffects\out\footage\clip_a.mov
+2026-12-30T06:16:25.009100Z  INFO bae-media-thumbnails bae_media::media_foundation: Media Foundation: h264 8-bit 1280×720: Microsoft H264 Video Decoder MFT (decoder, D3D11-aware, best registered match) → NV12, frames in system memory (software decoding) path=D:\a\BetterEffects\BetterEffects\out\footage\clip_a.mov
+2026-12-30T06:16:25.397731Z  INFO   bae-media-decoders bae_media::library: media: 1 movie decoders open (0 Mi samples), 21 of 768 MiB of decoded frames cached, 8 of 512 MiB of rendered frames, GPU memory 266 of 7523 MiB (BAE's limit 6019 MiB)
+2026-12-30T06:16:31.028720Z  INFO                 main bae_ui_motion::playback: preview memory: cache 0 MiB of 9728 MiB, rest of the process 512 MiB, system available 12545 MiB
+2026-12-30T06:16:40.796249Z  INFO     bae-media-decode bae_media::media_foundation::edits: Picture times Windows gives of the edited movie clip_a.mov: as the file says, nothing to correct
+2026-12-30T06:16:40.835775Z  INFO     bae-media-decode bae_media::media_foundation: Media Foundation: h264 8-bit 1280×720: Microsoft H264 Video Decoder MFT (decoder, D3D11-aware, best registered match) → NV12, frames in system memory (software decoding) path=D:\a\BetterEffects\BetterEffects\out\footage\clip_a.mov
+2026-12-30T06:16:41.699231Z  INFO   bae-media-decoders bae_media::library: media: 2 movie decoders open (1 Mi samples), 132 of 768 MiB of decoded frames cached, 14 of 512 MiB of rendered frames, GPU memory 650 of 7523 MiB (BAE's limit 6019 MiB)
+2026-12-30T06:17:41.120133Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 304}) }}: loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T06:17:41.120406Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 304}) }}: loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T06:17:41.120624Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 304}) }}: loro_internal::oplog::change_store::block_encode:   change_meta 89 bytes
+2026-12-30T06:17:41.120804Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 304}) }}: loro_internal::oplog::change_store::block_encode:   cids: 47 bytes
+2026-12-30T06:17:41.121002Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 304}) }}: loro_internal::oplog::change_store::block_encode:   keys: 342 bytes
+2026-12-30T06:17:41.121165Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 304}) }}: loro_internal::oplog::change_store::block_encode:   positions: 10 bytes
+2026-12-30T06:17:41.121328Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 304}) }}: loro_internal::oplog::change_store::block_encode:   ops: 50 bytes
+2026-12-30T06:17:41.121426Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 304}) }}: loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T06:17:41.121593Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 304}) }}: loro_internal::oplog::change_store::block_encode:   values: 1073 bytes
+2026-12-30T06:17:42.390460Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T06:17:42.390600Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   header 26 bytes
+2026-12-30T06:17:42.390835Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   change_meta 339 bytes
+2026-12-30T06:17:42.390933Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   cids: 858 bytes
+2026-12-30T06:17:42.391031Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   keys: 5165 bytes
+2026-12-30T06:17:42.391124Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   positions: 21 bytes
+2026-12-30T06:17:42.391224Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   ops: 758 bytes
+2026-12-30T06:17:42.391425Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T06:17:42.391540Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   values: 7589 bytes
+2026-12-30T06:17:44.057126Z  INFO                 main bae_ui_motion::playback: preview memory: cache 24 MiB of 9216 MiB, rest of the process 1028 MiB, system available 12035 MiB
+2026-12-30T06:17:51.735991Z  INFO   bae-media-decoders bae_media::library: media: 1 movie decoders open (0 Mi samples), 432 of 768 MiB of decoded frames cached, 33 of 512 MiB of rendered frames, GPU memory 906 of 7523 MiB (BAE's limit 6019 MiB)
+2026-12-30T06:19:18.506155Z  INFO   bae-media-decoders bae_media::library: media: 0 movie decoders open (0 Mi samples), 432 of 768 MiB of decoded frames cached, 45 of 128 MiB of rendered frames, GPU memory 906 of 7523 MiB (BAE's limit 2048 MiB)
+2026-12-30T06:19:22.881393Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 324}) }}: loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T06:19:22.992706Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 324}) }}: loro_internal::oplog::change_store::block_encode:   header 17 bytes
+2026-12-30T06:19:23.090734Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 324}) }}: loro_internal::oplog::change_store::block_encode:   change_meta 88 bytes
+2026-12-30T06:19:23.125928Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 324}) }}: loro_internal::oplog::change_store::block_encode:   cids: 16 bytes
+2026-12-30T06:19:23.126220Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 324}) }}: loro_internal::oplog::change_store::block_encode:   keys: 131 bytes
+2026-12-30T06:19:23.126415Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 324}) }}: loro_internal::oplog::change_store::block_encode:   positions: 0 bytes
+2026-12-30T06:19:23.126600Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 324}) }}: loro_internal::oplog::change_store::block_encode:   ops: 18 bytes
+2026-12-30T06:19:23.126799Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 324}) }}: loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T06:19:23.126863Z  INFO                 main export{[3mmode[0m[2m=[0mUpdates { from: VersionVector({6124593753381948205: 324}) }}: loro_internal::oplog::change_store::block_encode:   values: 86 bytes
+2026-12-30T06:19:24.333542Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode: Diagnosing EncodedBlock:
+2026-12-30T06:19:24.333742Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   header 29 bytes
+2026-12-30T06:19:24.333817Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   change_meta 420 bytes
+2026-12-30T06:19:24.333886Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   cids: 864 bytes
+2026-12-30T06:19:24.333955Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   keys: 5207 bytes
+2026-12-30T06:19:24.334022Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   positions: 21 bytes
+2026-12-30T06:19:24.334089Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   ops: 767 bytes
+2026-12-30T06:19:24.334157Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   delete_id_starts: 0 bytes
+2026-12-30T06:19:24.334225Z  INFO         bae-premiere loro_internal::oplog::change_store::block_encode:   values: 7675 bytes
+2026-12-30T06:20:05.930347Z  INFO                 main bae_shell::shell: auto-saved D:\a\BetterEffects\BetterEffects\out\BAE Auto-Save\Film auto-save 1.bae

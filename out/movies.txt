@@ -1,0 +1,6 @@
+total 41188
+drwxr-xr-x 1 runneradmin 197121        0 Dec 30 06:20 .
+drwxr-xr-x 1 runneradmin 197121        0 Dec 30 06:16 ..
+-rw-r--r-- 1 runneradmin 197121 29628322 Dec 30 06:18 clip_a 2.mov
+-rw-r--r-- 1 runneradmin 197121     2908 Dec 30 06:20 placed.json
+-rw-r--r-- 1 runneradmin 197121 12538352 Dec 30 06:20 片头 2.mov

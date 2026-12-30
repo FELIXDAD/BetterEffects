@@ -1,0 +1,27 @@
+   1.3 BAE is there after 1.3 s
+   3.1 RESULT ok  installed 1.8 s 文件(F) > 导出(X) > 把面板装进 Premiere Pro...: 8 files
+   4.0 BAE's project: {"changed":["/comps","/comps/片头","/comps/片头/layers","/comps/片头/layers/底条","/assets","/assets/solids","/assets/solids/底条","/comps/片头/layers/BAE_直接到_Premiere","/assets/bell_wav","/comps/片头/layers/bell_wav"],"ok":true,"output":{"name":"script","result":3},"saved":true,"sublayers":["root"]}
+   4.0 saved True
+  70.4 BAE is warm: True after 66 s more
+  70.4 BAE listens for the panel: True
+  74.5 walk.jsx: walk.jsx
+  74.5 Premiere {'version': '26.2.0', 'build': '1', 'project': '/start.prproj', 'name': 'start.prproj'}
+  74.5 sequence: {'sequence': '样片', 'clips': 15}
+  75.2 listening to the panel: True
+  78.8 RESULT ok  connected 0.0 s 已连接，这个工程里还没有 BAE 的合成 | 
+ 139.8 Premiere said: [['take', '{"file":"D:\\\\a\\\\BetterEffects\\\\BetterEffects\\\\out\\\\home\\\\state\\\\Premiere\\\\taken.prproj","sequence":"\\u6837\\u7247","clips":[{"kind":"video","track":0,"start":"508032000000","end":"1016064000000"},{"kind":"audio","track":0,"start":"508032000000","end":"1016064000000"}]}'], ['place', '{"track":1,"sound":1,"seconds":true,"start":"508032000000","end":"1016064000000","item":"n11"}'], ['cover', '{"done":2}']]
+ 139.8 RESULT ok  edited_in_bae 57.8 s 已放到时间轴 | clip_a; above: [(1, 2, 4, 'clip_a 1.mov')]; the clip itself off: [True, True]
+ 158.8 RESULT ok  looks_the_same  apart by [0.3, 1.0, 0.7, 0.3, 0.7, 0.7, 1.0, 1.7, 0.7] of 255
+ 159.2 BAE's comp: {"changed":["/taken/clip_a/layers/在_BAE_里加的字"],"ok":true,"output":{"name":"script","result":"clip_a 3"},"sublayers":["root"]}
+ 195.1 Premiere said: [['swap', '[{"from":"D:\\\\a\\\\BetterEffects\\\\BetterEffects\\\\out\\\\Film \\u7d20\\u6750\\\\Premiere\\\\clip_a 1.mov","to":"D:\\\\a\\\\BetterEffects\\\\BetterEffects\\\\out\\\\Film \\u7d20\\u6750\\\\Premiere\\\\clip_a 2.mov","items":1,"done":1}]']]
+ 206.4 RESULT ok  changed_by_itself 36.1 s clip_a 1.mov -> ['clip_a 2.mov'], place and length kept: True; middle apart by 19.7, corners [0.0, 0.0, 0.0, 0.0]
+ 249.0 Premiere said: [['place', '{"track":0,"sound":0,"seconds":true,"start":"6452006400000","end":"7214054400000","item":"n12"}']]
+ 250.3 RESULT ok  placed_with_sound 38.8 s 已放到时间轴 | 片头; picture [(0, 25.4, 28.4)], sound [(0, 25.4, 28.4)], its sound up to -9.6 dB; time taken as seconds; other sounds untouched: True
+ 251.6 {'closed': 'D:/a/BetterEffects/BetterEffects/out/Edit.prproj'}
+ 260.3 {'project': 'D:/a/BetterEffects/BetterEffects/out/Edit.prproj', 'sequence': '样片'}
+ 260.3 RESULT ok  opened_again 8.8 s 27 clips before, 27 after, the same: True
+ 300.0 RESULT ok  changed_after_opening 39.2 s ['片头 2.mov']
+ 304.0 film: (2248, 1195)
+ 304.3 edge ended
+ 312.5 bae ended by force
+RESULT all as it should be

@@ -1,0 +1,78 @@
+{
+ "steps": [
+  {
+   "step": "installed",
+   "ok": true,
+   "seconds": 1.8,
+   "said": "文件(F) > 导出(X) > 把面板装进 Premiere Pro...: 8 files"
+  },
+  {
+   "step": "connected",
+   "ok": true,
+   "seconds": 0.0,
+   "said": "已连接，这个工程里还没有 BAE 的合成 | "
+  },
+  {
+   "step": "edited_in_bae",
+   "ok": true,
+   "seconds": 57.8,
+   "said": "已放到时间轴 | clip_a; above: [(1, 2, 4, 'clip_a 1.mov')]; the clip itself off: [True, True]"
+  },
+  {
+   "step": "looks_the_same",
+   "ok": true,
+   "seconds": null,
+   "said": "apart by [0.3, 1.0, 0.7, 0.3, 0.7, 0.7, 1.0, 1.7, 0.7] of 255"
+  },
+  {
+   "step": "changed_by_itself",
+   "ok": true,
+   "seconds": 36.1,
+   "said": "clip_a 1.mov -> ['clip_a 2.mov'], place and length kept: True; middle apart by 19.7, corners [0.0, 0.0, 0.0, 0.0]"
+  },
+  {
+   "step": "placed_with_sound",
+   "ok": true,
+   "seconds": 38.8,
+   "said": "已放到时间轴 | 片头; picture [(0, 25.4, 28.4)], sound [(0, 25.4, 28.4)], its sound up to -9.6 dB; time taken as seconds; other sounds untouched: True"
+  },
+  {
+   "step": "opened_again",
+   "ok": true,
+   "seconds": 8.8,
+   "said": "27 clips before, 27 after, the same: True"
+  },
+  {
+   "step": "changed_after_opening",
+   "ok": true,
+   "seconds": 39.2,
+   "said": "['片头 2.mov']"
+  }
+ ],
+ "marks": [
+  [
+   0.0,
+   "start"
+  ],
+  [
+   2.25,
+   "take"
+  ],
+  [
+   80.22,
+   "change"
+  ],
+  [
+   130.58,
+   "place"
+  ],
+  [
+   172.77,
+   "save"
+  ],
+  [
+   222.44,
+   "end"
+  ]
+ ]
+}
