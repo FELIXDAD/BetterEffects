@@ -24,17 +24,16 @@ jobs:
           shared-key: icons-gpt
           cache-all-crates: true
           cache-on-failure: true
-      - name: Verify externally referenced layers stay intact
-        run: cargo test --locked -p bae-motion --test commands unprecompose_reports_external
-      - name: Measure preflight, expansion and undo
+      - name: Original command must expose the three reported issues
+        run: |
+          if cargo test --locked -p bae-motion --test commands expand_change > model.log 2>&1; then exit 1; fi
+          tail -42 model.log
+          grep '3 failed' model.log
+      - name: Original command cannot opt in to an opacity change
         if: '!cancelled()'
-        run: cargo test --locked -p bae-motion --test commands unprecompose_sample -- --ignored --nocapture
-      - name: Check script handles and unchanged composition
-        if: '!cancelled()'
-        run: cargo test --locked -p bae-script --test scripts unprecompose
-      - name: Check shortcut precedence, reparenting list and generated documentation
-        if: '!cancelled()'
-        run: cargo test --locked -p bae-ui-motion --lib -- unprecompose_shortcut_yields_to_selected_shape_groups unprecompose_lists_external_children_before_reparenting catalog::tests::catalog_doc_is_up_to_date
-      - name: Check changed crates
-        if: '!cancelled()'
-        run: cargo clippy --locked -p bae-ui-motion -p bae-motion -p bae-script -p bae-catalog --all-targets --no-deps -- -D warnings
+        env:
+          BAE_REQUIRE_GPU: '1'
+        run: |
+          if cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib expand_change_opacity > frames.log 2>&1; then exit 1; fi
+          tail -30 frames.log
+          grep -i 'opacity cannot' frames.log

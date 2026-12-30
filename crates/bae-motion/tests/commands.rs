@@ -6158,3 +6158,90 @@ fn unprecompose_reports_external_mattes_and_expressions_without_dangling_links()
         Some(Value::PrimRef(instance))
     );
 }
+
+#[test]
+fn expand_change_local_wiggle_is_copied_without_confirmation() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    let card = fx.layer(&source, "shape", json!({}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    let attr = "transform:opacity";
+    let expr = "wiggle(2, 5) + value * 0 // thisComp.layer(1), time, index";
+    fx.run(
+        "attr.set_expression",
+        json!({"path":card,"attr":attr,"source":expr}),
+    );
+    let out = fx.run("layer.unprecompose", json!({"layers":[instance]}));
+    let copy = p(out["paths"][0].as_str().unwrap());
+    let spec = query::attr_spec(&fx.stage, &copy, attr).unwrap();
+    assert_eq!(spec.expression.as_ref().unwrap().source, expr);
+}
+
+#[test]
+fn expand_change_reports_clipped_backdrop_and_different_comps() {
+    let mut fx = Fx::new();
+    let parent = fx.comp();
+    let made = fx.run(
+        "comp.create",
+        json!({"width":640,"height":360,"pixel_aspect":1.5,"fps":24}),
+    );
+    let source = p(made["path"].as_str().unwrap());
+    fx.layer(
+        &source,
+        "solid",
+        json!({"name":"Backdrop","size":[800,400]}),
+    );
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    let err = fx
+        .try_run("layer.unprecompose", json!({"layers":[instance]}))
+        .unwrap_err();
+    for label in [
+        "Backdrop",
+        "outside",
+        "dimensions",
+        "pixel aspect",
+        "frame rates",
+    ] {
+        assert!(err.contains(label), "{err}");
+    }
+    fx.run(
+        "attr.set",
+        json!({"path":instance,"attr":"collapse_transformation","value":Value::Bool(true)}),
+    );
+    let err = fx
+        .try_run("layer.unprecompose", json!({"layers":[instance]}))
+        .unwrap_err();
+    assert!(!err.contains("outside"), "{err}");
+}
+
+#[test]
+fn expand_change_identifies_expression_properties_and_retiming() {
+    let mut fx = Fx::new();
+    let (parent, source) = (fx.comp(), fx.comp());
+    let card = fx.layer(&source, "shape", json!({"name":"Clock"}));
+    let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+    let attr = "transform:opacity";
+    fx.run(
+        "attr.set_expression",
+        json!({"path":card,"attr":attr,"source":"time * 5 + value"}),
+    );
+    assert!(
+        bae_motion::unprecompose::problems(&fx.stage, std::slice::from_ref(&instance)).is_empty()
+    );
+    fx.run(
+        "attr.set",
+        json!({"path":instance,"attr":"start_time","value":Value::Time(Time(SEC))}),
+    );
+    let err = fx
+        .try_run("layer.unprecompose", json!({"layers":[instance]}))
+        .unwrap_err();
+    assert!(err.contains("Clock") && err.contains(attr), "{err}");
+    fx.run(
+        "attr.set_expression",
+        json!({"path":card,"attr":attr,"source":"index * 5"}),
+    );
+    fx.run(
+        "layer.unprecompose",
+        json!({"layers":[instance],"allow_changes":true}),
+    );
+}

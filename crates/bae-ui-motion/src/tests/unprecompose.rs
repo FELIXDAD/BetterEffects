@@ -167,3 +167,44 @@ fn unprecompose_shortcut_yields_to_selected_shape_groups() {
     h.apply(requests);
     assert!(h.stage.has_prim(&instance));
 }
+
+#[test]
+fn expand_change_opacity_differs_and_undo_restores_the_original() {
+    let (mut h, comp, instance) = scene();
+    h.run(
+        "attr.set",
+        json!({"path":instance,"attr":"transform:opacity","value":Value::Float(50.)}),
+    );
+    if bae_gpu::wgpu::Instance::enabled_backend_features().is_empty()
+        && std::env::var_os(bae_gpu::testing::REQUIRE_GPU_ENV).is_none()
+    {
+        return;
+    }
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = bae_render::Renderer::new(gpu);
+    let mut render = |h: &Harness| {
+        let mut anim = bae_render::AnimEvaluator::new(None);
+        let evaluated = bae_anim::evaluate_comp(&h.stage, &comp, Time::ZERO).unwrap();
+        let rc = anim.convert(&h.stage, &evaluated, 0).unwrap();
+        let frame = renderer
+            .render_frame(&rc, &bae_render::RenderRequest::full())
+            .unwrap();
+        renderer
+            .read_rgba8(&frame, bae_render::OutputAlpha::Straight)
+            .unwrap()
+            .data
+    };
+    let before = render(&h);
+    h.run(
+        "layer.unprecompose",
+        json!({"layers":[instance],"allow_changes":true}),
+    );
+    let after = render(&h);
+    let alpha = (40 * 160 + 50) * 4 + 3;
+    assert!((127..=128).contains(&before[alpha]));
+    assert_eq!(after[alpha], 255);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(render(&h), before);
+}
