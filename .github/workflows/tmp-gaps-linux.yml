@@ -125,7 +125,7 @@ jobs:
           perf before
           git switch --detach "$GITHUB_SHA"
           perf after
-          check times -p bae-ui-motion --features bae-gpu/vulkan --lib -- a_click_on_a_layers_times_opens_their_dialogs || failures=1
+          check times -p bae-ui-motion --features bae-gpu/vulkan --lib -- a_click_on_a_layers_times_opens_their_dialogs override_timecode_keeps_the_file_start || failures=1
           cargo clippy --locked -p bae-text -p bae-script -p bae-interop-ae -p bae-motion -p bae-ui-motion -p bae-model -p bae-render --features bae-gpu/vulkan --all-targets -- -D warnings 2>&1 |tee "$out/lint.log"|tail -40 || failures=1
           git switch --detach e2bd24e226f
           check large -p bae-effects --features bae-gpu/vulkan --test too_large -- a_picture_that_is_too_large_is_drawn_coarser_and_looks_the_same a_frame_with_something_too_large_in_it_is_drawn || failures=1
