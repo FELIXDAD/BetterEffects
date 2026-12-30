@@ -1,0 +1,32 @@
+name: Market 014 live script panels and font cache
+on: { push: { branches: ['tmp/market-014-linux4'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', BAE_GPU_VALIDATION: '0' }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { working-directory: src } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: src, persist-credentials: false }
+      - run: |
+          cp stubcc /tmp/stubcc
+          sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: market-chk-tests, cache-on-failure: true, cache-all-crates: true, workspaces: src }
+      - name: Script panels and fonts
+        run: |
+          exec > >(tee "$GITHUB_WORKSPACE/script.txt") 2>&1
+          bad=0
+          check() { echo "== $*"; "$@" || bad=1; }
+          check cargo clippy --locked --no-deps --all-targets --keep-going -p bae-script -p bae-ui-motion -p bae-ui-market -- -D warnings
+          check cargo test --locked -p bae-script --test market_fonts
+          check cargo test --locked -p bae-script --test scripts -- scripts_read_and_replace_fonts scripts_read_variable_fonts
+          check cargo test --locked -p bae-ui-motion --lib scripts_are_found_again
+          check cargo test --locked -p bae-ui-market --lib a_script_for_after_effects_runs_and_its_panel_opens
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux, path: "*.txt", retention-days: 5 }
