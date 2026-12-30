@@ -1,0 +1,38 @@
+name: AEIO sample boundaries and mixer
+on: { push: { branches: ['tmp/aeio-pcm-native-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 48
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - name: Native AEIO stereo stream, middle seeks and the original picture path
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo build --locked -p bae-aex-runner --example aeio_reader
+          cargo test --locked -p bae-aex-runner --test aeio_sound
+          cargo test --locked -p bae-aex-runner --test aeio_draw
+          export BAE_AEX_RUNNER="$(cygpath -aw target/debug/bae-aex-runner.exe)"
+          export BAE_AEX_TEST_PULSE="$(cygpath -aw "$RUNNER_TEMP/aeio/aeio_reader.aex")"
+          printf '%s\n' 'mod install;' '#[test]' 'fn make_modules() {' 'let file = std::path::PathBuf::from(std::env::var_os("BAE_AEX_TEST_PULSE").unwrap());' 'assert_eq!(install::install_entry(file.parent().unwrap(),"aeio_reader",Some("AudioMain")),file);' '}' > crates/bae-aex-runner/tests/aeio_fixture.rs
+          cargo test --locked -p bae-aex-runner --test aeio_fixture
+          cargo test --locked -p bae-aex --lib -- --ignored pulse_reader_delivers_the_measured_samples_to_the_mixer
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-aex --all-targets --keep-going --no-deps -- -D warnings
+  mac:
+    needs: windows
+    runs-on: macos-15
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - name: Check native sound code and PiPL on macOS
+        run: |
+          set -eu
+          perl -0pi -e 's/\[profile.dev.package."\*"\]\nopt-level = 2/[profile.dev.package."*"]\nopt-level = 0/' Cargo.toml
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-aex --all-targets --keep-going --no-deps -- -D warnings
