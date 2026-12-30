@@ -240,10 +240,7 @@ const ZH: &[(&str, &str)] = &[
         crate::mcp_cli::LOST,
         "工程里还有没存的改动，随这次运行一起丢掉了。脚本可以存盘：app.project.save(new File(路径))。",
     ),
-    (
-        crate::cep::GONE,
-        "这个面板的扩展已经卸载了。",
-    ),
+    (crate::cep::GONE, "这个面板的扩展已经卸载了。"),
     (
         crate::cep::ENDED,
         "这个面板的网页自己退出了好几次，不再打开。关掉面板再打开，可以重试。",
