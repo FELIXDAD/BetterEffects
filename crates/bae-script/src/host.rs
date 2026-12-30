@@ -907,11 +907,29 @@ impl RunState<'_, '_, '_> {
                 }
                 crate::ScriptClipboard::Empty => {}
             },
+            // AE selects the copies, those of layers from the lowest up.
             "motion.duplicate" => {
+                let (id, params) = match items.is_empty() {
+                    true => ("layer.duplicate", json!({"layers": layers})),
+                    false => ("content.duplicate", json!({"prims": items})),
+                };
+                let out = self.invoke(id, params)?;
                 if items.is_empty() {
-                    self.invoke("layer.duplicate", json!({"layers": layers}))?;
+                    let copies = serde_json::from_value(out["paths"].clone());
+                    let copies: Vec<PrimPath> = copies.map_err(|e| e.to_string())?;
+                    let comp = copies
+                        .first()
+                        .and_then(|l| query::owning_comp(self.stage(), l));
+                    let mut order =
+                        comp.map_or_else(Vec::new, |c| query::comp_layers(self.stage(), &c));
+                    order.retain(|l| copies.contains(l));
+                    order.reverse();
+                    self.select_in_comp(order);
                 } else {
-                    self.invoke("content.duplicate", json!({"prims": items}))?;
+                    let copies = serde_json::from_value(out["prims"].clone());
+                    self.selected_groups = copies.map_err(|e| e.to_string())?;
+                    self.selection_changed = true;
+                    self.generation += 1;
                 }
             }
             _ => return Ok(json!(false)),

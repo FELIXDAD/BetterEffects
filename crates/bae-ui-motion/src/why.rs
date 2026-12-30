@@ -37,7 +37,6 @@ pub(crate) const NO_TIME: &str =
 pub(crate) const NO_BLENDING: &str =
     "Frame blending works on video, image sequences and pre-comps only.";
 pub(crate) const NO_TEXT: &str = "Select a text layer first.";
-pub(crate) const NO_ANIMATOR: &str = "The text has no animator yet.";
 pub(crate) const NO_AXES: &str = "The fonts of the selected text have no such axis.";
 pub(crate) const NO_SOURCE: &str = "The selected layer has no source to open.";
 pub(crate) const NOT_OPENED: &str = "Cameras and lights cannot be opened in the Layer panel.";
@@ -405,7 +404,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     (NO_BLENDING, "帧混合只对视频、序列和预合成起作用。"),
     (NO_TEXT, "请先选中文字图层。"),
-    (NO_ANIMATOR, "文字还没有动画制作工具。"),
     (NO_AXES, "选中文字的字体没有这个可变轴。"),
     (NO_SOURCE, "选中的图层没有可以打开的源。"),
     (NOT_OPENED, "摄像机和灯光不能在图层面板里打开。"),

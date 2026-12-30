@@ -457,7 +457,7 @@ fn a_menu_command_is_done_before_its_script_goes_on() {
         let before = lines(h.state().stage());
         run_with(&mut h, params);
         settle(&mut h);
-        assert_eq!(h.state().layer_names(), ["Made", "Solid", "Words"]);
+        assert_eq!(h.state().layer_names(), ["Solid", "Made", "Words"]);
         assert_eq!(h.state().doc.undo_state().0.as_deref(), Some("Shapes"));
         h.state_mut().dispatch(Invocation::new(ids::UNDO));
         settle(&mut h);
