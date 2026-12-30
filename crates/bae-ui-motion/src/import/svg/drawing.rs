@@ -1,17 +1,21 @@
 //! Resolve paint servers and walk drawable elements in document order.
 use super::*;
 impl<'a> Reader<'a, '_> {
+    fn paint_server(&self, value: &str) -> Option<Node<'a>> {
+        let id = value.strip_prefix("url(#")?.strip_suffix(')')?;
+        self.ids.get(id).copied()
+    }
     fn gradient(&mut self, g: Node<'a>, bounds: Rect, m: Affine) -> Result<Brush> {
         let mut chain = vec![g];
         while let Some(href) = reference(*chain.last().unwrap()) {
-            let Some(&base) = self.ids.get(href) else {
+            let Some(&base) = self
+                .ids
+                .get(href)
+                .filter(|b| chain.len() < 16 && !chain.contains(b))
+            else {
                 self.skip("gradient href");
                 break;
             };
-            if chain.len() == 16 || chain.contains(&base) {
-                self.skip("gradient href");
-                break;
-            }
             chain.push(base);
         }
         let attr = |k: &str| chain.iter().find_map(|n| n.attribute(k));
@@ -19,17 +23,13 @@ impl<'a> Reader<'a, '_> {
             self.skip("spreadMethod");
         }
         let user = attr("gradientUnits") == Some("userSpaceOnUse");
-        let rect = if user {
-            self.view
-        } else {
-            Rect::new(0., 0., 1., 1.)
-        };
-        let m = if user {
-            m
-        } else {
-            m * Affine::translate(bounds.origin().to_vec2())
-                * Affine::scale_non_uniform(bounds.width().max(1e-6), bounds.height().max(1e-6))
-        };
+        let mut rect = self.view;
+        let mut m = m;
+        if !user {
+            rect = Rect::new(0., 0., 1., 1.);
+            m *= Affine::translate(bounds.origin().to_vec2())
+                * Affine::scale_non_uniform(bounds.width().max(1e-6), bounds.height().max(1e-6));
+        }
         let transform = m * transform(attr("gradientTransform").unwrap_or(""))?;
         if !transform.is_finite() || transform.determinant().abs() < 1e-14 {
             return Err(BAD);
@@ -102,13 +102,14 @@ impl<'a> Reader<'a, '_> {
         depth: u8,
         out: &mut Vec<AiItem>,
     ) -> Result<()> {
-        match self.element(n, m, parent, depth, out) {
-            Err(BAD) => {
-                self.skip(n.tag_name().name());
-                Ok(())
-            }
-            result => result,
+        let view = self.view;
+        let result = self.element(n, m, parent, depth, out);
+        self.view = view;
+        if result == Err(BAD) {
+            self.skip(n.tag_name().name());
+            return Ok(());
         }
+        result
     }
     fn element(
         &mut self,
@@ -133,8 +134,10 @@ impl<'a> Reader<'a, '_> {
             return Ok(());
         }
         let view = self.view;
-        let num = |key: &str| {
-            let v = n.attribute(key).unwrap_or("0");
+        let dim = |key: &str, default: f64| {
+            let Some(v) = n.attribute(key) else {
+                return Ok(default);
+            };
             let percent = if matches!(key, "y" | "cy" | "ry" | "height" | "y1" | "y2") {
                 view.height()
             } else {
@@ -142,6 +145,7 @@ impl<'a> Reader<'a, '_> {
             };
             number(v).map(|p| if v.ends_with('%') { percent * p } else { p })
         };
+        let num = |k: &str| dim(k, 0.);
         let opacity = number(get("opacity", "1"))
             .unwrap_or_else(|_| {
                 self.skip("opacity");
@@ -152,15 +156,18 @@ impl<'a> Reader<'a, '_> {
             self.skip("transform");
             Affine::IDENTITY
         });
+        if depth > 0 && matches!(tag, "svg" | "symbol") {
+            let (_, child, fit) = viewport(n, Some(view), self.skipped)?;
+            self.view = child;
+            m *= Affine::translate((num("x")?, num("y")?)) * fit;
+        }
         if !m.is_finite() || m.as_coeffs().iter().any(|c| c.abs() > 1e8) {
             return Err(BAD);
         }
         let mut clip = None;
         if let Some(value) = style.get("clip-path").filter(|c| **c != "none") {
-            let shape = value
-                .strip_prefix("url(#")
-                .and_then(|v| v.strip_suffix(')'))
-                .and_then(|id| self.ids.get(id))
+            let shape = self
+                .paint_server(value)
                 .filter(|n| {
                     n.has_tag_name("clipPath")
                         && !n.has_attribute("transform")
@@ -204,19 +211,23 @@ impl<'a> Reader<'a, '_> {
             if tag == "use" {
                 let target = reference(n).and_then(|id| self.ids.get(id)).copied();
                 if let Some(t) = target {
-                    self.walk(
-                        t,
-                        m * Affine::translate((num("x")?, num("y")?)),
-                        &style,
-                        depth + 1,
-                        &mut group.items,
-                    )?;
+                    m *= Affine::translate((num("x")?, num("y")?));
+                    if matches!(t.tag_name().name(), "svg" | "symbol") {
+                        let w = dim("width", view.width())?;
+                        self.view = Rect::new(0., 0., w, dim("height", view.height())?);
+                    }
+                    self.walk(t, m, &style, depth + 1, &mut group.items)?;
                 } else {
                     self.skip("use");
                 }
             } else {
                 for child in n.children().filter(|c| c.is_element()) {
-                    self.walk(child, m, &style, depth + 1, &mut group.items)?;
+                    if !child.has_tag_name("symbol") {
+                        self.walk(child, m, &style, depth + 1, &mut group.items)?;
+                    }
+                    if tag == "switch" && !group.items.is_empty() {
+                        break;
+                    }
                 }
                 group.items.reverse();
             }
@@ -245,16 +256,21 @@ impl<'a> Reader<'a, '_> {
             }
             "rect" => {
                 let (x, y) = (num("x")?, num("y")?);
-                Rect::new(x, y, x + num("width")?, y + num("height")?)
-                    .to_rounded_rect(num("rx")?.max(num("ry")?))
-                    .to_path(0.1)
+                let (w, h) = (num("width")?, num("height")?);
+                let rx = dim("rx", num("ry")?)?.min(w / 2.);
+                let ry = dim("ry", num("rx")?)?.min(h / 2.);
+                let (r, sy) = if rx.min(ry) > 0. {
+                    (rx, ry / rx)
+                } else {
+                    (0., 1.)
+                };
+                Affine::translate((x, y))
+                    * Affine::scale_non_uniform(1., sy)
+                    * Rect::new(0., 0., w, h / sy).to_rounded_rect(r).to_path(0.1)
             }
             "circle" | "ellipse" => {
-                let r = if tag == "circle" {
-                    (num("r")?, num("r")?)
-                } else {
-                    (num("rx")?, num("ry")?)
-                };
+                let r = num("r")?;
+                let r = (dim("rx", r)?, dim("ry", r)?);
                 Ellipse::new((num("cx")?, num("cy")?), r, 0.).to_path(0.1)
             }
             "line" => {
@@ -293,21 +309,10 @@ impl<'a> Reader<'a, '_> {
             let value = get(key, default);
             let brush = match value {
                 "none" => continue,
-                v if v.starts_with("url(") => {
-                    let Some(&g) = v
-                        .strip_prefix("url(#")
-                        .and_then(|s| s.strip_suffix(')'))
-                        .and_then(|id| self.ids.get(id))
-                    else {
-                        self.skip(key);
-                        continue;
-                    };
-                    if !matches!(g.tag_name().name(), "linearGradient" | "radialGradient") {
-                        self.skip(g.tag_name().name());
-                        continue;
-                    }
-                    self.gradient(g, bounds, m)
-                }
+                v if v.starts_with("url(") => self
+                    .paint_server(v)
+                    .ok_or(BAD)
+                    .and_then(|g| self.gradient(g, bounds, m)),
                 "currentColor" => color(get("color", "black")).map(Brush::Solid),
                 v => color(v).map(Brush::Solid),
             };
@@ -334,10 +339,8 @@ impl<'a> Reader<'a, '_> {
                     _ => LineJoin::Miter,
                 };
                 let scale = m.determinant().abs().sqrt();
-                let mut dashes = match get("stroke-dasharray", "none") {
-                    "none" => Vec::new(),
-                    value => list(value)?,
-                };
+                let dash = get("stroke-dasharray", "none");
+                let mut dashes = list(if dash == "none" { "" } else { dash })?;
                 if dashes.iter().any(|v| *v < 0.) || dashes.iter().all(|v| *v == 0.) {
                     dashes.clear();
                 }

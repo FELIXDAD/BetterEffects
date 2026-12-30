@@ -29,7 +29,7 @@ def check(path):
             assert corr.max()/np.dot(expected,expected) > .5
             if path.suffix==".mp3":
                 rate=path.stem.split("-")[1]
-                target=320 if rate=="default" else int(rate)
+                target=(128 if ch==1 else 320) if rate=="default" else int(rate)
                 assert abs(s.bit_rate/1000-target)<1
 bad=[]
 for path in sorted(base.iterdir()):

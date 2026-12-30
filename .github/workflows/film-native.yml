@@ -109,8 +109,10 @@ jobs:
         if: always() && runner.os == 'Windows'
         run: |
           git restore --source=59f4547e3ef -- crates Cargo.lock
+          git restore --source=a455e301498 -- crates/bae-media/src/media_foundation/encode.rs crates/bae-media/src/wav.rs crates/bae-ui-motion/src/dialogs/render_output.rs
           cp native/sound_native.rs crates/bae-media/tests/
           cargo test --release --locked -p bae-media --test sound_native -- --nocapture
+          cargo test --release --locked -p bae-ui-motion --lib standalone_audio_formats_have_file_extensions
       - name: Independent Windows compressed sound reader
         if: always() && runner.os == 'Windows'
         run: python native/sound.py

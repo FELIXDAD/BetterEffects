@@ -31,11 +31,9 @@ pub(super) fn import(cx: &mut PanelContext<'_>, paths: Vec<&PathBuf>) {
         let mut xml = String::new();
         let mut skipped = BTreeSet::new();
         let read = std::fs::File::open(path)
-            .and_then(|f| f.take(LIMIT as u64 + 1).read_to_string(&mut xml));
-        match read
-            .map_err(|_| BAD)
-            .and_then(|_| parse(&xml, &name, &mut skipped))
-        {
+            .and_then(|f| f.take(LIMIT as u64 + 1).read_to_string(&mut xml))
+            .map_err(|_| BAD);
+        match read.and_then(|_| parse(&xml, &name, &mut skipped)) {
             Ok(board) => doc.artboards.push(board),
             Err(e) => messages.push(format!("{name} — {}", tr(e))),
         }
@@ -84,10 +82,7 @@ fn number(s: &str) -> Result<f64> {
         _ => return Err(BAD),
     };
     let n = raw.parse::<f64>().map_err(|_| BAD)? * factor;
-    if n.abs() > 1e7 || !n.is_finite() {
-        return Err(BAD);
-    }
-    Ok(n)
+    (n.abs() <= 1e7).then_some(n).ok_or(BAD)
 }
 fn list(s: &str) -> Result<Vec<f64>> {
     s.split(|c: char| c == ',' || c.is_ascii_whitespace())
@@ -153,6 +148,29 @@ fn parse(xml: &str, name: &str, skipped: &mut BTreeSet<String>) -> Result<Artboa
     if !root.has_tag_name("svg") {
         return Err(BAD);
     }
+    let (size, view, m) = viewport(root, None, skipped)?;
+    let mut r = Reader {
+        ids: HashMap::new(),
+        css: Vec::new(),
+        skipped,
+        budget: 100000,
+        view,
+    };
+    read_nodes(&doc, &mut r)?;
+    let mut layer = AiLayer::new(name);
+    r.walk(root, m, &Style::new(), 0, &mut layer.items)?;
+    if layer.items.is_empty() {
+        return Err(BAD);
+    }
+    let mut board = Artboard::new(name, size);
+    board.layers.push(layer);
+    Ok(board)
+}
+fn viewport(
+    root: Node<'_>,
+    parent: Option<Rect>,
+    skipped: &mut BTreeSet<String>,
+) -> Result<([f64; 2], Rect, Affine)> {
     let mut bounds = list(root.attribute("viewBox").unwrap_or("")).unwrap_or_default();
     if root.has_attribute("viewBox") && !matches!(bounds.as_slice(),[_,_,w,h] if *w>0. && *h>0.) {
         skipped.insert("viewBox".into());
@@ -160,51 +178,41 @@ fn parse(xml: &str, name: &str, skipped: &mut BTreeSet<String>) -> Result<Artboa
     }
     let mut dim = |k: &str, default: f64| {
         root.attribute(k).map_or(default, |v| match number(v) {
-            Ok(p) if p > 0. => {
-                if v.ends_with('%') {
-                    default * p
-                } else {
-                    p
-                }
-            }
+            Ok(p) if p > 0. && v.ends_with('%') => default * p,
+            Ok(p) if p > 0. => p,
             _ => {
                 skipped.insert(k.to_owned());
                 default
             }
         })
     };
-    let a = dim("width", bounds.get(2).copied().unwrap_or(300.)).max(1.);
-    let b = dim("height", bounds.get(3).copied().unwrap_or(150.)).max(1.);
+    let parent = parent.as_ref();
+    let base = |i: usize, d| bounds.get(i).copied().unwrap_or(d);
+    let a = dim("width", parent.map_or(base(2, 300.), Rect::width)).max(1.);
+    let b = dim("height", parent.map_or(base(3, 150.), Rect::height)).max(1.);
     let [x, y, w, h] = bounds.try_into().unwrap_or([0., 0., a, b]);
     if a.max(b) > 30000. {
         return Err(LARGE);
     }
-    let (sx, sy) = (a / w, b / h);
-    let fit = root
-        .attribute("preserveAspectRatio")
-        .unwrap_or("xMidYMid meet");
-    let scale = if fit.ends_with("slice") {
-        sx.max(sy)
-    } else {
-        sx.min(sy)
-    };
-    let (sx, sy) = if fit == "none" {
-        (sx, sy)
-    } else {
-        (scale, scale)
-    };
+    let (mut sx, mut sy) = (a / w, b / h);
+    let fit = root.attribute("preserveAspectRatio").unwrap_or("");
+    if fit != "none" {
+        let scale = if fit.ends_with("slice") {
+            f64::max
+        } else {
+            f64::min
+        };
+        sx = scale(sx, sy);
+        sy = sx;
+    }
     let align =
         |lo: &str, hi: &str| (u8::from(!fit.contains(lo)) + u8::from(fit.contains(hi))) as f64 / 2.;
     let dx = (a - w * sx) * align("xMin", "xMax") - x * sx;
     let dy = (b - h * sy) * align("YMin", "YMax") - y * sy;
     let m = Affine::new([sx, 0., 0., sy, dx, dy]);
-    let mut r = Reader {
-        ids: HashMap::new(),
-        css: Vec::new(),
-        skipped,
-        budget: 100000,
-        view: Rect::new(x, y, x + w, y + h),
-    };
+    Ok(([a, b], Rect::new(x, y, x + w, y + h), m))
+}
+fn read_nodes<'a>(doc: &'a roxmltree::Document<'a>, r: &mut Reader<'a, '_>) -> Result<()> {
     for n in doc.descendants().filter(|n| n.is_element()) {
         if n.ancestors().take(50).count() > 49 {
             return Err(LARGE);
@@ -238,21 +246,9 @@ fn parse(xml: &str, name: &str, skipped: &mut BTreeSet<String>) -> Result<Artboa
             }
         }
     }
-    r.css.sort_by_key(|(k, _)| {
-        if k.starts_with('#') {
-            2
-        } else {
-            u8::from(k.starts_with('.'))
-        }
-    });
-    let mut layer = AiLayer::new(name);
-    r.walk(root, m, &Style::new(), 0, &mut layer.items)?;
-    if layer.items.is_empty() {
-        return Err(BAD);
-    }
-    let mut board = Artboard::new(name, [a, b]);
-    board.layers.push(layer);
-    Ok(board)
+    r.css
+        .sort_by_key(|(k, _)| (k.starts_with('#'), k.starts_with('.')));
+    Ok(())
 }
 impl<'a> Reader<'a, '_> {
     fn skip(&mut self, tag: &str) {
@@ -328,11 +324,9 @@ fn svg_limits_and_references() {
     <g clip-path='url(#crop)'><use href='#p' x='4'/></g><text>skip</text><script/><use href='outside.svg#p'/></svg>";
     let board = parse(xml, "test", &mut skipped).unwrap();
     assert_eq!(board.size, [40., 20.]);
-    assert!(
-        ["text", "script", "href", "use"]
-            .iter()
-            .all(|t| skipped.contains(*t))
-    );
+    for s in ["text", "script", "href", "use"] {
+        assert!(skipped.contains(s));
+    }
     let doc = AiDocument {
         artboards: vec![board],
         ..Default::default()
@@ -376,8 +370,11 @@ fn svg_styles_and_partial_import() {
     let mut skipped = BTreeSet::new();
     let xml="<svg width='25.4mm' height='6pc'><defs><linearGradient id='a'><stop stop-color='red'/></linearGradient>
     <linearGradient id='b' href='#a'/></defs><style>circle,#ok{fill:url(#b)!important}</style>
+    <svg x='1' viewBox='0 0 2 2'><rect rx='1' ry='.5' width='2' height='2'/></svg>
+    <switch><rect width='2' height='1'/><bad/></switch>
     <path d='Mbad'/><rect fill='bad' width='3' height='3'/><circle id='ok' r='8'/></svg>";
     let board = parse(xml, "styles", &mut skipped).unwrap();
     assert!((board.size[0] - 96.).abs() < 1e-6 && board.size[1] == 96.);
+    assert!(!skipped.contains("bad") && board.layers[0].items.len() == 3);
     assert!(skipped.contains("path") && skipped.contains("fill"));
 }
