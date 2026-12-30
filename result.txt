@@ -1,0 +1,7 @@
+win-a: of b3e5ab1f220a67a8ff40a39025cb2281c1df6e4d (Merge effects/param-numbers-in-ae into next/0.2.12 (#3233: effects with long nam), 08:37 UTC
+ok 637s  -p bae-effects --test adjustment_edges --test adjustment_modes --test effect_names --test registries --test pseudo_names --test generate --test matte: 51 passed, 0 failed, 0 ignored
+ok 126s  -p bae-gpu: 63 passed, 0 failed, 0 ignored
+ok 271s  -p bae-render --lib: 192 passed, 0 failed, 4 ignored
+ok 56s  -p bae-render --test render --test effect_inputs --test effect_failures --test masks --test ae_golden --test three_d: 119 passed, 0 failed, 0 ignored
+ok 99s  -p bae-effects --test grown_pictures --test distort --test cc --test cc_exact --test stylize --test perspective --test spatial: 82 passed, 0 failed, 0 ignored
+ok 148s  -p bae-aex: 93 passed, 0 failed, 4 ignored

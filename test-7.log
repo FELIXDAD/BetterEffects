@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.73s
+     Running tests\huge_controls.rs (target\debug\build\bae-effects/012089dd15b89980\out\huge_controls-012089dd15b89980.exe)
+
+running 6 tests
+test a_radius_of_32000_takes_a_few_times_the_picture ... ok
+test what_grows_past_the_layer_takes_no_more_room_than_it_needs_2 ... ok
+test what_grows_past_the_layer_takes_no_more_room_than_it_needs ... ok
+test what_grows_past_the_layer_takes_no_more_room_than_it_needs_3 ... ok
+test a_shadow_far_away_is_the_same_moved has been running for over 60 seconds
+test layer_styles_take_no_more_room_than_they_need has been running for over 60 seconds
+test layer_styles_take_no_more_room_than_they_need ... ok
