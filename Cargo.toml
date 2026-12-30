@@ -383,7 +383,7 @@ opt-level = "z"
 [profile.release.package.bae-ui-motion]
 opt-level = "s"
 [profile.release.package.bae-motion]
-opt-level = "s"
+opt-level = "z"
 # (The mask tracker compares pictures on the CPU.)
 [profile.release.package.bae-track]
 opt-level = 3
