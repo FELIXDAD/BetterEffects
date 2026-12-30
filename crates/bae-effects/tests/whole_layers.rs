@@ -171,6 +171,8 @@ struct Scenes<'a> {
     cut_only: bool,
     /// Every layer lies on whole texels at every resolution tried.
     whole: bool,
+    /// Effects are set to other layers.
+    reads: bool,
     layers: u32,
 }
 
@@ -395,6 +397,17 @@ impl Scenes<'_> {
             if layer != i && !used && !comp.layers[layer].adjustment {
                 comp.layers[i].track_matte = Some(TrackMatte { layer, mode });
                 comp.layers[layer].visible = self.one_in(4);
+            }
+        }
+        for i in 0..if self.reads { count } else { 0 } {
+            let of = self.pick(count);
+            if of != i && self.one_in(2) {
+                let at = comp.layers[of].path.clone();
+                // (Mostly with its effects.)
+                let stage = [1, 2, 3, 3, 3][self.pick(5)];
+                let name = ["ADBE Blend", "ADBE Set Matte3"][self.pick(2)];
+                let layer = &mut comp.layers[i];
+                layer.effects.push(reads(&layer.path, name, &at, stage));
             }
         }
         comp
@@ -663,6 +676,7 @@ fn random_comps_are_the_same_as_drawn_whole() {
             cut: if seed % 3 == 1 { &gentle } else { &cut },
             cut_only: seed % 3 == 1 || seed % 2 == 0,
             whole: seed % 3 == 0,
+            reads: false,
             layers: 0,
         };
         let mut comp = scenes.comp(&PrimPath::new("/comps/main").unwrap(), 0);
@@ -2710,4 +2724,337 @@ fn what_counts_the_colours_a_mask_hides() {
         let area = effect.unwrap().rect.area();
         assert!(area < 60 * 60, "{effects:?}: {area}");
     }
+}
+
+/// Effect `name` of the layer `on`, set to the layer `of`: of its source (1), with its masks
+/// (2), with its effects too (3).
+fn reads(on: &PrimPath, name: &str, of: &PrimPath, stage: i64) -> bae_render::RenderEffect {
+    let menu = bae_model::effect::layer_stage_id(1);
+    let mut params = vec![(1, Value::PrimRef(of.clone())), (menu, Value::Int(stage))];
+    if name == "ADBE Blend" {
+        // All of the other layer, none of its own.
+        params.push((3, Value::Float(0.0)));
+    }
+    bae_render::RenderEffect {
+        path: on.child("reads").unwrap(),
+        ..common::instance(name, params)
+    }
+}
+
+/// No footage, and as much room for a picture that waits as this says.
+struct Room(u64);
+
+impl bae_render::graph::SourceResolver for Room {
+    fn footage(
+        &mut self,
+        _: &bae_render::input::FootageRef,
+    ) -> Result<Option<Arc<dyn LayerSource>>, RenderError> {
+        Ok(None)
+    }
+
+    fn custom(&mut self, content: &CustomContent) -> Result<Arc<dyn LayerSource>, RenderError> {
+        Err(RenderError::MissingProvider(content.provider.clone()))
+    }
+
+    fn room_for_whole(&self) -> u64 {
+        self.0
+    }
+}
+
+/// A layer that shows, and that another one reads with its effects, has them drawn once in a
+/// preview: it is shown from the picture that is read. Not where nobody reads it, where it would
+/// be another picture, or where that is far larger than what shows, or than there is room for;
+/// and an export draws each for itself.
+#[test]
+fn a_layer_that_shows_and_is_read_is_drawn_once() {
+    let mut library = bae_render::EffectLibrary::default();
+    bae_effects::register(&mut bae_model::EffectRegistry::new(), &mut library);
+    let main = PrimPath::new("/comps/main").unwrap();
+    let path = |name: &str| main.child(name).unwrap();
+    let solid = |name: &str, [width, height]: [u32; 2]| {
+        let content = LayerContent::Solid {
+            color: [0.5; 4],
+            width,
+            height,
+        };
+        RenderLayer::new(path(name), content)
+    };
+    let blur = || ("ADBE Gaussian Blur 2", vec![(1, Value::Float(12.0))]);
+    let blurred = |layer| with_effects(layer, &[blur(), ("ADBE Tint", Vec::new())]);
+    let reader = |stage| {
+        let mut reader = solid("reader", [60, 40]);
+        reader.effects = vec![reads(&reader.path, "ADBE Blend", &path("target"), stage)];
+        reader
+    };
+    let comp = |layers: Vec<RenderLayer>| {
+        let mut comp = RenderComp::new(main.clone(), SIZE[0], SIZE[1]);
+        comp.layers = layers;
+        comp
+    };
+    // How often the effects of "target" are drawn, or else the comp in it.
+    let drawn = |comp: &RenderComp, purpose, room: u64, inner: bool| {
+        let request = RenderRequest {
+            purpose,
+            ..RenderRequest::full()
+        };
+        let target = path("target");
+        let graph = bae_render::graph::build(comp, &request, &mut Room(room), &library).unwrap();
+        let of_target = |kind: &bae_render::graph::NodeKind| match kind {
+            bae_render::graph::NodeKind::Effect(e) => !inner && e.layer == target,
+            bae_render::graph::NodeKind::Composite(c) => {
+                inner && c.prim == target.child("comp").unwrap()
+            }
+            _ => false,
+        };
+        let nodes = graph.nodes.iter().filter(|n| of_target(&n.kind));
+        nodes.fold((0, 0), |(n, texels), node| {
+            (n + 1, texels + node.rect.area())
+        })
+    };
+    let (preview, export) = (RenderPurpose::Preview, RenderPurpose::Final);
+    const ANY: u64 = u64::MAX;
+    let moved = |mut layer: RenderLayer, by: [f64; 2]| {
+        layer.transform = DAffine2::from_translation(DVec2::from(by));
+        layer
+    };
+    let target = || blurred(nested(&path("target"), Some([80.0, 50.0])));
+    let plain = comp(vec![reader(3), target()]);
+    let off = |change: &dyn Fn(&mut RenderLayer)| {
+        let mut reader = reader(3);
+        change(&mut reader);
+        comp(vec![reader, target()])
+    };
+    let back = {
+        let mut target = target();
+        (target.effects).push(reads(&target.path, "ADBE Blend", &path("reader"), 3));
+        comp(vec![reader(3), target])
+    };
+    // Not seen itself, but by one that is.
+    let through = {
+        let mut hidden = reader(3);
+        hidden.visible = false;
+        let mut top = solid("top", [50, 90]);
+        top.effects = vec![reads(&top.path, "ADBE Blend", &hidden.path, 3)];
+        comp(vec![top, hidden, target()])
+    };
+    let near = with_effects(
+        target(),
+        &[("ADBE Box Blur2", vec![(1, Value::Float(9.0))])],
+    );
+    // (So that less of it shows than is read.)
+    let near = moved(near, [60.0, 0.0]);
+    let far = with_effects(target(), &[("CC Vector Blur", Vec::new())]);
+    let far = moved(far, [90.0, 0.0]);
+    let large = |times: u32| blurred(solid("target", SIZE.map(|n| n * times)));
+    for (what, comp, room, n_preview) in [
+        ("above it", plain.clone(), ANY, 2),
+        ("below it", comp(vec![target(), reader(3)]), ANY, 2),
+        ("through another", through, ANY, 2),
+        (
+            "between texels",
+            comp(vec![reader(3), moved(target(), [0.5, 0.0])]),
+            ANY,
+            2,
+        ),
+        ("parts as good", comp(vec![reader(3), near]), ANY, 1),
+        ("other parts", comp(vec![reader(3), far]), ANY, 2),
+        ("4 times as large", comp(vec![reader(3), large(2)]), ANY, 2),
+        ("9 times as large", comp(vec![reader(3), large(3)]), ANY, 4),
+        ("no room", plain, 1000, 4),
+        ("its source", comp(vec![reader(1), target()]), ANY, 2),
+        ("with its masks", comp(vec![reader(2), target()]), ANY, 2),
+        ("each other", back, ANY, 3),
+    ] {
+        assert_eq!(drawn(&comp, preview, room, false).0, n_preview, "{what}");
+        let export = || drawn(&comp, export, room, false).0;
+        let apart = bae_render::testing::with_layers_drawn_twice(export);
+        assert_eq!(export(), apart, "{what}, exported");
+    }
+    // Nobody reads it in the end: no more of it is drawn than shows.
+    let alone = drawn(&comp(vec![target()]), preview, ANY, false);
+    let away = DAffine2::from_translation(DVec2::new(400.0, 0.0));
+    for (what, unread) in [
+        ("switched off", off(&|l| l.visible = false)),
+        ("transparent", off(&|l| l.opacity = 0.0)),
+        ("outside", off(&|l| l.transform = away)),
+    ] {
+        assert_eq!(drawn(&unread, preview, ANY, false), alone, "{what}");
+    }
+    // The comp in it, of which a part shows: once for both, too.
+    let part = moved(nested(&path("target"), Some([20.0, 50.0])), [90.0, 0.0]);
+    let part = comp(vec![reader(1), part]);
+    assert_eq!(drawn(&part, preview, ANY, true).0, 1, "the comp in it");
+    assert_eq!(drawn(&part, export, ANY, true).0, 2, "exported");
+    assert_eq!(drawn(&part, preview, 1000, true).0, 2, "no room");
+}
+
+/// A matte with effects that several layers use is drawn once for those that lie over one
+/// another, and looks the same; for each of its own where they are far apart, and in an export.
+#[test]
+fn a_matte_of_layers_over_one_another_is_drawn_once() {
+    let mut library = bae_render::EffectLibrary::default();
+    bae_effects::register(&mut bae_model::EffectRegistry::new(), &mut library);
+    let main = PrimPath::new("/comps/main").unwrap();
+    let solid = |name: &str, [width, height]: [u32; 2], at: [f64; 2]| {
+        let content = LayerContent::Solid {
+            color: [0.9, 0.5, 0.2, 1.0],
+            width,
+            height,
+        };
+        let mut layer = RenderLayer::new(main.child(name).unwrap(), content);
+        layer.transform = DAffine2::from_translation(DVec2::from(at));
+        layer
+    };
+    let blur = |radius| vec![("ADBE Gaussian Blur 2", vec![(1, Value::Float(radius))])];
+    // Layers of 60 x 40 at these places, and the matte they share below them.
+    let comp = |places: &[[f64; 2]]| {
+        let mut comp = RenderComp::new(main.clone(), SIZE[0], SIZE[1]);
+        let mut matte = with_effects(solid("matte", [90, 60], [30.0, 25.0]), &blur(14.0));
+        matte.visible = false;
+        comp.layers = (places.iter().enumerate())
+            .map(|(i, at)| {
+                let mut layer = solid(&format!("user{i}"), [60, 40], *at);
+                layer.track_matte = Some(TrackMatte {
+                    layer: places.len(),
+                    mode: TrackMatteMode::Alpha,
+                });
+                layer
+            })
+            .collect();
+        comp.layers.push(matte);
+        comp
+    };
+    let request = |purpose| RenderRequest {
+        purpose,
+        ..RenderRequest::full()
+    };
+    let (preview, export) = (RenderPurpose::Preview, RenderPurpose::Final);
+    let drawn = |comp: &RenderComp, purpose| {
+        let request = request(purpose);
+        let mut room = Room(u64::MAX);
+        let graph = bae_render::graph::build(comp, &request, &mut room, &library).unwrap();
+        let matte = main.child("matte").unwrap();
+        let blurs = graph.nodes.iter().filter(
+            |n| matches!(&n.kind, bae_render::graph::NodeKind::Effect(e) if e.layer == matte),
+        );
+        blurs.count()
+    };
+    let over: Vec<_> = (0..5).map(|i| [40.0 + 4.0 * f64::from(i), 30.0]).collect();
+    let apart = [[0.0, 0.0], [100.0, 60.0]];
+    for (what, comp, n) in [
+        ("over one another", comp(&over), 1),
+        ("one", comp(&over[..1]), 1),
+        ("far apart", comp(&apart), 2),
+    ] {
+        assert_eq!(drawn(&comp, preview), n, "{what}");
+        let each = comp.layers.len() - 1;
+        assert_eq!(drawn(&comp, export), each, "{what}, exported");
+    }
+    let Some(gpu) = context() else { return };
+    let mut renderer = renderer(&gpu);
+    let mut draw = |comp: &RenderComp| {
+        let frame = renderer.render_frame(comp, &request(preview)).unwrap();
+        Pixels::download(&gpu, &frame.image)
+    };
+    let comp = comp(&over);
+    let once = draw(&comp);
+    let each = bae_render::testing::with_layers_drawn_twice(|| draw(&comp));
+    let values = once.data.iter().flatten().zip(each.data.iter().flatten());
+    let most = values.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    assert!(most <= 0.5 / 255.0, "off by {most:e}");
+    assert!(
+        once.data.iter().any(|texel| texel[0] > 0.1),
+        "nothing shows"
+    );
+}
+
+/// Shown from the picture that another layer reads, a layer looks as it does drawn for itself,
+/// and so does who reads it: in an export to the last bit, in a preview but for three quarters
+/// of a level of 8 bits (half a level for each of the two).
+#[test]
+fn random_comps_look_the_same_with_layers_drawn_twice() {
+    let Some(gpu) = context() else { return };
+    let effects: Vec<_> = bae_effects::builtins()
+        .iter()
+        .filter(|b| !LEFT_OUT.iter().any(|n| b.info.match_name.contains(n)))
+        .collect();
+    let cut: Vec<_> = (effects.iter().copied())
+        .filter(|b| b.effect().same_in_parts() || b.effect().near_in_parts())
+        .collect();
+    let first: u64 = std::env::var("BAE_SEED").map_or(1, |s| s.parse().unwrap());
+    let count: u64 = std::env::var("BAE_SCENES").map_or(120, |s| s.parse().unwrap());
+    let count = match common::software(&gpu) {
+        true => count / 6,
+        false => count,
+    };
+    let mut renderer = renderer(&gpu);
+    let mut draw = |comp: &RenderComp, request: &RenderRequest| {
+        let mut tries = 0;
+        let frame = loop {
+            match renderer.render_frame(comp, request) {
+                Ok(frame) if frame.incomplete && tries < 200 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Ok(frame) => break frame,
+                Err(e) => {
+                    eprintln!("left out: {e}");
+                    return None;
+                }
+            }
+        };
+        let mut image = frame.image.clone();
+        let [w, h] = image.texel_size();
+        image.rect = IRect::from_size(w, h);
+        Some((Pixels::download(&gpu, &image), frame.stats.effect_texels))
+    };
+    let (mut fewer, mut wrong) = ([0, 0], Vec::new());
+    for seed in first..first + count {
+        let mut scenes = Scenes {
+            rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+            effects: &effects,
+            cut: &cut,
+            cut_only: seed % 4 != 0,
+            whole: seed % 3 == 0,
+            reads: true,
+            layers: 0,
+        };
+        let comp = scenes.comp(&PrimPath::new("/comps/main").unwrap(), 0);
+        let depths = [BitDepth::Bpc8, BitDepth::Bpc16, BitDepth::Float32];
+        let (resolution, depth) = (1 + scenes.pick(3) as u32, depths[scenes.pick(3)]);
+        // (An export first: it waits for what is still compiled.)
+        for purpose in [RenderPurpose::Final, RenderPurpose::Preview] {
+            let request = RenderRequest {
+                resolution: Resolution::Custom(resolution),
+                depth,
+                purpose,
+                ..RenderRequest::full()
+            };
+            let once = draw(&comp, &request);
+            let twice = bae_render::testing::with_layers_drawn_twice(|| draw(&comp, &request));
+            let (Some((once, few)), Some((twice, many))) = (once, twice) else {
+                continue;
+            };
+            let export = purpose == RenderPurpose::Final;
+            fewer[usize::from(export)] += u32::from(few < many);
+            let values = once.data.iter().flatten().zip(twice.data.iter().flatten());
+            let off = |(a, b): (&f32, &f32)| match a.to_bits() == b.to_bits() {
+                true => 0.0,
+                false if export => f32::INFINITY,
+                false => (a - b).abs(),
+            };
+            let most = values
+                .map(off)
+                .fold(0.0, |m: f32, d| if d <= m { m } else { d });
+            if most > 0.75 / 255.0 || once.rect != twice.rect {
+                let how = format!("seed {seed}, {request:?}: off by {most:e}{}", told(&comp));
+                wrong.push(how);
+            }
+        }
+    }
+    eprintln!("{count} comps, fewer texels in {fewer:?} (previews, exports)");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // (A software adapter draws too few of them to tell.)
+    let some = count < 100 || fewer[0] > 0 && fewer[1] == 0;
+    assert!(some, "none was drawn once: {fewer:?} of {count}");
 }
