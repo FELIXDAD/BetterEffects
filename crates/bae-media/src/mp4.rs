@@ -126,39 +126,68 @@ pub(crate) fn read_moov(path: &Path) -> Option<Vec<u8>> {
     locate_moov(&mut file).map(|(_, _, body)| body)
 }
 
-/// Feed only sound tracks to the audio demuxer. Some cameras put a large
-/// HEVC parameter set in the video track, exceeding the audio parser's
-/// hvcC limit. Mark non-audio tracks as free space in the reader, never on
-/// disk. Keeping their sizes leaves every chunk offset and seek unchanged.
-/// A movie in fragments names each track once more (`trex`), and is refused
-/// with more of these than tracks: those are hidden too.
-pub(crate) struct AudioTracks {
+/// A movie as it is, but for some boxes of its header that read as free space, never on disk.
+/// Keeping their sizes leaves every chunk offset and seek unchanged.
+pub(crate) struct Masked {
     file: std::fs::File,
     position: u64,
     hidden: Vec<u64>,
 }
 
-impl AudioTracks {
-    pub(crate) fn open(mut file: std::fs::File) -> std::io::Result<Self> {
-        let mut hidden = Vec::new();
-        if let Some((_, _, moov)) = locate_moov(&mut file) {
-            let base = file.stream_position()? - moov.len() as u64;
-            let mut tracks = Vec::new();
-            for (at, kind, body) in child_offsets(&moov) {
+impl Masked {
+    /// Feed only sound tracks to the audio demuxer. Some cameras put a large
+    /// HEVC parameter set in the video track, exceeding the audio parser's
+    /// hvcC limit. A movie in fragments names each track once more (`trex`), and
+    /// is refused with more of these than tracks: those are hidden too.
+    pub(crate) fn sound_alone(file: std::fs::File) -> std::io::Result<Self> {
+        Self::without(file, |moov| {
+            let (mut hidden, mut tracks) = (Vec::new(), Vec::new());
+            for (at, kind, body) in child_offsets(moov) {
                 if &kind == b"trak" && !is_sound(body) {
-                    hidden.push(base + at as u64 + 4);
+                    hidden.push(at);
                     tracks.extend(track_id(body));
                 }
             }
-            for (_, _, extends) in child_offsets(&moov).filter(|(_, kind, _)| kind == b"mvex") {
-                let inside = extends.as_ptr() as usize - moov.as_ptr() as usize;
+            for (_, _, extends) in child_offsets(moov).filter(|(_, kind, _)| kind == b"mvex") {
                 for (at, kind, body) in child_offsets(extends) {
                     if &kind == b"trex" && be_u32(body, 4).is_some_and(|id| tracks.contains(&id)) {
-                        hidden.push(base + (inside + at) as u64 + 4);
+                        hidden.push(offset_in(moov, extends) + at);
                     }
                 }
             }
-        }
+            hidden
+        })
+    }
+
+    /// The movie without the edits of its tracks: all of their samples come at the times they
+    /// have themselves ([`Cut`]).
+    #[cfg(any(windows, test))]
+    pub(crate) fn without_edits(file: std::fs::File) -> std::io::Result<Self> {
+        Self::without(file, |moov| {
+            let tracks = child_offsets(moov).filter(|(_, kind, _)| kind == b"trak");
+            tracks
+                .flat_map(|(_, _, trak)| {
+                    let edits = child_offsets(trak).filter(|(_, kind, _)| kind == b"edts");
+                    edits.map(move |(at, _, _)| offset_in(moov, trak) + at)
+                })
+                .collect()
+        })
+    }
+
+    /// `hidden`: where in the movie box the boxes to hide begin.
+    fn without(
+        mut file: std::fs::File,
+        hidden: impl FnOnce(&[u8]) -> Vec<usize>,
+    ) -> std::io::Result<Self> {
+        let hidden = match locate_moov(&mut file) {
+            Some((_, _, moov)) => {
+                // (Their kinds: behind the length.)
+                let base = file.stream_position()? - moov.len() as u64 + 4;
+                let hidden = hidden(&moov).into_iter();
+                hidden.map(|at| base + at as u64).collect()
+            }
+            None => Vec::new(),
+        };
         file.rewind()?;
         Ok(Self {
             file,
@@ -166,9 +195,20 @@ impl AudioTracks {
             hidden,
         })
     }
+
+    /// How long the file is.
+    #[cfg(windows)]
+    pub(crate) fn length(&self) -> std::io::Result<u64> {
+        Ok(self.file.metadata()?.len())
+    }
 }
 
-impl Read for AudioTracks {
+/// Where `inner`, a part of `whole`, begins in it.
+fn offset_in(whole: &[u8], inner: &[u8]) -> usize {
+    inner.as_ptr() as usize - whole.as_ptr() as usize
+}
+
+impl Read for Masked {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let n = self.file.read(buf)?;
         let end = self.position + n as u64;
@@ -184,13 +224,13 @@ impl Read for AudioTracks {
         Ok(n)
     }
 }
-impl Seek for AudioTracks {
+impl Seek for Masked {
     fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
         self.position = self.file.seek(to)?;
         Ok(self.position)
     }
 }
-impl symphonia::core::io::MediaSource for AudioTracks {
+impl symphonia::core::io::MediaSource for Masked {
     fn is_seekable(&self) -> bool {
         true
     }
@@ -927,6 +967,45 @@ impl Edited {
     }
 }
 
+/// How a movie whose edits cut pictures away that are still in the file is read without its edits
+/// ([`Masked::without_edits`]), in 100 ns.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Cut {
+    /// When the first picture that is shown comes, by its track's own times.
+    pub start: i64,
+    /// What brings the own times of the sound to those of the pictures.
+    pub sound: i64,
+}
+
+#[cfg(any(windows, test))]
+impl Cut {
+    /// `None`: nothing is cut away, or not by one plain edit of each track (several, at another
+    /// speed, with a wait before it).
+    pub(crate) fn of(moov: &[u8]) -> Option<Self> {
+        // (The file begins with the keyframe that the first picture shown needs, or before that.)
+        if video_samples(moov)?.next()?.presentation >= 0 {
+            return None;
+        }
+        // With which of its own times a track begins, at the movie's start.
+        let edit = |trak: &[u8]| {
+            let scale = find_path(trak, &[b"mdia", b"mdhd"])
+                .and_then(mvhd_timescale)
+                .filter(|&s| s > 0)?;
+            media_start(trak)?;
+            let (wait, _, own) = first_edit(trak).unwrap_or((0, 0, 0));
+            (wait == 0).then_some(())?;
+            i64::try_from(i128::from(own) * 10_000_000 / i128::from(scale)).ok()
+        };
+        let start = edit(video_track(moov)?)?;
+        let sound = match Track::Sound.of(moov) {
+            Some(trak) => start - edit(trak)?,
+            None => 0,
+        };
+        Some(Self { start, sound })
+    }
+}
+
 /// The samples of the first video track in decode order. `None` for
 /// fragmented movies, edit lists that are not a plain offset
 /// ([`media_start`]) and inconsistent tables.
@@ -1269,7 +1348,9 @@ mod tests {
             ("clicks-cut.mp4", Track::Picture, 5),
             ("clicks-cut.mp4", Track::Sound, 14),
             ("uneven/cut.mp4", Track::Picture, 5),
+            ("uneven/cut-far.mp4", Track::Picture, 70),
             ("uneven/cut-plain.mp4", Track::Picture, 27),
+            ("uneven/cut-deep.mp4", Track::Picture, 27),
         ] {
             let what = format!("{file}, {track:?}");
             let moov = read_moov(&fixtures.join(file)).unwrap();
@@ -1313,6 +1394,56 @@ mod tests {
         // A movie without edits needs no look.
         let plain = read_moov(&fixtures.join("fragmented.mp4")).unwrap();
         assert!(!is_edited(&plain, Track::Picture));
+    }
+
+    /// Of a movie that is cut without encoding only the header's edits are hidden from a reader,
+    /// and it is known where the movie begins and its sound belongs.
+    #[test]
+    fn a_cut_movie_is_read_without_its_edits() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        // (In 100 ns.)
+        for (file, start, sound) in [
+            ("clicks-cut.mp4", 2_800_000, -160_000),
+            ("uneven/cut.mp4", 2_333_333, 0),
+            ("uneven/cut-far.mp4", 24_000_000, 0),
+            ("uneven/cut-plain.mp4", 9_000_000, 0),
+            ("uneven/cut-deep.mp4", 9_666_666, 0),
+        ] {
+            let path = fixtures.join(file);
+            let cut = Cut::of(&read_moov(&path).unwrap());
+            assert_eq!(cut, Some(Cut { start, sound }), "{file}");
+            let there = std::fs::read(&path).unwrap();
+            let mut reader = Masked::without_edits(std::fs::File::open(&path).unwrap()).unwrap();
+            let mut given = vec![0; there.len()];
+            for part in given.chunks_mut(7) {
+                reader.read_exact(part).unwrap();
+            }
+            assert_eq!(reader.read(&mut [0]).unwrap(), 0, "{file}");
+            let moov = find(&given, b"moov").unwrap();
+            assert!(!is_edited(moov, Track::Picture), "{file}");
+            assert!(!is_edited(moov, Track::Sound), "{file}");
+            // The first picture shown comes at `start`.
+            let mut times = video_samples(moov).unwrap().map(|s| s.presentation);
+            assert!(times.any(|time| (time - start).abs() < 10), "{file}");
+            // Nothing else is changed, and nothing in the file.
+            let changed = there.iter().zip(&given).filter(|(a, b)| a != b).count();
+            let edits = children(find(&there, b"moov").unwrap())
+                .filter(|(kind, trak)| kind == b"trak" && find(trak, b"edts").is_some());
+            assert_eq!(changed, 4 * edits.count(), "{file}");
+            assert_eq!(std::fs::read(&path).unwrap(), there, "{file}");
+        }
+        // Whole ones, and those with a wait or without a header for all.
+        for file in [
+            "clicks.mp4",
+            "fragmented.mp4",
+            "h264-192x128.mp4",
+            "uneven/plain.mp4",
+            "uneven/late.mp4",
+            "uneven/phone.mp4",
+        ] {
+            let moov = read_moov(&fixtures.join(file)).unwrap();
+            assert_eq!(Cut::of(&moov), None, "{file}");
+        }
     }
 
     #[test]
@@ -1385,7 +1516,7 @@ mod tests {
         let sound = sound_trak(None, 48000);
         let original = boxed(b"moov", &[video.clone(), sound].concat());
         std::fs::write(&file, &original).unwrap();
-        let mut reader = AudioTracks::open(std::fs::File::open(&file).unwrap()).unwrap();
+        let mut reader = Masked::sound_alone(std::fs::File::open(&file).unwrap()).unwrap();
         let mut bytes = vec![0; original.len()];
         for part in bytes.chunks_mut(7) {
             reader.read_exact(part).unwrap();
@@ -1461,7 +1592,7 @@ mod tests {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         let file = std::fs::File::open(fixtures.join("fragmented.mp4")).unwrap();
         let mut bytes = Vec::new();
-        AudioTracks::open(file)
+        Masked::sound_alone(file)
             .unwrap()
             .read_to_end(&mut bytes)
             .unwrap();

@@ -15,6 +15,7 @@
 mod color;
 mod edits;
 mod encode;
+mod masked;
 mod platform;
 mod preroll;
 mod share;
@@ -39,7 +40,7 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::core::{GUID, Interface};
 
 use crate::gpu::YuvTextures;
-use crate::mp4::Track;
+use crate::mp4::{Cut, Track};
 use crate::source::{check_index, sniff_iso_bmff};
 use crate::timing::{self, Stage};
 use crate::yuv::{self, YuvLayout, YuvTransform};
@@ -137,6 +138,8 @@ struct Source {
     /// How much later than its header says the reader gives the pictures of a movie with edits
     /// ([`edits`]), once `start` goes by that ([`Self::by_the_edits`]).
     unedited: Option<i64>,
+    /// Pictures are cut away that are still in the file: it is read without its edits.
+    cut: Option<Cut>,
     /// How far the reader can be sent. Of a movie that has its first fragment in the header
     /// Media Foundation takes that one's length for the whole, and refuses what is beyond. Of
     /// one whose times come late it is needed, too.
@@ -301,7 +304,15 @@ impl Source {
                 u32::from(hardware),
             )?;
             attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
-            let reader = platform.open_reader(path, &attrs)?;
+            let cut = moov.as_deref().and_then(Cut::of);
+            let reader = match cut {
+                Some(_) => {
+                    let file = path.file_name().unwrap_or_default().to_string_lossy();
+                    tracing::info!("{file} is cut without encoding: read without its edits");
+                    platform.open_without_edits(path, &attrs)?
+                }
+                None => platform.open_reader(path, &attrs)?,
+            };
             reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
             reader.SetStreamSelection(VIDEO, true)?;
             let native = reader.GetNativeMediaType(VIDEO, 0)?;
@@ -381,7 +392,7 @@ impl Source {
             let (times, late) = (moov.as_deref())
                 .and_then(|moov| times(moov, rate, count))
                 .unwrap_or((Times::Unknown, 0));
-            let start = start + late;
+            let start = cut.map_or(start + late, |cut| cut.start);
             let length = fragments.and_then(|_| length(&reader));
             let (x, y) = pair(native.GetUINT64(&MF_MT_PIXEL_ASPECT_RATIO).unwrap_or(0));
             let hevc = moov.as_deref().and_then(crate::mp4::hevc_layout);
@@ -424,11 +435,14 @@ impl Source {
                 start,
                 wait,
                 placed: fragments.is_none(),
-                unedited: (moov.as_deref())
-                    .is_none_or(|moov| !crate::mp4::is_edited(moov, Track::Picture))
-                    .then_some(0),
+                unedited: (cut.is_some()
+                    || (moov.as_deref())
+                        .is_none_or(|moov| !crate::mp4::is_edited(moov, Track::Picture)))
+                .then_some(0),
                 length,
-                next: Some(0),
+                // (What is cut away is not read: the first one shown is looked for.)
+                next: cut.is_none().then_some(0),
+                cut,
                 late,
                 times,
                 current: None,
@@ -667,12 +681,29 @@ impl Source {
     }
 
     /// The movie's keyframes (sorted frame indices; empty when unknown),
-    /// read from its sample table the first time they are needed.
+    /// read from its sample table the first time they are needed. Those before 0
+    /// are cut away: the first pictures shown need the last of them.
     fn keyframes(&mut self) -> &[i64] {
         if self.keyframes.is_none() {
-            self.keyframes = Some(self.sync_frames().unwrap_or_default());
+            let from = if self.cut.is_some() { i64::MIN } else { 0 };
+            self.keyframes = Some(self.sync_frames_from(from).unwrap_or_default());
         }
         self.keyframes.as_deref().unwrap_or_default()
+    }
+
+    /// The keyframes from the frame `from` on, from the video track's sample
+    /// table, mapped to frames like the reader's timestamps.
+    fn sync_frames_from(&self, from: i64) -> Option<Vec<i64>> {
+        let count = self.info.video.as_ref()?.frame_count? as i64;
+        let moov = crate::mp4::read_moov(&self.info.path)?;
+        let mut sync: Vec<i64> = crate::mp4::video_samples(&moov)?
+            .filter(|s| s.sync)
+            .map(|s| frame_index(s.presentation - self.late, self.rate))
+            .filter(|index| (from..count).contains(index))
+            .collect();
+        sync.sort_unstable();
+        sync.dedup();
+        Some(sync)
     }
 
     /// Read on for short forward steps. When seeking, start at the preceding
@@ -1103,19 +1134,8 @@ impl MediaSource for Source {
         self.display.info(&self.info)
     }
 
-    /// From the video track's sample table, mapped to frames like the
-    /// reader's timestamps.
     fn sync_frames(&mut self) -> Option<Vec<i64>> {
-        let count = self.info.video.as_ref()?.frame_count? as i64;
-        let moov = crate::mp4::read_moov(&self.info.path)?;
-        let mut sync: Vec<i64> = crate::mp4::video_samples(&moov)?
-            .filter(|s| s.sync)
-            .map(|s| frame_index(s.presentation - self.late, self.rate))
-            .filter(|index| (0..count).contains(index))
-            .collect();
-        sync.sort_unstable();
-        sync.dedup();
-        Some(sync)
+        self.sync_frames_from(0)
     }
 
     fn decode_cpu(&mut self, request: &FrameRequest) -> Result<CpuFrame, MediaError> {

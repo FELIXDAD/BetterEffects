@@ -97,6 +97,9 @@ type CreateFile = unsafe extern "system" fn(
     *mut Option<IMFByteStream>,
 ) -> HRESULT;
 
+type OnStream =
+    unsafe extern "system" fn(*mut std::ffi::c_void, *mut Option<IMFByteStream>) -> HRESULT;
+
 /// The MF reference must outlive the reader/writer and all of its samples.
 pub(super) struct Platform {
     factory: IMFReadWriteClassFactory,
@@ -110,6 +113,7 @@ pub(super) struct Platform {
     pub buffer: Buffer,
     pub enumerate: Enumerate,
     file: CreateFile,
+    on_stream: OnStream,
 }
 
 impl Platform {
@@ -142,6 +146,7 @@ impl Platform {
             let buffer = entry!("MFCreateMemoryBuffer", Buffer);
             let enumerate = entry!("MFTEnumEx", Enumerate);
             let file = entry!("MFCreateFile", CreateFile);
+            let on_stream = entry!("MFCreateMFByteStreamOnStream", OnStream);
             let mta = Owned::new(CoIncrementMTAUsage()?);
             let factory =
                 CoCreateInstance(&CLSID_MFReadWriteClassFactory, None, CLSCTX_INPROC_SERVER)
@@ -163,6 +168,7 @@ impl Platform {
                 buffer,
                 enumerate,
                 file,
+                on_stream,
             })
         }
     }
@@ -318,6 +324,32 @@ impl Platform {
             }),
         };
         reader.map_err(|error| open_error(path, error))
+    }
+
+    /// The same for a movie at `path` without its edits ([`super::masked`]).
+    pub fn open_without_edits(
+        &self,
+        path: &Path,
+        attrs: &IMFAttributes,
+    ) -> Result<IMFSourceReader, MediaError> {
+        let unread = |error| MediaError::io(path, error);
+        let movie = std::fs::File::open(path).map_err(unread)?;
+        let movie = crate::mp4::Masked::without_edits(movie).map_err(unread)?;
+        let movie = super::masked::MaskedStream::new(movie).map_err(unread)?;
+        let reader = || {
+            let mut stream = None;
+            // SAFETY: a live stream, which the byte stream keeps, and a valid out parameter; the
+            // factory returns the interface asked for by IID.
+            unsafe {
+                (self.on_stream)(movie.as_raw(), &mut stream).ok()?;
+                let stream: IMFByteStream = stream.unwrap();
+                // (By that Media Foundation knows who reads it: a stream has no name.)
+                let named: IMFAttributes = stream.cast()?;
+                named.SetString(&MF_BYTESTREAM_CONTENT_TYPE, w!("video/mp4"))?;
+                (self.factory).CreateInstanceFromObject(&CLSID_MFSourceReader, &stream, attrs)
+            }
+        };
+        reader().map_err(|error| open_error(path, error))
     }
 
     /// The file at `path`, opened like any other file.

@@ -370,7 +370,7 @@ fn open_format(path: &std::path::Path) -> Result<Box<dyn FormatReader>, MediaErr
                 .any(|x| x.eq_ignore_ascii_case(ext))
         });
     let input: Box<dyn symphonia::core::io::MediaSource> = if iso {
-        Box::new(crate::mp4::AudioTracks::open(file).map_err(|e| MediaError::io(path, e))?)
+        Box::new(crate::mp4::Masked::sound_alone(file).map_err(|e| MediaError::io(path, e))?)
     } else {
         Box::new(PastTags::open(file).map_err(|e| MediaError::io(path, e))?)
     };

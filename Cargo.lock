@@ -1021,6 +1021,7 @@ dependencies = [
  "tracing",
  "weezl",
  "windows",
+ "windows-core 0.62.2",
  "zip",
  "zune-jpeg",
 ]

@@ -203,9 +203,11 @@ impl Source {
         let zero = self.start - self.late + anchor.presentation;
         let end = self.start + timestamp(plan.last_frame + 1, self.rate);
 
-        let reader = self
-            .platform
-            .open_reader(path, &self.platform.attributes()?)?;
+        let attrs = self.platform.attributes()?;
+        let reader = match self.cut {
+            Some(_) => self.platform.open_without_edits(path, &attrs)?,
+            None => self.platform.open_reader(path, &attrs)?,
+        };
         let [video, audio] = first_streams(&reader)?;
         let (video_index, video_type) = video.ok_or_else(|| unsure("no video stream"))?;
         // (An audio format the MPEG-4 sink cannot store fails here, and the
@@ -216,10 +218,13 @@ impl Source {
         // What brings the sound's times to the picture's: the reader may give each track so much
         // later as its own edits are long.
         let late = self.unedited.unwrap_or(0);
-        let sound_after = match edits::late(&self.platform, path, &moov, Track::Sound) {
-            Some(sound) => late - sound,
-            None if late == 0 || audio_index.is_none() => 0,
-            None => return Err(unsure("the times of the sound")),
+        let sound_after = match self.cut {
+            Some(cut) => cut.sound,
+            None => match edits::late(&self.platform, path, &moov, Track::Sound) {
+                Some(sound) => late - sound,
+                None if late == 0 || audio_index.is_none() => 0,
+                None => return Err(unsure("the times of the sound")),
+            },
         };
 
         let mut frames = 0_u64;
