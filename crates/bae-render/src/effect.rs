@@ -1269,6 +1269,13 @@ pub trait Effect: Send + Sync {
         self.input_roi(params, output).intersect(&available)
     }
 
+    /// What of its input shows in `output`, for an effect that asks for all of it although it
+    /// could tell: how much has to be there of what an effect before it draws beyond the comp,
+    /// or far beyond its layer. Default: not known.
+    fn shown_input(&self, _params: &EffectParams<'_>, _output: IRect) -> Option<IRect> {
+        None
+    }
+
     /// Requests the composition camera and first light for its internal scene.
     fn uses_scene(&self, _params: &EffectParams<'_>) -> bool {
         false
@@ -1435,6 +1442,20 @@ pub trait Effect: Send + Sync {
 
     /// Whether drawing this effect needs the whole output surface at once.
     fn full_surface(&self) -> bool {
+        false
+    }
+
+    /// It goes by how large all of its input is, not by the part of that it gets:
+    /// [`EffectParams::input_all`] says so on an adjustment layer too, where the part may be
+    /// another one in each frame.
+    fn goes_by_all(&self) -> bool {
+        false
+    }
+
+    /// As the first effect of an adjustment layer it gets what the layers below draw beyond the
+    /// comp, too, as far as it needs that. AE 26.2.1, measured effect by effect: Transform, blurs
+    /// and a glow do, and SmartFX plug-ins; the others see the comp alone.
+    fn reads_beyond_comp(&self) -> bool {
         false
     }
 
