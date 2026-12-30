@@ -1,0 +1,21 @@
+window -8 -8 1928 1040 in front: True
+prepared after 13 s
+window -8 -8 1928 1040 in front: True
+scene: {"changed":["/assets","/assets/picture_png","/Folder","/comps","/comps/MOUSE","/comps/MOUSE/layers","/comps/MOUSE/layers/Green","/assets/solids","/assets/solids/Green","/comps/MOUSE/layers/Green/masks","/comps/MOUSE/layers/Green/masks/Mask_1","/comps/MOUSE/layers/Red","/assets/solids/Red","/comps/MO
+the window follows after [0.15, 0.21, 0.18] s
+   made: 11
+== sorted by Out Point, the length changes
+   at first: ['clip 1', 'Clip 2', 'Clip 10', 'Zoo'] columns: ['Name', 'Label', 'Type', 'Size', 'Frame Rate']
+   ok  the column Out Point is on the screen
+   ok  sorted by Out Point: ['Clip 10', 'Clip 2', 'clip 1', 'Zoo']
+   ok  clip 1 made 9 s long: ['Clip 10', 'Clip 2', 'Zoo', 'clip 1'], 0.05 s after the answer
+   ok  clip 1 made half a second long: ['clip 1', 'Clip 10', 'Clip 2', 'Zoo'], 0.23 s after the answer
+   (5 s)
+== sorted by Label, the label changes
+   ok  the column Label is on the screen
+   ok  sorted by Label: ['Zoo', 'clip 1', 'Clip 2', 'Clip 10']
+   ok  clip 1 given the last label: ['Zoo', 'Clip 2', 'Clip 10', 'clip 1'], 0.11 s after the answer
+   ok  clip 1 made red with Edit > Label: ['clip 1', 'Zoo', 'Clip 2', 'Clip 10'], 0.05 s after the click
+   ok  Ctrl+Z: ['Zoo', 'Clip 2', 'Clip 10', 'clip 1']
+   (14 s)
+RESULT r_live failed: 0 []
