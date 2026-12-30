@@ -838,6 +838,14 @@ mod tests {
             let header = read_header(&mut stored).unwrap();
             assert_eq!((header.compressed, header.cost_us), (comp, 10_000_000));
         }
+        let thumbs = tmp.path().join("thumbnails");
+        fs::create_dir_all(&thumbs).unwrap();
+        let thumb = thumbs.join("0123456789abcdef.thumb");
+        fs::write(&thumb, "preview").unwrap();
+        fs::write(thumbs.join("keep.thumb"), "other").unwrap();
+        let frames = cache.stored_bytes();
+        cache = setup();
+        assert_eq!(cache.stored_bytes(), frames + 7);
         let keep = tmp.path().join("BAE Preview Frames").join("keep.txt");
         fs::write(&keep, "keep").unwrap();
         let mut prefs = (*store.current()).clone();
@@ -847,6 +855,8 @@ mod tests {
         cache.clear_folder(&prefs);
         wait(|| (!file_path(&tmp.path().join("BAE Preview Frames"), 1).exists()).then_some(()));
         assert_eq!(fs::read_to_string(keep).unwrap(), "keep");
+        wait(|| (cache.stored_bytes() == 0).then_some(()));
+        assert!(!thumb.exists() && thumbs.join("keep.thumb").exists());
     }
 
     /// Frames that render in real time, or faster than they read back, are not
