@@ -741,7 +741,7 @@ impl<T> FrameCache<T> {
     pub fn earlier_times(&self, comp: &PrimPath) -> Vec<Time> {
         let there = self.entries.iter().filter(|(_, e)| e.suspect);
         let aside = self.aside.iter().flatten().map(|((k, _), _)| k);
-        let gone = aside.filter(|k| !self.entries.contains_key(k));
+        let gone = aside.filter(|k| !self.entries.contains_key(*k));
         Self::times(there.map(|(k, _)| k).chain(gone), comp)
     }
 
