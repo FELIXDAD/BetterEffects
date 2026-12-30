@@ -40,6 +40,14 @@ jobs:
           for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
             cargo clippy --locked --keep-going --target "$target" -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/$target.log" | tail -100
           done
+      - name: Save and copy a project, keep the 26 baseline, protect files and report errors
+        if: always()
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/results"
+          cargo test --locked -p bae-host --lib -- desktop_ae_copy_does_not_replace save_25_only_asks_about_new_omissions a_copy_for_an_older_ae_says_what_is_not_in_it 2>&1 | tee "$out/copies.log" | tail -50
+          cargo clippy --locked -p bae-host -p bae-interop-ae --all-targets --no-deps -- -D warnings 2>&1 | tee "$out/host.log" | tail -45
+          cargo test --locked -p bae-interop-ae --test update_aep -- a_read_only_ae_project_stays backup_is_exact an_aep_saves_on_a_share_without_a_full_sync 2>&1 | tee "$out/protect.log" | tail -25
       - uses: actions/upload-artifact@v4
         if: always()
         with:
