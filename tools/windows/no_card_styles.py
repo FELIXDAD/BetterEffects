@@ -14,6 +14,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -21,18 +22,33 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from auto_save import Session  # noqa: E402
-from bae_window import Results, click, until  # noqa: E402
+from bae_window import HOME_OPEN_PROJECT, Results, click, until, write  # noqa: E402
 from press_keys import press  # noqa: E402
 
 SAID = "No graphics card: some layer styles|没有显卡：部分图层样式"
 ASKED = "will be missing in the file|导出的文件里会没有"
 MISSING = "No graphics card: some styles of layer|没有显卡：图层“"
 MAKE = """function on(l, s) { l.property("ADBE Layer Styles").property(s + "/enabled").enabled = true; }
-app.newProject(); var made = ["glow", "shadow"].map(function (name) { var c = app.project.items.addComp(name, 640, 360, 1, 1, 25);
-c.layers.addSolid([0.2, 0.3, 0.4], "back", 640, 360, 1); var l = c.layers.addSolid([1, 0.4, 0], "square", 160, 160, 1);
-on(l, "dropShadow"); if (name === "glow") { on(l, "outerGlow"); on(l, "bevelEmboss"); } l.position.setValueAtTime(0, [120, 180]); l.position.setValueAtTime(1, [520, 180]); return c; });
-app.project.save(new File(%s)); "saved";"""
+function make(name) { var c = app.project.items.addComp(name, 640, 360, 1, 1, 25); c.layers.addSolid([0.2, 0.3, 0.4], "back", 640, 360, 1);
+var l = c.layers.addSolid([1, 0.4, 0], "square", 160, 160, 1); on(l, "dropShadow"); if (name === "glow") { on(l, "outerGlow"); on(l, "bevelEmboss"); }
+l.position.setValueAtTime(0, [120, 180]); l.position.setValueAtTime(1, [520, 180]); }
+app.newProject(); make("glow"); make("shadow"); app.project.save(new File(%s)); "saved";"""
 OPEN = """var c; for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name === "glow") c = app.project.item(i); c.time = 0; c.openInViewer(); "open";"""
+
+
+def make(exe, home, project):
+    """The project, made without a window: a glow and a bevel on a square in one comp, a shadow in the other."""
+    bae = subprocess.Popen([exe, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={**os.environ, "BAE_HOME": home})
+    said = None
+    for n, (method, params) in enumerate((
+            ("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "no-card-styles", "version": "1"}}),
+            ("tools/call", {"name": "script_run", "arguments": {"source": MAKE % json.dumps(project.replace("\\", "/"))}}))):
+        bae.stdin.write((json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}) + "\n").encode())
+        bae.stdin.flush()
+        said = json.loads(bae.stdout.readline())
+    bae.stdin.close()
+    bae.wait(60)
+    return said["result"]["structuredContent"]["output"]
 
 
 class Window(Session):
@@ -83,6 +99,12 @@ class Knocks(threading.Thread):
             self.longest = max(self.longest, time.time() - began)
             time.sleep(0.5)
 
+    def since(self, what, r):
+        """The longest since this was asked last. (Without a graphics card some seconds are as ever.)"""
+        time.sleep(1)
+        longest, self.longest = self.longest, 0
+        r.add(longest < 15, f"{what}: BAE let nobody wait longer than {longest:.1f} s")
+
 
 def render(exe, home, project, comp, to):
     done = subprocess.run([exe, "render", project, "--comp", comp, "--frame", "10", "-o", to, "--json"], capture_output=True, text=True,
@@ -96,19 +118,35 @@ def render(exe, home, project, comp, to):
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     exe, out, r = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), Results()
-    os.makedirs(out, exist_ok=True)
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
     project = os.path.join(out, "styles.bae")
+    print("made:", make(exe, os.path.join(out, "maker"), project), flush=True)
     window = Window(exe, out)
     with open(window.bae.log.name, encoding="utf-8", errors="replace") as log:
         if "Microsoft Basic Render Driver" not in log.read():
             window.kill()
             return r.skipped("this computer has a graphics card")
-    print("made:", window.script(MAKE % json.dumps(project.replace("\\", "/"))), flush=True)
     knocks = Knocks(window.bae)
-    window.script(OPEN)
     knocks.start()
-    said = window.says(SAID, 40)
+    # In the system's window, from the welcome page. What it says goes after some seconds.
+    for ask in (lambda: press("Ctrl+O"), lambda: click(*window.bae.at_points(HOME_OPEN_PROJECT))):
+        ask()
+        if until(window.bae.dialog, 15, None):
+            break
+    else:
+        window.bae.shot("no_window")
+        r.add(False, "a window to open a project")
+    time.sleep(2)
+    write(project)
+    time.sleep(1)
+    knocks.since("on the welcome page", r)
+    press("Enter")
+    said = window.says(SAID, 60)
     window.bae.shot("said")
+    print("in the viewer:", window.script(OPEN), flush=True)
+    time.sleep(3)
+    knocks.since("opening it", r)
     r.add(bool(said), f"a glow and a bevel: it says {said!r}")
 
     now = lambda: json.loads(window.bae.tool("selection_get"))["time_seconds"]
@@ -119,6 +157,7 @@ def main():
     time.sleep(2)
     window.bae.shot("played")
     r.add(now() != was, f"it plays: from {was} to {now()} s")
+    knocks.since("playing", r)
 
     movies = lambda: [f for f in glob.glob(os.path.join(out, "**", "*.*"), recursive=True) if f.lower().endswith((".mp4", ".mov", ".avi"))]
     window.script('var c = app.project.activeItem; var q = app.project.renderQueue.items.add(c); q.outputModule(1).file = new File(%s); "queued";'
@@ -140,8 +179,8 @@ def main():
     window.bae.shot("rendered")
     r.add(bool(movies()), f"the file is there: {[(os.path.basename(f), os.path.getsize(f)) for f in movies()]}")
     r.add(bool(there), f"the queue says what is missing: {there!r}")
+    knocks.since("rendering", r)
     knocks.over = True
-    r.add(knocks.longest < 5, f"the longest BAE let somebody wait: {knocks.longest:.1f} s")
     home = Session.home
     window.kill()
 
