@@ -104,16 +104,18 @@ class Mac:
 class Desktop:
     def __init__(self, exe, out):
         self.exe, self.out = exe, out
-        self.home = out / "profile"
+        self.zh = os.getenv("SEAL_LANG") == "zh"
+        self.prefix = "zh-" if self.zh else ""
+        self.home = out / (self.prefix + "profile")
         (self.home / "config").mkdir(parents=True)
         self.app, self.started = None, False
-        os.environ.update(BAE_LANG="en", BAE_HOME=str(self.home))
+        os.environ.update(BAE_LANG="zh" if self.zh else "en", BAE_HOME=str(self.home))
 
     def open(self, exe=None, theme="darkest"):
         exe = exe or self.exe
         settings = self.home / "config/preferences.json"
         if not settings.exists():
-            values = {"appearance.language": "en", "appearance.color_theme": theme,
+            values = {"appearance.language": "zh-CN" if self.zh else "en", "appearance.color_theme": theme,
                       "updates.check_automatically": False, "updates.install_automatically": False,
                       "startup_repair.enable_home_screen": False, "previews.cache_frames_when_idle": False}
             settings.write_text(json.dumps({"kind": "bae-preferences", "version": 1, "data": values}))
@@ -203,7 +205,7 @@ end tell""", "AppleScript")
 
     def shot(self, name):
         time.sleep(.45)
-        dest = self.out / (name + ".png")
+        dest = self.out / (self.prefix + name + ".png")
         if MAC:
             subprocess.run(["screencapture", "-x", str(dest)], timeout=15, check=True)
         else:
@@ -329,6 +331,16 @@ end tell""", "AppleScript")
         print("Menu", path, flush=True)
         if MAC:
             apple.menu(*path)
+        elif self.zh:
+            # Win32 exposes e.g. 编辑(E) in the menu bar and 清除\\tDel in the popup.
+            head, choice = path
+            title = r"^" + re.escape(head) + r"(?:\([A-Za-z]\))?$"
+            item = re.compile(r"^" + re.escape(choice) + r"(?:\([A-Za-z]\))?(?:\t.*)?$")
+            self.d.hand.click(self.d.middle(title, (0, 20, 700, 50)))
+            def find_choice():
+                return [rect for menu in self.d.menus() for name, *rect in self.d.inside(menu)
+                        if item.fullmatch(name) and rect[2] > rect[0]]
+            self.click(mid(wait(find_choice, choice)[-1]))
         else:
             self.d.menu(*path)
         time.sleep(.55)

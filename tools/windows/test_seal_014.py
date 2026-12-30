@@ -59,10 +59,39 @@ class TestSeal(unittest.TestCase):
                                 state=state, seconds=3, detail="fixture")
                     for name in ("before.png", "after.png", "readback.json"):
                         (path / name).touch()
+                        if system == "win" and case in walk.BILINGUAL:
+                            (path / ("zh-" + name)).touch()
             self.assertEqual(walk.report(folder, True), 0)
             (folder / "win" / "icons" / "before.png").unlink()
             (folder / "mac" / "expand" / "step.json").unlink()
             self.assertEqual(walk.report(folder, True), 2)
+
+    def test_chinese_menu_accepts_windows_mnemonics_and_shortcuts(self):
+        import re
+        import sys
+        modules = {name: mock.Mock() for name in ("PIL", "bae_window", "plugin_market", "press_keys")}
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(sys, "platform", "win32"):
+            import seal_ui
+            desk = mock.Mock(zh=True)
+            desk.d.menus.return_value = [1]
+            desk.d.inside.return_value = [("清除\tDel", 20, 200, 80, 222), ("混合模式(B)", 30, 230, 90, 252)]
+            with mock.patch.object(seal_ui.time, "sleep"):
+                seal_ui.Desktop.menu(desk, "编辑", "清除")
+                desk.click.assert_called_once_with((50, 211))
+                pattern = desk.d.middle.call_args.args[0]
+                self.assertRegex("编辑(E)", pattern)
+                self.assertRegex("编辑", pattern)
+                self.assertIsNone(re.search(pattern, "编辑器(E)"))
+                seal_ui.Desktop.menu(desk, "图层", "混合模式")
+                desk.click.assert_called_with((60, 241))
+
+    def test_both_languages_run_even_if_the_first_fails(self):
+        with mock.patch.object(walk, "PLATFORM", "win"), \
+                mock.patch.object(walk, "run_language", side_effect=[RuntimeError("en fault"), ("通过", "seen")]) as run:
+            state, message = walk.run_step(None, None, "clear", 300)
+            self.assertEqual([call.args[-1] for call in run.call_args_list], ["en", "zh"])
+            self.assertEqual(state, "失败")
+            self.assertIn("zh 通过", message)
 
     def test_coverage(self):
         import ast

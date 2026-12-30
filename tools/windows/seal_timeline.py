@@ -14,14 +14,14 @@ def clear(walk):
     read = ('var c=app.project.activeItem;var s=c.numLayers && c.layer(1).property("ADBE Layer Styles");'
             '[c.numLayers,s && s.property("dropShadow/enabled").enabled,'
             's && s.property("outerGlow/enabled").enabled].join("|");')
-    glow = "· Outer Glow · Select$"
-    shadow = "· Drop Shadow · Select$"
+    glow = "· (Outer Glow|外发光) · (Select|选择)$"
+    shadow = "· (Drop Shadow|投影) · (Select|选择)$"
 
     def reveal():
-        if not walk.find("· Layer Styles$"):
-            walk.tap("Card.*· Expand$")
+        if not walk.find("· (Layer Styles|图层样式)$"):
+            walk.tap("Card.*· (Expand|展开)$")
         if not walk.find(glow):
-            walk.tap("· Layer Styles$")
+            walk.tap("· (Layer Styles|图层样式)$")
         walk.box(glow)
         walk.box(shadow)
 
@@ -35,7 +35,7 @@ def clear(walk):
         walk.tap(glow)
         walk.shot(key + "-before")
         if key == "Clear":
-            walk.menu("Edit", "Clear")
+            walk.menu(*(("编辑", "清除") if walk.zh else ("Edit", "Clear")))
         else:
             walk.key(key)
         wait(lambda: not walk.find(glow), f"remove outer glow with {key}")
@@ -46,8 +46,8 @@ def clear(walk):
         verify("1|true|true", key + " undo")
         reveal()
         walk.shot(key + "-undo")
-    for item in ("Transform", "Blending Options"):
-        walk.tap("· " + item + " · Select$")
+    for item, chinese in (("Transform", "变换"), ("Blending Options", "混合选项")):
+        walk.tap(f"· ({item}|{chinese}) · (Select|选择)$")
         walk.key("Delete")
         verify("1|true|true", item)
         walk.shot("protected-" + item.replace(" ", "-"))
@@ -111,11 +111,18 @@ MODES = ("Normal|Dissolve|Dancing Dissolve|Darken|Multiply|Color Burn|Classic Co
          "Luminescent Premul").split("|")
 
 
+ZH_MODES = ("正常|溶解|动态抖动溶解|变暗|相乘|颜色加深|经典颜色加深|线性加深|较深的颜色|相加|变亮|屏幕|"
+            "颜色减淡|经典颜色减淡|线性减淡|较浅的颜色|叠加|柔光|强光|线性光|亮光|点光|纯色混合|差值|"
+            "经典差值|排除|相减|相除|色相|饱和度|颜色|发光度|模板 Alpha|模板亮度|轮廓 Alpha|轮廓亮度|"
+            "Alpha 添加|冷光预乘").split("|")
+
+
 def blend(walk, height):
     from bae_window import U
     check(U.GetSystemMetrics(1) == height, f"display expected {height}, got {U.GetSystemMetrics(1)}")
     walk.scene('l.name="Card";l.selected=true;')
-    cell = "Card.* · Mode$"
+    names = ZH_MODES if walk.zh else MODES
+    cell = "Card.* · (Mode|模式)$"
     if not walk.find(cell):
         walk.key("F4")
     walk.box(cell)
@@ -125,12 +132,12 @@ def blend(walk, height):
         items = {}
         for name, left, top, right, bottom in nodes:
             key = re.sub(r"\([A-Za-z]\)$", "", name.split("\t")[0])
-            if key in MODES and right > left and bottom > top:
+            if key in names and right > left and bottom > top:
                 items[key] = left, top, right, bottom
         print(origin, height, items, flush=True)
-        missing = [key for key in MODES if key not in items]
+        missing = [key for key in names if key not in items]
         check(not missing, f"{origin} missing {missing}")
-        rows = [items[key] for key in MODES]
+        rows = [items[key] for key in names]
         check(all(0 <= r[1] < r[3] <= height for r in rows), f"{origin} clipped {rows}")
         cuts = [i+1 for i, (a, b) in enumerate(zip(rows, rows[1:])) if b[1] < a[1]-3]
         check((not cuts if height == 1080 else len(cuts) == 1 and cuts[0] in (3, 9, 16, 23, 28, 32, 36)),
@@ -138,7 +145,7 @@ def blend(walk, height):
         return cuts, rows[-1]
 
     walk.tap(cell)
-    walk.box("^Luminescent Premul$")
+    walk.box("^" + names[-1] + "$")
     walk.shot("timeline")
     timeline, last = positions("timeline", walk.rows())
     walk.click(mid(last))
@@ -146,7 +153,7 @@ def blend(walk, height):
                     'mode===BlendingMode.LUMINESCENT_PREMUL ? "LUMINESCENT_PREMUL" : String(mode);')
     check(value == "LUMINESCENT_PREMUL", value)
     walk.shot("last-mode")
-    walk.menu("Layer", "Blending Mode")
+    walk.menu(*(("图层", "混合模式") if walk.zh else ("Layer", "Blending Mode")))
     walk.shot("native")
     native, _ = positions("native", [entry for h in walk.d.menus() for entry in walk.d.inside(h)])
     walk.key("Esc")
