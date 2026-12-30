@@ -573,3 +573,37 @@ fn a_dragged_number_never_shows_its_old_value_as_the_button_goes_up() {
     assert!(session.lock().scrub.is_none());
     assert_eq!(scale(&h), 100.0);
 }
+
+/// With no composition open, dropping Project items on the empty Composition
+/// panel makes one comp from them (not layers of a comp that is not there).
+#[test]
+fn items_dropped_on_empty_comp_viewer_make_a_new_comp() {
+    let mut h = H::new();
+    crate::drag_feedback::install(&h.ctx);
+    let one = path(&h.run("comp.create", json!({"width": 320, "height": 180, "name": "First"}))["path"]);
+    let two = path(&h.run("comp.create", json!({"width": 640, "height": 360, "name": "Second"}))["path"]);
+    h.session().lock().active_comp = None;
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+
+    let before: std::collections::HashSet<_> = bae_motion::query::comps(&h.stage).into_iter().collect();
+    let at = pos2(300.0, 300.0);
+    egui::DragAndDrop::set_payload(&h.ctx, ItemDrag(vec![one.clone(), two.clone()]));
+    h.move_to(at, Modifiers::NONE, Vec::new());
+    assert!(crate::drag_feedback::accepted(&h.ctx), "drop over empty viewer accepted");
+    let r = h.pointer_button(at, false, Modifiers::NONE);
+    let made = r
+        .invocations
+        .iter()
+        .find(|i| i.id == "comp.create_from_items")
+        .expect("comp.create_from_items requested");
+    assert_eq!(made.params["items"], json!([one, two]));
+    assert_eq!(made.params["multiple"], json!(false));
+    h.apply(&r);
+
+    let after = bae_motion::query::comps(&h.stage);
+    let new_comp: Vec<_> = after.into_iter().filter(|c| !before.contains(c)).collect();
+    assert_eq!(new_comp.len(), 1);
+    assert_eq!(bae_motion::query::comp_layers(&h.stage, &new_comp[0]).len(), 2);
+    assert_eq!(h.session().lock().active_comp.as_ref(), Some(&new_comp[0]));
+}

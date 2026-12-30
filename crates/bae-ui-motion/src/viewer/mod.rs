@@ -1334,7 +1334,6 @@ impl Panel for CompositionViewer {
         let opts = session.lock().view_options;
         self.saved = opts;
         self.prefs = prefs::ViewerPrefs::current(cx.resources);
-        crate::import::drop_on_panel(ui, cx);
         let moves = session.lock().items_moved(&mut self.moves_seen).to_vec();
         if let Some(to) = (self.pinned.as_ref()).and_then(|p| moved(&moves, p)) {
             self.pinned = Some(to);
@@ -1359,9 +1358,11 @@ impl Panel for CompositionViewer {
             session.lock().open_comp(&p);
         }
         let Some(info) = self.shown_comp(cx.stage, &session) else {
+            crate::import::drop_on_empty_comp(ui, cx);
             start::ui(ui, cx, &session);
             return;
         };
+        crate::import::drop_on_panel(ui, cx);
         // The shell ticks the clock; this keeps the audio mix current.
         session.lock().update_preview(cx, &info);
         let time = {

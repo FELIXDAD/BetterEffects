@@ -66,11 +66,66 @@ pub(crate) fn show(ui: &Ui, body: Rect, cx: &mut PanelContext<'_>, session: &Sha
     {
         crate::import::new_comp_from_footage(cx, session);
     }
+    // Project items dragged from the Project panel onto this empty panel (or
+    // onto either of the two cards) become a new comp's layers (AE).
+    drop_items(ui, body, new, footage, cx, session);
     if crate::prefs::current(cx.resources).bool("startup_repair.show_tip_of_the_day") {
         tip_of_the_day(ui.painter(), min.x, new.bottom(), width);
     }
 }
 
+/// Project items dropped on the empty Composition panel create a comp from
+/// them and open it, as dragging them to "New Comp from Selection" does.
+fn drop_items(
+    ui: &Ui,
+    body: Rect,
+    new: Rect,
+    footage: Rect,
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+) {
+    let over = ui.rect_contains_pointer(body);
+    if !over {
+        return;
+    }
+    let hovered = egui::DragAndDrop::payload::<crate::project::ItemDrag>(ui.ctx());
+    let Some(drag) = hovered else {
+        return;
+    };
+    let items = crate::actions::comp_items(cx.stage, &drag.0);
+    if items.is_empty() {
+        return;
+    }
+    crate::drag_feedback::accept(ui.ctx());
+    let p = ui.painter();
+    for rect in [new, footage] {
+        p.rect_stroke(
+            rect.expand(2.0),
+            2.0,
+            egui::Stroke::new(2.5, color::ROW_SELECTED),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let released = ui.input(|i| i.pointer.primary_released());
+    if released {
+        let prefs = crate::prefs::current(cx.resources);
+        let mut params = serde_json::json!({
+            "items": items,
+            "multiple": false,
+            "label": crate::prefs::comp_label(&prefs),
+        });
+        if let Some(still) = crate::import::ImportDefaults::of(&prefs).still_duration {
+            params["still_duration"] = serde_json::json!(still);
+        }
+        session.lock().expect(crate::session::Pending::NewComps {
+            before: bae_motion::query::comps(cx.stage),
+            queue: false,
+        });
+        cx.invoke_with("comp.create_from_items", params);
+        cx.open_panel("timeline");
+        cx.open_panel("composition");
+    }
+}
 #[derive(Clone, Copy)]
 enum Art {
     NewComp,

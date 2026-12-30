@@ -4009,6 +4009,34 @@ fn project_render_settings_button_opens_project_settings() {
     assert_eq!(ids, ["motion.file.project_settings"]);
 }
 
+#[test]
+fn files_dropped_on_empty_composition_panel_import_with_create_comp() {
+    let dir = import_fixture("empty-comp-drop");
+    let h = Harness::new();
+    h.session().lock().active_comp = None;
+    let id = PanelId::new("composition");
+    let mut requests = PanelRequests::default();
+    let raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+        dropped_files: vec![std::sync::Arc::new(Dropped(dir.join("logo.png")))],
+        events: vec![egui::Event::PointerMoved(pos2(400.0, 300.0))],
+        ..Default::default()
+    };
+    let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
+    let mut out = h.ctx.run_ui(raw, |ui| {
+        let mut cx = PanelContext::new(&id, "composition", stage, author, resources, &mut requests);
+        crate::import::drop_on_empty_comp(ui, &mut cx);
+    });
+    out.textures_delta.clear();
+    let imp = requests
+        .invocations
+        .iter()
+        .find(|i| i.id == "item.import")
+        .expect("item.import requested");
+    assert_eq!(imp.params["create_comp"], json!(true));
+    assert!(imp.params.get("comp").is_none());
+}
+
 /// An After Effects project dropped on the Project panel is imported, as in
 /// AE; dropped on a comp or the timeline, or anywhere else in the window
 /// (no panel takes it), it opens (#866).

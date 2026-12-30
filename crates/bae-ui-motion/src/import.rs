@@ -105,6 +105,51 @@ pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
     }
 }
 
+/// Files dragged from Finder / Explorer onto a Composition panel that has no
+/// composition open yet (AE: dropping footage there makes a comp of it and puts
+/// the files on its timeline).
+pub(crate) fn drop_on_empty_comp(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
+    if drop_presets(ui) {
+        return;
+    }
+    if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
+        let paths = ui.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_owned())
+                .filter(|p| p.extension().is_none_or(|e| e != "baeplugin"))
+                .collect::<Vec<_>>()
+        });
+        if paths.is_empty() {
+            return;
+        }
+        take_drop(ui.ctx());
+        let (projects, paths): (Vec<PathBuf>, Vec<PathBuf>) =
+            paths.into_iter().partition(|p| opens_on_drop(p));
+        if let Some(project) = projects.first() {
+            cx.invoke_with(
+                bae_ui::action::ids::OPEN_PROJECT,
+                serde_json::json!({ "path": project }),
+            );
+        }
+        if paths.is_empty() {
+            return;
+        }
+        let before = bae_motion::query::comps(cx.stage);
+        let session = cx.resources.get::<crate::SharedSession>().cloned();
+        use bae_motion::photoshop::ImportKind;
+        import_into(cx, &paths, None, None, GIVEN, true, ImportKind::Footage);
+        if let Some(session) = session {
+            session.lock().expect(crate::session::Pending::NewComps {
+                before,
+                queue: false,
+            });
+        }
+        cx.open_panel("timeline");
+        cx.open_panel("composition");
+    }
+}
 /// An After Effects project file (`.aep`), which a drop outside the Project
 /// panel opens.
 pub fn is_aep(path: &std::path::Path) -> bool {
