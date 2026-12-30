@@ -1,0 +1,213 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index c586eeb2648..5858f6b01a4 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -441,6 +441,10 @@ pub struct FrameContext {
+     /// counting layer renders, then as [`OtherFrame::param`] and `at`.
+     #[serde(default)]
+     pub same: Vec<(u32, u32, LayerTime)>,
++    /// Layer parameters (0 for the input) with auxiliary channels in the
++    /// current footage. No planes are read or sent just to answer a query.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub auxiliary: Vec<u32>,
+     /// The layer parameters on the effect's own layer whose picture is not its input: the
+     /// layer without its masks or the effects before this one. The plug-in that asks for
+     /// one gets it as another layer's.
+@@ -575,6 +579,7 @@ impl FrameContext {
+             comp: self.comp.clone(),
+             masks: self.masks.clone(),
+             same: self.same.clone(),
++            auxiliary: self.auxiliary.clone(),
+             apart: self.apart.clone(),
+             kept: self.kept.clone(),
+             shutter: self.shutter,
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 096acb6b14d..7d849957093 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -1315,6 +1315,8 @@ pub(crate) struct FrameCall {
+     others: Vec<(u32, LayerTime, ae::PF_EffectWorld)>,
+     /// Layer parameters set to a layer: the parameter and the layer's id.
+     pub(crate) layer_ids: Vec<(usize, u32)>,
++    /// See [`FrameContext::auxiliary`].
++    auxiliary: Vec<u32>,
+     /// [`FrameContext::apart`], by where the parameter is among the effect's.
+     apart: Vec<usize>,
+     /// See [`FrameContext::all`].
+@@ -4438,28 +4440,47 @@ unsafe extern "C" fn composite_rect(
+     }
+ }
+ 
+-/// PF_GetLayerChannelCount: BAE's layers have no auxiliary channels (depth,
+-/// normals, object ids).
++/// Normal layers have no auxiliary channels. For actual channel footage we
++/// cannot provide matching handles and checkouts. Do not report it as empty.
++unsafe fn channel_answer(
++    effect: ae::PF_ProgPtr,
++    param: ae::PF_ParamIndex,
++    name: &'static str,
++) -> ae::PF_Err {
++    // SAFETY: the live effect reference for this command.
++    if let Some(frame) = unsafe { call(effect) }.frame.as_ref()
++        && !frame.auxiliary.is_empty()
++    {
++        let i = param as usize;
++        let own = frame.own_layer(i) && !frame.apart.contains(&i);
++        let source = if own { 0 } else { param as u32 };
++        if frame.auxiliary.contains(&source) {
++            return crate::gaps::unavailable(name);
++        }
++    }
++    0
++}
++
+ unsafe extern "C" fn layer_channel_count(
+-    _: ae::PF_ProgPtr,
+-    _: ae::PF_ParamIndex,
++    effect: ae::PF_ProgPtr,
++    param: ae::PF_ParamIndex,
+     count: *mut ae::A_long,
+ ) -> ae::PF_Err {
+     // SAFETY: `count` is the plug-in's out value.
+     match unsafe { count.as_mut() } {
+         Some(out) => {
+             *out = 0;
+-            ae::PF_Err_NONE as ae::PF_Err
++            // SAFETY: the plug-in's effect reference.
++            unsafe { channel_answer(effect, param, "PF_GetLayerChannelCount") }
+         }
+         None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+     }
+ }
+ 
+-/// PF_GetLayerChannelIndexedRefAndDesc / TypedRefAndDesc: no channel found.
+-unsafe extern "C" fn layer_channel_none<T>(
+-    _: ae::PF_ProgPtr,
+-    _: ae::PF_ParamIndex,
+-    _: T,
++unsafe extern "C" fn layer_channel_none<const TYPED: bool>(
++    effect: ae::PF_ProgPtr,
++    param: ae::PF_ParamIndex,
++    query: ae::A_long,
+     found: *mut ae::PF_Boolean,
+     _: *mut ae::PF_ChannelRef,
+     _: *mut ae::PF_ChannelDesc,
+@@ -4468,7 +4489,19 @@ unsafe extern "C" fn layer_channel_none<T>(
+     match unsafe { found.as_mut() } {
+         Some(out) => {
+             *out = 0;
+-            ae::PF_Err_NONE as ae::PF_Err
++            let name = if TYPED {
++                "PF_GetLayerChannelTypedRefAndDesc"
++            } else {
++                "PF_GetLayerChannelIndexedRefAndDesc"
++            };
++            // SAFETY: the plug-in's effect reference.
++            let err = unsafe { channel_answer(effect, param, name) };
++            if err == 0 && !TYPED && query == 0 {
++                // AE 26.2.1: on a solid with no channels, index 0 gives
++                // this error, whereas a missing type succeeds with found=0.
++                return crate::gaps::refused_for(9985, name);
++            }
++            err
+         }
+         None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+     }
+@@ -4477,8 +4510,8 @@ unsafe extern "C" fn layer_channel_none<T>(
+ static CHANNEL_SUITE: std::sync::LazyLock<ae::PF_ChannelSuite1> =
+     std::sync::LazyLock::new(|| ae::PF_ChannelSuite1 {
+         PF_GetLayerChannelCount: Some(layer_channel_count),
+-        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelIndex>),
+-        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelType>),
++        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<false>),
++        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<true>),
+         PF_CheckoutLayerChannel: missing!(ChannelSuite.PF_CheckoutLayerChannel),
+         PF_CheckinLayerChannel: missing!(ChannelSuite.PF_CheckinLayerChannel),
+     });
+@@ -6352,6 +6385,7 @@ impl Module {
+                     all
+                 },
+                 layer_ids,
++                auxiliary: context.auxiliary.clone(),
+                 input_asked: None,
+                 asks_whole: false,
+                 wanted: Vec::new(),
+diff --git a/crates/bae-aex-runner/src/host/scene.rs b/crates/bae-aex-runner/src/host/scene.rs
+index 1ea327bd3d3..6f2747e937c 100644
+--- a/crates/bae-aex-runner/src/host/scene.rs
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -51,6 +51,7 @@ impl FrameCall {
+             whole: None,
+             others: Vec::new(),
+             layer_ids: Vec::new(),
++            auxiliary: Vec::new(),
+             apart: Vec::new(),
+             all: None,
+             input_asked: None,
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index 330cd0404e1..99b1261330b 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -2139,6 +2139,13 @@ impl AexEffect {
+             .or_else(|| params.value(p.disk_id.0))
+     }
+ 
++    fn has_auxiliary(image: &GpuImage) -> bool {
++        image
++            .channels
++            .as_ref()
++            .is_some_and(|c| !c.info.channels.is_empty())
++    }
++
+     /// What the plug-in is told besides values and pixels: its parameters
+     /// over time, its comp and its layer's masks.
+     fn context(&self, params: &EffectParams<'_>) -> FrameContext {
+@@ -2147,6 +2154,7 @@ impl AexEffect {
+             comp: params.comp.map(|c| comp_info(c, params.scale)),
+             masks: masks(params),
+             same: Vec::new(),
++            auxiliary: Vec::new(),
+             apart: self.own_layers(params).iter().map(|(i, _)| *i).collect(),
+             kept: Self::kept(params),
+             shutter: {
+@@ -3142,6 +3150,11 @@ impl AexEffect {
+                     self.comp(&p, told),
+                     FrameContext {
+                         ahead: !told,
++                        auxiliary: if Self::has_auxiliary(&image) {
++                            vec![0]
++                        } else {
++                            Vec::new()
++                        },
+                         ..self.context(&p)
+                     },
+                 ),
+@@ -3498,6 +3511,10 @@ impl AexEffect {
+         // sent, and the plug-in gets nothing, as in AE.
+         let mut others: Vec<(OtherFrame, Option<GpuImage>)> = Vec::new();
+         let mut same = Vec::new();
++        let mut auxiliary = Vec::new();
++        if Self::has_auxiliary(input) {
++            auxiliary.push(0);
++        }
+         let now = Self::at(params);
+         let other = |at: LayerTime, param: u32, render: Option<LayerRender>, image: GpuImage| {
+             let [w, h] = image.texel_size();
+@@ -3519,6 +3536,9 @@ impl AexEffect {
+                 time: now.time,
+                 scale: now.scale,
+             };
++            if Self::has_auxiliary(&image) {
++                auxiliary.push(param);
++            }
+             others.push(other(at, param, None, image));
+         }
+         if self.reads_times() {
+@@ -3560,6 +3580,7 @@ impl AexEffect {
+         }
+         let mut context = self.context(params);
+         context.same = same;
++        context.auxiliary = auxiliary;
+         let expected = self.listening.lock().at(&params.effect.path, now);
+         if !expected.is_empty() {
+             context.sounds = self.listen(params, &expected).map_err(|e| e.to_string())?;

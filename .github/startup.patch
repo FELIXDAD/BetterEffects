@@ -1,0 +1,140 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 317ed7d0e98..5bf1e25f42b 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1840,6 +1840,8 @@ pub enum LayerDetail {
+ pub enum RunnerError {
+     /// The runner could not be started.
+     Start(String),
++    /// A hidden discovery process would run the startup script twice.
++    NeedsStartupScript,
+     /// The runner exited (the plug-in crashed) or did not answer in time;
+     /// it has been stopped.
+     Crashed(String),
+@@ -1921,6 +1923,10 @@ impl std::fmt::Display for RunnerError {
+                 write!(f, "the plug-in opened a window; it starts again to show it")
+             }
+             RunnerError::Superseded => write!(f, "the preview has moved on"),
++            RunnerError::NeedsStartupScript => write!(
++                f,
++                "the plug-in needs its regular process to run a startup script"
++            ),
+             RunnerError::Abandoned => write!(
+                 f,
+                 "the frame was no longer wanted; the plug-in working on it was stopped"
+@@ -3213,13 +3219,46 @@ impl Runner {
+     /// Starts the general plug-in `plugin` as one that stays, `owner` BAE's main window on
+     /// Windows.
+     pub fn stay(&mut self, plugin: &Path, owner: usize) -> Result<Stays, RunnerError> {
+-        let request = Request::Stay {
++        self.stay_with_scripts(plugin, owner, |_| {
++            (Err("BAE runs no scripts here".into()), 0)
++        })
++    }
++
++    /// As [`Self::stay`], also answering scripts during the entry point, before
++    /// a [`crate::stay::Resident`] can serve the plug-in. Only time spent waiting
++    /// for the plug-in counts towards its startup timeout.
++    pub fn stay_with_scripts(
++        &mut self,
++        plugin: &Path,
++        owner: usize,
++        mut script: impl FnMut(&PluginScript) -> ScriptOutcome,
++    ) -> Result<Stays, RunnerError> {
++        let mut request = Request::Stay {
+             plugin: plugin.to_owned(),
+             owner,
+         };
+-        match self.exchange(&request, self.load_timeout)? {
+-            Reply::Stays(stays) => Ok(stays),
+-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
++        let mut left = self.load_timeout;
++        loop {
++            let start = std::time::Instant::now();
++            match self.exchange(&request, left)? {
++                Reply::Stays(stays) => return Ok(stays),
++                Reply::Script(asked) => {
++                    if self.is_unseen() {
++                        // Discovery may be followed by a second, visible start.
++                        // Run the script only in the latter process. This
++                        // runner is waiting for an answer it will never get.
++                        self.stop("restarting before a startup script".into());
++                        return Err(RunnerError::NeedsStartupScript);
++                    }
++                    left = left.saturating_sub(start.elapsed());
++                    if left.is_zero() {
++                        return Err(self.not_answering(self.load_timeout));
++                    }
++                    let (result, stamp) = script(&asked);
++                    request = Request::ScriptDone { result, stamp };
++                }
++                other => return Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
++            }
+         }
+     }
+ 
+diff --git a/crates/bae-aex-runner/src/stay.rs b/crates/bae-aex-runner/src/stay.rs
+index 3cd00371994..65e533dee7d 100644
+--- a/crates/bae-aex-runner/src/stay.rs
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -140,15 +140,6 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
+         end(1);
+     });
+     aegp::answers_for_several(true);
+-    let started = general::stay(plugin);
+-    let reply = match started {
+-        Ok(()) => Reply::Stays(Stays {
+-            idle: aegp::has_idle_hooks(),
+-            commands: aegp::commands(),
+-        }),
+-        Err(e) => Reply::Failed(e),
+-    };
+-    general::turn().say(&reply);
+     let mut script = |source: &str| {
+         if general::asks() {
+             return Err("the plug-in waits for another script".into());
+@@ -163,6 +154,17 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
+             None => Err("BAE is gone".into()),
+         }
+     };
++    // The entry point itself may run a script before registering any hooks.
++    // It is not idle time: it needs the answer to finish starting.
++    let started = aegp::with_scripts(&mut script, || general::stay(plugin));
++    let reply = match started {
++        Ok(()) => Reply::Stays(Stays {
++            idle: aegp::has_idle_hooks(),
++            commands: aegp::commands(),
++        }),
++        Err(e) => Reply::Failed(e),
++    };
++    general::turn().say(&reply);
+     // All of it is idle time: AE's functions are there for the plug-in's windows too.
+     aegp::with_idle(None, 0, &mut script, app::run);
+     finish()
+diff --git a/crates/bae-aex/src/stay.rs b/crates/bae-aex/src/stay.rs
+index 0426d46d2ad..cf283de5882 100644
+--- a/crates/bae-aex/src/stay.rs
++++ b/crates/bae-aex/src/stay.rs
+@@ -538,7 +538,11 @@ fn started(
+             true => bae_aex_host::windows::unseen_owner(),
+             false => owner,
+         };
+-        Ok((runner.stay(path, owner)?, runner))
++        let stays = runner.stay_with_scripts(path, owner, |asked| {
++            let name = path.file_stem().unwrap_or_default().to_string_lossy();
++            crate::effect::scripts::run(&name, asked)
++        })?;
++        Ok((stays, runner))
+     };
+     match start(known) {
+         Ok((stays, runner)) if stays.idle && runner.is_unseen() => {
+@@ -547,6 +551,9 @@ fn started(
+         }
+         // It asks something, and the user wants to see it.
+         Err(RunnerError::Unseen) => start(false),
++        // The discovery process did not execute any script. This is the one
++        // which will keep running if the plug-in registers an idle hook.
++        Err(RunnerError::NeedsStartupScript) => start(true),
+         done => done,
+     }
+ }
