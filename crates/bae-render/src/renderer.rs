@@ -219,7 +219,7 @@ fn reborrow<'s>(
 }
 
 /// Layer-aligned sampling cells covering a viewer ROI, in composition pixels.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DisplayGrid {
     rect: IRect,
     steps: [u32; 2],
@@ -253,6 +253,24 @@ impl DisplayGrid {
         let size = cells.size();
         Self { rect, steps, size }
     }
+    /// Number of sampled cells across and down.
+    pub fn size(self) -> [u32; 2] {
+        self.size
+    }
+
+    pub(crate) fn apply(self, src: &GpuImage, params: &mut [u8; OUTPUT_PARAMS_SIZE as usize]) {
+        let scale = src.pixel_scale;
+        let sampling = [
+            f64::from(self.steps[0]) / scale,
+            f64::from(self.steps[1]) / scale,
+            (f64::from(self.rect.x0) - f64::from(src.rect.x0)) / scale,
+            (f64::from(self.rect.y0) - f64::from(src.rect.y0)) / scale,
+        ]
+        .map(|n| n as f32);
+        params[48..64].copy_from_slice(bytemuck::cast_slice(&sampling));
+        params[40..48].copy_from_slice(bytemuck::cast_slice(&src.texel_size()));
+    }
+
     /// The destination rectangle the viewer draws, including partial edge cells.
     pub fn rect(self) -> IRect {
         self.rect
@@ -2198,17 +2216,7 @@ impl Renderer {
     ) -> OutputTarget {
         let mut params = output_params_display(alpha, false, display);
         if let Some(g) = grid {
-            let src = &frame.image;
-            let scale = src.pixel_scale;
-            let sampling = [
-                f64::from(g.steps[0]) / scale,
-                f64::from(g.steps[1]) / scale,
-                (f64::from(g.rect.x0) - f64::from(src.rect.x0)) / scale,
-                (f64::from(g.rect.y0) - f64::from(src.rect.y0)) / scale,
-            ]
-            .map(|n| n as f32);
-            params[48..64].copy_from_slice(bytemuck::cast_slice(&sampling));
-            params[40..48].copy_from_slice(bytemuck::cast_slice(&src.texel_size()));
+            g.apply(&frame.image, &mut params);
         }
         let out = self.display_output(params, grid, available);
         self.submit_output(&frame.image, out, frame.incomplete)

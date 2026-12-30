@@ -80,13 +80,6 @@ fn span_times(item: &QueueItem) -> (Time, Time) {
     }
 }
 
-const RESOLUTIONS: [(QueueResolution, i64); 5] = [
-    (QueueResolution::Current, 0),
-    (QueueResolution::Full, 1),
-    (QueueResolution::Half, 2),
-    (QueueResolution::Third, 3),
-    (QueueResolution::Quarter, 4),
-];
 const PROXIES: [(ProxyUse, i64); 4] = [
     (ProxyUse::None, 0),
     (ProxyUse::All, 1),
@@ -115,10 +108,15 @@ fn number_of<T: PartialEq>(table: &[(T, i64)], v: &T) -> i64 {
 /// `RenderQueueItem.getSettings(GetSettingsFormat.NUMBER)`: Render Settings.
 fn render_settings(item: &QueueItem, comp: Option<&CompInfo>) -> Value {
     let (start, end) = span_times(item);
-    let step = number_of(&RESOLUTIONS, &item.resolution);
+    let [x, y] = item.resolution.steps([0, 0]);
+    let depth = RENDER_DEPTHS
+        .iter()
+        .position(|(d, _)| *d == item.depth)
+        .unwrap_or_default() as i64
+        - 1;
     json!({
         "3:2 Pulldown": 0,
-        "Color Depth": -1,
+        "Color Depth": depth,
         "Disk Cache": 0,
         "Effects": number_of(&SWITCHES, &item.layers.effects),
         "Field Render": 0,
@@ -128,7 +126,7 @@ fn render_settings(item: &QueueItem, comp: Option<&CompInfo>) -> Value {
         "Motion Blur": number_of(&SWITCHES, &item.motion_blur),
         "Proxy Use": number_of(&PROXIES, &item.proxy_use),
         "Quality": number_of(&QUALITY_NUMBERS, &item.layers.quality),
-        "Resolution": {"x": step, "y": step},
+        "Resolution": {"x": x, "y": y},
         "Skip Existing Files": item.skip_existing,
         "Solo Switches": number_of(&LAYERS, &item.layers.solo),
         "Time Span": match item.time_span() {
@@ -342,12 +340,15 @@ fn set_item(
             item.set_time_span(span, comp);
         }
         "Resolution" => {
-            let step = |axis: &str| value[axis].as_f64().map(|n| n as i64);
-            let resolution = RESOLUTIONS
-                .iter()
-                .find(|(_, n)| step("x") == Some(*n) && step("y") == Some(*n))
+            let step = |axis: &str| value[axis].as_f64().map_or(u32::MAX, |n| n as u32);
+            item.resolution = QueueResolution::from_steps([step("x"), step("y")])
                 .ok_or_else(|| not_yet(name, value))?;
-            item.resolution = resolution.0;
+        }
+        "Color Depth" => {
+            item.depth = RENDER_DEPTHS
+                .get((number() + 1) as usize)
+                .ok_or_else(|| not_yet(name, value))?
+                .0;
         }
         "Proxy Use" => {
             let proxies = PROXIES.iter().find(|(_, n)| *n == number());

@@ -226,7 +226,17 @@ pub(crate) fn render_summary(item: &QueueItem) -> Vec<(&'static str, String)> {
             "Quality:",
             tr(label_of(&QUALITIES, &layers.quality)).to_owned(),
         ),
-        ("Resolution:", tr(item.resolution.label()).to_owned()),
+        (
+            "Resolution:",
+            match item.resolution {
+                QueueResolution::Custom([x, y]) => format!("{} ({x} × {y})", tr("Custom")),
+                r => tr(r.label()).to_owned(),
+            },
+        ),
+        (
+            "Color Depth:",
+            tr(label_of(&RENDER_DEPTHS, &item.depth)).to_owned(),
+        ),
         (
             "Proxy Use:",
             tr(label_of(&PROXY_USES, &item.proxy_use)).to_owned(),
@@ -569,6 +579,7 @@ pub(crate) enum QueueResolution {
     Half,
     Third,
     Quarter,
+    Custom([u32; 2]),
 }
 
 impl QueueResolution {
@@ -587,20 +598,42 @@ impl QueueResolution {
             Self::Half => "Half",
             Self::Third => "Third",
             Self::Quarter => "Quarter",
+            Self::Custom(_) => "Custom...",
         }
     }
 
-    pub(crate) fn resolve(self, current: u32) -> bae_render::Resolution {
-        use bae_render::Resolution;
-        match self {
-            Self::Current => Resolution::Custom(current),
-            Self::Full => Resolution::Full,
-            Self::Half => Resolution::Half,
-            Self::Third => Resolution::Third,
-            Self::Quarter => Resolution::Quarter,
+    pub(crate) fn from_steps(steps: [u32; 2]) -> Option<Self> {
+        match steps {
+            [0, 0] => Some(Self::Current),
+            [x, y] if x == y && x <= 4 => Some(Self::ALL[x as usize]),
+            [1..=99, 1..=99] => Some(Self::Custom(steps)),
+            _ => None,
         }
     }
+
+    pub(crate) fn steps(self, current: [u32; 2]) -> [u32; 2] {
+        match self {
+            Self::Current => current,
+            Self::Full => [1; 2],
+            Self::Half => [2; 2],
+            Self::Third => [3; 2],
+            Self::Quarter => [4; 2],
+            Self::Custom(steps) => steps.map(|n| n.clamp(1, 99)),
+        }
+    }
+
+    pub(crate) fn size(self, current: [u32; 2], info: &CompInfo) -> [u32; 2] {
+        let [x, y] = self.steps(current);
+        [info.width.div_ceil(x), info.height.div_ceil(y)]
+    }
 }
+
+pub(crate) const RENDER_DEPTHS: [(Option<u8>, &str); 4] = [
+    (None, "Current Settings"),
+    (Some(8), "8 bits per channel"),
+    (Some(16), "16 bits per channel"),
+    (Some(32), "32 bits per channel"),
+];
 
 /// State of a queued item.
 #[derive(Clone, Debug, PartialEq)]
@@ -691,6 +724,7 @@ pub struct QueueItem {
     span: (Span, (i64, i64)),
     /// The rendered size, independent of the output module.
     pub(crate) resolution: QueueResolution,
+    pub(crate) depth: Option<u8>,
     /// Render Settings ▸ Proxy Use (Best Settings: none).
     pub(crate) proxy_use: ProxyUse,
     /// Render Settings ▸ Motion Blur (Best Settings: On for Checked Layers).
@@ -1296,6 +1330,7 @@ impl RenderQueue {
             end,
             span: (Span::WorkArea, (start, end)),
             resolution: QueueResolution::Full,
+            depth: None,
             proxy_use: ProxyUse::None,
             motion_blur: SwitchUse::Checked,
             frame_blending: SwitchUse::Checked,
@@ -1613,6 +1648,7 @@ impl RenderQueue {
             start: item.start,
             end: item.end,
             resolution: item.resolution,
+            depth: item.depth,
             proxy_use: item.proxy_use,
             motion_blur: item.motion_blur,
             frame_blending: item.frame_blending,
@@ -1834,6 +1870,7 @@ pub(crate) struct Job {
     preview_output: bool,
     start: i64,
     end: i64,
+    depth: Option<u8>,
     resolution: QueueResolution,
     proxy_use: ProxyUse,
     motion_blur: SwitchUse,
@@ -2094,12 +2131,25 @@ pub(crate) fn render_job(
     let total = times.len();
     // A `#` run in the name numbers the frames, one frame too (#207);
     // export_frames decides, like `bae render`.
+    let [x, y] = job
+        .resolution
+        .steps(crate::viewer::comp_steps(stage, &job.comp));
+    // Match the viewer: composite at the finer step, then integrate rectangular
+    // cells in working space before applying any output module settings.
+    let grid = (x != y).then(|| {
+        bae_render::DisplayGrid::new(
+            bae_render::IRect::from_size(info.width, info.height),
+            [x, y],
+        )
+    });
     let request = RenderRequest {
-        resolution: job
-            .resolution
-            .resolve(crate::viewer::comp_resolution(stage, &job.comp)),
+        resolution: bae_render::Resolution::Custom(x.min(y)),
+        roi: grid.map(|g| g.rect()),
         purpose: RenderPurpose::Final,
-        depth: crate::project::render_depth(stage),
+        depth: job
+            .depth
+            .map(bae_render::BitDepth::of_bits)
+            .unwrap_or_else(|| crate::project::render_depth(stage)),
         ..RenderRequest::default()
     };
     let destinations = job
@@ -2109,6 +2159,7 @@ pub(crate) fn render_job(
             let path = output_path(Path::new(&o.output), o.format, &info.name)?;
             let mut settings =
                 export_settings(o, path.clone(), job.render_threads, job.audio_block);
+            settings.grid = grid;
             settings.hardware_prores = job.hardware_prores;
             settings.segment_bytes = job.movie_segment_bytes;
             settings.validate(frames.rate, &request)?;
@@ -4887,6 +4938,50 @@ mod tests {
     }
 
     #[test]
+    fn rectangular_templates_keep_the_legacy_library_readable() {
+        #[derive(serde::Deserialize)]
+        enum LegacyResolution {
+            Full,
+            Third,
+        }
+        #[derive(serde::Deserialize)]
+        struct LegacyRender {
+            resolution: LegacyResolution,
+        }
+        #[derive(serde::Deserialize)]
+        struct LegacyLibrary {
+            render: std::collections::BTreeMap<String, LegacyRender>,
+        }
+
+        let comp = comp_info("/comps/a", "A");
+        let mut queue = RenderQueue::default();
+        let id = queue.add(&comp, Path::new("output"));
+        let item = queue.item_mut(id).unwrap();
+        let mut library = Library::default();
+        item.resolution = QueueResolution::Third;
+        library
+            .render
+            .insert("old".into(), templates::Render::capture(item));
+        item.resolution = QueueResolution::Custom([2, 3]);
+        item.depth = Some(32);
+        library
+            .render
+            .insert("new".into(), templates::Render::capture(item));
+        let data = serde_json::to_string(&library).unwrap();
+        let legacy: LegacyLibrary = serde_json::from_str(&data).unwrap();
+        assert!(matches!(
+            legacy.render["old"].resolution,
+            LegacyResolution::Third
+        ));
+        assert!(matches!(
+            legacy.render["new"].resolution,
+            LegacyResolution::Full
+        ));
+        let restored: Library = serde_json::from_str(&data).unwrap();
+        assert_eq!(library.render, restored.render);
+    }
+
+    #[test]
     fn user_templates_round_trip_and_apply_to_another_composition() {
         let source = comp_info("/comps/a", "A");
         let mut target = comp_info("/comps/b", "B");
@@ -6609,6 +6704,11 @@ mod tests {
                 ..resize(true)
             },
         );
+        add("grid.png", OutputGeometry::default());
+        let last = q.items.last_mut().unwrap();
+        last.resolution = QueueResolution::Custom([3, 2]);
+        last.depth = Some(32);
+        assert_eq!(last.resolution.size([1, 1], &info), [14, 12]);
         assert!(q.begin());
         let mut renderer = Renderer::new(gpu);
         let mut evaluator = AnimEvaluator::new(None);
@@ -6662,6 +6762,10 @@ mod tests {
         let f = decode("both.png");
         assert_eq!((f.width, f.height), (10, 12));
         near(f.pixel_f32(3, 6), BLUE, "resized, then cropped");
+        let f = decode("grid.png");
+        assert_eq!((f.width, f.height), (14, 12));
+        near(f.pixel_f32(1, 4), RED, "rectangular cells");
+        near(f.pixel_f32(10, 4), BLUE, "rectangular cells");
         let f = decode("off.png");
         assert_eq!((f.width, f.height), (40, 24));
     }

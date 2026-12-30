@@ -1,7 +1,7 @@
 //! The Render Queue's settings dialogs, laid out as AE 26's: Render Settings
 //! (the item's Best Settings link) with Custom Time Span, and Output Module
 //! Settings (its output module link) with each format's Format Options. What
-//! BAE's renderer follows is editable — Resolution, Proxy Use, Time Span,
+//! BAE's renderer follows is editable — Resolution, Color Depth, Proxy Use, Time Span,
 //! Format, Channels, Post-Render Action (Import, Import & Replace Usage of
 //! the rendered comp, Set Proxy), the H.264 bit rate, the
 //! QuickTime codec and sound; AE's other settings show what BAE does,
@@ -92,6 +92,8 @@ pub struct RenderSettings {
     title: String,
     span: Span,
     resolution: QueueResolution,
+    custom_resolution: Option<[f64; 2]>,
+    depth: Option<u8>,
     proxy_use: bae_render::ProxyUse,
     motion_blur: SwitchUse,
     frame_blending: SwitchUse,
@@ -150,6 +152,8 @@ impl RenderSettings {
             comp: it.comp.clone(),
             title: it.comp_name.clone(),
             resolution: it.resolution,
+            custom_resolution: None,
+            depth: it.depth,
             proxy_use: it.proxy_use,
             motion_blur: it.motion_blur,
             frame_blending: it.frame_blending,
@@ -173,9 +177,20 @@ impl RenderSettings {
             return false;
         };
         let id = Id::new("bae-ui-motion.render-settings");
-        let comp_factor = crate::viewer::comp_resolution(cx.stage, &self.comp);
-        // Custom Time Span over this dialog: drawn first, it takes Enter/Esc.
-        let custom_open = self.custom.is_some();
+        let comp_factor = crate::viewer::comp_steps(cx.stage, &self.comp);
+        // The nested dialog takes Enter/Esc before the parent.
+        let custom_open = self.custom.is_some() || self.custom_resolution.is_some();
+        if let Some(steps) = &mut self.custom_resolution {
+            match fields::custom_resolution(ctx, id.with("custom-resolution"), steps) {
+                Outcome::Ok => {
+                    let value = steps.map(|s| s.round().clamp(1.0, 99.0) as u32);
+                    self.resolution = QueueResolution::from_steps(value).expect("clamped steps");
+                    self.custom_resolution = None;
+                }
+                Outcome::Cancel => self.custom_resolution = None,
+                Outcome::None => {}
+            }
+        }
         if let Some((custom, back)) = &mut self.custom {
             match custom.ui(ctx, &info) {
                 Some(Some((s, e))) => {
@@ -206,6 +221,7 @@ impl RenderSettings {
                 if let Some(it) = self.queue.lock().item_mut(self.item) {
                     it.set_time_span(span, &info);
                     it.resolution = self.resolution;
+                    it.depth = self.depth;
                     it.proxy_use = self.proxy_use;
                     it.motion_blur = self.motion_blur;
                     it.frame_blending = self.frame_blending;
@@ -243,7 +259,7 @@ impl RenderSettings {
 
     /// AE 26's layout (window 641 × 606 pt): two columns of menus in the
     /// Composition group, Time Sampling with the Frame Rate box, Options.
-    fn body(&mut self, ui: &mut Ui, info: &CompInfo, comp_factor: u32) -> Outcome {
+    fn body(&mut self, ui: &mut Ui, info: &CompInfo, comp_factor: [u32; 2]) -> Outcome {
         ui.set_width(601.0);
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
         let title = match self.template {
@@ -251,10 +267,7 @@ impl RenderSettings {
             None => tr("Composition \"{name}\"").replace("{name}", &self.title),
         };
         dialog::group_box(ui, GroupTitle::Text(&title), |ui| {
-            let [w, h] = self
-                .resolution
-                .resolve(comp_factor)
-                .scaled_size(info.width, info.height);
+            let [w, h] = self.resolution.size(comp_factor, info);
             let left = column(ui, 0.0, 300.0, |ui| {
                 settings_row(ui, 80.0, tr("Quality:"), |ui| {
                     let uses = &render_queue::QUALITIES;
@@ -269,19 +282,26 @@ impl RenderSettings {
                             .map(|r| Choice::Item(tr(r.label()))),
                     );
                     choices.push(Choice::Separator);
-                    choices.push(Choice::Disabled(tr("Custom...")));
-                    let mut i = self.resolution as usize;
-                    if dialog::dropdown(ui, "rs-resolution", &mut i, &choices, 200.0).changed()
-                        && let Some(r) = QueueResolution::ALL.get(i)
-                    {
-                        self.resolution = *r;
+                    choices.push(Choice::Item(tr("Custom...")));
+                    let presets = QueueResolution::ALL;
+                    let mut i = presets
+                        .iter()
+                        .position(|r| *r == self.resolution)
+                        .unwrap_or(presets.len());
+                    if dialog::dropdown(ui, "rs-resolution", &mut i, &choices, 200.0).changed() {
+                        if let Some(r) = presets.get(i) {
+                            self.resolution = *r;
+                        } else {
+                            self.custom_resolution =
+                                Some(self.resolution.steps(comp_factor).map(f64::from));
+                        }
                     }
                 });
                 ui.add_space(12.0);
                 dialog::line(ui, 18.0, |ui| {
                     dialog::label_to(ui, 80.0, tr("Size:"));
                     dialog::at_x(ui, 88.0);
-                    ui.label(format!("{w} x {h}"));
+                    ui.label(format!("{} x {} → {w} x {h}", info.width, info.height));
                 });
                 ui.add_space(11.0);
                 settings_row(ui, 80.0, tr("Disk Cache:"), |ui| {
@@ -318,7 +338,13 @@ impl RenderSettings {
                 }
                 ui.add_space(12.0);
                 settings_row(ui, 99.0, tr("Color Depth:"), |ui| {
-                    fixed_menu(ui, "rs-depth", DEPTH, 0, 173.0);
+                    use_menu(
+                        ui,
+                        "rs-depth",
+                        &render_queue::RENDER_DEPTHS,
+                        &mut self.depth,
+                        173.0,
+                    );
                 });
             });
             ui.advance_cursor_after_rect(egui::Rect::from_min_max(
@@ -467,13 +493,6 @@ impl RenderSettings {
 /// AE's Render Settings menus ("---": a separator) and, in `fixed_menu`
 /// calls, the entry BAE renders with.
 const DISK_CACHE: &[&str] = &["Current Settings", "---", "Read Only"];
-const DEPTH: &[&str] = &[
-    "Current Settings",
-    "---",
-    "8 bits per channel",
-    "16 bits per channel",
-    "32 bits per channel",
-];
 const FIELD_RENDER: &[&str] = &["Off", "Upper Field First", "Lower Field First"];
 
 /// `frame` as AE shows it in the comp (its start timecode applied).
@@ -1022,10 +1041,8 @@ impl OutputModule {
             .filter(|(comp, _)| *comp == self.comp)
             .map(|(_, r)| r);
         let size = info.as_ref().map(|info| {
-            let factor = crate::viewer::comp_resolution(cx.stage, &self.comp);
-            self.resolution
-                .resolve(factor)
-                .scaled_size(info.width, info.height)
+            let factor = crate::viewer::comp_steps(cx.stage, &self.comp);
+            self.resolution.size(factor, info)
         });
         let fps = info.as_ref().map(|i| i.frame_rate.as_f64());
         // The Format Options dialog over this one is drawn first: it takes

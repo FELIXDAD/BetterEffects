@@ -49,7 +49,10 @@ impl Span {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Render {
     pub span: Span,
+    #[serde(flatten, with = "resolution")]
     pub resolution: QueueResolution,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u8>,
     /// Proxy Use; templates saved before it was stored use none.
     #[serde(default, with = "proxy_use")]
     pub proxy_use: ProxyUse,
@@ -69,6 +72,40 @@ pub(crate) struct Render {
     pub frame_rate: Option<FrameRate>,
     #[serde(default)]
     pub skip_existing: bool,
+}
+
+// Older releases deserialize the entire library at once. Keep their enum
+// intact and store the independent steps in an optional sibling field.
+mod resolution {
+    use super::QueueResolution;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Saved {
+        resolution: QueueResolution,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        custom_steps: Option<[u32; 2]>,
+    }
+
+    pub fn serialize<S: Serializer>(value: &QueueResolution, s: S) -> Result<S::Ok, S::Error> {
+        let (resolution, custom_steps) = match *value {
+            QueueResolution::Custom(steps) => (QueueResolution::Full, Some(steps)),
+            other => (other, None),
+        };
+        Saved {
+            resolution,
+            custom_steps,
+        }
+        .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<QueueResolution, D::Error> {
+        let saved = Saved::deserialize(d)?;
+        Ok(saved
+            .custom_steps
+            .and_then(QueueResolution::from_steps)
+            .unwrap_or(saved.resolution))
+    }
 }
 
 fn checked() -> SwitchUse {
@@ -183,6 +220,7 @@ impl Render {
         Self {
             span: item.time_span(),
             resolution: item.resolution,
+            depth: item.depth,
             proxy_use: item.proxy_use,
             motion_blur: item.motion_blur,
             frame_blending: item.frame_blending,
@@ -195,6 +233,7 @@ impl Render {
     pub fn apply(&self, item: &mut QueueItem, comp: &CompInfo) {
         item.set_time_span(self.span.clone(), comp);
         item.resolution = self.resolution;
+        item.depth = self.depth;
         item.proxy_use = self.proxy_use;
         item.motion_blur = self.motion_blur;
         item.frame_blending = self.frame_blending;
@@ -647,6 +686,7 @@ pub(super) fn render_name<'a>(
                     && settings.frame_rate.is_none()
                     && !settings.skip_existing
                     && *resolution == Some(settings.resolution)
+                    && settings.depth.is_none()
                     && *proxies == settings.proxy_use
                     && [settings.motion_blur, settings.frame_blending] == [*switches; 2]
                     && settings.layers == layers_of(*switches))
@@ -700,6 +740,7 @@ pub(crate) fn apply_render(
     Render {
         span: Span::WorkArea,
         resolution,
+        depth: None,
         proxy_use,
         motion_blur: switches,
         frame_blending: switches,

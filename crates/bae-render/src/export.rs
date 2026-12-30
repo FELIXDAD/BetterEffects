@@ -354,6 +354,8 @@ pub struct ExportReadback {
     target: Option<Target>,
     uniform: wgpu::Buffer,
     params: Option<[u8; OUTPUT_PARAMS_SIZE as usize]>,
+    grid: Option<crate::DisplayGrid>,
+    sampled: Option<(GpuImage, wgpu::Buffer)>,
     /// Output Module Resize and Crop ([`Self::set_geometry`]).
     resize: Option<ExportResize>,
     crop: [i32; 4],
@@ -455,6 +457,8 @@ impl ExportReadback {
             target: None,
             uniform,
             params: None,
+            sampled: None,
+            grid: None,
             resize: None,
             crop: [0; 4],
             resampler: None,
@@ -513,7 +517,9 @@ impl ExportReadback {
     ) -> Result<(), RenderError> {
         let device = self.gpu.device();
         let faults = bae_gpu::Faults::begin();
-        let rendered = frame.image.texel_size();
+        let rendered = self
+            .grid
+            .map_or_else(|| frame.image.texel_size(), |g| g.size());
         let resize = self
             .resize
             .filter(|r| r.size != rendered && r.size[0] > 0 && r.size[1] > 0);
@@ -581,16 +587,42 @@ impl ExportReadback {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("bae-render.export"),
         });
+        // Use the viewer's cell coverage, with no display transform, before
+        // Output Module Resize, Crop, colour conversion or quantization.
+        let source = if let Some(grid) = self.grid {
+            let format = frame.image.texture.format();
+            let (image, uniform) = self.sampled.get_or_insert_with(|| {
+                let target = crate::OutputTarget::with_format(device, rendered, format);
+                let image = GpuImage::from_texture(
+                    target.view().texture().clone(),
+                    crate::source::ImageAlpha::Premultiplied,
+                );
+                let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("bae-render.export.grid"),
+                    size: OUTPUT_PARAMS_SIZE,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                (image, uniform)
+            });
+            let mut params = crate::renderer::output_params(OutputAlpha::Premultiplied, true);
+            grid.apply(&frame.image, &mut params);
+            self.gpu.queue().write_buffer(uniform, 0, &params);
+            renderer.record_output(&mut encoder, &frame.image, &image.view, format, uniform);
+            &*image
+        } else {
+            &frame.image
+        };
         let image = match resize {
             Some(r) => {
-                let key = (frame.image.texture.format(), rendered, r);
+                let key = (source.texture.format(), rendered, r);
                 if self.resampler.as_ref().is_none_or(|s| s.key != key) {
                     self.resampler = Some(Resampler::new(&self.gpu, key));
                 }
                 let resampler = self.resampler.as_ref().expect("just made");
-                resampler.record(device, &mut encoder, &frame.image)
+                resampler.record(device, &mut encoder, source)
             }
-            None => frame.image.clone(),
+            None => source.clone(),
         };
         let image = match &mut self.color {
             Some(color) => color.convert(device, &mut encoder, &image, format.texture_format()),
@@ -1373,6 +1405,8 @@ impl ExportAlpha {
 /// What an export writes and how (AE's output module).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExportSettings {
+    /// Render Settings' rectangular sampling cells, before output geometry.
+    pub grid: Option<crate::DisplayGrid>,
     /// Format.
     pub format: ExportFormat,
     /// Output file; for sequences a pattern whose first run of `#` in the file
@@ -1531,6 +1565,7 @@ impl ExportSettings {
                 },
                 ..ExportAudioFormat::default()
             },
+            grid: None,
             resize: None,
             crop: [0; 4],
             audio_block: Time::ONE_SECOND,
@@ -1540,11 +1575,16 @@ impl ExportSettings {
         }
     }
 
+    fn before_crop(&self, rendered: [u32; 2]) -> [u32; 2] {
+        let sampled = self.grid.map_or(rendered, crate::DisplayGrid::size);
+        self.resize.map_or(sampled, |r| r.size)
+    }
+
     /// The crop applied to frames rendered at `rendered` pixels: the output
     /// module's, and for H.264 and HEVC, which need even sizes, the last
     /// column or row of an odd one (AE writes 641 × 359 as 640 × 358).
     fn final_crop(&self, rendered: [u32; 2]) -> [i32; 4] {
-        let [w, h] = self.resize.map_or(rendered, |r| r.size);
+        let [w, h] = self.before_crop(rendered);
         let [top, left, mut bottom, mut right] = self.crop;
         if matches!(
             self.format,
@@ -1566,7 +1606,7 @@ impl ExportSettings {
     /// The size written for frames rendered at `rendered` pixels: resized,
     /// then cropped (AE's Final Size); `None` when the crop leaves nothing.
     pub fn final_size(&self, rendered: [u32; 2]) -> Option<[u32; 2]> {
-        let [w, h] = self.resize.map_or(rendered, |r| r.size);
+        let [w, h] = self.before_crop(rendered);
         let [top, left, bottom, right] = self.final_crop(rendered).map(i64::from);
         let w = i64::from(w) - left - right;
         let h = i64::from(h) - top - bottom;
@@ -2986,6 +3026,7 @@ fn export_continuous(
         .output_transform(job.stage)
         .map_err(|name| RenderError::Other(format!("Unavailable output color space: {name}")))?;
     readback.set_output_color(transform.as_ref());
+    readback.grid = job.settings.grid;
     let mut run = Run {
         start_number: job.settings.start_number,
         readback,
