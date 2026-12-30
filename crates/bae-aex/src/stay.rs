@@ -77,7 +77,14 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
         return true;
     };
     let wants = match &known.stays {
-        Ok(stays) => stays.idle,
+        Ok(stays) => {
+            stays.idle
+                || (known.runner != runner
+                    && stays
+                        .formats
+                        .as_ref()
+                        .is_none_or(|formats| !formats.is_empty()))
+        }
         Err(why) => why != ADOBES,
     };
     wants && (known.runner != runner || known.crashes < CRASHES_BEFORE_GIVING_UP)
@@ -615,6 +622,7 @@ mod tests {
             Ok(Stays {
                 idle,
                 commands: Vec::new(),
+                formats: Some(Vec::new()),
             })
         };
         assert!(is_started(None, bae));
@@ -624,6 +632,9 @@ mod tests {
         // Another BAE: what failed is tried again, what it asks for stays known.
         assert!(is_started(Some(&known(idle(true), (2, 2), 3)), bae));
         assert!(!is_started(Some(&known(idle(false), (2, 2), 0)), bae));
+        // A pre-AEIO cache has no record of the file formats. Probe it once.
+        let cached: Stays = serde_json::from_str(r#"{"idle":false,"commands":[]}"#).unwrap();
+        assert!(is_started(Some(&known(Ok(cached), (2, 2), 0)), bae));
         let failed = || Err("it crashed".to_owned());
         assert!(is_started(Some(&known(failed(), bae, 1)), bae));
         assert!(!is_started(Some(&known(failed(), bae, 3)), bae));

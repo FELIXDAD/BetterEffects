@@ -145,6 +145,7 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
         Ok(()) => Reply::Stays(Stays {
             idle: aegp::has_idle_hooks(),
             commands: aegp::commands(),
+            formats: Some(crate::aeio::registered().descriptions()),
         }),
         Err(e) => Reply::Failed(e),
     };

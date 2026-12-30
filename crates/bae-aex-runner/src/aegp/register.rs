@@ -76,20 +76,23 @@ unsafe extern "C" fn artisan(
     ok()
 }
 
-/// A kind of file it reads or writes, or (Stardust) a way to be asked at the start. (AE 26.2.1
-/// has two later versions of the suite, with another function here: Cineware's kind of file
-/// registers with that. What it hands over is not looked at but for whether it is there.)
+/// Only version 6 is known to take this module and callback layout.
 unsafe extern "C" fn file_kind(
-    _: ae::AEGP_PluginID,
-    _: ae::AEGP_IORefcon,
+    id: ae::AEGP_PluginID,
+    refcon: ae::AEGP_IORefcon,
     info: *const ae::AEIO_ModuleInfo,
     functions: *const ae::AEIO_FunctionBlock4,
 ) -> ae::A_Err {
     if info.is_null() || functions.is_null() {
         return bad();
     }
-    not_yet("kinds of files");
-    ok()
+    // An effect's dependencies (e.g. Stardust) register for startup only.
+    // Their modules must not compete with the dedicated plug-in process.
+    if !general::is_primary(id) {
+        return ok();
+    }
+    // SAFETY: v6 provides both records for the duration of this call.
+    unsafe { crate::aeio::register(id, refcon, &*info, &*functions) }
 }
 
 unsafe extern "C" fn tracker(
@@ -117,7 +120,7 @@ unsafe extern "C" fn preset_text(english: *const c_char, own: *const c_char) -> 
 }
 
 /// Slots of AEGP_RegisterSuite5 (version 6).
-pub(super) static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
+static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
     type Command = unsafe extern "C" fn(
         ae::AEGP_PluginID,
         ae::AEGP_HookPriority,
@@ -184,6 +187,28 @@ pub(super) static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(
         ],
     )
 });
+
+/// The examiner found a different function in slot 7 in both later
+/// versions. Do not inspect any arguments until their layout is known.
+unsafe extern "C" fn unsupported_io() -> ae::A_Err {
+    crate::gaps::refused_for(
+        ae::PF_Err_INVALID_CALLBACK as _,
+        "AEGP_RegisterIO in Register Suite v7/v8 is not supported yet",
+    )
+}
+
+pub(super) fn suite(version: i32) -> &'static [Stub; STUB_SLOTS] {
+    static LATER: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
+        let mut slots = *REGISTER_SUITE5;
+        slots[7] = slot!(unsupported_io, unsafe extern "C" fn() -> ae::A_Err);
+        slots
+    });
+    if version == 6 {
+        &REGISTER_SUITE5
+    } else {
+        &LATER
+    }
+}
 
 /// AEGP_RegisterImportFlavor: a kind of file it imports by itself, by a number from 1.
 unsafe extern "C" fn import_flavor(
@@ -328,5 +353,23 @@ pub(super) unsafe extern "C" fn no_windows(out: *mut ae::A_Boolean) -> ae::A_Err
             ok()
         }
         None => bad(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_register_io_slot_changes_after_v6() {
+        for version in [7, 8] {
+            let later = suite(version);
+            for (i, &f) in later[..12].iter().enumerate() {
+                assert_eq!(std::ptr::fn_addr_eq(f, REGISTER_SUITE5[i]), i != 7);
+            }
+            assert_eq!(later[7] as usize, unsupported_io as *const () as usize);
+        }
+        // SAFETY: this refusal reads no parameters.
+        assert_ne!(unsafe { unsupported_io() }, ok());
     }
 }

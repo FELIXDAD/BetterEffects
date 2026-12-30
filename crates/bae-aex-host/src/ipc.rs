@@ -35,7 +35,7 @@ use crate::keys::{KeySet, KeysHeld};
 use crate::layers::{CompList, ListTold, ListsHeld};
 use crate::memory::{self, Watch};
 use crate::params::{ParamDescriptor, ParamValue};
-use crate::stay::{MenuCommand, Now, Stays};
+use crate::stay::{FileFormat, MenuCommand, Now, Stays};
 use crate::turns::{Turn, Turns};
 use crate::ui::{Rgba, UiAnswer, UiEvent, UiEventKind};
 
@@ -1614,6 +1614,10 @@ pub type RunScript<'a> = &'a mut dyn FnMut(&PluginScript) -> ScriptOutcome;
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
+    /// Start a general plug-in in a dedicated file I/O process.
+    FileFormats(PathBuf),
+    /// Ask one registered reader whether it can open this file.
+    VerifyFile(i32, PathBuf),
     /// Every effect of a plug-in file (a scan: each is set up, then let go).
     Describe {
         /// `.plugin` bundle or `.aex`.
@@ -1730,6 +1734,10 @@ pub enum Request {
 /// The runner's answer.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
+    /// The formats in this process, in registration order.
+    FileFormats(Vec<FileFormat>),
+    /// The result of file verification, distinct from a failed call.
+    Verified(bool),
     /// [`Request::Describe`]: each effect, or why it could not be set up.
     Described(Vec<Result<EffectInfo, String>>),
     /// [`Request::Load`].
@@ -2853,6 +2861,23 @@ impl Runner {
             "the plug-in did not answer within {} s and was stopped",
             timeout.as_secs()
         ))
+    }
+
+    /// Start just the file plug-in. Unlike a resident, it keeps serving
+    /// requests on this connection for as long as it is needed.
+    pub fn file_formats(&mut self, plugin: &Path) -> Result<Vec<FileFormat>, RunnerError> {
+        match self.loads(&Request::FileFormats(plugin.to_owned()))? {
+            Reply::FileFormats(formats) => Ok(formats),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Test a file in the process that owns the callbacks.
+    pub fn verify_file(&mut self, signature: i32, path: &Path) -> Result<bool, RunnerError> {
+        match self.exchange_frame(&Request::VerifyFile(signature, path.to_owned()))? {
+            Reply::Verified(yes) => Ok(yes),
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
     }
 
     /// Every effect of a plug-in file.

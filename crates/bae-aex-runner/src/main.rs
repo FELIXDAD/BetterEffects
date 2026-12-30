@@ -775,6 +775,7 @@ fn scan_cli() -> u8 {
 /// The loaded effect, its instances and the frame memory.
 #[derive(Default)]
 struct State {
+    files: Option<bae_aex_runner::aeio::Formats>,
     module: Option<Module>,
     instances: HashMap<u64, Instance>,
     kept: AllKept,
@@ -826,6 +827,28 @@ impl State {
 
     fn handle(&mut self, request: Request) -> Reply {
         match request {
+            Request::FileFormats(plugin) => {
+                if self.files.is_some() {
+                    return Reply::Failed("file plug-in already started".into());
+                }
+                match bae_aex_runner::aeio::start(&plugin) {
+                    Ok(files) => {
+                        let reply = Reply::FileFormats(files.descriptions());
+                        self.files = Some(files);
+                        reply
+                    }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::VerifyFile(signature, path) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.verify(signature, &path) {
+                    Ok(yes) => Reply::Verified(yes),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),
