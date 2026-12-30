@@ -32,6 +32,7 @@ impl ScriptApplication for Echo {
                 Ok(json!(true))
             }
             "socketRead" => Ok(json!({"text": sent.pop().unwrap_or_default(), "eof": false})),
+            "menuItem" if args["id"] == 0 => Ok(Json::Null),
             "menuItem" => Ok(json!({"action": "a.menu.command", "params": ""})),
             "post" => {
                 sent.push(args.to_string());
@@ -721,6 +722,33 @@ fn a_script_waits_for_its_menu_command() {
     let report = desk.run(json!({"source": source, "session": "main"}));
     assert_eq!((report.error, report.waits), (None, None));
     assert_eq!(report.result, "0 1");
+}
+
+/// A script an AI runs gets an error for a menu command of the user's, however it is run; nothing
+/// is done later. A number that is no command is told in the log.
+#[test]
+fn an_ais_script_chooses_nothing_from_the_menus() {
+    let _turn = COLLECTING.read().unwrap_or_else(|e| e.into_inner());
+    let mut desk = Desk::new(false);
+    for how in [
+        json!({}),
+        json!({"session": "main"}),
+        json!({"interactive": true}),
+    ] {
+        let mut params = how.clone();
+        params["source"] = json!("app.executeCommand(7); 'went on'");
+        params["by_agent"] = json!(true);
+        let report = desk.run(params);
+        let error = report.error.unwrap_or_default();
+        assert!(error.contains(NO_MENU_COMMANDS), "{how}: {error}");
+        assert!(desk.windows.windows().is_empty());
+    }
+    let source = "app.executeCommand(0); 'went on'";
+    let report = desk.run(json!({"source": source, "session": "main", "waits": true}));
+    assert_eq!((report.error, report.waits), (None, None));
+    assert_eq!(report.result, "went on");
+    let line = "app.executeCommand(0): BAE has no such command, nothing was done";
+    assert_eq!(report.log, [line]);
 }
 
 impl Desk {

@@ -3635,6 +3635,13 @@ impl Shell {
     /// the active comp and the project's revision; the scripts they run
     /// (AEGP_ExecuteScript) run in ExtendScript's main engine, as in AE.
     /// A plug-in busy rendering gets it on a later tick.
+    ///
+    /// The plug-in waits for its script meanwhile, and so for the menu commands the script
+    /// chooses ([`crate::script_commands`]). None of them waits for the plug-in: its dialogs and
+    /// what it is asked about a change have a process and a thread of their own
+    /// ([`Shell::ask_aex`], [`Shell::open_aex_dialog`]), a command of its own in the menus is only
+    /// sent to it (`bae_aex::stay::choose`), and a frame that needs it is planned again after a
+    /// moment. Its time limit begins anew after a script.
     #[cfg(any(target_os = "macos", windows))]
     fn run_aex_idle(&mut self, event_loop: &ActiveEventLoop) {
         // (Before [`Self::finish_for_plug_ins`] could see to it. Its event brings us back here.)

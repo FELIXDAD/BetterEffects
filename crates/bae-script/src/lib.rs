@@ -64,6 +64,11 @@ use serde::{Deserialize, Serialize};
 /// Id of [`RunScript`].
 pub const RUN_SCRIPT: &str = "script.run";
 
+/// The error of a menu command (`app.executeCommand`) in a script an AI runs. Such a command is
+/// the user's: it works on what they have selected and may open a dialog before them, and what it
+/// changes would not be the AI's step. Not done later instead: the script would go on without it.
+pub const NO_MENU_COMMANDS: &str = "app.executeCommand runs only Copy, Cut, Paste, Duplicate and the layer styles in a script an AI runs: use bae.commands.invoke(id, params) for the rest";
+
 /// What a script run produced.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ScriptReport {

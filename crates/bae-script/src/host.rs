@@ -2546,7 +2546,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if item["action"] == "motion.layer.styles" {
                 return s.layer_styles(item["params"].as_str().unwrap_or_default());
             }
-            s.edit_command(item["action"].as_str().unwrap_or_default())
+            let done = s.edit_command(item["action"].as_str().unwrap_or_default())?;
+            match s.by_agent && done == false {
+                true => Err(crate::NO_MENU_COMMANDS.into()),
+                false => Ok(done),
+            }
         }
         "selectKey" => {
             let (p, attr, time) = s.key_at(args)?;
