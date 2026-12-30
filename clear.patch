@@ -1,0 +1,724 @@
+diff --git a/crates/bae-motion/src/layer_styles.rs b/crates/bae-motion/src/layer_styles.rs
+index 089ef89b151..f41ac001e88 100644
+--- a/crates/bae-motion/src/layer_styles.rs
++++ b/crates/bae-motion/src/layer_styles.rs
+@@ -4,7 +4,7 @@ use crate::{
+ };
+ use bae_model::{
+     Command, CommandError, Op, PrimPath, PrimType, Transaction, Value,
+-    effect::param_attr,
++    effect::{param_attr, param_id},
+     layer_styles::{self as styles, Group},
+ };
+ use schemars::JsonSchema;
+@@ -17,6 +17,7 @@ pub struct EditStyles;
+ #[serde(rename_all = "snake_case", tag = "operation")]
+ pub enum Operation {
+     Add { style: String },
++    Remove { styles: Vec<String> },
+     ShowAll,
+     RemoveAll,
+     Convert,
+@@ -94,6 +95,34 @@ impl Command for EditStyles {
+             }
+             let path = child(layer, styles::PRIM)?;
+             match &p.operation {
++                Operation::Remove { styles: tokens } => {
++                    if !tx.stage().has_prim(&path)
++                        && let Some(source) = styles::effective_styles(tx.stage(), layer)
++                    {
++                        copy_source(tx, layer, &path, &source)?;
++                    }
++                    // Styles share a prim. Each owns one block of 100 parameter
++                    // IDs, including imported values not shown in the timeline.
++                    for token in tokens {
++                        let group = styles::group(token)
++                            .filter(|g| g.enabled != 0)
++                            .ok_or_else(|| fail(format!("not a removable layer style: {token}")))?;
++                        let Some(view) = tx.stage().prim(&path) else {
++                            continue;
++                        };
++                        let attrs: Vec<_> = view
++                            .attr_names()
++                            .into_iter()
++                            .filter(|name| {
++                                param_id(name).is_some_and(|id| id / 100 == group.enabled / 100)
++                            })
++                            .map(str::to_owned)
++                            .collect();
++                        for attr in attrs {
++                            tx.clear_attr(&path, &attr)?;
++                        }
++                    }
++                }
+                 Operation::RemoveAll => {
+                     if styles::source_styles(tx.stage(), layer).is_some() {
+                         set(tx, layer, styles::USE_SOURCE, Value::Bool(false))?;
+diff --git a/crates/bae-ui-motion/src/actions.rs b/crates/bae-ui-motion/src/actions.rs
+index 9b86cb6a70c..4edecec4fd5 100644
+--- a/crates/bae-ui-motion/src/actions.rs
++++ b/crates/bae-ui-motion/src/actions.rs
+@@ -3955,7 +3955,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+     let layers = target_layers(stage, &s);
+     let keys = s.selected_keys.clone();
+     // Selected layer contents (shape groups, masks, effects, text animators).
+-    let content: Vec<PrimPath> = s
++    let mut content: Vec<PrimPath> = s
+         .selected_groups
+         .iter()
+         .filter_map(|g| crate::session::group_prim(g))
+@@ -3968,6 +3968,38 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+                     .any(|l| p.as_str().starts_with(&format!("{l}/")))
+         })
+         .collect();
++    if id == ids::DELETE && keys.is_empty() {
++        // Clear on a container removes its children. The container itself
++        // need not have a prim, and can be selected alongside a child.
++        for layer in &layers {
++            for row in &s.selected_groups {
++                let Some((owner, group)) = row.split_once('#') else {
++                    continue;
++                };
++                if owner != layer.as_str() {
++                    continue;
++                }
++                match group {
++                    "masks" => content.extend(
++                        crate::masks::masks_of(stage, layer)
++                            .into_iter()
++                            .filter(|m| !crate::masks::locked(stage, m)),
++                    ),
++                    "effects" if s.selected_effects.is_empty() => {
++                        content.extend(bae_motion::effect::effects_of(stage, layer))
++                    }
++                    "contents" => {
++                        if let Ok(folder) = layer.child(query::CONTENTS) {
++                            content.extend(stage.children(&folder));
++                        }
++                    }
++                    _ => {}
++                }
++            }
++        }
++        content.cold_sort();
++        content.dedup();
++    }
+     // AE: Duplicate on a top-level group (Effects, like Contents, Masks and
+     // Transform) duplicates the layer.
+     let effects_group = s.selected_groups.iter().any(|g| g.ends_with("#effects"));
+@@ -4564,7 +4596,46 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+                 before: query::comp_layers(stage, &info.path),
+             });
+         }
+-        ids::DELETE => {
++        ids::DELETE => cx.one_step(|cx| {
++            // Clearing Time Remap, including its last key, switches it off.
++            // A partial key selection still goes through key.delete.
++            let mut keys = keys;
++            let mut picks = std::collections::BTreeMap::new();
++            for key in &keys {
++                if key.attr == "time_remap" {
++                    *picks.entry(&key.path).or_insert(0) += 1;
++                }
++            }
++            if keys.is_empty() {
++                for (p, a) in &s.selected_props {
++                    if a == "time_remap" {
++                        picks.insert(p, 0);
++                    }
++                }
++            }
++            let remapped: Vec<_> = picks
++                .into_iter()
++                .filter_map(|(layer, count)| {
++                    let whole = count == 0
++                        || query::attr_spec(stage, layer, "time_remap")
++                            .is_some_and(|a| a.keyframes.len() == count);
++                    (whole && layers.contains(layer) && query::is_remapped(stage, layer))
++                        .then(|| layer.clone())
++                })
++                .collect();
++            if !remapped.is_empty() {
++                cx.invoke_with(
++                    "layer.time_remap",
++                    json!({"layers": remapped, "enabled": false}),
++                );
++                s.selected_props
++                    .retain(|(p, a)| a != "time_remap" || !remapped.contains(p));
++                keys.retain(|k| k.attr != "time_remap" || !remapped.contains(&k.path));
++                s.selected_keys.clear();
++                if keys.is_empty() {
++                    return;
++                }
++            }
+             if !keys.is_empty() {
+                 // AE: a property that keeps some of its keyframes is not selected any more.
+                 s.selected_props.retain(|(path, attr)| {
+@@ -4575,6 +4646,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+                 });
+                 cx.invoke_with("key.delete", json!({"keys": keys}));
+                 s.selected_keys.clear();
++            } else if !s.selected_groups.is_empty()
++                || !s.selected_props.is_empty()
++                || !s.selected_effects.is_empty()
++            {
++                // A row's owner is also selected. Clear must never fall through
++                // to that layer, even for an unknown, stale or read-only row.
++                crate::layer_styles::clear_selected(cx, &mut s, &layers);
+             } else if !s.selected_layers.is_empty() {
+                 cx.invoke_with(
+                     "layer.delete",
+@@ -4582,7 +4660,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+                 );
+                 s.selected_layers.clear();
+             }
+-        }
++        }),
+         ids::EASE if !keys.is_empty() => {
+             let mode = inv
+                 .params
+diff --git a/crates/bae-ui-motion/src/layer_styles.rs b/crates/bae-ui-motion/src/layer_styles.rs
+index 0569c092489..d82a7076749 100644
+--- a/crates/bae-ui-motion/src/layer_styles.rs
++++ b/crates/bae-ui-motion/src/layer_styles.rs
+@@ -193,8 +193,47 @@ impl ActionHandler for Actions {
+     }
+ }
+ 
++/// Rows for individual styles have no prim of their own.
++pub(super) fn clear_selected(
++    cx: &mut PanelContext<'_>,
++    s: &mut crate::session::Session,
++    layers: &[PrimPath],
++) {
++    let mut removed = false;
++    for layer in layers {
++        if s.selected_groups.contains(&format!("{layer}#styles")) {
++            cx.invoke_with(
++                "layer.styles",
++                json!({"layers": [layer], "operation": "remove_all"}),
++            );
++            removed = true;
++            continue;
++        }
++        let prefix = format!("{layer}#styles#");
++        let tokens: Vec<_> = s
++            .selected_groups
++            .iter()
++            .filter_map(|row| row.strip_prefix(&prefix))
++            .filter_map(styles::group)
++            .filter(|g| g.enabled != 0)
++            .map(|g| g.token)
++            .collect();
++        if !tokens.is_empty() {
++            cx.invoke_with(
++                "layer.styles",
++                json!({"layers": [layer], "operation": "remove", "styles": tokens}),
++            );
++            removed = true;
++        }
++    }
++    if removed {
++        s.selected_groups.clear();
++    }
++}
++
+ pub(super) fn node(stage: &Stage, layer: &PrimPath) -> Option<Node> {
+-    let path = layer.child(styles::PRIM).ok()?;
++    let path = styles::effective_styles(stage, layer)?;
++    let inherited = path.parent().as_ref() != Some(layer);
+     let view = stage.prim(&path)?;
+     let mut groups = Vec::new();
+     for g in styles::GROUPS {
+@@ -202,6 +241,16 @@ pub(super) fn node(stage: &Stage, layer: &PrimPath) -> Option<Node> {
+         if view.attr(&enabled).is_none() {
+             continue;
+         }
++        // Never expose the shared asset's attributes as editable properties
++        // of this layer. Removing a style makes a local copy in the command.
++        if inherited {
++            groups.push(Node::Group {
++                id: format!("{layer}#styles#{}", g.token),
++                label: tr(g.name).into(),
++                children: Vec::new(),
++            });
++            continue;
++        }
+         let mut children = Vec::new();
+         if g.enabled != 0 {
+             children.push(Node::Prop {
+diff --git a/crates/bae-ui-motion/src/timeline/markers.rs b/crates/bae-ui-motion/src/timeline/markers.rs
+index 896f143c147..7d5915aa65d 100644
+--- a/crates/bae-ui-motion/src/timeline/markers.rs
++++ b/crates/bae-ui-motion/src/timeline/markers.rs
+@@ -229,6 +229,15 @@ impl TimelinePanel {
+                     });
+                 }
+             }
++            // Keep the layer selection intact. The marker is the target of
++            // the click, not a request to act on those layers.
++            if resp.clicked() && owner != &info.path {
++                let mut s = session.lock();
++                s.selected_groups = vec![format!("{}#marker", m.path)];
++                s.selected_props.clear();
++                s.selected_keys.clear();
++                s.selected_effects.clear();
++            }
+             if bae_ui::clicks::double_clicked(&resp) && !pinned {
+                 session.lock().key_dialog = MarkerDialog::edit(stage, info, &m.path)
+                     .map(|d| KeyDialog::Marker(Box::new(d)));
+diff --git a/crates/bae-ui-motion/src/timeline/mod.rs b/crates/bae-ui-motion/src/timeline/mod.rs
+index 7c037428c78..d7132c8cea6 100644
+--- a/crates/bae-ui-motion/src/timeline/mod.rs
++++ b/crates/bae-ui-motion/src/timeline/mod.rs
+@@ -792,7 +792,8 @@ impl Outline<'_> {
+                     label,
+                     children,
+                 } => {
+-                    let expandable = !children.is_empty() || !id.ends_with("#contents");
++                    let expandable = !(children.is_empty()
++                        && (id.ends_with("#contents") || id.contains("#styles#")));
+                     let open = expandable && is_open(id);
+                     let kind = RowKind::Group {
+                         id: id.clone(),
+diff --git a/crates/bae-ui-motion/src/timeline/tests/clear.rs b/crates/bae-ui-motion/src/timeline/tests/clear.rs
+new file mode 100644
+index 00000000000..2dfae40a1ad
+--- /dev/null
++++ b/crates/bae-ui-motion/src/timeline/tests/clear.rs
+@@ -0,0 +1,388 @@
++//! Edit > Clear, Backspace and Delete all invoke motion.delete.
++use super::*;
++use crate::actions::ids;
++use bae_model::{effect::param_attr, layer_styles};
++
++fn clear(h: &mut H, tl: &mut TimelinePanel, layer: &PrimPath) -> bool {
++    let r = h.action(tl, Invocation::new(ids::DELETE));
++    assert!(r.invocations.iter().all(|i| i.id != "layer.delete"));
++    h.apply(&r);
++    assert!(h.stage.has_prim(layer));
++    !r.invocations.is_empty()
++}
++
++fn group(h: &mut H, layer: &PrimPath, parents: &[&str], id: &str) -> bool {
++    let mut tl = TimelinePanel::default();
++    tl.expanded.insert(layer.to_string());
++    for parent in parents {
++        tl.expanded.insert(format!("{layer}#{parent}"));
++    }
++    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
++    let name = tl.last_groups.iter().find(|r| r.0 == id).unwrap().2;
++    h.click(&mut tl, name, Modifiers::NONE);
++    assert!(h.session().lock().selected_groups.iter().any(|g| g == id));
++    clear(h, &mut tl, layer)
++}
++
++fn styled() -> (H, PrimPath, PrimPath) {
++    let mut h = H::new();
++    let layer = h.layer.clone();
++    for style in ["dropShadow", "outerGlow"] {
++        h.run(
++            "layer.styles",
++            json!({"layers": [layer], "operation": "add", "style": style}),
++        );
++    }
++    let path = layer.child(layer_styles::PRIM).unwrap();
++    (h, layer, path)
++}
++
++#[test]
++fn outer_glow_only_and_undo() {
++    let (mut h, layer, path) = styled();
++    let opacity = param_attr(302);
++    h.run(
++        "attr.set_expression",
++        json!({"path": path, "attr": opacity, "source": "value"}),
++    );
++    let before = query::attr_spec(&h.stage, &path, &opacity).unwrap().clone();
++    group(
++        &mut h,
++        &layer,
++        &["styles"],
++        &format!("{layer}#styles#outerGlow"),
++    );
++    assert!(query::attr_spec(&h.stage, &path, &param_attr(100)).is_some());
++    assert!(query::attr_spec(&h.stage, &path, &param_attr(300)).is_none());
++    assert!(query::attr_spec(&h.stage, &path, &opacity).is_none());
++    h.undo();
++    assert_eq!(query::attr_spec(&h.stage, &path, &opacity), Some(&before));
++}
++
++#[test]
++fn layer_styles() {
++    let (mut h, layer, path) = styled();
++    group(&mut h, &layer, &[], &format!("{layer}#styles"));
++    assert!(!h.stage.has_prim(&path));
++    h.undo();
++    assert!(h.stage.has_prim(&path));
++}
++
++#[test]
++fn blending_options() {
++    let (mut h, layer, _) = styled();
++    let id = format!("{layer}#styles#blendingOptions");
++    assert!(!group(&mut h, &layer, &["styles"], &id));
++}
++
++#[test]
++fn transform() {
++    let mut h = H::new();
++    let layer = h.layer.clone();
++    assert!(!group(&mut h, &layer, &[], &format!("{layer}#transform")));
++}
++
++#[test]
++fn unknown_or_stale_row() {
++    let mut h = H::new();
++    let layer = h.layer.clone();
++    let mut tl = h.bars();
++    h.session().lock().selected_groups = vec![format!("{layer}#future")];
++    assert!(!clear(&mut h, &mut tl, &layer));
++}
++
++fn mask(h: &mut H) -> PrimPath {
++    path(
++        &h.run(
++            "mask.create",
++            json!({"layer": h.layer, "kind": "rect", "position": [10, 10], "size": [20, 20]}),
++        )["mask"],
++    )
++}
++
++#[test]
++fn masks_group() {
++    let mut h = H::new();
++    let layer = h.layer.clone();
++    let pair = [mask(&mut h), mask(&mut h)];
++    group(&mut h, &layer, &[], &format!("{layer}#masks"));
++    assert!(pair.iter().all(|m| !h.stage.has_prim(m)));
++    h.undo();
++    assert!(pair.iter().all(|m| h.stage.has_prim(m)));
++}
++
++#[test]
++fn a_mask_and_its_group_are_cleared_once() {
++    let mut h = H::new();
++    let layer = h.layer.clone();
++    let item = mask(&mut h);
++    let mut tl = h.bars();
++    h.session().lock().selected_groups = vec![format!("{layer}#masks"), format!("{layer}#{item}")];
++    let r = h.action(&mut tl, Invocation::new(ids::DELETE));
++    assert_eq!(r.invocations[0].params["prims"], json!([item]));
++    h.apply(&r);
++    assert!(h.stage.has_prim(&layer) && !h.stage.has_prim(&item));
++    h.undo();
++    assert!(h.stage.has_prim(&item));
++}
++
++#[test]
++fn single_mask() {
++    let mut h = H::new();
++    let layer = h.layer.clone();
++    let m = mask(&mut h);
++    let other = mask(&mut h);
++    group(&mut h, &layer, &["masks"], &format!("{layer}#{m}"));
++    assert!(!h.stage.has_prim(&m) && h.stage.has_prim(&other));
++}
++
++#[test]
++fn effects_group() {
++    let mut h = H::new();
++    let layer = h.layer.clone();
++    let effect = layers::slider(&mut h);
++    group(&mut h, &layer, &[], &format!("{layer}#effects"));
++    assert!(!h.stage.has_prim(&effect));
++}
++
++#[test]
++fn single_effect() {
++    let mut h = H::new();
++    let layer = h.layer.clone();
++    let effect = layers::slider(&mut h);
++    group(&mut h, &layer, &["effects"], &format!("{layer}#{effect}"));
++    assert!(!h.stage.has_prim(&effect));
++}
++
++#[test]
++fn contents_group_item() {
++    let mut h = H::new();
++    let item = h.run(
++        "shape.add",
++        json!({"comp": h.comp, "kind": "rect", "position": [0, 0], "size": [100, 50]}),
++    );
++    let (layer, shape) = (path(&item["layer"]), path(&item["group"]));
++    group(&mut h, &layer, &["contents"], &format!("{layer}#{shape}"));
++    assert!(!h.stage.has_prim(&shape));
++}
++
++#[test]
++fn all_shape_contents() {
++    let mut h = H::new();
++    let item = h.run(
++        "shape.add",
++        json!({"comp": h.comp, "kind": "rect",
++        "position": [0, 0], "size": [100, 50]}),
++    );
++    let (layer, shape) = (path(&item["layer"]), path(&item["group"]));
++    group(&mut h, &layer, &[], &format!("{layer}#contents"));
++    assert!(!h.stage.has_prim(&shape));
++    h.undo();
++    assert!(h.stage.has_prim(&shape));
++}
++
++fn text() -> (H, PrimPath, PrimPath) {
++    let mut h = H::new();
++    let layer = path(
++        &h.run(
++            "text.create",
++            json!({"comp": h.comp, "text": "Hi", "position": [10, 50]}),
++        )["path"],
++    );
++    h.run(
++        "text.animate",
++        json!({"layers": [layer], "property": "opacity"}),
++    );
++    let animator = bae_motion::text_animators::animators_of(&h.stage, &layer).remove(0);
++    (h, layer, animator)
++}
++
++#[test]
++fn text_animator() {
++    let (mut h, layer, animator) = text();
++    group(&mut h, &layer, &["text"], &format!("{animator}#animator"));
++    assert!(!h.stage.has_prim(&animator));
++}
++
++#[test]
++fn text_selector() {
++    let (mut h, layer, animator) = text();
++    let sel = bae_motion::text_animators::selectors_of(&h.stage, &animator).remove(0);
++    let mut tl = TimelinePanel::default();
++    tl.expanded.extend([
++        layer.to_string(),
++        format!("{layer}#text"),
++        format!("{animator}#animator"),
++    ]);
++    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
++    let id = format!("{sel}#selector");
++    let name = tl.last_groups.iter().find(|r| r.0 == id).unwrap().2;
++    h.click(&mut tl, name, Modifiers::NONE);
++    clear(&mut h, &mut tl, &layer);
++    assert!(!h.stage.has_prim(&sel) && h.stage.has_prim(&animator));
++}
++
++fn remap() -> (H, TimelinePanel, PrimPath) {
++    let mut h = H::new();
++    let inner = h.run("comp.create", json!({"width": 64, "height": 36, "fps": 30}));
++    let layer = path(
++        &h.run(
++            "layer.create",
++            json!({"comp": h.comp, "kind": "pre_comp", "source": inner["path"]}),
++        )["path"],
++    );
++    let mut tl = TimelinePanel::default();
++    h.session().lock().selected_layers = vec![layer.clone()];
++    h.apply(&h.action(&mut tl, Invocation::new(ids::TIME_REMAP)));
++    (h, tl, layer)
++}
++
++#[test]
++fn clearing_time_remap_and_another_key_undoes_in_one_step() {
++    let (mut h, mut tl, layer) = remap();
++    h.layer = layer.clone();
++    h.keys(ROT, &[(0., float(0.)), (1., float(90.))]);
++    let mut keys = vec![h.key(ROT, 0.)];
++    keys.extend(
++        h.spec("time_remap")
++            .keyframes
++            .keys()
++            .map(|t| KeyRef::new(layer.clone(), "time_remap", *t)),
++    );
++    h.session().lock().selected_keys = keys;
++    clear(&mut h, &mut tl, &layer);
++    assert!(!query::is_remapped(&h.stage, &layer));
++    assert_eq!(h.spec(ROT).keyframes.len(), 1);
++    h.undo();
++    assert!(query::is_remapped(&h.stage, &layer));
++    assert_eq!(h.spec("time_remap").keyframes.len(), 2);
++    assert_eq!(h.spec(ROT).keyframes.len(), 2);
++}
++
++#[test]
++fn time_remap_without_selected_keys() {
++    let (mut h, mut tl, layer) = remap();
++    h.session().lock().selected_props = vec![(layer.clone(), "time_remap".into())];
++    clear(&mut h, &mut tl, &layer);
++    assert!(!query::is_remapped(&h.stage, &layer));
++    h.undo();
++    let spec = query::attr_spec(&h.stage, &layer, "time_remap").unwrap();
++    let keys: Vec<_> = spec
++        .keyframes
++        .keys()
++        .map(|t| KeyRef::new(layer.clone(), "time_remap", *t))
++        .collect();
++    assert_eq!(keys.len(), 2);
++    h.session().lock().selected_keys = vec![keys[0].clone()];
++    clear(&mut h, &mut tl, &layer);
++    assert!(query::is_remapped(&h.stage, &layer));
++    h.undo();
++    h.session().lock().selected_props = vec![(layer.clone(), "time_remap".into())];
++    h.session().lock().selected_keys = keys;
++    clear(&mut h, &mut tl, &layer);
++    assert!(!query::is_remapped(&h.stage, &layer));
++}
++
++#[test]
++fn property_without_keys() {
++    let mut h = H::new();
++    let layer = h.layer.clone();
++    let mut tl = h.bars();
++    h.session().lock().selected_props = vec![(layer.clone(), POS.into())];
++    assert!(!clear(&mut h, &mut tl, &layer));
++}
++
++#[test]
++fn expression_label() {
++    let mut h = H::new();
++    let layer = h.layer.clone();
++    let mut tl = h.bars();
++    h.session().lock().selected_props = vec![(layer.clone(), POS.into())];
++    h.apply(&h.action(&mut tl, Invocation::new(ids::ADD_EXPRESSION)));
++    h.session().lock().selected_props.clear();
++    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
++    let eq = tl.last_expr.iter().find(|e| e.1 == POS).unwrap().2;
++    h.click(&mut tl, eq - vec2(50., 0.), Modifiers::NONE);
++    clear(&mut h, &mut tl, &layer);
++}
++
++#[test]
++fn layer_marker() {
++    let mut h = H::new();
++    let layer = h.layer.clone();
++    let info = query::comp_info(&h.stage, &h.comp).unwrap();
++    h.session().lock().set_time(&info, Time::ONE_SECOND);
++    let mut tl = h.bars();
++    h.apply(&h.action(&mut tl, Invocation::new(ids::ADD_MARKER)));
++    let other = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
++    let selected = vec![layer.clone(), other];
++    h.session().lock().selected_layers = selected.clone();
++    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
++    let marker = markers(&h, &layer).remove(0).0;
++    let pos = marker_pos(&tl, &marker);
++    h.click(&mut tl, pos, Modifiers::NONE);
++    assert_eq!(h.session().lock().selected_layers, selected);
++    clear(&mut h, &mut tl, &layer);
++    assert_eq!(h.session().lock().selected_layers, selected);
++}
++
++#[test]
++fn psd_style_is_removed_from_one_instance_and_undo_restores_inheritance() {
++    use bae_interop_psd::{format::PsdFile, import::describe};
++    use bae_model::psd::{LayerImage, LayerKey};
++    let mut h = H::new();
++    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
++        .join("../bae-interop-psd/tests/fixtures/art.psd");
++    let parsed = PsdFile::from_bytes(&std::fs::read(&file).unwrap()).unwrap();
++    let mut doc = describe(&parsed).unwrap();
++    let key = LayerKey::Id(2);
++    let base = doc
++        .layers
++        .iter_mut()
++        .filter_map(|l| l.children.as_mut())
++        .flatten()
++        .find(|l| l.key == key)
++        .unwrap();
++    base.styles.insert(300, Value::Bool(true));
++    let selection = LayerImage {
++        key,
++        canvas: true,
++        mask: Default::default(),
++    };
++    let item = h.run(
++        "item.import_photoshop",
++        json!({
++            "file": file, "document": doc, "kind": "footage", "selection": selection,
++            "editable": false, "ignore_styles": false, "fps": 30.0
++        }),
++    );
++    let params = json!({"comp": h.comp, "kind": "footage", "source": item});
++    let layer = path(&h.run("layer.create", params.clone())["path"]);
++    let other = path(&h.run("layer.create", params)["path"]);
++    let source = layer_styles::source_styles(&h.stage, &layer).unwrap();
++    let local = layer.child(layer_styles::PRIM).unwrap();
++    assert!(!h.stage.has_prim(&local));
++    group(
++        &mut h,
++        &layer,
++        &["styles"],
++        &format!("{layer}#styles#outerGlow"),
++    );
++    assert_eq!(
++        layer_styles::effective_styles(&h.stage, &layer).as_ref(),
++        Some(&local)
++    );
++    assert!(query::attr_spec(&h.stage, &local, &param_attr(300)).is_none());
++    assert!(query::attr_spec(&h.stage, &local, &param_attr(106)).is_some());
++    assert_eq!(
++        layer_styles::effective_styles(&h.stage, &other).as_ref(),
++        Some(&source)
++    );
++    assert!(query::attr_spec(&h.stage, &source, &param_attr(300)).is_some());
++    h.undo();
++    assert!(!h.stage.has_prim(&local));
++    assert_eq!(
++        layer_styles::effective_styles(&h.stage, &layer),
++        Some(source)
++    );
++}
+diff --git a/crates/bae-ui-motion/src/timeline/tests/layers.rs b/crates/bae-ui-motion/src/timeline/tests/layers.rs
+index 3ce1188a834..3f2fbc1afae 100644
+--- a/crates/bae-ui-motion/src/timeline/tests/layers.rs
++++ b/crates/bae-ui-motion/src/timeline/tests/layers.rs
+@@ -1939,11 +1939,7 @@ fn a_dragged_layer_scrolls_the_list_and_lands_where_it_is_dropped() {
+     assert!((place - expected).abs() <= 2.0, "{place}, not {expected}");
+ }
+ 
+-/// Return with an effect selected renames it in its row; where the layer is folded, though
+-/// Effect Controls has the effect selected, it renames the layer (AE 26.2.1).
+-#[test]
+-fn return_renames_the_effect_whose_row_shows() {
+-    let mut h = H::new();
++pub(super) fn slider(h: &mut H) -> PrimPath {
+     let layer = h.layer.clone();
+     h.reg = {
+         let mut reg = CommandRegistry::with_builtins();
+@@ -1964,7 +1960,16 @@ fn return_renames_the_effect_whose_row_shows() {
+         reg
+     };
+     let params = json!({"layers": [layer], "match_name": "ADBE Slider Control"});
+-    let effect = path(&h.run("effect.apply", params)["effects"][0]);
++    path(&h.run("effect.apply", params)["effects"][0])
++}
++
++/// Return with an effect selected renames it in its row; where the layer is folded, though
++/// Effect Controls has the effect selected, it renames the layer (AE 26.2.1).
++#[test]
++fn return_renames_the_effect_whose_row_shows() {
++    let mut h = H::new();
++    let layer = h.layer.clone();
++    let effect = slider(&mut h);
+     h.session().lock().select_effects(vec![effect.clone()]);
+ 
+     let mut tl = TimelinePanel::default();
+diff --git a/crates/bae-ui-motion/src/timeline/tests/mod.rs b/crates/bae-ui-motion/src/timeline/tests/mod.rs
+index 1c58acf8999..840643d5118 100644
+--- a/crates/bae-ui-motion/src/timeline/tests/mod.rs
++++ b/crates/bae-ui-motion/src/timeline/tests/mod.rs
+@@ -479,6 +479,7 @@ impl H {
+     }
+ }
+ 
++mod clear;
+ mod columns;
+ mod empty_places;
+ mod expressions;

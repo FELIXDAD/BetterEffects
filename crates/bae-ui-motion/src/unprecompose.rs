@@ -37,48 +37,18 @@ pub(crate) fn run(cx: &mut PanelContext<'_>, session: &SharedSession) {
         crate::dialogs::alert(cx, tr(TITLE), lines.join("\n"));
         return;
     }
-    let Some(comp) = query::owning_comp(cx.stage, &layers[0]) else {
-        return;
-    };
-    let changes = !issues.is_empty();
-    let mut lines = Vec::new();
-    if changes {
-        lines.push(
-            tr("The following settings or clipping may be lost. Picture or sound may change.")
-                .to_owned(),
-        );
-        lines.extend(issues.iter().map(describe));
-    }
-    let mut links = Vec::new();
-    for child in query::comp_layers(cx.stage, &comp) {
-        if let Some(parent) = cx
-            .stage
-            .prim(&child)
-            .and_then(|v| v.value("parent")?.as_prim_ref())
-            && layers.contains(parent)
-            && !layers.contains(&child)
-        {
-            links.push(format!(
-                "{} → {}",
-                query::display_name_of(cx.stage, &child),
-                query::display_name_of(cx.stage, parent)
-            ));
-        }
-    }
-    if !links.is_empty() {
-        lines.push(
-            tr("These layers will follow a null with the original parent’s transform.").to_owned(),
-        );
-        lines.extend(links);
-    }
-    if lines.is_empty() {
+    if issues.is_empty() {
         invoke(cx, session, &layers, false);
     } else {
+        let mut lines = vec![
+            tr("The following settings or clipping may be lost. Picture or sound may change.")
+                .to_owned(),
+        ];
+        lines.extend(issues.iter().map(describe));
         crate::dialogs::open(
             cx.resources,
             crate::dialogs::Dialog::Unprecompose(Confirmation {
                 layers,
-                changes,
                 message: lines.join("\n"),
                 revision: cx.stage.revision(),
             }),
@@ -94,10 +64,21 @@ fn invoke(
 ) {
     if let Some(comp) = query::owning_comp(cx.stage, &layers[0]) {
         let before = query::comp_layers(cx.stage, &comp);
+        let mut keep = session.lock().open_comps.clone();
+        keep.extend(session.lock().viewer_pins.values().cloned());
+        let queue = crate::render_queue::shared(cx.resources);
+        keep.extend(queue.lock().items().iter().map(|i| i.comp.clone()));
+        let mut cleanup = Vec::new();
+        if crate::presence::others(cx.resources).is_empty() {
+            let sources = layers
+                .iter()
+                .filter_map(|l| query::precomp_source(cx.stage, l));
+            cleanup.extend(sources.filter(|s| !keep.contains(s)));
+        }
         session.lock().expect(Pending::NewLayers { comp, before });
         cx.invoke_with(
             "layer.unprecompose",
-            serde_json::json!({"layers":layers, "allow_changes":allow_changes}),
+            serde_json::json!({"layers":layers, "allow_changes":allow_changes,"cleanup":cleanup}),
         );
     }
 }
@@ -106,7 +87,6 @@ fn invoke(
 pub struct Confirmation {
     pub layers: Vec<PrimPath>,
     pub message: String,
-    changes: bool,
     revision: u64,
 }
 
@@ -124,9 +104,6 @@ impl Confirmation {
             egui::ScrollArea::vertical()
                 .max_height(280.)
                 .show(ui, |ui| ui.label(&self.message));
-            if !self.changes {
-                return dialog::buttons_labeled(ui, true, tr(TITLE), tr("Cancel"));
-            }
             // Only a deliberate click accepts a change. Enter and Escape both cancel.
             if dialog::keys(ui.ctx(), true) != Outcome::None {
                 return Outcome::Cancel;
@@ -153,7 +130,7 @@ impl Confirmation {
         match answer {
             Some(Outcome::Ok) => {
                 if self.revision == cx.stage.revision() {
-                    invoke(cx, session, &self.layers, self.changes);
+                    invoke(cx, session, &self.layers, true);
                 } else {
                     cx.notice(tr(
                         "The project changed. Check the selection and try again.",
@@ -168,6 +145,22 @@ impl Confirmation {
     }
 }
 
+pub fn notice(out: &serde_json::Value) -> String {
+    let count = out["paths"].as_array().map_or(0, Vec::len);
+    let mut text = tr("Pre-comps expanded: {n} · Layers restored: {m}")
+        .replace("{n}", &out["instances"].to_string())
+        .replace("{m}", &count.to_string());
+    for (field, message) in [
+        ("outside", " · Hidden outside range: {n}"),
+        ("removed", " · Unused comps removed: {n}"),
+    ] {
+        if out[field].as_u64().unwrap_or_default() > 0 {
+            text.push_str(&tr(message).replace("{n}", &out[field].to_string()));
+        }
+    }
+    text
+}
+
 pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "Essential Properties override the source composition.",
@@ -178,9 +171,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "音频电平作用于整个预合成。",
     ),
     (
-        "These layers will follow a null with the original parent’s transform.",
-        "以下图层将改用空对象作父级，保留原来的父级变换。",
+        "Pre-comps expanded: {n} · Layers restored: {m}",
+        "已解开 {n} 个预合成，放回 {m} 层",
     ),
+    (" · Hidden outside range: {n}", " · 已隐藏范围外的 {n} 层"),
+    (" · Unused comps removed: {n}", " · 移除 {n} 个源合成"),
     ("These layers cannot be expanded.", "以下图层无法解开。"),
     (
         "The following settings or clipping may be lost. Picture or sound may change.",
@@ -242,20 +237,20 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "整体不透明度不能分别应用到重叠图层。",
     ),
     (
-        "Motion blur applies to the pre-comp.",
-        "预合成开启了运动模糊。",
-    ),
-    (
         "A 3D layer requires Collapse Transformations.",
         "包含 3D 图层，未开启折叠变换。",
     ),
     (
         "Layer switches change how this group renders.",
-        "调整图层、参考图层、帧混合或自动定向会改变渲染结果。",
+        "调整图层或帧混合会改变渲染结果。",
     ),
     (
         "Solo would change which layers are visible.",
         "独奏会改变可见图层。",
+    ),
+    (
+        "This moving layer will gain motion blur.",
+        "这一层自己也在动，解开后会多出运动模糊。",
     ),
     ("The source composition is empty.", "源合成为空。"),
     (
@@ -286,10 +281,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "An expression depends on another layer, a composition, an index or a marker.",
         "表达式依赖其他图层、合成、索引或标记。",
-    ),
-    (
-        "A locked child cannot be reparented.",
-        "子图层已锁定，无法更改父级。",
     ),
     (
         "A property references the selected layer.",

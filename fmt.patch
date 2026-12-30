@@ -1,0 +1,884 @@
+diff --git a/apps/bae/src/shell/for_script.rs b/apps/bae/src/shell/for_script.rs
+index eb057d8eff7..2e258d59be3 100644
+--- a/apps/bae/src/shell/for_script.rs
++++ b/apps/bae/src/shell/for_script.rs
+@@ -46,16 +46,16 @@ impl Shell {
+         &mut self,
+         event_loop: &ActiveEventLoop,
+         inv: &mut Invocation,
+-    ) -> Outcome {
++    ) -> (Outcome, serde_json::Value) {
+         if !script_commands::runs_script(inv) {
+-            return self.run_watched(inv).0;
++            return self.run_watched(inv);
+         }
+         let mut host = ForScript {
+             shell: self,
+             event_loop,
+             watched: true,
+         };
+-        script_commands::run(&mut host, inv.clone(), false).0
++        script_commands::run(&mut host, inv.clone(), false)
+     }
+ 
+     /// Runs a script of an extension's page (`in_page`) or an AE plug-in with the menu
+diff --git a/apps/bae/src/shell/mod.rs b/apps/bae/src/shell/mod.rs
+index 86969c070cd..83a63240fe9 100644
+--- a/apps/bae/src/shell/mod.rs
++++ b/apps/bae/src/shell/mod.rs
+@@ -1711,7 +1711,7 @@ impl Shell {
+             // undo steps and the disk cache belong to the shell.
+             "motion.edit.purge" => self.purge(inv.params.get("what").and_then(|w| w.as_str())),
+             _ => match self.run_to_its_end(event_loop, &mut inv) {
+-                Outcome::Changed => {
++                (Outcome::Changed, output) => {
+                     if let Some(recent) =
+                         self.app.resource::<bae_ui_motion::import::RecentFootage>()
+                     {
+@@ -1721,7 +1721,10 @@ impl Shell {
+                     if let Some(taken) = self.app.resource::<Arc<crate::agent_feed::TakeOvers>>() {
+                         taken.record(&notes);
+                     }
+-                    let text = crate::ui::edit_notice(self.document.stage(), &notes);
++                    let mut text = crate::ui::edit_notice(self.document.stage(), &notes);
++                    if text.is_empty() && inv.id == "layer.unprecompose" {
++                        text = bae_ui_motion::unprecompose_notice(&output);
++                    }
+                     let text = self.step_notice.after(&inv, None).unwrap_or(text);
+                     // The drag that started “… is editing …” ending does not
+                     // clear it.
+@@ -1740,16 +1743,16 @@ impl Shell {
+                         view.status.notice_action = action;
+                     }
+                 }
+-                Outcome::Unchanged => {}
+-                Outcome::Unknown => self.not_taken(&inv),
+-                Outcome::ReadOnly if self.document.read_only() => {
++                (Outcome::Unchanged, _) => {}
++                (Outcome::Unknown, _) => self.not_taken(&inv),
++                (Outcome::ReadOnly, _) if self.document.read_only() => {
+                     self.set_notice(tr(crate::document::READ_ONLY_SHARED).to_owned())
+                 }
+-                Outcome::ReadOnly => self.set_notice(
++                (Outcome::ReadOnly, _) => self.set_notice(
+                     tr("This version is read-only. Return to the current version to edit.")
+                         .to_owned(),
+                 ),
+-                Outcome::Failed(error) => {
++                (Outcome::Failed(error), _) => {
+                     tracing::warn!("command `{}` failed: {error}", inv.id);
+                     let failure = Some(ui::failure_notice(&error));
+                     let text = self.step_notice.after(&inv, failure);
+diff --git a/crates/bae-model/command-schemas.txt b/crates/bae-model/command-schemas.txt
+index bf0b64ac3c8..fcb4e684d43 100644
+--- a/crates/bae-model/command-schemas.txt
++++ b/crates/bae-model/command-schemas.txt
+@@ -240,7 +240,7 @@ layer.time_remap	{"$defs":["PrimPath"],"$schema":"https://json-schema.org/draft/
+ layer.time_reverse	{"$defs":["PrimPath"],"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"layers":{"items":{"$ref":"#/$defs/PrimPath"},"type":"array"}},"required":["layers"],"title":"LayersParams","type":"object"}
+ layer.time_stretch	{"$defs":["PrimPath","StretchHold","Time"],"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"hold":{"$ref":"#/$defs/StretchHold","description":"What stays in place."},"layers":{"items":{"$ref":"#/$defs/PrimPath"},"type":"array"},"new_duration":{"anyOf":[{"$ref":"#/$defs/Time"},{"type":"null"}],"default":null,"description":"New layer duration (comp flicks): stretch = duration / source span."},"stretch":{"default":null,"description":"New stretch in percent (−9900 … 9900; 0 < |v| < 1 becomes ±1; negative\nplays backwards). Give this or `new_duration`.","format":"double","type":["number","null"]},"time":{"anyOf":[{"$ref":"#/$defs/Time"},{"type":"null"}],"default":null,"description":"The current time (comp flicks), for `hold = current_frame`."}},"required":["layers"],"title":"TimeStretchParams","type":"object"}
+ layer.trim	{"$defs":["PrimPath","Time"],"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"in_point":{"anyOf":[{"$ref":"#/$defs/Time"},{"type":"null"}],"default":null,"description":"New in point (comp time, flicks); omitted keeps it. Not before the source\nof a movie, a sound or a pre-comp starts."},"layers":{"description":"Layers of one comp.","items":{"$ref":"#/$defs/PrimPath"},"type":"array"},"out_point":{"anyOf":[{"$ref":"#/$defs/Time"},{"type":"null"}],"default":null,"description":"New out point (comp time, flicks, exclusive); omitted keeps it. Not after\nthe source ends."}},"required":["layers"],"title":"TrimLayersParams","type":"object"}
+-layer.unprecompose	{"$defs":["PrimPath"],"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"allow_changes":{"default":false,"description":"Accept listed visual and audio changes. Unsafe references still block the operation.","type":"boolean"},"layers":{"description":"Pre-comp layer instances in one composition.","items":{"$ref":"#/$defs/PrimPath"},"type":"array"}},"required":["layers"],"title":"UnprecomposeParams","type":"object"}
++layer.unprecompose	{"$defs":["PrimPath"],"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"allow_changes":{"default":false,"description":"Accept listed visual and audio changes. Unsafe references still block the operation.","type":"boolean"},"cleanup":{"default":[],"description":"Closed, unqueued source comps eligible for removal if still unused.","items":{"$ref":"#/$defs/PrimPath"},"type":"array"},"layers":{"description":"Pre-comp layer instances in one composition.","items":{"$ref":"#/$defs/PrimPath"},"type":"array"}},"required":["layers"],"title":"UnprecomposeParams","type":"object"}
+ light.control_with_camera	{"$defs":["PrimPath","Time"],"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"lights":{"description":"Spot or parallel light layers; each gets its own camera.","items":{"$ref":"#/$defs/PrimPath"},"type":"array"},"time":{"$ref":"#/$defs/Time","default":0,"description":"Comp time (flicks) whose light position the camera starts at (default 0)."}},"required":["lights"],"title":"ControlLightParams","type":"object"}
+ light.create_environment_background	{"$defs":["PrimPath"],"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"light":{"$ref":"#/$defs/PrimPath","description":"An environment light with a Source layer."}},"required":["light"],"title":"CreateEnvironmentBackgroundParams","type":"object"}
+ light.set_settings	{"$defs":["PrimPath","Time"],"$schema":"https://json-schema.org/draft/2020-12/schema","description":"Light Settings values (all optional: only the given ones change).","properties":{"casts_shadows":{"type":["boolean","null"]},"color":{"description":"Straight RGBA 0–1.","items":{"format":"double","type":"number"},"maxItems":4,"minItems":4,"type":["array","null"]},"cone_angle":{"description":"Full cone angle in degrees, 0–180 (spot).","format":"double","type":["number","null"]},"cone_feather":{"description":"Percent, 0–100 (spot).","format":"double","type":["number","null"]},"falloff":{"description":"none, smooth or inverse_square_clamped.","type":["string","null"]},"falloff_distance":{"description":"Pixels (≥ 0).","format":"double","type":["number","null"]},"intensity":{"description":"Percent; negative lights subtract.","format":"double","type":["number","null"]},"layer":{"$ref":"#/$defs/PrimPath","description":"The light layer."},"light_type":{"description":"parallel, spot, point, ambient or environment.","type":["string","null"]},"name":{"default":null,"type":["string","null"]},"radius":{"description":"Pixels (≥ 0).","format":"double","type":["number","null"]},"shadow_darkness":{"description":"Percent, 0–100.","format":"double","type":["number","null"]},"shadow_diffusion":{"description":"Pixels (≥ 0).","format":"double","type":["number","null"]},"time":{"anyOf":[{"$ref":"#/$defs/Time"},{"type":"null"}],"default":null,"description":"Comp time (flicks) where keyframed properties get the new values (default 0)."}},"required":["layer"],"title":"LightSettingsParams","type":"object"}
+diff --git a/crates/bae-motion/src/names.rs b/crates/bae-motion/src/names.rs
+index 01b5d10ad61..d3e54c78fcf 100644
+--- a/crates/bae-motion/src/names.rs
++++ b/crates/bae-motion/src/names.rs
+@@ -43,6 +43,7 @@ const ZH: &[(&str, &str)] = &[
+     ("Text", "文本"),
+     ("Solid", "纯色"),
+     ("Null", "空"),
++    ("Pre-comp Transform", "预合成变换"),
+     ("Camera", "摄像机"),
+     // Layer > New > 3D Shape (AE 26 zh_CN EGG/LStr/2523–2528).
+     ("Cube Mesh Layer", "立方体网格图层"),
+diff --git a/crates/bae-motion/src/unprecompose.rs b/crates/bae-motion/src/unprecompose.rs
+index 82d4a349980..c78aba82c5d 100644
+--- a/crates/bae-motion/src/unprecompose.rs
++++ b/crates/bae-motion/src/unprecompose.rs
+@@ -1,4 +1,4 @@
+-//! Expand selected pre-comp instances in a single transaction. The source comp stays intact.
++//! Expand selected pre-comp instances in a single transaction.
+ //! A parent null carries the original transform in layer time, including animated properties.
+ 
+ use std::collections::{BTreeSet, HashSet};
+@@ -11,7 +11,7 @@ use schemars::JsonSchema;
+ use serde::Deserialize;
+ 
+ use crate::layer::{
+-    CreateLayer, CreateLayerParams, DeleteLayers, DeleteLayersParams, LayersOutput, PasteLayers,
++    CreateLayer, CreateLayerParams, DeleteLayers, DeleteLayersParams, PasteLayers,
+     PasteLayersParams, copy_layers, same_comp,
+ };
+ use crate::query;
+@@ -26,6 +26,17 @@ pub struct UnprecomposeParams {
+     /// Accept listed visual and audio changes. Unsafe references still block the operation.
+     #[serde(default)]
+     pub allow_changes: bool,
++    /// Closed, unqueued source comps eligible for removal if still unused.
++    #[serde(default)]
++    pub cleanup: Vec<PrimPath>,
++}
++
++#[derive(serde::Serialize, JsonSchema)]
++pub struct Expanded {
++    pub paths: Vec<PrimPath>,
++    pub instances: usize,
++    pub outside: usize,
++    pub removed: usize,
+ }
+ 
+ /// A named warning or a reference/structural problem that consent cannot fix.
+@@ -114,6 +125,7 @@ fn needs_transform(v: &PrimView<'_>) -> bool {
+         || val("transform:scale") != Some(Value::Vec3([100.; 3]))
+         || on(v, "transform:separate_dimensions")
+         || on(v, "three_d")
++        || different(v, "auto_orient", "off")
+         || v.value("parent").is_some()
+         || v.attr_names()
+             .into_iter()
+@@ -181,25 +193,14 @@ fn check_layer(stage: &Stage, path: &PrimPath, source: &PrimPath, report: &mut R
+             opacity != 100. || animated(&v, "transform:opacity"),
+             "Group opacity cannot be applied to overlapping layers separately.",
+         ),
+-        (
+-            on(&v, "motion_blur"),
+-            "Motion blur applies to the pre-comp.",
+-        ),
+         (
+             on(&v, "three_d") && !collapsed,
+             "A 3D layer requires Collapse Transformations.",
+         ),
+         (
+-            on(&v, "adjustment_layer")
+-                || on(&v, "guide")
+-                || different(&v, "frame_blending", "off")
+-                || different(&v, "auto_orient", "off"),
++            on(&v, "adjustment_layer") || different(&v, "frame_blending", "off"),
+             "Layer switches change how this group renders.",
+         ),
+-        (
+-            on(&v, "solo"),
+-            "Solo would change which layers are visible.",
+-        ),
+     ] {
+         if changed {
+             report.warn(path, why);
+@@ -211,6 +212,10 @@ fn check_layer(stage: &Stage, path: &PrimPath, source: &PrimPath, report: &mut R
+     {
+         report.warn(path, "The source composition preserves its own frame rate.");
+     }
++    let blur = on(&v, "motion_blur")
++        && query::owning_comp(stage, path)
++            .and_then(|c| stage.prim(&c))
++            .is_some_and(|c| on(&c, "motion_blur"));
+     let inner = query::comp_layers(stage, source);
+     if inner.is_empty() {
+         report.block(path, "The source composition is empty.");
+@@ -234,6 +239,28 @@ fn check_layer(stage: &Stage, path: &PrimPath, source: &PrimPath, report: &mut R
+                 "This layer depends on the source composition's rendering context.",
+             );
+         }
++        if blur
++            && !matches!(
++                query::layer_kind(stage, l).as_deref(),
++                Some("null" | "audio" | "camera" | "light")
++            )
++            && v.value("enabled") != Some(&Value::Bool(false))
++            && child.value("enabled") != Some(&Value::Bool(false))
++            && !on(&child, "motion_blur")
++            && child.attr_names().into_iter().any(|name| {
++                name.starts_with("transform:")
++                    && name != "transform:opacity"
++                    && child.attr(name).is_some_and(|a| {
++                        a.expression.as_ref().is_some_and(|e| e.enabled)
++                            || a.keyframes
++                                .values()
++                                .zip(a.keyframes.values().skip(1))
++                                .any(|(x, y)| x.value != y.value)
++                    })
++            })
++        {
++            report.warn(l, "This moving layer will gain motion blur.");
++        }
+         if on(&child, "solo") {
+             report.warn(l, "Solo would change which layers are visible.");
+         }
+@@ -359,10 +386,11 @@ struct Expressions {
+     parents: HashSet<PrimPath>,
+     names: HashSet<String>,
+     indices: HashSet<usize>,
++    dynamic_comp: bool,
+ }
+ 
+ impl Expressions {
+-    fn check(&self, stage: &Stage, path: &PrimPath, attr: &str, text: &str, report: &mut Report) {
++    fn check(&mut self, stage: &Stage, path: &PrimPath, attr: &str, text: &str, out: &mut Report) {
+         use bae_anim::ExpressionToken;
+         let Some(comp) = query::owning_comp(stage, path) else {
+             return;
+@@ -402,7 +430,10 @@ impl Expressions {
+                         _ => numbered = true,
+                     }
+                 }
+-                "comp" => other_comp = true,
++                "comp" => {
++                    other_comp = true;
++                    self.dynamic_comp |= !matches!(&tokens[i + 1..], ["(", name, ")", ..] if name.starts_with(['\'', '"']) && !name.contains('\\'));
++                }
+                 "index" | "parent" | "hasParent" | "thisComp" | "numLayers" | "marker"
+                 | "activeCamera" => context = true,
+                 "time" => time = true,
+@@ -428,12 +459,16 @@ impl Expressions {
+         } else {
+             "An expression depends on another layer, a composition, an index or a marker."
+         };
+-        report.push(&layer, Some((path.clone(), attr.to_owned())), why, blocking);
++        out.push(&layer, Some((path.clone(), attr.to_owned())), why, blocking);
+     }
+ }
+ 
+ /// Check every selected instance before making any change. Never delete an unresolved reference.
+ pub fn problems(stage: &Stage, layers: &[PrimPath]) -> Vec<Problem> {
++    inspect(stage, layers, &mut BTreeSet::new())
++}
++
++fn inspect(stage: &Stage, layers: &[PrimPath], cleanup: &mut BTreeSet<PrimPath>) -> Vec<Problem> {
+     let mut report = Report::default();
+     let mut expressions = Expressions::default();
+     let mut checked_crops = HashSet::new();
+@@ -465,10 +500,9 @@ pub fn problems(stage: &Stage, layers: &[PrimPath]) -> Vec<Problem> {
+             expressions.parents.insert(comp);
+         }
+     }
++    // Only actual sources can be removed. Recheck all live references in this transaction.
++    cleanup.retain(|p| expressions.sources.contains(p) && !expressions.parents.contains(p));
+     for comp in &expressions.parents {
+-        if !query::soloed_groups(stage, comp).is_empty() {
+-            report.warn(comp, "Solo would change which layers are visible.");
+-        }
+         let stack = query::comp_layers(stage, comp);
+         for (i, layer) in stack.iter().enumerate() {
+             if layers.contains(layer) {
+@@ -494,6 +528,9 @@ pub fn problems(stage: &Stage, layers: &[PrimPath]) -> Vec<Problem> {
+         let Some(v) = stage.prim(&path) else {
+             continue;
+         };
++        for r in v.references() {
++            cleanup.retain(|s| !s.is_prefix_of(&r.prim));
++        }
+         if v.is_a(&PrimType::MASK)
+             && let Some(owner) = layers.iter().find(|l| l.is_ancestor_of(&path))
+         {
+@@ -503,8 +540,13 @@ pub fn problems(stage: &Stage, layers: &[PrimPath]) -> Vec<Problem> {
+             let Some(attr) = v.attr(name) else {
+                 continue;
+             };
+-            if let Some(expr) = attr.expression.as_ref().filter(|e| e.enabled) {
+-                expressions.check(stage, &path, name, &expr.source, &mut report);
++            if let Some(expr) = &attr.expression {
++                if expr.source.contains("comp") {
++                    cleanup.retain(|s| !expr.source.contains(&query::display_name_of(stage, s)));
++                }
++                if expr.enabled {
++                    expressions.check(stage, &path, name, &expr.source, &mut report);
++                }
+             }
+             for value in attr
+                 .value
+@@ -514,15 +556,14 @@ pub fn problems(stage: &Stage, layers: &[PrimPath]) -> Vec<Problem> {
+                 let Some(target) = value.as_prim_ref() else {
+                     continue;
+                 };
++                if name != "source" || !layers.contains(&path) {
++                    cleanup.retain(|s| s.is_prefix_of(&path) || !s.is_prefix_of(target));
++                }
+                 if !layers.iter().any(|l| l.is_prefix_of(target)) {
+                     continue;
+                 }
+                 match name {
+-                    "parent" if layers.contains(target) && query::is_layer(stage, &path) => {
+-                        if query::is_locked(stage, &path) {
+-                            report.block(&path, "A locked child cannot be reparented.");
+-                        }
+-                    }
++                    "parent" if layers.contains(target) && query::is_layer(stage, &path) => {}
+                     "track_matte_layer" => report.block(
+                         &path,
+                         "This layer uses the selected layer as a track matte.",
+@@ -541,6 +582,9 @@ pub fn problems(stage: &Stage, layers: &[PrimPath]) -> Vec<Problem> {
+             }
+         }
+     }
++    if expressions.dynamic_comp {
++        cleanup.clear();
++    }
+     report.0
+ }
+ 
+@@ -549,25 +593,29 @@ fn timings(
+     path: &PrimPath,
+     inner: LayerTiming,
+     outer: LayerTiming,
+-) -> Result<(), CommandError> {
++) -> Result<bool, CommandError> {
+     // Attribute keys, including time remap, are already in the child's local time.
+     let low = outer.in_point.min(outer.out_point);
+     let high = outer.in_point.max(outer.out_point);
+-    let trim = |at| outer.comp_time(at).clamp(low, high);
++    let original = [inner.in_point, inner.out_point].map(|t| outer.comp_time(t));
++    let clipped = original.map(|t| t.clamp(low, high));
++    let outside = clipped[0] == clipped[1];
++    let [start, end] = if outside { original } else { clipped };
+     set(
+         tx,
+         path,
+         "start_time",
+         Value::Time(outer.comp_time(inner.start_time)),
+     )?;
+-    set(tx, path, "in_point", Value::Time(trim(inner.in_point)))?;
+-    set(tx, path, "out_point", Value::Time(trim(inner.out_point)))?;
++    set(tx, path, "in_point", Value::Time(start))?;
++    set(tx, path, "out_point", Value::Time(end))?;
+     set(
+         tx,
+         path,
+         "stretch",
+         Value::Float(outer.stretch_percent() * inner.stretch_percent() / 100.),
+-    )
++    )?;
++    Ok(outside)
+ }
+ 
+ fn carrier(
+@@ -583,13 +631,16 @@ fn carrier(
+         .filter(|l| parent(stage, l).as_ref() == Some(path))
+         .cloned()
+         .collect();
+-    if children.is_empty() && !needs_transform(&layer) {
++    let marked = !crate::markers::markers_of(stage, path).is_empty();
++    if children.is_empty() && !needs_transform(&layer) && !marked {
+         return Ok(None);
+     }
+     let mut params = CreateLayerParams::with_source(comp, LayerKind::Null, path, Time::ZERO);
+     params.source = None;
+     params.index = stack.iter().position(|l| l == path);
+-    params.name = Some(query::display_name_of(stage, path));
++    let name = query::display_name_of(stage, path);
++    let suffix = crate::names::localized("Pre-comp Transform");
++    params.name = Some(format!("{name} · {suffix}"));
+     let attrs: Vec<_> = layer
+         .attr_names()
+         .into_iter()
+@@ -603,7 +654,8 @@ fn carrier(
+                         | "stretch"
+                         | "in_point"
+                         | "out_point"
+-                        | "label"
++                        | "auto_orient"
++                        | "markers_locked"
+                 )
+         })
+         .filter_map(|a| Some((a.to_owned(), layer.attr(a)?.clone())))
+@@ -614,23 +666,26 @@ fn carrier(
+     for (name, attr) in attrs {
+         write_attr(tx, &null, &name, attr)?;
+     }
++    set(tx, &null, "label", Value::Int(9))?;
++    crate::markers::copy_source_markers(tx, &null, path)?;
+     for child in children {
+-        set(tx, &child, "parent", Value::PrimRef(null.clone()))?;
++        tx.allow_locked(|tx| set(tx, &child, "parent", Value::PrimRef(null.clone())))?;
+     }
+     Ok(Some(null))
+ }
+ 
+ impl Command for Unprecompose {
+     type Params = UnprecomposeParams;
+-    type Output = LayersOutput;
++    type Output = Expanded;
+     const ID: &'static str = "layer.unprecompose";
+     const TITLE: &'static str = "Un-precompose";
+-    const DESCRIPTION: &'static str = "Expand selected pre-comp instances in place and keep their source compositions. Report changes to picture or sound unless allow_changes is true. Unresolved references always block expansion.";
++    const DESCRIPTION: &'static str = "Expand selected pre-comp instances in place and optionally remove unused sources. Report changes to picture or sound unless allow_changes is true. Unresolved references always block expansion.";
+ 
+-    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<LayersOutput, CommandError> {
++    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<Expanded, CommandError> {
+         let stage = tx.stage();
+         let comp = same_comp(stage, &p.layers)?;
+-        let problems = problems(stage, &p.layers);
++        let mut cleanup = p.cleanup.into_iter().collect();
++        let problems = inspect(stage, &p.layers, &mut cleanup);
+         if problems
+             .iter()
+             .any(|issue| issue.blocking || !p.allow_changes)
+@@ -653,6 +708,7 @@ impl Command for Unprecompose {
+             .filter(|l| selected.contains(l))
+             .collect();
+         let mut paths = Vec::new();
++        let mut outside = 0;
+         for path in &instances {
+             let stage = tx.stage();
+             let source = query::precomp_source(stage, path)
+@@ -662,6 +718,7 @@ impl Command for Unprecompose {
+             let v = stage.require_prim(path)?;
+             let mute = v.value("audio_enabled").and_then(Value::as_bool) == Some(false);
+             let hide = v.value("enabled").and_then(Value::as_bool) == Some(false);
++            let switches = ["solo", "motion_blur", "guide", "shy"].map(|a| (a, on(&v, a)));
+             let layers = copy_layers(stage, &originals, Time::ZERO);
+             let null = carrier(tx, &comp, path)?;
+             let pasted = PasteLayers.run(
+@@ -675,16 +732,23 @@ impl Command for Unprecompose {
+             )?;
+             for (original, copy) in originals.iter().zip(&pasted.paths) {
+                 let inner = query::layer_timing(tx.stage(), original);
+-                timings(tx, copy, inner, outer)?;
++                let hidden = timings(tx, copy, inner, outer)?;
++                outside += usize::from(hidden);
++                for (attr, flag) in switches {
++                    if flag || attr == "solo" {
++                        let value = flag || on(&tx.stage().require_prim(original)?, attr);
++                        set(tx, copy, attr, Value::Bool(value))?;
++                    }
++                }
+                 if let Some(null) = &null
+                     && parent(tx.stage(), copy).is_none()
+                 {
+                     set(tx, copy, "parent", Value::PrimRef(null.clone()))?;
+                 }
+-                if hide {
++                if hide || hidden {
+                     set(tx, copy, "enabled", Value::Bool(false))?;
+                 }
+-                if mute {
++                if mute || hidden {
+                     set(tx, copy, "audio_enabled", Value::Bool(false))?;
+                 }
+             }
+@@ -697,6 +761,12 @@ impl Command for Unprecompose {
+                 time: Time::ZERO,
+             },
+         )?;
+-        Ok(LayersOutput { paths })
++        let removed = crate::cleanup::delete(tx, cleanup.into_iter().collect())?;
++        Ok(Expanded {
++            paths,
++            instances: selected.len(),
++            outside,
++            removed,
++        })
+     }
+ }
+diff --git a/crates/bae-motion/tests/commands.rs b/crates/bae-motion/tests/commands.rs
+index 666b270dba2..e709c297d57 100644
+--- a/crates/bae-motion/tests/commands.rs
++++ b/crates/bae-motion/tests/commands.rs
+@@ -84,6 +84,10 @@ impl Fx {
+         query::static_value(&self.stage.prim(path).unwrap(), attr)
+     }
+ 
++    fn put(&mut self, path: &PrimPath, attr: &str, value: Value) {
++        self.run("attr.set", json!({"path":path,"attr":attr,"value":value}));
++    }
++
+     fn keys(&self, path: &PrimPath, attr: &str) -> Vec<i64> {
+         query::attr_spec(&self.stage, path, attr)
+             .map(|s| s.keyframes.keys().map(|t| t.0).collect())
+@@ -5990,7 +5994,8 @@ fn unprecompose_only_replaces_the_selected_instance() {
+     let inner = fx.layer(&source, "solid", json!({"name":"Blue"}));
+     let other = fx.layer(&parent, "pre_comp", json!({"source":source}));
+     let instance = fx.layer(&parent, "pre_comp", json!({"source":source}));
+-    fx.run("layer.unprecompose", json!({"layers":[instance]}));
++    let params = json!({"layers":[instance],"cleanup":[source]});
++    fx.run("layer.unprecompose", params);
+     let after = query::comp_layers(&fx.stage, &parent);
+     assert_eq!(after.len(), 2);
+     assert_eq!(after[1], other);
+@@ -6161,7 +6166,6 @@ fn unprecompose_diagnoses_the_entire_selection_before_any_edit() {
+         "Essential Properties",
+         "Time remapping",
+         "3D",
+-        "Motion blur",
+         "opacity",
+         "track matte",
+         "Blending",
+@@ -6414,3 +6418,81 @@ fn expansion_lookup_computed_index() {
+     let p = expansion_lookup("thisComp.layer(1 + index).opacity");
+     assert!(!p[0].blocking && p[0].reason.contains("number"));
+ }
++
++fn simple_shot() -> (Fx, PrimPath, PrimPath, PrimPath, PrimPath) {
++    let mut f = Fx::new();
++    let (parent, source) = (f.comp(), f.comp());
++    let card = f.layer(&source, "shape", json!({}));
++    let shot = f.layer(&parent, "pre_comp", json!({"source":source,"name":"Shot"}));
++    (f, parent, source, card, shot)
++}
++
++#[test]
++fn unprecompose_inherits_switches_without_a_carrier() {
++    let (mut f, comp, _, _, shot) = simple_shot();
++    let flags = "solo motion_blur guide shy enabled audio_enabled".split_whitespace();
++    let expected = |attr: &str| Value::Bool(!attr.ends_with("enabled"));
++    for attr in flags.clone() {
++        f.put(&shot, attr, expected(attr));
++    }
++    f.run("layer.unprecompose", json!({"layers":[shot]}));
++    let layers = query::comp_layers(&f.stage, &comp);
++    assert_eq!(layers.len(), 1);
++    for attr in flags {
++        assert_eq!(f.value(&layers[0], attr), Some(expected(attr)));
++    }
++}
++
++#[test]
++fn unprecompose_green_carrier_holds_markers_and_orientation() {
++    let (mut f, comp, _, _, shot) = simple_shot();
++    let orient = Value::Enum("along_path".into());
++    f.run("marker.add", json!({"owner":shot,"time":SEC}));
++    f.put(&shot, "auto_orient", orient.clone());
++    f.run("layer.unprecompose", json!({"layers":[shot]}));
++    let null = &query::comp_layers(&f.stage, &comp)[0];
++    let name = query::display_name_of(&f.stage, null);
++    assert_eq!(name, "Shot · Pre-comp Transform");
++    assert_eq!(f.value(null, "label"), Some(Value::Int(9)));
++    assert_eq!(f.value(null, "auto_orient"), Some(orient));
++    let markers = bae_motion::markers::markers_of(&f.stage, null);
++    assert_eq!(markers[0].1, Time(SEC));
++}
++
++#[test]
++fn unprecompose_outside_layers_stay_locked_and_hidden() {
++    let (mut f, comp, _, card, shot) = simple_shot();
++    f.put(&shot, "in_point", Value::Time(Time(2 * SEC)));
++    f.put(&card, "out_point", Value::Time(Time(SEC)));
++    f.put(&card, "locked", Value::Bool(true));
++    let out = f.run("layer.unprecompose", json!({"layers":[shot]}));
++    let copy = &query::comp_layers(&f.stage, &comp)[0];
++    assert!(query::is_locked(&f.stage, copy));
++    assert_eq!(f.value(copy, "enabled"), Some(Value::Bool(false)));
++    assert_eq!(out["outside"], 1);
++}
++
++#[test]
++fn unprecompose_parent_and_child_carriers_follow_each_other() {
++    let (mut f, comp, source, _, shot) = simple_shot();
++    let child = f.layer(&comp, "pre_comp", json!({"source":source}));
++    f.put(&child, "parent", Value::PrimRef(shot.clone()));
++    f.run("layer.unprecompose", json!({"layers":[shot,child]}));
++    let stack = query::comp_layers(&f.stage, &comp);
++    let parent = Value::PrimRef(stack[2].clone());
++    assert_eq!(f.value(&stack[0], "parent"), Some(parent));
++}
++
++#[test]
++fn unprecompose_rechecks_source_references_before_cleanup() {
++    let (mut f, comp, source, _, shot) = simple_shot();
++    let request = json!({"layers":[shot],"cleanup":[source]});
++    let path = f.layer(&comp, "shape", json!({}));
++    let name = query::display_name_of(&f.stage, &source);
++    let expr = format!("comp({name:?}).width");
++    let prop = json!({"path":path,"attr":"transform:opacity","source":expr});
++    f.run("attr.set_expression", prop);
++    let out = f.run("layer.unprecompose", request);
++    assert!(f.stage.has_prim(&source));
++    assert_eq!(out["removed"], 0);
++}
+diff --git a/crates/bae-ui-motion/src/lib.rs b/crates/bae-ui-motion/src/lib.rs
+index e523d4cd070..6921953bae0 100644
+--- a/crates/bae-ui-motion/src/lib.rs
++++ b/crates/bae-ui-motion/src/lib.rs
+@@ -93,6 +93,7 @@ pub use quick_apply::{
+     QuickApply, close_quick_apply_console, quick_apply_asks_for_a_key, quick_apply_console_is_open,
+     register_quick_apply,
+ };
++pub use unprecompose::notice as unprecompose_notice;
+ pub use vision_bake::last_failure as generation_failure;
+ pub mod plugin_menus;
+ pub mod presence;
+diff --git a/crates/bae-ui-motion/src/tests/unprecompose.rs b/crates/bae-ui-motion/src/tests/unprecompose.rs
+index efb0d305628..60786914c6e 100644
+--- a/crates/bae-ui-motion/src/tests/unprecompose.rs
++++ b/crates/bae-ui-motion/src/tests/unprecompose.rs
+@@ -43,11 +43,17 @@ fn unprecompose_shortcut_is_for_precomp_instances() {
+         &mut requests,
+     );
+     assert!(crate::path_menu::handle(crate::path_menu::UNGROUP, &mut cx));
++    let source = query::precomp_source(&h.stage, &instance).unwrap();
+     h.apply(requests);
++    assert!(!h.stage.has_prim(&source));
++    h.session().lock().sync(&h.stage);
++    let layers = query::comp_layers(&h.stage, &parent);
++    assert_eq!(h.session().lock().selected_layers, layers);
+     assert!(!h.stage.has_prim(&instance));
+-    assert_eq!(query::comp_layers(&h.stage, &parent).len(), 3);
++    assert_eq!(layers.len(), 3);
+     h.stage.undo(&h.author).unwrap();
+     assert_eq!(query::comp_layers(&h.stage, &parent), [instance]);
++    assert!(h.stage.has_prim(&source));
+ }
+ 
+ fn render_film(
+@@ -109,7 +115,7 @@ fn unprecompose_all_frames_match_and_export_as_ordinary_layers() {
+ }
+ 
+ #[test]
+-fn unprecompose_lists_external_children_before_reparenting() {
++fn unprecompose_reparents_without_a_prompt() {
+     let (mut h, parent, instance) = scene();
+     let child = h.run(
+         "layer.create",
+@@ -131,15 +137,12 @@ fn unprecompose_lists_external_children_before_reparenting() {
+         &mut requests,
+     );
+     crate::unprecompose::run(&mut cx, &h.session());
+-    assert!(requests.invocations.is_empty());
+-    let dialogs = crate::dialogs::shared(&h.resources);
+-    let Some(crate::dialogs::Dialog::Unprecompose(confirmation)) = dialogs.lock().open.take()
+-    else {
+-        panic!("missing parent list");
+-    };
+-    assert_eq!(confirmation.layers, std::slice::from_ref(&instance));
+-    assert!(confirmation.message.contains("Follower"));
+-    assert!(h.stage.has_prim(&instance));
++    let cmd = requests.invocations.pop().unwrap();
++    let output = h.run(&cmd.id, cmd.params);
++    assert!(!h.stage.has_prim(&instance));
++    let text = crate::unprecompose_notice(&output);
++    assert!(text.contains("expanded: 1 · Layers restored: 2"));
++    assert!(text.contains("removed: 1"));
+ }
+ 
+ #[test]
+@@ -228,3 +231,45 @@ fn expand_change_enter_and_escape_cancel_visual_changes() {
+         assert!(h.stage.has_prim(&instance));
+     }
+ }
++
++#[test]
++fn unprecompose_shutter_follows_the_carrier_and_warns_only_for_new_motion() {
++    let (mut h, comp, instance) = scene();
++    let source = query::precomp_source(&h.stage, &instance).unwrap();
++    let cards = query::comp_layers(&h.stage, &source);
++    h.run("layer.delete", json!({"layers":[cards[0]]}));
++    let Some(mut render) = render_film(&comp) else {
++        return;
++    };
++    let sharp = render(&h);
++    for path in [&comp, &instance] {
++        h.run(
++            "attr.set",
++            json!({"path":path,"attr":"motion_blur","value":Value::Bool(true)}),
++        );
++    }
++    let before = render(&h);
++    assert!(
++        sharp[4].data != before[4].data,
++        "the shutter must actually blur"
++    );
++    h.run("layer.unprecompose", json!({"layers":[instance]}));
++    for (i, (a, b)) in before.iter().zip(render(&h)).enumerate() {
++        let changed = a.data.iter().zip(&b.data).filter(|(x, y)| x != y).count();
++        assert_eq!(changed, 0, "frame {i}");
++    }
++    h.stage.undo(&h.author).unwrap();
++    let path = &cards[1];
++    let attr = "transform:position";
++    h.run(
++        "attr.set_animated",
++        json!({"path":path,"attr":attr,"animated":true,"time":0}),
++    );
++    h.run("attr.set_at",json!({"path":path,"attr":attr,"time":Time::FLICKS_PER_SECOND/3,"value":Value::Vec3([70.,40.,0.])}));
++    let issues = bae_motion::unprecompose::problems(&h.stage, &[instance]);
++    assert!(
++        issues
++            .iter()
++            .any(|p| &p.layer == path && !p.blocking && p.reason.contains("motion blur"))
++    );
++}
+diff --git a/crates/bae-ui-motion/src/unprecompose.rs b/crates/bae-ui-motion/src/unprecompose.rs
+index f22bd85683b..976973ab014 100644
+--- a/crates/bae-ui-motion/src/unprecompose.rs
++++ b/crates/bae-ui-motion/src/unprecompose.rs
+@@ -37,48 +37,18 @@ pub(crate) fn run(cx: &mut PanelContext<'_>, session: &SharedSession) {
+         crate::dialogs::alert(cx, tr(TITLE), lines.join("\n"));
+         return;
+     }
+-    let Some(comp) = query::owning_comp(cx.stage, &layers[0]) else {
+-        return;
+-    };
+-    let changes = !issues.is_empty();
+-    let mut lines = Vec::new();
+-    if changes {
+-        lines.push(
++    if issues.is_empty() {
++        invoke(cx, session, &layers, false);
++    } else {
++        let mut lines = vec![
+             tr("The following settings or clipping may be lost. Picture or sound may change.")
+                 .to_owned(),
+-        );
++        ];
+         lines.extend(issues.iter().map(describe));
+-    }
+-    let mut links = Vec::new();
+-    for child in query::comp_layers(cx.stage, &comp) {
+-        if let Some(parent) = cx
+-            .stage
+-            .prim(&child)
+-            .and_then(|v| v.value("parent")?.as_prim_ref())
+-            && layers.contains(parent)
+-            && !layers.contains(&child)
+-        {
+-            links.push(format!(
+-                "{} → {}",
+-                query::display_name_of(cx.stage, &child),
+-                query::display_name_of(cx.stage, parent)
+-            ));
+-        }
+-    }
+-    if !links.is_empty() {
+-        lines.push(
+-            tr("These layers will follow a null with the original parent’s transform.").to_owned(),
+-        );
+-        lines.extend(links);
+-    }
+-    if lines.is_empty() {
+-        invoke(cx, session, &layers, false);
+-    } else {
+         crate::dialogs::open(
+             cx.resources,
+             crate::dialogs::Dialog::Unprecompose(Confirmation {
+                 layers,
+-                changes,
+                 message: lines.join("\n"),
+                 revision: cx.stage.revision(),
+             }),
+@@ -94,10 +64,21 @@ fn invoke(
+ ) {
+     if let Some(comp) = query::owning_comp(cx.stage, &layers[0]) {
+         let before = query::comp_layers(cx.stage, &comp);
++        let mut keep = session.lock().open_comps.clone();
++        keep.extend(session.lock().viewer_pins.values().cloned());
++        let queue = crate::render_queue::shared(cx.resources);
++        keep.extend(queue.lock().items().iter().map(|i| i.comp.clone()));
++        let mut cleanup = Vec::new();
++        if crate::presence::others(cx.resources).is_empty() {
++            let sources = layers
++                .iter()
++                .filter_map(|l| query::precomp_source(cx.stage, l));
++            cleanup.extend(sources.filter(|s| !keep.contains(s)));
++        }
+         session.lock().expect(Pending::NewLayers { comp, before });
+         cx.invoke_with(
+             "layer.unprecompose",
+-            serde_json::json!({"layers":layers, "allow_changes":allow_changes}),
++            serde_json::json!({"layers":layers, "allow_changes":allow_changes,"cleanup":cleanup}),
+         );
+     }
+ }
+@@ -106,7 +87,6 @@ fn invoke(
+ pub struct Confirmation {
+     pub layers: Vec<PrimPath>,
+     pub message: String,
+-    changes: bool,
+     revision: u64,
+ }
+ 
+@@ -124,9 +104,6 @@ impl Confirmation {
+             egui::ScrollArea::vertical()
+                 .max_height(280.)
+                 .show(ui, |ui| ui.label(&self.message));
+-            if !self.changes {
+-                return dialog::buttons_labeled(ui, true, tr(TITLE), tr("Cancel"));
+-            }
+             // Only a deliberate click accepts a change. Enter and Escape both cancel.
+             if dialog::keys(ui.ctx(), true) != Outcome::None {
+                 return Outcome::Cancel;
+@@ -153,7 +130,7 @@ impl Confirmation {
+         match answer {
+             Some(Outcome::Ok) => {
+                 if self.revision == cx.stage.revision() {
+-                    invoke(cx, session, &self.layers, self.changes);
++                    invoke(cx, session, &self.layers, true);
+                 } else {
+                     cx.notice(tr(
+                         "The project changed. Check the selection and try again.",
+@@ -168,6 +145,22 @@ impl Confirmation {
+     }
+ }
+ 
++pub fn notice(out: &serde_json::Value) -> String {
++    let count = out["paths"].as_array().map_or(0, Vec::len);
++    let mut text = tr("Pre-comps expanded: {n} · Layers restored: {m}")
++        .replace("{n}", &out["instances"].to_string())
++        .replace("{m}", &count.to_string());
++    for (field, message) in [
++        ("outside", " · Hidden outside range: {n}"),
++        ("removed", " · Unused comps removed: {n}"),
++    ] {
++        if out[field].as_u64().unwrap_or_default() > 0 {
++            text.push_str(&tr(message).replace("{n}", &out[field].to_string()));
++        }
++    }
++    text
++}
++
+ pub(crate) const ZH: &[(&str, &str)] = &[
+     (
+         "Essential Properties override the source composition.",
+@@ -178,9 +171,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
+         "音频电平作用于整个预合成。",
+     ),
+     (
+-        "These layers will follow a null with the original parent’s transform.",
+-        "以下图层将改用空对象作父级，保留原来的父级变换。",
++        "Pre-comps expanded: {n} · Layers restored: {m}",
++        "已解开 {n} 个预合成，放回 {m} 层",
+     ),
++    (" · Hidden outside range: {n}", " · 已隐藏范围外的 {n} 层"),
++    (" · Unused comps removed: {n}", " · 移除 {n} 个源合成"),
+     ("These layers cannot be expanded.", "以下图层无法解开。"),
+     (
+         "The following settings or clipping may be lost. Picture or sound may change.",
+@@ -241,22 +236,22 @@ pub(crate) const ZH: &[(&str, &str)] = &[
+         "Group opacity cannot be applied to overlapping layers separately.",
+         "整体不透明度不能分别应用到重叠图层。",
+     ),
+-    (
+-        "Motion blur applies to the pre-comp.",
+-        "预合成开启了运动模糊。",
+-    ),
+     (
+         "A 3D layer requires Collapse Transformations.",
+         "包含 3D 图层，未开启折叠变换。",
+     ),
+     (
+         "Layer switches change how this group renders.",
+-        "调整图层、参考图层、帧混合或自动定向会改变渲染结果。",
++        "调整图层或帧混合会改变渲染结果。",
+     ),
+     (
+         "Solo would change which layers are visible.",
+         "独奏会改变可见图层。",
+     ),
++    (
++        "This moving layer will gain motion blur.",
++        "这一层自己也在动，解开后会多出运动模糊。",
++    ),
+     ("The source composition is empty.", "源合成为空。"),
+     (
+         "This layer depends on the source composition's rendering context.",
+@@ -287,10 +282,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
+         "An expression depends on another layer, a composition, an index or a marker.",
+         "表达式依赖其他图层、合成、索引或标记。",
+     ),
+-    (
+-        "A locked child cannot be reparented.",
+-        "子图层已锁定，无法更改父级。",
+-    ),
+     (
+         "A property references the selected layer.",
+         "此属性引用了选中的图层。",

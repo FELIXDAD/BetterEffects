@@ -1,0 +1,98 @@
+name: Timeline Clear in Windows
+on:
+  push:
+    branches: ['tmp/icons-clear-win']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 270
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Measure all changes
+        run: cargo xtask size --json size-report.json
+        continue-on-error: true
+      - name: Verify Delete, Backspace, Edit Clear and Undo
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python tools/windows/check_clear.py (Get-Content size-report.json | ConvertFrom-Json).binary
+      - name: Check both themes and sixteen labels with short and long markers
+        if: '!cancelled()'
+        run: python tools/windows/check_markers.py (Get-Content size-report.json | ConvertFrom-Json).binary
+      - name: Expand and undo, then verify the motion blur warning in both languages
+        if: '!cancelled()'
+        run: python tools/windows/check_fmt.py (Get-Content size-report.json | ConvertFrom-Json).binary
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clear
+          path: |
+            shots/*/*.png
+            markers/*/*.png
+            precomps/*/*.png
+            size-report.json
+          retention-days: 7
+      - name: Fetch and verify the official 0.2.13 release
+        if: '!cancelled()'
+        continue-on-error: true
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          New-Item -Path $key -Force | Out-Null
+          foreach ($item in 'AppsUseLightTheme','SystemUsesLightTheme') {
+            New-ItemProperty -Path $key -Name $item -PropertyType DWord -Value 1 -Force | Out-Null
+          }
+          $zip = "$env:RUNNER_TEMP\published.zip"
+          Invoke-WebRequest -Uri https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.13/BAE-0.2.13-x86_64-windows.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '5ffec5b74a3bf8bf9bcc2a0880772e097fa608bb33d2434aafdad64da89790d4') { throw 'Checksum mismatch' }
+          Expand-Archive $zip "$env:RUNNER_TEMP\published"
+          $old = (Get-ChildItem "$env:RUNNER_TEMP\published" -Recurse -Filter bae.exe | Select-Object -First 1).FullName
+          "BASELINE=$old" | Out-File -Encoding utf8 -Append $env:GITHUB_ENV
+      - name: Verify the popups before the change
+        if: '!cancelled()'
+        continue-on-error: true
+        run: python tools/windows/check_native2.py "$env:BASELINE" old
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: baseline
+          path: native/*/*.png
+          retention-days: 7
+      - name: Compare release size before the change
+        if: '!cancelled()'
+        shell: bash
+        run: |
+          git apply --ignore-space-change -R update.patch
+          cargo xtask size --json "without-updater.json" || test -s "without-updater.json"
+          git apply --ignore-space-change -R fmt.patch
+          cargo xtask size --json "without-fmt.json" || test -s "without-fmt.json"
+          git apply --ignore-space-change -R marker.patch
+          cargo xtask size --json "without-marker.json" || test -s "without-marker.json"
+          git apply --ignore-space-change -R clear.patch
+          cargo xtask size --json "without-clear.json" || test -s "without-clear.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sizes
+          path: |
+            size-report.json
+            without-*.json
+          retention-days: 7
