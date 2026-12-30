@@ -400,6 +400,8 @@ mod system {
     #[link(name = "ImageIO", kind = "framework")]
     unsafe extern "C" {
         static kCGImageSourceCreateThumbnailFromImageAlways: Ref;
+        static kCGImageSourceCreateThumbnailFromImageIfAbsent: Ref;
+        fn CGImageSourceCreateImageAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
         static kCGImageSourceThumbnailMaxPixelSize: Ref;
         static kCGImageSourceShouldCache: Ref;
         static kCGImageSourceCreateThumbnailWithTransform: Ref;
@@ -419,6 +421,7 @@ mod system {
         fn CGImageGetColorSpace(image: Ref) -> Ref;
         fn CGColorSpaceGetModel(space: Ref) -> i32;
         fn CGColorSpaceCopyICCData(space: Ref) -> Ref;
+        fn CGImageCreateWithImageInRect(image: Ref, rect: Rect) -> Ref;
         fn CGImageGetWidth(image: Ref) -> usize;
         fn CGImageGetHeight(image: Ref) -> usize;
         fn CGBitmapContextCreate(
@@ -502,16 +505,15 @@ mod system {
                     [w, h]
                 }
             };
-            let side = if probe {
-                // A 1-pixel maximum can round the shorter side down to zero
-                // in ImageIO. Request a small thumbnail and draw one pixel.
-                16
-            } else {
-                original[0].max(original[1]) as i32
-            };
+            let side = original[0].max(original[1]) as i32;
             let side = Owned::new(CFNumberCreate(null(), INT, (&raw const side).cast()))?;
+            let thumbnail = if photo && room.is_some() {
+                kCGImageSourceCreateThumbnailFromImageIfAbsent
+            } else {
+                kCGImageSourceCreateThumbnailFromImageAlways
+            };
             let keys = [
-                kCGImageSourceCreateThumbnailFromImageAlways,
+                thumbnail,
                 kCGImageSourceThumbnailMaxPixelSize,
                 kCGImageSourceShouldCache,
                 kCGImageSourceCreateThumbnailWithTransform,
@@ -530,21 +532,27 @@ mod system {
                 &raw const kCFTypeDictionaryKeyCallBacks,
                 &raw const kCFTypeDictionaryValueCallBacks,
             ))?;
-            let picture = Owned::new(CGImageSourceCreateThumbnailAtIndex(
-                file.0, index, options.0,
-            ))?;
+            let picture = if probe {
+                // A thumbnail request may decode the entire HEIF. Crop the lazy
+                // image before drawing, without requesting an oriented bitmap.
+                let image = Owned::new(CGImageSourceCreateImageAtIndex(file.0, index, options.0))?;
+                let pixel = Rect {
+                    origin: [0.; 2],
+                    size: [1.; 2],
+                };
+                Owned::new(CGImageCreateWithImageInRect(image.0, pixel))?
+            } else {
+                Owned::new(CGImageSourceCreateThumbnailAtIndex(
+                    file.0, index, options.0,
+                ))?
+            };
             let whole = [CGImageGetWidth(picture.0), CGImageGetHeight(picture.0)];
             let size = whole.map(|side| u32::try_from(side).ok());
             let size = [size[0]?, size[1]?];
-            let size = if probe {
-                [1, 1]
-            } else {
-                room.map_or(size, |room| fit(size, room))
-            };
+            let size = room.map_or(size, |room| fit(size, room));
             crate::still::check_dimensions(path, size[0].into(), size[1].into()).ok()?;
             let mut rgba = vec![0_u8; (size[0] * size[1] * 4) as usize];
-            // Use the same ImageIO transform for the one-pixel probe and
-            // full image. Only panel previews are drawn into sRGB.
+            // Only panel previews are drawn into sRGB.
             let native = CGImageGetColorSpace(picture.0);
             let srgb;
             let space = if room.is_none() && !native.is_null() && CGColorSpaceGetModel(native) == 1
