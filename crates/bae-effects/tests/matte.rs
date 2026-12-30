@@ -1175,3 +1175,113 @@ fn roto_follows_a_moving_subject_from_frame_to_frame() {
         assert!(!image.incomplete, "planned ahead, frame {frame}");
     }
 }
+
+#[test]
+fn roto_ae_frozen_segmentation_masks_fill_before_and_after_tuning() {
+    use std::io::Write;
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    for _ in 0..4 {
+        z.write_all(&[0; 8]).unwrap();
+        z.write_all(&[255; 16]).unwrap();
+        z.write_all(&[0; 8]).unwrap();
+    }
+    let mut bytes = 32u32.to_be_bytes().to_vec();
+    bytes.extend(4u32.to_be_bytes());
+    bytes.extend(z.finish().unwrap());
+    let frozen = Value::Bytes(bytes.into());
+    let mut render = |t, feather, shift, invert| {
+        pixels(
+            &mut renderer,
+            |time| {
+                let mut comp = RenderComp::new(path("/comps/main"), 64, 8);
+                comp.time = time;
+                let mut layer = solid(CLIP, 64, [0., 0., 0., 1.]);
+                layer.time = time;
+                let mut params = vec![
+                    (12, Value::Bool(invert)),
+                    (13, Value::Bool(true)),
+                    (15, Value::Float(feather)),
+                    (16, Value::Float(0.)),
+                    (17, Value::Float(shift)),
+                ];
+                if time.as_seconds() < 0.08 {
+                    let packet = if time == Time::ZERO {
+                        frozen.clone()
+                    } else {
+                        Value::Bytes(Default::default())
+                    };
+                    params.push((bae_vision::FROZEN, packet));
+                }
+                layer.effects.push(effect("roto", bae_vision::ROTO, params));
+                layer.effects.push(effect(
+                    "fill",
+                    "ADBE Fill",
+                    vec![(2, Value::Color([1.; 4]))],
+                ));
+                comp.layers.push(layer);
+                comp
+            },
+            t,
+        )
+    };
+    let hard = render(0., 0., 0., false);
+    let pixel = |frame: &[u8], x: usize| -> [u8; 4] { frame[x * 4..x * 4 + 4].try_into().unwrap() };
+    assert_eq!(pixel(&hard, 0), [0; 4]);
+    assert_eq!(pixel(&hard, 32), [255; 4]);
+    let soft = render(0., 10., 0., false);
+    assert!(pixel(&soft, 14)[3] > pixel(&hard, 14)[3]);
+    let shifted = render(0., 10., 60., false);
+    assert!(pixel(&shifted, 14)[3] > pixel(&soft, 14)[3]);
+    let inverted = render(0., 0., 0., true);
+    assert_eq!(pixel(&inverted, 0), [255; 4]);
+    assert_eq!(pixel(&inverted, 32), [0; 4]);
+    for invert in [false, true] {
+        assert!(render(0.04, 0., 0., invert).iter().all(|&v| v == 0));
+        assert!(render(0.08, 0., 0., invert).iter().all(|&v| v == 255));
+    }
+}
+
+/// Sparse imported dabs can lie near one end of a subject. Keep the other
+/// end too, but reject a detached region of the same colour.
+#[test]
+fn imported_ae_dabs_follow_the_connected_region_and_feather_its_edge() {
+    use common::{F16, Pixels};
+    let Some(gpu) = common::context() else { return };
+    let rect = bae_render::IRect::new(0, 0, 240, 160);
+    let picture = Pixels::new(rect, |x: i32, y: i32| {
+        let subject = (x - 90).pow(2) + (y - 80).pow(2) < 54 * 54;
+        let other = (180..220).contains(&x) && (60..100).contains(&y);
+        if subject || other {
+            [0.93, 0.45, 0.12, 1.]
+        } else {
+            [0.08, 0.22, 0.60, 1.]
+        }
+    });
+    let mut points = Vec::new();
+    for dab in [[80., 113.], [99., 115.]] {
+        bae_vision::append_stroke(&mut points, Time::ZERO, 4., &[dab]);
+    }
+    let mask = common::run(
+        &gpu,
+        F16,
+        common::builtin(bae_vision::ROTO),
+        vec![
+            (bae_vision::STROKES, Value::FloatList(points)),
+            (bae_vision::ae::IMPORTED, Value::Bool(true)),
+            (1, Value::Int(1)),
+            (13, Value::Bool(true)),
+            (15, Value::Float(5.)),
+            (16, Value::Float(40.)),
+        ],
+        &picture,
+        rect,
+        1.,
+    );
+    assert!(mask.get(90, 38)[3] > 0.95, "far side of the subject");
+    assert!(mask.get(198, 76)[3] < 0.05, "unmarked object");
+    assert!(mask.get(8, 52)[3] < 0.05, "background");
+    assert!((135..151).any(|x| (0.03..0.97).contains(&mask.get(x, 80)[3])));
+}

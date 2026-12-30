@@ -152,6 +152,7 @@ pub struct AnimEvaluator {
     frame_reads: Option<bae_anim::FrameReads>,
     scalar_tracks: crate::parameter_track::TrackCache,
     attributes: AttributeCache,
+    brushes: RotoBrushes,
     assets: AssetFiles,
     purpose: RenderPurpose,
     proxies: ProxyUse,
@@ -242,6 +243,7 @@ impl AnimEvaluator {
             frame_reads: None,
             scalar_tracks: Default::default(),
             attributes: AttributeCache::default(),
+            brushes: RotoBrushes::default(),
             assets: AssetFiles::new(base_dir),
             purpose: RenderPurpose::Final,
             proxies: ProxyUse::None,
@@ -437,6 +439,7 @@ impl AnimEvaluator {
     /// Drops compiled animation when the caller observed edits without individual stage events.
     pub fn clear_compiled(&mut self) {
         self.inner.clear();
+        self.brushes.entries.clear();
         self.attributes = AttributeCache::default();
         #[cfg(feature = "media")]
         if let Some(preview) = &mut self.preview_audio {
@@ -1093,6 +1096,26 @@ impl AnimEvaluator {
                         .iter()
                         .filter_map(|(id, v)| Some((id.parse().ok()?, v.clone())))
                         .collect();
+                    // AE's native Roto Brush data belongs to the source project.
+                    // Only the render instance receives derived layer-space seeds.
+                    if e.match_name == bae_vision::ROTO
+                        && let Some(size) = out.content.known_size()
+                        && let Some(prim) = stage.prim(&e.path)
+                        && (prim.value("ae:rotoStrokes").is_some()
+                            || prim.value("ae:rotoText").is_some())
+                    {
+                        let rate = match &l.source {
+                            LayerSource::Asset { info, .. } => {
+                                info.frame_rate.unwrap_or(ec.frame_rate)
+                            }
+                            LayerSource::Comp {
+                                nested: Some(c), ..
+                            } => c.frame_rate,
+                            _ => ec.frame_rate,
+                        };
+                        self.brushes
+                            .apply(&prim, size, rate, l.layer_time, &mut params);
+                    }
                     // The Paint effect's strokes visible at this frame.
                     if e.match_name == crate::paint::PAINT_EFFECT {
                         let strokes = crate::paint::strokes(&e.children, l.layer_time);
@@ -1648,6 +1671,147 @@ struct AttributeCache {
         PrimPath,
         rustc_hash::FxHashMap<String, rustc_hash::FxHashMap<Time, Option<bae_model::Value>>>,
     >,
+}
+
+/// Key the parsed table by its two immutable source buffers. The addresses
+/// are identity tokens only. Replacing the project or either attribute also
+/// drops these entries via the change journal, even if an address gets reused.
+#[derive(Debug, Default)]
+struct RotoBrushes {
+    revision: u64,
+    entries: rustc_hash::FxHashMap<PrimPath, (BrushSource, bae_vision::ae::Brush)>,
+    #[cfg(test)]
+    reads: usize,
+}
+
+#[derive(Debug, PartialEq)]
+struct BrushSource {
+    text: (usize, usize, u64),
+    strokes: Option<bae_model::Bytes>,
+    size: [u32; 2],
+    rate: bae_model::FrameRate,
+}
+
+impl RotoBrushes {
+    // Also distinguish equal-sized buffers reused for a different record
+    // inside one preview step, before the next change event is published.
+    fn text_key(text: &str) -> (usize, usize, u64) {
+        let bytes = text.as_bytes();
+        let mut h = FxHasher::default();
+        let width = bytes.len().min(32);
+        for i in 0..=4 {
+            let at = (bytes.len() - width) * i / 4;
+            h.write(&bytes[at..at + width]);
+        }
+        (bytes.as_ptr() as usize, bytes.len(), h.finish())
+    }
+
+    fn apply(
+        &mut self,
+        prim: &bae_model::PrimView<'_>,
+        size: [u32; 2],
+        rate: bae_model::FrameRate,
+        time: Time,
+        params: &mut Vec<(u32, bae_model::Value)>,
+    ) {
+        use bae_model::Value;
+        let stage = prim.stage();
+        if self.revision != stage.revision() {
+            // Missing history includes switching projects. An edit unrelated
+            // to either source can keep all the parsed frame offsets.
+            if !stage.holds_since(self.revision, |change| match change {
+                bae_model::Change::AttrChanged { attr, .. } => {
+                    matches!(attr.as_str(), "ae:rotoStrokes" | "ae:rotoText")
+                }
+                _ => true,
+            }) {
+                self.entries.clear();
+            }
+            self.revision = stage.revision();
+        }
+        let text = prim
+            .value("ae:rotoText")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let strokes = match prim.value("ae:rotoStrokes") {
+            Some(Value::Bytes(bytes)) => Some(bytes.clone()),
+            _ => None,
+        };
+        let source = BrushSource {
+            text: Self::text_key(text),
+            strokes,
+            size,
+            rate,
+        };
+        let path = prim.path();
+        if let Some((old, brush)) = self.entries.get(path)
+            && old == &source
+        {
+            brush.apply(params, text, time);
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.reads += 1;
+        }
+        let brush = bae_vision::ae::Brush::read(text, source.strokes.as_ref(), size, rate);
+        brush.apply(params, text, time);
+        self.entries.insert(path.clone(), (source, brush));
+    }
+}
+
+#[test]
+fn roto_index_survives_unrelated_parameter_edits() {
+    use bae_model::{FrameRate, Value};
+    let mut scene = crate::fixture::SceneBuilder::new();
+    let path = scene.prim("/brush", "Effect").unwrap();
+    scene
+        .set(
+            &path,
+            "ae:rotoText",
+            Value::String("3,,1,0,1,1,1,2,1,1,24,1,0,0,".into()),
+        )
+        .unwrap();
+    let mut cache = RotoBrushes::default();
+    let read = |cache: &mut RotoBrushes, stage: &Stage| {
+        cache.apply(
+            &stage.prim(&path).unwrap(),
+            [80, 60],
+            FrameRate::FPS_24,
+            Time::ZERO,
+            &mut Vec::new(),
+        );
+    };
+    read(&mut cache, scene.stage());
+    let revision = scene.stage().revision();
+    scene.set(&path, "param:0015", Value::Float(5.)).unwrap();
+    assert_ne!(revision, scene.stage().revision());
+    read(&mut cache, scene.stage());
+    assert_eq!(cache.reads, 1);
+    scene
+        .set(&path, "ae:rotoText", Value::String("3,,0,0,".into()))
+        .unwrap();
+    read(&mut cache, scene.stage());
+    assert_eq!(cache.reads, 2);
+    scene
+        .set(&path, "ae:rotoStrokes", Value::Bytes(vec![0; 8].into()))
+        .unwrap();
+    read(&mut cache, scene.stage());
+    assert_eq!(cache.reads, 3);
+    let mut another = crate::fixture::SceneBuilder::new();
+    another.prim("/brush", "Effect").unwrap();
+    another
+        .set(&path, "ae:rotoText", Value::String("3,,0,0,".into()))
+        .unwrap();
+    read(&mut cache, another.stage());
+    assert_eq!(cache.reads, 4);
+
+    let mut text = "a".repeat(1024);
+    let original = RotoBrushes::text_key(&text);
+    text.replace_range(512..513, "b");
+    let changed = RotoBrushes::text_key(&text);
+    assert_eq!((original.0, original.1), (changed.0, changed.1));
+    assert_ne!(original.2, changed.2);
 }
 
 /// Entries before the cache starts over (a long scrub).

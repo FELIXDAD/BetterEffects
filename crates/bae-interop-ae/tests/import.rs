@@ -3169,12 +3169,42 @@ fn roto_brush_does_not_damage_the_aep() {
     assert_eq!(there("ae:rotoStrokes"), Some(strokes));
     assert_eq!(there("ae:rotoText"), Some(Value::String(said.into())));
     let told = format!("{report:?}");
-    assert!(told.contains("BAE does not use them"), "{told}");
+    assert!(told.contains("Roto Brush data kept for export"), "{told}");
     // (Nothing is lost where it is saved as a project of BAE's.)
     let layer = back.stage.children(&layers)[0].clone();
     assert_eq!(
         back.value(layer.as_str(), bae_interop_ae::aep::UNREAD),
         None
+    );
+
+    // A frozen plane shares the same slot. A fresh export must retain its
+    // exact text and the original paint group, without derived parameters.
+    use std::io::Write as _;
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    z.write_all(&[0, 255]).unwrap();
+    let data = bae_model::base64_bytes::encode(&z.finish().unwrap());
+    let text = format!("3,,1,0,1,1,1,2,1,1,24,123,1,0,{data},0,");
+    back.stage
+        .transact(&back.author, "freeze", |tx| {
+            tx.apply(bae_model::Op::SetValue {
+                path: brush.clone(),
+                attr: "ae:rotoText".into(),
+                value: Some(Value::String(text.clone())),
+            })
+        })
+        .unwrap();
+    let frozen = write(&back);
+    let doc = bae_interop_ae::aep::read_aep(&frozen, "roto.aep").unwrap();
+    let mut again = Run::new();
+    bae_interop_ae::open_document_into(&doc, path, &mut again.stage, &effects).unwrap();
+    let saved = again.stage.children(&parade)[0].clone();
+    assert_eq!(
+        again.value(saved.as_str(), "ae:rotoText"),
+        Some(Value::String(text))
+    );
+    assert_eq!(
+        again.value(saved.as_str(), "ae:rotoStrokes"),
+        back.value(brush.as_str(), "ae:rotoStrokes")
     );
 }
 
