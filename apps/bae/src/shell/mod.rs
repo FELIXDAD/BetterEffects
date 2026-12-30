@@ -3059,7 +3059,7 @@ impl Shell {
     }
 
     /// The interface wears the skin `id` from now on, as if it had been chosen in Preferences.
-    fn use_skin(&mut self, id: &str) {
+    fn use_skin(&self, id: &str) {
         let mut prefs = (*self.prefs.current()).clone();
         prefs.set(bae_prefs::keys::SKIN, id);
         if let Err(error) = self.prefs.set(prefs) {
