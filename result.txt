@@ -1,0 +1,39 @@
+linux: of b50ec5043e2d4160bd34f417fb4a2fa5a8a6bf5f (tmp: train 355 of b1197e447966b0c0b109867d70483805bdcf604e), 12:46 UTC
+ok fmt
+ok tools/ci: Ran 37 tests in 0.060s
+ok tools/git: Ran 8 tests in 1.210s
+ok tools/merge-train: Ran 70 tests in 10.288s
+ok tools/progress-web: Ran 15 tests in 5.902s
+RED 101 121s clippy
+error: called `Iterator::last` on a `DoubleEndedIterator`; this will needlessly iterate the entire iterator
+  --> crates/bae-render/src/png_out.rs:54:34
+   |
+54 |     Ok((info.width, info.height, note.last()))
+   |                                  ^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#double_ended_iterator_last
+   = note: `-D clippy::double-ended-iterator-last` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::double_ended_iterator_last)]`
+help: try
+--
+error: could not compile `bae-render` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+ok 123s  -p bae-agent --test command_schemas: 1 passed, 0 failed, 0 ignored
+RED 101 82s  -p bae-update -p bae-platform: 85 passed, 1 failed, 2 ignored
+test a_download_goes_on_where_it_stopped ... FAILED
+test a_new_version_takes_the_place_of_the_old_one ... ok
+test a_place_with_another_name_now_is_found ... ok
+test a_power_cut_leaves_the_old_version ... ok
+thread 'a_download_goes_on_where_it_stopped' (14420) panicked at crates/bae-update/tests/updating.rs:293:14:
+called `Result::unwrap()` on an `Err` value: Os { code: 26, kind: ExecutableFileBusy, message: "Text file busy" }
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.05s
+
+error: test failed, to rerun pass `-p bae-update --test updating`
+   Doc-tests bae_platform
+
+running 0 tests
+error: 1 target failed:
+    `-p bae-update --test updating`
+linux: done, 5 minutes, 12:52 UTC
