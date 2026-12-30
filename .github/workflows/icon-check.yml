@@ -36,7 +36,8 @@ jobs:
         if: '!cancelled()'
         env:
           BAE_REQUIRE_GPU: '1'
-        run: cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- tests::unprecompose:: catalog::tests::catalog_doc_is_up_to_date
+        run: |
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- tests::unprecompose:: catalog::tests::catalog_doc_is_up_to_date
       - name: Check affected crates
         if: '!cancelled()'
         run: cargo clippy --locked -p bae-ui-motion -p bae-motion -p bae-script -p bae-catalog --all-targets --no-deps -- -D warnings
