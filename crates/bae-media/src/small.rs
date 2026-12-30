@@ -503,7 +503,9 @@ mod system {
                 }
             };
             let side = if probe {
-                1
+                // A 1-pixel maximum can round the shorter side down to zero
+                // in ImageIO. Request a small thumbnail and draw one pixel.
+                16
             } else {
                 original[0].max(original[1]) as i32
             };
@@ -534,7 +536,11 @@ mod system {
             let whole = [CGImageGetWidth(picture.0), CGImageGetHeight(picture.0)];
             let size = whole.map(|side| u32::try_from(side).ok());
             let size = [size[0]?, size[1]?];
-            let size = room.map_or(size, |room| fit(size, room));
+            let size = if probe {
+                [1, 1]
+            } else {
+                room.map_or(size, |room| fit(size, room))
+            };
             crate::still::check_dimensions(path, size[0].into(), size[1].into()).ok()?;
             let mut rgba = vec![0_u8; (size[0] * size[1] * 4) as usize];
             // Use the same ImageIO transform for the one-pixel probe and
