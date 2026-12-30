@@ -1,0 +1,88 @@
+name: tmp gaps windows
+on:
+  push:
+    branches: ['tmp/gaps-windows-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 195
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 25
+          persist-credentials: false
+      - run: |
+          mkdir -p out/gaps-work/home out/gaps-work/bae
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Measure the same release profile before and after the font picker
+        if: always()
+        run: |
+          set -o pipefail
+          failures=0
+          git switch --detach 21340aec802f4b319e5e3ecfef235beaec417551
+          cargo xtask size --no-breakdown --json out/before.json 2>&1 | tee out/before.log | tail -40 || failures=1
+          git switch --detach "$GITHUB_SHA"
+          cargo xtask size --no-breakdown --json out/after.json 2>&1 | tee out/after.log | tail -40 || failures=1
+          exit "$failures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-size
+          path: out/*.json
+          retention-days: 3
+      - name: Exercise the menus in a real window
+        if: always() && hashFiles('out/after.json') != ''
+        run: |
+          set -o pipefail
+          python -m pip install pillow comtypes --quiet
+          pwsh -c 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          export HOME="$PWD/out/gaps-work/home"
+          failures=0
+          for name in font_picker-en font_picker-zh; do
+            mkdir -p "out/$name"
+            script="${name%-*}"
+            lang="${name#*-}"
+            timeout 900 python -u "tools/windows/$script.py" target/release/bae.exe "out/$name" "$lang" 2>&1 | tee "out/$name/test.log" || failures=1
+            taskkill //F //IM bae.exe >/dev/null 2>&1 || true
+          done
+          exit "$failures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-pictures
+          path: |
+            out/*/test.log
+            out/*/*.png
+          retention-days: 5
+      - name: Keyboard, input method, preview and persistent stars
+        if: always()
+        run: |
+          set -o pipefail
+          export CARGO_HOME="$(cygpath -m "$USERPROFILE")/.cargo" RUSTUP_HOME="$(cygpath -m "$USERPROFILE")/.rustup"
+          export HOME="$PWD/out/gaps-work/home"
+          export BAE_HOME="$PWD/out/gaps-work/bae"
+          tests() {
+            cargo test --locked -p bae-shell --lib -- "$@" --test-threads=1 --nocapture
+          }
+          git switch --detach bcbd2e2e18d
+          tests font_picker_ 2>&1 | tee out/old.log | tail -80 || true
+          git switch --detach "$GITHUB_SHA"
+          tests font_picker_ character_menu_uses_preview_size_and_recent_font_count a_press_on_a_dropdown_ends_text_editing 2>&1 | tee out/new.log | tail -100
+          grep -q 'test result: FAILED' out/old.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-keyboard
+          path: out/*.log
+          retention-days: 3
