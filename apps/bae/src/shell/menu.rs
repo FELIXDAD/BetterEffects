@@ -27,6 +27,11 @@ use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 
 use crate::i18n::tr;
 
+#[cfg(any(test, windows, target_os = "macos"))]
+pub(super) fn encoder_tip(_label: &str) -> Option<&'static str> {
+    None
+}
+
 /// Turns a menu item id back into an invocation.
 pub fn invocation(menu_id: &str) -> Invocation {
     match menu_id.split_once(':') {
@@ -1647,6 +1652,32 @@ mod tests {
     /// The File menu is AE's (New ▸, Open Project…, Open Recent ▸ …) with AE's
     /// shortcuts; BAE's own panels follow AE's in Window, the Agent workspace is
     /// sorted among AE's workspaces.
+    #[test]
+    fn both_disabled_media_encoder_entries_explain_local_rendering() {
+        let tree = app_menu_tree();
+        fn check(entries: &[MenuEntry]) -> usize {
+            let mut found = 0;
+            for entry in entries {
+                match entry {
+                    MenuEntry::Item { spec, .. }
+                        if spec.action == "motion.comp.add_to_adobe_media_encoder_queue" =>
+                    {
+                        assert!(spec.handler_needed);
+                        let label = menu_text(spec.display_title(), spec.mnemonic);
+                        assert!(encoder_tip(&format!("{label}\tCtrl+Alt+M")).is_some());
+                        found += 1;
+                    }
+                    MenuEntry::Submenu { entries, .. } => found += check(entries),
+                    _ => {}
+                }
+            }
+            found
+        }
+        let count: usize = tree.menus.iter().map(|(_, entries)| check(entries)).sum();
+        assert_eq!(count, 2);
+        assert!(encoder_tip(tr("Add to Render Queue")).is_none());
+    }
+
     #[test]
     fn menu_bar_is_ae_with_bae_extras() {
         let tree = app_menu_tree();
