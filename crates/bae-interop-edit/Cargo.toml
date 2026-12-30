@@ -19,6 +19,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
+[build-dependencies]
+# build.rs deflates the panel's files.
+flate2.workspace = true
+
 [dev-dependencies]
 # Checks the panel's signature the way Adobe's programs do.
 bae-cep.workspace = true

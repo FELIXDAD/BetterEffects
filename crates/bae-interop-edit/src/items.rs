@@ -3,7 +3,6 @@
 //! masks and keyed values as attributes.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Write as _;
 use std::path::Path as FilePath;
 use std::sync::Arc;
 
@@ -192,8 +191,6 @@ pub(crate) struct Items<'t> {
     entries: Vec<AssetEntry>,
     linked: Projects,
     lookup: EffectLookup<'t>,
-    /// What of the file is not understood goes along ([`RAW`]).
-    pub(crate) keeps: bool,
 }
 
 pub(crate) const NO_LINKED: &str =
@@ -213,7 +210,6 @@ impl<'t> Items<'t> {
             entries: Vec::new(),
             linked: Projects::new(file),
             lookup,
-            keeps: false,
         };
         for n in &t.notes {
             made.note("", n.what.clone(), n.detail);
@@ -395,11 +391,7 @@ impl<'t> Items<'t> {
             if other(self, e) {
                 continue;
             }
-            let name = if self.keeps && AS_PREMIERE.contains(&e.match_name.as_str()) {
-                &e.match_name
-            } else {
-                without_ae(&e.match_name)
-            };
+            let name = without_ae(&e.match_name);
             if !e.masks.is_empty() {
                 self.note(
                     at,
@@ -442,19 +434,11 @@ impl<'t> Items<'t> {
                     put(&mut t, format!("param:{id:04}"), a);
                 }
             }
-            if self.keeps {
-                keep(&mut t, e.raw.as_deref());
-            }
             out.push(t);
         }
         out
     }
 }
-
-/// The effects of After Effects' Premiere draws in a way of its own: in a sequence they keep
-/// the `AE.` Premiere puts before their names, which is what BAE calls the way they look there
-/// (`bae-effects`, `premiere`).
-pub const AS_PREMIERE: [&str; 2] = ["AE.ADBE Linear Wipe", "AE.ADBE Motion Blur"];
 
 /// After Effects' own name for one of its effects, which Premiere has after `AE.`.
 fn without_ae(name: &str) -> &str {
@@ -686,23 +670,6 @@ pub(crate) fn mask(index: usize, m: &Mask, size: (u32, u32), clock: &Clock) -> O
     }
     Some(t)
 }
-
-/// What the file has of something, for writing it back: [`RAW`], deflated.
-pub(crate) fn keep(t: &mut PrimTree, raw: Option<&str>) {
-    if let Some(raw) = raw {
-        let mut out = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-        let packed = out.write_all(raw.as_bytes()).and_then(|()| out.finish());
-        set(
-            t,
-            RAW,
-            Value::Bytes(packed.expect("writing to memory").into()),
-        );
-    }
-}
-
-/// The attribute with what a Premiere project has of something BAE does not
-/// know all of.
-pub(crate) const RAW: &str = "pr:raw";
 
 /// Time Remapping: from where, what of the source, and whether the speed
 /// changes evenly from there on.
