@@ -130,7 +130,14 @@ fn import_a_project_from_a_panel() {
     use bae_interop_ae::{aep, export::export};
     let dir = tempfile::tempdir().unwrap();
     let source = App::new("app.project.items.addComp('Card', 64, 48, 1, 1, 25); 0");
-    let doc = export(&source.stage, &Default::default());
+    // The AE fixture has one root comp. Exporting BAE's own /comps
+    // container verbatim would make a real extra folder inside this file.
+    let mut doc = export(&source.stage, &Default::default());
+    doc.prims.retain(|p| p.name == "comps");
+    doc.prims[0].children[0]
+        .spec
+        .attrs
+        .remove("ae:parentFolder");
     let bytes = aep::encode(&doc, &|_: &str| None).unwrap();
     std::fs::write(dir.path().join("小 片段.aep"), bytes).unwrap();
     let (mut app, names) = app(dir.path());
