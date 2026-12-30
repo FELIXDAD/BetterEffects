@@ -65,6 +65,7 @@ pub const FORMATS: &[ExportFormat] = &[
     ExportFormat::ProRes4444,
     ExportFormat::ProRes4444Xq,
     ExportFormat::QuickTimeAnimation,
+    ExportFormat::Gif,
     ExportFormat::Wav,
 ];
 
@@ -268,7 +269,7 @@ pub(crate) fn output_summary(module: &QueueOutput) -> Vec<(&'static str, String)
     {
         lines.push(("Size:", format!("{w} x {h}")));
     }
-    if !module.format.is_image() {
+    if !module.format.is_image() && module.format != ExportFormat::Gif {
         let audio = module.audio;
         lines.push(("Audio:", format!("{} kHz", f64::from(audio.rate) / 1000.0)));
     }
@@ -347,7 +348,7 @@ fn template_menu(
 ) -> Option<TemplatePick> {
     let resp = chrome::chevron_box(ui, label);
     let mut picked = None;
-    egui::Popup::menu(&resp).id(id).show(|ui| {
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id), &mut |ui| {
         let current = items.iter().find(|(name, _)| Some(*name) == selected);
         let others = items.iter().filter(|(name, _)| Some(*name) != selected);
         if let Some(&(name, _)) = current {
@@ -401,6 +402,7 @@ pub fn format_available(format: ExportFormat) -> bool {
     // Animation movies are written by BAE itself on every platform, ProRes where the system
     // has no encoder.
     format == ExportFormat::Wav
+        || format == ExportFormat::Gif
         || format == ExportFormat::QuickTimeAnimation
         || format.is_prores()
         || format.is_image()
@@ -1862,7 +1864,7 @@ fn export_settings(
         settings.frames_in_flight = threads.min(bae_render::export::READBACK_DEPTH);
     }
     settings.pcm_audio = job.pcm_audio && job.format.is_quicktime();
-    if !job.format.is_image() {
+    if !job.format.is_image() && job.format != ExportFormat::Gif {
         settings.audio = job.audio.export();
         if job.format == ExportFormat::Wav {
             settings.audio.output = bae_render::export::AudioOutput::On;
@@ -1880,6 +1882,7 @@ fn export_settings(
         settings.bits = Some(job.bits);
     }
     settings.compression = match job.format {
+        ExportFormat::Gif => job.compression.clone(),
         ExportFormat::Tiff => job.compression.clone().filter(|c| c == "lzw"),
         ExportFormat::Targa => job.compression.clone().filter(|c| c == "rle"),
         ExportFormat::Jpeg => jpeg_quality(job.compression.as_deref())
@@ -3778,7 +3781,7 @@ fn item_ui(
                     10.0,
                     bae_ui::theme::label_color(item.label),
                 );
-                egui::Popup::menu(&resp).show(|ui| {
+                bae_ui::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
                     for i in 0..bae_ui::theme::LABELS.len() {
                         if ui
                             .selectable_value(&mut item.label, i, bae_ui::theme::label_name(i))
@@ -4253,6 +4256,7 @@ pub(crate) fn format_label(format: ExportFormat) -> &'static str {
         ExportFormat::ProRes4444 => "QuickTime (Apple ProRes 4444)",
         ExportFormat::ProRes4444Xq => "QuickTime (Apple ProRes 4444 XQ)",
         ExportFormat::QuickTimeAnimation => "QuickTime (Animation)",
+        ExportFormat::Gif => "Animated GIF",
     }
 }
 
@@ -4441,8 +4445,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "此格式没有 Alpha 通道。",
     ),
     (
-        "BAE cannot yet decode H.264 4:2:2 10-bit on Windows. Convert the footage to ProRes or H.264 4:2:0 first.",
-        "Windows 版 BAE 暂时无法解码 H.264 4:2:2 10 位素材。可以先转成 ProRes 或 H.264 4:2:0。",
+        "H.264 4:2:2 10-bit requires the optional decoder component on Windows. Download it or convert to ProRes or H.264 4:2:0.",
+        "Windows 系统解码器不支持 H.264 4:2:2 10 位。请下载解码组件，或转成 ProRes 或 H.264 4:2:0。",
     ),
     (
         "This H.265 (HEVC) video needs a decoder that this computer does not have.",
@@ -5838,6 +5842,7 @@ mod tests {
             assert_eq!(
                 format_available(f),
                 f == ExportFormat::Wav
+                    || f == ExportFormat::Gif
                     || f == ExportFormat::QuickTimeAnimation
                     || f.is_prores()
                     || f.is_image()

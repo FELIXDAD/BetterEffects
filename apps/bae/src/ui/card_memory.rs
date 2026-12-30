@@ -64,7 +64,8 @@ impl CardMemory {
 /// The processes of BAE's plug-ins: those that draw, and those that stay.
 fn plug_ins() -> Vec<u32> {
     let mut all = bae_aex::effect::processes();
-    all.extend(bae_aex::stay::processes());
+    let stay = bae_aex::stay::processes();
+    all.extend(stay.into_iter().map(|(process, _)| process));
     all
 }
 

@@ -1442,7 +1442,7 @@ impl Renderer {
                 break;
             }
             self.gpu.wait_idle()?;
-            crate::exec::squeeze(squeezed);
+            crate::draw_less_at_once(squeezed);
             output = look.map(|(grid, format, uniform, color, waits)| DisplayOutput {
                 grid,
                 available: None,
@@ -1496,6 +1496,7 @@ impl Renderer {
         self.gpu.wait_idle()?;
         self.give_all_back();
         self.gpu.wait_idle()?;
+        crate::exec::discard_gpu_sample();
         Ok(())
     }
 

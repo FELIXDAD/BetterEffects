@@ -17,8 +17,13 @@
 | 带透明，一帧一张图 | **PNG 序列** | `.png` |
 | 交给三维、合成软件 | **OpenEXR 序列** | `.exr` |
 | 只要声音 | **WAV** | `.wav` |
+| 循环播放的动图 | **动态 GIF**，不带声音 | `.gif` |
 | 放进网页和 App | 文件 ▸ 导出 ▸ Lottie 动画 | `.json` |
 | 只要现在这一帧 | 合成 ▸ 帧另存为 ▸ 文件… | 一张图 |
+
+**动态 GIF** 的格式选项可开关抖动、设置播放次数（0 为无限）。帧率跟随渲染设置，超过每秒 50 帧时等间隔抽帧，例如每秒 60 帧会按 30 帧写。每帧最多 255 种颜色和一种透明色，选 RGB + Alpha 时，透明度按一半为界。命令行例如 `--format gif --compression dither:0`，`plain:1` 关闭抖动、只播一遍。
+
+**H.264 的画质**可以在“格式选项”里调“目标码率”。画面有很多颗粒或快速运动时，可以提高目标码率，文件也会变大。Windows 优先用 High 档，编码器不支持时用设备默认档。还要继续调色或剪辑时，可以选 QuickTime 的 ProRes 422。
 
 **找 H.265** 时，在“格式”或 QuickTime 的“视频编解码器”里搜 `265` 或 `HEVC`。选 MP4 后，点“格式选项”设目标码率、可变码率（VBR）或恒定码率（CBR）。Main 是 8 位，Main 10 是 10 位。
 
@@ -40,15 +45,19 @@ DPX、AVI、AIFF、MP3 在菜单里是灰的，现在还不能导出。要 AVI �
 
 | | 直接能用 | 要先装解码组件 |
 | --- | --- | --- |
-| 视&NoBreak;频 | mp4、mov 里的 H.264、H.265、ProRes、QuickTime 动画；GIF（0.2.7 起） | MKV、WebM、AVI、MXF、FLV、WMV、MPG、TS；AV1、VP9、DNxHR、CineForm、MJPEG |
-| 图&NoBreak;片 | PNG、JPG、TIFF、PSD、EXR、HDR；TGA、BMP（0.2.7 起） | |
-| 矢&NoBreak;量 | AI、PDF | |
-| 声&NoBreak;音 | WAV、MP3、M4A、AAC、AIFF、FLAC、WMA | Ogg、Opus、杜比（AC-3） |
+| 视&NoBreak;频 | mp4、mov 里的 H.264、H.265、ProRes、QuickTime 动画；GIF、动态 WebP | MKV、WebM、AVI、MXF、FLV、WMV、MPG、TS、M2T；AV1、VP9、DNxHR、CineForm、MJPEG |
+| 图&NoBreak;片 | PNG、JPG、TIFF、PSD、EXR（含 MXR、SXR）、HDR（含 RGBE、XYZE）、系统支持的 HEIC、HEIF 和 AVIF 静图；TGA、BMP（0.2.7 起） | |
+| 矢&NoBreak;量 | AI、PDF、SVG（导入为形状图层） | |
+| 声&NoBreak;音 | WAV、BWF、MP3、M4A、AAC、AIFF、FLAC、WMA | Ogg、Opus、杜比（AC-3） |
 | 三&NoBreak;维 | glTF、GLB、OBJ、FBX | |
 | 数&NoBreak;据 | JSON、CSV | |
 | 工&NoBreak;程 | `.aep`、`.mogrt`、`.bae`、`.baez` | |
 
 **一串编了号的图片，要当成一段视频用**：在“导入文件”里选其中一张，勾上“JPEG 序列”（别的格式也一样），或者把整个文件夹拖进来。直接拖一张图，得到的就是一张图（0.2.7 起；以前会变成整段序列）。
+
+从“文件 ▸ 导入”选择 SVG，会新建合成和可编辑的形状图层。支持路径、基本图形、分组、变换、填充、描边、线性和径向渐变、viewBox、文件内 use、简单样式和顶层组的单一剪切形状。文字、滤镜、嵌套剪切、蒙版、图案、动画等不能转换时会列在导入提示里。外部文件、脚本和实体不会载入。文件上限 2 MiB，嵌套过深或展开后图形过多也会停止。
+
+Windows 上常见的 H.264 4:2:0 8 位视频优先用系统解码。H.264 4:2:2 10 位相机素材需要解码组件，装好后可以直接导入。
 
 解码组件只要装一次：BAE 读不了某个视频时，会给一个“下载解码组件”的按钮，点一下就好。怎么在没有网的电脑上装，看[H.265 和别的视频格式](h265.md)。
 
@@ -58,9 +67,10 @@ DPX、AVI、AIFF、MP3 在菜单里是灰的，现在还不能导出。要 AVI �
 ## 素材打不开
 
 - **提示要解码组件**：点“下载”，装好以后画面自己出来，工程不用重开。
-- **iPhone 照片（HEIC）、SVG、相机 RAW 照片**：现在还不能读。照片转成 JPG 或 PNG，SVG 用 Illustrator 存成 AI。
+- **手机照片**用系统解码，取主图，按 8 位静图导入。Windows 读不了 HEIC、HEIF 时，在 Microsoft Store 检查“HEIF 图像扩展”和“HEVC 视频扩展”。AVIF 需要“HEIF 图像扩展”和“AV1 视频扩展”，也能用已装的解码组件。Mac 遇到系统不支持的照片，可先转成 PNG。
+- **相机 RAW 照片**暂时不能读。照片转成 JPG 或 PNG。
 - **R3D、BRAW、ARRIRAW**：读不了，先用厂家的软件转成 ProRes。
-- **带动画的 WebP**：只有第一帧。转成 GIF 或 mp4。
+- **动态 WebP** 导入一次完整动画，保留每帧的停留时间。文件把某帧时长写为零时，这一帧显示 0.1 秒。
 - **一边超过 16384 像素的长图**：先缩小或者切成几段。
 - 不是上面这些的，把文件格式和日志一起[告诉我们](forums.md)。
 

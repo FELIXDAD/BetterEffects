@@ -785,7 +785,7 @@ fn empty_place(
     if place.clicked() && !ui.input(|i| i.modifiers.shift || i.modifiers.command) {
         session.lock().select_effects(Vec::new());
     }
-    place.context_menu(|ui| {
+    bae_ui::native_menu::context_menu(place, &mut |ui| {
         use bae_ui::native_menu::{Outcome, instead_of_popup};
         let at = crate::timeline::menus::menu_at(ui);
         let lines = || super::native_layer_menu(cx, true);
@@ -1005,7 +1005,9 @@ fn header(
                 || crate::drag_feedback::Ghost::of(&title, count),
                 || drag,
             );
-            title.context_menu(|ui| effect_menu(ui, cx, effect, def, match_name, now));
+            bae_ui::native_menu::context_menu(&title, &mut |ui| {
+                effect_menu(ui, cx, effect, def, match_name, now)
+            });
         }
         // About... is in the effect's context menu.
         if def.is_some() {
@@ -1443,7 +1445,7 @@ fn param_row(
             if bae_ui::clicks::double_clicked(&name) {
                 crate::essential_graphics::reveal(cx, session, effect, &attr);
             }
-            name.context_menu(|ui| {
+            bae_ui::native_menu::context_menu(&name, &mut |ui| {
                 crate::timeline::menus::property_menu(
                     ui,
                     cx,
@@ -2224,7 +2226,8 @@ fn value_control(
             };
             let chosen = popup_field(ui, id, label, text, &options, current);
             if let Some(slot) = lut {
-                let needs_file = current > 4 || current == 2 && filename.is_none();
+                let needs_file = current > 4 && slot.missing_preset(current)
+                    || current == 2 && filename.is_none();
                 if needs_file {
                     ui.label(tr("Load your own LUT"));
                 }

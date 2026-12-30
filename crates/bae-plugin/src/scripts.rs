@@ -89,7 +89,10 @@ impl ScriptPackage {
         };
         let mut entries = Vec::new();
         let locale = crate::locale::Locale::read(files)?;
-        let name_zh = |kind: &str, id: &str| locale.get(&[kind, id, "name"]).map(str::to_owned);
+        let name_zh = |kind: &str, id: &str| {
+            let name = locale.of(crate::locale::ZH, &[kind, id, "name"]);
+            name.map(str::to_owned)
+        };
         let info = |prefix: &str, id: &str, name: &str, description: &str, params_schema: Value| {
             CommandInfo {
                 id: format!("{prefix}.{}.{id}", m.plugin.id),

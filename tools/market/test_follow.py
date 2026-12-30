@@ -11,6 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check as checks  # noqa: E402
 import follow  # noqa: E402
+import kinds  # noqa: E402
 
 
 def version(number, **more):
@@ -137,6 +138,18 @@ class Follow(unittest.TestCase):
         self.assertEqual(len(wrong("org.bae.mine", [], repository="https://github.com/a/b")), 1)
         ours = "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/dots"
         self.assertEqual(wrong("org.bae.dots", [], repository=ours), [])
+
+    def test_the_places_are_those_of_the_page_authors_read(self):
+        file = json.loads(kinds.FILE.read_text("utf-8"))
+        self.assertEqual(file, kinds.with_others(kinds.read(kinds.PAGE), file))
+        # (A language more is written into the file only, and outlives a change of the page.)
+        was = [{"id": "a", "name": {"en": "Old", "ja": "あ"}, "kinds": [{"id": "b", "name": {"en": "B", "de": "b"}}]}]
+        page = [{"id": "a", "name": {"en": "New"}, "kinds": [{"id": "b", "name": {"en": "B"}}, {"id": "c", "name": {"en": "C"}}]}]
+        self.assertEqual(kinds.with_others(page, was), [
+            {"id": "a", "name": {"en": "New", "ja": "あ"},
+             "kinds": [{"id": "b", "name": {"en": "B", "de": "b"}}, {"id": "c", "name": {"en": "C"}}]}])
+        there = checks.places(kinds.FILE)
+        self.assertLessEqual({"effect/stylize", "ae-plugin/tool", "font", "tool/mask-path"}, there)
 
     def test_the_issue_calls_nobody(self):
         state = {"com.a.glow": {"tag": "v1", "failed": 3, "why": "`@somebody` broke\nit"}}

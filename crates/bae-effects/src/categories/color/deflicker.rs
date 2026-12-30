@@ -7,7 +7,7 @@ use crate::{
     rust_builtin,
 };
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Time, Value};
+use bae_model::{EffectDef, Time, Value};
 use bae_render::{
     Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError, effect::LayerDependency,
 };
@@ -26,33 +26,7 @@ pub(super) fn prewarm(rt: &gpu::Runtime, fmt: wgpu::TextureFormat) -> Result<(),
     Ok(())
 }
 pub(super) fn builtin() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Deflicker", "Color Stabilizer", "Color Correction").popup(
-        1,
-        "Stabilize",
-        "稳定",
-        2,
-        &["Brightness", "Levels", "Curves"],
-    );
-    for (id, en, zh, x) in [
-        (2, "Black Point", "黑场", 128.),
-        (3, "Mid Point", "中点", 320.),
-        (4, "White Point", "白场", 512.),
-    ] {
-        b.push(id, en, zh, ParamKind::Point, Some(Value::Vec2([x, 180.])));
-    }
-    let (def, labels) = b
-        .slider(
-            5,
-            "Sample Size",
-            "样本大小",
-            3.,
-            [1., 50.],
-            [1., 50.],
-            1,
-            "percent",
-        )
-        .reference_points()
-        .build();
+    let (def, labels) = DefBuilder::stored("ADBE Deflicker").build();
     let mut item = rust_builtin(
         (Arc::new(Deflicker { def }), labels),
         "color-stabilizer",

@@ -1286,6 +1286,26 @@ impl Panel for CompositionViewer {
                     None => false,
                 }
             }
+            crate::masks::ids::CLEAR_MASK => {
+                if self.type_tool.is_editing()
+                    || bae_ui::read_only::ProjectReadOnly::of(cx.resources)
+                {
+                    return true;
+                }
+                if let Some(info) = common::active_comp(cx.stage, &session) {
+                    let vertices = &self.select.vertices;
+                    if vertices.is_empty() {
+                        crate::masks::clear_whole(cx, &session, &info.path);
+                    } else if vertices.prim.as_ref().is_some_and(|p| {
+                        crate::masks::is_mask(cx.stage, p)
+                            && !crate::masks::locked(cx.stage, p)
+                            && query::locked_layer_of(cx.stage, p).is_none()
+                    }) {
+                        self.delete_vertices(cx, &session, &info);
+                    }
+                }
+                true
+            }
             crate::actions::ids::DELETE if self.camera_tracks.has_selection() => {
                 self.camera_tracks.delete_selected(cx)
             }

@@ -25,7 +25,7 @@ use bae_render::{Effect, EffectLibrary};
 
 use crate::declarative::DeclarativeEffect;
 use crate::diag::Diagnostic;
-use crate::locale::Locale;
+use crate::locale::{Locale, ZH};
 use crate::manifest::{EffectImplementation, MANIFEST_FILE, PluginManifest};
 use crate::native::{NativeConfig, NativeEffect, NativePlugin, Notice, NoticeKind, Notices};
 use crate::package::{DirSource, Package, PackageSource};
@@ -329,7 +329,7 @@ impl PluginHost {
         for c in report.candidates.iter().filter(slow) {
             let locale = Locale::read(&DirSource::new(&c.path)).unwrap_or_default();
             for effect in &c.manifest.effects {
-                let zh = locale.get(&["effect", &effect.id, "name"]);
+                let zh = locale.of(ZH, &["effect", &effect.id, "name"]);
                 let entry = SwitchedOff {
                     effect: c.manifest.effect_full_id(effect),
                     name: effect.name.clone(),
