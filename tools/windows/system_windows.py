@@ -52,7 +52,7 @@ def begins(log):
 def really(bae, d, results, project, out, choose):
     """Save, Save As and Choose Folder, each to its end: the files are there, and the folder is taken."""
 
-    def answered(keys, text, what):
+    def answered(keys, text, what, enters=1):
         bae.front()
         keys()
         if not results_of(until(bae.dialog, 25, None), what + ": the system's window opens"):
@@ -61,7 +61,9 @@ def really(bae, d, results, project, out, choose):
         write(text)
         time.sleep(1)
         bae.shot("answer " + what)
-        press("Enter")
+        for _ in range(enters):
+            press("Enter")
+            time.sleep(2)
         results_of(until(lambda: not bae.dialog(), 15, None), what + ": Enter closes it")
 
     def results_of(good, text):
@@ -91,7 +93,8 @@ def really(bae, d, results, project, out, choose):
     results.add(written(third), "save a new one: the file is there")
     d.settle()
     bae.shot("saved as")
-    answered(choose, folder, "choose folder")
+    # (The first Enter goes into the folder, the second one takes it.)
+    answered(choose, folder, "choose folder", 2)
     results.add(until(lambda: d.rects("a folder$"), 15, None), "choose folder: Preferences have it")
     bae.shot("chosen")
     press("Esc")
