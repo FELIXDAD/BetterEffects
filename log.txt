@@ -1,0 +1,6 @@
+OF a14646c05286b55da2fb255e3d1fb6f3257ecc9f
+== all 2029f2c7348b7b908b711f5150d606217e935d3f
+### cargo clippy --locked --keep-going -p bae-render -p bae-effects -p bae-aex -p bae-aex-host -p bae-ui-motion --all-targets --features bae-gpu/vulkan
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 21s
+### EXIT 0
+### LINTS 0 (of 0; the CI denies them)
