@@ -1,0 +1,12 @@
+mac-b: of af7a29a45788a668ffcec4e4717c2e94f9925099 (Merge remote-tracking branch 'origin/main' into next-0212), 08:14 UTC
+ok 225s  -p bae-model: 247 passed, 0 failed, 1 ignored
+ok 140s  -p bae-anim: 232 passed, 0 failed, 1 ignored
+ok 252s  -p bae-motion: 282 passed, 0 failed, 1 ignored
+ok 116s  -p bae-script: 157 passed, 0 failed, 1 ignored
+ok 23s  -p bae-extendscript: 65 passed, 0 failed, 1 ignored
+ok 101s  -p bae-interop-ae: 346 passed, 0 failed, 0 ignored
+ok 26s  -p bae-cep: 47 passed, 0 failed, 0 ignored
+ok 103s  -p bae-update -p bae-delta: 39 passed, 0 failed, 1 ignored
+ok 312s  -p bae-effects --test grown_pictures --test distort --test cc --test cc_exact --test stylize --test perspective --test spatial --test effect_names --test adjustment_edges --test adjustment_modes: 92 passed, 0 failed, 0 ignored
+ok 433s  -p bae-render: 464 passed, 0 failed, 11 ignored
+mac-b: done, 28 minutes, 08:43 UTC
