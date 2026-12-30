@@ -1,0 +1,33 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 85
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+          pip install -q imageio-ffmpeg==0.6.0
+          curl --retry 3 -fLsS "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.2.13/BAE-0.2.13-x86_64-windows.zip" -o pkg.zip
+          python -m zipfile -e pkg.zip kit
+      - run: |
+          set -o pipefail
+          exe=$(find kit -iname bae.exe | head -1)
+          python -c "import subprocess as s, imageio_ffmpeg as ff; s.run([ff.get_ffmpeg_exe(),'-n','-v','error','-filter_threads','1','-f','lavfi','-i','testsrc2=size=1920x1080:rate=30:duration=30','-an','-threads','2','-c:v','libx264','-preset','ultrafast','-crf','38','-bf','2','-keyint_min','60','-g','60','-x264-params','scenecut=0:open-gop=0:threads=2','-pix_fmt','yuv420p','tools/aex-perf/h264.mp4'],check=True)"
+          python -u tools/aex-perf/six.py "$exe" results/demo "ADBE Echo" 2>&1 | tee results/main.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: six
+          path: |
+            results/main.txt
+            results/demo/report.json
+            results/demo/timing.log
+          retention-days: 2
