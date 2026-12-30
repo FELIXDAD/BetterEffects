@@ -1,0 +1,49 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8m 14s
+     Running unittests src\lib.rs (target\debug\build\bae-ui-motion/d94e5266de0ab46d\out\bae_ui_motion-d94e5266de0ab46d.exe)
+
+running 42 tests
+test ae_panels::text_menu::tests::menus_follow_ae_and_toggle_the_selection ... ok
+test catalog::tests::menus_mark_what_changes_the_project ... ok
+test plugin_menus::tests::commands_are_where_ae_has_them ... ok
+test context_menu::tests::menus_match_ae ... ok
+test dialogs::project_settings::tests::menus_of_aces_12_are_after_effects ... ok
+test script_services::call_system_tests::call_system_decodes_system_output ... ok
+test plugin_menus::tests::the_menu_bar_shows_them_there ... ok
+test effects::tests::panel_menus_match_chinese_and_selection ... ok
+test quick_apply::tests::effects_presets_and_the_menus_are_found ... ok
+test script_services::call_system_tests::call_system_preserves_quoted_arguments_and_shell_operators ... ok
+test script_services::file_tests::binary_files_hold_one_byte_per_character ... ok
+test script_services::file_tests::paths_resolve_as_extendscript_names_them ... ok
+test script_services::file_tests::a_scripts_files_are_as_in_ae ... ok
+test script_services::file_tests::writing_needs_the_preference ... ok
+test script_services::file_tests::a_word_in_the_middle_of_a_file_is_written_over ... ok
+test script_services::file_tests::the_switch_stops_every_way_to_write_and_to_the_network ... ok
+test script_services::footage_tests::a_part_of_a_sequence_is_imported ... ok
+test script_services::footage_tests::footage_has_its_file_and_source ... ok
+test script_services::footage_tests::footage_is_replaced_and_stays_the_same_item ... ok
+test script_services::footage_tests::proxies_and_import_options ... ok
+test script_services::footage_tests::photoshop_files_come_in_as_compositions ... ok
+test script_services::settings_tests::a_corrupt_settings_file_is_moved_aside ... ok
+test script_services::footage_tests::swatch_files_are_read ... ok
+test script_services::settings_tests::settings_are_bounded_and_unchanged_values_are_not_written ... ok
+test script_services::sockets::tests::a_scripts_clients_end_with_it ... ok
+test script_services::sockets::tests::local_client_keeps_bytes_after_a_line_and_closes ... ok
+test script_services::sockets::tests::a_call_that_would_wait_says_so ... ok
+test script_services::sockets::tests::text_and_bytes_are_as_in_ae ... ok
+test script_services::sockets::tests::one_read_takes_so_much_and_no_more ... ok
+test script_services::sockets::tests::what_came_before_a_timeout_is_given ... ok
+test script_services::text::tests::a_files_places_are_known ... ok
+test script_services::text::tests::a_files_text_says_what_it_is ... ok
+test script_services::text::tests::what_cannot_be_written_leaves_the_file ... ok
+test tests::menus_and_global_handler ... ok
+test timeline::tests::layers::mask_and_shape_rows_have_ae_right_click_menus ... ok
+test timeline::tests::layers::value_and_parent_column_right_click_menus ... ok
+test timeline::tests::system_menus::column_header_menu_system_lines_are_the_drawn_ones ... ok
+test timeline::tests::system_menus::keyframe_menu_system_lines_are_the_drawn_ones ... ok
+test timeline::tests::system_menus::parent_list_system_lines_are_the_drawn_ones ... ok
+test script_services::file_tests::a_script_talks_to_another_program_as_in_ae ... ok
+test script_services::sockets::tests::where_nothing_is_cannot_be_connected_to ... ok
+test script_services::sockets::tests::a_script_listens_and_answers ... ok
+
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 1261 filtered out; finished in 3.96s
+

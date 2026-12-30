@@ -1,0 +1,18 @@
+win-a: of 2e5090cc8ed62d9004eff50778df2c4ae62682b1 (tmp: train 373 of 0b132af3d614642a23cb3e192aaa58eac08613fb), 16:05 UTC
+ok 572s  -p bae-script: 168 passed, 0 failed, 1 ignored
+RED 101 856s  -p bae-shell --lib -- script_services script_commands menu: 96 passed, 1 failed, 2 ignored
+test acceptance::script_services::menu_commands_include_current_plugin_actions_in_scripts_and_sessions ... FAILED
+test acceptance::script_services::scheduled_tasks_call_the_functions_of_their_script ... ok
+test acceptance::script_services::scripts_copy_paste_groups_sample_shapes_and_close_before_quitting ... ok
+test acceptance::script_services::scripts_run_menu_commands_by_their_older_numbers ... ok
+thread 'acceptance::script_services::menu_commands_include_current_plugin_actions_in_scripts_and_sessions' (7248) panicked at crates\bae-shell\..\..\apps\bae\src\acceptance\script_services.rs:171:5:
+Some(Alert { title: "script", message: "Unable to execute script at line 10. copy" })
+stack backtrace:
+   0: std::panicking::panic_handler
+test result: FAILED. 96 passed; 1 failed; 2 ignored; 0 measured; 540 filtered out; finished in 49.95s
+
+error: test failed, to rerun pass `-p bae-shell --lib`
+error: 1 target failed:
+    `-p bae-shell --lib`
+ok 499s  -p bae-ui-motion --lib -- script_services menus: 42 passed, 0 failed, 0 ignored
+win-a: done, 32 minutes, 16:37 UTC
