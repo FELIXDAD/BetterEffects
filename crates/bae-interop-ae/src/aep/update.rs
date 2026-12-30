@@ -1289,6 +1289,10 @@ pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Resul
                 if !meta.is_file() {
                     return Err(io::Error::other("the destination is not a regular file"));
                 }
+                // On Unix a writable parent permits renaming over a read-only file.
+                if meta.permissions().readonly() {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
                 let old = fs::read(path)?;
                 if expected.is_some_and(|original| original != old) {
                     return Err(io::Error::new(
