@@ -1,0 +1,75 @@
+name: Validate regular snow sweeps and compression speed
+on: { push: { branches: ['tmp/ae-weather-linux-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+  CARGO_PROFILE_RELEASE_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev python3-numpy
+          /usr/bin/python3 .github/stimulus.py
+      - name: Focused stereo checks
+        run: |
+          set -eo pipefail
+          root=crates/bae-media/src
+          path=$root/audio_fx
+          export INPUT=$PWD/input.pcm VALUES=$PWD/.github/values.json
+          mkdir -p output/{old,new}
+          for mode in old new; do
+            export OUTPUT=$PWD/output/$mode
+            if [ "$mode" = old ]; then
+              git restore --source HEAD^ --worktree -- "$root"
+            else
+              git restore --source HEAD --worktree -- "$root"
+            fi
+            cp .github/helpers.rs "$path/reference.rs"
+            echo '#[cfg(test)] mod reference;' >> "$path/mod.rs"
+            cp .github/compare.rs "$path/compare.rs"
+            echo '#[cfg(test)] mod compare;' >> "$path/mod.rs"
+            opts=(--release --lib --locked -p bae-media --features bae-gpu/vulkan)
+            filters=(audio_fx::compare::)
+            if [ "$mode" = new ];then
+              filters+=(audio_fx::dynamics::tests::compressor)
+            fi
+            cargo test "${opts[@]}" -- "${filters[@]}" --nocapture --test-threads=1 2>&1 |tee "$OUTPUT/check.log"
+            test -s "$OUTPUT/time.txt"
+            test_program=$(awk -F '[()]' '/Running unittests/ { print $2 }' "$OUTPUT/check.log" |tail -1)
+            if [ -f "$test_program" ];then wc -c "$test_program" > "$OUTPUT/size.txt";fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reflections
+          path: output/
+          retention-days: 1
+      - name: Format and lint
+        run: |
+          git restore --source HEAD --worktree -- crates/bae-media/src
+          rm crates/bae-media/src/audio_fx/{compare,reference}.rs
+          cargo fmt -p bae-media -- --check
+          cargo clippy --locked -p bae-media --features bae-gpu/vulkan --lib --tests -- -D warnings
+
+      - name: Cross-build just weather
+        if: always() && !cancelled()
+        run: |
+          git restore --source HEAD --worktree -- crates/bae-media/src
+          bash .github/run.sh linux
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weather-linux
+          path: output/*.tgz
+          retention-days: 1
+          compression-level: 0

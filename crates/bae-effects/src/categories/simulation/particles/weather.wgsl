@@ -24,10 +24,17 @@ fn falling(id: u32, t: f32) -> Sprite {
         * select(1., length(cfg.size) / 734.3, old);
     var at = (q.xy - .5) * box_ + way * t + select(pt(28), pt(19), rain) - .5 * cfg.size;
     var size = f(2);
+    var drift = 0.;
     if !rain {
         var phase = TAU * (s.y + t * f(13) * (1. + (s.z - .5) * f(14) * .02));
         if f(15) > 0. { phase += sin(t * .61 + q.y * TAU); }
         at.x += sin(phase) * f(11) * (1. + (s.x - .5) * f(12) * .02);
+        if !old && f(15) == 0. {
+            // With regular wiggle the streak runs all the way back to
+            // the previous horizontal position, even with no wind.
+            let turn = TAU * cfg.moment * f(13) * (1. + (s.z - .5) * f(14) * .02);
+            drift = (sin(phase - turn) - sin(phase)) * f(11) * (1. + (s.x - .5) * f(12) * .02);
+        }
         // Flat ones turn, and show less of themselves for a while.
         size *= (1. + (s.x - .5) * f(3) * .02) * (1. - f(16) * .01 * (.6 + .4 * sin(phase * .7 + q.x * TAU)));
     }
@@ -40,7 +47,8 @@ fn falling(id: u32, t: f32) -> Sprite {
         there *= 1. - source_at(clamp(seen, vec2f(.5), cfg.size - .5)).a;
     }
     // It is drawn as far as it went in a frame, no thinner than a pixel to each side.
-    let back = -cfg.moment * way * near * select(1., 0., old && !rain);
+    var back = -cfg.moment * way * near * select(1., 0., old && !rain);
+    if !rain && !old && f(15) == 0. { back.x += drift * near; }
     let radius = max(0., size) * near;
     let wide = max(radius, 1.);
     let reach = select(vec2f(f(22), f(23)), vec2f(f(12), f(13)), rain);
@@ -54,7 +62,9 @@ fn falling(id: u32, t: f32) -> Sprite {
     let influence = saturate(select(f(21), f(11), rain) * .01 * src.a);
     let color = select(rgb(18), rgb(8), rain) * mix(vec3f(1.), src.rgb, influence);
     let opacity = select(f(19), f(9), rain) * .01 * min(1., radius) * there;
-    let clear = rain && f(18) == 1.;
+    // A subpixel streak has no interior to hollow out. Use the same
+    // parabolic cross section for both appearances at the minimum width.
+    let clear = rain && f(18) == 1. && (old || radius > 1.);
     return sprite(seen + .5 * back, vec2f(.5 * length(back) + wide, wide), atan2(back.y, select(back.x, .001, abs(back.x) < .001)),
         select(SHAPE_DROP, SHAPE_CLEAR_DROP, clear), vec4f(color, opacity));
 }
