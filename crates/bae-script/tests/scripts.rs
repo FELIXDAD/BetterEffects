@@ -6000,3 +6000,88 @@ fn the_folder_just_created_is_active_without_closing_the_viewer() {
     "#);
     assert_eq!(result, json!([true, true, true, true]));
 }
+
+macro_rules! resource_case {
+    ($name:ident, $body:expr, $check:expr) => {
+        #[test]
+        fn $name() {
+            let resource = format!("palette {{ {} }}", $body);
+            let source = format!("var win = new Window({}); {}", json!(resource), $check);
+            assert_eq!(Fx::new().ok(&source), json!(true));
+        }
+    };
+}
+
+resource_case!(resource_negative, "v:-12.25", "win.v===-12.25");
+resource_case!(resource_fraction, "v:.5", "win.v===0.5");
+resource_case!(resource_exponent, "v:1e+3", "win.v===1000");
+resource_case!(resource_hex, "v:0x2a", "win.v===42");
+resource_case!(
+    resource_lists,
+    "v:[[1,2],{x:[{y:3}]}]",
+    "win.v[0][1]===2 && win.v[1].x[0].y===3"
+);
+resource_case!(
+    resource_enum,
+    "alignChildren:[fill,top]",
+    "win.alignChildren.join(',')==='fill,top'"
+);
+resource_case!(
+    resource_escapes,
+    r#"v:"a\"b\x21\u4e2d" w:'it\'s\\ok\n'"#,
+    r#"win.v==='a"b!中' && win.w==="it's\\ok\n""#
+);
+resource_case!(
+    resource_comments,
+    "v: /* value */ 2, // note\n w:3",
+    "win.v+win.w===5"
+);
+resource_case!(resource_trailing, "v:[1,2,],", "win.v.length===2");
+resource_case!(
+    resource_no_comma,
+    "v:1 w:'a' z:true",
+    "win.v===1 && win.w==='a' && win.z===true"
+);
+resource_case!(
+    resource_literals,
+    "v:[true,false,undefined,null]",
+    "win.v.length===4 && win.v[0]===true && win.v[1]===false && win.v[2]===undefined && win.v[3]===null"
+);
+resource_case!(
+    resource_concat,
+    r#"v:'a' + "b" /* text */ + 'c'"#,
+    "win.v==='abc'"
+);
+resource_case!(
+    resource_typed,
+    "bar:Group{go:Button{text:'Go'}}",
+    "win.bar.go.text==='Go' && win.bar.parent===win"
+);
+resource_case!(
+    resource_object,
+    "bar:{type:'group', go:{type:'button', 'text':'Go'}}",
+    "win.bar.go.text==='Go' && win.bar.parent===win"
+);
+resource_case!(
+    resource_panel,
+    "bar:Group{orientation:row}",
+    "win.bar.add(\"group { a: Button { text:'Save' + ' it' } }\").a.text==='Save it'"
+);
+
+#[test]
+fn resource_bad_field_is_logged_and_never_executed() {
+    let report=Fx::new().script(r#"
+        var ran = false;
+        var win = new Window("palette { bad: call({a:1, b:'},'}, ran=true), go: Button {text:'OK'} other: @unsupported next: 'end' }");
+        [ran, typeof win.bad, win.go.text, win.next]
+    "#,json!({}));
+    assert_eq!(report.error, None);
+    assert_eq!(report.result, json!([false, "undefined", "OK", "end"]));
+    assert!(
+        report
+            .log
+            .iter()
+            .any(|v| v.contains("bad") && v.contains("ScriptUI"))
+    );
+    assert!(report.log.iter().any(|v| v.contains("other")));
+}
