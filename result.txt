@@ -1,0 +1,16 @@
+mac: of af7a29a45788a668ffcec4e4717c2e94f9925099 (Merge remote-tracking branch 'origin/main' into next-0212), 07:55 UTC
+ok 432s clippy
+ok 56s  -p bae-platform: 59 passed, 0 failed, 1 ignored
+ok 342s  -p bae-text: 114 passed, 0 failed, 1 ignored
+ok 48s  -p xtask: 52 passed, 0 failed, 0 ignored
+ok 99s  -p bae-aex --lib: 90 passed, 0 failed, 4 ignored
+ok 151s  -p bae-aex-host --lib: 102 passed, 0 failed, 1 ignored
+ok 222s  -p bae-ui --lib: 225 passed, 0 failed, 0 ignored
+ok 387s  -p bae-ui-motion --lib: 1204 passed, 0 failed, 21 ignored
+ok 1042s  -p bae-shell --lib: 743 passed, 0 failed, 21 ignored
+ok 82s  -p bae-package: 44 passed, 0 failed, 0 ignored
+ok 53s  -p bae-plugin: 84 passed, 0 failed, 2 ignored
+ok 29s  -p bae-aex-runner --examples: 0 passed, 0 failed, 0 ignored
+ok 20s  -p bae-aex-runner --lib: 195 passed, 0 failed, 3 ignored
+ok 34s  -p bae-aex-runner --test asleep: 1 passed, 0 failed, 0 ignored
+mac: done, 49 minutes, 08:44 UTC

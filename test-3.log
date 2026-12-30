@@ -1,0 +1,60 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 47.38s
+     Running unittests src/main.rs (target/debug/build/xtask/27b2d2054ffd39d6/out/xtask-27b2d2054ffd39d6)
+
+running 52 tests
+test bench::tests::cargo_options_replace_defaults ... ok
+test bench::tests::defaults_select_every_bench_target ... ok
+test bench::tests::criterion_args_are_forwarded ... ok
+test dist::tests::a_program_for_trying_updates_is_known ... ok
+test dist::tests::bundle_builds_grow ... ok
+test dist::tests::civil_dates ... ok
+test dist::tests::bundle_version_drops_semver_suffixes ... ok
+test dist::tests::dos_timestamps ... ok
+test dist::tests::plist_has_every_required_key ... ok
+test delta::tests::small_packages_are_made_from_the_earlier_ones_of_the_same_kind ... ok
+test dist::tests::the_market_comes_along ... ok
+test dist::tests::macos_bundle_layout ... ok
+test dist::tests::xml_is_escaped ... ok
+test dmg::tests::records_name_the_picture_on_the_volume ... ok
+test dmg::tests::the_background_covers_the_window_at_both_scales ... ok
+test dmg::tests::the_blocks_cover_the_space_once ... ok
+test dmg::tests::the_layout_reads_back ... ok
+test icon::tests::finds_resource_types_in_a_pe_image ... ok
+test dist::tests::plutil_reads_the_document_types ... ok
+test icon::tests::icns_rle_round_trips ... ok
+test dist::tests::windows_package_layout ... ok
+test icon::tests::icns_layout ... ok
+test icon::tests::rect_helper_matches_layout ... ok
+test icon::tests::rendering_draws_the_body_and_keyframes ... ok
+test icon::tests::res_has_one_group_listing_every_icon ... ok
+test icon::tests::small_sizes_drop_the_handles ... ok
+test market::publish::tests::only_the_catalog_that_was_pushed_from_here_is_followed_by_another ... ok
+test icon::tests::icons_are_up_to_date ... ok
+test market::publish::tests::what_people_read_stands_and_what_was_found_is_looked_at_once ... ok
+test market::publish::tests::whoever_reads_it_sees_what_is_new ... ok
+test market::publish::tests::only_what_carries_no_code_and_stays_what_it_is_is_taken_by_itself ... ok
+test sign::tests::a_key_is_made_once_and_signs ... ok
+test market::tests::a_catalog_is_made_once_for_what_is_new ... ok
+test sign::tests::packages_say_what_they_are ... ok
+test sign::tests::only_what_says_that_it_is_official_is_signed ... ok
+test sign::tests::what_bae_would_not_install_is_said ... ok
+test size::tests::arguments_are_parsed ... ok
+test size::tests::enforced_defaults_to_false ... ok
+test size::tests::invalid_budgets_are_rejected ... ok
+test size::tests::repository_budget_file_is_valid ... ok
+test size::tests::target_overrides_take_precedence ... ok
+test util::tests::digits_are_grouped ... ok
+test util::tests::host_triple_is_parsed_from_rustc_output ... ok
+test util::tests::human_sizes_use_binary_prefixes ... ok
+test util::tests::mib_conversions_round_trip ... ok
+test util::tests::options_accept_both_spellings ... ok
+test util::tests::size_table_renders_markdown ... ok
+test util::tests::target_naming ... ok
+test util::tests::the_folder_of_the_libraries_is_cut_off ... ok
+test util::tests::verdicts_follow_budget_and_enforcement ... ok
+/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/.tmpqsh0YL/.tmp7Ctk7V/bae: replacing existing signature
+test size::tests::a_mac_program_is_measured_as_it_is_signed_in_the_package ... ok
+test icon::tests::iconutil_reads_the_icns ... ok
+
+test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s
+
