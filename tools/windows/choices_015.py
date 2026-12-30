@@ -72,6 +72,28 @@ def feather(d):
     d.settle()
 
 
+def alpha(d):
+    from bae_window import write
+
+    before = int(result(d, "app.project.numItems"))
+    path = os.path.join(os.path.dirname(d.picture), "edge.tga")
+    Image.new("RGBA", (36, 24), (120, 45, 54, 153)).save(path)
+    d.hand.click(d.row("Picture"))
+    press("Ctrl+I")
+    until(d.bae.dialog, 30, "Open dialog")
+    write(path)
+    press("Enter")
+    until(lambda: not d.bae.dialog(), 30, "file chosen")
+    until(lambda: d.rects("^The item has an unlabeled alpha channel"), 15, "Interpret alpha")
+    d.settle()
+    d.bae.shot("alpha-default")
+    click(d, "Premultiplied - Matted With Color:")
+    d.bae.shot("alpha-matted")
+    press("Esc")
+    d.settle()
+    assert int(result(d, "app.project.numItems")) == before
+
+
 def paragraph(d):
     d.ready('var l=c.layer("Words");l.selected=true;l.property("Transform").property("Position").setValue([200,150])')
     d.hand.click(d.layer("Words"))
@@ -105,7 +127,7 @@ def main():
     d.scene()
     until(lambda: d.rects("“Blue” · Duration Bar$"),30,"Timeline")
     d.pace()
-    for test in (project, folder, footage, feather, paragraph):
+    for test in (project, folder, footage, alpha, feather, paragraph):
         try:
             test(d)
             results.add(True,test.__name__)
