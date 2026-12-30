@@ -1419,6 +1419,10 @@ impl TimelinePanel {
         let nresp = ui
             .interact(name_rect, id.with("name"), Sense::click_and_drag())
             .labeled_toggle(egui::WidgetType::SelectableLabel, &prop_name, selected_prop);
+        let nresp = match attr.starts_with(bae_model::schema::TEXT_AXIS_PREFIX) {
+            true => nresp.on_hover_text(tr(common::OFFSET_AXIS)),
+            false => nresp,
+        };
         // Marks after the name (after the name's own response, so hovering
         // them shows whose): the source marker when a stronger sublayer
         // decides the value, an editing mark per person changing it now.
@@ -1792,6 +1796,7 @@ impl TimelinePanel {
                     common::NumStyle {
                         unlinked: chained && !query::constrained(stage, path, attr),
                         range: common::value_range(stage, path, attr),
+                        places: common::axis_places(attr, common::value_range(stage, path, attr)),
                         ..Default::default()
                     },
                 )

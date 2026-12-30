@@ -694,6 +694,9 @@ pub static SCHEMAS: &[PrimSchema] = &[
                 .doc("Composition ▸ Set Poster Time: the frame (comp time) the comp's thumbnail shows."),
             AttrDef::new("guides", ValueType::FloatList, DefaultValue::None, false)
                 .doc("Viewer guides: pairs of (0 horizontal / 1 vertical, comp pixels)."),
+            AttrDef::new("guide_colors", ValueType::FloatList, DefaultValue::None, false).doc(
+                "Guides with a color of their own: 0 horizontal / 1 vertical and pixels, as in `guides`, then red, green, blue.",
+            ),
             boolean("motion_blur", false),
             boolean("frame_blending", false).doc("AE Enable Frame Blending (comp switch)."),
             AttrDef::new(
@@ -1339,6 +1342,9 @@ pub static SCHEMAS: &[PrimSchema] = &[
             AttrDef::new("guides", ValueType::FloatList, DefaultValue::None, false).doc(
                 "Footage and Layer viewer guides: pairs of (0 horizontal / 1 vertical, item pixels).",
             ),
+            AttrDef::new("guide_colors", ValueType::FloatList, DefaultValue::None, false).doc(
+                "Guides with a color of their own: 0 horizontal / 1 vertical and pixels, as in `guides`, then red, green, blue.",
+            ),
             string("model:clips").doc(
                 "3D model items: the animations in the file, a JSON list of [name, seconds]; a layer plays one by its model:clip.",
             ),
@@ -1425,9 +1431,9 @@ pub static SCHEMAS: &[PrimSchema] = &[
     },
 ];
 
-/// Text animator attributes of variable font axes: `animator:axis:<tag>`
-/// (`animator:axis:wght`), each an offset in the axis's units (AE's Font
-/// Axis properties, at most 8 axes per layer).
+/// Text animator attributes of variable font axes of BAE up to 0.2.8: `animator:axis:<tag>`
+/// (`animator:axis:wght`), each an offset from where the font is, in the axis's units. After
+/// Effects' are not offsets: what is new is [`crate::font_axis::PREFIX`].
 pub const TEXT_AXIS_PREFIX: &str = "animator:axis:";
 
 /// How a layer turns by itself: what its `auto_orient` says or, without one,

@@ -183,6 +183,7 @@ pub fn write_preset(
         let mut fonts = fonts.lock();
         let fonts = fonts.get_or_insert_with(bae_text::FontSystem::new);
         name_effects_fonts(&mut model.prims, fonts);
+        name_font_axes(&mut model.prims);
         name_fonts_for_ae(&mut model, None, fonts);
     }
     let lines = not_writable(&aep::unwritable(&model, &effects));
@@ -313,6 +314,7 @@ fn newer_text(what: aep::Newer) -> String {
     tr(match what {
         Newer::Displacement => "the displacement of a mesh (After Effects 26 and later)",
         Newer::InvertSlice => "Invert Slice of a mesh (After Effects 26 and later)",
+        Newer::FontAxes => "the font axes of a text animator (After Effects 26 and later)",
         Newer::Materials => "the materials of a mesh or a 3D model (After Effects 25 and later)",
         Newer::MovieColors => {
             "the colors the movie says it is in, taken for Rec.709 Gamma 2.4 (After Effects 25 and later)"
@@ -422,6 +424,7 @@ fn made(
     } = what;
     let options = export::ExportOptions {
         project_dir: base_dir.map(Path::to_owned),
+        place_on_axis: Some(bae_text::place_on_axis),
         ..Default::default()
     };
     // What is new gets AE's ids here, the same ones at the next save.
@@ -435,6 +438,7 @@ fn made(
         let mut fonts = fonts.lock();
         let fonts = fonts.get_or_insert_with(bae_text::FontSystem::new);
         name_effects_fonts(&mut model.prims, fonts);
+        name_font_axes(&mut model.prims);
         name_fonts_for_ae(model, source, fonts)
     };
     let mut unknown_fonts = name_fonts(&mut model);
@@ -586,6 +590,22 @@ fn made(
         luts,
         anew,
     })
+}
+
+/// After Effects' name of each font axis BAE added, in the UI's language: it shows the one in its file.
+fn name_font_axes(trees: &mut [bae_model::PrimTree]) {
+    use bae_model::font_axis::{Axis, OF_PREFIX};
+    for tree in trees {
+        name_font_axes(&mut tree.children);
+        for (name, attr) in tree.spec.attrs.iter_mut() {
+            let said = (name.starts_with(OF_PREFIX)).then(|| Axis::read(attr.value.as_ref()?));
+            // (One that is from a file of After Effects has its own.)
+            if let Some(mut axis) = said.flatten().filter(|axis| axis.title.is_empty()) {
+                axis.title = tr("Font Axis @0").replace("@0", tr(&axis.name));
+                attr.value = Some(axis.value());
+            }
+        }
+    }
 }
 
 /// Every text of `model` as After Effects finds its fonts

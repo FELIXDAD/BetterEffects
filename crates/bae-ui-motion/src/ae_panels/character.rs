@@ -103,6 +103,24 @@ pub(crate) fn whole_catalog() -> Option<std::sync::Arc<font_menu::Catalog>> {
     None
 }
 
+/// The fonts, waited for if another thread has them: one may be laying text out or resolving a
+/// font for a moment (they are only set once their scan is done). `None`: not after `wait`.
+fn free_fonts(
+    wait: std::time::Duration,
+) -> Option<std::sync::MutexGuard<'static, bae_text::FontSystem>> {
+    let fonts = FONTS.get()?;
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match fonts.try_lock() {
+            Ok(fonts) => return Some(fonts),
+            Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 /// Use the warmed font collection for a pointer hit without waiting for a font scan.
 pub(crate) fn hit_layout(doc: &TextDocument) -> Option<bae_text::TextLayout> {
     // The viewer asks every frame (bounds, hit tests, the vertical preview):
@@ -119,19 +137,7 @@ pub(crate) fn hit_layout(doc: &TextDocument) -> Option<bae_text::TextLayout> {
     if let Some(layout) = recent.get(doc) {
         return Some(layout.clone());
     }
-    // Another thread may be laying text out or resolving a font for a moment
-    // (the fonts are only set once their scan is done): wait that long.
-    let fonts = FONTS.get()?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(20);
-    let mut fonts = loop {
-        match fonts.try_lock() {
-            Ok(fonts) => break fonts,
-            Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_micros(200));
-            }
-            Err(_) => return None,
-        }
-    };
+    let mut fonts = free_fonts(std::time::Duration::from_millis(20))?;
     let layout = bae_text::layout_text(&mut fonts, doc);
     recent.insert(doc, layout.clone());
     Some(layout)
@@ -158,6 +164,24 @@ pub(crate) fn font_axes(name: &str) -> Vec<bae_text::FontAxis> {
     let axes = fonts.axes(name);
     known.push((name.to_owned(), axes.clone()));
     axes
+}
+
+/// Where the variable font `name` is on its axes, in the order of [`font_axes`]. `None`: it is
+/// not known at the moment, another thread has the fonts.
+pub(crate) fn font_place(name: &str) -> Option<Vec<f32>> {
+    let mut fonts = free_fonts(std::time::Duration::from_millis(20))?;
+    let bae_text::FontMatch::Found(face) = fonts.resolve(name) else {
+        return Some(Vec::new());
+    };
+    let place = face.instance.map(|i| i.variation).unwrap_or_default();
+    Some(place.into_iter().map(|(_, value)| value).collect())
+}
+
+/// The font `name` at `values` on its axes, by its name. (What the user has typed is not to be
+/// lost because another thread has the fonts just then: this waits longer.)
+pub(crate) fn font_at(name: &str, values: &[f32]) -> Option<String> {
+    let mut fonts = free_fonts(std::time::Duration::from_secs(1))?;
+    fonts.name_on_axes(name, values)
 }
 
 /// AE's size and leading presets (px).
@@ -334,7 +358,10 @@ impl Panel for CharacterPanel {
         });
         ui.horizontal(|ui| {
             ui.add_space(4.0);
-            let resp = combo(ui, &face_style, 122.0, tr("Set the font style"));
+            // (A variable font has its axes at the end of the row.)
+            let axes = super::axes::has(&font);
+            let room = if axes { super::axes::BUTTON_W } else { 0.0 };
+            let resp = combo(ui, &face_style, 122.0 - room, tr("Set the font style"));
             bae_ui::a11y::value_source(&resp, bae_ui::a11y::VERBATIM_VALUE);
             let faces = active.map_or(&[][..], |(f, _)| f.faces());
             style_menu(
@@ -346,6 +373,11 @@ impl Panel for CharacterPanel {
                 family,
                 &mut change,
             );
+            if axes {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                super::axes::button(ui, id, &font, &mut change, &mut gesture);
+                ui.spacing_mut().item_spacing.x = 6.0;
+            }
             // Set to black / white (AE's two small swatches under the eyedropper).
             let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
             let black = Rect::from_min_size(r.min, vec2(18.0, 8.0));

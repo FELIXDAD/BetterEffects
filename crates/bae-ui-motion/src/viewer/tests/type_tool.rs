@@ -1344,3 +1344,58 @@ fn characters_missing_in_the_picture_are_told() {
     h.frame(Vec::new(), Modifiers::NONE);
     assert_eq!(h.viewer.missing_text.said, None);
 }
+
+/// A variable font has a button beside its style: each axis is set there in numbers, for the
+/// characters that are selected, one step each. (Where the system has such a font: macOS.)
+#[test]
+fn the_axes_of_a_variable_font_are_set_in_the_character_panel() {
+    use crate::ae_panels::character;
+    let mut h = H::new();
+    h.fonts();
+    let axes = shared_fonts(|| {
+        Some(character::font_axes("Skia-Regular"))
+            .filter(|a| !a.is_empty() || !cfg!(target_os = "macos"))
+    });
+    if axes.is_empty() {
+        return;
+    }
+    let text = h.layer("text");
+    let doc = bae_model::TextDocument::new("Axes", "Skia-Regular", 60.0);
+    let source = json!({"path": text, "attr": "text:source", "value": serde_json::to_value(Value::TextDocument(Box::new(doc))).unwrap()});
+    h.run("attr.set", source);
+    h.select(&[&text]);
+    h.side = Some(Box::new(character::CharacterPanel::default()));
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.choose("Variable Font");
+    // (Other tests lay out text too: where the font is on its axes can take a moment.)
+    let start = std::time::Instant::now();
+    h.frame(Vec::new(), Modifiers::NONE);
+    while h.labeled("Weight").is_none() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(15));
+        h.frame(Vec::new(), Modifiers::NONE);
+    }
+    let r = h.choose("Weight");
+    assert!(r.invocations.is_empty(), "the number is open to be typed");
+    // (Its field has the keyboard from the next frame on.)
+    h.frame(Vec::new(), Modifiers::NONE);
+    let typed = vec![Event::Text("2.5".into())];
+    h.frame(typed, Modifiers::NONE);
+    let r = h.frame(
+        vec![Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+        Modifiers::NONE,
+    );
+    assert_eq!(r.invocations.len(), 1, "{:?}", r.invocations);
+    h.apply(&r);
+    let Some(Value::TextDocument(doc)) = h.value(&text, "text:source") else {
+        panic!("no text");
+    };
+    let font = doc.style_at(0).font.clone();
+    assert!(font.starts_with("Skia_2.500wght_"), "{font}");
+}

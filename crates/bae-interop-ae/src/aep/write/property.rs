@@ -61,6 +61,8 @@ pub(super) const PAINT_ANGLE: u8 = 0x84;
 pub(super) const PAINT_POINT: u8 = 0x85;
 pub(super) const PAINT_PAIR: u8 = 0x86;
 pub(super) const PAINT_SPAN: u8 = 0x87;
+/// A text animator's font axis (`crate::aep::font_axes`): two numbers of one property.
+const FONT_AXIS_KIND: u8 = 0x88;
 
 /// What the match names of a text animator's font axes begin with (AE 26): two numbers, the axis'
 /// and which axis it is. BAE keeps them.
@@ -161,6 +163,17 @@ impl Chunks {
         look: Look,
     ) -> Result<()> {
         self.numeric_as(mn, a, timing, units, 1, look.0 == PAINT_POINT, Some(look))
+    }
+    /// A text animator's font axis, which goes from the first to the second of `range`.
+    pub(super) fn font_axis(
+        &mut self,
+        mn: &str,
+        a: &AttrSpec,
+        timing: Timing,
+        range: (f64, f64),
+    ) -> Result<()> {
+        let look = (FONT_AXIS_KIND, Some(range), 1.);
+        self.numeric_as(mn, a, timing, [1.; 3], 1, false, Some(look))
     }
     pub(super) fn position(&mut self, a: &AttrSpec, timing: Timing) -> Result<()> {
         self.numeric("ADBE Position", a, timing, [1.; 3], 0x801, true)
@@ -267,6 +280,7 @@ impl Chunks {
             }
             Some(PAINT_ANGLE) => put(&mut info, 8, [0, 2, 0xff, 0xff]),
             Some(PAINT_SPAN) => put(&mut info, 8, [0xff, 0xff, 0, 0]),
+            Some(FONT_AXIS_KIND) => put(&mut info, 8, [0, 1, 0, 7]),
             Some(BLEND_SWITCH) => {
                 put(&mut info, 8, [0xff, 0xff, 0, 4]);
                 (info[59], info[60]) = (4, 4);
@@ -350,7 +364,11 @@ impl Chunks {
                 kind,
                 effects::SLIDER | effects::FIX_SLIDER | effects::FLOAT_SLIDER
             );
-            let ranged = slider || matches!(kind, FILL_OPACITY | PAINT_PAIR | PAINT_SPAN);
+            let ranged = slider
+                || matches!(
+                    kind,
+                    FILL_OPACITY | PAINT_PAIR | PAINT_SPAN | FONT_AXIS_KIND
+                );
             let range = range.or_else(|| slider.then(|| range_of(a)));
             if let Some((min, max)) = range.filter(|_| ranged) {
                 prop.leaf(b"tdum", &min.to_be_bytes());

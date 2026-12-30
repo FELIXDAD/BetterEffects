@@ -27,6 +27,7 @@ pub mod effect;
 mod error;
 pub mod essential;
 mod event;
+pub mod font_axis;
 pub mod gradient;
 mod ids;
 mod json;

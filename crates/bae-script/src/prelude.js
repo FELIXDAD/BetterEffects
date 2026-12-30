@@ -2079,12 +2079,24 @@
     hide(an, "_path", it.path);
     return an;
   }
+  // Its font axes (AE 26), by their places: a script can use them, only the menu adds them.
+  var FONT_AXIS = "animator:font_axis:";
+  function fontAxes(animator, has, parent) {
+    return has.filter(function (a) { return a.indexOf(FONT_AXIS) === 0; }).map(function (attr) {
+      var tag = attr.slice(FONT_AXIS.length), of = "font_axis_of:" + tag, said = {};
+      if (has.indexOf(of) >= 0)
+        said = JSON.parse(String(fromHost(H("sample", { path: animator, attr: of, preExpression: true }))));
+      return { attr: attr, slot: said.slot || 9, name: said.title || "Font Axis " + (said.name || tag) };
+    }).sort(function (a, b) { return a.slot - b.slot; }).map(function (a) {
+      return new Property(animator, a.attr, a.name, "ADBE Text VF Axis " + a.slot, parent);
+    });
+  }
   function animatorProperties(folder, animator, parent) {
     var ap = group("Properties", "ADBE Text Animator Properties", parent, function () {
       var has = aeItem(folder, animator).attrs;
       return ANIMATOR_PROPS.filter(function (d) { return has.indexOf(d[1]) >= 0; }).map(function (d) {
         return new Property(animator, d[1], d[3], d[0], ap);
-      });
+      }).concat(fontAxes(animator, has, ap));
     }, {
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
       canAddProperty: function (name) { return ANIMATOR_PROPS.some(function (d) { return d[0] === name; }); },

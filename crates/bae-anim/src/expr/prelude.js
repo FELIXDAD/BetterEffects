@@ -1175,15 +1175,24 @@ function __namedGroup(name, table, get) {
   return g;
 }
 function __TextAnimator(c, l, info) {
-  this.__c = c; this.__l = l; this.__p = info.path; this.__attrs = info.attrs;
+  this.__c = c; this.__l = l; this.__p = info.path; this.__attrs = info.attrs; this.__axes = info.axes;
   this.name = info.name; this.propertyIndex = info.index;
 }
 __TextAnimator.prototype = {
   toString: function () { return this.name; },
   get property() {
-    var a = this;
-    return __namedGroup("Properties", __ANIMATOR_PROPS, function (k) {
-      var attr = __ANIMATOR_PROPS[k][0];
+    var a = this, table = __ANIMATOR_PROPS;
+    // Its font axes, by After Effects' names (`Font Axis Weight`, in either language, or as its file says).
+    if (a.__axes.length) {
+      table = Object.assign({}, table);
+      a.__axes.forEach(function (x, i) {
+        ["Font Axis " + x[2], "\u5b57\u4f53\u8f74 " + x[2], x[3]].forEach(function (name, k) {
+          table["__axis" + i + "_" + k] = [x[0], name, "ADBE Text VF Axis " + x[1]];
+        });
+      });
+    }
+    return __namedGroup("Properties", table, function (k) {
+      var attr = table[k][0];
       return a.__attrs.indexOf(attr) >= 0 ? __prop(a.__c, a.__l, a.__p, attr) : undefined;
     });
   },

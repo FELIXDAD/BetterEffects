@@ -449,7 +449,7 @@ fn tracking_grows_justified_lines_from_their_middle() {
     }
 }
 
-/// Variable Font Axes (AE: Font Axis, an offset from the font's own value):
+/// Variable Font Axes of BAE up to 0.2.8, an offset from the font's own value:
 /// STIX Two Text's Weight moved by +200 on the second half (a Range Selector
 /// from 50 %) makes those characters heavier and wider; the first half keeps
 /// its advances, and 0 changes nothing.
@@ -484,6 +484,76 @@ fn font_axis_offsets_reshape_the_selected_characters() {
     // The heavier glyphs come in a run with their own coordinates.
     let coords: Vec<&Vec<i16>> = bold.runs.iter().map(|r| &r.normalized_coords).collect();
     assert!(coords.windows(2).any(|w| w[0] != w[1]), "{coords:?}");
+}
+
+/// A font axis as After Effects 26.2.1 draws it (measured with STIX Two Text, whose Weight goes from
+/// 400 to 700 as the fixture's does): a character goes from where its own font is to the number, as far
+/// as it is selected, one animator after the other, and never beyond the font's ends. The fixture is
+/// 700 units wide at 400 and 1000 at 700.
+#[test]
+fn font_axes_go_to_their_number_as_in_after_effects() {
+    let mut fonts = FontSystem::without_system_fonts();
+    fonts.register_font_data(include_bytes!("fonts/axes.ttf").to_vec());
+    let to = |weight: f64, amount: f64| {
+        let axis = ("animator:font_axis:wght", weight.into());
+        let mut group = prim(PrimType::TEXT_ANIMATOR, &[axis]);
+        group.children = vec![prim(PrimType::TEXT_SELECTOR, &[("amount", amount.into())])].into();
+        group
+    };
+    let mut weights = |fonts_of: [&str; 2], groups: &[EvaluatedPrim]| {
+        let mut doc = TextDocument::new("HHHH", format!("BAEFixtureAxes-{}", fonts_of[0]), 100.0);
+        doc.edit_styles(2..4, |s| s.font = format!("BAEFixtureAxes-{}", fonts_of[1]));
+        let layout = bae_text::animator::layout_animated(&mut fonts, &doc, groups);
+        let chars = layout
+            .chars
+            .iter()
+            .filter(|c| c.kind == bae_text::CharKind::Glyph);
+        chars
+            .map(|c| (400.0 + (c.advance - 70.0) * 10.0).round())
+            .collect::<Vec<_>>()
+    };
+    let regular = ["Regular"; 2];
+    for (amount, want) in [(100.0, 700.0), (50.0, 550.0), (0.0, 400.0), (-50.0, 400.0)] {
+        assert_eq!(
+            weights(regular, &[to(700.0, amount)]),
+            [want; 4],
+            "{amount} %"
+        );
+    }
+    // A bold text goes down to 400, and half of the way to 550.
+    assert_eq!(weights(["Bold"; 2], &[to(400.0, 100.0)]), [400.0; 4]);
+    assert_eq!(weights(["Bold"; 2], &[to(400.0, 50.0)]), [550.0; 4]);
+    // Each character from its own.
+    let half = weights(["Regular", "Bold"], &[to(500.0, 50.0)]);
+    assert_eq!(half, [450.0, 450.0, 600.0, 600.0]);
+    // Two animators.
+    for (first, second, want) in [
+        (to(700.0, 100.0), to(500.0, 100.0), 500.0),
+        (to(700.0, 50.0), to(500.0, 50.0), 525.0),
+        (to(500.0, 50.0), to(700.0, 50.0), 575.0),
+        (to(500.0, 100.0), to(700.0, 50.0), 600.0),
+    ] {
+        assert_eq!(weights(regular, &[first, second]), [want; 4]);
+    }
+    // One of BAE up to 0.2.8 is added, as much of it as is selected.
+    let mut older = to(0.0, 50.0);
+    older.attrs = [("animator:axis:wght".to_owned(), 200.0.into())]
+        .into_iter()
+        .collect();
+    assert_eq!(weights(regular, std::slice::from_ref(&older)), [500.0; 4]);
+    // What an older BAE only kept of an `.aep` is After Effects' pair: the number and the axis.
+    let name = "ae:ADBE_Text_Animator_Properties:ADBE_Text_VF_Axis_1".to_owned();
+    let mut kept = to(0.0, 50.0);
+    kept.attrs = [(name, Value::Vec2([700.0, 2_003_265_652.0]))]
+        .into_iter()
+        .collect();
+    assert_eq!(weights(regular, &[kept]), [550.0; 4]);
+    // (A font without the axis stays.)
+    let mut none = to(0.0, 100.0);
+    none.attrs = [("animator:font_axis:CASL".to_owned(), 1.0.into())]
+        .into_iter()
+        .collect();
+    assert_eq!(weights(regular, &[none]), [400.0; 4]);
 }
 
 /// Animated text is shaped once per document (the font system keeps it):
