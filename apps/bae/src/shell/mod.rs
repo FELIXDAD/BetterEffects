@@ -4369,17 +4369,14 @@ impl Shell {
     }
 
     /// What goes on that ending BAE now would break off, for the box about a new version.
-    fn busy(&self) -> Option<&'static str> {
+    fn busy(&self) -> Option<crate::updates::Busy> {
+        use crate::updates::Busy;
         if crate::view_state::rendering(&self.app).is_some() {
-            Some(tr(
-                "BAE is rendering. It can be restarted when that is done.",
-            ))
+            Some(Busy::Rendering)
         } else if self.document.is_saving() || self.document.is_putting_away() {
-            Some(tr("BAE is saving. It can be restarted when that is done."))
+            Some(Busy::Saving)
         } else if bae_platform::background::working() {
-            Some(tr(
-                "BAE is analyzing footage. It can be restarted when that is done.",
-            ))
+            Some(Busy::Analyzing)
         } else {
             None
         }
