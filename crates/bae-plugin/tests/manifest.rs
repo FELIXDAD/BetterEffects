@@ -132,12 +132,6 @@ fn panel_pages_are_local_and_network_sites_are_exact() {
     assert!(errors(&good).is_empty());
     let manifest = PluginManifest::parse(&good).unwrap();
     assert_eq!(manifest.referenced_files(), ["panel/index.html"]);
-    assert_eq!(manifest.kinds(), ["panel"]);
-    assert_eq!(manifest.shelves(), [("panel", None)]);
-    let listed = format!("{good}[market]\nkind='panel'\ncategory='node'\n");
-    let listed = PluginManifest::parse(&listed).unwrap();
-    assert_eq!(listed.shelves(), [("panel", Some("node".into()))]);
-    assert_error(&good.replace("host = '>=0.2.14'", ""), "host");
     assert_error(&format!("{good}{panel}"), "duplicate panel");
     for path in [
         "../other.html",
@@ -161,6 +155,23 @@ fn panel_pages_are_local_and_network_sites_are_exact() {
     ] {
         assert_error(&good.replace("https://example.com:8443", origin), "network");
     }
+}
+
+#[test]
+fn panel_kind_uses_the_market_1_1_rules() {
+    let panel = "[[panel]]\nid='graph'\nname='Graph'\npage='index.html'\n";
+    let host = "host='>=0.2.14'\n";
+    let header = HEADER.replace("\"0.1\"", "\"1.1\"");
+    let good = format!("{header}{host}{panel}");
+    let manifest = PluginManifest::parse(&good).unwrap();
+    assert_eq!(manifest.kinds(), ["panel"]);
+    assert_eq!(manifest.shelves(), [("panel", None)]);
+    let listed = format!("{good}[market]\nkind='panel'\ncategory='node'\n");
+    assert!(errors(&listed).is_empty());
+    let listed = PluginManifest::parse(&listed).unwrap();
+    assert_eq!(listed.shelves(), [("panel", Some("node".into()))]);
+    assert_error(&good.replace(host, ""), "host");
+    assert_error(&format!("{HEADER}{host}{panel}"), "1.1");
 }
 
 #[test]
