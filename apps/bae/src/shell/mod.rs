@@ -29,6 +29,7 @@ mod floating;
 mod font_changes;
 #[cfg(any(target_os = "macos", windows, test))]
 mod import_options;
+mod leaving;
 #[cfg(target_os = "macos")]
 mod mac_cursor;
 #[cfg(target_os = "macos")]
@@ -444,6 +445,14 @@ const MAX_DEVICE_RECOVERIES: u32 = 3;
 /// The single-instance lock and channel of the GUI.
 const INSTANCE: &str = "bae-gui";
 
+/// How long each thing that is taken down when BAE is quit may take ([`leaving`]).
+const TAKEN_DOWN_WITHIN: Duration = Duration::from_secs(5);
+/// And all that is left of it: with a large project a lot of memory.
+const ALL_WITHIN: Duration = Duration::from_secs(20);
+const ALL_IT_HAD: &str = "what BAE had open";
+const OTHER_STARTS: &str = "other starts of BAE";
+const NEW_VERSION: &str = "the new version";
+
 /// Runs the GUI until the window closes. Returns the process exit code.
 pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStore>) -> ExitCode {
     // The UI's system fonts load while the window and GPU are being set up.
@@ -788,7 +797,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         gate_deadline: None,
         ui_passes: 0,
         accesskit_active: false,
-        exit_code: ExitCode::SUCCESS,
+        exit_code: 0,
         restart: false,
         restart_safe: false,
         restart_updated: false,
@@ -887,6 +896,12 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         return ExitCode::FAILURE;
     }
     muda::MenuEvent::set_event_handler(None::<fn(muda::MenuEvent)>);
+    #[cfg(windows)]
+    {
+        leaving::step("the windows", TAKEN_DOWN_WITHIN);
+        leaving::windows_end();
+    }
+    leaving::step("the list of recent files", TAKEN_DOWN_WITHIN);
     crate::recent::finish();
     let exit_code = shell.exit_code;
     let updates = shell.workspace.updates.take();
@@ -894,15 +909,15 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         && let Some(updates) = updates.as_ref().filter(|u| u.waits())
     {
         let project = shell.document.location().map(std::path::Path::to_owned);
-        let away = shell.document.take_put_away();
+        leaving::step(ALL_IT_HAD, ALL_WITHIN);
         drop(shell);
         // (It waits until this process has ended, with all it still writes.)
+        leaving::step(NEW_VERSION, leaving::STARTS_WITHIN);
+        drop(leaving::rest());
         if let Err(problem) = updates.finish(true, project.clone()) {
+            // (The BAE that opens again says why, in its box, and offers it again.)
             tracing::error!("the new version is not installed: {problem:?}");
-            rfd::MessageDialog::new()
-                .set_title(bae_platform::APP_NAME)
-                .set_description(problem.sentence())
-                .show();
+            leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
             drop(instance);
             let again = std::env::current_exe()
                 .and_then(|exe| std::process::Command::new(exe).args(project).spawn());
@@ -910,14 +925,15 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                 tracing::error!("cannot start again: {error}");
             }
         }
-        away.wait();
-        return exit_code;
+        leaving::wait_put_away();
+        return ExitCode::from(exit_code);
     }
     if shell.restart || shell.restart_safe {
         let safe = shell.restart_safe;
         let project = shell.document.location().map(std::path::Path::to_owned);
-        let away = shell.document.take_put_away();
+        leaving::step(ALL_IT_HAD, ALL_WITHIN);
         drop(shell);
+        leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
         drop(instance);
         let launched = std::env::current_exe().and_then(|exe| {
             let mut command = std::process::Command::new(exe);
@@ -928,6 +944,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         });
         // The window is gone: the system's message box says why.
         if let Err(error) = launched {
+            leaving::writes("the user reads why");
             rfd::MessageDialog::new()
                 .set_title(if safe {
                     tr("Start in Safe Mode...")
@@ -938,27 +955,31 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                 .show();
             return ExitCode::FAILURE;
         }
-        away.wait();
-        return exit_code;
+        leaving::wait_put_away();
+        return ExitCode::from(exit_code);
     }
     // The windows are gone and BAE can be started again; the edits still go
     // into the project's file, so it holds all of them wherever it is copied
     // to. (A process ended before that leaves them next to the file, for the
     // next one to open it.)
-    let away = shell.document.take_put_away();
     let last_words = shell.last_words.take();
+    leaving::step(ALL_IT_HAD, ALL_WITHIN);
     drop(shell);
+    leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
     drop(instance);
     if let Some(words) = last_words {
+        leaving::writes("the user reads why");
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
             .set_title(bae_platform::APP_NAME)
             .set_description(words)
             .show();
     }
-    away.wait();
+    leaving::wait_put_away();
+    leaving::step(NEW_VERSION, leaving::STARTS_WITHIN);
+    drop(leaving::rest());
     install_waiting(updates);
-    exit_code
+    ExitCode::from(exit_code)
 }
 
 /// BAE is closed: the new version that waits is there at the next start.
@@ -1145,7 +1166,7 @@ struct Shell {
     ui_passes: u64,
     /// A screen reader / automation client is reading the accesskit tree.
     accesskit_active: bool,
-    exit_code: ExitCode,
+    exit_code: u8,
     /// Start again after the window closes (Effect Manager's Restart).
     restart: bool,
     restart_safe: bool,
@@ -1490,7 +1511,7 @@ impl Shell {
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: &anyhow::Error) {
         tracing::error!("{error:#}");
         eprintln!("{}: {error:#}", bae_platform::BINARY_NAME);
-        self.exit_code = ExitCode::FAILURE;
+        self.exit_code = 1;
         event_loop.exit();
     }
 
@@ -4173,7 +4194,9 @@ impl Shell {
             self.save_begun(inv);
             return;
         }
-        if update && self.busy().is_some() {
+        let updates = self.workspace.updates.as_ref().filter(|_| update);
+        let is_free = updates.is_none_or(|updates| updates.may_restart());
+        if update && (self.busy().is_some() || !is_free) {
             self.request_redraw();
             return;
         }
@@ -4201,6 +4224,37 @@ impl Shell {
         if flag("restart_safe") {
             self.restart_safe = event_loop.exiting();
         }
+    }
+
+    /// BAE was quit: its windows go at once, whatever else there is to do.
+    fn take_windows_away(&self) {
+        if self.smoke.is_some() {
+            return;
+        }
+        let main = self.view.as_ref().map(|view| view.window.clone());
+        let floats: Vec<_> = self.floats.borrow().windows().cloned().collect();
+        for window in main.iter().chain(&floats) {
+            // (winit closes one only with the next message, and none is read any more.)
+            #[cfg(windows)]
+            if let Some(window) = dialogs::hwnd(window) {
+                leaving::off_the_screen(window);
+            }
+            #[cfg(not(windows))]
+            window.set_visible(false);
+        }
+    }
+
+    /// What is done for the user even where taking BAE down stands still: the version that waits
+    /// takes its place, and starts where BAE was restarted for it.
+    fn what_is_left(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        let finish = self.workspace.updates.as_ref()?.to_finish()?;
+        let restart = self.restart_updated;
+        let project = self.document.location().map(std::path::Path::to_owned);
+        Some(Box::new(move || {
+            if let Err(problem) = finish(restart, project.filter(|_| restart)) {
+                tracing::error!("the new version is not installed: {problem:?}");
+            }
+        }))
     }
 
     /// What goes on that ending BAE now would break off, for the box about a new version.
@@ -6151,8 +6205,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.request_redraw();
                 }
             }
+            let front = (self.view.as_ref()).is_some_and(|v| v.window.has_focus());
             let look = self.workspace.updates.as_mut();
-            let next = look.and_then(|updates| updates.tick(now));
+            let next = look.and_then(|updates| updates.tick(now, front));
             deadline = deadline.into_iter().chain(next).min();
         }
         if let Some(last) = self.last_resize {
@@ -6232,14 +6287,14 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        self.autosave.settle(&self.document);
-        if let Some(service) = &self.agents {
-            service.shutdown();
-        }
-        self.illustrator = None;
+        self.save_window_state();
+        self.take_windows_away();
+        leaving::begins(self.what_is_left());
         // What is still to send to the shared folder or hub goes out first
         // (Quit closed the link and asked already; this is every other way
         // out). Links quitting waited for are not waited for again.
+        leaving::writes("the project's edits");
+        self.autosave.settle(&self.document);
         self.document.stop_sharing();
         let deadline = Instant::now() + files::LINK_WAIT;
         self.document.wait_own_link(deadline);
@@ -6253,15 +6308,24 @@ impl ApplicationHandler<UserEvent> for Shell {
         if self.document.own_link_closing() {
             tracing::warn!("the project's edits still being written at exit");
         }
-        self.save_window_state();
-        // Drop GPU objects while the window still exists.
-        self.view = None;
+        leaving::puts_away(self.document.take_put_away());
         crate::session::end();
+        leaving::step("the agents' connections", TAKEN_DOWN_WITHIN);
+        if let Some(service) = &self.agents {
+            service.shutdown();
+        }
+        leaving::step("the connection to Illustrator", TAKEN_DOWN_WITHIN);
+        self.illustrator = None;
+        // Drop GPU objects while the window still exists.
+        leaving::step("the graphics card", TAKEN_DOWN_WITHIN);
+        self.view = None;
         // From the Dock: nothing after the event loop runs, so what is done there is done here.
         #[cfg(target_os = "macos")]
         if mac_quit::ends() {
             crate::recent::finish();
-            self.document.take_put_away().wait();
+            leaving::wait_put_away();
+            leaving::step(NEW_VERSION, leaving::STARTS_WITHIN);
+            drop(leaving::rest());
             install_waiting(self.workspace.updates.take());
         }
     }
