@@ -118,7 +118,7 @@ impl Brush {
         };
         self.stops = spans.iter().flat_map(comp_span).collect();
         let current = spans.iter().find(|s| s.contains(layer.layer_time));
-        let frozen = fx.param(FROZEN).and_then(Value::as_prim_ref).is_some();
+        let frozen = bae_vision::is_frozen(fx.param(FROZEN));
         let lock = lock_reason(cx, fx);
         self.can_play = current.is_some() && lock.is_none();
         let busy = lock.is_some() && !frozen;

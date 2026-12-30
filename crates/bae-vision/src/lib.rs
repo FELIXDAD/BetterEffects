@@ -1,12 +1,19 @@
 //! Layer-space stroke samples shared by the document command and the GPU renderer.
 use bae_model::{Time, Value};
 
+pub mod samurai;
+
 pub const ROTO: &str = "ADBE Samurai";
 /// Internal effect parameters outside AE's public controls.
 pub const STROKES: u32 = 0;
 pub const EDGE_STROKES: u32 = 50_005;
 pub const SPAN: u32 = 50_001;
+/// A baked layer reference or an indexed, embedded AE segmentation.
 pub const FROZEN: u32 = 50_002;
+
+pub fn is_frozen(value: Option<&Value>) -> bool {
+    matches!(value, Some(Value::PrimRef(_) | Value::Bytes(_)))
+}
 /// Bake stores the signed distance to the outline (32 layer pixels from 0 to
 /// 1, more inside), the refine coverage and the distance expected from the
 /// frame before in RGB.

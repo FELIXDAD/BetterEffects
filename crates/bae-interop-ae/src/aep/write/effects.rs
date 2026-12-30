@@ -184,7 +184,14 @@ pub(super) fn misfit(effect: &PrimTree, mn: &str, def: &EffectDef) -> Option<u32
     let mut values = effect.spec.attrs.iter();
     values.find_map(|(name, a)| {
         let id = param_id(name)?;
-        if is_stage(id, def) {
+        if is_stage(id, def)
+            || (mn == roto::EFFECT
+                && matches!(
+                    id,
+                    bae_vision::STROKES | bae_vision::SPAN | bae_vision::FROZEN
+                )
+                && embedded_roto(effect).is_some())
+        {
             return None;
         }
         let Some(kind) = def.param(id).and_then(kind_of) else {
@@ -288,11 +295,26 @@ fn kind_in(mn: &str, p: &EffectParamDef) -> Option<u8> {
 /// `effect` with what BAE keeps in a form of its own as AE's data.
 pub(super) fn as_ae_keeps<'a>(effect: &'a PrimTree, def: Option<&EffectDef>) -> Cow<'a, PrimTree> {
     match string(effect, "match_name") {
+        Some(roto::EFFECT) if embedded_roto(effect).is_some() => {
+            // Written as the original segmentation and Paint atoms, not sliders.
+            let mut out = effect.clone();
+            for id in [bae_vision::STROKES, bae_vision::SPAN, bae_vision::FROZEN] {
+                out.spec.attrs.remove(&bae_model::effect::param_attr(id));
+            }
+            Cow::Owned(out)
+        }
         Some(lumetri::EFFECT) => lumetri::as_ae_keeps(effect, def),
         Some(mesh_warp::EFFECT) => mesh_warp::as_ae_keeps(effect),
         Some(profiles::EFFECT) => profiles::as_ae_keeps(effect, def),
         Some(kind @ (old_text::BASIC | old_text::PATH)) => old_text::as_ae_keeps(effect, kind),
         _ => Cow::Borrowed(effect),
+    }
+}
+
+fn embedded_roto(effect: &PrimTree) -> Option<&[u8]> {
+    match value(effect, &bae_model::effect::param_attr(bae_vision::FROZEN))? {
+        Value::Bytes(bytes) => bae_vision::samurai::original(bytes),
+        _ => None,
     }
 }
 
@@ -860,7 +882,11 @@ impl Chunks {
         // Puppet's pins, and Compositing Options.
         let group = u32::from(mn == paint::EFFECT || mn == puppet::EFFECT);
         table.number(b"parn", params.len() as u32 + 2 + group);
-        let source = format!("{mn}-0000");
+        let source = if mn == roto::EFFECT {
+            roto::INPUT.to_owned()
+        } else {
+            format!("{mn}-0000")
+        };
         table.match_name(&source);
         let mut input = [0; 148];
         input[51] = 2;
@@ -976,6 +1002,12 @@ impl Chunks {
                 }
             }
         }
+        if mn == roto::EFFECT
+            && let Some(Value::Bytes(raw)) = value(effect, roto::RAW_STROKES)
+        {
+            props.match_name(roto::STROKES);
+            props.list(b"tdgp", Self(raw.to_vec()));
+        }
         if mn == paint::EFFECT {
             let mut strokes = [0; 148];
             strokes[15] = NO_DATA;
@@ -1067,6 +1099,11 @@ impl Chunks {
                 (written, _) => written?,
             };
             parade.match_name(mn);
+            if mn == roto::EFFECT
+                && let Some(text) = embedded_roto(effect)
+            {
+                parade.leaf(b"Utf8", text);
+            }
             if mn == puppet::EFFECT {
                 // From before this mark AE takes it for the Legacy engine's.
                 parade.number(b"engv", 2);

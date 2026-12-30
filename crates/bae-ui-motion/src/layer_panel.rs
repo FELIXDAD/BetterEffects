@@ -688,14 +688,8 @@ impl Panel for LayerPanel {
             .collect();
         let before = opts;
         let freeze = roto_index.map(|i| {
-            let frozen = evaluated.effects[i]
-                .param(bae_vision::FROZEN)
-                .and_then(Value::as_prim_ref);
-            tr(if frozen.is_some() {
-                "Unfreeze"
-            } else {
-                "Freeze"
-            })
+            let frozen = bae_vision::is_frozen(evaluated.effects[i].param(bae_vision::FROZEN));
+            tr(if frozen { "Unfreeze" } else { "Freeze" })
         });
         let drawn = self.bar(
             ui, bar_rect, &info, time, &names, in_out, &mut opts, mag, freeze,

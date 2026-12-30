@@ -27,7 +27,7 @@ fn menu(read: Read<'_>, id: u32) -> i64 {
 pub(super) fn greyed(match_name: &str, id: u32, read: Read<'_>) -> bool {
     match match_name {
         bae_vision::ROTO => match id {
-            1..=10 if matches!(read(bae_vision::FROZEN), Some(Value::PrimRef(_))) => true,
+            1..=10 if bae_vision::is_frozen(read(bae_vision::FROZEN).as_ref()) => true,
             7..=10 => menu(read, 1) > 1 && !on(read, 6),
             14..=18 => !on(read, 13),
             20..=29 if bae_vision::segments(read(bae_vision::EDGE_STROKES).as_ref()).is_empty() => {

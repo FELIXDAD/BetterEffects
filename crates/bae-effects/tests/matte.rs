@@ -1175,3 +1175,66 @@ fn roto_follows_a_moving_subject_from_frame_to_frame() {
         assert!(!image.incomplete, "planned ahead, frame {frame}");
     }
 }
+
+#[test]
+fn roto_ae_frozen_segmentation_masks_fill_before_and_after_tuning() {
+    use std::io::Write;
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    for _ in 0..4 {
+        z.write_all(&[0; 8]).unwrap();
+        z.write_all(&[255; 16]).unwrap();
+        z.write_all(&[0; 8]).unwrap();
+    }
+    let data = bae_model::base64_bytes::encode(&z.finish().unwrap());
+    let text = format!("3,,1,0,1,2,1,32,4,1,25,123,1,0,{data},0,");
+    let table = bae_vision::samurai::parse(text.as_bytes(), bae_model::FrameRate::FPS_25).unwrap();
+    let frozen = Value::Bytes(table.frozen.unwrap());
+    let mut render = |t, feather, shift, invert| {
+        pixels(
+            &mut renderer,
+            |time| {
+                let mut comp = RenderComp::new(path("/comps/main"), 64, 8);
+                comp.time = time;
+                let mut layer = solid(CLIP, 64, [0., 0., 0., 1.]);
+                layer.time = time;
+                layer.effects.push(effect(
+                    "roto",
+                    bae_vision::ROTO,
+                    vec![
+                        (bae_vision::FROZEN, frozen.clone()),
+                        (12, Value::Bool(invert)),
+                        (13, Value::Bool(true)),
+                        (15, Value::Float(feather)),
+                        (16, Value::Float(0.)),
+                        (17, Value::Float(shift)),
+                    ],
+                ));
+                layer.effects.push(effect(
+                    "fill",
+                    "ADBE Fill",
+                    vec![(2, Value::Color([1.; 4]))],
+                ));
+                comp.layers.push(layer);
+                comp
+            },
+            t,
+        )
+    };
+    let hard = render(0., 0., 0., false);
+    let pixel = |frame: &[u8], x: usize| -> [u8; 4] { frame[x * 4..x * 4 + 4].try_into().unwrap() };
+    assert_eq!(pixel(&hard, 0), [0; 4]);
+    assert_eq!(pixel(&hard, 32), [255; 4]);
+    let soft = render(0., 10., 0., false);
+    assert!(pixel(&soft, 14)[3] > pixel(&hard, 14)[3]);
+    let shifted = render(0., 10., 60., false);
+    assert!(pixel(&shifted, 14)[3] > pixel(&soft, 14)[3]);
+    let inverted = render(0., 0., 0., true);
+    assert_eq!(pixel(&inverted, 0), [255; 4]);
+    assert_eq!(pixel(&inverted, 32), [0; 4]);
+    for t in [0.04, 0.08] {
+        assert!(render(t, 0., 0., true).iter().all(|&v| v == 0));
+    }
+}

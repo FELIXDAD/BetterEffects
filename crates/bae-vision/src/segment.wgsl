@@ -21,6 +21,16 @@ struct Control {
 // (signed confidence, refine coverage, confidence expected from the frame
 // before).
 fn matte_at(p: vec2f) -> vec3f {
+    if u.flags.x == 4u {
+        // A single plane of segmentation, possibly at preview resolution.
+        let q = (p-u.matte.origin)*u.tuning.zw;
+        let t = clamp(q,vec2f(0.5),vec2f(u.matte.size)-0.5);
+        var img = u.matte;
+        img.origin = vec2f(0.0);
+        img.scale = 1.0;
+        let a = fx_bilinear(scores,img,t,true).r;
+        return vec3f(a-0.5,0.0,a);
+    }
     let c = fx_bilinear(scores,u.matte,p,true);
     // Mattes frozen before the channels hold the confidence in alpha.
     if u.flags.x == 0u { return vec3f(c.a-0.5,0.0,c.a); }

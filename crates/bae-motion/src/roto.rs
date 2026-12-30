@@ -74,11 +74,7 @@ impl Command for Stroke {
             }
         };
         let prim = tx.stage().require_prim(&path)?;
-        if prim
-            .value(&param_attr(FROZEN))
-            .and_then(Value::as_prim_ref)
-            .is_some()
-        {
+        if bae_vision::is_frozen(prim.value(&param_attr(FROZEN))) {
             return Err(fail("Unfreeze the propagation span before painting"));
         }
         let mut ranges = spans(
@@ -246,10 +242,7 @@ impl Command for EditSpan {
         ensure_unlocked(tx.stage(), [&layer])?;
         let prim = tx.stage().require_prim(&p.effect)?;
         if prim.value("match_name").and_then(Value::as_str) != Some(ROTO)
-            || prim
-                .value(&param_attr(FROZEN))
-                .and_then(Value::as_prim_ref)
-                .is_some()
+            || bae_vision::is_frozen(prim.value(&param_attr(FROZEN)))
         {
             return Err(fail("Select an unfrozen Object Matte effect"));
         }
@@ -343,7 +336,10 @@ impl Command for Freeze {
         let comp =
             query::owning_comp(tx.stage(), &layer).ok_or_else(|| fail("Missing composition"))?;
         let attr = param_attr(FROZEN);
-        let old = prim.value(&attr).and_then(Value::as_prim_ref).cloned();
+        let old = prim
+            .value(&attr)
+            .filter(|v| bae_vision::is_frozen(Some(v)))
+            .cloned();
         if let Some(file) = p.file {
             if old.is_some() || p.duration <= Time::ZERO {
                 return Err(fail("Invalid freeze request"));
@@ -410,9 +406,11 @@ impl Command for Freeze {
             )?;
             set(tx, &p.effect, &attr, Value::PrimRef(footage.clone()))?;
         } else if let Some(old) = old {
-            if tx.stage().prim(&old).is_some_and(|p2| {
-                p2.value("roto:owner").and_then(Value::as_prim_ref) == Some(&p.effect)
-            }) {
+            if let Value::PrimRef(old) = old
+                && tx.stage().prim(&old).is_some_and(|p2| {
+                    p2.value("roto:owner").and_then(Value::as_prim_ref) == Some(&p.effect)
+                })
+            {
                 effect::delete_all(tx, &[old])?;
             }
             set(tx, &p.effect, &attr, Value::Bool(false))?;

@@ -3644,18 +3644,29 @@ impl Effects<'_> {
         let mut out: Vec<PrimTree> = Vec::new();
         let mut current: Option<String> = None;
         let mut engine = 0;
+        let mut text = &[][..];
         for c in &parade.children {
             if c.is(b"tdmn") {
                 let mn = Fields(c.data).cstr(0, c.data.len());
                 current = (mn != "ADBE Group End").then_some(mn);
                 engine = 0;
+                text = &[];
+            } else if c.is(b"Utf8") {
+                text = c.data;
             } else if c.is(b"engv") {
                 engine = Fields(c.data).u32(0).unwrap_or(0);
             } else if c.is_list(b"sspc")
                 && let Some(mn) = current.take()
             {
                 let taken: Vec<String> = out.iter().map(|t| t.name.clone()).collect();
-                out.push(self.effect(&mn, c, engine, &taken, report));
+                let mut effect = self.effect(&mn, c, engine, &taken, report);
+                if mn == roto::EFFECT {
+                    let strokes = c
+                        .list_child(b"tdgp")
+                        .and_then(|g| g.group_item(roto::STROKES));
+                    roto::read(self, &mut effect, text, strokes, report);
+                }
+                out.push(effect);
             }
         }
         out
@@ -3795,12 +3806,8 @@ impl Effects<'_> {
             };
             if mn == "ADBE Effect Built In Params" {
                 self.compositing(c, spec, path, report);
-            } else if mn == puppet::GROUP || mn == paint::GROUP {
-                // `puppet::read`, `paint::read` have it.
-            } else if mn == roto::STROKES {
-                if items(c).iter().any(|(_, k)| k.is_list(b"tdgp")) {
-                    unsupported(report, path, Some(&mn), NOT_READ_YET);
-                }
+            } else if matches!(mn.as_str(), puppet::GROUP | paint::GROUP | roto::STROKES) {
+                // Read separately with the effect's own data.
             } else if c.is_list(b"tdgp") {
                 self.params(c, spec, path, written, report);
             } else if c.is_list(b"tdbs") {
