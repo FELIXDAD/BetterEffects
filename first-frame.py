@@ -59,10 +59,10 @@ def launch(name, turn):
 
 
 def main():
-    tags = ["base","effects","selected"]
+    tags = ["base","selected"]
     data = {n: [] for n in tags}
     for turn in range(3):
-        for name in tags[turn:]+tags[:turn]:
+        for name in (tags if turn % 2 == 0 else tags[::-1]):
             row = launch(name, turn)
             print(name,turn,row,flush=True)
             data[name].append(row)

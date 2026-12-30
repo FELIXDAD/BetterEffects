@@ -23,30 +23,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: windows-base, path: '${{ runner.temp }}/sizes/base', retention-days: 10 }
-      - name: effects
-        if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" effects dd73784fadaa4508c087ed3e3d10f63868659aec
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: windows-effects, path: '${{ runner.temp }}/sizes/effects', retention-days: 10 }
-      - name: reader
-        if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" reader e6d6356676c47628c0b51238606eddcc4286953a
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: windows-reader, path: '${{ runner.temp }}/sizes/reader', retention-days: 10 }
-      - name: expr
-        if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" expr f1736b1d464006297c4726cb58fccaf2977a95de
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: windows-expr, path: '${{ runner.temp }}/sizes/expr', retention-days: 10 }
-      - name: lists
-        if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" lists 0df7acd03bac25e327d3d20fdd302e7aeed9a9c1
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: windows-lists, path: '${{ runner.temp }}/sizes/lists', retention-days: 10 }
       - name: scripts
         if: ${{ !cancelled() }}
         run: bash "$RUNNER_TEMP/size-native.sh" scripts fcd8c111d8854437085a14300646e6780d2700d1
@@ -59,30 +35,30 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: windows-log, path: '${{ runner.temp }}/sizes/log', retention-days: 10 }
-      - name: motion
+      - name: lists
         if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" motion ac8a27b415083566f9fe9f27d491e472910751e4
+        run: bash "$RUNNER_TEMP/size-native.sh" lists 0df7acd03bac25e327d3d20fdd302e7aeed9a9c1
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: windows-motion, path: '${{ runner.temp }}/sizes/motion', retention-days: 10 }
-      - name: ai
+        with: { name: windows-lists, path: '${{ runner.temp }}/sizes/lists', retention-days: 10 }
+      - name: reader
         if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" ai 2d97dd4fe3b5c3c92fcca050cb1bba97d5f4655a
+        run: bash "$RUNNER_TEMP/size-native.sh" reader 4e2b05b90178e09d67f248fc90b7b74d3dd6d176
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: windows-ai, path: '${{ runner.temp }}/sizes/ai', retention-days: 10 }
-      - name: Check shell integration after taking sizes
+        with: { name: windows-reader, path: '${{ runner.temp }}/sizes/reader', retention-days: 10 }
+      - name: separate
         if: ${{ !cancelled() }}
-        env: { CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0 }
-        run: |
-          mkdir -p "$RUNNER_TEMP/shell"
-          echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
-          echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
-          cargo --config "$RUNNER_TEMP/fast.toml" clippy -p bae-shell --all-targets --locked -- -D warnings 2>&1 | tee "$RUNNER_TEMP/shell/lint.log"
-          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-shell --lib both_keys_open_it_and_one_undo_takes_back_what_enter_did 2>&1 | tee "$RUNNER_TEMP/shell/integration.log"
+        run: bash "$RUNNER_TEMP/size-native.sh" separate 2cdc2cb121b2eb3f14803e095f9f2404f106ae00
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: windows-shell, path: '${{ runner.temp }}/shell', retention-days: 10 }
+        with: { name: windows-separate, path: '${{ runner.temp }}/sizes/separate', retention-days: 10 }
+      - name: selected
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" selected cc710794de4ea28a84b40d6caccef0ccbea2f9ec
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: windows-selected, path: '${{ runner.temp }}/sizes/selected', retention-days: 10 }
   macos:
     needs: windows
     if: ${{ !cancelled() }}
@@ -105,30 +81,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: macos-base, path: '${{ runner.temp }}/sizes/base', retention-days: 10 }
-      - name: effects
-        if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" effects dd73784fadaa4508c087ed3e3d10f63868659aec
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: macos-effects, path: '${{ runner.temp }}/sizes/effects', retention-days: 10 }
-      - name: reader
-        if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" reader e6d6356676c47628c0b51238606eddcc4286953a
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: macos-reader, path: '${{ runner.temp }}/sizes/reader', retention-days: 10 }
-      - name: expr
-        if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" expr f1736b1d464006297c4726cb58fccaf2977a95de
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: macos-expr, path: '${{ runner.temp }}/sizes/expr', retention-days: 10 }
-      - name: lists
-        if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" lists 0df7acd03bac25e327d3d20fdd302e7aeed9a9c1
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: macos-lists, path: '${{ runner.temp }}/sizes/lists', retention-days: 10 }
       - name: scripts
         if: ${{ !cancelled() }}
         run: bash "$RUNNER_TEMP/size-native.sh" scripts fcd8c111d8854437085a14300646e6780d2700d1
@@ -141,15 +93,27 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: macos-log, path: '${{ runner.temp }}/sizes/log', retention-days: 10 }
-      - name: motion
+      - name: lists
         if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" motion ac8a27b415083566f9fe9f27d491e472910751e4
+        run: bash "$RUNNER_TEMP/size-native.sh" lists 0df7acd03bac25e327d3d20fdd302e7aeed9a9c1
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: macos-motion, path: '${{ runner.temp }}/sizes/motion', retention-days: 10 }
-      - name: ai
+        with: { name: macos-lists, path: '${{ runner.temp }}/sizes/lists', retention-days: 10 }
+      - name: reader
         if: ${{ !cancelled() }}
-        run: bash "$RUNNER_TEMP/size-native.sh" ai 2d97dd4fe3b5c3c92fcca050cb1bba97d5f4655a
+        run: bash "$RUNNER_TEMP/size-native.sh" reader 4e2b05b90178e09d67f248fc90b7b74d3dd6d176
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: macos-ai, path: '${{ runner.temp }}/sizes/ai', retention-days: 10 }
+        with: { name: macos-reader, path: '${{ runner.temp }}/sizes/reader', retention-days: 10 }
+      - name: separate
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" separate 2cdc2cb121b2eb3f14803e095f9f2404f106ae00
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos-separate, path: '${{ runner.temp }}/sizes/separate', retention-days: 10 }
+      - name: selected
+        if: ${{ !cancelled() }}
+        run: bash "$RUNNER_TEMP/size-native.sh" selected cc710794de4ea28a84b40d6caccef0ccbea2f9ec
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: macos-selected, path: '${{ runner.temp }}/sizes/selected', retention-days: 10 }
