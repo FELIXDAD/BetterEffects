@@ -260,7 +260,7 @@ pub(crate) fn encode(frame: &crate::CpuFrame, cin: bool) -> Result<Vec<u8>, Medi
     out.reserve_exact(len as usize - 2048);
     let frame =
         crate::export::convert_frame_cow(frame, PixelFormat::Rgba16, crate::AlphaMode::Opaque);
-    for p in frame.data.chunks_exact(8) {
+    for p in frame.data.as_chunks::<8>().0 {
         let q = |i: usize| (u32::from(u16::from_ne_bytes([p[i], p[i + 1]])) * 1023 + 32767) / 65535;
         out.extend_from_slice(&(q(0) << 22 | q(2) << 12 | q(4) << 2).to_be_bytes());
     }

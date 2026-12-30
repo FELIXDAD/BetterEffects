@@ -207,7 +207,12 @@ impl Encoder for Writer {
             .rev()
             .zip(self.pixels.chunks_exact_mut(self.stride as usize))
         {
-            for (p, q) in src.chunks_exact(4).zip(dst.chunks_exact_mut(3)) {
+            for (p, q) in src
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(dst.as_chunks_mut::<3>().0)
+            {
                 q.copy_from_slice(&[p[2], p[1], p[0]]);
             }
         }
