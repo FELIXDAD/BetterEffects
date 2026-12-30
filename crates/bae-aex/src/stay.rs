@@ -380,16 +380,40 @@ struct Starts {
 
 static STARTS: OnceLock<Starts> = OnceLock::new();
 
+fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
+    let mut found = Vec::new();
+    for (path, k) in known {
+        if k.crashes < CRASHES_BEFORE_GIVING_UP
+            && let Ok(stays) = &k.stays
+            && let Some(formats) = &stays.formats
+        {
+            found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
+        }
+    }
+    crate::reader::publish(runner_exe, found);
+}
+
+fn known_files(files: &[PathBuf], kept: &Path) -> BTreeMap<PathBuf, Known> {
+    let mut known = std::fs::read(kept)
+        .ok()
+        .and_then(|b| bae_model::read_json::<BTreeMap<PathBuf, Known>>(&b).ok())
+        .unwrap_or_default();
+    known.retain(|path, known| files.contains(path) && known.stamp == stamp(path));
+    known
+}
+
+/// A command without a window can use readers discovered by the desktop.
+/// It must not start residents or wait for a window owner.
+pub(crate) fn cached_readers(files: &[PathBuf], runner_exe: &Path, kept: &Path) {
+    readers(runner_exe, &known_files(files, kept));
+}
+
 /// Starts those of the general plug-ins in `files` that stay, once BAE's window is there, and FX
 /// Console where the user wants it; what they ask for is kept at `kept`.
 pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices: &Notices) {
     let runner = stamp(runner_exe);
-    let known = std::fs::read(kept)
-        .ok()
-        .and_then(|b| bae_model::read_json::<BTreeMap<PathBuf, Known>>(&b).ok());
-    let mut known = known.unwrap_or_default();
     files.extend(FX_CONSOLE.lock().clone());
-    known.retain(|path, known| files.contains(path) && known.stamp == stamp(path));
+    let known = known_files(&files, kept);
     let starts = STARTS.get_or_init(|| Starts {
         runner_exe: runner_exe.to_owned(),
         runner,
@@ -436,6 +460,7 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
     });
     kept.lock().save();
     if files.is_empty() && probes.is_empty() {
+        readers(runner_exe, &kept.lock().files);
         return;
     }
     // On the scan thread, after the window and the usual resident starts.
@@ -443,6 +468,7 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
     for path in files.into_iter().chain(probes) {
         starts.start(path, None);
     }
+    readers(runner_exe, &kept.lock().files);
     let nobody = BAE.lock().residents.is_empty();
     if nobody {
         WANTED.store(false, Ordering::Release);
