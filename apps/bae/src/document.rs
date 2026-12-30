@@ -2295,7 +2295,7 @@ impl Document {
             return self.begin_save(target, Kind::Project);
         }
         if self.saves_on_worker() {
-            return self.begin_save(target, Kind::Project);
+            return self.begin_save(target, Kind::Ae26);
         }
         let unsent_offline = self.unsent_offline();
         let (saved, notes) = self.write_aep(target)?;

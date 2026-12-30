@@ -36,18 +36,31 @@ const LINK_LETS_GO: Duration = Duration::from_secs(10);
 pub(super) enum Kind {
     /// Save, Save As: the project is at the target from then on.
     Project,
+    Ae26,
     /// Save As 25.x, or another Save while working on that file.
     Ae25,
     /// Save a Copy: the open project stays where it is, and unsaved.
     Copy,
     /// The named versions and branches only ([`Document::save_versions`]).
     /// `asked`: the user hears if they are not written.
-    Versions { asked: bool },
+    Versions {
+        asked: bool,
+    },
+}
+
+impl Kind {
+    fn ae(self) -> bool {
+        matches!(self, Self::Ae25 | Self::Ae26)
+    }
+}
+
+enum Snapshot {
+    Native(Box<Job>),
+    Ae(Box<AeSave>),
 }
 
 /// A save, ready to run on any thread.
 pub(super) struct Job {
-    ae: Option<Box<AeSave>>,
     contents: ProjectContents,
     target: PathBuf,
     /// The target is where the project is already.
@@ -207,9 +220,6 @@ impl Job {
     }
 
     fn write(mut self) -> anyhow::Result<Step> {
-        if let Some(ae) = self.ae.take() {
-            return ae.write(&self.target, &self.progress);
-        }
         self.progress.phase.store(1, Ordering::Release);
         if let Some((shown, carried)) = self.footage.take() {
             let cancel = Some(&self.progress.cancel);
@@ -351,7 +361,6 @@ pub(super) fn write_whole(
 
 /// The save being written on another thread.
 pub(super) struct Running {
-    ae: bool,
     rx: mpsc::Receiver<anyhow::Result<Step>>,
     begun: Begun,
     progress: Arc<Progress>,
@@ -394,7 +403,7 @@ pub(super) struct Saves {
     /// Asked for while one was running, in order.
     waiting: VecDeque<(PathBuf, Kind)>,
     /// Those of a project that is not open any more ([`Document::leave_saves`]).
-    left: VecDeque<(Job, Begun)>,
+    left: VecDeque<(Snapshot, Begun)>,
     /// The footage in the project's file, as it was opened or saved last.
     carried: Carried,
     /// The footage that was not in it then.
@@ -450,7 +459,7 @@ impl Document {
         self.saves
             .running
             .as_ref()
-            .is_some_and(|running| !running.ae)
+            .is_some_and(|running| !running.begun.kind.ae())
     }
 
     pub fn save_question(&mut self) -> Option<String> {
@@ -613,7 +622,7 @@ impl Document {
                 result,
             }));
         }
-        if running.ae {
+        if running.begun.kind.ae() {
             let begun = self.saves.running.take().unwrap().begun;
             let target = begun.target.clone();
             let result = self.finish_ae(begun, step);
@@ -710,7 +719,7 @@ impl Document {
         let running = running.map(|r| (&r.begun.target, r.begun.kind));
         let waiting = self.saves.waiting.iter().map(|(to, kind)| (to, *kind));
         let mut saves = running.into_iter().chain(waiting);
-        let last = saves.rfind(|(_, kind)| matches!(kind, Kind::Project | Kind::Ae25));
+        let last = saves.rfind(|(_, kind)| *kind == Kind::Project || kind.ae());
         last.map(|(target, kind)| (target.as_path(), kind))
     }
 
@@ -735,7 +744,7 @@ impl Document {
         let error = begun.err()?;
         Some(SaveDone {
             target,
-            copy: kind != Kind::Project,
+            copy: kind == Kind::Copy || matches!(kind, Kind::Versions { .. }),
             result: Err(error),
         })
     }
@@ -792,32 +801,41 @@ impl Document {
             // what was taken from it.
             job.copy = true;
             job.found = found;
-            return self.run_save(job, begun);
+            return self.run_save(Snapshot::Native(Box::new(job)), begun);
         }
         self.with_main(|p| found.apply(&mut p.stage))?;
         let (progress, left_out) = (job.progress, job.left_out);
-        let (job, mut begun) = self.prepare_save(&begun.target, begun.kind);
-        begun.applied.clone_from(&found);
-        let job = Job {
-            footage: None,
-            found,
-            left_out,
-            progress,
-            ..job
+        let (Snapshot::Native(mut job), mut begun) = self.prepare_save(&begun.target, begun.kind)
+        else {
+            unreachable!("only a native project embeds footage")
         };
-        self.run_save(job, begun)
+        begun.applied.clone_from(&found);
+        job.footage = None;
+        job.found = found;
+        job.left_out = left_out;
+        job.progress = progress;
+        self.run_save(Snapshot::Native(job), begun)
     }
 
-    fn run_save(&mut self, job: Job, mut begun: Begun) -> anyhow::Result<()> {
-        let progress = job.progress.clone();
+    fn run_save(&mut self, job: Snapshot, mut begun: Begun) -> anyhow::Result<()> {
+        let progress = match &job {
+            Snapshot::Native(job) => job.progress.clone(),
+            Snapshot::Ae(_) => Arc::default(),
+        };
+        let target = begun.target.clone();
+        let report = progress.clone();
+        let run = move || match job {
+            Snapshot::Native(job) => job.run(),
+            Snapshot::Ae(ae) => named(&target, &report, ae.write(&target, &report)),
+        };
         if self.saves.wake.is_none() {
-            if job.ae.is_some() {
-                return match job.run()? {
+            if begun.kind.ae() {
+                return match run()? {
                     Step::Confirm(question) => Err(question.refused.into()),
                     written => self.finish_ae(begun, Ok(written)),
                 };
             }
-            let step = match job.run() {
+            let step = match run() {
                 Ok(Step::Found(found)) => {
                     let (found, job) = *found;
                     return self.write_found(found, job, begun);
@@ -836,10 +854,8 @@ impl Document {
             });
             return self.finish_save(begun, result);
         }
-        let ae = job.ae.is_some();
-        let rx = self.on_save_thread(move || job.run())?;
+        let rx = self.on_save_thread(run)?;
         self.saves.running = Some(Running {
-            ae,
             rx,
             begun,
             progress,
@@ -941,7 +957,6 @@ impl Document {
         }
         let rx = self.on_save_thread(write)?;
         self.saves.running = Some(Running {
-            ae: false,
             rx,
             begun,
             progress: Arc::default(),
@@ -962,47 +977,16 @@ impl Document {
         Ok(())
     }
 
-    fn prepare_save(&mut self, target: &Path, kind: Kind) -> (Job, Begun) {
-        self.reread_stored();
+    fn prepare_save(&mut self, target: &Path, kind: Kind) -> (Snapshot, Begun) {
+        if !kind.ae() {
+            self.reread_stored();
+        }
         let in_place = self
             .project
             .location()
             .is_some_and(|l| super::same_path(l, target));
         let unsent_offline = self.unsent_offline();
         let points = self.save_points();
-        // The project's own folder becomes one file, unless somebody else
-        // has it open (they may run an earlier version, which would lose the
-        // folder under it), or something in it could not be read (it would
-        // not be in the file).
-        let upgrade = kind == Kind::Project
-            && in_place
-            && self.folder
-            && self.unread.first().is_none()
-            && self.alone();
-        let ae = crate::files::is_ae_project(target);
-        let job = Job {
-            ae: ae.then(|| {
-                Box::new(AeSave {
-                    as_25: kind == Kind::Ae25,
-                    stage: self.stage().reading_copy(),
-                    source: self.aep.clone(),
-                    base: self.project.base_dir().map(Path::to_owned),
-                    view: bae_host::view::ViewState::saved_in(&self.project.manifest),
-                    version: self.versions.lock().history.version(),
-                    without: self.ae_without,
-                })
-            }),
-            contents: self.contents(),
-            target: target.to_owned(),
-            in_place,
-            copy: kind == Kind::Copy,
-            upgrade,
-            footage: (!ae && (is_baez(target) || !in_place))
-                .then(|| (self.shown(), self.saves.carried.clone())),
-            found: Preparation::default(),
-            left_out: None,
-            progress: Arc::default(),
-        };
         let begun = Begun {
             kind,
             target: target.to_owned(),
@@ -1014,7 +998,40 @@ impl Document {
             generation: self.generation,
             applied: Preparation::default(),
         };
-        (job, begun)
+        if kind.ae() {
+            let save = AeSave {
+                as_25: kind == Kind::Ae25,
+                stage: self.stage().reading_copy(),
+                source: self.aep.clone(),
+                base: self.project.base_dir().map(Path::to_owned),
+                view: bae_host::view::ViewState::saved_in(&self.project.manifest),
+                version: self.versions.lock().history.version(),
+                without: self.ae_without,
+            };
+            return (Snapshot::Ae(Box::new(save)), begun);
+        }
+        // The project's own folder becomes one file, unless somebody else
+        // has it open (they may run an earlier version, which would lose the
+        // folder under it), or something in it could not be read (it would
+        // not be in the file).
+        let upgrade = kind == Kind::Project
+            && in_place
+            && self.folder
+            && self.unread.first().is_none()
+            && self.alone();
+        let job = Job {
+            contents: self.contents(),
+            target: target.to_owned(),
+            in_place,
+            copy: kind == Kind::Copy,
+            upgrade,
+            footage: (is_baez(target) || !in_place)
+                .then(|| (self.shown(), self.saves.carried.clone())),
+            found: Preparation::default(),
+            left_out: None,
+            progress: Arc::default(),
+        };
+        (Snapshot::Native(Box::new(job)), begun)
     }
 
     /// What a save writes: the main line's project, its versions and
