@@ -1633,17 +1633,6 @@ impl CompEvaluator for AnimEvaluator {
     }
 
     fn invalidate(&mut self, event: &StageEvent) {
-        if !self.brushes.entries.is_empty()
-            && event.changes.iter().any(|change| match change {
-                bae_model::Change::AttrChanged { attr, .. } => {
-                    matches!(attr.as_str(), "ae:rotoStrokes" | "ae:rotoText")
-                }
-                _ => true,
-            })
-        {
-            // A replacement may reuse an allocation, also through a reference.
-            self.brushes.entries.clear();
-        }
         self.attributes = AttributeCache::default();
         self.inner.invalidate(event);
         #[cfg(feature = "media")]
@@ -1686,9 +1675,10 @@ struct AttributeCache {
 
 /// Key the parsed table by its two immutable source buffers. The addresses
 /// are identity tokens only. Replacing the project or either attribute also
-/// drops these entries via invalidate, even if an address gets reused.
+/// drops these entries via the change journal, even if an address gets reused.
 #[derive(Debug, Default)]
 struct RotoBrushes {
+    revision: u64,
     entries: rustc_hash::FxHashMap<PrimPath, (BrushSource, bae_vision::ae::Brush)>,
     #[cfg(test)]
     reads: usize,
@@ -1696,13 +1686,26 @@ struct RotoBrushes {
 
 #[derive(Debug, PartialEq)]
 struct BrushSource {
-    text: (usize, usize),
+    text: (usize, usize, u64),
     strokes: Option<bae_model::Bytes>,
     size: [u32; 2],
     rate: bae_model::FrameRate,
 }
 
 impl RotoBrushes {
+    // Also distinguish equal-sized buffers reused for a different record
+    // inside one preview step, before the next change event is published.
+    fn text_key(text: &str) -> (usize, usize, u64) {
+        let bytes = text.as_bytes();
+        let mut h = FxHasher::default();
+        let width = bytes.len().min(32);
+        for i in 0..=4 {
+            let at = (bytes.len() - width) * i / 4;
+            h.write(&bytes[at..at + width]);
+        }
+        (bytes.as_ptr() as usize, bytes.len(), h.finish())
+    }
+
     fn apply(
         &mut self,
         prim: &bae_model::PrimView<'_>,
@@ -1712,6 +1715,20 @@ impl RotoBrushes {
         params: &mut Vec<(u32, bae_model::Value)>,
     ) {
         use bae_model::Value;
+        let stage = prim.stage();
+        if self.revision != stage.revision() {
+            // Missing history includes switching projects. An edit unrelated
+            // to either source can keep all the parsed frame offsets.
+            if !stage.holds_since(self.revision, |change| match change {
+                bae_model::Change::AttrChanged { attr, .. } => {
+                    matches!(attr.as_str(), "ae:rotoStrokes" | "ae:rotoText")
+                }
+                _ => true,
+            }) {
+                self.entries.clear();
+            }
+            self.revision = stage.revision();
+        }
         let text = prim
             .value("ae:rotoText")
             .and_then(Value::as_str)
@@ -1721,7 +1738,7 @@ impl RotoBrushes {
             _ => None,
         };
         let source = BrushSource {
-            text: (text.as_ptr() as usize, text.len()),
+            text: Self::text_key(text),
             strokes,
             size,
             rate,
@@ -1781,6 +1798,20 @@ fn roto_index_survives_unrelated_parameter_edits() {
         .unwrap();
     read(&mut cache, scene.stage());
     assert_eq!(cache.reads, 3);
+    let mut another = crate::fixture::SceneBuilder::new();
+    another.prim("/brush", "Effect").unwrap();
+    another
+        .set(&path, "ae:rotoText", Value::String("3,,0,0,".into()))
+        .unwrap();
+    read(&mut cache, another.stage());
+    assert_eq!(cache.reads, 4);
+
+    let mut text = "a".repeat(1024);
+    let original = RotoBrushes::text_key(&text);
+    text.replace_range(512..513, "b");
+    let changed = RotoBrushes::text_key(&text);
+    assert_eq!((original.0, original.1), (changed.0, changed.1));
+    assert_ne!(original.2, changed.2);
 }
 
 /// Entries before the cache starts over (a long scrub).
