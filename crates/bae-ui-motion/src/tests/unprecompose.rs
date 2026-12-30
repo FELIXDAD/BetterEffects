@@ -43,11 +43,17 @@ fn unprecompose_shortcut_is_for_precomp_instances() {
         &mut requests,
     );
     assert!(crate::path_menu::handle(crate::path_menu::UNGROUP, &mut cx));
+    let source = query::precomp_source(&h.stage, &instance).unwrap();
     h.apply(requests);
+    assert!(!h.stage.has_prim(&source));
+    h.session().lock().sync(&h.stage);
+    let layers = query::comp_layers(&h.stage, &parent);
+    assert_eq!(h.session().lock().selected_layers, layers);
     assert!(!h.stage.has_prim(&instance));
-    assert_eq!(query::comp_layers(&h.stage, &parent).len(), 3);
+    assert_eq!(layers.len(), 3);
     h.stage.undo(&h.author).unwrap();
     assert_eq!(query::comp_layers(&h.stage, &parent), [instance]);
+    assert!(h.stage.has_prim(&source));
 }
 
 fn render_film(
@@ -109,7 +115,7 @@ fn unprecompose_all_frames_match_and_export_as_ordinary_layers() {
 }
 
 #[test]
-fn unprecompose_lists_external_children_before_reparenting() {
+fn unprecompose_reparents_without_a_prompt() {
     let (mut h, parent, instance) = scene();
     let child = h.run(
         "layer.create",
@@ -131,15 +137,17 @@ fn unprecompose_lists_external_children_before_reparenting() {
         &mut requests,
     );
     crate::unprecompose::run(&mut cx, &h.session());
-    assert!(requests.invocations.is_empty());
-    let dialogs = crate::dialogs::shared(&h.resources);
-    let Some(crate::dialogs::Dialog::Unprecompose(confirmation)) = dialogs.lock().open.take()
-    else {
-        panic!("missing parent list");
-    };
-    assert_eq!(confirmation.layers, std::slice::from_ref(&instance));
-    assert!(confirmation.message.contains("Follower"));
-    assert!(h.stage.has_prim(&instance));
+    h.apply(requests);
+    assert!(!h.stage.has_prim(&instance));
+    assert_eq!(query::comp_layers(&h.stage, &parent).len(), 4);
+}
+
+#[test]
+fn unprecompose_notice_counts_actual_layers() {
+    let output = json!({"instances":2,"paths":[1,2,3],"outside":1,"removed":2});
+    let text = crate::unprecompose_notice(&output);
+    assert!(text.contains("2 pre-comps, restored 3 layers"));
+    assert!(text.contains("range: 1") && text.contains("unused: 2"));
 }
 
 #[test]

@@ -93,6 +93,7 @@ pub use quick_apply::{
     QuickApply, close_quick_apply_console, quick_apply_asks_for_a_key, quick_apply_console_is_open,
     register_quick_apply,
 };
+pub use unprecompose::notice as unprecompose_notice;
 pub use vision_bake::last_failure as generation_failure;
 pub mod plugin_menus;
 pub mod presence;

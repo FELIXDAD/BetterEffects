@@ -1705,12 +1705,15 @@ impl Shell {
             // undo steps and the disk cache belong to the shell.
             "motion.edit.purge" => self.purge(inv.params.get("what").and_then(|w| w.as_str())),
             _ => match self.run_watched(&mut inv) {
-                Outcome::Changed => {
+                (Outcome::Changed, output) => {
                     let notes = self.document.take_edit_notes();
                     if let Some(taken) = self.app.resource::<Arc<crate::agent_feed::TakeOvers>>() {
                         taken.record(&notes);
                     }
-                    let text = crate::ui::edit_notice(self.document.stage(), &notes);
+                    let mut text = crate::ui::edit_notice(self.document.stage(), &notes);
+                    if text.is_empty() && inv.id == "layer.unprecompose" {
+                        text = bae_ui_motion::unprecompose_notice(&output);
+                    }
                     let text = self.step_notice.after(&inv, None).unwrap_or(text);
                     // The drag that started “… is editing …” ending does not
                     // clear it.
@@ -1729,16 +1732,16 @@ impl Shell {
                         view.status.notice_action = action;
                     }
                 }
-                Outcome::Unchanged => {}
-                Outcome::Unknown => self.not_taken(&inv),
-                Outcome::ReadOnly if self.document.read_only() => {
+                (Outcome::Unchanged, _) => {}
+                (Outcome::Unknown, _) => self.not_taken(&inv),
+                (Outcome::ReadOnly, _) if self.document.read_only() => {
                     self.set_notice(tr(crate::document::READ_ONLY_SHARED).to_owned())
                 }
-                Outcome::ReadOnly => self.set_notice(
+                (Outcome::ReadOnly, _) => self.set_notice(
                     tr("This version is read-only. Return to the current version to edit.")
                         .to_owned(),
                 ),
-                Outcome::Failed(error) => {
+                (Outcome::Failed(error), _) => {
                     tracing::warn!("command `{}` failed: {error}", inv.id);
                     let failure = Some(ui::failure_notice(&error));
                     let text = self.step_notice.after(&inv, failure);
