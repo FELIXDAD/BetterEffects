@@ -31,8 +31,14 @@ impl TimelinePanel {
         let down = edge_speed(rows.bottom() - y);
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         let by = (down - up) * ROW_H * dt;
-        if by != 0.0 {
-            self.pan_rows = Some((self.rows_offset + by).max(0.0));
+        if by == 0.0 {
+            return;
+        }
+        // Clamp both ends: without an upper bound the offset keeps overshooting
+        // the last row and snapping back every frame (flicker at the bottom).
+        let next = (self.rows_offset + by).clamp(0.0, self.max_rows_scroll);
+        if (next - self.rows_offset).abs() > 0.01 {
+            self.pan_rows = Some(next);
             ui.ctx().request_repaint();
         }
     }
@@ -109,9 +115,6 @@ impl TimelinePanel {
             }
             Some(Drag::Marquee { origin, mode, base }) => {
                 if let Some(p) = pointer {
-                    if !released {
-                        self.scroll_at_edge(ui, rows_area, p.y);
-                    }
                     let r = Rect::from_two_pos(origin, p);
                     if !released {
                         let shown = r.intersect(rows_area);
@@ -120,6 +123,9 @@ impl TimelinePanel {
                         {
                             self.last_marquee = Some(shown);
                         }
+                    }
+                    if !released {
+                        self.scroll_at_edge(ui, rows_area, p.y);
                     }
                     let stage = cx.stage;
                     let hit = r.intersect(graph_body);
@@ -163,11 +169,9 @@ impl TimelinePanel {
                 // (Held for long without moving there is no box: the row under
                 // the pointer is not selected.)
                 if let Some(p) = pointer.filter(|p| p.distance(origin) > 3.0) {
-                    if !released {
-                        self.scroll_at_edge(ui, rows_area, p.y);
-                    }
                     let r = Rect::from_two_pos(origin, p);
                     if !released {
+                        self.scroll_at_edge(ui, rows_area, p.y);
                         let shown = r.intersect(rows_area);
                         paint_marquee(ui, shown);
                         #[cfg(test)]
@@ -425,12 +429,22 @@ mod edge_scroll_tests {
 
     #[test]
     fn marquee_scroll_at_edge_pans_up_near_the_top_edge() {
-        // pan_rows is set by scroll_at_edge from rows_offset and by; verify math:
-        // top of rows at y=100, pointer at y=102 -> by < 0 (upwards).
         let rows_top = 100.0_f32;
         let p_y = 102.0_f32;
         let up = edge_speed(p_y - rows_top);
         let down = edge_speed(300.0 - p_y);
         assert!(down - up < 0.0);
+    }
+
+    #[test]
+    fn scroll_offset_clamps_to_max_rows_scroll() {
+        let max_scroll = 100.0_f32;
+        let current = 99.0_f32;
+        let next = (current + 50.0).clamp(0.0, max_scroll);
+        assert!((next - max_scroll).abs() < f32::EPSILON);
+        assert!(next > current);
+        let at_bottom = (max_scroll + 5.0).clamp(0.0, max_scroll);
+        assert_eq!(at_bottom, max_scroll);
+        assert!((at_bottom - max_scroll).abs() <= 0.01, "no pan request at bottom");
     }
 }

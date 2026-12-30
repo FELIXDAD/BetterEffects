@@ -530,6 +530,8 @@ pub struct TimelinePanel {
     /// The rows' scroll offset last frame, and the one a pan asks for.
     rows_offset: f32,
     pan_rows: Option<f32>,
+    /// Largest vertical row scroll offset that keeps the bottom row in view.
+    max_rows_scroll: f32,
     drag: Option<Drag>,
     switch_drag: Option<switches::SwitchDrag>,
     key_sweep: Option<switches::Sweep>,
@@ -2200,6 +2202,7 @@ impl TimelinePanel {
         });
         session.lock().timeline_hover = hovered_layer;
         self.rows_offset = scrolled.state.offset.y;
+        self.max_rows_scroll = (rows.len() as f32 * ROW_H - body.height() - 2.0).max(0.0);
 
         // A shared project: the layers others selected and the properties
         // they edit, outlined in their colors with their names.
