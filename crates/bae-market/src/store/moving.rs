@@ -165,8 +165,23 @@ pub(super) fn interrupted(root: &Path) -> Option<(String, PathBuf)> {
 pub(super) fn recover(root: &Path) -> io::Result<()> {
     let journal = root.join(JOURNAL);
     if journal.try_exists()? {
-        let plan: Move = serde_json::from_slice(&fs::read(journal)?)?;
-        plan.restore(root, &mut |a, b| fs::rename(a, b))?;
+        let plan = fs::read(&journal)
+            .and_then(|bytes| serde_json::from_slice::<Move>(&bytes).map_err(Into::into));
+        match plan {
+            Ok(plan) => plan.restore(root, &mut |a, b| fs::rename(a, b))?,
+            Err(error) => {
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos();
+                let saved = root.join(format!(".moving-bad-{stamp}.json"));
+                fs::rename(journal, &saved)?;
+                tracing::warn!(
+                    "unreadable move journal saved as {}: {error}",
+                    saved.display()
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -176,6 +191,25 @@ mod tests {
     use super::*;
     use crate::Store;
     use bae_platform::AppDirs;
+
+    #[test]
+    fn a_broken_journal_is_preserved_and_does_not_block_the_next_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under_root(temp.path());
+        let root = &dirs.user_plugins;
+        fs::create_dir_all(root).unwrap();
+        fs::write(root.join(JOURNAL), b"{unfinished").unwrap();
+        let store = Store::new(&dirs);
+        store.enable("com.example.other", false).unwrap();
+        store.enable("com.example.other", true).unwrap();
+        assert!(!root.join(JOURNAL).exists());
+        let saved = fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .find(|f| f.file_name().to_string_lossy().starts_with(".moving-bad-"))
+            .unwrap();
+        assert_eq!(fs::read(saved.path()).unwrap(), b"{unfinished");
+    }
 
     #[test]
     fn failed_move_and_failed_return_keep_every_file_until_recovery() {
