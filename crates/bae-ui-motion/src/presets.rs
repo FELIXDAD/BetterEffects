@@ -181,28 +181,6 @@ fn effect_of(path: &Path) -> Option<String> {
     }
 }
 
-/// Whether of a file in a cloud folder (OneDrive, iCloud Drive) only the name
-/// is here: reading any of it fetches all of it.
-fn is_away(meta: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt as _;
-        // FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN and _RECALL_ON_DATA_ACCESS.
-        meta.file_attributes() & (0x1000 | 0x4_0000 | 0x40_0000) != 0
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::macos::fs::MetadataExt as _;
-        // SF_DATALESS.
-        meta.st_flags() & 0x4000_0000 != 0
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        let _ = meta;
-        false
-    }
-}
-
 /// A preset file the panel lists. What it holds is read when it is used:
 /// After Effects' own presets alone are hundreds of megabytes.
 #[derive(Clone, Debug)]
@@ -434,7 +412,7 @@ impl PresetIndex {
             previous.iter().map(|e| (&*e.path, e)).collect();
         let entries = presets.into_iter().map(|(folder, name, path)| {
             let meta = std::fs::metadata(&path).ok();
-            let away = meta.as_ref().is_some_and(is_away);
+            let away = meta.as_ref().is_some_and(bae_platform::disk::is_away);
             let stamp = meta.and_then(|m| Some((m.modified().ok()?, m.len(), away)));
             if stamp.is_some()
                 && let Some(entry) = known.get(path.as_path()).filter(|e| e.stamp == stamp)

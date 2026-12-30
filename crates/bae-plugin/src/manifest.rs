@@ -1773,10 +1773,19 @@ impl Validator {
                 expr(self, "output width", w);
                 expr(self, "output height", h);
             }
-            if style == ShaderStyle::Pixel
-                && (roi.whole_input || roi.margin_sources().iter().any(Option::is_some))
-            {
-                self.err("pixel-style effects read only their own pixel; remove the read margins or use style = \"compute\"");
+            if style == ShaderStyle::Pixel {
+                let margins = roi.margin_sources().iter().any(Option::is_some);
+                let remove = match (roi.whole_input, margins) {
+                    (true, true) => Some("whole_input and the read margins"),
+                    (true, false) => Some("whole_input"),
+                    (false, true) => Some("the read margins"),
+                    (false, false) => None,
+                };
+                if let Some(remove) = remove {
+                    self.err(format!(
+                        "pixel-style effects read only their own pixel; remove {remove} or use style = \"compute\""
+                    ));
+                }
             }
         }
         if e.class == EffectClass::Transition && style == ShaderStyle::Pixel {
