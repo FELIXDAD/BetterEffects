@@ -212,9 +212,12 @@ impl std::fmt::Debug for MappedFrame {
 
 impl MappedFrame {
     #[cfg(feature = "media")]
-    fn write_to(self, encoder: &mut dyn bae_media::Encoder) -> Result<Duration, RenderError> {
-        #[cfg(target_os = "macos")]
-        {
+    fn write_to(
+        self,
+        encoder: &mut dyn bae_media::Encoder,
+        borrow_rows: bool,
+    ) -> Result<Duration, RenderError> {
+        if borrow_rows {
             let staging = self.staging.as_ref().expect("present until consumed");
             let view = staging
                 .buffer
@@ -230,7 +233,7 @@ impl MappedFrame {
                 )
                 .map_err(media_error)?
             {
-                // The encoder consumed shared Metal storage directly.
+                // The encoder consumed the view before the buffer was unmapped.
                 return Ok(Duration::ZERO);
             }
         }
@@ -820,6 +823,8 @@ impl EncoderThread {
             .spawn(move || {
                 let mut copy = Duration::ZERO;
                 let mut written: Option<bae_media::EncodeOutput> = None;
+                let borrow_rows = cfg!(target_os = "macos")
+                    || encoder.settings().codec == bae_media::VideoCodec::Installed;
                 for (index, mapped) in receiver.iter().enumerate() {
                     // A full movie segment: the frame starts the next file.
                     if let Some(next) = segments.as_mut().and_then(|s| s.next_after(&*encoder)) {
@@ -832,7 +837,7 @@ impl EncoderThread {
                         Some(track) => track.push_ahead_of(index, &mut *encoder),
                         None => Ok(()),
                     }
-                    .and_then(|()| mapped.write_to(&mut *encoder))
+                    .and_then(|()| mapped.write_to(&mut *encoder, borrow_rows))
                     .map(|elapsed| copy += elapsed);
                     if let Err(error) = pushed {
                         // Wait for the frames before this one; keep them.
@@ -3194,6 +3199,108 @@ fn export_continuous(
         stopped,
         no_constant_bit_rate: written.no_constant_bit_rate,
     })
+}
+
+#[cfg(all(test, feature = "media"))]
+mod writer_tests {
+    use super::*;
+    use bae_media::{
+        AlphaMode, CpuFrame, EncodeOutput, EncodeSettings, Encoder, MediaError, PixelFormat,
+        VideoCodec,
+    };
+
+    struct Borrowed(EncodeSettings, u64);
+
+    impl Encoder for Borrowed {
+        fn settings(&self) -> &EncodeSettings {
+            &self.0
+        }
+
+        fn push_mapped_rows(
+            &mut self,
+            format: PixelFormat,
+            alpha: AlphaMode,
+            size: [u32; 2],
+            stride: usize,
+            bytes: &[u8],
+        ) -> Result<bool, MediaError> {
+            assert_eq!(format, PixelFormat::Rgba8);
+            assert_eq!(alpha, AlphaMode::Straight);
+            assert_eq!((size, stride), ([3, 2], 256));
+            assert_eq!(bytes[11], 37);
+            assert_eq!(bytes[stride], 19);
+            self.1 += 1;
+            Ok(true)
+        }
+
+        fn push_frame(&mut self, _: &CpuFrame) -> Result<(), MediaError> {
+            panic!("a second, tightly packed frame was allocated")
+        }
+
+        fn frames_written(&self) -> u64 {
+            self.1
+        }
+
+        fn finish(self: Box<Self>) -> Result<EncodeOutput, MediaError> {
+            Ok(EncodeOutput {
+                frames: self.1,
+                ..Default::default()
+            })
+        }
+
+        fn abort(self: Box<Self>) {}
+    }
+
+    #[test]
+    fn installed_movie_writer_borrows_and_returns_padded_gpu_rows() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let buffer = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 512,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut rows = [0; 512];
+        rows[11] = 37;
+        rows[256] = 19;
+        gpu.queue().write_buffer(&buffer, 0, &rows);
+        gpu.queue().submit([]);
+        let (mapped, ready) = std::sync::mpsc::channel();
+        buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+            mapped.send(result).unwrap()
+        });
+        gpu.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        ready.try_recv().unwrap().unwrap();
+        let (recycle, returned) = std::sync::mpsc::channel();
+        let frame = MappedFrame {
+            staging: Some(Staging { buffer, size: 512 }),
+            recycle,
+            padded_bytes_per_row: 256,
+            width: 3,
+            height: 2,
+            format: ReadbackFormat::Rgba8,
+            alpha: OutputAlpha::Straight,
+            tag: 0,
+            wait: Duration::ZERO,
+        };
+        let settings = EncodeSettings::new(
+            "test.mov",
+            VideoCodec::Installed,
+            3,
+            2,
+            bae_model::FrameRate::FPS_24,
+        );
+        let mut thread = EncoderThread::spawn(Box::new(Borrowed(settings, 0)), None, None).unwrap();
+        thread.push(frame).unwrap();
+        let result = thread.finish().unwrap();
+        assert_eq!(result.output.frames, 1);
+        assert_eq!(result.copy, Duration::ZERO);
+        assert_eq!(returned.try_recv().unwrap().size, 512);
+    }
 }
 
 #[cfg(test)]
