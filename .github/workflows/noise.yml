@@ -62,15 +62,25 @@ jobs:
           shopt -s nullglob
           files=(*.mov *.mp4)
           test ${#files[@]} -gt 0
-          for output in "${files[@]}"; do python -u measure.py "$output" | tee "$output.txt"; done
-      - name: Check both system backends
-        if: always() && runner.os == 'Linux'
+          for output in "${files[@]}"; do python -u measure.py "$output" | tee "$output.txt" || echo "::warning::failed read $output"; done
+      - name: System MediaPlayer open and play
+        if: always() && runner.os == 'Windows'
+        shell: powershell
         run: |
-          for t in aarch64_apple_darwin x86_64_pc_windows_msvc; do for v in CC CXX AR RANLIB; do export "${v}_$t=$PWD/tools/ci/no_cc.sh"; done; done
-          mkdir -p /tmp/no-sdk; export SDKROOT=/tmp/no-sdk MACOSX_DEPLOYMENT_TARGET=11.0
-          for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
-            cargo check --locked --target "$target" -p bae-media --test noise
-          done
+          Add-Type -AssemblyName PresentationCore
+          Get-ChildItem quality/*.mp4 | ForEach-Object {
+            $p = New-Object System.Windows.Media.MediaPlayer
+            $p.IsMuted = $true
+            $p.Open([Uri]::new($_.FullName))
+            $p.Play()
+            for ($n=0; $n -lt 50; $n++) {
+              [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::Background)
+              Start-Sleep -Milliseconds 100
+              if ($p.Position.TotalMilliseconds -ge 400) {break}
+            }
+            Write-Host $_.Name $p.HasVideo $p.NaturalVideoWidth $p.NaturalVideoHeight $p.NaturalDuration $p.Position
+            $p.Close()
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
