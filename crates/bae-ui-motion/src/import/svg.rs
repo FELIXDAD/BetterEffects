@@ -173,12 +173,9 @@ fn parse(xml: &str, name: &str, skipped: &mut BTreeSet<String>) -> Result<Artboa
             }
         })
     };
-    let [x, y, w, h] = match bounds.as_slice() {
-        [] => [0., 0., dim("width", 300.), dim("height", 150.)],
-        [x, y, w, h] => [*x, *y, *w, *h],
-        _ => return Err(BAD),
-    };
-    let (a, b) = (dim("width", w).max(1.), dim("height", h).max(1.));
+    let a = dim("width", bounds.get(2).copied().unwrap_or(300.)).max(1.);
+    let b = dim("height", bounds.get(3).copied().unwrap_or(150.)).max(1.);
+    let [x, y, w, h] = bounds.try_into().unwrap_or([0., 0., a, b]);
     if a.max(b) > 30000. {
         return Err(LARGE);
     }
@@ -327,8 +324,8 @@ fn svg_limits_and_references() {
     let xml = "<svg viewBox='0 0 20 10' width='40' height='20'><style>.a{fill:url(#l);stroke:url(#r)}</style>
     <defs><linearGradient id='l'><stop/><stop offset='1' stop-color='red'/></linearGradient>
     <radialGradient id='r'><stop/><stop offset='1' stop-color='blue'/></radialGradient>
-    <rect id='p' class='a' width='10' height='6'/></defs>
-    <use href='#p' x='4'/><text>skip</text><script/><use href='outside.svg#p'/></svg>";
+    <rect id='p' class='a' width='10' height='6'/><clipPath id='crop'><circle r='6'/></clipPath></defs>
+    <g clip-path='url(#crop)'><use href='#p' x='4'/></g><text>skip</text><script/><use href='outside.svg#p'/></svg>";
     let board = parse(xml, "test", &mut skipped).unwrap();
     assert_eq!(board.size, [40., 20.]);
     assert!(
@@ -341,6 +338,8 @@ fn svg_limits_and_references() {
         ..Default::default()
     };
     let plan = plan_import(&doc, &bae_model::Stage::new(), &ImportOptions::default()).unwrap();
+    let steps = &plan.batch.commands;
+    assert!(steps.iter().any(|c| c.params["prim_type"] == "Mask"));
     assert_eq!(plan.report.paths, 1);
     assert_eq!(plan.report.shape_layers, 1);
 }
@@ -370,13 +369,8 @@ fn svg_icon_library() {
 
 #[test]
 fn svg_styles_and_partial_import() {
-    for s in [
-        "aliceblue",
-        "#f807",
-        "#aabbcc77",
-        "rgba(0,0,20,0.1)",
-        "hsl(80 50% 30% / .7)",
-    ] {
+    let colors = "aliceblue;#f807;#aabbcc77;rgba(0,0,20,0.1);hsl(80 50% 30% / .7)";
+    for s in colors.split(';') {
         assert!(color(s).is_ok(), "{s}");
     }
     let mut skipped = BTreeSet::new();
