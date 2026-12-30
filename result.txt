@@ -1,0 +1,16 @@
+win-b: of b50ec5043e2d4160bd34f417fb4a2fa5a8a6bf5f (tmp: train 355 of b1197e447966b0c0b109867d70483805bdcf604e), 12:54 UTC
+RED 101 282s clippy
+error: called `Iterator::last` on a `DoubleEndedIterator`; this will needlessly iterate the entire iterator
+  --> crates\bae-render\src\png_out.rs:54:34
+   |
+54 |     Ok((info.width, info.height, note.last()))
+   |                                  ^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#double_ended_iterator_last
+   = note: `-D clippy::double-ended-iterator-last` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::double_ended_iterator_last)]`
+help: try
+--
+error: could not compile `bae-render` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+win-b: done, 7 minutes, 13:02 UTC
