@@ -1,0 +1,5 @@
+# limit 2400
+l | -p bae-agent --test command_schemas
+b m | -p bae-effects --lib -- each_packed_definition_supplies_the_registered_controls_in_order
+b m | -p bae-effects --test registries --test effect_names
+b | -p bae-media --lib -- h264_high_keeps_the_first_and_last_presentation_times
