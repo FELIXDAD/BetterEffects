@@ -94,6 +94,13 @@ pub struct Menu {
 /// The menus of all, and how often they were others.
 static MENUS: Mutex<(u64, Vec<Menu>)> = Mutex::new((0, Vec::new()));
 
+static MENU_CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// One pending refresh for the native menu bar, including state-only changes.
+pub fn take_menu_change() -> bool {
+    MENU_CHANGED.swap(false, Ordering::AcqRel)
+}
+
 /// The commands of plug-ins in the menus, with a number that changes when they do: not when
 /// one can be chosen or is checked ([`state`]).
 pub fn menus() -> (u64, Vec<Menu>) {
@@ -599,6 +606,36 @@ impl Serves for Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_menu_changes_ask_for_one_refresh_without_rebuilding_the_menu() {
+        let plugin = Path::new("idle-menu.aex");
+        let mut item = MenuCommand {
+            id: 7,
+            name: "Idle command".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        show(plugin, vec![item.clone()]);
+        let number = menus_number();
+        let _ = take_menu_change();
+        item.enabled = false;
+        show(plugin, vec![item.clone()]);
+        assert!(take_menu_change());
+        assert_eq!(state(plugin, item.id), (false, false));
+        show(plugin, vec![item.clone()]);
+        assert!(!take_menu_change());
+        item.enabled = true;
+        show(plugin, vec![item.clone()]);
+        item.checked = true;
+        show(plugin, vec![item.clone()]);
+        assert!(take_menu_change());
+        assert!(!take_menu_change());
+        assert_eq!(state(plugin, item.id), (true, true));
+        assert_eq!(menus_number(), number);
+        show(plugin, Vec::new());
+        assert!(take_menu_change());
+    }
 
     /// One is started to see what it asks for, then only if it asks for idle time, and not
     /// one that crashes every time.
