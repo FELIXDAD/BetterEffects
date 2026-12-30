@@ -1840,6 +1840,8 @@ pub enum LayerDetail {
 pub enum RunnerError {
     /// The runner could not be started.
     Start(String),
+    /// A hidden discovery process would run the startup script twice.
+    NeedsStartupScript,
     /// The runner exited (the plug-in crashed) or did not answer in time;
     /// it has been stopped.
     Crashed(String),
@@ -1921,6 +1923,10 @@ impl std::fmt::Display for RunnerError {
                 write!(f, "the plug-in opened a window; it starts again to show it")
             }
             RunnerError::Superseded => write!(f, "the preview has moved on"),
+            RunnerError::NeedsStartupScript => write!(
+                f,
+                "the plug-in needs its regular process to run a startup script"
+            ),
             RunnerError::Abandoned => write!(
                 f,
                 "the frame was no longer wanted; the plug-in working on it was stopped"
@@ -3213,13 +3219,46 @@ impl Runner {
     /// Starts the general plug-in `plugin` as one that stays, `owner` BAE's main window on
     /// Windows.
     pub fn stay(&mut self, plugin: &Path, owner: usize) -> Result<Stays, RunnerError> {
-        let request = Request::Stay {
+        self.stay_with_scripts(plugin, owner, |_| {
+            (Err("BAE runs no scripts here".into()), 0)
+        })
+    }
+
+    /// As [`Self::stay`], also answering scripts during the entry point, before
+    /// a [`crate::stay::Resident`] can serve the plug-in. Only time spent waiting
+    /// for the plug-in counts towards its startup timeout.
+    pub fn stay_with_scripts(
+        &mut self,
+        plugin: &Path,
+        owner: usize,
+        mut script: impl FnMut(&PluginScript) -> ScriptOutcome,
+    ) -> Result<Stays, RunnerError> {
+        let mut request = Request::Stay {
             plugin: plugin.to_owned(),
             owner,
         };
-        match self.exchange(&request, self.load_timeout)? {
-            Reply::Stays(stays) => Ok(stays),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        let mut left = self.load_timeout;
+        loop {
+            let start = std::time::Instant::now();
+            match self.exchange(&request, left)? {
+                Reply::Stays(stays) => return Ok(stays),
+                Reply::Script(asked) => {
+                    if self.is_unseen() {
+                        // Discovery may be followed by a second, visible start.
+                        // Run the script only in the latter process. This
+                        // runner is waiting for an answer it will never get.
+                        self.stop("restarting before a startup script".into());
+                        return Err(RunnerError::NeedsStartupScript);
+                    }
+                    left = left.saturating_sub(start.elapsed());
+                    if left.is_zero() {
+                        return Err(self.not_answering(self.load_timeout));
+                    }
+                    let (result, stamp) = script(&asked);
+                    request = Request::ScriptDone { result, stamp };
+                }
+                other => return Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            }
         }
     }
 
