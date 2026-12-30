@@ -1,0 +1,14 @@
+# limit 2400
+l | -p bae-agent --test command_schemas
+b m | -p bae-shell --lib -- a_due_auto_save_does_not_start_while_the_project_is_being_saved aep_saves_on_the_worker_and_later_edits_stay_dirty another_save_queues_while_aep_save_as_holds_close_and_open save_as_25_keeps_that_version_until_the_next_save_as ae_copies_run_in_order_without_adopting_the_file_or_clearing_edits a_late_ae_question_reports_which_file_was_not_saved a_save_note_that_reports_success_needs_no_second_confirmation a_save_confirmation_fades_in_two_seconds
+b m | -p bae-host --lib -- a_new_effect_must_not_claim_to_have_kept_private_data an_unanswered_state_request_is_not_repeated_for_every_layer desktop_ae_copy_does_not_replace_a_late_arrival save_25_only_asks_about_new_omissions_and_preserves_the_26_source unreadable_render_queue_
+b m | -p bae-interop-ae --test update_aep -- a_read_only_ae_project_stays_intact_in_a_writable_folder
+b m | -p bae-model --lib -- read::tests::
+b m | -p bae-motion --test commands -- unprecompose_
+b m | -p bae-ui --lib -- tall_popups_stay_inside_main_and_floating_windows wheel_reaches_the_last_menu_row_at_150_percent
+b m | -p bae-render --lib -- immediate_retry_discards_the_sample_taken_before_releasing_gpu_memory
+b m | -p bae-aex-host --lib -- camera_input_directory_is_inside_the_installed_application
+b m | -p bae-effects --test color_3 -- camera_input_lut_matches_the_same_cube_chosen_by_hand
+b m | -p bae-ui-motion --lib -- composition_shortcuts_reach_timeline_and_effect_controls_but_not_project items_dropped_on_new_folder_select_just_the_folder key_marquee_scrolls_ unprecompose_ blend_dropdown_
+b m | -p bae-motion --test items -- dropped_items_move_to_a_new_folder_and_undo_together
+b m | -p bae-media --test images -- heif_and_avif_use_still_readers radiance_xyze_uses_xyz_primaries
