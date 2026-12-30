@@ -415,6 +415,28 @@ pub fn registered_name(match_name: &str) -> &str {
     }
 }
 
+/// The effects on sound that plug-ins bring, and whether each makes sound where there is none.
+static SOUND: std::sync::RwLock<std::collections::BTreeMap<String, bool>> =
+    std::sync::RwLock::new(std::collections::BTreeMap::new());
+
+/// `match_name`, a plug-in's, changes the sound of a layer; `makes`: also of one that has none.
+pub fn note_sound_effect(match_name: &str, makes: bool) {
+    let mut all = SOUND.write().unwrap_or_else(|e| e.into_inner());
+    all.insert(registered_name(match_name).to_owned(), makes);
+}
+
+/// Whether `match_name` is an effect on sound that a plug-in brings.
+pub fn is_plugin_sound_effect(match_name: &str) -> bool {
+    let all = SOUND.read().unwrap_or_else(|e| e.into_inner());
+    all.contains_key(registered_name(match_name))
+}
+
+/// Whether a layer without sound has one with the effect `match_name` on it.
+pub fn makes_sound(match_name: &str) -> bool {
+    let all = SOUND.read().unwrap_or_else(|e| e.into_inner());
+    match_name == "ADBE Aud Tone" || all.get(registered_name(match_name)) == Some(&true)
+}
+
 /// Those of `names`, what effects are registered as, that an AE project knows
 /// as `match_name`: `<plug-in>/<effect>` can be longer than AE has room for
 /// ([`ae_name`]), and what an .aep has left of it names the effect there, in a

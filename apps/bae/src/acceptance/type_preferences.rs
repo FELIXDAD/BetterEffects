@@ -256,3 +256,62 @@ fn a_packages_own_fonts_are_not_missing() {
     };
     assert!(!warned.contains(&own), "{warned}");
 }
+
+#[test]
+fn font_picker_typing_filters_the_open_list_and_escape_restores_the_field() {
+    let _list = font_list();
+    let mut h = gui();
+    key(&mut h, Modifiers::COMMAND, Key::Num6);
+    let name = "Set the font family";
+    let before = h.get_by_label(name).value();
+    h.get_by_label(name).click();
+    settle(&mut h);
+    assert!(h.ctx.text_edit_focused());
+    type_text(&mut h, "BaeAbsentFamily12345");
+    assert_eq!(
+        h.get_by_label(name).value().as_deref(),
+        Some("BaeAbsentFamily12345")
+    );
+    assert!(find_text(&h, "No matching fonts").is_some());
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(h.get_by_label(name).value(), before);
+    assert!(!h.ctx.text_edit_focused());
+}
+
+#[test]
+fn font_picker_favorites_filter_and_enter_apply_the_chosen_family() {
+    let _list = font_list();
+    let mut fonts = bae_text::FontSystem::new();
+    let families = fonts.families();
+    let [first, second, ..] = families.as_slice() else {
+        return;
+    };
+    let mut h = gui();
+    key(&mut h, Modifiers::COMMAND, Key::Num6);
+    h.get_by_label("Set the font family").click();
+    settle(&mut h);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    let button = egui::accesskit::Role::Button;
+    while h
+        .query_all_by_role_and_label(button, second)
+        .next()
+        .is_none()
+    {
+        assert!(std::time::Instant::now() < deadline);
+        settle(&mut h);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    h.get_by_label(&format!("Add to Favorites: {second}"))
+        .click();
+    settle(&mut h);
+    assert!(find_text(&h, "Favorite Fonts").is_some());
+    h.get_by_label("Show Favorite Fonts Only").click();
+    settle(&mut h);
+    assert_eq!(h.query_all_by_role_and_label(button, first).count(), 0);
+    assert_eq!(h.query_all_by_role_and_label(button, second).count(), 1);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(
+        h.get_by_label("Set the font family").value().as_deref(),
+        Some(second.as_str())
+    );
+}

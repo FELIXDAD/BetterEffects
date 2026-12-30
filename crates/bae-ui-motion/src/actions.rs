@@ -5210,7 +5210,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 let Some(l) = query::owning_layer(stage, &e.prim) else {
                     continue;
                 };
-                if !selected.is_empty() && !selected.contains(&l) {
+                // (Those of the comps in it are not in its Timeline.)
+                let here = query::owning_comp(stage, &l).as_ref() == Some(&info.path);
+                if !here || !selected.is_empty() && !selected.contains(&l) {
                     continue;
                 }
                 let prop = (e.prim, e.attr);

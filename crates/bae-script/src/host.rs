@@ -48,8 +48,8 @@ pub(crate) struct RunState<'a, 'e, 't> {
     pub selected_keys: Vec<bae_motion::keys::KeyRef>,
     /// The run changed the selection: the view gets it when the run ends.
     pub selection_changed: bool,
-    /// The installed effects (`app.effects`).
-    pub effect_defs: Option<std::sync::Arc<bae_app::Registry<bae_model::EffectDef>>>,
+    /// The installed effects (`app.effects`), those of plug-ins still to be read included.
+    pub installed: Option<bae_app::InstalledEffects>,
     /// The comp `comp.openInViewer()` opened (`app.project.activeItem`).
     pub opened: Option<PrimPath>,
     /// Where the comp that was open when the run began is, once something moved.
@@ -561,10 +561,15 @@ fn ae_item(stage: &Stage, path: &PrimPath) -> Json {
     let Some(v) = stage.prim(path) else {
         return Json::Null;
     };
+    let name = if v.is_a(&PrimType::TEXT_ANIMATOR) {
+        bae_motion::text_animators::shown_name(stage, path)
+    } else {
+        query::display_name(&v)
+    };
     json!({
         "path": path,
         "type": v.prim_type().map(PrimType::as_str),
-        "name": query::display_name(&v),
+        "name": name,
         "matchName": ae_item_name(stage, path),
         "attrs": v.attr_names(),
     })
@@ -1713,6 +1718,17 @@ impl RunState<'_, '_, '_> {
         Ok(out)
     }
 
+    /// The name a script reads of the effect `v`, in the language of the app
+    /// while nobody renamed it (AE), and the others it can ask for it by.
+    fn effect_names(&self, match_name: &str, v: &PrimView<'_>) -> (String, Vec<String>) {
+        let chinese = self.application.is_some_and(|a| a.locale() == "zh_CN");
+        let name = query::display_name(v);
+        let mut all = bae_anim::effect_names(match_name, &name);
+        let shown = all.iter().position(|(_, zh)| *zh == chinese);
+        let (shown, _) = all.remove(shown.unwrap_or(0));
+        (shown, all.into_iter().map(|(name, _)| name).collect())
+    }
+
     fn effect(&self, path: &PrimPath) -> R {
         let stage = self.stage();
         let v = view(stage, path)?;
@@ -1721,6 +1737,7 @@ impl RunState<'_, '_, '_> {
             .and_then(|m| m.as_str())
             .unwrap_or_default()
             .to_owned();
+        let zh = bae_anim::chinese_param_names(&match_name);
         let params: Vec<Json> = match self.definition(&v) {
             // As AE numbers them (and expressions do): without BAE's own
             // helpers, the Input Stage menu beside a layer parameter.
@@ -1729,8 +1746,10 @@ impl RunState<'_, '_, '_> {
                 .iter()
                 .filter(|p| def.plugin.is_some() || p.match_name.is_some() || !p.flags.hidden)
                 .map(|p| {
+                    let zh = zh.iter().find(|(id, _)| *id == p.id);
                     json!({
                         "name": p.name,
+                        "zh": zh.map(|(_, name)| name),
                         "matchName": p.match_name,
                         "attr": bae_model::effect::param_attr(p.id),
                         "range": param_range(&p.kind),
@@ -1755,7 +1774,7 @@ impl RunState<'_, '_, '_> {
             }
         };
         Ok(json!({
-            "name": query::display_name(&v),
+            "name": self.effect_names(&match_name, &v).0,
             "matchName": match_name,
             "enabled": bool_attr(&v, "enabled", true),
             "params": params,
@@ -2605,22 +2624,25 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             })
         }
         // (The members asked for: [`parts`].)
-        "effects" | "masks" => {
-            let ty = match method {
-                "effects" => PrimType::EFFECT,
-                _ => PrimType::MASK,
-            };
+        "effects" => {
+            let folder = path(args, "path")?.child(method).map_err(|e| e.to_string())?;
+            let all = s.stage().children_of_type(&folder, &PrimType::EFFECT);
+            Ok(parts(args, &all, |p| p, |p| {
+                let Some(v) = s.stage().prim(p) else {
+                    return json!({ "path": p });
+                };
+                let match_name = v.value("match_name").and_then(Value::as_str);
+                let (name, also) = s.effect_names(match_name.unwrap_or_default(), &v);
+                json!({ "path": p, "name": name, "also": also, "matchName": match_name })
+            }))
+        }
+        "masks" => {
             let folder = path(args, "path")?.child(method).map_err(|e| e.to_string())?;
             let stage = s.stage();
-            let all = stage.children_of_type(&folder, &ty);
+            let all = stage.children_of_type(&folder, &PrimType::MASK);
             Ok(parts(args, &all, |p| p, |p| {
-                let v = stage.prim(p);
-                let match_name = v.as_ref().and_then(|v| v.value("match_name")?.as_str());
-                json!({
-                    "path": p,
-                    "name": v.as_ref().map(query::display_name),
-                    "matchName": match_name,
-                })
+                let name = stage.prim(p).map(|v| query::display_name(&v));
+                json!({ "path": p, "name": name })
             }))
         }
         // A layer's motion trackers, and the points of one.
@@ -2675,15 +2697,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             Ok(parts(args, &all, |p| p, |p| ae_item(stage, p)))
         }
         // `app.effects`: AE's list of installed effects.
-        "effectList" => Ok(Json::Array(s.effect_defs.as_ref().map_or_else(Vec::new, |defs| {
-            defs.snapshot()
-                .iter()
-                .map(|e| {
-                    let d = e.item();
-                    json!({"displayName": d.name, "matchName": d.match_name, "category": d.category, "version": ""})
-                })
-                .collect()
-        }))),
+        "effectList" => {
+            let all = s.installed.as_ref().map(|all| all.all(crate::FOUND_WITHIN));
+            let said = |e: bae_app::InstalledEffect| json!({"displayName": e.name, "matchName": e.match_name, "category": e.category, "version": ""});
+            Ok(all.unwrap_or_default().into_iter().map(said).collect())
+        }
         // The least and greatest number a property's values can be, `null`
         // where there is no limit ([`bae_anim::value_range`]).
         "range" => {
@@ -2698,6 +2716,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
                 None => None,
             };
             Ok(range.map_or(Json::Null, |(min, max)| json!([min, max])))
+        }
+        // Whether a font of the text layer has the axis: an animator can have it then.
+        "hasFontAxis" => {
+            let (layer, tag) = (path(args, "layer")?, string(args, "tag")?);
+            Ok(bae_motion::text_animators::has_axis(s.stage(), &layer, &tag).into())
         }
         // The AE properties of a prim type: matchName paths and attributes.
         "aeProps" => {
@@ -2714,13 +2737,14 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let layer = path(args, "layer")?;
             let folder = layer.child(bae_motion::text_animators::ANIMATORS).map_err(|e| e.to_string())?;
             let n = bae_motion::text_animators::animators_of(s.stage(), &layer).len() + 1;
-            let name = query::unique_child_name(s.stage(), &folder, &format!("animator_{n}"));
-            let created = s.invoke("text.create_animator", json!({"layer": layer, "name": name}))?;
+            let name = bae_motion::text_animators::next_name(s.stage(), &layer);
+            let segment = query::unique_child_name(s.stage(), &folder, &format!("animator_{n}"));
+            let created = s.invoke("text.create_animator", json!({"layer": layer, "name": segment}))?;
             let animator = PrimPath::new(created["path"].as_str().ok_or("no animator")?).map_err(|e| e.to_string())?;
             for selector in bae_motion::text_animators::selectors_of(s.stage(), &animator) {
                 s.invoke("prim.delete", json!({"path": selector}))?;
             }
-            s.invoke("attr.set", json!({"path": animator, "attr": "name", "value": {"type": "string", "value": format!("Animator {n}")}}))?;
+            s.invoke("attr.set", json!({"path": animator, "attr": "name", "value": {"type": "string", "value": name}}))?;
             Ok(json!(animator))
         }
         "addKey" => s.add_key(args),
@@ -2863,7 +2887,10 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
         ),
         "knowsEffect" => {
             let name = string(args, "matchName")?;
-            Ok(json!((s.env.effects)(&name).is_some() || s.pseudo_effect(&name).is_some()))
+            // (A plug-in is not read for the question.)
+            let waiting = s.installed.as_ref().map_or_else(Vec::new, |all| all.waiting());
+            let waits = waiting.iter().any(|e| crate::is_called(e, &name));
+            Ok(json!(waits || (s.env.effects)(&name).is_some() || s.pseudo_effect(&name).is_some()))
         }
         "applyEffect" => {
             let name = string(args, "matchName")?;
@@ -2922,7 +2949,17 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if layers.is_empty() {
                 params["new_layer"] = json!({ "comp": comp });
             }
+            params["selected"] = json!(s.selected_groups);
             let out = s.invoke("effect.apply_preset", params)?;
+            // The new effects are what is selected on the layers (AE).
+            if !preset.effects.is_empty() {
+                let on = |p: &PrimPath| layers.iter().any(|l| l.is_ancestor_of(p));
+                s.selected_groups.retain(|p| !on(p));
+                let effects = out["effects"].as_array().into_iter().flatten();
+                let effects = effects.filter_map(|e| PrimPath::new(e.as_str()?).ok());
+                s.selected_groups.extend(effects);
+                s.selection_changed = true;
+            }
             // The layer it made is the selected one.
             if let Some(new) = out["layers"][0].as_str().filter(|_| layers.is_empty()) {
                 s.select_only(PrimPath::new(new).map_err(|e| e.to_string())?);

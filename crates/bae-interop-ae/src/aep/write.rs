@@ -29,7 +29,7 @@ use definitions::Definitions;
 pub use check::{NotWritable, Unwritable, unread, unwritable};
 pub use effects::{EffectDefs, missing_ae_params};
 pub(super) use effects::{new_state, on_own_layer, with_aes_kind};
-pub use leave_out::{unwritable_as_before, without_unwritable};
+pub use leave_out::{Fitted, fitted, without_unwritable};
 pub(super) use property::FONT_AXIS;
 pub(super) use streams::font_axis_name;
 pub(super) use text::fingerprint;

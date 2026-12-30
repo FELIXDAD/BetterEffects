@@ -229,6 +229,12 @@ fn prepare_codec(codec: objc2_core_media::CMVideoCodecType) -> Result<(), String
             std::ptr::null_mut(),
             NonNull::from(&mut raw),
         );
+        if codec == objc2_core_media::kCMVideoCodecType_HEVC
+            && created == objc2_video_toolbox::kVTCouldNotFindVideoEncoderErr
+        {
+            HEVC_MISSING.store(true, std::sync::atomic::Ordering::Relaxed);
+            bae_gpu::warm_up::request_redraw();
+        }
         let Some(ptr) = NonNull::new(raw) else {
             return Err(format!("VTCompressionSessionCreate({codec:#x}): {created}"));
         };
@@ -251,6 +257,15 @@ fn prepare_codec(codec: objc2_core_media::CMVideoCodecType) -> Result<(), String
 /// Encoder format for QuickTime / MPEG-4 movies through AVFoundation.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AvWriterFormat;
+
+static HEVC_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+impl AvWriterFormat {
+    /// Only a missing encoder disables HEVC. A busy encoder may recover.
+    pub fn hevc_encoder_missing() -> bool {
+        HEVC_MISSING.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
 
 impl EncoderFormat for AvWriterFormat {
     fn id(&self) -> &str {

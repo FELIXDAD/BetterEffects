@@ -46,7 +46,7 @@ impl Scene {
         };
         let stage = self.h.state().doc.stage().reading_copy();
         let asked = std::thread::spawn(move || {
-            let no_window = || unreachable!("a quiet question draws nothing");
+            let no_window = || None;
             dialog::run(&stage, request, 0, |_| {}, no_window, None)
         });
         while !asked.is_finished() {

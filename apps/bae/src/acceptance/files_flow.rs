@@ -129,7 +129,11 @@ fn save_as_bae_and_baez_round_trip_exactly() {
     no_surprises(&h);
     assert!(bae.is_file(), "{} not written", bae.display());
     assert_eq!(h.state().doc.location(), Some(bae.as_path()));
-    assert_eq!(title(&h), "BAE - 动画 工程 v1.2.bae", "mark not cleared");
+    assert_eq!(
+        title(&h),
+        format!("BAE {} - 动画 工程 v1.2.bae", bae_platform::VERSION),
+        "mark not cleared"
+    );
     assert_eq!(h.state().dialogs.suggested, ["Untitled Project.bae"]);
     assert_eq!(export_file(&bae), before, ".bae round trip differs");
 

@@ -33,9 +33,12 @@ fn params(text: &str) -> Value {
 /// One step of the walk: `menus.json` entries against catalog nodes.
 fn compare(ae: &[Value], ours: &[Node], path: &str, errors: &mut Vec<String>) {
     let mut a = ae.iter().peekable();
-    let mut o = ours
-        .iter()
-        .filter(|n| !matches!(n, Node::Item(it) if it.ae == BAE_ONLY))
+    // (With the separator after one that has a group to itself.)
+    let own = |n: &Node| matches!(n, Node::Item(it) if it.ae == BAE_ONLY);
+    let alone = |i: usize| matches!(ours.get(i.wrapping_sub(2)..=i), Some([Node::Separator, n, Node::Separator]) if own(n));
+    let mut o = (ours.iter().enumerate())
+        .filter(|(i, n)| !own(n) && !alone(*i))
+        .map(|(_, n)| n)
         .peekable();
     loop {
         match (a.peek(), o.peek()) {
@@ -870,7 +873,7 @@ fn ae_mac_lines() -> Vec<String> {
 /// - viewer items name what the viewer shows ("Composition: (none)");
 /// - Services is the system's submenu (BAE uses the native one).
 fn mac_normalize(line: &str) -> Option<String> {
-    if line.ends_with(".jsx") {
+    if line.starts_with("File > Scripts > ") && line.ends_with(".jsx") {
         return None;
     }
     let line = line

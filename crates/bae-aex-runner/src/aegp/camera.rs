@@ -306,7 +306,49 @@ unsafe extern "C" fn camera_type(
     }
 }
 
-/// AEGP_GetCameraFilmSize: across, 36 mm in points, whatever the camera (AE 26.2.1).
+/// The film sizes plug-ins gave cameras, by the layer: BAE's cameras have none of their own.
+static FILMS: Mutex<Vec<(u32, ae::AEGP_FilmSizeUnits, f64)>> = Mutex::new(Vec::new());
+
+/// AEGP_SetCameraFilmSize: not while a frame is drawn (AE 26.2.1).
+unsafe extern "C" fn set_film_size(
+    layer: ae::AEGP_LayerH,
+    units: ae::AEGP_FilmSizeUnits,
+    size: *mut ae::A_FpLong,
+) -> ae::A_Err {
+    // SAFETY: layer handles are `When`s first; the plug-in's number.
+    let (when, size) = unsafe { (layer.cast::<When>().as_ref(), size.as_ref()) };
+    let (Some(when), Some(size)) = (when, size) else {
+        return bad();
+    };
+    if when.layer.kind != LayerKind::Camera {
+        return bad();
+    }
+    if super::draws() {
+        return super::locked();
+    }
+    crate::gaps::not_yet("a camera's own film size");
+    let mut films = FILMS.lock().unwrap_or_else(|e| e.into_inner());
+    films.retain(|(of, ..)| *of != when.layer.id);
+    films.push((when.layer.id, units, *size));
+    ok()
+}
+
+/// AEGP_GetCamera: only a renderer of whole comps (an artisan) has what it is asked with; AE
+/// (26.2.1) refuses any other so.
+unsafe extern "C" fn camera_of(
+    _: ae::PR_RenderContextH,
+    _: *const ae::A_Time,
+    camera: *mut ae::AEGP_LayerH,
+) -> ae::A_Err {
+    // SAFETY: the plug-in's out value.
+    if let Some(out) = unsafe { camera.as_mut() } {
+        *out = std::ptr::null_mut();
+    }
+    crate::gaps::refused(ae::A_Err_STRUCT as ae::A_Err)
+}
+
+/// AEGP_GetCameraFilmSize: across, 36 mm in points, whatever the camera (AE 26.2.1), but for
+/// what a plug-in made of it.
 unsafe extern "C" fn film_size(
     layer: ae::AEGP_LayerH,
     units: *mut ae::AEGP_FilmSizeUnits,
@@ -316,8 +358,15 @@ unsafe extern "C" fn film_size(
     let (when, units, size) = unsafe { (layer.cast::<When>().as_ref(), fresh(units), fresh(size)) };
     match (when, units, size) {
         (Some(when), Some(units), Some(size)) if when.layer.kind == LayerKind::Camera => {
-            *units = ae::AEGP_FilmSizeUnits_HORIZONTAL as ae::AEGP_FilmSizeUnits;
-            *size = 36.0 / 25.4 * 72.0;
+            let films = FILMS.lock().unwrap_or_else(|e| e.into_inner());
+            let own = films.iter().find(|(of, ..)| *of == when.layer.id);
+            (*units, *size) = own.map_or(
+                (
+                    ae::AEGP_FilmSizeUnits_HORIZONTAL as ae::AEGP_FilmSizeUnits,
+                    36.0 / 25.4 * 72.0,
+                ),
+                |(_, units, size)| (*units, *size),
+            );
             ok()
         }
         _ => bad(),
@@ -356,6 +405,28 @@ fn implemented() -> Vec<(&'static str, Stub)> {
                     ae::AEGP_LayerH,
                     *mut ae::AEGP_FilmSizeUnits,
                     *mut ae::A_FpLong,
+                ) -> ae::A_Err
+            ),
+        ),
+        (
+            "AEGP_SetCameraFilmSize",
+            slot!(
+                set_film_size,
+                unsafe extern "C" fn(
+                    ae::AEGP_LayerH,
+                    ae::AEGP_FilmSizeUnits,
+                    *mut ae::A_FpLong,
+                ) -> ae::A_Err
+            ),
+        ),
+        (
+            "AEGP_GetCamera",
+            slot!(
+                camera_of,
+                unsafe extern "C" fn(
+                    ae::PR_RenderContextH,
+                    *const ae::A_Time,
+                    *mut ae::AEGP_LayerH,
                 ) -> ae::A_Err
             ),
         ),

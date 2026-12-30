@@ -102,7 +102,7 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        "sleep" => {
+        "sleep" | "mcp" => {
             println!("sleeping");
             std::thread::sleep(Duration::from_secs(60));
             ExitCode::SUCCESS

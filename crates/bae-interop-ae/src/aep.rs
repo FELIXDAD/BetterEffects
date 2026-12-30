@@ -53,8 +53,8 @@ const MODEL_SWITCHES: [(&str, f64); 4] = [
 
 pub(crate) use write::is_model;
 pub use write::{
-    EffectDefs, NotWritable, Unwritable, encode, encode_edits, missing_ae_params,
-    only_first_frames, unread, unwritable, unwritable_as_before, with_ids, without_unwritable,
+    EffectDefs, Fitted, NotWritable, Unwritable, encode, encode_edits, fitted, missing_ae_params,
+    only_first_frames, unread, unwritable, with_ids, without_unwritable,
 };
 pub(crate) mod arbitrary_map;
 mod color;
@@ -91,7 +91,9 @@ pub use ffx::{
 };
 pub use ffx_write::{FfxPart, write_ffx};
 pub(crate) use font_axes::kept as kept_font_axis;
-pub use font_records::{FontRecord, FontRecords, plainly_named_texts, with_font_records};
+pub use font_records::{
+    FontRecord, FontRecords, known_fonts, plainly_named_texts, with_font_records,
+};
 pub use found::FoundFootage;
 pub use lumetri::place_luts;
 pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
@@ -2200,6 +2202,9 @@ fn read_text(
         match mn.as_str() {
             "ADBE Text Document" if c.is_list(b"btds") => {
                 if let Some(a) = source_text(c, clock, layer, path, report) {
+                    if let Some(said) = font_kinds(c, &a) {
+                        set(spec, bae_model::FONT_KINDS, Value::String(said));
+                    }
                     let key = names::encode_names(&["ADBE Text Properties", &mn]);
                     spec.attrs.insert(key.into(), a);
                 }
@@ -2346,6 +2351,23 @@ fn text_animator(
         spec,
         children,
     }
+}
+
+/// What the file says of the fonts of the Source Text `text` besides their names
+/// ([`bae_model::font_kinds`]): it goes with the layer, for a computer that has not got them, and for
+/// the next file. `None`: they are plain Latin ones.
+fn font_kinds(btds: &Chunk<'_>, text: &AttrSpec) -> Option<String> {
+    let mut kinds = crate::aep_text::font_kinds(btds.list_child(b"btdk")?.data);
+    let mut used = HashSet::new();
+    let keys = text.keyframes.values().map(|k| &k.value);
+    for value in text.value.iter().chain(keys) {
+        if let Value::TextDocument(doc) = value {
+            used.insert(doc.style.font.as_str());
+            used.extend(doc.runs.iter().map(|r| r.style.font.as_str()));
+        }
+    }
+    kinds.retain(|font, _| used.contains(font.as_str()));
+    (!kinds.is_empty()).then(|| serde_json::to_string(&kinds).ok())?
 }
 
 /// Source Text (`btds`): key times in the `tdbs`, the documents (one per key,
@@ -3657,19 +3679,26 @@ impl Effects<'_> {
     fn read(&self, parade: &Chunk<'_>, report: &mut Vec<ReportItem>) -> Vec<PrimTree> {
         let mut out: Vec<PrimTree> = Vec::new();
         let mut current: Option<String> = None;
+        let mut said: Option<String> = None;
         let mut engine = 0;
         for c in &parade.children {
             if c.is(b"tdmn") {
                 let mn = Fields(c.data).cstr(0, c.data.len());
                 current = (mn != "ADBE Group End").then_some(mn);
-                engine = 0;
+                (engine, said) = (0, None);
             } else if c.is(b"engv") {
                 engine = Fields(c.data).u32(0).unwrap_or(0);
+            } else if c.is(b"Utf8") {
+                said = Some(String::from_utf8_lossy(c.data).into_owned());
             } else if c.is_list(b"sspc")
                 && let Some(mn) = current.take()
             {
                 let taken: Vec<String> = out.iter().map(|t| t.name.clone()).collect();
-                out.push(self.effect(&mn, c, engine, &taken, report));
+                let mut effect = self.effect(&mn, c, engine, &taken, report);
+                if let Some(text) = said.take().filter(|_| mn == roto::EFFECT) {
+                    set(&mut effect.spec, roto::TEXT, Value::String(text));
+                }
+                out.push(effect);
             }
         }
         out
@@ -3812,8 +3841,9 @@ impl Effects<'_> {
             } else if mn == puppet::GROUP || mn == paint::GROUP {
                 // `puppet::read`, `paint::read` have it.
             } else if mn == roto::STROKES {
+                set(spec, roto::KEPT, Value::Bytes(c.data.to_vec().into()));
                 if items(c).iter().any(|(_, k)| k.is_list(b"tdgp")) {
-                    unsupported(report, path, Some(&mn), NOT_READ_YET);
+                    unsupported(report, path, None, roto::NOT_USED);
                 }
             } else if c.is_list(b"tdgp") {
                 self.params(c, spec, path, written, report);
@@ -4292,7 +4322,8 @@ fn keep_unread(comps: &mut [PrimTree], report: &[ReportItem]) {
     // (Of these nothing is lost.)
     let lost = |i: &&ReportItem| {
         let said = i.message.as_deref();
-        said != Some(LETTERS_KEPT) && said != Some(puppet::ON_NO_MESH)
+        let kept = [LETTERS_KEPT, puppet::ON_NO_MESH, roto::NOT_USED];
+        !said.is_some_and(|said| kept.contains(&said))
     };
     for item in report.iter().filter(lost) {
         let Some(path) = item.path.as_deref().and_then(|p| p.strip_prefix("/comps/")) else {

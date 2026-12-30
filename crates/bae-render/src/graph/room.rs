@@ -66,9 +66,15 @@ impl Room {
         (w.max(h) / side).max((w * h / self.texels.max(1) as f64).sqrt())
     }
 
-    /// Whether the picture of `node` may be too large.
+    /// Whether the picture of `node` may be too large. (Asked of every node: most are far from
+    /// it.)
+    #[inline]
     pub(super) fn lacks(&self, node: &Node) -> bool {
-        self.where_nobody_sees_it().needed_by(node) > 1.0
+        let [w, h] = [node.rect.width(), node.rect.height()];
+        let plain = !matches!(node.kind, NodeKind::Source(_) | NodeKind::Mask(_));
+        let small =
+            w.max(h) <= self.side && u64::from(w) * u64::from(h) <= self.texels.min(self.unseen);
+        !(plain && small) && self.where_nobody_sees_it().needed_by(node) > 1.0
     }
 
     fn where_nobody_sees_it(&self) -> Room {
@@ -157,17 +163,49 @@ impl Builder<'_, '_> {
         visiting: &mut Vec<usize>,
         pass: LayerPass,
     ) -> Result<Option<LayerOp>, RenderError> {
-        let (outer, cut) = (std::mem::take(&mut self.crowded), self.cut);
+        let outer = (std::mem::take(&mut self.crowded), self.cut);
+        let (allowed, widened) = (self.allowed, self.widened);
+        let layer = &comp.layers[index];
         // What is in the layer is seen as large as that is.
-        let allowed = self.allowed;
-        let within = allowed / enlarged(&comp.layers[index]).max(1e-6);
+        let within = match &layer.content {
+            LayerContent::Comp(_) => allowed / enlarged(layer).max(1e-6),
+            _ if !layer.effects.is_empty() => allowed / enlarged(layer).max(1e-6),
+            _ => allowed,
+        };
         self.allowed = within;
         let planned = self.plan_layer_at(comp, index, canvas, scale, depth, visiting, pass);
         self.allowed = allowed;
-        let crowded = std::mem::replace(&mut self.crowded, outer);
-        let widened = self.widened;
+        let crowded = std::mem::replace(&mut self.crowded, outer.0);
+        if !crowded && widened <= 1.0 {
+            return planned;
+        }
+        self.plan_layer_again(
+            planned, crowded, outer, within, comp, index, canvas, scale, depth, visiting, pass,
+        )
+    }
+
+    /// The rest of [`Self::plan_layer`] for a layer that may be too large, or is in a comp drawn
+    /// coarser. (`outer`: [`Self::crowded`] and [`Self::cut`] as they were before it.)
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn plan_layer_again(
+        &mut self,
+        planned: Result<Option<LayerOp>, RenderError>,
+        crowded: bool,
+        (outer, cut): (bool, Option<Cut>),
+        within: f64,
+        comp: &RenderComp,
+        index: usize,
+        canvas: IRect,
+        scale: f64,
+        depth: usize,
+        visiting: &mut Vec<usize>,
+        pass: LayerPass,
+    ) -> Result<Option<LayerOp>, RenderError> {
+        let (allowed, widened) = (self.allowed, self.widened);
         let first = match planned {
-            Ok(Some(op)) if crowded || widened > 1.0 => op,
+            Ok(Some(op)) => op,
             planned => {
                 // (What is planned up to an effect is an input of whoever asked.)
                 self.crowded |= crowded;

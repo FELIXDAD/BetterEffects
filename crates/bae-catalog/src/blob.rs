@@ -8,7 +8,7 @@
 //! Text format, one entry per line, fields separated by tabs:
 //! `@menu <title>` / `@app` / `@categories` / `@zh` / `@keys` / `@mackeys` /
 //! `@effects` start a section; an effect is `category-index matchName name
-//! chinese-name`; a key is `context command keys action params owner status flags`, a
+//! chinese-name capabilities place`; a key is `context command keys action params owner status flags`, a
 //! macOS exception `context command keys`; in a menu,
 //! `I depth ae title action params owner status platform sorted` is an item,
 //! `S depth title platform` a submenu (its entries follow one level deeper),
@@ -180,6 +180,7 @@ fn decode(text: &'static str) -> Tables {
                     name: f[2],
                     name_zh: f[3],
                     capabilities: f[4].parse().expect("effect capability flags"),
+                    place: f[5].parse().expect("effect place"),
                 });
             }
             Some(Section::MacKeys) => {

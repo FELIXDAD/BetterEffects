@@ -105,6 +105,42 @@ pub fn animator_properties(property: &str) -> Option<Vec<(&'static str, Value)>>
 /// What Per-character 3D adds to an animator with Rotation.
 pub(crate) const TURNS: [&str; 2] = ["animator:rotation_x", "animator:rotation_y"];
 
+const ANIMATOR: &str = "Animator";
+
+fn numbered(n: u32) -> String {
+    format!("{} {n}", crate::names::localized(ANIMATOR))
+}
+
+/// The name of a new animator on `layer`: the one after the highest number there (AE), in the
+/// language new items are named in.
+pub fn next_name(stage: &bae_model::Stage, layer: &PrimPath) -> String {
+    let number = |animator: &PrimPath| -> Option<u32> {
+        let name = shown_name(stage, animator);
+        let n = name.strip_prefix(crate::names::localized(ANIMATOR))?;
+        n.strip_prefix(' ')?.parse().ok()
+    };
+    let there = animators_of(stage, layer);
+    numbered(there.iter().filter_map(number).max().unwrap_or(0) + 1)
+}
+
+/// The name of `animator` in the Timeline. (Those the window made before 0.2.12 have none of
+/// their own: they go by their place.)
+pub fn shown_name(stage: &bae_model::Stage, animator: &PrimPath) -> String {
+    let named = stage
+        .prim(animator)
+        .and_then(|v| query::static_value(&v, "name"));
+    if let Some(name) = named
+        .as_ref()
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+    {
+        return name.to_owned();
+    }
+    let layer = query::owning_layer(stage, animator);
+    let place = layer.and_then(|l| animators_of(stage, &l).iter().position(|a| a == animator));
+    place.map_or_else(|| animator.name().to_owned(), |i| numbered(i as u32 + 1))
+}
+
 /// The animators of a text layer, in order.
 pub fn animators_of(stage: &bae_model::Stage, layer: &PrimPath) -> Vec<PrimPath> {
     layer
@@ -243,6 +279,7 @@ impl Command for AnimateText {
                     crate::util::ensure_unlocked(tx.stage(), [layer])?;
                     let n = animators_of(tx.stage(), layer).len() + 1;
                     let folder = crate::util::child(layer, ANIMATORS)?;
+                    let shown = next_name(tx.stage(), layer);
                     let name =
                         query::unique_child_name(tx.stage(), &folder, &format!("animator_{n}"));
                     let created = CreateTextAnimator.run(
@@ -252,6 +289,7 @@ impl Command for AnimateText {
                             name,
                         },
                     )?;
+                    set(tx, &created.path, "name", Value::String(shown))?;
                     out.push(created.path);
                 }
                 out
@@ -309,6 +347,11 @@ fn axes_of(
         Ok((tag.clone(), axis, at))
     };
     tags.iter().map(axis).collect()
+}
+
+/// Whether the text of `layer` has a font with the axis `tag`.
+pub fn has_axis(stage: &bae_model::Stage, layer: &PrimPath, tag: &str) -> bool {
+    axes_of(stage, layer, &[tag.to_owned()]).is_ok()
 }
 
 /// Gives `animator` the axis `tag` where the font is on it, in After Effects' next free place. One

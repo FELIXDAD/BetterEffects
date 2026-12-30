@@ -813,6 +813,17 @@
   Object.defineProperty(media, "__frame", {value: frame(function (l) {
     return {comp:l.containingComp._p, layer:l._p};
   })});
+  // What a comp or footage sounds like, for an AE plug-in that asks: `count` stereo samples
+  // from `start` seconds on, floats, to a file.
+  function sound(of) {
+    return function (start, count, rate, path) {
+      var args = of(this);
+      args.start = start; args.count = count; args.rate = rate; args.path = path;
+      return host("itemSound", args);
+    };
+  }
+  Object.defineProperty(g.CompItem.prototype, "__sound", {value: sound(function (c) { return {comp:c._p}; })});
+  Object.defineProperty(g.FootageItem.prototype, "__sound", {value: sound(function (i) { return {item:i._p}; })});
   // The composition as an AE plug-in is told of it, as JSON (`bae_aex_host::ipc::Scene`).
   // `whole`: the layers it is told all of, by their ids; `only`: those alone.
   Object.defineProperty(g.CompItem.prototype, "__scene", {value: function (time, whole, only) {

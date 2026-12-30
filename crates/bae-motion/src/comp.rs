@@ -370,13 +370,14 @@ fn move_top_layers(
     })
 }
 
-/// The default camera of `comp`, which was as `was` says before its size
-/// changed: its zoom stays, as in AE (26.2.1), or everything in front of and
-/// behind the comp's plane would move. It stays where the comp's middle is.
+/// The default camera of `comp`, which was as `was` says before its size changed, as AE leaves
+/// it (26.2.1): its zoom stays, or everything in front of and behind the comp's plane would
+/// move, and it goes as far as the layers do (`by`), whether it was turned or not.
 fn keep_default_camera(
     tx: &mut Transaction<'_>,
     comp: &PrimPath,
     was: &query::CompInfo,
+    by: [f64; 2],
 ) -> Result<(), CommandError> {
     let Some(now) = query::comp_info(tx.stage(), comp) else {
         return Ok(());
@@ -386,19 +387,32 @@ fn keep_default_camera(
         view.value(&default_camera_attr(attr)?).cloned()
     };
     let name = |attr: &str| default_camera_attr(attr).unwrap_or_default();
+    let zoom = bae_anim::default_camera_zoom(was.width, was.pixel_aspect);
     // (It is focused as far as its zoom.)
     for attr in ["camera:zoom", "camera:focus_distance"] {
         if kept(tx, attr).is_none() {
-            let zoom = bae_anim::default_camera_zoom(was.width, was.pixel_aspect);
             set(tx, comp, &name(attr), Value::Float(zoom))?;
         }
     }
-    let moved = |now: u32, was: u32| (f64::from(now) - f64::from(was)) / 2.0;
-    let [x, y] = [moved(now.width, was.width), moved(now.height, was.height)];
-    for attr in ["transform:position", "transform:point_of_interest"] {
-        if let Some(Value::Vec3(v)) = kept(tx, attr) {
-            let v = Value::Vec3([v[0] + x, v[1] + y, v[2]]);
-            set(tx, comp, &name(attr), v)?;
+    let zoom = kept(tx, "camera:zoom").and_then(|z| z.as_f64());
+    let zoom = zoom.unwrap_or_default();
+    let own = |of: &query::CompInfo, z: f64| {
+        let [x, y] = [of.width, of.height].map(|side| f64::from(side) / 2.0);
+        [x, y, z]
+    };
+    for (attr, z) in [
+        ("transform:position", -zoom),
+        ("transform:point_of_interest", 0.0),
+    ] {
+        let at = match kept(tx, attr) {
+            Some(Value::Vec3(v)) => Some(v),
+            _ => None,
+        };
+        let [x, y, depth] = at.unwrap_or(own(was, z));
+        let to = [x + by[0], y + by[1], depth];
+        // (In the middle, where it is by itself, it needs no place of its own.)
+        if at.is_some() || to != own(&now, z) {
+            set(tx, comp, &name(attr), Value::Vec3(to))?;
         }
     }
     Ok(())
@@ -425,15 +439,16 @@ impl Command for SetCompSettings {
         if !(1..=30_000).contains(&width) || !(1..=30_000).contains(&height) {
             return Err(fail("comp size must be between 1 and 30000 pixels"));
         }
+        let mut moved = [0.0; 2];
         if (width, height) != (info.width, info.height) {
             set(tx, &p.comp, "width", Value::Int(i64::from(width)))?;
             set(tx, &p.comp, "height", Value::Int(i64::from(height)))?;
             let f = p.anchor.unwrap_or_default().factor();
-            let d = [
+            moved = [
                 (f64::from(width) - f64::from(info.width)) * f[0],
                 (f64::from(height) - f64::from(info.height)) * f[1],
             ];
-            move_top_layers(tx, &p.comp, d)?;
+            move_top_layers(tx, &p.comp, moved)?;
             let old = [f64::from(info.width), f64::from(info.height)];
             crate::source_size::resized(tx, &p.comp, Some(old))?;
         }
@@ -445,7 +460,7 @@ impl Command for SetCompSettings {
         }
         let aspect = p.pixel_aspect.unwrap_or(info.pixel_aspect);
         if (width, height, aspect) != (info.width, info.height, info.pixel_aspect) {
-            keep_default_camera(tx, &p.comp, &info)?;
+            keep_default_camera(tx, &p.comp, &info, moved)?;
         }
         if let Some(fps) = p.fps {
             if !FRAME_RATE_RANGE.contains(&fps) {
@@ -693,9 +708,9 @@ impl Command for CropComp {
     const DESCRIPTION: &'static str = "Composition > Crop Comp to Region of Interest / to Selected Layer(s) Bounds: the comp becomes the size of `rect` and the top-level layers move so that what was inside it stays in place on screen.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
-        let old = query::comp_info(tx.stage(), &p.comp)
-            .map(|c| [f64::from(c.width), f64::from(c.height)])
+        let was = query::comp_info(tx.stage(), &p.comp)
             .ok_or_else(|| fail(format!("{} is not a comp", p.comp)))?;
+        let old = [f64::from(was.width), f64::from(was.height)];
         let [l, t, r, b] = p.rect;
         let (l, t, r, b) = (l.floor(), t.floor(), r.ceil(), b.ceil());
         let (w, h) = (r - l, b - t);
@@ -705,6 +720,7 @@ impl Command for CropComp {
         set(tx, &p.comp, "width", Value::Int(w as i64))?;
         set(tx, &p.comp, "height", Value::Int(h as i64))?;
         move_top_layers(tx, &p.comp, [-l, -t])?;
+        keep_default_camera(tx, &p.comp, &was, [-l, -t])?;
         crate::source_size::resized(tx, &p.comp, Some(old))
     }
 }

@@ -42,6 +42,7 @@ impl TimelinePanel {
     pub(super) fn without_comp(
         &mut self,
         ui: &mut Ui,
+        cx: &PanelContext<'_>,
         full: Rect,
         cols: &Cols,
         left: f32,
@@ -69,7 +70,7 @@ impl TimelinePanel {
             head.bottom() - 0.5,
             Stroke::new(1.0, color::SEPARATOR),
         );
-        self.column_titles(ui, colrow, cols, left);
+        self.column_titles(ui, cx, colrow, cols, left);
 
         let ruler = Rect::from_min_max(pos2(left, head.top()), pos2(right, colrow.bottom()));
         p.rect_filled(ruler, 0.0, color::PANEL);

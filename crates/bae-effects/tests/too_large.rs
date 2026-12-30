@@ -10,9 +10,10 @@ use std::sync::Arc;
 use bae_model::{BezierPath, PrimPath, Time, Value, layer_styles::RENDER_ID};
 use bae_render::source::{SourceProvider, SourceRequest};
 use bae_render::{
-    CustomContent, DRAWN_COARSER, EffectLimit, EncodeContext, GpuImage, LayerContent, LayerSample,
-    LayerSource, MaskMode, RenderComp, RenderEffect, RenderError, RenderLayer, RenderMask,
-    RenderRequest, Renderer, TrackMatte, TrackMatteMode, graph,
+    CustomContent, DRAWN_COARSER, EffectLimit, EncodeContext, GpuImage, IRect, LayerContent,
+    LayerSample, LayerSource, MaskMode, RenderComp, RenderEffect, RenderError, RenderLayer,
+    RenderMask, RenderPurpose, RenderRequest, Renderer, Resolution, TrackMatte, TrackMatteMode,
+    graph,
 };
 use common::{Pixels, context, instance};
 use glam::{DAffine2, DMat4, DVec2, DVec3};
@@ -413,6 +414,98 @@ fn a_layer_that_is_visibly_coarser_is_named() {
     let (_, said) = draw(&gpu, &mut poor, vec![layer]);
     assert_eq!(said.len(), 1, "{said:?}");
     assert_eq!(said[0].1, DRAWN_COARSER);
+}
+
+/// A square layer in space with tiles five times as wide and three times as high around it, all of
+/// which show (issue 3195: 4000 pixels a side, and in an export at full size the tiles were gone).
+/// They are where they are with room for all, and in a frame of a third of the size; and as they
+/// are drawn from fewer pixels than show, the frame says so.
+#[test]
+fn tiles_around_a_layer_in_space_are_there_in_an_export() {
+    let Some(gpu) = context() else { return };
+    let size = [480, 270];
+    let blocks = vec![
+        solid("in/layers/a", [0.9, 0.2, 0.1, 1.0], [60, 40], [10.0, 12.0]),
+        solid("in/layers/b", [0.1, 0.7, 0.3, 1.0], [40, 50], [70.0, 60.0]),
+        solid("in/layers/c", [0.1, 0.2, 0.6, 1.0], [125, 125], [0.0; 2]),
+    ];
+    let mut square = comp("in", blocks);
+    (square.width, square.height) = (125, 125);
+    let content = LayerContent::Comp(Arc::new(square));
+    let mut layer = RenderLayer::new(path("main/layers/a"), content);
+    layer.effects = vec![fx(
+        "a",
+        "ADBE Tile",
+        vec![
+            (1, Value::Vec2([62.5, 62.5])),
+            (4, Value::Float(500.0)),
+            (5, Value::Float(300.0)),
+        ],
+    )];
+    let [w, h] = size.map(f64::from);
+    layer.matrix_3d = Some(
+        DMat4::from_translation(DVec3::new(w / 2.0, h / 2.0, 0.0))
+            * DMat4::from_rotation_y(0.7)
+            * DMat4::from_translation(DVec3::new(-62.5, -62.5, 0.0)),
+    );
+    let ground = solid("main/layers/z", [0.3, 0.3, 0.3, 1.0], size, [0.0; 2]);
+    let main = |layers| RenderComp {
+        width: size[0],
+        height: size[1],
+        ..comp("main", layers)
+    };
+    let export = |third: bool| RenderRequest {
+        purpose: RenderPurpose::Final,
+        resolution: match third {
+            true => Resolution::Third,
+            false => Resolution::Full,
+        },
+        ..RenderRequest::full()
+    };
+    let render = |renderer: &mut Renderer, comp: &RenderComp, third| {
+        let mut frames = Still(comp.clone());
+        let frame = renderer
+            .render_frame_with(comp, &export(third), Some(&mut frames))
+            .unwrap();
+        let said: Vec<_> = (frame.effect_failures.iter())
+            .map(|f| (f.effect.clone(), f.message.clone()))
+            .collect();
+        // (All of its texels, however many pixels each is.)
+        let mut image = frame.image;
+        let [w, h] = image.texel_size();
+        image.rect = IRect::from_size(w, h);
+        (Pixels::download(&gpu, &image), said)
+    };
+    let tiled = main(vec![layer.clone(), ground.clone()]);
+    layer.effects.clear();
+    let (bare, _) = render(&mut renderer(&gpu), &main(vec![layer, ground]), false);
+    let (want, said) = render(&mut renderer(&gpu), &tiled, false);
+    assert!(said.is_empty(), "{said:?}");
+    let mut small = renderer(&gpu);
+    small.set_largest_side(SIDE);
+    let (got, said) = render(&mut small, &tiled, false);
+    let name = "/comps/main/layers/a".to_owned();
+    assert_eq!(said, [(name, DRAWN_COARSER.to_owned())]);
+    let (off, _) = apart(&got, &want);
+    let (tiles, _) = apart(&want, &bare);
+    // The frame of a third of the size, each of its pixels as large as three.
+    let (third, _) = render(&mut renderer(&gpu), &tiled, true);
+    let wide = size[0].div_ceil(3) as usize;
+    let mut sum = 0.0;
+    for y in 0..size[1] as usize {
+        for x in 0..size[0] as usize {
+            let (a, b) = (
+                got.data[y * size[0] as usize + x],
+                third.data[y / 3 * wide + x / 3],
+            );
+            sum += (0..3).map(|i| (a[i] - b[i]).abs()).sum::<f32>() / 3.0;
+        }
+    }
+    let small_frame = sum / (size[0] * size[1]) as f32;
+    println!("{off:.4} from the fine one, {small_frame:.4} from the small one, tiles {tiles:.4}");
+    assert!(tiles > 0.05, "they show: {tiles}");
+    assert!(off < tiles / 8.0, "{off}");
+    assert!(small_frame < tiles / 4.0, "{small_frame}");
 }
 
 /// A layer that another one's effect reads whole.
