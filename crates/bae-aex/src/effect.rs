@@ -3165,7 +3165,11 @@ impl AexEffect {
             (comp, context),
         ) in started
         {
-            frames.deliver(ctx.gpu, frame_memory, 0..layout.output.start)?;
+            frames.deliver(
+                ctx.gpu,
+                frame_memory,
+                std::iter::once(0..layout.output.start),
+            )?;
             let job_values = values.clone();
             let (kept, masks) = (context.kept.id, context.masks.clone());
             let document = (!context.ahead).then_some(params.document);
@@ -3553,7 +3557,7 @@ impl AexEffect {
                 }
             }
         }
-        let meta: Vec<OtherFrame> = others.iter().map(|(o, _)| *o).collect();
+        let mut meta: Vec<OtherFrame> = others.iter().map(|(o, _)| *o).collect();
         let layout = FrameLayout::new(&frame, &meta);
         if let Some(why) = too_large(layout.len, free_for_runners()) {
             return Err(why);
@@ -3589,11 +3593,14 @@ impl AexEffect {
                     depth,
                     size: [w, h],
                     alpha: input.alpha,
+                    hidden_colors: params.hidden_colors,
                     from: from_texel(origin, input),
                 });
-            let kept = key.as_ref().is_some_and(|k| last.holds(k));
+            // Leave no stale identities on a failed conversion or render.
+            let previous = std::mem::take(last);
+            let held = key.as_ref().and_then(|k| previous.sample_for(k));
+            let kept = held.is_some();
             if !kept {
-                last.forget();
                 // The frame's pixels into the frame memory, on the GPU; the
                 // plug-in renders once they are there.
                 passes.to_ae(
@@ -3608,7 +3615,51 @@ impl AexEffect {
                     layout.input.start as u64,
                 );
             }
-            for ((o, image), r) in others.iter().zip(&layout.others) {
+            // Only reorder checkouts looked up by time. Render requests
+            // and aliases can refer to a particular position in this list.
+            let mut times = Vec::new();
+            if !writes_input && context.same.is_empty() {
+                for ((o, image), r) in others.iter().zip(&layout.others) {
+                    let Some(image) = image else { break };
+                    let Some(content) = image.content_key() else {
+                        break;
+                    };
+                    if o.param != 0 || o.render.is_some() {
+                        break;
+                    }
+                    times.push(crate::input_reuse::InputKey {
+                        content,
+                        runner: runner.pid(),
+                        memory: frame_memory.id,
+                        at: (r.start, r.end),
+                        depth,
+                        size: [o.width, o.height],
+                        alpha: image.alpha,
+                        hidden_colors: params.hidden_colors,
+                        from: [0, 0],
+                    });
+                }
+                if times.len() != others.len() {
+                    times.clear();
+                }
+            }
+            previous.align(&mut times, |a, b| {
+                others.swap(a, b);
+                meta.swap(a, b);
+            });
+            let mut spans = Vec::new();
+            let mut start = if kept { layout.input.end } else { 0 };
+            for (i, ((o, image), r)) in others.iter().zip(&layout.others).enumerate() {
+                if times.get(i).is_some_and(|k| previous.holds(k)) {
+                    if start < r.start {
+                        spans.push(start..r.start);
+                    }
+                    start = layout
+                        .others
+                        .get(i + 1)
+                        .map_or(layout.output.start, |next| next.start);
+                    continue;
+                }
                 let Some(image) = image else { continue };
                 // (Its own layer at other times.)
                 let hidden = params.hidden_colors && o.param == 0 && o.render.is_none();
@@ -3624,11 +3675,15 @@ impl AexEffect {
                     r.start as u64,
                 );
             }
-            let written = match kept {
-                true => layout.input.end..layout.output.start,
-                false => 0..layout.output.start,
-            };
-            frames.record_written(ctx.encoder(), written.clone());
+            // One submission and one map even for disjoint dirty regions.
+            let written = spans
+                .iter()
+                .cloned()
+                .chain(std::iter::once(start..layout.output.start))
+                .filter(|r| !r.is_empty());
+            for range in written.clone() {
+                frames.record_written(ctx.encoder(), range);
+            }
             flush(ctx).map_err(RunnerError::Failed)?;
             frames
                 .deliver(ctx.gpu, frame_memory, written)
@@ -3645,8 +3700,24 @@ impl AexEffect {
                     h as usize,
                 )
             };
-            if let (Some(key), false) = (key, kept) {
-                last.hold(key, sample());
+            let mut next = crate::input_reuse::LastInput::default();
+            if let Some(key) = key {
+                next.hold(key, held.unwrap_or_else(sample));
+            }
+            // SAFETY: the keys describe the disjoint regions of this
+            // layout in the same frame memory, outside the runner call.
+            let sample_time = |k: &crate::input_reuse::InputKey| unsafe {
+                crate::input_reuse::sample(
+                    frame_memory.ptr.add(k.at.0),
+                    k.depth.row_bytes(k.size[0]),
+                    k.size[1] as usize,
+                )
+            };
+            for k in times {
+                next.hold(
+                    k,
+                    previous.sample_for(&k).unwrap_or_else(|| sample_time(&k)),
+                );
             }
             steps[1] = Instant::now();
             let mut rounds = 0;
@@ -3667,7 +3738,7 @@ impl AexEffect {
                 self.listening.lock().note(&params.effect.path, asks, now);
                 context.sounds.extend(self.listen(params, asks)?);
             }
-            if key.is_some() && !last.unchanged(sample()) {
+            if (key.is_some() && !next.unchanged(sample())) || !next.times_unchanged(sample_time) {
                 self.plugin
                     .writes_input
                     .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3675,6 +3746,8 @@ impl AexEffect {
                     "{}: the plug-in writes into its input: it is written every frame",
                     self.def.name
                 );
+            } else {
+                *last = next;
             }
             let asked = runner.take_asked();
             let unheard = runner.take_unheard();

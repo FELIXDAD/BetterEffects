@@ -1,0 +1,58 @@
+name: AEX temporal render
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  render:
+    runs-on: macos-15
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - run: |
+          set -o pipefail
+          mkdir results
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('crates/bae-render/src/exec.rs')
+          s=p.read_text()
+          s=s.replace('let started = timed.then(std::time::Instant::now);','let started = timed.then(std::time::Instant::now); let source_began=std::time::Instant::now();')
+          anchor='        let image = match (&node.kind, cached) {'
+          s=s.replace(anchor,'        let source_hit=cached.is_some();\n'+anchor)
+          anchor='            content[index] = image.content_key;'
+          s=s.replace(anchor,'''            if let NodeKind::Source(src)=&node.kind {
+                          eprintln!("probe_source t={} hit={} key={:?} texture={:?} us={}",src.request.time.as_seconds(),source_hit,image.content_key,&image.texture,source_began.elapsed().as_micros());
+                      }
+          '''+anchor)
+          p.write_text(s)
+          p=Path('crates/bae-render/src/footage.rs')
+          s=p.read_text()
+          anchor='            let alpha = match frame.alpha {'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,'            eprintln!("probe_media t={} source_texture={:?}",request.time.as_seconds(),&frame.texture);\n'+anchor)
+          p.write_text(s)
+          p=Path('crates/bae-aex/src/effect.rs')
+          s=p.read_text()
+          s=s.replace('if !writes_input && context.same.is_empty() {','if !writes_input && context.same.is_empty() && std::env::var_os("PROBE_NO_TIMES").is_none() {')
+          anchor='            let mut spans = Vec::new();'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,"""            eprintln!("probe_extra n={} times={:?}",meta.len(),meta.iter().enumerate().map(|(i,o)|(o.at.time, times.get(i).is_some_and(|k| previous.holds(k)))).collect::<Vec<_>>());
+          """+anchor)
+          anchor='            let asked = runner.take_asked();'
+          i=s.index(anchor,s.index('fn render_cpu('))
+          s=s[:i]+"""            let hal=ctx.gpu.device().get_internal_counters().hal;
+                      eprintln!("probe_gpu texture={} buffers={} memory={}",hal.texture_memory.read(),hal.buffer_memory.read(),frame_memory.len);
+          """+s[i:]
+          p.write_text(s)
+          PY
+          cargo build --locked --release -p bae -p bae-aex-runner --bins 2>&1 | tee results/build.txt
+          cp target/release/bae target/release/bae-aex-runner results/
+          shasum -a 256 results/bae* > results/digests.txt
+          wc -c results/bae* >> results/digests.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: render, path: results, retention-days: 2 }

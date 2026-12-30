@@ -31,6 +31,7 @@ pub(crate) struct InputKey {
     pub depth: Depth,
     pub size: [u32; 2],
     pub alpha: ImageAlpha,
+    pub hidden_colors: bool,
     /// The texel of it that comes first.
     pub from: [i32; 2],
 }
@@ -40,22 +41,76 @@ pub(crate) struct InputKey {
 #[derive(Default)]
 pub(crate) struct LastInput {
     held: Option<(InputKey, u64)>,
+    // Other times of the same layer, in frame memory order. No pixels kept.
+    times: Vec<(InputKey, u64)>,
 }
 
 impl LastInput {
     /// Whether the frame memory still holds `key`'s input.
     pub fn holds(&self, key: &InputKey) -> bool {
-        self.held.as_ref().is_some_and(|(k, _)| k == key)
+        self.sample_for(key).is_some()
+    }
+
+    /// Reused regions were already checked after the previous render.
+    pub fn sample_for(&self, key: &InputKey) -> Option<u64> {
+        let (held, sample) = if key.at.0 == 0 {
+            self.held?
+        } else {
+            let i = self
+                .times
+                .binary_search_by_key(&key.at, |(k, _)| k.at)
+                .ok()?;
+            self.times[i]
+        };
+        (held == *key).then_some(sample)
     }
 
     /// Something else used the frame memory, or the runner changed.
     pub fn forget(&mut self) {
         self.held = None;
+        self.times.clear();
     }
 
     /// The frame memory now holds `key`'s input; `sample` of it.
     pub fn hold(&mut self, key: InputKey, sample: u64) {
-        self.held = Some((key, sample));
+        if key.at.0 == 0 {
+            self.held = Some((key, sample));
+        } else {
+            self.times.push((key, sample));
+        }
+    }
+
+    /// Keep a sliding window of equal-sized pictures at their previous
+    /// offsets. Only the time travels with its picture. The runner looks
+    /// each up by time, and the final reuse check still compares the full key.
+    pub fn align(&self, keys: &mut [InputKey], mut swap: impl FnMut(usize, usize)) {
+        if self.times.is_empty() || keys.len() < 2 || keys.iter().any(|k| k.size != keys[0].size) {
+            return;
+        }
+        let mut slots: std::collections::HashMap<_, _> = self
+            .times
+            .iter()
+            .zip(keys.iter())
+            .enumerate()
+            .filter_map(|(i, ((old, _), new))| (old.at == new.at).then_some((old.content, i)))
+            .collect();
+        for i in 0..keys.len() {
+            while let Some(to) = slots.remove(&keys[i].content) {
+                if i == to {
+                    break;
+                }
+                let (a, b) = (keys[i].at, keys[to].at);
+                keys.swap(i, to);
+                keys[i].at = a;
+                keys[to].at = b;
+                swap(i, to);
+            }
+        }
+    }
+
+    /// Check the other inputs before retaining them for the next render.
+    pub fn times_unchanged(&self, mut sample: impl FnMut(&InputKey) -> u64) -> bool {
+        self.times.iter().all(|(k, before)| sample(k) == *before)
     }
 
     /// After the plug-in rendered: whether its input is as it was (`sample`
@@ -112,6 +167,7 @@ mod tests {
             depth: Depth::Eight,
             size: [16, 4],
             alpha: ImageAlpha::Premultiplied,
+            hidden_colors: false,
             from: [0, 0],
         }
     }
@@ -181,6 +237,32 @@ mod tests {
         }));
         last.forget();
         assert!(!last.holds(&earlier));
+    }
+
+    #[test]
+    fn sliding_times_stay_in_place_and_are_checked_for_writes() {
+        let mut last = LastInput::default();
+        let mut keys = [0, 1, 2].map(|i| InputKey {
+            content: i as u64,
+            at: ((i + 1) * 512, (i + 1) * 512 + 256),
+            ..key()
+        });
+        for k in keys {
+            last.hold(k, k.content);
+        }
+        let mut times = [1, 2, 3];
+        for (k, t) in keys.iter_mut().zip(times) {
+            k.content = t;
+        }
+        last.align(&mut keys, |a, b| times.swap(a, b));
+        assert_eq!(times, [3, 1, 2]);
+        assert_eq!(keys.map(|k| last.holds(&k)), [false, true, true]);
+        assert!(last.times_unchanged(|k| k.content));
+        assert!(!last.times_unchanged(|k| if k.content == 2 { 99 } else { k.content }));
+        assert!(!last.holds(&InputKey {
+            hidden_colors: true,
+            ..keys[1]
+        }));
     }
 
     /// Dragging: the same input is written once; another picture, process,
