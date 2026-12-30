@@ -310,6 +310,7 @@ impl Evaluate {
             stride,
             disk_revision: version.disk_revision,
             epoch,
+            check: false,
             scene: version.scene,
             stage: version.stage,
             time,
@@ -347,6 +348,13 @@ impl Evaluate {
         disk: Option<&DiskFrames>,
         soon: Vec<Time>,
     ) -> Result<Planned, String> {
+        if job.check {
+            return Ok(Planned {
+                job,
+                graph: None,
+                disk_key: None,
+            });
+        }
         let engine = &mut self.engine;
         engine.soon = soon;
         // The disk cache keeps 8-bit frames only.
@@ -437,6 +445,7 @@ enum Task {
         time: Time,
         stride: i64,
         urgent: bool,
+        check: bool,
         result: SyncSender<Planned>,
     },
 }
@@ -504,6 +513,7 @@ impl Lanes {
         epoch: u64,
         urgent: bool,
         soon: bool,
+        check: bool,
     ) -> Coming {
         let lane = self.choose(&version.scene, count, soon);
         let lane = &self.list[lane];
@@ -517,6 +527,7 @@ impl Lanes {
             time,
             stride,
             urgent,
+            check,
             result,
         });
         Coming {
@@ -598,7 +609,7 @@ fn run_lane(
 ) {
     let mut local: Option<Evaluate> = None;
     for task in work {
-        let (version, epoch, time, stride, urgent, result) = match task {
+        let (version, epoch, time, stride, urgent, check, result) = match task {
             Task::Edit(events) => {
                 if let Some(local) = &mut local {
                     local.edited(&events);
@@ -643,8 +654,9 @@ fn run_lane(
                 time,
                 stride,
                 urgent,
+                check,
                 result,
-            } => (version, epoch, time, stride, urgent, result),
+            } => (version, epoch, time, stride, urgent, check, result),
         };
         bae_gpu::warm_up::raise_priority(urgent);
         let wanted = || {
@@ -669,11 +681,14 @@ fn run_lane(
                 version.stage.clone(),
                 shared.state.lock().unwrap().soon(time),
             );
-            let prepared = local.frame(version, epoch, time, stride).and_then(|job| {
-                // Superseded meanwhile: no graph for it.
-                let soon = soon.clone();
-                wanted().then(|| local.plan(job, disk, soon)).transpose()
-            });
+            let prepared = local
+                .frame(version, epoch, time, stride)
+                .and_then(|mut job| {
+                    job.check = check;
+                    // Superseded meanwhile: no graph for it.
+                    let soon = soon.clone();
+                    wanted().then(|| local.plan(job, disk, soon)).transpose()
+                });
             knows.store(comp, Ordering::Relaxed);
             match prepared {
                 Ok(Some(planned)) => {
@@ -743,6 +758,7 @@ pub(super) fn worker(
     loop {
         // Since when there is nothing to do.
         let mut quiet: Option<Instant> = None;
+        let mut check = false;
         let (epoch, scene, time, stride, cached, show, urgent, count, until) = {
             let mut state = shared.state.lock().unwrap();
             loop {
@@ -810,6 +826,25 @@ pub(super) fn worker(
                             state.lanes,
                             until,
                         );
+                    }
+                    Work::Check(scene, time) => {
+                        state.queued.push(time);
+                        check = true;
+                        break (
+                            state.epoch,
+                            scene,
+                            time,
+                            1,
+                            None,
+                            true,
+                            false,
+                            state.lanes,
+                            0,
+                        );
+                    }
+                    Work::Later(left) => {
+                        state = shared.changed.wait_timeout(state, left).unwrap().0;
+                        continue;
                     }
                     Work::CheckMore => {
                         drop(state);
@@ -906,7 +941,7 @@ pub(super) fn worker(
                 continue;
             }
         };
-        let mut coming = lanes.prepare(count, version, time, stride, epoch, urgent, show);
+        let mut coming = lanes.prepare(count, version, time, stride, epoch, urgent, show, check);
         if !show {
             coming.until = until;
             ahead.push(coming);
