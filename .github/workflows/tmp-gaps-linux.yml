@@ -164,6 +164,19 @@ jobs:
           check installed -p bae-effects --features bae-gpu/vulkan --test color_3 -- lumetri_draws_with_the_luts_of_the_after_effects_here || failures=1
           check readlut -p bae-color --lib -- they_are_found_by_name_in_the_best_after_effects || failures=1
           check showlut -p bae-ui-motion --features bae-gpu/vulkan --lib -- the_row_says_why_a_lut_is_not_drawn browse_lumetri_look_commits_both_ae_selectors_and_owned_cube_in_one_edit || failures=1
+          green_cost() {
+            local side="$1"
+            local p=crates/bae-ui-motion/src/tests/playback_worker.rs
+            sed -i '/^fn a_drag_with_many_layers_and_frames()/,/^}/ { s/FRAMES: i64 = 300/FRAMES: i64 = 48/;s/0\.\.300 {/0..100 {/;s/0\.\.120 {/0..31 {/;s/0\.\.3 {/0..1 {/; }' "$p"
+            timeout 360 cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- a_drag_with_many_layers_and_frames --ignored --test-threads=1 --nocapture 2>&1 |tee "$out/greencost-$side.log"|tail -22 || failures=1
+            git restore -- "$p"
+          }
+          git switch --detach ebb7c9e619a
+          old oldgreen -p bae-ui-motion --features bae-gpu/vulkan --lib -- the_green_bar_has_what_is_still_so
+          green_cost before
+          git switch --detach a99daa92871
+          check newgreen -p bae-ui-motion --features bae-gpu/vulkan --lib -- the_green_bar_has_what_is_still_so edits_that_are_only_heard_leave_what_is_drawn || failures=1
+          green_cost after
           exit "$failures"
       - uses: actions/upload-artifact@v4
         if: always()
