@@ -156,6 +156,10 @@ jobs:
           check project -p bae-ui-motion --features bae-gpu/vulkan --lib -- a_box_selects_the_items_it_touches a_docked_panel_hears_how_large_its_place_is the_time_navigator_zooms_and_scrolls a_new_folder_waits_for_its_name marquees_select_layers_from_the_empty_outline_and_keys_in_the_graph || failures=1
           check panels -p bae-script --lib -- a_panel_lays_itself_out_for_the_place_it_has a_panel_and_a_window_work_after_their_script_ended || failures=1
           node --test --test-name-pattern 'folders are made, listed, copied' crates/bae-cep/tests/node.test.cjs 2>&1 |tee "$out/cep.log"|tail -18 || failures=1
+          git switch --detach 3c660b4b0ed
+          old oldscope -p bae-ui-motion --features bae-gpu/vulkan --lib -- composition_shortcuts_reach_timeline
+          git switch --detach 6947244a4b8
+          check scope -p bae-ui-motion --features bae-gpu/vulkan --lib -- composition_shortcuts_reach_timeline apostrophe_keys_toggle_grid ae_default_shortcuts_of_working_commands_are_bound || failures=1
           git switch --detach 6e343d48700
           old oldoom -p bae-render --features bae-gpu/vulkan --lib -- immediate_retry_discards_the_sample
           git switch --detach b6ed9d134b2
