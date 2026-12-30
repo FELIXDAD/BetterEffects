@@ -1,0 +1,27 @@
+name: Verify star coverage on Metal
+on: { push: { branches: ['tmp/effects-star-pair-linux-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  probes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          set -eo pipefail
+          mkdir output
+          source .github/cross.sh
+          opts=(--target aarch64-apple-darwin --locked --release --no-run --message-format=json-render-diagnostics)
+          cargo-zigbuild test "${opts[@]}" -p bae-effects --test star_pair --test simulation | jq -r 'select(.reason=="compiler-artifact" and .executable!=null and .profile.test==true) | [.target.name,.executable] | @tsv' > paths
+          while read -r name path; do cp "$path" "output/$name";done < paths
+          test -s output/star_pair
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stars
+          path: output/
+          retention-days: 1

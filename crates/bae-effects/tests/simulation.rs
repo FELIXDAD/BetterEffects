@@ -2147,3 +2147,39 @@ fn lights_on_water_are_as_in_ae() {
         as_in_ae(&shine, channel, [ae; 5]);
     }
 }
+
+#[test]
+fn classic_star_corners_match_the_general_particle_shader() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(640, 360);
+    let input = Pixels::new(rect, |_, _| [0.; 4]).upload(&gpu, TextureFormat::Rgba16Float);
+    let effect = builtin("CC PS Classic");
+    let draw = |animation, velocity, life, time| {
+        let inst = instance(
+            "CC PS Classic",
+            vec![
+                (1, Value::Float(velocity)),
+                (3, Value::Float(life)),
+                (9, animation),
+            ],
+        );
+        let params = EffectParams {
+            time: Time::from_seconds(time),
+            layer_bounds: rect,
+            ..EffectParams::new(&inst)
+        };
+        let mut target = Standalone::new(gpu.clone(), TextureFormat::Rgba16Float);
+        let image = effect.render(&mut target, &params, &input, rect).unwrap();
+        target.finish().unwrap();
+        Pixels::download(&gpu, &image).data
+    };
+    for (velocity, life, time) in [(0.5, 1., 0.48), (1., 3., 1.44), (2.5, 4., 1.44)] {
+        // A fractional menu value is handled by the general pipeline. Both the
+        // emission menu and the sprite shader resolve 13.25 to the same star.
+        let reference = draw(Value::Float(13.25), velocity, life, time);
+        let stars = draw(Value::Int(13), velocity, life, time);
+        assert!(reference.iter().any(|v| v[3] > 0.));
+        let changed = reference.iter().zip(&stars).filter(|(a, b)| a != b).count();
+        assert_eq!(changed, 0, "velocity {velocity}, life {life}, time {time}");
+    }
+}
