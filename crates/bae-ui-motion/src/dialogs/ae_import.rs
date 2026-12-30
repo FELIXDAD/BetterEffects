@@ -165,6 +165,7 @@ impl super::SharedDialogs {
             && let Some(message) = open_warnings(&report)
         {
             d.open = Some(Dialog::Alert {
+                diagnostics: true,
                 title: tr("Open Project").to_owned(),
                 message,
             });
@@ -189,6 +190,7 @@ pub(super) fn ready(pending: &mut Option<Pending>) -> Option<Dialog> {
             Some(match report {
                 Ok(report) => Dialog::AeImportReport(Box::new(report)),
                 Err(message) => Dialog::Alert {
+                    diagnostics: true,
                     title: tr("Import AE Project").to_owned(),
                     message,
                 },
@@ -262,7 +264,11 @@ pub fn text(report: &ImportReport) -> String {
 }
 
 /// Draws the report; returns whether it stays open.
-pub(super) fn ui(ctx: &egui::Context, report: &ImportReport) -> bool {
+pub(super) fn ui(
+    ctx: &egui::Context,
+    report: &ImportReport,
+    resources: &bae_app::Resources,
+) -> bool {
     use bae_ui::dialog::{self, Outcome};
     let id = egui::Id::new("bae-ui-motion.ae-import-report");
     let body = text(report);
@@ -274,8 +280,14 @@ pub(super) fn ui(ctx: &egui::Context, report: &ImportReport) -> bool {
     let shown = dialog::window(ctx, id, tr(title), |ui| {
         ui.set_max_width(560.0);
         egui::ScrollArea::vertical()
-            .max_height((ctx.content_rect().height() - 140.0).clamp(80.0, 480.0))
+            .max_height((ctx.content_rect().height() - 210.0).clamp(80.0, 480.0))
             .show(ui, |ui| ui.label(&body));
+        if !report.is_clean() {
+            ui.add_space(8.0);
+            if let Some(request) = super::logs::buttons(ui, &body, None) {
+                request.run(ctx, resources);
+            }
+        }
         ui.add_space(8.0);
         let mut ok = false;
         ui.allocate_ui_with_layout(

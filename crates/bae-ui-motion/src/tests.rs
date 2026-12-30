@@ -3659,7 +3659,10 @@ fn import_file_and_files_dropped_on_the_project_panel() {
     assert!(r.invocations.is_empty());
     assert!(matches!(
         h.dialogs().lock().open,
-        Some(crate::dialogs::Dialog::Alert { .. })
+        Some(crate::dialogs::Dialog::Alert {
+            diagnostics: true,
+            ..
+        })
     ));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -8801,6 +8804,30 @@ fn a_render_with_failed_footage_is_done_with_warnings() {
         "{texts:?}"
     );
     assert!(texts.contains(&warning), "{texts:?}");
+}
+
+#[test]
+fn failed_script_export_offers_diagnostics() {
+    let h = Harness::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut viewer = CompositionViewer::new(None);
+    h.action(
+        &mut viewer,
+        Invocation::with_params(
+            crate::actions::ids::EXPORT_AE_SCRIPT,
+            json!({"path": dir.path()}),
+        ),
+    );
+    assert!(matches!(
+        h.dialogs().lock().open,
+        Some(crate::dialogs::Dialog::Alert {
+            diagnostics: true,
+            ..
+        })
+    ));
+    h.dialog_frame(Vec::new());
+    h.dialog_frame(vec![key(egui::Key::Escape)]);
+    assert!(!h.dialogs().is_open());
 }
 
 /// An error that comes while a dialog is open is shown once that is closed, each once.

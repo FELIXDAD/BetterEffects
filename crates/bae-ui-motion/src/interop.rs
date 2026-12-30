@@ -75,7 +75,7 @@ fn write(cx: &PanelContext<'_>, title: &str, path: &Path, text: &str) -> bool {
     match std::fs::write(path, text) {
         Ok(()) => true,
         Err(e) => {
-            crate::dialogs::alert(
+            crate::dialogs::file_error(
                 cx,
                 tr(title),
                 tr("Could not write {path}: {error}")
@@ -107,7 +107,7 @@ fn report(cx: &PanelContext<'_>, title: &str, intro: &str, left_out: &[ReportIte
     if left_out.len() > 12 {
         message.push_str("\n…");
     }
-    crate::dialogs::alert(cx, tr(title), message);
+    crate::dialogs::file_error(cx, tr(title), message);
 }
 
 /// File ▸ Export ▸ AE Script (.jsx)...: the whole project.
@@ -169,7 +169,7 @@ pub(crate) fn export_lottie(
     let (doc, paths) = export_mapped(stage, &options(cx, &path));
     let file_comp = comp.and_then(|c| paths.into_iter().find(|(bae, _)| *bae == c).map(|p| p.1));
     let Some(lottie) = bae_interop_ae::lottie::to_lottie(&doc, file_comp.as_deref()) else {
-        crate::dialogs::alert(
+        crate::dialogs::file_error(
             cx,
             tr(TITLE),
             tr("The project has no composition.").to_owned(),

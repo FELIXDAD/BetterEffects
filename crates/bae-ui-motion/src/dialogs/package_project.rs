@@ -457,7 +457,7 @@ impl PackageProjectDialog {
                             }
                         }
                         Err(message) if message.is_empty() => {}
-                        Err(message) => super::alert(cx, tr(TITLE), message),
+                        Err(message) => super::file_error(cx, tr(TITLE), message),
                     }
                     return false;
                 }
@@ -513,7 +513,7 @@ impl PackageProjectDialog {
             .send(Request::Package(options, path, folder))
             .is_err()
         {
-            super::alert(cx, tr(TITLE), tr(FAILED).to_owned());
+            super::file_error(cx, tr(TITLE), tr(FAILED).to_owned());
             return false;
         }
         self.packaging = Some((0, 0, String::new()));

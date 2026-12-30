@@ -885,7 +885,7 @@ mod tests {
         assert!(handle(&stage, invs[1].clone()).is_empty());
         let dialogs = resources.get::<SharedDialogs>().unwrap().lock();
         match &dialogs.open {
-            Some(Dialog::Alert { title, message }) => {
+            Some(Dialog::Alert { title, message, .. }) => {
                 assert_eq!(title, "hello.jsx");
                 assert!(
                     message.starts_with("Comp 1\n\nUnable to execute script at line 3. "),

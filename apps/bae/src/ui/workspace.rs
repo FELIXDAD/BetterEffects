@@ -813,9 +813,18 @@ impl Workspace {
 
     /// The first alert, drawn before everything else so it takes Enter, Esc
     /// and the mnemonics first; what its chosen button runs.
-    fn show_alert(&mut self, ctx: &egui::Context) -> Option<Invocation> {
+    fn show_alert(&mut self, ctx: &egui::Context, resources: &Resources) -> Option<Invocation> {
         let pending = self.alerts.front()?;
-        let chosen = bae_ui::dialog::alert(ctx, egui::Id::new("bae.alert"), &pending.alert)?;
+        let alert = &pending.alert;
+        let chosen =
+            bae_ui::dialog::alert_with_details(ctx, egui::Id::new("bae.alert"), alert, |ui| {
+                if alert.kind == bae_ui::dialog::AlertKind::Error
+                    && let Some(request) =
+                        bae_ui_motion::dialogs::logs::buttons(ui, &alert.message, None)
+                {
+                    request.run(ctx, resources);
+                }
+            })?;
         let mut pending = self.alerts.pop_front()?;
         ctx.request_repaint();
         pending.then.get_mut(chosen).and_then(Option::take)
@@ -1147,7 +1156,7 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Vec<Invocation> {
-        let answered = self.show_alert(ui.ctx());
+        let answered = self.show_alert(ui.ctx(), resources);
         if self.settings.is_open()
             && let Some(updates) = &self.updates
         {

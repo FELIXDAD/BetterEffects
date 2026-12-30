@@ -2,6 +2,24 @@
 //! see `bae_ui::i18n`; AE's Simplified Chinese UI terms).
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Export Log...", "导出日志…"),
+    ("Open Log Folder", "打开日志文件夹"),
+    ("Log file", "日志文件"),
+    ("Log exported.", "日志已导出。"),
+    ("Log folder not found.", "找不到日志文件夹。"),
+    (
+        "No session log was available. Saved the error details.",
+        "未找到本次运行日志，已保存错误详情。",
+    ),
+    ("Could not export the log: {error}", "无法导出日志：{error}"),
+    (
+        "Choose a file other than the original log.",
+        "请选择原日志以外的文件。",
+    ),
+    (
+        "Saves a local copy with the error and session log. Check file paths before sharing.",
+        "将错误详情和本次运行日志保存到本机。分享前请检查其中的文件路径。",
+    ),
     // Edit Value… on an effect's slider (AE 26.2 Dialogs/Slider).
     ("Value:", "值:"),
     ("Slider Range:", "滑块范围:"),

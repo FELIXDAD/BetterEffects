@@ -220,6 +220,16 @@ impl DecoderDialog {
                     "That did not work. Try again: a download goes on where it stopped.",
                 ));
             }
+            if !busy {
+                let message = format!(
+                    "{}\n{}",
+                    tr("This computer has no decoder for these files:"),
+                    self.files.join("\n")
+                );
+                if let Some(request) = crate::dialogs::logs::buttons(ui, &message, None) {
+                    request.run(ctx, cx.resources);
+                }
+            }
             self.offer(ui, ctx);
             ui.add_space(6.0);
             if cfg!(windows) {
