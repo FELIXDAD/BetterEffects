@@ -343,6 +343,7 @@ pub(super) fn write_whole(
 
 /// The save being written on another thread.
 pub(super) struct Running {
+    ae: bool,
     rx: mpsc::Receiver<anyhow::Result<Step>>,
     begun: Begun,
     progress: Arc<Progress>,
@@ -432,7 +433,7 @@ impl Document {
         self.saves
             .running
             .as_ref()
-            .is_some_and(|running| !crate::files::is_ae_project(&running.begun.target))
+            .is_some_and(|running| !running.ae)
     }
 
     pub fn save_question(&mut self) -> Option<String> {
@@ -595,7 +596,7 @@ impl Document {
                 result,
             }));
         }
-        if crate::files::is_ae_project(&running.begun.target) {
+        if running.ae {
             let begun = self.saves.running.take().unwrap().begun;
             let target = begun.target.clone();
             let result = self.finish_ae(begun, step);
@@ -805,8 +806,10 @@ impl Document {
             });
             return self.finish_save(begun, result);
         }
+        let ae = job.ae.is_some();
         let rx = self.on_save_thread(move || job.run())?;
         self.saves.running = Some(Running {
+            ae,
             rx,
             begun,
             progress,
@@ -908,6 +911,7 @@ impl Document {
         }
         let rx = self.on_save_thread(write)?;
         self.saves.running = Some(Running {
+            ae: false,
             rx,
             begun,
             progress: Arc::default(),
