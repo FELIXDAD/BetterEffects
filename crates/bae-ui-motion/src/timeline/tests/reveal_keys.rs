@@ -340,13 +340,13 @@ fn shift_adds_to_an_open_layer_and_takes_away() {
 }
 
 /// A group of a list closed and opened again with its arrow lists all that is in it, whatever
-/// the key asked for. That does not count as listed by a key: F after it lists the feathers.
-/// (In AE the Compositing Options of an effect, closed, are there too.)
+/// the key asked for, an effect's Compositing Options, closed, with the rest (AE 26.2.1). That
+/// does not count as listed by a key: F after it lists the feathers.
 #[test]
 fn a_listed_group_opened_with_its_arrow_lists_all_that_is_in_it() {
     let (mut h, layer) = solid();
     const REST: &str = "Mask Feather|Mask Opacity|Mask Expansion";
-    const BLUR: &str = "Blur Dimensions|Repeat Edge Pixels";
+    const BLUR: &str = "Blur Dimensions|Repeat Edge Pixels|Compositing Options>";
     let opened = format!("Mask 1/|Mask Path|{REST}|Mask 2/|Mask Path");
     let without_path = format!("Mask 1/|{REST}");
     let blur = format!("Gaussian Blur/|Blurriness|{BLUR}|Position");

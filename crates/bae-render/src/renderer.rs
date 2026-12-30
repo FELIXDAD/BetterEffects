@@ -107,6 +107,8 @@ pub struct RenderedFrame {
     /// Footage drawn as colour bars in this frame: its file could not be
     /// read ([`crate::footage::footage_failed`]).
     pub footage_failures: Vec<crate::footage::FootageFailure>,
+    /// Characters that are missing in the text layers drawn for this frame.
+    pub undrawn_text: Vec<crate::UndrawnText>,
     /// Something was still warming up and is missing (a vector or text layer,
     /// an effect): the frame is not cached and should be drawn again when the
     /// warm-up reports progress (`bae_gpu::warm_up::request_redraw`).
@@ -517,6 +519,7 @@ struct Built {
     graph: RenderGraph,
     warnings: Vec<String>,
     failures: Vec<crate::footage::FootageFailure>,
+    undrawn: Vec<crate::UndrawnText>,
     build: Duration,
 }
 
@@ -533,11 +536,23 @@ struct Resolver<'a> {
     placeholders: &'a mut Placeholders,
     providers: &'a SourceProviders,
     warnings: Vec<String>,
+    undrawn: Vec<crate::UndrawnText>,
     /// Where the pictures of layers are kept.
     stills: Option<&'a mut crate::layer_cache::Stills>,
 }
 
 impl Resolver<'_> {
+    /// What the picture of `content` lacks.
+    fn note_undrawn(&mut self, content: &CustomContent) {
+        let provider = self.providers.get(&content.provider);
+        let Some(missing) = provider.and_then(|p| p.undrawn(content)) else {
+            return;
+        };
+        for text in crate::undrawn::note(&content.prim, missing) {
+            crate::undrawn::add(&mut self.undrawn, &text);
+        }
+    }
+
     /// AE's colour bars for `footage`, at the item's size with its name.
     fn placeholder(&mut self, footage: &FootageRef) -> Result<Arc<dyn LayerSource>, RenderError> {
         let placeholder = PlaceholderRef {
@@ -619,7 +634,9 @@ impl SourceResolver for Resolver<'_> {
     }
 
     fn custom(&mut self, content: &CustomContent) -> Result<Arc<dyn LayerSource>, RenderError> {
-        self.providers.resolve(content)
+        let source = self.providers.resolve(content)?;
+        self.note_undrawn(content);
+        Ok(source)
     }
 
     fn outlines(&mut self, content: &CustomContent) -> Option<Arc<crate::source::Outlines>> {
@@ -631,7 +648,9 @@ impl SourceResolver for Resolver<'_> {
     }
 
     fn planes(&mut self, content: &CustomContent) -> Option<Arc<[crate::source::ContentPlane]>> {
-        self.providers.get(&content.provider)?.planes(content)
+        let planes = self.providers.get(&content.provider)?.planes(content)?;
+        self.note_undrawn(content);
+        Some(planes)
     }
 
     fn moving(&mut self, contents: &[CustomContent]) -> Option<Vec<crate::MovingContent>> {
@@ -639,7 +658,9 @@ impl SourceResolver for Resolver<'_> {
         if contents.iter().any(|c| c.provider != *provider) {
             return None;
         }
-        self.providers.get(provider)?.moving(contents)
+        let moving = self.providers.get(provider)?.moving(contents)?;
+        self.note_undrawn(contents.first()?);
+        Some(moving)
     }
 
     fn is_still(&mut self, layer: &PrimPath, content: u64, shown: crate::IRect) -> bool {
@@ -771,6 +792,29 @@ impl Renderer {
     /// Effect implementations (register built-in and plugin effects here).
     pub fn effects_mut(&mut self) -> &mut EffectLibrary {
         &mut self.effects
+    }
+
+    /// Whether an effect in `comp` goes by what is heard: it listens to a layer, or asks about
+    /// the comp's layers, of which some are only heard ([`crate::RenderLayer::sound`]).
+    pub fn listens(&self, comp: &RenderComp) -> bool {
+        let asks = |e: &Arc<dyn crate::Effect>| {
+            let any = crate::effect::LayerDetail::Placement;
+            e.listens() || e.uses_comp_layers() && e.layer_detail() > any
+        };
+        let hears = |e: &crate::RenderEffect| {
+            // (The evaluator reads the sound for these two.)
+            let given = matches!(e.effect.as_str(), "ADBE AudSpect" | "ADBE AudWave");
+            e.enabled && (given || self.effects.get(&e.effect).is_some_and(asks))
+        };
+        comp.layers.iter().any(|l| {
+            let nested = match &l.content {
+                crate::LayerContent::Comp(nested) => self.listens(nested),
+                _ => false,
+            };
+            nested
+                || l.effects.iter().any(hears)
+                || l.read_precomps.iter().any(|(_, comp)| self.listens(comp))
+        })
     }
 
     /// Takes the effects of the app's `Registry<dyn Effect>` (built-in and
@@ -1025,6 +1069,7 @@ impl Renderer {
             placeholders: &mut self.placeholders,
             providers: &self.providers,
             warnings: Vec::new(),
+            undrawn: Vec::new(),
             stills: None,
         };
         let graph = graph::build_with(comp, request, &mut resolver, &self.effects, frames)?;
@@ -1146,9 +1191,11 @@ impl Renderer {
             placeholders: &mut self.placeholders,
             providers: &self.providers,
             warnings: Vec::new(),
+            undrawn: Vec::new(),
             stills: self.layers.is_some().then_some(&mut self.stills),
         };
         let graph = graph::build_with(comp, request, &mut resolver, &self.effects, frames)?;
+        let undrawn = resolver.undrawn;
         let mut warnings = resolver.warnings;
         warnings.extend(graph.warnings.iter().cloned());
         let build = started.elapsed();
@@ -1159,6 +1206,7 @@ impl Renderer {
             graph,
             warnings,
             failures,
+            undrawn,
             build,
         })
     }
@@ -1182,6 +1230,7 @@ impl Renderer {
             placeholders: &mut self.placeholders,
             providers: &self.providers,
             warnings: Vec::new(),
+            undrawn: Vec::new(),
             stills: None,
         };
         let Some(graph) = graph::build_layer_image(
@@ -1196,12 +1245,14 @@ impl Renderer {
         else {
             return Ok(None);
         };
+        let undrawn = resolver.undrawn;
         let mut warnings = resolver.warnings;
         warnings.extend(graph.warnings.iter().cloned());
         let plan = Built {
             graph,
             warnings,
             failures: crate::footage::take_footage_failures(),
+            undrawn,
             build: started.elapsed(),
         };
         Ok(Some(
@@ -1493,7 +1544,7 @@ impl Renderer {
             let output = output.map(|out| self.submit_output(&image, out, false));
             return Ok((
                 RenderedFrame {
-                    effect_failures: image.failures(),
+                    effect_failures: [image.failures(), comp.lacking_styles()].concat(),
                     image,
                     comp: comp.path.clone(),
                     time: comp.time,
@@ -1502,6 +1553,7 @@ impl Renderer {
                     warnings: Vec::new(),
                     effect_shortages: Vec::new(),
                     footage_failures: Vec::new(),
+                    undrawn_text: Vec::new(),
                     incomplete: waits,
                     layer_times: Vec::new(),
                     layer_gpu_times: Vec::new(),
@@ -1515,6 +1567,7 @@ impl Renderer {
             graph,
             mut warnings,
             failures: mut footage_failures,
+            undrawn: undrawn_text,
             build,
         } = match plan {
             Plan::Build(frames) => self.build_graph(comp, request, frames)?,
@@ -1589,7 +1642,7 @@ impl Renderer {
             });
             return Ok((
                 RenderedFrame {
-                    effect_failures: image.failures(),
+                    effect_failures: [image.failures(), comp.lacking_styles()].concat(),
                     image,
                     comp: comp.path.clone(),
                     time: comp.time,
@@ -1602,6 +1655,7 @@ impl Renderer {
                     warnings,
                     effect_shortages: Vec::new(),
                     footage_failures: Vec::new(),
+                    undrawn_text,
                     incomplete: waits,
                     layer_times: Vec::new(),
                     layer_gpu_times: Vec::new(),
@@ -1670,6 +1724,7 @@ impl Renderer {
         )?;
         let mut effect_failures = crate::effect::take_effect_failures();
         effect_failures.extend(executed.image.failures());
+        effect_failures.extend(comp.lacking_styles());
         let effect_shortages = crate::effect::take_effect_shortages();
         footage_failures.extend(crate::footage::take_footage_failures());
         // (What is missing from the frame may be missing from the effect's input.)
@@ -1742,6 +1797,7 @@ impl Renderer {
                 effect_failures,
                 effect_shortages,
                 footage_failures,
+                undrawn_text,
                 incomplete: incomplete || waits,
                 layer_times: layer_times(&graph, &executed.node_times),
                 layer_gpu_times: self.gpu_times.clone(),
@@ -1891,6 +1947,7 @@ impl Renderer {
                         placeholders: &mut self.placeholders,
                         providers: &self.providers,
                         warnings: Vec::new(),
+                        undrawn: Vec::new(),
                         stills: None,
                     };
                     graph::build_sampled_image(

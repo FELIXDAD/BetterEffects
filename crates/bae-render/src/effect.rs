@@ -65,6 +65,8 @@ pub struct SceneLayer {
     pub three_d: bool,
     /// What it holds.
     pub kind: LayerKind,
+    /// It is only heard.
+    pub sound: bool,
     /// Layer pixels to comp pixels at the frame's time.
     pub world: glam::DMat4,
     /// Its effects in stack order: the prim and the effect ID.
@@ -1731,6 +1733,16 @@ pub(crate) fn drew(effect: &PrimPath) {
         without.remove(effect);
         ANY_WITHOUT.store(!without.is_empty(), std::sync::atomic::Ordering::Release);
     }
+}
+
+/// A frame lacked layer styles since the window last asked.
+pub(crate) static STYLES_LACK: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a frame since the last call lacked layer styles, as there is no graphics card
+/// ([`crate::STYLES_NEED_A_CARD`]).
+pub fn styles_lacked() -> bool {
+    STYLES_LACK.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Whether the graphics driver took no shader of `effect` when it last rendered.

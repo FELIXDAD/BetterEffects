@@ -2683,6 +2683,7 @@ impl AexEffect {
                 kind: match l.facts.as_deref().map(|f| f.kind.as_str()) {
                     Some("camera") => LayerKind::Camera,
                     Some("light") => LayerKind::Light,
+                    None if l.sound => LayerKind::Sound,
                     _ => kind_of(l.kind),
                 },
                 to_world: placed.then(|| l.world.to_cols_array_2d()),
