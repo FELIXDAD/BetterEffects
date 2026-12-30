@@ -1,0 +1,72 @@
+name: Empty shape checks
+on:
+  push:
+    branches: ['tmp/icons-gpt-shape']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: The old timeline is missing Contents
+        run: |
+          git apply -R empty.patch
+          git apply red.patch
+          if cargo test --locked -p bae-ui-motion --lib empty_shape_layer_keeps_contents_after_undo_and_delete >red.txt 2>&1; then
+            tail -35 red.txt
+            exit 1
+          fi
+          tail -32 red.txt
+          grep -F 'no Contents in' red.txt
+          git apply -R red.patch
+          git apply empty.patch
+      - name: Add each of the 19 items, undo and delete
+        run: |
+          cargo test --locked -p bae-ui-motion --lib -- empty_shape_ the_contents_row_add_menu_adds_to_the_selected_group group_names_select_contents_for_duplicate_copy_paste_and_delete fill_options_change_every_selected_shape
+          cargo test --locked -p bae-motion --test shapes add_menu_items_go_after_the_selection
+      - name: Lint the changed crate
+        run: cargo clippy --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings
+  window:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo build --locked -p bae
+      - name: Create a shape layer by right click and add a rectangle with the mouse
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python tools/windows/check_shape.py target/debug/bae.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shapes
+          path: shots/*/*.png
+          retention-days: 7

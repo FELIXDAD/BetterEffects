@@ -1,0 +1,73 @@
+diff --git a/crates/bae-ui-motion/src/timeline/tests/layers.rs b/crates/bae-ui-motion/src/timeline/tests/layers.rs
+index 136254388fa..2c9dd72ac02 100644
+--- a/crates/bae-ui-motion/src/timeline/tests/layers.rs
++++ b/crates/bae-ui-motion/src/timeline/tests/layers.rs
+@@ -1977,3 +1977,68 @@ fn return_renames_the_effect_whose_row_shows() {
+     assert_eq!(tl.rename_group, Some((row, shown)));
+     assert_eq!(tl.renaming(), None);
+ }
++
++/// New shape layers have no Contents prim until Add is used.
++#[test]
++fn empty_shape_layer_keeps_contents_after_undo_and_delete() {
++    let mut h = H::new();
++    let comp = h.comp.clone();
++    let layer = path(&h.run("layer.create", json!({"comp":comp,"kind":"shape"}))["path"]);
++    let folder = layer.child("contents").unwrap();
++    let mut tl = TimelinePanel::default();
++    tl.expanded.insert(layer.to_string());
++    h.session().lock().selected_layers = vec![layer.clone()];
++    h.painted_text = Some(Vec::new());
++    let at = |h: &H, text: &str| {
++        h.painted_text
++            .as_ref()
++            .unwrap()
++            .iter()
++            .find(|(s, _)| s.starts_with(bae_ui::tr(text)))
++            .map(|(_, r)| r.center())
++            .unwrap_or_else(|| panic!("no {text} in {:?}", h.painted_text))
++    };
++    let empty = |h: &mut H, tl: &mut TimelinePanel| {
++        let version = h.stage.revision();
++        h.frame(tl, vec![], Modifiers::NONE);
++        at(h, "Contents");
++        at(h, "Reset");
++        let add = at(h, "Add:");
++        assert_eq!(version, h.stage.revision());
++        assert!(h.stage.children(&folder).is_empty());
++        assert!(
++            !h.labels(tl)
++                .iter()
++                .any(|label| label.ends_with("· Contents"))
++        );
++        add
++    };
++    for undo in [true, false] {
++        let add = empty(&mut h, &mut tl);
++        assert!(!h.stage.has_prim(&folder));
++        h.click(&mut tl, add, Modifiers::NONE);
++        h.frame(&mut tl, vec![], Modifiers::NONE);
++        let rect = at(&h, "Rectangle");
++        let result = h.click(&mut tl, rect, Modifiers::NONE);
++        assert_eq!(result.invocations.len(), 1);
++        assert_eq!(result.invocations[0].id, "shape.add_item");
++        assert_eq!(result.invocations[0].params["targets"], json!([layer]));
++        h.apply(&result);
++        h.frame(&mut tl, vec![], Modifiers::NONE);
++        let child = h.stage.children(&folder)[0].clone();
++        let id = format!("{layer}#{child}");
++        assert!(tl.last_groups.iter().any(|(g, ..)| *g == id));
++        assert!(
++            h.labels(&mut tl)
++                .iter()
++                .any(|label| label.ends_with("· Contents"))
++        );
++        if undo {
++            h.undo();
++        } else {
++            h.session().lock().selected_groups = vec![id];
++            h.apply(&h.action(&mut tl, Invocation::new(crate::actions::ids::DELETE)));
++        }
++        empty(&mut h, &mut tl);
++    }
++}
