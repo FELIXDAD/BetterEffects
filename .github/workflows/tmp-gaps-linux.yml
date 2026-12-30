@@ -127,6 +127,43 @@ jobs:
           perf after
           check times -p bae-ui-motion --features bae-gpu/vulkan --lib -- a_click_on_a_layers_times_opens_their_dialogs || failures=1
           cargo clippy --locked -p bae-text -p bae-script -p bae-interop-ae -p bae-motion -p bae-ui-motion -p bae-model -p bae-render --features bae-gpu/vulkan --all-targets -- -D warnings 2>&1 |tee "$out/lint.log"|tail -40 || failures=1
+          git switch --detach e2bd24e226f
+          check large -p bae-effects --features bae-gpu/vulkan --test too_large -- a_picture_that_is_too_large_is_drawn_coarser_and_looks_the_same a_frame_with_something_too_large_in_it_is_drawn || failures=1
+          check style -p bae-effects --features bae-gpu/vulkan --test huge_controls -- layer_styles_take_no_more_room_than_they_need || failures=1
+          check tile -p bae-effects --features bae-gpu/vulkan --test adjustment_edges -- what_is_drawn_beyond_the_comp_is_there_for_the_next_effect || failures=1
+          cat >> crates/bae-effects/tests/color_3.rs <<'END'
+          #[test]
+          fn strong_wheels_3137() {
+              use bae_model::effect::lumetri::wheel_color;
+              let gpu = context().expect("software GPU required");
+              let rect = IRect::from_size(2, 2);
+              let input = Pixels::new(rect, |_, _| [0.8, 0.3, 0.2, 1.]);
+              for (hue, target) in [(200.,[0.469,0.385,0.563]),(137.6,[0.357,0.498,0.018]),(80.,[0.691,0.404,0.000])] {
+                  for combo in [1,2,4,3,5,6,7] {
+                      let params = (0..3).filter(|i| combo & (1 << *i) != 0)
+                          .map(|i| (1003+i, Value::Color(wheel_color(hue, 0.8)))).collect();
+                      let got = run(&gpu,F32,builtin("ADBE Lumetri"),params,&input,rect,1.).get(0,0);
+                      let delta = (0..3).map(|i| (got[i]-target[i]).abs()).fold(0.,f32::max);
+                      println!("hue={hue} wheels={combo} pixel={got:?} all_three_error={delta}");
+                  }
+              }
+          }
+          END
+          check lut -p bae-effects --features bae-gpu/vulkan --test color_3 -- lumetri_input_and_creative_look_use_straight_color_in_order strong_wheels_3137 || failures=1
+          git show 2a9dd1160b3:crates/bae-effects/tests/color_3.rs | sed -n '/^fn lumetri_draws_with_the_luts_of_the_after_effects_here()/,/^}/p' | sed '/use bae_color::ae_luts;/d; /let folder = home.clone()/d; /ae_luts::look_in/d; 1i#[test]' >> crates/bae-effects/tests/color_3.rs
+          old oldlut -p bae-effects --features bae-gpu/vulkan --test color_3 -- lumetri_draws_with_the_luts_of_the_after_effects_here
+          git restore -- crates/bae-effects/tests/color_3.rs
+          check project -p bae-ui-motion --features bae-gpu/vulkan --lib -- a_box_selects_the_items_it_touches the_time_navigator_zooms_and_scrolls a_new_folder_waits_for_its_name marquees_select_layers_from_the_empty_outline_and_keys_in_the_graph || failures=1
+          git switch --detach 6e343d48700
+          old oldoom -p bae-render --features bae-gpu/vulkan --lib -- immediate_retry_discards_the_sample
+          git switch --detach b6ed9d134b2
+          check oom -p bae-render --features bae-gpu/vulkan --lib -- immediate_retry_discards_the_sample a_card_with_its_own_memory_draws_more_in_one_go || failures=1
+          check exports -p bae-render --features bae-gpu/vulkan --test export_without_memory -- an_export_never_writes_another_frame || failures=1
+          cargo clippy --locked -p bae-render --features bae-gpu/vulkan --all-targets -- -D warnings 2>&1 |tee "$out/lintoom.log"|tail -40 || failures=1
+          git switch --detach 2a9dd1160b3
+          check installed -p bae-effects --features bae-gpu/vulkan --test color_3 -- lumetri_draws_with_the_luts_of_the_after_effects_here || failures=1
+          check readlut -p bae-color --lib -- they_are_found_by_name_in_the_best_after_effects || failures=1
+          check showlut -p bae-ui-motion --features bae-gpu/vulkan --lib -- the_row_says_why_a_lut_is_not_drawn browse_lumetri_look_commits_both_ae_selectors_and_owned_cube_in_one_edit || failures=1
           exit "$failures"
       - uses: actions/upload-artifact@v4
         if: always()
