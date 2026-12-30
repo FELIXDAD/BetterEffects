@@ -5,7 +5,7 @@
 //! with its keyframes), so each gesture is one `path.set_vertices`.
 
 use bae_anim::EvaluatedComp;
-use bae_anim::glam::{DMat4, DVec3};
+use bae_anim::glam::{DMat4, DVec2, DVec3};
 use bae_model::{BezierPath, FeatherPoint, PrimPath, PrimType};
 use bae_motion::query::CompInfo;
 use bae_ui::{PanelContext, dialog, tr};
@@ -30,6 +30,7 @@ pub(super) struct FeatherState {
 enum Field {
     Tension,
     Radius,
+    Angle,
 }
 
 impl Field {
@@ -37,6 +38,7 @@ impl Field {
         match self {
             Self::Tension => 100. * p.tension,
             Self::Radius => p.radius.abs(),
+            Self::Angle => 100. * p.corner_angle,
         }
     }
 
@@ -44,6 +46,7 @@ impl Field {
         match self {
             Self::Tension => p.tension = (value / 100.).clamp(0., 1.),
             Self::Radius => p.radius = value.max(0.),
+            Self::Angle => p.corner_angle = (value / 100.).clamp(0., 1.),
         }
     }
 
@@ -52,6 +55,7 @@ impl Field {
         let (label, max, unit) = match self {
             Self::Tension => (tr("Feather Tension"), 100., "%"),
             Self::Radius => (tr("Feather Radius"), 32000., " px"),
+            Self::Angle => (tr("Feather Corner Angle"), 100., "%"),
         };
         dialog::window(ui.ctx(), id, tr("Edit Value"), |ui| {
             ui.set_min_width(245.);
@@ -80,11 +84,18 @@ impl FeatherState {
         self.menu.is_some()
     }
 
-    fn show_menu(&mut self, resp: &Response, p: &EditablePath, index: usize) {
+    fn show_menu(&mut self, resp: &Response, p: &EditablePath, index: usize) -> bool {
+        let mut toggle = false;
         crate::common::context_menu(resp, &mut |ui| {
+            let mut hold = p.path.feather[index].hold;
+            if ui.checkbox(&mut hold, tr("Hold")).clicked() {
+                toggle = true;
+                ui.close();
+            }
             for (title, field) in [
                 ("Edit Tension...", Field::Tension),
                 ("Edit Radius...", Field::Radius),
+                ("Edit Corner Angle...", Field::Angle),
             ] {
                 if ui.button(tr(title)).clicked() {
                     self.edit = Some((field, field.value(&p.path.feather[index])));
@@ -92,6 +103,7 @@ impl FeatherState {
                 }
             }
         });
+        toggle
     }
 
     /// The mask and its path while a feather point is dragged: the picture
@@ -101,9 +113,19 @@ impl FeatherState {
     }
 }
 
+/// The relative angle sweeps between the incoming and outgoing normals.
+/// It positions a handle only, not a second control point of the outline.
+fn frame_at(path: &BezierPath, f: &FeatherPoint) -> Option<(DVec2, DVec2, f64)> {
+    let (at, a, b) = bae_render::mask::feather_frame(path, f)?;
+    let (a, b) = (DVec2::from(a), DVec2::from(b));
+    let turn = a.perp_dot(b).atan2(a.dot(b));
+    Some((DVec2::from(at), a, turn))
+}
+
 /// Where a feather point's handle is on screen.
 fn handle(path: &BezierPath, to_comp: &DMat4, f: &FeatherPoint, view: &View) -> Option<Pos2> {
-    let (at, n) = bae_render::mask::path_frame(path, f64::from(f.segment) + f.t)?;
+    let (at, first, turn) = frame_at(path, f)?;
+    let n = DVec2::from_angle(turn * f.corner_angle).rotate(first);
     let r = if f.inner {
         -f.radius.abs()
     } else {
@@ -196,7 +218,11 @@ pub(super) fn frame(
             return;
         };
         let index = *i;
-        state.show_menu(resp, p, index);
+        if state.show_menu(resp, p, index) {
+            let mut path = p.path.clone();
+            path.feather[index].hold ^= true;
+            super::path_edit::set_vertices(cx, session, info, &p.prim, &path);
+        }
         if let Some((field, value)) = &mut state.edit {
             match field.dialog(ui, value) {
                 dialog::Outcome::None => return,
@@ -230,8 +256,14 @@ pub(super) fn frame(
                 tension: alt.then_some((pos, p.path.feather[index].tension)),
                 moved: false,
             });
-        } else if let Some(PathHit::Segment { path, segment, t }) = overlay::hit(&paths, view, pos)
-        {
+        } else if let Some(hit) = overlay::hit(&paths, view, pos) {
+            let (path, segment, t) = match hit {
+                PathHit::Segment { path, segment, t } => (path, segment, t),
+                PathHit::Vertex { path, index } => {
+                    let n = paths[path].path.vertices.len();
+                    (path, (index + n - 1) % n, 1.)
+                }
+            };
             let p = &paths[path];
             let mut shape = p.path.clone();
             shape.feather.push(FeatherPoint {
@@ -265,15 +297,26 @@ pub(super) fn frame(
                 }
             }
         } else if let Some(pos) = pointer
-            && let Some((at, n)) = bae_render::mask::path_frame(&d.path, f64::from(f.segment) + f.t)
+            && let Some((at, first, turn)) = frame_at(&d.path, &f)
         {
             let c = view.to_comp(pos);
             let q = d
                 .to_comp
                 .inverse()
                 .project_point3(DVec3::new(c.x, c.y, 0.0));
-            let r = (q.x - at[0]) * n[0] + (q.y - at[1]) * n[1];
+            let delta = q.truncate() - at;
             let fp = &mut d.path.feather[d.index];
+            if turn.abs() > 1e-6 && delta.length_squared() > 1e-9 {
+                let bisector = DVec2::from_angle(turn * 0.5).rotate(first);
+                let out = if delta.dot(bisector) < 0. {
+                    -delta
+                } else {
+                    delta
+                };
+                fp.corner_angle = (first.perp_dot(out).atan2(first.dot(out)) / turn).clamp(0., 1.);
+            }
+            let n = DVec2::from_angle(turn * fp.corner_angle).rotate(first);
+            let r = delta.dot(n);
             fp.radius = r.abs();
             fp.inner = r < 0.0;
         }

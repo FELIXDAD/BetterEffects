@@ -125,6 +125,7 @@ struct Reach {
     at: f64,
     radius: f64,
     tension: f64,
+    hold: bool,
 }
 
 /// The feather's radius along a closed path. From one feather point to the next it goes along a
@@ -177,7 +178,12 @@ impl Radii {
             Between {
                 from: s0,
                 along: [0.0, h0, way - h1, way],
-                radius: [r0, r0 + slope(next - 1) * h0, r1 - slope(next) * h1, r1],
+                // The next point itself starts its own interval (partition_point).
+                radius: if points[(next - 1).rem_euclid(n as isize) as usize].hold {
+                    [r0; 4]
+                } else {
+                    [r0, r0 + slope(next - 1) * h0, r1 - slope(next) * h1, r1]
+                },
             }
         };
         let last = if n < 2 { -1 } else { n as isize };
@@ -686,6 +692,26 @@ pub fn path_frame(path: &BezierPath, u: f64) -> Option<([f64; 2], [f64; 2])> {
     sample_at(&path_samples(path), u).map(|s| (s.at, s.normal))
 }
 
+/// Position, incoming normal and outgoing normal at a feather handle.
+pub type FeatherFrame = ([f64; 2], [f64; 2], [f64; 2]);
+
+/// The handle's frame at its position on the mask.
+/// At a vertex the two ends of the adjacent segments share the same position.
+pub fn feather_frame(path: &BezierPath, point: &bae_model::FeatherPoint) -> Option<FeatherFrame> {
+    let u = f64::from(point.segment) + point.t;
+    let samples = path_samples(path);
+    let at = sample_at(&samples, u)?;
+    if point.t == 0. || point.t == 1. {
+        Some((
+            at.at,
+            sample_at(&samples, u - 1e-6)?.normal,
+            sample_at(&samples, u + 1e-6)?.normal,
+        ))
+    } else {
+        Some((at.at, at.normal, at.normal))
+    }
+}
+
 /// Outlines of a closed path between its inner (`f` = 0) and outer (`f` = 1)
 /// variable-width feather boundaries (its `feather` points), for one fraction after
 /// the other, layer pixels. One can be in several parts, or nowhere.
@@ -705,6 +731,7 @@ pub fn feather_offsets(path: &BezierPath, fractions: &[f64]) -> Vec<Vec<Point>> 
             at: s.way,
             radius: r.abs(),
             tension: f.tension,
+            hold: f.hold,
         };
         if r > 0.0 {
             outer.push(point);
@@ -1791,6 +1818,7 @@ mod tests {
             at: part * 1800.0,
             radius,
             tension,
+            hold: false,
         };
         let near = |points: &[Reach], ae: &[(f64, f64)], within: f64| {
             for &(part, radius) in ae {
