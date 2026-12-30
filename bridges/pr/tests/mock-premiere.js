@@ -15,6 +15,8 @@ const list = (all, count = 'numItems') => new Proxy(all, {
 function premiere(options = {}) {
     const state = { frames: 0, exports: [], log: [], next: 1 };
     const id = () => 'n' + state.next++;
+    // How long a movie is.
+    const long = options.long || (() => 4);
 
     function projectItem(name, file) {
         const item = {
@@ -56,7 +58,7 @@ function premiere(options = {}) {
             overwriteClip(item, at) {
                 if (typeof at !== 'string') { throw new Error('time: a string of ticks'); }
                 const from = Number(at) / TICKS;
-                clips.push(clip(item, from, from + 4));
+                clips.push(clip(item, from, from + long(item.media)));
                 return true;
             },
         };
@@ -73,7 +75,7 @@ function premiere(options = {}) {
             overwriteClip(item, at, v, a) {
                 if (typeof at !== 'string') { throw new Error('time: text'); }
                 if (Number(at) > 86400) { return false; }
-                for (const t of [video[v], audio[a]]) { t.all.push(clip(item, Number(at), Number(at) + 4)); }
+                for (const t of [video[v], audio[a]]) { t.all.push(clip(item, Number(at), Number(at) + long(item.media))); }
                 return true;
             },
             audio,

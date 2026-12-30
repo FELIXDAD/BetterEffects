@@ -8,7 +8,6 @@ use bae_interop_edit::read_bytes;
 use bae_interop_edit::timeline::{Clip, Timeline, TransitionKind};
 
 const PROJECT: &[u8] = include_bytes!("data/premiere_check.prproj");
-const XML: &[u8] = include_bytes!("data/premiere_check.xml");
 
 /// Start, end and the first moment of the source it shows, in frames, and its
 /// speed (backwards: negative).
