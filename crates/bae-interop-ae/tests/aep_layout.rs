@@ -1141,12 +1141,22 @@ fn fonts_have_their_records_in_bae_texts_only() {
     let count = |file: &[u8], what: &[u8]| file.windows(what.len()).filter(|w| *w == what).count();
     let (bare, full) = (b") /2 1 >> >> >>", b") /1 3 /2 2 >> >> >>");
     assert!(count(&found, full) > 0 && count(&found, bare) < count(&plain, bare));
-    // Only that: read again it is the same project.
+    // Only that: read again it is the same project, whose layers say what the fonts are for.
+    fn without_kinds(trees: &mut [bae_model::PrimTree]) {
+        for tree in trees {
+            tree.spec.attrs.remove(bae_model::FONT_KINDS);
+            without_kinds(&mut tree.children);
+        }
+    }
     let read = |bytes: &[u8]| {
         let file = Path::new("/nonexistent/t6.aep");
         bae_interop_ae::read_project_bytes(file, bytes).unwrap()
     };
-    assert!(read(&found).prims == read(&plain).prims);
+    let mut again = read(&found);
+    let known = bae_interop_ae::aep::known_fonts(&again.prims);
+    assert!(!known.is_empty() && known.values().all(|kind| *kind == [3, 2]));
+    without_kinds(&mut again.prims);
+    assert!(again.prims == read(&plain).prims);
     // An instance of a variable font: where it is on the font's axes.
     let axes = vec![3.0, 0.699_996_95];
     let black = FontRecord { kind: [0, 1], axes };

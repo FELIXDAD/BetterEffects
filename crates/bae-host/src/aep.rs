@@ -566,7 +566,7 @@ fn made(
         let fonts = bae_text::system_fonts();
         let mut fonts = fonts.lock();
         let fonts = fonts.get_or_insert_with(bae_text::FontSystem::new);
-        let known = known_fonts(&model.prims);
+        let known = aep::known_fonts(&model.prims);
         aep::with_font_records(&bytes, &mut |name| {
             let missing = || {
                 let kind = *known.get(name)?;
@@ -707,28 +707,6 @@ fn font_record(fonts: &mut bae_text::FontSystem, name: &str) -> Option<aep::Font
         kind: fonts.cool_type(name)?,
         axes: fonts.design_vector(name),
     })
-}
-
-/// What the text layers in `trees` say of their fonts ([`bae_model::font_kinds`]): for those that are not
-/// installed.
-fn known_fonts(
-    trees: &[bae_model::PrimTree],
-) -> std::collections::BTreeMap<String, bae_model::FontKind> {
-    fn look(
-        trees: &[bae_model::PrimTree],
-        known: &mut std::collections::BTreeMap<String, bae_model::FontKind>,
-    ) {
-        for tree in trees {
-            let said = tree.spec.attrs.get(bae_model::FONT_KINDS);
-            if let Some(said) = said.and_then(|a| a.value.as_ref()?.as_str()) {
-                known.extend(bae_model::font_kinds(said));
-            }
-            look(&tree.children, known);
-        }
-    }
-    let mut known = std::collections::BTreeMap::new();
-    look(trees, &mut known);
-    known
 }
 
 /// Every text in `trees`, keyframes and published ones too.
@@ -1888,7 +1866,7 @@ mod tests {
         let known = |path: &Path| {
             let (opened, _) = load_ae(path, &defs).unwrap();
             let model = export::export(&opened.project.stage, &Default::default());
-            (known_fonts(&model.prims), opened.project)
+            (aep::known_fonts(&model.prims), opened.project)
         };
         let (said, project) = known(&theirs);
         assert_eq!(said.get("QTHeitiSC-Light"), Some(&[3, 1]), "{said:?}");

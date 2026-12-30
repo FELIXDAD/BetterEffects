@@ -523,6 +523,23 @@ fn ae_defs(bytes: &[u8]) -> impl Fn(&str) -> Option<EffectDef> + use<> {
     move |m: &str| defs.get(m).cloned()
 }
 
+/// `doc` as a new file, as the program saves it: with what its layers say of fonts that are not on
+/// this computer.
+fn encode_as_saved(
+    doc: &bae_interop_ae::Interchange,
+    defs: &impl Fn(&str) -> Option<EffectDef>,
+) -> Vec<u8> {
+    use bae_interop_ae::aep;
+    let bytes = aep::encode(doc, defs).unwrap();
+    let known = aep::known_fonts(&doc.prims);
+    let record = &mut |name: &str| {
+        let kind = *known.get(name)?;
+        let axes = Vec::new();
+        Some(aep::FontRecord { kind, axes })
+    };
+    aep::with_font_records(&bytes, record).unwrap_or(bytes)
+}
+
 fn import_aep(r: &mut Run, name: &str) -> ImportReport {
     let bytes = fixture_bytes(name);
     // Its own folder: tests importing the same fixture run in parallel.
@@ -2107,7 +2124,7 @@ fn assert_fresh_aep_round_trip(name: &str) {
     let mut r = Run::new();
     let report = import_aep(&mut r, name);
     let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
-    let bytes = bae_interop_ae::aep::encode(&doc, &ae_defs(&fixture_bytes(name))).unwrap();
+    let bytes = encode_as_saved(&doc, &ae_defs(&fixture_bytes(name)));
     let dir = tempdir();
     let file = dir.join(format!("{name}_bae.aep"));
     std::fs::write(&file, bytes).unwrap();
@@ -8152,7 +8169,7 @@ fn settings_of_ae_go_both_ways() {
     let defs = ae_defs(&bytes);
     let before = export::export(&stage, &Default::default());
     assert!(before.report.unsupported.is_empty());
-    let same = aep::encode(&before, &defs).unwrap();
+    let same = encode_as_saved(&before, &defs);
     assert_eq!(has(&open(&same)), theirs);
 
     let find = |name: &str| {
@@ -8243,7 +8260,7 @@ fn settings_of_ae_go_both_ways() {
         expected.insert(name.to_owned(), what.to_owned());
     }
     let after = export::export(&stage, &Default::default());
-    let new = aep::encode(&after, &defs).unwrap();
+    let new = encode_as_saved(&after, &defs);
     let edited = aep::encode_edits(&bytes, &before, &after, &defs).unwrap();
     for (kind, bytes) in [("same", &same), ("new", &new), ("edited", &edited)] {
         if kind != "same" {
