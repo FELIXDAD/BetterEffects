@@ -156,7 +156,13 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     // Noise as opaque as the layer lies over it; the layer keeps its shape (AE).
     var out = c.a * vec4<f32>(noise * u.opacity, u.opacity);
     if u.mode != 1u {
-        let over = generated_blend(vec4<f32>(c.rgb * c.a, c.a), noise, u.opacity * c.a, u.mode);
+        let base = vec4f(c.rgb * c.a, c.a);
+        var over: vec4f;
+        if TURBULENT && (u.mode == 11u || u.mode == 12u) {
+            over = premult_dodge_burn(base, out, u.mode);
+        } else {
+            over = generated_blend(base, noise, out.a, u.mode);
+        }
         out = vec4<f32>(over.rgb * c.a / max(over.a, 1e-6), c.a);
     }
     textureStore(output_tex, id.xy, fx_stored(out, u.store));
