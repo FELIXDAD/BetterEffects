@@ -1,0 +1,1555 @@
++ git log --oneline -1
+372da71 Merge remote-tracking branch 'origin/main' into market/submit-a-plug-in
++ case tests in
++ cargo clippy --no-deps --all-targets -p bae-plugin -p bae-market -p bae-ui-market -p bae-platform -- -D warnings
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded append-only-bytes v0.1.12
+  Downloaded adler2 v2.0.1
+  Downloaded anstyle-query v1.1.5
+  Downloaded arref v0.1.0
+  Downloaded bit_field v0.10.4
+  Downloaded cfg_aliases v0.2.2
+  Downloaded document-features v0.2.12
+  Downloaded extended v0.1.0
+  Downloaded anstream v1.0.0
+  Downloaded autocfg v1.5.1
+  Downloaded darling_macro v0.20.11
+  Downloaded anstyle v1.0.14
+  Downloaded bit-set v0.10.0
+  Downloaded bit-vec v0.9.1
+  Downloaded digest v0.11.3
+  Downloaded archery v1.2.3
+  Downloaded either v1.19.0
+  Downloaded byteorder-lite v0.1.0
+  Downloaded accesskit v0.24.1
+  Downloaded accesskit_consumer v0.35.0
+  Downloaded alsa-sys v0.4.0
+  Downloaded anstyle-parse v1.0.0
+  Downloaded arrayvec v0.7.8
+  Downloaded embedded-io v0.6.1
+  Downloaded cobs v0.3.0
+  Downloaded crypto-common v0.2.2
+  Downloaded enum-as-inner v0.6.1
+  Downloaded equivalent v1.0.3
+  Downloaded embedded-io v0.4.0
+  Downloaded enum-as-inner v0.5.1
+  Downloaded cfg-if v1.0.5
+  Downloaded dasp_sample v0.11.0
+  Downloaded dlib v0.5.3
+  Downloaded ensure-cov v0.1.0
+  Downloaded fnv v1.0.7
+  Downloaded derive_arbitrary v1.5.0
+  Downloaded dyn-clone v1.0.20
+  Downloaded ahash v0.8.12
+  Downloaded colorchoice v1.0.5
+  Downloaded darling v0.20.11
+  Downloaded font-types v0.12.7
+  Downloaded getrandom v0.2.17
+  Downloaded block-buffer v0.12.1
+  Downloaded constant_time_eq v0.6.1
+  Downloaded dirs-sys v0.5.0
+  Downloaded foldhash v0.2.0
+  Downloaded anyhow v1.0.104
+  Downloaded clap_lex v1.1.2
+  Downloaded cpufeatures v0.3.1
+  Downloaded errno v0.3.15
+  Downloaded num-iter v0.1.46
+  Downloaded option-ext v0.2.0
+  Downloaded arbitrary v1.5.0
+  Downloaded bytemuck_derive v1.12.1
+  Downloaded byteorder v1.5.0
+  Downloaded constant_time_eq v0.4.2
+  Downloaded crossbeam-deque v0.8.8
+  Downloaded crossbeam-utils v0.8.23
+  Downloaded directories v6.0.0
+  Downloaded enum_dispatch v0.3.13
+  Downloaded fastrand v2.5.0
+  Downloaded fdeflate v0.3.7
+  Downloaded find-msvc-tools v0.1.15
+  Downloaded rayon v1.12.0
+  Downloaded rustc_version v0.4.1
+  Downloaded allocator-api2 v0.2.21
+  Downloaded displaydoc v0.2.7
+  Downloaded ecolor v0.36.2
+  Downloaded guillotiere v0.7.0
+  Downloaded rustc-hash v1.1.0
+  Downloaded rustc-hash v2.1.3
+  Downloaded ref-cast-impl v1.0.27
+  Downloaded alsa v0.11.0
+  Downloaded emath v0.36.2
+  Downloaded generic-btree v0.10.8
+  Downloaded ordered-float v5.5.1
+  Downloaded potential_utf v0.1.6
+  Downloaded bitflags v2.13.2
+  Downloaded bytemuck v1.25.2
+  Downloaded crc32fast v1.5.5
+  Downloaded diff v0.1.13
+  Downloaded effectcraft-psd v0.9.2
+  Downloaded fontique v0.13.0
+  Downloaded getrandom v0.3.4
+  Downloaded getrandom v0.4.3
+  Downloaded half v2.7.1
+  Downloaded ppv-lite86 v0.2.21
+  Downloaded arc-swap v1.9.5
+  Downloaded bytes v1.12.2
+  Downloaded clap v4.6.8
+  Downloaded codespan-reporting v0.13.1
+  Downloaded crossbeam-epoch v0.9.21
+  Downloaded darling_core v0.20.11
+  Downloaded glifo v0.2.0
+  Downloaded rust-motion-color v1.1.0
+  Downloaded serde_derive_internals v0.30.0
+  Downloaded version_check v0.9.5
+  Downloaded ed25519-compact v2.8.0
+  Downloaded rustversion v1.0.23
+  Downloaded yoke-derive v0.8.4
+  Downloaded flate2 v1.1.11
+  Downloaded gpu-allocator v0.28.0
+  Downloaded hash32 v0.2.1
+  Downloaded renderdoc-sys v1.1.0
+  Downloaded parley_engine v0.13.0
+  Downloaded egui_kittest v0.36.2
+  Downloaded color v0.3.3
+  Downloaded yeslogic-fontconfig-sys v6.0.1
+  Downloaded euclid v0.22.14
+  Downloaded rand_chacha v0.3.1
+  Downloaded rand_core v0.6.4
+  Downloaded raw-window-handle v0.6.2
+  Downloaded yoke v0.8.4
+  Downloaded quick_cache v0.6.24
+  Downloaded sha2 v0.11.1
+  Downloaded rand_xoshiro v0.7.0
+  Downloaded zune-inflate v0.2.54
+  Downloaded ref-cast v1.0.27
+  Downloaded serde_spanned v1.1.3
+  Downloaded thread_local v1.1.10
+  Downloaded rquickjs v0.15.0
+  Downloaded scopeguard v1.2.0
+  Downloaded utf8parse v0.2.2
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded rand_core v0.9.5
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded strsim v0.11.1
+  Downloaded utf8_iter v1.1.0
+  Downloaded relative-path v2.0.3
+  Downloaded rtrb v0.4.1
+  Downloaded self_cell v1.3.0
+  Downloaded symphonia-codec-pcm v0.6.1
+  Downloaded simd-adler32 v0.3.10
+  Downloaded synstructure v0.14.0
+  Downloaded target-features v0.1.6
+  Downloaded serde_columnar_derive v0.3.7
+  Downloaded shlex v2.0.1
+  Downloaded rayon-core v1.13.0
+  Downloaded thiserror v1.0.69
+  Downloaded thiserror v2.0.21
+  Downloaded toml_datetime v1.1.3+spec-1.1.0
+  Downloaded toml_parser v1.1.5+spec-1.1.0
+  Downloaded unicode-ident v1.0.27
+  Downloaded thiserror-impl v2.0.21
+  Downloaded tinystr v0.8.5
+  Downloaded presser v0.3.1
+  Downloaded schemars_derive v1.2.3
+  Downloaded spin v0.9.9
+  Downloaded static_assertions v1.1.0
+  Downloaded symphonia-bundle-flac v0.6.1
+  Downloaded symphonia-codec-aac v0.6.1
+  Downloaded symphonia-common v0.6.1
+  Downloaded symphonia-format-riff v0.6.1
+  Downloaded tempfile v3.27.0
+  Downloaded tracing-log v0.2.0
+  Downloaded utf_types v1.0.0
+  Downloaded cc v1.11.2
+  Downloaded semver v1.0.28
+  Downloaded symphonia v0.6.1
+  Downloaded tracing-attributes v0.1.31
+  Downloaded twox-hash v2.1.5
+  Downloaded unicode-general-category v1.1.0
+  Downloaded regex-lite v0.1.9
+  Downloaded ruzstd v0.9.1
+  Downloaded serde_columnar v0.3.14
+  Downloaded serde_core v1.0.229
+  Downloaded serde_derive v1.0.229
+  Downloaded sharded-slab v0.1.7
+  Downloaded smallvec v1.16.6
+  Downloaded symphonia-format-isomp4 v0.6.1
+  Downloaded thiserror-impl v1.0.69
+  Downloaded toml v1.2.1+spec-1.1.0
+  Downloaded tracing-core v0.1.36
+  Downloaded safe_arch v0.7.4
+  Downloaded symphonia-metadata v0.6.1
+  Downloaded symphonia-bundle-mp3 v0.6.1
+  Downloaded tinyvec v1.13.3
+  Downloaded schemars v1.2.3
+  Downloaded tiff v0.11.3
+  Downloaded png v0.18.1
+  Downloaded typenum v1.20.1
+  Downloaded unicode-segmentation v1.13.3
+  Downloaded weezl v0.1.12
+  Downloaded serde v1.0.229
+  Downloaded rquickjs-core v0.15.0
+  Downloaded typed-path v0.13.0
+  Downloaded unicode-normalization v0.1.26
+  Downloaded heck v0.4.1
+  Downloaded icu_locale_fallback_data v2.3.0
+  Downloaded leb128 v0.2.7
+  Downloaded md5 v0.7.0
+  Downloaded serde_json v1.0.154
+  Downloaded symphonia-core v0.6.1
+  Downloaded wgpu-core-deps-windows-linux-android v30.0.2
+  Downloaded zerocopy-derive v0.8.63
+  Downloaded hash32 v0.3.1
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded itoa v1.0.19
+  Downloaded peniko v0.6.1
+  Downloaded pollster v0.4.0
+  Downloaded rust-motion-psd v1.1.0
+  Downloaded tracing-subscriber v0.3.23
+  Downloaded unicode-width v0.2.3
+  Downloaded zerofrom v0.1.8
+  Downloaded multiversion v0.8.1
+  Downloaded parley_emoji v0.13.0
+  Downloaded rust-motion-cms v1.1.0
+  Downloaded vello_cpu v0.1.0
+  Downloaded aho-corasick v1.1.5
+  Downloaded clap_builder v4.6.7
+  Downloaded kurbo v0.13.1
+  Downloaded parking_lot v0.12.5
+  Downloaded parley_data v0.13.0
+  Downloaded uuid v1.29.3
+  Downloaded wgpu v30.0.2
+  Downloaded zeroize v1.9.2
+  Downloaded icu_locale_fallback v2.3.0
+  Downloaded syn v1.0.109
+  Downloaded icu_normalizer_data v2.3.0
+  Downloaded matchers v0.2.0
+  Downloaded miniz_oxide v0.9.1
+  Downloaded multiversion-macros v0.8.1
+  Downloaded num-traits v0.2.19
+  Downloaded proc-macro2 v1.0.107
+  Downloaded regex-syntax v0.8.12
+  Downloaded blake3 v1.8.7
+  Downloaded cpal v0.18.2
+  Downloaded fearless_simd v0.4.1
+  Downloaded heapless v0.8.0
+  Downloaded icu_locale_core v2.4.0
+  Downloaded imbl-sized-chunks v0.2.0
+  Downloaded indexmap v2.14.2
+  Downloaded linebender_resource_handle v0.1.1
+  Downloaded loro-delta v1.18.0
+  Downloaded loro-thunderdome v0.6.2
+  Downloaded miniz_oxide v0.8.9
+  Downloaded quote v1.0.47
+  Downloaded skrifa v0.44.0
+  Downloaded syn v2.0.119
+  Downloaded syn v3.0.10
+  Downloaded wgpu-types v30.0.2
+  Downloaded wide v0.7.33
+  Downloaded loro-rle v1.6.0
+  Downloaded parlance v0.1.1
+  Downloaded pkg-config v0.3.34
+  Downloaded rustix v1.1.6
+  Downloaded skrifa v0.49.0
+  Downloaded ufbx v0.11.8
+  Downloaded winnow v1.0.5
+  Downloaded xxhash-rust v0.8.21
+  Downloaded heapless v0.9.4
+  Downloaded ident_case v1.0.1
+  Downloaded log v0.4.35
+  Downloaded memmap2 v0.9.12
+  Downloaded pin-project-lite v0.2.18
+  Downloaded zmij v1.0.23
+  Downloaded hashbrown v0.16.1
+  Downloaded itertools v0.11.0
+  Downloaded num-bigint v0.4.8
+  Downloaded parley v0.13.0
+  Downloaded postcard v1.1.3
+  Downloaded tracing v0.1.44
+  Downloaded exr v1.74.3
+  Downloaded libloading v0.8.9
+  Downloaded moxcms v0.8.1
+  Downloaded pretty_assertions v1.4.1
+  Downloaded read-fonts v0.41.0
+  Downloaded regex-automata v0.4.19
+  Downloaded lz4_flex v0.11.7
+  Downloaded read-fonts v0.46.0
+  Downloaded zune-core v0.5.3
+  Downloaded harfrust v0.15.0
+  Downloaded heapless v0.7.17
+  Downloaded memchr v2.8.3
+  Downloaded zip v9.8.0
+  Downloaded icu_properties_data v2.3.0
+  Downloaded libm v0.2.16
+  Downloaded zerocopy v0.8.63
+  Downloaded egui v0.36.2
+  Downloaded hashbrown v0.17.1
+  Downloaded lebe v0.5.3
+  Downloaded imbl v7.0.2
+  Downloaded num-complex v0.4.6
+  Downloaded writeable v0.6.4
+  Downloaded zeroize_derive v1.5.0
+  Downloaded litemap v0.8.3
+  Downloaded num-rational v0.4.2
+  Downloaded parking_lot_core v0.9.12
+  Downloaded hybrid-array v0.4.15
+  Downloaded image-webp v0.2.4
+  Downloaded lock_api v0.4.14
+  Downloaded wgpu-naga-bridge v30.0.2
+  Downloaded zerovec-derive v0.11.7
+  Downloaded loro-kv-store v1.18.0
+  Downloaded nohash-hasher v0.2.0
+  Downloaded zlib-rs v0.6.8
+  Downloaded image v0.25.10
+  Downloaded naga-types v30.0.2
+  Downloaded quick-error v2.0.1
+  Downloaded rand v0.8.8
+  Downloaded kittest v0.4.0
+  Downloaded lazy_static v1.5.1
+  Downloaded profiling v1.0.18
+  Downloaded heck v0.5.0
+  Downloaded once_cell v1.21.4
+  Downloaded yansi v1.0.1
+  Downloaded zerovec v0.11.9
+  Downloaded icu_provider v2.4.0
+  Downloaded num-integer v0.1.47
+  Downloaded rquickjs-sys v0.15.0
+  Downloaded loro_fractional_index v1.18.0
+  Downloaded num v0.4.3
+  Downloaded litrs v1.0.1
+  Downloaded icu_normalizer v2.3.0
+  Downloaded icu_properties v2.3.0
+  Downloaded zune-jpeg v0.5.15
+  Downloaded zerotrie v0.2.5
+  Downloaded itertools v0.15.0
+  Downloaded icu_collections v2.3.0
+  Downloaded linesweeper v0.5.0
+  Downloaded glam v0.34.3
+  Downloaded polycool v0.4.0
+  Downloaded nonmax v0.5.5
+  Downloaded nu-ansi-term v0.50.3
+  Downloaded linux-raw-sys v0.12.1
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded itertools v0.12.1
+  Downloaded naga v30.0.2
+  Downloaded pxfm v0.1.30
+  Downloaded loro v1.18.0
+  Downloaded libc v0.2.191
+  Downloaded icu_segmenter_data v2.3.0
+  Downloaded icu_segmenter v2.3.0
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling serde v1.0.229
+    Checking cfg-if v1.0.5
+   Compiling autocfg v1.5.1
+   Compiling libm v0.2.16
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling num-traits v0.2.19
+   Compiling libc v0.2.191
+    Checking foldhash v0.2.0
+    Checking equivalent v1.0.3
+    Checking stable_deref_trait v1.2.1
+    Checking allocator-api2 v0.2.21
+    Checking once_cell v1.21.4
+   Compiling thiserror v2.0.21
+   Compiling zerocopy v0.8.63
+    Checking hashbrown v0.17.1
+    Checking bitflags v2.13.2
+    Checking scopeguard v1.2.0
+    Checking lock_api v0.4.14
+   Compiling parking_lot_core v0.9.12
+    Checking num-complex v0.4.6
+    Checking either v1.19.0
+    Checking log v0.4.35
+   Compiling zmij v1.0.23
+   Compiling synstructure v0.14.0
+   Compiling zlib-rs v0.6.8
+   Compiling serde_json v1.0.154
+    Checking memchr v2.8.3
+    Checking simd-adler32 v0.3.10
+   Compiling flate2 v1.1.11
+    Checking indexmap v2.14.2
+    Checking hashbrown v0.16.1
+   Compiling find-msvc-tools v0.1.15
+    Checking itoa v1.0.19
+   Compiling shlex v2.0.1
+    Checking byteorder v1.5.0
+   Compiling cc v1.11.2
+    Checking adler2 v2.0.1
+   Compiling rustversion v1.0.23
+   Compiling semver v1.0.28
+   Compiling crc32fast v1.5.5
+   Compiling version_check v0.9.5
+   Compiling getrandom v0.3.4
+   Compiling ahash v0.8.12
+   Compiling rustc_version v0.4.1
+   Compiling serde_derive v1.0.229
+   Compiling bytemuck_derive v1.12.1
+   Compiling thiserror-impl v2.0.21
+    Checking bytemuck v1.25.2
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling zerocopy-derive v0.8.63
+    Checking smallvec v1.16.6
+    Checking arrayvec v0.7.8
+    Checking parking_lot v0.12.5
+    Checking tracing-core v0.1.36
+    Checking num-integer v0.1.47
+   Compiling fnv v1.0.7
+   Compiling strsim v0.11.1
+   Compiling ident_case v1.0.1
+   Compiling darling_core v0.20.11
+    Checking zerofrom v0.1.8
+   Compiling heapless v0.7.17
+    Checking miniz_oxide v0.9.1
+   Compiling thiserror v1.0.69
+    Checking rustc-hash v2.1.3
+    Checking num-bigint v0.4.8
+    Checking yoke v0.8.4
+   Compiling thiserror-impl v1.0.69
+   Compiling tracing-attributes v0.1.31
+    Checking hash32 v0.2.1
+    Checking itertools v0.11.0
+    Checking spin v0.9.9
+    Checking pin-project-lite v0.2.18
+    Checking tracing v0.1.44
+    Checking num-rational v0.4.2
+    Checking num-iter v0.1.46
+    Checking cobs v0.3.0
+    Checking hash32 v0.3.1
+    Checking getrandom v0.2.17
+    Checking thread_local v1.1.10
+   Compiling heapless v0.9.4
+   Compiling syn v1.0.109
+    Checking rand_core v0.6.4
+    Checking num v0.4.3
+    Checking postcard v1.1.3
+   Compiling derive_arbitrary v1.5.0
+   Compiling getrandom v0.4.3
+   Compiling heapless v0.8.0
+    Checking ppv-lite86 v0.2.21
+   Compiling heck v0.5.0
+    Checking append-only-bytes v0.1.12
+    Checking loro-rle v1.6.0
+    Checking rand_chacha v0.3.1
+   Compiling enum-as-inner v0.6.1
+   Compiling darling_macro v0.20.11
+    Checking safe_arch v0.7.4
+    Checking twox-hash v2.1.5
+    Checking arref v0.1.0
+    Checking leb128 v0.2.7
+    Checking rand_core v0.9.5
+    Checking loro-thunderdome v0.6.2
+    Checking nonmax v0.5.5
+   Compiling heck v0.4.1
+    Checking arbitrary v1.5.0
+    Checking generic-btree v0.10.8
+    Checking rand_xoshiro v0.7.0
+    Checking lz4_flex v0.11.7
+    Checking wide v0.7.33
+   Compiling darling v0.20.11
+   Compiling serde_columnar_derive v0.3.7
+    Checking rand v0.8.8
+    Checking quick_cache v0.6.24
+   Compiling constant_time_eq v0.6.1
+    Checking cpufeatures v0.3.1
+    Checking diff v0.1.13
+    Checking archery v1.2.3
+   Compiling ref-cast v1.0.27
+    Checking xxhash-rust v0.8.21
+    Checking imbl-sized-chunks v0.2.0
+    Checking bytes v1.12.2
+    Checking ensure-cov v0.1.0
+    Checking yansi v1.0.1
+    Checking pretty_assertions v1.4.1
+   Compiling enum_dispatch v0.3.13
+    Checking imbl v7.0.2
+    Checking loro_fractional_index v1.18.0
+   Compiling zeroize_derive v1.5.0
+   Compiling enum-as-inner v0.5.1
+    Checking loro-delta v1.18.0
+   Compiling blake3 v1.8.7
+   Compiling ref-cast-impl v1.0.27
+    Checking itertools v0.12.1
+   Compiling serde_derive_internals v0.30.0
+    Checking lazy_static v1.5.1
+    Checking md5 v0.7.0
+    Checking zeroize v1.9.2
+   Compiling bae-model v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-model)
+   Compiling cfg_aliases v0.2.2
+    Checking dyn-clone v1.0.20
+    Checking tinyvec v1.13.3
+    Checking constant_time_eq v0.4.2
+    Checking typed-path v0.13.0
+    Checking zip v9.8.0
+    Checking serde_columnar v0.3.14
+    Checking loro-common v1.18.0 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/loro-common)
+    Checking loro-kv-store v1.18.0
+    Checking unicode-normalization v0.1.26
+    Checking loro-internal v1.18.0 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/loro-internal)
+   Compiling zerovec-derive v0.11.7
+    Checking libloading v0.8.9
+   Compiling crossbeam-utils v0.8.23
+   Compiling pkg-config v0.3.34
+    Checking polycool v0.4.0
+   Compiling rquickjs-sys v0.15.0
+   Compiling displaydoc v0.2.7
+   Compiling schemars_derive v1.2.3
+    Checking zerovec v0.11.9
+   Compiling crossbeam-epoch v0.9.21
+    Checking kurbo v0.13.1
+    Checking loro v1.18.0
+    Checking font-types v0.12.7
+    Checking writeable v0.6.4
+   Compiling crossbeam-deque v0.8.8
+    Checking read-fonts v0.46.0
+   Compiling rayon-core v1.13.0
+    Checking linebender_resource_handle v0.1.1
+    Checking tinystr v0.8.5
+    Checking litemap v0.8.3
+    Checking icu_locale_core v2.4.0
+    Checking potential_utf v0.1.6
+    Checking zerotrie v0.2.5
+    Checking half v2.7.1
+    Checking arc-swap v1.9.5
+    Checking miniz_oxide v0.8.9
+   Compiling bae-anim v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-anim)
+    Checking utf_types v1.0.0
+    Checking rustc-hash v1.1.0
+    Checking profiling v1.0.18
+    Checking naga-types v30.0.2
+    Checking utf8_iter v1.1.0
+    Checking bae-app v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-app)
+    Checking icu_provider v2.4.0
+    Checking rayon v1.12.0
+   Compiling naga v30.0.2
+    Checking glam v0.34.3
+    Checking schemars v1.2.3
+    Checking skrifa v0.49.0
+    Checking utf8parse v0.2.2
+    Checking bit-vec v0.9.1
+    Checking unicode-width v0.2.3
+    Checking codespan-reporting v0.13.1
+    Checking bit-set v0.10.0
+    Checking anstyle-parse v1.0.0
+    Checking harfrust v0.15.0
+    Checking icu_collections v2.3.0
+   Compiling yeslogic-fontconfig-sys v6.0.1
+    Checking static_assertions v1.1.0
+   Compiling icu_properties_data v2.3.0
+   Compiling icu_locale_fallback_data v2.3.0
+    Checking raw-window-handle v0.6.2
+    Checking is_terminal_polyfill v1.70.2
+    Checking anstyle v1.0.14
+    Checking anstyle-query v1.1.5
+    Checking colorchoice v1.0.5
+    Checking wgpu-types v30.0.2
+    Checking anstream v1.0.0
+    Checking rust-motion-cms v1.1.0
+    Checking dlib v0.5.3
+   Compiling wgpu-hal v30.0.2 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/wgpu-hal)
+    Checking memmap2 v0.9.12
+    Checking option-ext v0.2.0
+    Checking presser v0.3.1
+    Checking zune-core v0.5.3
+   Compiling anyhow v1.0.104
+   Compiling icu_segmenter_data v2.3.0
+    Checking clap_lex v1.1.2
+   Compiling icu_normalizer_data v2.3.0
+    Checking clap_builder v4.6.7
+    Checking zune-jpeg v0.5.15
+    Checking gpu-allocator v0.28.0
+    Checking dirs-sys v0.5.0
+    Checking rust-motion-color v1.1.0
+    Checking sharded-slab v0.1.7
+    Checking tracing-log v0.2.0
+   Compiling bae-color v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-color)
+    Checking wgpu-naga-bridge v30.0.2
+    Checking ordered-float v5.5.1
+    Checking renderdoc-sys v1.1.0
+    Checking parlance v0.1.1
+    Checking nu-ansi-term v0.50.3
+    Checking fontique v0.13.0
+    Checking tracing-subscriber v0.3.23
+    Checking icu_locale_fallback v2.3.0
+    Checking icu_properties v2.3.0
+    Checking rust-motion-psd v1.1.0
+    Checking clap v4.6.8
+    Checking directories v6.0.0
+    Checking effectcraft-psd v0.9.2
+   Compiling wgpu-core v30.0.2 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/wgpu-core)
+   Compiling rustix v1.1.6
+   Compiling litrs v1.0.1
+    Checking bae-interop-psd v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-interop-psd)
+    Checking parley_data v0.13.0
+    Checking icu_normalizer v2.3.0
+    Checking icu_segmenter v2.3.0
+    Checking wgpu-core-deps-windows-linux-android v30.0.2
+    Checking linesweeper v0.5.0
+   Compiling document-features v0.2.12
+   Compiling wgpu v30.0.2
+   Compiling bae-interop-ae v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-interop-ae)
+    Checking quick-error v2.0.1
+    Checking linux-raw-sys v0.12.1
+    Checking parley_emoji v0.13.0
+    Checking parley_engine v0.13.0
+    Checking bae-platform v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-platform)
+    Checking fdeflate v0.3.7
+    Checking winnow v1.0.5
+    Checking pxfm v0.1.30
+    Checking byteorder-lite v0.1.0
+    Checking image-webp v0.2.4
+    Checking toml_parser v1.1.5+spec-1.1.0
+    Checking png v0.18.1
+    Checking moxcms v0.8.1
+    Checking parley v0.13.0
+   Compiling ufbx v0.11.8
+    Checking toml_datetime v1.1.3+spec-1.1.0
+    Checking serde_spanned v1.1.3
+    Checking pollster v0.4.0
+    Checking toml_writer v1.2.0+spec-1.1.0
+    Checking ruzstd v0.9.1
+    Checking bae-gpu v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-gpu)
+    Checking toml v1.2.1+spec-1.1.0
+    Checking image v0.25.10
+    Checking bae-vision v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-vision)
+   Compiling bae-render v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-render)
+   Compiling bae-script v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-script)
+    Checking bae-i18n v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-i18n)
+    Checking bae-ipc v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-ipc)
+    Checking fastrand v2.5.0
+    Checking bae-plugin-sdk v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-plugin-sdk)
+    Checking tempfile v3.27.0
+    Checking typenum v1.20.1
+    Checking symphonia-core v0.6.1
+    Checking hybrid-array v0.4.15
+    Checking crypto-common v0.2.2
+    Checking block-buffer v0.12.1
+    Checking digest v0.11.3
+    Checking sha2 v0.11.1
+    Checking regex-lite v0.1.9
+    Checking bae-delta v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-delta)
+    Checking color v0.3.3
+    Checking symphonia-metadata v0.6.1
+    Checking euclid v0.22.14
+   Compiling target-features v0.1.6
+    Checking ed25519-compact v2.8.0
+    Checking bae-update v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-update)
+    Checking guillotiere v0.7.0
+    Checking peniko v0.6.1
+    Checking uuid v1.29.3
+    Checking fearless_simd v0.4.1
+   Compiling unicode-general-category v1.1.0
+    Checking accesskit v0.24.1
+    Checking symphonia-common v0.6.1
+   Compiling alsa-sys v0.4.0
+    Checking emath v0.36.2
+    Checking ecolor v0.36.2
+    Checking self_cell v1.3.0
+    Checking nohash-hasher v0.2.0
+    Checking unicode-segmentation v1.13.3
+   Compiling multiversion-macros v0.8.1
+    Checking vello_common v0.1.0 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/vello_common)
+    Checking vello_cpu v0.1.0
+    Checking epaint v0.36.2 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/epaint)
+    Checking itertools v0.15.0
+    Checking extended v0.1.0
+   Compiling cpal v0.18.2
+    Checking symphonia-format-riff v0.6.1
+    Checking egui v0.36.2
+    Checking alsa v0.11.0
+    Checking symphonia-format-isomp4 v0.6.1
+    Checking symphonia-codec-aac v0.6.1
+    Checking symphonia-bundle-flac v0.6.1
+    Checking symphonia-codec-pcm v0.6.1
+    Checking symphonia-bundle-mp3 v0.6.1
+    Checking zune-inflate v0.2.54
+    Checking lebe v0.5.3
+    Checking weezl v0.1.12
+    Checking bit_field v0.10.4
+    Checking dasp_sample v0.11.0
+    Checking tiff v0.11.3
+    Checking symphonia v0.6.1
+    Checking accesskit_consumer v0.35.0
+    Checking bae-actions v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-actions)
+    Checking bae-prefs v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-prefs)
+    Checking rtrb v0.4.1
+    Checking bae-ui v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-ui)
+    Checking multiversion v0.8.1
+    Checking exr v1.74.3
+    Checking rquickjs-core v0.15.0
+    Checking bae-extendscript v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-extendscript)
+    Checking kittest v0.4.0
+    Checking egui_kittest v0.36.2
+    Checking rquickjs v0.15.0
+    Checking bae-vector v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-vector)
+    Checking bae-package v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-package)
+    Checking bae-media v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-media)
+    Checking bae-text v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-text)
+    Checking bae-interop-ai v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-interop-ai)
+warning: unused variable: `now`
+    --> crates/bae-render/src/export.rs:2831:33
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates/bae-render/src/export.rs:2831:45
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+    Checking bae-motion v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-motion)
+warning: constant `STRAIGHT` is never used
+  --> crates/bae-render/src/color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates/bae-render/src/color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates/bae-render/src/source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates/bae-render/src/source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 6 warnings (run `cargo clippy --fix --lib -p bae-render -- --no-deps -D warnings` to apply 2 suggestions)
+    Checking bae-plugin v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-plugin)
+error: missing documentation for a function
+  --> crates/bae-plugin/src/contents.rs:49:1
+   |
+49 | pub fn has_a_use(path: &str) -> bool {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `-D missing-docs` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(missing_docs)]`
+
+error: could not compile `bae-plugin` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `bae-plugin` (lib test) due to 1 previous error
++ cargo fmt --all --check
++ head -40
++ cargo test --no-fail-fast -p bae-plugin --test advice
+   Compiling serde_core v1.0.229
+   Compiling cfg-if v1.0.5
+   Compiling stable_deref_trait v1.2.1
+   Compiling libc v0.2.191
+   Compiling foldhash v0.2.0
+   Compiling equivalent v1.0.3
+   Compiling allocator-api2 v0.2.21
+   Compiling libm v0.2.16
+   Compiling bytemuck v1.25.2
+   Compiling thiserror v2.0.21
+   Compiling hashbrown v0.17.1
+   Compiling scopeguard v1.2.0
+   Compiling lock_api v0.4.14
+   Compiling num-traits v0.2.19
+   Compiling zerocopy v0.8.63
+   Compiling byteorder v1.5.0
+   Compiling either v1.19.0
+   Compiling serde v1.0.229
+   Compiling indexmap v2.14.2
+   Compiling zerofrom v0.1.8
+   Compiling memchr v2.8.3
+   Compiling smallvec v1.16.6
+   Compiling arrayvec v0.7.8
+   Compiling parking_lot_core v0.9.12
+   Compiling simd-adler32 v0.3.10
+   Compiling parking_lot v0.12.5
+   Compiling yoke v0.8.4
+   Compiling zmij v1.0.23
+   Compiling hashbrown v0.16.1
+   Compiling adler2 v2.0.1
+   Compiling itoa v1.0.19
+   Compiling serde_json v1.0.154
+   Compiling num-integer v0.1.47
+   Compiling bitflags v2.13.2
+   Compiling tracing-core v0.1.36
+   Compiling rustc-hash v2.1.3
+   Compiling num-bigint v0.4.8
+   Compiling crc32fast v1.5.5
+   Compiling miniz_oxide v0.9.1
+   Compiling itertools v0.11.0
+   Compiling hash32 v0.2.1
+   Compiling spin v0.9.9
+   Compiling zlib-rs v0.6.8
+   Compiling heapless v0.7.17
+   Compiling ahash v0.8.12
+   Compiling thiserror v1.0.69
+   Compiling num-rational v0.4.2
+   Compiling num-iter v0.1.46
+   Compiling hash32 v0.3.1
+   Compiling num-complex v0.4.6
+   Compiling getrandom v0.2.17
+   Compiling cobs v0.3.0
+   Compiling pin-project-lite v0.2.18
+   Compiling tracing v0.1.44
+   Compiling postcard v1.1.3
+   Compiling rand_core v0.6.4
+   Compiling num v0.4.3
+   Compiling getrandom v0.3.4
+   Compiling ppv-lite86 v0.2.21
+   Compiling thread_local v1.1.10
+   Compiling append-only-bytes v0.1.12
+   Compiling arbitrary v1.5.0
+   Compiling loro-rle v1.6.0
+   Compiling rand_chacha v0.3.1
+   Compiling serde_columnar v0.3.14
+   Compiling heapless v0.9.4
+   Compiling flate2 v1.1.11
+   Compiling safe_arch v0.7.4
+   Compiling twox-hash v2.1.5
+   Compiling leb128 v0.2.7
+   Compiling nonmax v0.5.5
+   Compiling loro-thunderdome v0.6.2
+   Compiling rand_core v0.9.5
+   Compiling arref v0.1.0
+   Compiling rand_xoshiro v0.7.0
+   Compiling generic-btree v0.10.8
+   Compiling loro-common v1.18.0 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/loro-common)
+   Compiling lz4_flex v0.11.7
+   Compiling wide v0.7.33
+   Compiling zerovec v0.11.9
+   Compiling quick_cache v0.6.24
+   Compiling rand v0.8.8
+   Compiling heapless v0.8.0
+   Compiling yansi v1.0.1
+   Compiling bytes v1.12.2
+   Compiling xxhash-rust v0.8.21
+   Compiling diff v0.1.13
+   Compiling ensure-cov v0.1.0
+   Compiling imbl-sized-chunks v0.2.0
+   Compiling archery v1.2.3
+   Compiling loro-kv-store v1.18.0
+   Compiling imbl v7.0.2
+   Compiling pretty_assertions v1.4.1
+   Compiling loro-delta v1.18.0
+   Compiling loro_fractional_index v1.18.0
+   Compiling getrandom v0.4.3
+   Compiling itertools v0.12.1
+   Compiling libloading v0.8.9
+   Compiling md5 v0.7.0
+   Compiling writeable v0.6.4
+   Compiling ref-cast v1.0.27
+   Compiling zeroize v1.9.2
+   Compiling constant_time_eq v0.6.1
+   Compiling crossbeam-utils v0.8.23
+   Compiling bae-model v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-model)
+   Compiling cpufeatures v0.3.1
+   Compiling tinyvec v1.13.3
+   Compiling constant_time_eq v0.4.2
+   Compiling log v0.4.35
+   Compiling dyn-clone v1.0.20
+   Compiling typed-path v0.13.0
+   Compiling schemars v1.2.3
+   Compiling loro-internal v1.18.0 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/loro-internal)
+   Compiling zip v9.8.0
+   Compiling unicode-normalization v0.1.26
+   Compiling blake3 v1.8.7
+   Compiling crossbeam-epoch v0.9.21
+   Compiling rquickjs-sys v0.15.0
+   Compiling tinystr v0.8.5
+   Compiling litemap v0.8.3
+   Compiling crossbeam-deque v0.8.8
+   Compiling icu_locale_core v2.4.0
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling utf_types v1.0.0
+   Compiling utf8_iter v1.1.0
+   Compiling icu_provider v2.4.0
+   Compiling rayon-core v1.13.0
+   Compiling rquickjs-core v0.15.0
+   Compiling bae-anim v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-anim)
+   Compiling font-types v0.12.7
+   Compiling rustc-hash v1.1.0
+   Compiling naga-types v30.0.2
+   Compiling read-fonts v0.46.0
+   Compiling rquickjs v0.15.0
+   Compiling rayon v1.12.0
+   Compiling icu_collections v2.3.0
+   Compiling miniz_oxide v0.8.9
+   Compiling glam v0.34.3
+   Compiling loro v1.18.0
+   Compiling bit-vec v0.9.1
+   Compiling unicode-width v0.2.3
+   Compiling codespan-reporting v0.13.1
+   Compiling bit-set v0.10.0
+   Compiling half v2.7.1
+   Compiling polycool v0.4.0
+   Compiling static_assertions v1.1.0
+   Compiling raw-window-handle v0.6.2
+   Compiling wgpu-types v30.0.2
+   Compiling kurbo v0.13.1
+   Compiling naga v30.0.2
+   Compiling icu_properties_data v2.3.0
+   Compiling icu_locale_fallback_data v2.3.0
+   Compiling rust-motion-cms v1.1.0
+   Compiling dlib v0.5.3
+   Compiling bae-color v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-color)
+   Compiling memmap2 v0.9.12
+   Compiling presser v0.3.1
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-parse v1.0.0
+   Compiling gpu-allocator v0.28.0
+   Compiling yeslogic-fontconfig-sys v6.0.1
+   Compiling wgpu-naga-bridge v30.0.2
+   Compiling rust-motion-color v1.1.0
+   Compiling icu_locale_fallback v2.3.0
+   Compiling icu_properties v2.3.0
+   Compiling icu_segmenter_data v2.3.0
+   Compiling icu_normalizer_data v2.3.0
+   Compiling skrifa v0.49.0
+   Compiling arc-swap v1.9.5
+   Compiling ordered-float v5.5.1
+   Compiling renderdoc-sys v1.1.0
+   Compiling parlance v0.1.1
+   Compiling profiling v1.0.18
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle v1.0.14
+   Compiling anstyle-query v1.1.5
+   Compiling colorchoice v1.0.5
+   Compiling zune-core v0.5.3
+   Compiling linebender_resource_handle v0.1.1
+   Compiling fontique v0.13.0
+   Compiling zune-jpeg v0.5.15
+   Compiling anstream v1.0.0
+   Compiling wgpu-hal v30.0.2 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/wgpu-hal)
+   Compiling bae-app v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-app)
+   Compiling icu_normalizer v2.3.0
+   Compiling icu_segmenter v2.3.0
+   Compiling parley_data v0.13.0
+   Compiling rust-motion-psd v1.1.0
+   Compiling linesweeper v0.5.0
+   Compiling harfrust v0.15.0
+   Compiling effectcraft-psd v0.9.2
+   Compiling bae-interop-ae v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-interop-ae)
+   Compiling option-ext v0.2.0
+   Compiling lazy_static v1.5.1
+   Compiling clap_lex v1.1.2
+   Compiling parley_emoji v0.13.0
+   Compiling parley_engine v0.13.0
+   Compiling clap_builder v4.6.7
+   Compiling sharded-slab v0.1.7
+   Compiling dirs-sys v0.5.0
+   Compiling bae-interop-psd v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-interop-psd)
+   Compiling bae-vector v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-vector)
+   Compiling wgpu-core-deps-windows-linux-android v30.0.2
+   Compiling tracing-log v0.2.0
+   Compiling nu-ansi-term v0.50.3
+   Compiling tracing-subscriber v0.3.23
+   Compiling wgpu-core v30.0.2 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/wgpu-core)
+   Compiling clap v4.6.8
+   Compiling directories v6.0.0
+   Compiling parley v0.13.0
+   Compiling anyhow v1.0.104
+   Compiling fdeflate v0.3.7
+   Compiling linux-raw-sys v0.12.1
+   Compiling pxfm v0.1.30
+   Compiling ruzstd v0.9.1
+   Compiling moxcms v0.8.1
+   Compiling bae-interop-ai v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-interop-ai)
+   Compiling rustix v1.1.6
+   Compiling png v0.18.1
+   Compiling bae-platform v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-platform)
+   Compiling bae-text v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-text)
+   Compiling wgpu v30.0.2
+   Compiling bae-vision v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-vision)
+   Compiling bae-script v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-script)
+   Compiling bae-render v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-render)
+   Compiling byteorder-lite v0.1.0
+   Compiling pollster v0.4.0
+   Compiling winnow v1.0.5
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling bae-gpu v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-gpu)
+   Compiling image v0.25.10
+   Compiling bae-motion v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-motion)
+   Compiling ufbx v0.11.8
+   Compiling bae-package v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-package)
+   Compiling bae-extendscript v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-extendscript)
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling toml v1.2.1+spec-1.1.0
+warning: unused variable: `now`
+    --> crates/bae-render/src/export.rs:2831:33
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates/bae-render/src/export.rs:2831:45
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates/bae-render/src/color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates/bae-render/src/color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates/bae-render/src/source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates/bae-render/src/source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+   Compiling bae-ipc v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-ipc)
+   Compiling bae-i18n v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-i18n)
+   Compiling bae-plugin-sdk v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-plugin-sdk)
+   Compiling bae-plugin v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-plugin)
+warning: missing documentation for a function
+  --> crates/bae-plugin/src/contents.rs:49:1
+   |
+49 | pub fn has_a_use(path: &str) -> bool {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: the lint level is defined here
+  --> crates/bae-plugin/src/lib.rs:33:9
+   |
+33 | #![warn(missing_docs)]
+   |         ^^^^^^^^^^^^
+
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+warning: `bae-plugin` (lib) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 2m 18s
+     Running tests/advice.rs (target/debug/build/bae-plugin/9d6ee507d0b6ccd6/out/advice-9d6ee507d0b6ccd6)
+
+running 9 tests
+test a_preset_says_whose_effects_it_needs ... ok
+test both_languages_have_their_names ... ok
+test an_effect_belongs_where_people_look ... ok
+test its_files_are_looked_at ... ok
+test another_picture_needs_another_big_number ... ok
+test ids_are_as_long_as_after_effects_keeps_them ... ok
+test the_market_wants_to_know_more ... FAILED
+test a_menu_of_its_own_is_no_fault ... ok
+test our_own_ones_are_by_the_rules ... ok
+
+failures:
+
+---- the_market_wants_to_know_more stdout ----
+
+thread 'the_market_wants_to_know_more' (10425) panicked at crates/bae-plugin/tests/advice.rs:40:9:
+`cover`. : The market still needs `cover`, `repository`. `cover` and `repository` belong into [market], the others into [plugin].
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_market_wants_to_know_more
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+error: test failed, to rerun pass `-p bae-plugin --test advice`
+error: 1 target failed:
+    `-p bae-plugin --test advice`
++ cargo test --no-fail-fast -p bae-plugin --test app_module
+warning: unused variable: `now`
+    --> crates/bae-render/src/export.rs:2831:33
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates/bae-render/src/export.rs:2831:45
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates/bae-render/src/color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates/bae-render/src/color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates/bae-render/src/source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates/bae-render/src/source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+warning: missing documentation for a function
+  --> crates/bae-plugin/src/contents.rs:49:1
+   |
+49 | pub fn has_a_use(path: &str) -> bool {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: the lint level is defined here
+  --> crates/bae-plugin/src/lib.rs:33:9
+   |
+33 | #![warn(missing_docs)]
+   |         ^^^^^^^^^^^^
+
+warning: `bae-plugin` (lib) generated 1 warning
+   Compiling bae-plugin v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-plugin)
+    Finished `test` profile [unoptimized] target(s) in 0.78s
+     Running tests/app_module.rs (target/debug/build/bae-plugin/aecca09ed26ae2d0/out/app_module-aecca09ed26ae2d0)
+
+running 4 tests
+test installed_plugins_are_published_in_the_app_registries ... ok
+test plugin_subcommands_run ... ok
+test read_only_script_and_invalid_replacement_preserve_the_project_and_active_command ... ok
+test grid_plugin_runs_both_exports_in_the_callers_transaction ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
++ cargo test --no-fail-fast -p bae-market
+   Compiling typenum v1.20.1
+warning: unused variable: `now`
+    --> crates/bae-render/src/export.rs:2831:33
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates/bae-render/src/export.rs:2831:45
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates/bae-render/src/color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates/bae-render/src/color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates/bae-render/src/source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates/bae-render/src/source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+   Compiling semver v1.0.28
+   Compiling ed25519-compact v2.8.0
+   Compiling bae-plugin v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-plugin)
+   Compiling hybrid-array v0.4.15
+   Compiling block-buffer v0.12.1
+   Compiling crypto-common v0.2.2
+   Compiling digest v0.11.3
+   Compiling sha2 v0.11.1
+   Compiling bae-delta v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-delta)
+   Compiling bae-update v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-update)
+warning: missing documentation for a function
+  --> crates/bae-plugin/src/contents.rs:49:1
+   |
+49 | pub fn has_a_use(path: &str) -> bool {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: the lint level is defined here
+  --> crates/bae-plugin/src/lib.rs:33:9
+   |
+33 | #![warn(missing_docs)]
+   |         ^^^^^^^^^^^^
+
+   Compiling bae-market v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-market)
+warning: `bae-plugin` (lib) generated 1 warning
+error[E0425]: cannot find value `LONGEST_NAME` in this scope
+   --> crates/bae-market/src/files.rs:133:49
+    |
+133 |         let long = format!("{}.png", "x".repeat(LONGEST_NAME));
+    |                                                 ^^^^^^^^^^^^ not found in this scope
+
+For more information about this error, try `rustc --explain E0425`.
+error: could not compile `bae-market` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
++ cargo test --no-fail-fast -p bae-ui-market
+   Compiling num-complex v0.4.6
+   Compiling ahash v0.8.12
+   Compiling linebender_resource_handle v0.1.1
+   Compiling harfrust v0.15.0
+   Compiling fontique v0.13.0
+   Compiling quick_cache v0.6.24
+   Compiling num v0.4.3
+   Compiling loro-rle v1.6.0
+   Compiling loro-common v1.18.0 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/loro-common)
+   Compiling symphonia-core v0.6.1
+   Compiling loro-kv-store v1.18.0
+   Compiling loro-internal v1.18.0 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/loro-internal)
+   Compiling regex-lite v0.1.9
+   Compiling symphonia-metadata v0.6.1
+   Compiling euclid v0.22.14
+   Compiling color v0.3.3
+   Compiling quick-error v2.0.1
+   Compiling parley_engine v0.13.0
+   Compiling peniko v0.6.1
+   Compiling guillotiere v0.7.0
+   Compiling fearless_simd v0.4.1
+   Compiling uuid v1.29.3
+   Compiling accesskit v0.24.1
+   Compiling image-webp v0.2.4
+   Compiling parley v0.13.0
+   Compiling vello_common v0.1.0 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/vello_common)
+   Compiling symphonia-common v0.6.1
+   Compiling emath v0.36.2
+   Compiling ecolor v0.36.2
+   Compiling vello_cpu v0.1.0
+   Compiling loro v1.18.0
+   Compiling bae-model v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-model)
+   Compiling image v0.25.10
+   Compiling bae-anim v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-anim)
+   Compiling bae-interop-psd v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-interop-psd)
+   Compiling bae-vector v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-vector)
+   Compiling bae-interop-ae v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-interop-ae)
+   Compiling bae-text v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-text)
+   Compiling bae-vision v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-vision)
+   Compiling unicode-general-category v1.1.0
+   Compiling self_cell v1.3.0
+   Compiling nohash-hasher v0.2.0
+   Compiling unicode-segmentation v1.13.3
+   Compiling bae-package v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-package)
+   Compiling epaint v0.36.2 (/home/runner/work/BetterEffects/BetterEffects/src/vendor/epaint)
+   Compiling bae-interop-ai v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-interop-ai)
+   Compiling alsa-sys v0.4.0
+   Compiling itertools v0.15.0
+   Compiling bae-motion v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-motion)
+   Compiling extended v0.1.0
+   Compiling symphonia-format-riff v0.6.1
+   Compiling egui v0.36.2
+   Compiling bae-render v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-render)
+warning: unused variable: `now`
+    --> crates/bae-render/src/export.rs:2831:33
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates/bae-render/src/export.rs:2831:45
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates/bae-render/src/color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates/bae-render/src/color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates/bae-render/src/source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates/bae-render/src/source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+   Compiling bae-script v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-script)
+warning: `bae-render` (lib) generated 6 warnings (run `cargo fix --lib -p bae-render` to apply 2 suggestions)
+   Compiling alsa v0.11.0
+   Compiling multiversion v0.8.1
+   Compiling symphonia-bundle-flac v0.6.1
+   Compiling symphonia-format-isomp4 v0.6.1
+   Compiling symphonia-codec-aac v0.6.1
+   Compiling symphonia-bundle-mp3 v0.6.1
+   Compiling symphonia-codec-pcm v0.6.1
+   Compiling zune-inflate v0.2.54
+   Compiling lebe v0.5.3
+   Compiling weezl v0.1.12
+   Compiling bit_field v0.10.4
+   Compiling dasp_sample v0.11.0
+   Compiling exr v1.74.3
+   Compiling cpal v0.18.2
+   Compiling bae-plugin v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-plugin)
+warning: missing documentation for a function
+  --> crates/bae-plugin/src/contents.rs:49:1
+   |
+49 | pub fn has_a_use(path: &str) -> bool {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: the lint level is defined here
+  --> crates/bae-plugin/src/lib.rs:33:9
+   |
+33 | #![warn(missing_docs)]
+   |         ^^^^^^^^^^^^
+
+   Compiling tiff v0.11.3
+warning: `bae-plugin` (lib) generated 1 warning
+   Compiling bae-update v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-update)
+   Compiling symphonia v0.6.1
+   Compiling bae-actions v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-actions)
+   Compiling accesskit_consumer v0.35.0
+   Compiling bae-prefs v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-prefs)
+   Compiling rtrb v0.4.1
+   Compiling bae-media v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-media)
+   Compiling bae-ui v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-ui)
+   Compiling kittest v0.4.0
+   Compiling bae-market v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-market)
+   Compiling egui_kittest v0.36.2
+   Compiling bae-ui-market v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-ui-market)
+    Finished `test` profile [unoptimized] target(s) in 1m 36s
+     Running unittests src/lib.rs (target/debug/build/bae-ui-market/e636997838582b6f/out/bae_ui_market-e636997838582b6f)
+
+running 9 tests
+test service::tests::a_small_picture_is_the_mean_of_the_large_one ... ok
+test place::tests::everything_has_a_place_and_a_button_by_its_kind ... ok
+test tests::a_plug_in_is_searched_for_and_looked_at ... ok
+test tests::new_versions_come_by_themselves_when_nothing_goes_on ... FAILED
+test tests::the_guide_for_authors_is_one_click_away ... ok
+test tests::a_repository_that_is_not_in_the_market_is_installed_from ... ok
+test tests::what_comes_with_bae_says_where_it_is ... ok
+test tests::without_a_connection_there_is_what_bae_came_with ... FAILED
+test tests::one_click_installs_and_what_carries_code_is_asked_about ... ok
+
+failures:
+
+---- tests::new_versions_come_by_themselves_when_nothing_goes_on stdout ----
+
+thread 'tests::new_versions_come_by_themselves_when_nothing_goes_on' (12309) panicked at crates/bae-ui-market/src/tests.rs:194:69:
+called `Result::unwrap()` on an `Err` value: Rules("The market still needs `repository`. `cover` and `repository` belong into [market], the others into [plugin].")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tests::without_a_connection_there_is_what_bae_came_with stdout ----
+
+thread 'tests::without_a_connection_there_is_what_bae_came_with' (12360) panicked at crates/bae-ui-market/src/tests.rs:194:69:
+called `Result::unwrap()` on an `Err` value: Rules("The market still needs `repository`. `cover` and `repository` belong into [market], the others into [plugin].")
+
+
+failures:
+    tests::new_versions_come_by_themselves_when_nothing_goes_on
+    tests::without_a_connection_there_is_what_bae_came_with
+
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.99s
+
+error: test failed, to rerun pass `-p bae-ui-market --lib`
+   Doc-tests bae_ui_market
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 1 target failed:
+    `-p bae-ui-market --lib`
++ cargo test -p bae-platform links
+   Compiling syn v3.0.10
+   Compiling serde_core v1.0.229
+   Compiling smallvec v1.16.6
+   Compiling rustix v1.1.6
+   Compiling parking_lot_core v0.9.12
+   Compiling syn v2.0.119
+   Compiling serde v1.0.229
+   Compiling hashbrown v0.17.1
+   Compiling bitflags v2.13.2
+   Compiling serde_json v1.0.154
+   Compiling linux-raw-sys v0.12.1
+   Compiling indexmap v2.14.2
+   Compiling parking_lot v0.12.5
+   Compiling memchr v2.8.3
+   Compiling tracing-subscriber v0.3.23
+   Compiling tempfile v3.27.0
+   Compiling thiserror-impl v2.0.21
+   Compiling serde_derive v1.0.229
+   Compiling tracing-attributes v0.1.31
+   Compiling thiserror v2.0.21
+   Compiling bae-app v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-app)
+   Compiling tracing v0.1.44
+   Compiling bae-platform v0.2.11 (/home/runner/work/BetterEffects/BetterEffects/src/crates/bae-platform)
+    Finished `test` profile [unoptimized] target(s) in 20.97s
+     Running unittests src/lib.rs (target/debug/build/bae-platform/2ff3b0166cc972ad/out/bae_platform-2ff3b0166cc972ad)
+
+running 3 tests
+test links::tests::an_issue_begins_with_its_text ... ok
+test links::tests::the_front_page_has_the_same_links ... ok
+test dirs::tests::deleting_old_copies_follows_no_links ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 0.00s
+
++ python3 -m unittest tools/market/test_follow.py
+.......
+----------------------------------------------------------------------
+Ran 7 tests in 0.011s
+
+OK
+1 followed, 1 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
+1 followed, 0 new
++ cargo run -q -p bae-plugin --example check -- docs/plugins/samples/soft-tint docs/plugins/samples/soft-start docs/plugins/samples/plain-title docs/plugins/samples/number-layers
+warning: unused variable: `now`
+    --> crates/bae-render/src/export.rs:2831:33
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                 ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `drawn`
+    --> crates/bae-render/src/export.rs:2831:45
+     |
+2831 | fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
+     |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_drawn`
+
+warning: constant `STRAIGHT` is never used
+  --> crates/bae-render/src/color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates/bae-render/src/color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates/bae-render/src/source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates/bae-render/src/source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: missing documentation for a function
+  --> crates/bae-plugin/src/contents.rs:49:1
+   |
+49 | pub fn has_a_use(path: &str) -> bool {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: the lint level is defined here
+  --> crates/bae-plugin/src/lib.rs:33:9
+   |
+33 | #![warn(missing_docs)]
+   |         ^^^^^^^^^^^^
+
+docs/plugins/samples/soft-tint: ok — com.example.soft-tint 1.0.0 (API 1.0), effects: com.example.soft-tint/soft-tint
+docs/plugins/samples/soft-start: ok — com.example.soft-start 1.0.0 (API 1.0), effects: none
+docs/plugins/samples/plain-title: ok — com.example.plain-title 1.0.0 (API 1.0), effects: none
+docs/plugins/samples/number-layers: ok — com.example.number-layers 1.0.0 (API 1.0), effects: none
+exit 0
