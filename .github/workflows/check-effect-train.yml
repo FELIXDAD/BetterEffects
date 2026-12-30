@@ -1,0 +1,31 @@
+name: Check rebased effect changes on Linux
+on: { push: { branches: ['tmp/ae-effects-train-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+
+      - name: Exercise changes on the software adapter
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          cargo test --locked -p bae-effects --features bae-gpu/vulkan --no-fail-fast --test stack --test channel --test keying_matte --test color --test generate --test distort --test noise_grain --test cc -- unmult_white_background_ unmult_removes_the_selected key_cleaner_contrast_preserves refine_soft_matte_distinguishes calculations_masks_the_second channel_combiner_converts_the_whole compound_arithmetic_selects_whole arithmetic_limits_blocks_and_slices color_link_averages_all color_link_uses_premultiplied ae_generator_ ae_cc_ refine_soft_matte_shapes_alpha --test-threads=1
+          cargo test --locked -p bae-ui-motion --lib --features bae-gpu/vulkan unmult_white_background_ -- --test-threads=1
+      - name: Check formatting and lint
+        if: always()
+        run: |
+          cargo fmt -p bae-model -p bae-effects -p bae-render -p bae-ui-motion -- --check
+          cargo clippy --locked -p bae-model -p bae-effects -p bae-render -p bae-ui-motion --all-targets -- -D warnings

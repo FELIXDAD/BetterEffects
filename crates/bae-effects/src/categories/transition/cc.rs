@@ -272,6 +272,14 @@ type Draw = fn(
 struct Staged(Draw, Sampled);
 
 impl Effect for Staged {
+    fn straight_map(&self, instance: &bae_render::RenderEffect) -> Option<LayerDependency> {
+        // Only the gradient supplies heights. The revealed picture is color.
+        if self.1.def.match_name == "CC Glass Wipe" {
+            layer_input::dependency(&EffectParams::new(instance), 3, true)
+        } else {
+            None
+        }
+    }
     fn def(&self) -> &EffectDef {
         self.1.def()
     }
