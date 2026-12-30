@@ -214,7 +214,8 @@ impl Writer {
         let input = platform.video_type(&input_subtype)?;
         // SAFETY: MF media types and attributes remain live through negotiation.
         unsafe {
-            attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+            let hw = u32::from(std::env::var_os("CHART_SOFTWARE").is_none());
+            attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hw)?;
             attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
             for ty in [&input, &output] {
                 ty.SetUINT64(&MF_MT_FRAME_SIZE, pack(settings.width, settings.height))?;
@@ -305,6 +306,45 @@ impl Writer {
                 opened => opened,
             };
             let (writer, stream, audio_stream) = opened?;
+            let ex: IMFSinkWriterEx = writer.cast()?;
+            for i in 0..16 {
+                let mut category = GUID::zeroed();
+                let mut t = None;
+                if ex
+                    .GetTransformForStream(stream, i, Some(&mut category), &mut t)
+                    .is_err()
+                {
+                    break;
+                }
+                let desc = super::describe_transform(category, t.as_ref(), &[]);
+                eprintln!("allow_hw={hw} category={category:?} {desc}");
+                if category != MFT_CATEGORY_VIDEO_ENCODER {
+                    continue;
+                }
+                let Some(t) = t else {
+                    continue;
+                };
+                if let Ok(attrs) = t.GetAttributes() {
+                    eprintln!(
+                        "encoder: hardware_url={} async={:?}",
+                        attrs.GetItemType(&MFT_ENUM_HARDWARE_URL_Attribute).is_ok(),
+                        attrs.GetUINT32(&MF_TRANSFORM_ASYNC).ok()
+                    );
+                }
+                if let Ok(api) = t.cast::<ICodecAPI>() {
+                    for (n, key) in [
+                        ("mode", CODECAPI_AVEncCommonRateControlMode),
+                        ("mean", CODECAPI_AVEncCommonMeanBitRate),
+                        ("buffer", CODECAPI_AVEncCommonBufferSize),
+                        ("quality-speed", CODECAPI_AVEncCommonQualityVsSpeed),
+                        ("low latency", CODECAPI_AVLowLatencyMode),
+                        ("B frames", CODECAPI_AVEncMPVDefaultBPictureCount),
+                    ] {
+                        let value = api.GetValue(&key).ok().and_then(|v| u32::try_from(&v).ok());
+                        eprintln!("{n}: {value:?}");
+                    }
+                }
+            }
             Ok(Self {
                 writer,
                 stream,
