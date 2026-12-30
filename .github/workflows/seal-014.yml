@@ -1,0 +1,16 @@
+name: Check menu walker bookkeeping
+on:
+  push:
+    branches: [tmp/feedback-seal-014-linux-5]
+permissions: { contents: read }
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m py_compile tools/windows/seal_menus.py tools/windows/seal_package.py
+          python3 tools/windows/test_seal_menus.py -v Menus.test_scroll_arrow_is_in_the_gutter Menus.test_unlit_leaf_does_not_skip_other_displays
