@@ -22,7 +22,7 @@ AEGP Utility Suite	AEGP_PaintPalSetForeColor	part	插件自己记得住，绘画
 AEGP Utility Suite	AEGP_PaintPalSetBackColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
 AEGP Utility Suite	AEGP_CharPalSetFillColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
 AEGP Utility Suite	AEGP_CharPalSetStrokeColor	part	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）
-AEGP Utility Suite	AEGP_ShowHideAllFloaters	pretends	面板不隐藏（日志说一次 BAE 还没有）
+AEGP Utility Suite	AEGP_ShowHideAllFloaters	none	不能切换浮动面板的显隐，返回 515，日志写函数名
 AEGP Utility Suite	AEGP_UpdateFontList	nothing	BAE 自己会看到新装的字体
 AEGP Memory Suite	AEGP_SetMemReportingOn	nothing	不统计，数量答 0；只给调试用
 AEGP Memory Suite	AEGP_GetMemStats	nothing	不统计，数量答 0；只给调试用
@@ -33,14 +33,15 @@ PF AE Adv App Suite	PF_InfoDrawText3Plus	part	点、拖、悬停自绘控件时�
 PF AE Adv App Suite	PF_AppendInfoText	part	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有
 PF AE Adv App Suite	PF_SetProjectDirty	nothing	BAE 自己知道工程变没变、窗口要不要重画
 PF AE Adv App Suite	PF_RefreshAllWindows	nothing	BAE 自己知道工程变没变、窗口要不要重画
-PF AE Adv App Suite	PF_SaveBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
-PF AE Adv App Suite	PF_ForceForeground	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
-PF AE Adv App Suite	PF_RestoreBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
+PF AE Adv App Suite	PF_SaveBackgroundState	none	不能保存前后台状态，返回 515，日志写函数名
+PF AE Adv App Suite	PF_ForceForeground	none	不能把 BAE 带到前台，返回 515，日志写函数名
+PF AE Adv App Suite	PF_RestoreBackgroundState	none	不能恢复前后台状态，返回 515，日志写函数名
 PF AE Adv App Suite	PF_SaveProject	part	报错；AE 存盘
 PF AE Adv Item Suite	PF_TouchActiveItem	nothing	
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	other	永远答“开着”
-PF AE App Suite	PF_CreateNewAppProgressDialog	pretends	进度窗口不出现，插件照样往下做（日志说一次 BAE 还没有）
-PF AE App Suite	PF_AppProgressDialogUpdate	pretends	进度窗口不出现，永远答“没有取消”
+PF AE App Suite	PF_CreateNewAppProgressDialog	none	没有进度窗口，清空句柄，返回 515，日志写函数名
+PF AE App Suite	PF_AppProgressDialogUpdate	none	没有进度窗口可更新，返回 515，日志写函数名
+PF AE App Suite	PF_DisposeAppProgressDialog	none	没有进度窗口可关闭，返回 515，日志写函数名
 AE Plugin Helper Suite	PF_GetCurrentTool	other	永远答“选取工具”
 AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	other	永远答“选取工具”
 AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	pretends	工具不变（日志说一次 BAE 还没有）

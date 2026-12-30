@@ -1,0 +1,112 @@
+name: SDK window callbacks
+on:
+  push:
+    branches: ['tmp/sdk-gpt-windows-green*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: |
+          set -euo pipefail
+          mkdir results
+          cargo fmt --check -p bae-aex-runner
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+          bash .github/ci-linux.sh
+          git apply -R .github/candidate.patch
+          cargo build --locked -p bae-aex-runner --example window_answers 2>&1 | tee results/build.txt
+          if cargo test --locked -p bae-aex-runner --test window_answers -- --nocapture 2>&1 | tee results/baseline.txt; then exit 1; fi
+          for name in PF_CreateNewAppProgressDialog PF_AppProgressDialogUpdate AEGP_ShowHideAllFloaters PF_SaveBackgroundState PF_ForceForeground PF_RestoreBackgroundState; do
+            grep -q "answer $name 0" results/baseline.txt
+          done
+          git apply .github/candidate.patch
+          cargo test --locked -p bae-aex-runner --test window_answers -- --nocapture 2>&1 | tee results/green.txt
+          cargo test --locked -p bae-aex-runner --lib -- interface::what_was_compared_is_there every_version_has_the_functions_in_its_slots --nocapture 2>&1 | tee results/slots.txt
+          cargo test --locked -p bae-aex-runner --lib interface::list -- --ignored --nocapture > results/suites.txt
+          python3 crates/bae-aex-runner/gen/interface.py ~/.cargo/registry/src/*/after-effects-sys-0.4.0 results/suites.txt
+          python3 crates/bae-aex-runner/gen/table.py | tee results/table.txt
+          cp docs/reference/ae/plugin-interface.tsv results/
+      - run: |
+          set -euo pipefail
+          bash .github/ci-probe.sh 2>&1 | tee results/probe.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-callbacks-linux
+          path: results/
+          retention-days: 4
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 110
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: |
+          set -euo pipefail
+          mkdir -p results measured/before measured/after
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo build --locked -p bae-aex-runner --example window_answers --example opens_windows 2>&1 | tee results/build.txt
+          cargo test --locked -p bae-aex-runner --test window_answers -- --nocapture 2>&1 | tee results/green.txt
+      - run: |
+          set -euo pipefail
+          git apply -R .github/candidate.patch
+          cargo build --locked -p bae-aex-runner --release --bin bae-aex-runner 2>&1 | tee results/release-before.txt
+          cp target/release/bae-aex-runner.exe measured/before/
+          git apply .github/candidate.patch
+          cargo build --locked -p bae-aex-runner --release --bin bae-aex-runner 2>&1 | tee results/release-after.txt
+          cp target/release/bae-aex-runner.exe measured/after/
+          wc -c measured/*/*.exe | tee results/bytes.txt
+      - run: |
+          set -euo pipefail
+          python -m pip install pillow comtypes psutil
+          curl --retry 3 -fLsS "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.2.13/BAE-0.2.13-x86_64-windows.zip" -o pkg.zip
+          python -m zipfile -e pkg.zip kit
+          exe=$(find kit -iname bae.exe | head -1)
+          python -u .github/ci-perf.py "$exe" 2>&1 | tee results/perf.txt
+      - if: always()
+        run: |
+          set -euo pipefail
+          exe=$(find kit -iname bae.exe | head -1)
+          export BAE_AEX_RUNNER="$(cygpath -aw measured/after/bae-aex-runner.exe)"
+          python -u tools/windows/plugin_windows.py "$exe" results/windows --plugin target/debug/examples/opens_windows.dll 2>&1 | tee results/windows.txt
+      - if: always()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-callbacks-windows
+          path: |
+            results/*.txt
+            results/*.json
+            results/**/*playback.png
+            results/windows/**/*.png
+          retention-days: 4

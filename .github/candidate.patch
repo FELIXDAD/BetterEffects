@@ -1,0 +1,181 @@
+diff --git a/crates/bae-aex-runner/src/aegp/adv_app.rs b/crates/bae-aex-runner/src/aegp/adv_app.rs
+index 1fa1b05a004..2d48be6bd13 100644
+--- a/crates/bae-aex-runner/src/aegp/adv_app.rs
++++ b/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -28,12 +28,17 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
+     }
+ }
+ 
+-/// PF_SaveBackgroundState, PF_ForceForeground, PF_RestoreBackgroundState:
+-/// for a plug-in about to show a window while AE is in the background. The
+-/// runner does not bring its windows to the front yet.
++/// The runner has no control over the main application's foreground state.
++unsafe extern "C" fn save_background() -> ae::PF_Err {
++    crate::gaps::unavailable("PF_SaveBackgroundState")
++}
++
+ unsafe extern "C" fn foreground() -> ae::PF_Err {
+-    crate::gaps::not_yet("windows brought to the front");
+-    none()
++    crate::gaps::unavailable("PF_ForceForeground")
++}
++
++unsafe extern "C" fn restore_background() -> ae::PF_Err {
++    crate::gaps::unavailable("PF_RestoreBackgroundState")
+ }
+ 
+ /// PF_RefreshAllWindows: BAE redraws its views after every command.
+@@ -94,9 +99,9 @@ unsafe extern "C" fn append_info_text(more: *const c_char) -> ae::PF_Err {
+ pub(super) static ADV_APP_SUITE1: ae::PF_AdvAppSuite1 = ae::PF_AdvAppSuite1 {
+     PF_SetProjectDirty: Some(set_project_dirty),
+     PF_SaveProject: Some(save_project),
+-    PF_SaveBackgroundState: Some(foreground),
++    PF_SaveBackgroundState: Some(save_background),
+     PF_ForceForeground: Some(foreground),
+-    PF_RestoreBackgroundState: Some(foreground),
++    PF_RestoreBackgroundState: Some(restore_background),
+     PF_RefreshAllWindows: Some(refresh_all_windows),
+     PF_InfoDrawText: Some(info_text),
+     PF_InfoDrawColor: Some(info_color),
+@@ -107,9 +112,9 @@ pub(super) static ADV_APP_SUITE1: ae::PF_AdvAppSuite1 = ae::PF_AdvAppSuite1 {
+ pub(super) static ADV_APP_SUITE2: ae::PF_AdvAppSuite2 = ae::PF_AdvAppSuite2 {
+     PF_SetProjectDirty: Some(set_project_dirty),
+     PF_SaveProject: Some(save_project),
+-    PF_SaveBackgroundState: Some(foreground),
++    PF_SaveBackgroundState: Some(save_background),
+     PF_ForceForeground: Some(foreground),
+-    PF_RestoreBackgroundState: Some(foreground),
++    PF_RestoreBackgroundState: Some(restore_background),
+     PF_RefreshAllWindows: Some(refresh_all_windows),
+     PF_InfoDrawText: Some(info_text),
+     PF_InfoDrawColor: Some(info_color),
+diff --git a/crates/bae-aex-runner/src/aegp/application.rs b/crates/bae-aex-runner/src/aegp/application.rs
+index 91a1d603d15..79351985e1f 100644
+--- a/crates/bae-aex-runner/src/aegp/application.rs
++++ b/crates/bae-aex-runner/src/aegp/application.rs
+@@ -242,13 +242,12 @@ unsafe extern "C" fn write_log(
+     ok()
+ }
+ 
+-/// AEGP_ShowHideAllFloaters, AEGP_UpdateFontList: BAE's panels stay, and it sees new fonts
+-/// by itself.
++/// The runner does not control BAE's panels.
+ unsafe extern "C" fn floaters(_: ae::A_Boolean) -> ae::A_Err {
+-    crate::gaps::not_yet("hidden panels");
+-    ok()
++    crate::gaps::unavailable("AEGP_ShowHideAllFloaters")
+ }
+ 
++/// BAE sees new fonts by itself.
+ unsafe extern "C" fn fonts() -> ae::A_Err {
+     ok()
+ }
+diff --git a/crates/bae-aex-runner/src/aegp/dialogs.rs b/crates/bae-aex-runner/src/aegp/dialogs.rs
+index 73db745dd62..389fdcc82c4 100644
+--- a/crates/bae-aex-runner/src/aegp/dialogs.rs
++++ b/crates/bae-aex-runner/src/aegp/dialogs.rs
+@@ -4,9 +4,6 @@
+ // SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
+ #![allow(clippy::unnecessary_cast)]
+ 
+-use std::collections::HashSet;
+-use std::sync::{Mutex, PoisonError};
+-
+ use after_effects_sys as ae;
+ 
+ use super::{bad, fresh, ok};
+@@ -53,53 +50,28 @@ pub(super) unsafe extern "C" fn font(
+     ok()
+ }
+ 
+-/// The windows with a bar that are open: BAE shows none yet, and says so once.
+-static OPEN: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+-
+-fn known(dialog: ae::PF_AppProgressDialogP) -> bool {
+-    let open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+-    open.as_ref()
+-        .is_some_and(|o| o.contains(&(dialog as usize)))
+-}
+-
+-/// PF_CreateNewAppProgressDialog.
++/// Without a progress window there is no way to cancel, so never issue a handle.
+ pub(super) unsafe extern "C" fn new_progress(
+-    title: *const ae::A_UTF16Char,
+-    _cancel: *const ae::A_UTF16Char,
+-    _endless: ae::PF_Boolean,
++    _: *const ae::A_UTF16Char,
++    _: *const ae::A_UTF16Char,
++    _: ae::PF_Boolean,
+     out: *mut ae::PF_AppProgressDialogP,
+ ) -> ae::PF_Err {
+-    // SAFETY: the plug-in's out value.
+-    let Some(out) = (unsafe { fresh(out) }) else {
++    // SAFETY: the plug-in's out handle. Clear it even if the caller ignores the error.
++    if unsafe { fresh(out) }.is_none() {
+         return bad();
+-    };
+-    // SAFETY: the plug-in's NUL-terminated text, or null.
+-    let title = unsafe { super::idle::name(title.cast(), true) }.unwrap_or_default();
+-    crate::gaps::not_yet("progress windows");
+-    eprintln!("bae-aex-runner: the plug-in works on: {title}");
+-    let made = Box::into_raw(Box::new(0u8));
+-    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+-    open.get_or_insert_default().insert(made as usize);
+-    *out = made.cast();
+-    ok()
++    }
++    crate::gaps::unavailable("PF_CreateNewAppProgressDialog")
+ }
+ 
+-/// PF_AppProgressDialogUpdate: nobody cancels.
+ pub(super) unsafe extern "C" fn update_progress(
+-    dialog: ae::PF_AppProgressDialogP,
++    _: ae::PF_AppProgressDialogP,
+     _: ae::A_long,
+     _: ae::A_long,
+ ) -> ae::PF_Err {
+-    if known(dialog) { ok() } else { bad() }
++    crate::gaps::unavailable("PF_AppProgressDialogUpdate")
+ }
+ 
+-/// PF_DisposeAppProgressDialog.
+-pub(super) unsafe extern "C" fn end_progress(dialog: ae::PF_AppProgressDialogP) -> ae::PF_Err {
+-    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+-    if !(open.as_mut()).is_some_and(|o| o.remove(&(dialog as usize))) {
+-        return bad();
+-    }
+-    // SAFETY: made by `new_progress`, and no longer known.
+-    drop(unsafe { Box::from_raw(dialog.cast::<u8>()) });
+-    ok()
++pub(super) unsafe extern "C" fn end_progress(_: ae::PF_AppProgressDialogP) -> ae::PF_Err {
++    crate::gaps::unavailable("PF_DisposeAppProgressDialog")
+ }
+diff --git a/crates/bae-aex-runner/src/gaps.rs b/crates/bae-aex-runner/src/gaps.rs
+index 2cfcadc82e6..48c2b70865c 100644
+--- a/crates/bae-aex-runner/src/gaps.rs
++++ b/crates/bae-aex-runner/src/gaps.rs
+@@ -115,11 +115,24 @@ pub(crate) fn take_last() -> Option<i32> {
+     LAST.lock().unwrap_or_else(PoisonError::into_inner).take()
+ }
+ 
++/// A typed callback with no host operation. The plug-in can handle the error
++/// and continue its command. Keep the name in the same form as suite stubs.
++pub(crate) fn unavailable(name: &'static str) -> i32 {
++    let code = after_effects_sys::PF_Err_INVALID_CALLBACK as _;
++    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(code);
++    once(Key::Callback(name), || {
++        format!("callback not provided: {name} (error {code})")
++    });
++    code
++}
++
+ /// What a line is said once for.
+ #[derive(Clone, PartialEq, Eq, Hash)]
+ pub(crate) enum Key {
+     /// A text: a suite and version, a callback.
+     Text(String),
++    /// The callback's own name, without allocating on repeated calls.
++    Callback(&'static str),
+     /// A place in the runner's code (file, line, column).
+     Place(&'static str, u32, u32),
+ }
