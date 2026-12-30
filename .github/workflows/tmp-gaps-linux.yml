@@ -40,10 +40,13 @@ jobs:
           git switch --detach 2321ab15f49
           if focused queue_custom_steps_survive_template_and_duplicate queue_depth_is_per_item_and_independent_of_output 2>&1 | tee "$out/red.log" | tail -50; then failures=1; fi
           grep -q '0 passed; 2 failed' "$out/red.log" || failures=1
+          git switch --detach 54f5895b1ac
+          if focused rectangular_templates_keep_the_legacy_library_readable 2>&1 | tee "$out/red-legacy.log" | tail -22; then failures=1; fi
+          grep -q '0 passed; 1 failed' "$out/red-legacy.log" || failures=1
           git switch --detach "$GITHUB_SHA"
           focused font_list_offscreen_contrast 2>&1 | tee "$out/contrast.log" | tail -40 || failures=1
-          git switch --detach 9697a4d45df
-          focused queue_custom_steps_survive_template_and_duplicate queue_depth_is_per_item_and_independent_of_output render_settings_by_name settings_are_saved_as_templates version_1_templates_load render_settings_become_bae_s output_module_resize_and_crop_are_written final_size_is_resized_then_cropped 2>&1 | tee "$out/green.log" | tail -70 || failures=1
+          git switch --detach 83346cc97c4
+          focused queue_custom_steps_survive_template_and_duplicate queue_depth_is_per_item_and_independent_of_output render_settings_by_name settings_are_saved_as_templates version_1_templates_load render_settings_become_bae_s rectangular_templates_keep_the_legacy_library_readable user_templates_round_trip_and_apply_to_another_composition output_module_resize_and_crop_are_written final_size_is_resized_then_cropped 2>&1 | tee "$out/green.log" | tail -70 || failures=1
           df -h .
           exit "$failures"
       - name: Check the affected UI crates
@@ -51,7 +54,7 @@ jobs:
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/results"
-          git switch --detach 9697a4d45df
+          git switch --detach 83346cc97c4
           failures=0
           cargo clippy --locked --no-deps --keep-going -p bae-render -p bae-ui-motion --all-targets -- -D warnings 2>&1 | tee "$out/lint.log" | tail -100 || failures=1
           df -h .
