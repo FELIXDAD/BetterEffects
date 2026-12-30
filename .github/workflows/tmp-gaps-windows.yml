@@ -32,7 +32,7 @@ jobs:
         id: build
         run: |
           set -o pipefail
-          git switch --detach fc571becb9e
+          git switch --detach ca11a5612b6
           cargo build --locked -p bae -p bae-aex-runner 2>&1 | tee out/build.log | tail -50
       - name: Exercise the menus in a real window
         if: always() && steps.build.outcome == 'success'
@@ -57,7 +57,7 @@ jobs:
           set -o pipefail
           export BAE_HOME="$PWD/out/gaps-work/bae"
           export BAE_REQUIRE_GPU=1
-          git switch --detach fc571becb9e
+          git switch --detach ca11a5612b6
           failures=0
           cargo test --locked -p bae-ui-motion --lib -- queue_custom_steps_survive_template_and_duplicate queue_depth_is_per_item_and_independent_of_output paragraph_selection_handles_follow_ink_inside_the_editable_box lumetri_auto_waits_for_the_input_and_sets_six_sliders_together preserve_rgb_overrides_linear_light_until_undone animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers recent_script_shortcut_repeats_only_the_first_available_entry project_audio_tab_reads_the_stored_rate output_preserve_rgb_is_per_module_and_old_templates_keep_their_pixels output_linear_light_template output_profile_does_not_replace output_embedding_is_opt_in old_movie_templates_keep --test-threads=1 2>&1 | tee out/combined.log | tail -65 || failures=1
           cargo test --locked -p bae-shell --lib -- audio_hardware_settings_request both_disabled_media_encoder_entries --test-threads=1 2>&1 |tee out/host.log|tail -35 || failures=1
