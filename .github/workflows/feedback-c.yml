@@ -52,7 +52,7 @@ jobs:
           python -m pip install --quiet pillow comtypes
           New-Item -ItemType Directory -Force results, work
           Copy-Item tools/windows -Destination work/windows -Recurse
-          Copy-Item aep_window.py work/
+          Copy-Item aep_window.py,crypto_window.py,panel_probe.py -Destination work/
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: x86_64-pc-windows-msvc-build
@@ -68,6 +68,9 @@ jobs:
             cargo xtask size --no-breakdown --json "results/$name.json" 2>&1 | tee "results/$name.txt" | tail -22 || failed=1
             test -s "results/$name.json"
             case "$name" in
+              base)
+                python -u work/crypto_window.py target/release/bae.exe 2>&1 | tee results/crypto-window.txt || failed=1
+                python -u work/panel_probe.py target/release/bae.exe panel-shots 2>&1 | tee results/panel-window.txt || failed=1 ;;
               menu) python -u work/windows/pins_window.py target/release/bae.exe results/old 2>&1 | tee results/old.txt || failed=1 ;;
               selection)
                 python -u work/windows/pins_window.py target/release/bae.exe results/new 2>&1 | tee results/new.txt || failed=1
@@ -90,6 +93,10 @@ jobs:
             results/*.json
             shots/*.png
             shots/*.txt
+            panel-shots/*.png
+            panel-shots/interfaces.txt
+            crypto-shots/*.png
+            crypto-shots/result.txt
           retention-days: 2
       - name: Script menu and puppet selection run before and after the fixes
         if: always()
@@ -106,12 +113,41 @@ jobs:
           cargo test --locked -p bae-ui-motion --lib viewer::tests::puppet:: -- --test-threads=1 2>&1 | tee results/controls.txt | tail -24
           cargo test --locked -p bae-host --lib new_tool_pin_indices 2>&1 | tee results/roundtrip.txt | tail -22
           cargo test --locked -p bae-motion --test two_people concurrent_puppet_pins 2>&1 | tee results/peers.txt | tail -22
+      - name: Install audio test tools (Windows)
+        if: (success() || failure()) && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --yes --no-progress }
+      - name: Prepare generated audio and invoke the script host
+        if: success() || failure()
+        shell: bash
+        timeout-minutes: 60
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_PROFILE_TEST_DEBUG: '0'
+          AUDIO_PROBE: ${{ runner.temp }}/音频 空格 (1)
+          PYTHONUTF8: '1'
+        run: |
+          git restore -- Cargo.toml apps/bae/src/shell/menu.rs crates
+          python -c 'from pathlib import Path; p = Path("Cargo.toml"); p.write_text(p.read_text().replace("[profile.dev.package.\"*\"]\nopt-level = 2","[profile.dev.package.\"*\"]\nopt-level = 0"))'
+          cp audio_probe.rs crates/bae-ui-motion/src/script_services/audio_probe.rs
+          printf '\n#[cfg(test)]\nmod audio_probe;\n' >> crates/bae-ui-motion/src/script_services.rs
+          python prepare_audio.py
+          cargo test --locked -p bae-ui-motion --lib audio_panel_processes -- --nocapture
+          python prepare_audio.py report > audio-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audio-${{ runner.os }}
+          path: audio-results.txt
+          retention-days: 1
       - name: Real idle updates with no pointer or keyboard events
         if: always()
         shell: bash
         run: |
           set -eo pipefail
           git restore -- Cargo.toml apps/bae/src/shell/menu.rs crates
+          rm -f crates/bae-ui-motion/src/script_services/audio_probe.rs
           git switch --detach d86701ab94c
           cargo xtask size --no-breakdown --json results/idle.json 2>&1 | tee results/idle.txt | tail -22
           python work/windows/probe_plugin.py
