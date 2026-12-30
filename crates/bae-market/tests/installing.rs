@@ -455,6 +455,41 @@ fn a_script_is_installed_only_as_it_was_approved() {
     assert_eq!(there.record.approval.as_ref(), Some(&ask.approval));
 }
 
+/// Windows moves no folder with a file in it that somebody uses: a font a text is drawn with, a
+/// plug-in that runs. It is replaced and removed all the same.
+#[cfg(windows)]
+#[test]
+fn what_is_in_use_goes_all_the_same() {
+    let place = Place::new();
+    place.install(&place.tint("1.0.0")).unwrap();
+    // (A program that waits, called as something else.)
+    let run = || {
+        let there = place.store.get(TINT).unwrap().path;
+        let file = there.join("presets/soft.baepreset");
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        fs::copy(system.join("System32/cmd.exe"), &file).unwrap();
+        let mut program = std::process::Command::new(&file);
+        let program = program.stdin(std::process::Stdio::piped());
+        let program = program.stdout(std::process::Stdio::null()).spawn().unwrap();
+        assert!(fs::remove_file(&file).is_err(), "it is in use");
+        (there, program)
+    };
+    let (first, mut one) = run();
+    place.install(&place.tint("1.1.0")).unwrap();
+    assert!(!first.exists());
+    let (second, mut two) = run();
+    assert_ne!(first, second);
+    assert_eq!(place.store.go_back(TINT).unwrap().path, first);
+    assert!(first.join("bae-plugin.toml").is_file() && !second.exists());
+    place.store.remove(TINT).unwrap();
+    assert!(place.store.get(TINT).is_err() && !place.dirs.user_plugins.join(TINT).exists());
+    for program in [&mut one, &mut two] {
+        assert!(program.try_wait().unwrap().is_none(), "it still runs");
+        program.kill().unwrap();
+        program.wait().unwrap();
+    }
+}
+
 #[test]
 fn what_a_user_put_there_by_hand_is_theirs() {
     let place = Place::new();
