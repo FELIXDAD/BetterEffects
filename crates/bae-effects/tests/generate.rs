@@ -930,3 +930,52 @@ fn a_circle_without_a_hole_is_still_feathered_inside() {
         }
     }
 }
+
+#[test]
+fn ae_generator_spectrum_uses_white_for_neutral_colors() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(80, 20);
+    let src = Pixels::new(rect, |_, _| [0.; 4]);
+    let params = vec![
+        (2, Value::Vec2([20., 10.])),
+        (3, Value::Vec2([60., 10.])),
+        (8, Value::Int(5)),
+        (14, Value::Color([0.25, 0.25, 0.25, 1.])),
+        (15, Value::Color([0.75, 0.75, 0.75, 1.])),
+    ];
+    let out = run(&gpu, F32, builtin("ADBE AudSpect"), params, &src, rect, 1.);
+    assert_eq!(out.get(20, 10), [1.; 4]);
+}
+
+#[test]
+fn ae_generator_bucket_previews_disconnected_matches() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(16, 8);
+    let src = Pixels::new(rect, |x, _| match x {
+        0..=2 => [0.; 4],
+        8 => [1.; 4],
+        _ => [0., 0., 0., 1.],
+    });
+    let render = |preview| {
+        run(
+            &gpu,
+            F32,
+            builtin("ADBE Paint Bucket"),
+            vec![
+                (2, Value::Vec2([4., 4.])),
+                (3, Value::Float(1.)),
+                (4, Value::Int(1)),
+                (7, Value::Bool(preview)),
+            ],
+            &src,
+            rect,
+            1.,
+        )
+    };
+    let mask = render(true);
+    assert_eq!(mask.get(12, 4), [1.; 4]);
+    assert_eq!(mask.get(8, 4), [0., 0., 0., 1.]);
+    let fill = render(false);
+    assert_eq!(fill.get(1, 4), [1., 0., 0., 1.]);
+    assert_eq!(fill.get(12, 4), [0., 0., 0., 1.]);
+}

@@ -241,3 +241,20 @@ fn color_link_uses_premultiplied_difference_and_preserves_uniform_shadows() {
         );
     }
 }
+
+#[test]
+fn ae_generator_burn_black_channel_on_white() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(4, 4);
+    let src = Pixels::new(rect, |_, _| [0.5, 0., 0.75, 1.]);
+    let out = run(
+        &gpu,
+        F32,
+        builtin("ADBE Solid Composite"),
+        vec![(4, Value::Int(11))],
+        &src,
+        rect,
+        1.,
+    );
+    assert_eq!(out.get(1, 1), [1., 0., 1., 1.]);
+}
