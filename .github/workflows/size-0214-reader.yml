@@ -37,6 +37,9 @@ jobs:
           check_case bae-sync conflicts undo_and_redo_count
           check_case bae-sync conflicts others_changes_imported
           check_case bae-motion preset bae_presets_read
+      - name: Test CEP scripts with their name and value fixtures
+        if: ${{ !cancelled() }}
+        run: bash check-cep.sh 2>&1 | tee "$R/cep.log"
       - name: Check lints
         if: ${{ !cancelled() }}
         run: cargo --config "$RUNNER_TEMP/fast.toml" clippy -p bae-model -p bae-motion --all-targets --locked -- -D warnings 2>&1 | tee "$R/lint.log"
