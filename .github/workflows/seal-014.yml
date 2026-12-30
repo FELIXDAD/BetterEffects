@@ -99,7 +99,7 @@ jobs:
             results/${{ matrix.lane }}/result.md
             results/${{ matrix.lane }}/*/*.png
             results/${{ matrix.lane }}/*/step.json
-            results/${{ matrix.lane }}/*/readback.json
+            results/${{ matrix.lane }}/*/*readback.json
             results/${{ matrix.lane }}/*/walk.log
           if-no-files-found: error
           retention-days: 7

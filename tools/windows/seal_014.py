@@ -77,7 +77,7 @@ def child(args):
             detail += f" | capture: {error}"
             ok = False
         walk.stop()
-    record(args.out / "readback.json", ok=ok, detail=detail)
+    record(args.out / (walk.prefix + "readback.json"), ok=ok, detail=detail)
 
 
 def resolution(width, height):
@@ -86,16 +86,37 @@ def resolution(width, height):
                    timeout=15, check=True)
 
 
+BILINGUAL = {"clear", "blend768", "blend1080"}
+
+
 def run_step(args, folder, step, seconds):
+    if PLATFORM != "win" or step not in BILINGUAL:
+        return run_language(args, folder, step, seconds, "en")
+    states = []
+    end = time.monotonic() + seconds
+    for language in ("en", "zh"):
+        try:
+            state, detail = run_language(args, folder, step, max(1, int(end - time.monotonic())), language)
+        except Exception as error:
+            traceback.print_exc()
+            state, detail = "失败", str(error)
+        states.append((state, f"{language} {state} {detail}"))
+    return ("通过" if all(state == "通过" for state, _ in states) else "失败"), " / ".join(d for _, d in states)
+
+
+def run_language(args, folder, step, seconds, language):
     from PIL import ImageGrab
-    with (folder / "walk.log").open("w", encoding="utf-8") as log:
+    prefix = "" if language == "en" else language + "-"
+    with (folder / "walk.log").open("a", encoding="utf-8") as log:
+        print("Language", language, file=log, flush=True)
         proc = subprocess.Popen([sys.executable, "-u", __file__, str(args.exe), str(folder), "--step", step],
-                                stdout=log, stderr=subprocess.STDOUT, start_new_session=PLATFORM == "mac")
+                                stdout=log, stderr=subprocess.STDOUT, start_new_session=PLATFORM == "mac",
+                                env={**os.environ, "SEAL_LANG": language})
         try:
             code = proc.wait(timeout=seconds)
         except subprocess.TimeoutExpired:
             try:
-                ImageGrab.grab().save(folder / "timeout.png")
+                ImageGrab.grab().save(folder / (prefix + "timeout.png"))
             finally:
                 if PLATFORM == "win":
                     subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], timeout=15, check=False)
@@ -106,8 +127,8 @@ def run_step(args, folder, step, seconds):
             return "失败", f"超过 {seconds} 秒，最后一步见 walk.log"
     if code:
         return "失败", f"测试进程退出 {code}，见 walk.log"
-    reply = json.loads((folder / "readback.json").read_text(encoding="utf-8"))
-    absent = [name for name in ("before", "after") if not (folder / (name + ".png")).is_file()]
+    reply = json.loads((folder / (prefix + "readback.json")).read_text(encoding="utf-8"))
+    absent = [name for name in ("before", "after") if not (folder / (prefix + name + ".png")).is_file()]
     if absent:
         return "失败", f"{reply['detail']}，缺图 {absent}"
     return ("通过" if reply["ok"] else "失败"), reply["detail"]
@@ -137,9 +158,11 @@ def report(root, complete=False):
                 if row["state"] != required:
                     invalid.append(f"{system} {step} {row['state']}")
                 if required == "通过":
-                    for file in ("before.png", "after.png", "readback.json"):
-                        if not (root / row["path"] / file).is_file():
-                            invalid.append(f"{system} {step} 缺 {file}")
+                    prefixes = ("", "zh-") if system == "win" and step in BILINGUAL else ("",)
+                    for prefix in prefixes:
+                        for file in ("before.png", "after.png", "readback.json"):
+                            if not (root / row["path"] / (prefix + file)).is_file():
+                                invalid.append(f"{system} {step} 缺 {prefix + file}")
         if part:
             counts = "，".join(f"{key} {sum(r['state'] == key for r in part)}"
                                for key in ("通过", "失败", "待收", "不适用"))
@@ -152,7 +175,7 @@ def report(root, complete=False):
     for row in sorted(rows, key=lambda r: (r["platform"] != "win", r["number"])):
         folder = row["path"]
         links = " ".join(f"[{f.name}]({folder}/{f.name})" for f in sorted((root / folder).iterdir())
-                         if f.suffix == ".png" or f.name in ("walk.log", "readback.json"))
+                         if f.suffix == ".png" or f.name == "walk.log" or f.name.endswith("readback.json"))
         detail = str(row["detail"]).replace("|", " / ").replace("\n", " ")[:480]
         lines.append("|{platform}|{number}|{title}|{state}|{seconds}|".format(**row) + detail + "|" + links + "|")
     (root / "result.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -198,7 +221,7 @@ def main():
             elif args.trial and not re.search(rf"\(#{pr}[:)]", history):
                 state, detail = "待收", f"#{pr}"
             else:
-                limit = min(480 if step in ("quick", "saving", "upgrade") else 280, int(start + 2100 - then))
+                limit = min(480 if step in ("quick", "saving", "upgrade", *BILINGUAL) else 280, int(start + 2100 - then))
                 if limit < 25:
                     raise TimeoutError("本组已接近 40 分钟，不再启动新窗口")
                 if step == "blend768":
