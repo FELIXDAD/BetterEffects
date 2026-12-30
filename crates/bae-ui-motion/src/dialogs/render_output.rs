@@ -753,7 +753,7 @@ fn audio_only(format: ExportFormat) -> bool {
 
 /// Whether the output can carry sound.
 fn has_audio(format: ExportFormat) -> bool {
-    !format.is_image() && format != ExportFormat::Avi
+    !format.is_image()
 }
 
 /// Which Format Options dialog a format has.
@@ -1510,7 +1510,6 @@ impl OutputModule {
                 tr("A silent audio track will be output if the composition has no audio.")
             }
             OutputAudio::Auto => tr("Audio will be output only if the composition has audio."),
-            OutputAudio::Off if format == ExportFormat::Avi => tr("AVI has no audio."),
             OutputAudio::Off => "",
         };
         dialog::enabled_ui(ui, audio, |ui| {
@@ -1542,13 +1541,19 @@ impl OutputModule {
                                     a.rate = rates[i];
                                 }
                                 dialog::at_x(ui, 95.0);
-                                let bits = render_queue::AUDIO_BITS;
-                                let mut i = bits.iter().position(|b| *b == a.bits).unwrap_or(1);
-                                let choices =
-                                    [tr("8 Bit"), tr("16 Bit"), tr("32 Bit")].map(Choice::Item);
-                                if dialog::dropdown(ui, "om-bits", &mut i, &choices, 90.0).changed()
-                                {
-                                    a.bits = bits[i];
+                                if format == ExportFormat::Avi {
+                                    a.bits = 16;
+                                    dialog::fixed_dropdown(ui, "om-bits", tr("16 Bit"), 90.0);
+                                } else {
+                                    let bits = render_queue::AUDIO_BITS;
+                                    let mut i = bits.iter().position(|b| *b == a.bits).unwrap_or(1);
+                                    let choices =
+                                        [tr("8 Bit"), tr("16 Bit"), tr("32 Bit")].map(Choice::Item);
+                                    if dialog::dropdown(ui, "om-bits", &mut i, &choices, 90.0)
+                                        .changed()
+                                    {
+                                        a.bits = bits[i];
+                                    }
                                 }
                                 dialog::at_x(ui, 190.0);
                                 let mut i = usize::from(a.channels == 2);
@@ -2343,7 +2348,6 @@ pub(crate) const STRINGS: &[&str] = &[
     "Audio Output On",
     "Audio Output Auto",
     "Audio Output Off",
-    "AVI has no audio.",
     "Audio will be output only if the composition has audio.",
     "A silent audio track will be output if the composition has no audio.",
     "8 Bit",
@@ -2439,7 +2443,7 @@ mod tests {
         }
         let avi = ExportFormat::parse("avi").unwrap();
         assert_eq!(menu.contains(&("AVI", Some(avi))), cfg!(windows));
-        assert!(!has_audio(avi) && !avi.is_image());
+        assert!(has_audio(avi) && !avi.is_image());
     }
 
     #[test]

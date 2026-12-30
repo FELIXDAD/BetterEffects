@@ -1109,7 +1109,8 @@ impl ExportFormat {
     /// BAE writes these movies itself, not the system: their sound is always PCM. (macOS has a
     /// ProRes encoder.)
     pub fn only_pcm(self) -> bool {
-        self == Self::QuickTimeAnimation || self.is_prores() && !cfg!(target_os = "macos")
+        matches!(self, Self::QuickTimeAnimation | Self::Avi)
+            || self.is_prores() && !cfg!(target_os = "macos")
     }
 
     /// The output module writes a QuickTime container.
@@ -1935,10 +1936,7 @@ impl Sink {
                 encode.frames = Some(job.times.len() as u64);
             }
             let output = settings.audio.output;
-            let audio = if settings.format.is_image()
-                || settings.format == ExportFormat::Avi
-                || output == AudioOutput::Off
-            {
+            let audio = if settings.format.is_image() || output == AudioOutput::Off {
                 None
             } else {
                 // On: a silent track when the comp has no audio.
@@ -1949,7 +1947,9 @@ impl Sink {
                 let format = settings.audio;
                 let pcm = (settings.pcm_audio && settings.format.is_quicktime())
                     || settings.format.only_pcm();
-                let codec = if pcm {
+                let codec = if settings.format == ExportFormat::Avi {
+                    bae_media::pcm::Pcm::Int16.codec()
+                } else if pcm {
                     bae_media::pcm::Pcm::from_bits(format.bits)
                         .unwrap_or(bae_media::pcm::Pcm::Int16)
                         .codec()
