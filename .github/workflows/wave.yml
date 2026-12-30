@@ -1,0 +1,28 @@
+name: Compare two animated Wave Warp frames
+on: { push: { branches: ['tmp/ae-wave-linux-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev
+      - run: bash .github/run.sh linux
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wave-linux
+          path: output/
+          retention-days: 1
+          compression-level: 0
