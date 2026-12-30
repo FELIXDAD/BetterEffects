@@ -23,6 +23,7 @@ default-members = ["apps/bae"]
 # their upstream lints and formatting (see the `[patch.crates-io]` section below).
 exclude = [
     "vendor/epaint",
+    "vendor/exr",
     "vendor/loro-common",
     "vendor/loro-internal",
     "vendor/vello_common",
@@ -278,6 +279,10 @@ cc = "1.11.2"
 # Delete when the egui group moves to a release that has #8874 (egui 0.38).
 # Details: vendor/epaint/BAE-PATCH.md, docs/spec/dependencies.md.
 epaint = { path = "vendor/epaint" }
+# exr 1.74.3 with its four tables of 128 KiB computed when a file first needs one: two were in
+# the program as constants, two as zeros. The same pictures. Re-apply on upgrade:
+# vendor/exr/BAE-PATCH.md.
+exr = { path = "vendor/exr" }
 # wgpu-hal 30.0.2 with FXC shader blobs copied out before wgpu-hal's per-device shader
 # cache shares them between threads: FXC's ID3DBlob reference count is not atomic, and
 # concurrent pipeline creation on one device corrupted the heap (#154). BAE also caches
