@@ -140,6 +140,10 @@ name = "stays"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "monitor_answers"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "scripts_at_start"
 crate-type = ["cdylib"]
 
