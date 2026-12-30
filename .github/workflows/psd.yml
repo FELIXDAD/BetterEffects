@@ -1,0 +1,26 @@
+name: Check layered PSD footage from AEP
+on: { push: { branches: ['tmp/ae-psd-mac-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_STRIP: symbols
+  CARGO_PROFILE_TEST_STRIP: symbols
+jobs:
+  compare:
+    runs-on: macos-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: bash .github/run-psd.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: psd
+          path: output/
+          retention-days: 1
+          compression-level: 0

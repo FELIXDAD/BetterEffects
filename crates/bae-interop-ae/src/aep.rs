@@ -1179,6 +1179,11 @@ impl<'a> Reader<'a> {
                         }
                         // BAE's key of a layer by its index (`bae_model::psd`).
                         if let Some((index, name, canvas)) = &f.psd_layer {
+                            set(
+                                &mut t.spec,
+                                bae_model::psd::LayerImage::AE_SOURCE,
+                                Value::Bool(true),
+                            );
                             let key = bae_model::psd::LayerImage {
                                 key: bae_model::psd::LayerKey::Index(*index),
                                 canvas: *canvas,
