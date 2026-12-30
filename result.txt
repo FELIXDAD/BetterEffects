@@ -1,0 +1,11 @@
+mac: of 248afc7659dc76f83bd2af5bf706f0e9ef0a9cb6 (Merge size/as-signed into next/0.2.12 (#3158: the size check measures the progra), 07:04 UTC
+ok 486s clippy
+ok 55s  -p bae-platform: 59 passed, 0 failed, 1 ignored
+ok 313s  -p bae-text: 114 passed, 0 failed, 1 ignored
+ok 40s  -p xtask: 52 passed, 0 failed, 0 ignored
+ok 78s  -p bae-aex --lib: 89 passed, 0 failed, 4 ignored
+ok 122s  -p bae-aex-host --lib: 102 passed, 0 failed, 1 ignored
+ok 208s  -p bae-ui --lib: 224 passed, 0 failed, 0 ignored
+ok 434s  -p bae-ui-motion --lib: 1200 passed, 0 failed, 21 ignored
+ok 1108s  -p bae-shell --lib: 742 passed, 0 failed, 20 ignored
+mac: done, 47 minutes, 07:51 UTC
