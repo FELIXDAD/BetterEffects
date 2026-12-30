@@ -2947,6 +2947,15 @@ impl Shell {
             }) {
                 continue;
             }
+            #[cfg(any(windows, target_os = "macos"))]
+            if request == crate::ui::AUDIO_HARDWARE {
+                #[cfg(windows)]
+                let panel = "ms-settings:sound";
+                #[cfg(target_os = "macos")]
+                let panel = "/System/Applications/Utilities/Audio MIDI Setup.app";
+                bae_platform::open(std::path::Path::new(panel));
+                continue;
+            }
             if request == "disk.clean_database_and_cache" {
                 if let (Some(cache), Some(dirs)) = (
                     self.app

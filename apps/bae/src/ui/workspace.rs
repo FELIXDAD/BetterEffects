@@ -408,6 +408,8 @@ pub struct ShortcutRow {
 
 /// Preferences > Startup & Repair > Reveal Preferences in Explorer / Finder.
 pub const REVEAL_PREFERENCES: &str = "startup_repair.reveal_preferences_in_explorer";
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) const AUDIO_HARDWARE: &str = "audio.audio_hardware_settings";
 pub const MEMORY_DETAILS: &str = "memory_cpu.show_memory_usage_details";
 pub const GPU_INFORMATION: &str = "memory_cpu.gpu_information";
 
@@ -590,6 +592,8 @@ impl Workspace {
                     "appearance.reset_coachmarks",
                     REVEAL_PREFERENCES,
                     "startup_repair.start_in_safe_mode",
+                    #[cfg(any(windows, target_os = "macos"))]
+                    AUDIO_HARDWARE,
                     MEMORY_DETAILS,
                     GPU_INFORMATION,
                     "disk.empty_disk_cache",
