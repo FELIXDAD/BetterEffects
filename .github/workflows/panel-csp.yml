@@ -1,0 +1,26 @@
+name: Test WebKit response headers for extension pages
+on:
+  push:
+    branches: [tmp/feedback-ext-csp]
+permissions: { contents: read }
+jobs:
+  webkit:
+    runs-on: macos-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -eo pipefail
+          mkdir -p "$RUNNER_TEMP/probe/home" "$RUNNER_TEMP/probe/bae"
+          sw_vers
+          xcrun swiftc -swift-version 5 -framework AppKit -framework WebKit probe.swift -o "$RUNNER_TEMP/probe/headers"
+          export HOME="$RUNNER_TEMP/probe/home" BAE_HOME="$RUNNER_TEMP/probe/bae"
+          python3 probe.py "$RUNNER_TEMP/probe/headers" | tee "$RUNNER_TEMP/probe/results.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: response-headers
+          path: ${{ runner.temp }}/probe/results.log
+          retention-days: 3
