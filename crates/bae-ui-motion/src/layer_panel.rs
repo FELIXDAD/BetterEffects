@@ -1,7 +1,7 @@
 //! Layer panel (AE's Layer viewer): one layer on its own, in its own space.
 //! Double-clicking a layer's bar in the Timeline opens it (a pre-comp layer
 //! opens its composition instead); Window ▸ Layer opens the selected layer.
-//! The View popup chooses what the panel shows and edits: nothing, the masks,
+//! The View popup chooses what the panel shows and edits: nothing, the masks, an anchor path,
 //! or one effect. With Render on, the picture includes the effects up to the
 //! chosen one, and its points and handles are there to drag; paint is drawn on
 //! the Paint effect. The time ruler under the
@@ -35,12 +35,13 @@ use crate::render::{self, Affine, View};
 use crate::session::SharedSession;
 use crate::tools::cursor;
 
-/// What the View popup shows (AE: None, Masks, then each effect).
+/// What the View popup shows (AE: None, Masks, Anchor Point Path, then each effect).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Show {
     #[default]
     Nothing,
     Masks,
+    AnchorPath,
     /// The effect at this index (in the layer's effect order).
     Effect(usize),
 }
