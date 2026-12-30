@@ -1,0 +1,41 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null'
+      - run: |
+          mkdir -p results
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          set -o pipefail
+          if cargo test --locked -p bae-aex-host --lib one_general_plug_in_with_two_languages_starts_once -- --nocapture 2>&1 | tee results/red.txt; then exit 1; fi
+          grep -q 'left: 2' results/red.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: fx-old, path: results/red.txt, retention-days: 3 }
+      - run: |
+          set -o pipefail
+          for i in {1..30}; do
+            if git fetch --depth 1 origin refs/heads/aex/hidden-popup; then
+              git checkout FETCH_HEAD -- crates/bae-aex-host/src/binary.rs
+              break
+            fi
+            sleep 15
+          done
+          cargo test --locked -p bae-aex-host --lib -- one_general_plug_in_with_two_languages_starts_once fx_console_is_known_by_its_own_name a_plug_in_says_who_made_it --nocapture 2>&1 | tee results/green.txt
+          cargo build --locked -p bae-aex-runner --example stays 2>&1 | tee results/example.txt
+          cargo test --locked -p bae-aex-runner --test stays it_is_called_while_bae_is_in_front -- --nocapture 2>&1 | tee results/stays.txt
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: fx-linux, path: results, retention-days: 3 }

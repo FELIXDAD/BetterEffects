@@ -358,6 +358,21 @@ fn its_window_gets_the_keys() {
     let tell = || trial.front(front() as usize == main);
     tell();
     until("the first calls", || trial.calls() > 3);
+    let lines = trial.lines();
+    let popups: Vec<_> = lines
+        .iter()
+        .filter_map(|s| s.strip_prefix("hidden "))
+        .collect();
+    let [popup] = popups.as_slice() else {
+        panic!("{lines:?}")
+    };
+    let hidden = popup.parse::<usize>().unwrap() as HWND;
+    // SAFETY: the popup reported by our plug-in and its owner.
+    let check_hidden = || unsafe {
+        assert_eq!(ui::GetWindow(hidden, ui::GW_OWNER) as usize, main);
+        assert_eq!(ui::IsWindowVisible(hidden), 0);
+    };
+    check_hidden();
     // SAFETY: a message without data, to the window above.
     let ask = |what| unsafe { ui::PostMessageW(main as HWND, what, 0, 0) };
     ask(DOWN);
@@ -407,6 +422,8 @@ fn its_window_gets_the_keys() {
         process == trial.resident.process()
     });
     tell();
+    check_hidden();
+    assert_ne!(front(), hidden);
     // (Longer than it takes to rest where nobody is in front.)
     std::thread::sleep(Duration::from_millis(1500));
     let calls = trial.calls();
@@ -421,4 +438,5 @@ fn its_window_gets_the_keys() {
         tell();
         front() as usize == main
     });
+    check_hidden();
 }
