@@ -178,18 +178,10 @@ fn backup_is_exact_and_stale_or_failed_writes_do_not_replace_the_target() {
     assert_eq!(fs::read(&path).unwrap(), a);
     assert_eq!(files(&dir), 1);
     let backup = save_aep(&path, &b, Some(&a)).unwrap().unwrap();
-    assert!(
-        backup
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .contains("BAE 备份")
-    );
+    assert_eq!(backup.parent().unwrap(), dir.join("BAE Backups"));
     assert_eq!(fs::read(&backup).unwrap(), a);
     assert_eq!(fs::read(&path).unwrap(), b);
-    fs::remove_file(backup).unwrap();
-    fs::remove_file(&path).unwrap();
-    fs::remove_dir(dir).unwrap();
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -264,7 +256,7 @@ fn an_aep_saves_on_a_share_without_a_full_sync() {
     set_full_sync(None);
     assert!(failed.is_err(), "a disk error did not fail the save");
     assert_eq!(fs::read(&path).unwrap(), b);
-    assert_eq!(files(&dir), 1);
+    assert_eq!(files(&dir), 2); // The project and its backup directory.
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -253,6 +253,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         crate::files::UNREAD_QUESTION,
         "仍然保存（不包含这些内容）吗？",
     ),
+    ("BAE Backups", "BAE 备份"),
     ("comps", "合成"),
     ("layers", "图层"),
     ("effects", "效果"),

@@ -1337,6 +1337,14 @@ mod tests {
         FileOutcome::Replaced
     }
 
+    fn only_aep_backup(dir: &Path) -> PathBuf {
+        fs::read_dir(dir.join(bae_ui::tr("BAE Backups")))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "aep"))
+            .unwrap()
+    }
+
     /// bae-interop-ae's `.aep` fixture `name` written to `path`.
     fn aep_fixture(name: &str, path: &Path) {
         use std::io::Read as _;
@@ -1524,11 +1532,7 @@ mod tests {
 
         assert_eq!(cmd(&mut doc, &mut d, ids::SAVE), FileOutcome::Saved);
         assert!(d.suggested.is_empty());
-        let backup = fs::read_dir(dir.path())
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .find(|p| p.to_string_lossy().contains("BAE 备份"))
-            .unwrap();
+        let backup = only_aep_backup(dir.path());
         assert_eq!(fs::read(backup).unwrap(), original);
         let other = dir.path().join("Other.aep");
         d.save.push_back(Some(other.clone()));
@@ -1731,11 +1735,7 @@ mod tests {
             let comp = "/Top_Folder/Main_Comp".parse().unwrap();
             let name = bae_motion::query::display_name_of(reopened.stage(), &comp);
             assert_eq!(name, "Renamed");
-            let backup = fs::read_dir(dir.path())
-                .unwrap()
-                .map(|e| e.unwrap().path())
-                .find(|p| p.to_string_lossy().contains("BAE 备份"))
-                .unwrap();
+            let backup = only_aep_backup(dir.path());
             assert_eq!(fs::read(backup).unwrap(), original);
         }
     }

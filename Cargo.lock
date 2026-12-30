@@ -903,8 +903,10 @@ version = "0.2.12"
 dependencies = [
  "bae-anim",
  "bae-color",
+ "bae-i18n",
  "bae-interop-psd",
  "bae-model",
+ "chrono",
  "effectcraft-psd",
  "flate2",
  "glam",

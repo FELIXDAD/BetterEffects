@@ -1258,6 +1258,8 @@ fn in_use(_: &Path) -> Option<io::Error> {
     None
 }
 
+mod backups;
+
 /// Stage in the destination directory. On overwrite, back up the exact
 /// previous bytes, refuse stale edits, then replace the destination atomically.
 /// Pass the bytes observed when opening the project for an in-place save: where that file
@@ -1283,15 +1285,7 @@ fn save_at(
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_micros();
-    let back_up = |old: &[u8]| {
-        let mut name = path
-            .file_stem()
-            .ok_or_else(|| io::Error::other("missing file name"))?
-            .to_owned();
-        name.push(format!(" BAE 备份 {stamp}.aep"));
-        let backup = path.with_file_name(name);
-        write_new(&backup, old).map(|()| backup)
-    };
+    let back_up = |old: &[u8]| backups::Backup::write(path, old, stamp);
     let temp = path.with_file_name(format!(".bae-{}-{stamp}.tmp", std::process::id()));
     let mut file = File::create_new(&temp)?;
     let result = (|| {
@@ -1325,11 +1319,8 @@ fn save_at(
                         "the project changed during backup",
                     ));
                 }
-                fs::rename(&temp, path).map_err(|e| {
-                    let _ = fs::remove_file(&backup);
-                    in_use(path).unwrap_or(e)
-                })?;
-                Ok(Some(backup))
+                fs::rename(&temp, path).map_err(|e| in_use(path).unwrap_or(e))?;
+                Ok(Some(backup.keep(path)))
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let saved = expected.map(back_up).transpose()?;
@@ -1339,10 +1330,8 @@ fn save_at(
                     Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_new(path, bytes),
                     linked => linked,
                 };
-                if let (Err(_), Some(backup)) = (&written, &saved) {
-                    let _ = fs::remove_file(backup);
-                }
                 written?;
+                let saved = saved.map(|backup| backup.keep(path));
                 fs::remove_file(&temp)?;
                 Ok(saved)
             }

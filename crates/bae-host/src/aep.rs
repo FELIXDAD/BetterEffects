@@ -270,7 +270,7 @@ pub fn write_ae_copy(
     Ok(saved_notes(
         whole.notes,
         whole.anew,
-        source.map(AepSource::path),
+        source.and_then(|s| s.path().file_name().map(Path::new)),
     ))
 }
 
@@ -462,7 +462,13 @@ fn commit_aep(
     let bytes = saved_25.as_ref().map_or(&made.bytes, |s| &s.bytes);
     let backup =
         aep::save_aep(path, bytes, expected).with_context(|| path.display().to_string())?;
-    let old = backup.as_deref().or(source.map(AepSource::path));
+    let old = backup
+        .as_deref()
+        .map(|p| {
+            p.strip_prefix(path.parent().unwrap_or(Path::new("")))
+                .unwrap_or(p)
+        })
+        .or_else(|| source.and_then(|s| s.path().file_name().map(Path::new)));
     let notes = saved_notes(made.notes, made.anew, old);
     let saved = AepSource {
         path: path.to_owned(),
@@ -480,7 +486,6 @@ fn commit_aep(
 
 fn saved_notes(mut notes: Vec<String>, anew: bool, old: Option<&Path>) -> Vec<String> {
     if anew && let Some(old) = old {
-        let old = old.file_name().unwrap_or(old.as_os_str());
         notes.push(
             tr("Saved. The AE project was written anew this time: what BAE does not know of the old file is only in “{file}”.")
                 .replace("{file}", &old.to_string_lossy()),
@@ -2357,10 +2362,13 @@ mod tests {
         let [note] = &notes[..] else {
             panic!("one note: {notes:?}")
         };
-        let backup = std::fs::read_dir(dir.path()).unwrap().flatten();
-        let mut backup = backup.map(|f| f.file_name().into_string().unwrap());
-        let backup = backup.find(|n| n != "Old.aep").expect("a backup");
-        assert!(note.contains(&backup), "{note}");
+        let backup = std::fs::read_dir(dir.path().join(bae_i18n::tr("BAE Backups")))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "aep"))
+            .expect("a backup");
+        let relative = backup.strip_prefix(dir.path()).unwrap().to_str().unwrap();
+        assert!(note.contains(relative), "{note}");
         // Put into it the next time: nothing to say.
         let again = serde_json::json!({"path": comp, "attr": "name", "value": {"type": "string", "value": "Again"}});
         commands
