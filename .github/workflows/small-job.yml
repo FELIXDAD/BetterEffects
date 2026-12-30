@@ -1,0 +1,108 @@
+name: Check headless jobs and resource limits
+on:
+  push:
+    branches: [tmp/small-1231-job]
+permissions: {contents: read}
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  media:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Check job containment and queue release
+        run: |
+          python -B -u probe/watch.py exercise
+          if ($LASTEXITCODE -or (Get-Content probe/turn.txt -Raw) -ne "free`r`n") {throw "job check"}
+      - shell: powershell
+        run: |
+          $media = Get-WindowsFeature Server-Media-Foundation
+          if ($media -and !$media.Installed) { Install-WindowsFeature Server-Media-Foundation }
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+      - name: Prepare disposable applications
+        run: |
+          Add-Content .cargo/config.toml @('[profile.dev.package."*"]','opt-level = 0','[profile.dev.package.bae-media]','opt-level = 2')
+          Copy-Item probe/noise.rs,probe/photo_directions.rs crates/bae-media/tests/
+          cargo test --locked -p bae-media --test noise --test photo_directions --no-run --message-format json | Out-File -Encoding utf8 compile.json
+          if ($LASTEXITCODE) {throw "build failed"}
+          New-Item -ItemType Directory probe/chart
+          Copy-Item probe/grain.py probe/chart/
+          python -c "import shutil,json; items=map(json.loads,open('compile.json',encoding='utf-8-sig')); exe,=[d['executable'] for d in items if d.get('executable') and d['target']['name']=='noise']; shutil.copyfile(exe,'probe/chart/chart.exe')"
+          if ($LASTEXITCODE) {throw "executable path"}
+          python -c "import shutil,json; items=map(json.loads,open('compile.json',encoding='utf-8-sig')); exe,=[d['executable'] for d in items if d.get('executable') and d['target']['name']=='photo_directions']; shutil.copyfile(exe,'probe/photo.exe')"
+          if ($LASTEXITCODE) {throw "executable path"}
+          Push-Location probe/chart
+          python -B grain.py
+          Pop-Location
+      - name: Exercise both chart settings in one guarded job
+        run: |
+          python -B -u probe/watch.py exercise-encode
+          if ($LASTEXITCODE -or (Get-Content probe/turn.txt -Raw) -ne "free`r`n") {throw "encode exercise"}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guard
+          retention-days: 2
+          path: |
+            probe/watch.py
+            probe/child.py
+            probe/measure_ffmpeg.py
+      - name: Check photo launch and response on runner
+        if: always() && hashFiles('probe/photo.exe') != ''
+        run: |
+          python -B -u probe/watch.py exercise-photo
+          if ($LASTEXITCODE -or (Get-Content probe/turn.txt -Raw) -ne "free`r`n") {throw "photo exercise"}
+          New-Item probe/photo-ok -Type File
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('probe/photo-ok') != ''
+        with:
+          name: photo
+          retention-days: 2
+          path: |
+            probe/watch.py
+            probe/child.py
+            probe/*.heic
+            probe/same.jpg
+            probe/measure_ffmpeg.py
+            probe/mac/*.png
+  matte:
+    needs: media
+    if: always() && !cancelled()
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: probe, path: payload}
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, ref: a7edf8c220897024bef898f826f292e14ac363b5, path: project}
+      - name: Check one frame and alpha
+        shell: pwsh
+        run: |
+          Set-Location project
+          Copy-Item ../payload/probe probe -Recurse
+          Copy-Item probe/single_roto.rs crates/bae-effects/tests/
+          cargo test --release --locked -p bae-effects --test single_roto --no-run --message-format json | Out-File -Encoding utf8 compile.json
+          if ($LASTEXITCODE) {throw "build failed"}
+          python -c "import shutil,json; items=map(json.loads,open('compile.json',encoding='utf-8-sig')); exe,=[d['executable'] for d in items if d.get('executable') and d['target']['name']=='single_roto']; shutil.copyfile(exe,'probe/roto.exe')"
+          if ($LASTEXITCODE) {throw "executable path"}
+          python -B -u probe/watch.py exercise-roto
+          if ($LASTEXITCODE -or (Get-Content probe/turn.txt -Raw) -ne "free`r`n") {throw "matte exercise"}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roto
+          retention-days: 2
+          path: |
+            project/probe/roto.exe
+            project/probe/watch.py
+            project/probe/child.py
+            project/probe/roto.py
