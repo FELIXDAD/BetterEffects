@@ -115,29 +115,59 @@ pub fn state(plugin: &Path, id: i32) -> (bool, bool) {
 
 /// `plugin` has `commands` in the menus now.
 fn show(plugin: &Path, commands: Vec<MenuCommand>) {
-    let mut menus = MENUS.lock();
+    update_menus(&mut MENUS.lock(), plugin, commands);
+}
+
+fn update_menus(menus: &mut (u64, Vec<Menu>), plugin: &Path, commands: Vec<MenuCommand>) {
     let same = |a: &MenuCommand, b: &MenuCommand| {
         (a.id, &a.name, a.menu, a.after) == (b.id, &b.name, b.menu, b.after)
     };
-    let before = menus.1.iter_mut().find(|m| m.plugin == plugin);
-    match before {
-        Some(m) => {
+    match menus.1.binary_search_by(|m| m.plugin.as_path().cmp(plugin)) {
+        Ok(index) => {
+            let m = &mut menus.1[index];
             let other = m.commands.len() != commands.len()
                 || m.commands.iter().zip(&commands).any(|(a, b)| !same(a, b));
             m.commands = commands;
             menus.0 += u64::from(other);
         }
-        None if commands.is_empty() => {}
-        None => {
-            menus.1.push(Menu {
-                plugin: plugin.to_owned(),
-                commands,
-            });
-            // (Whichever started first.)
-            menus.1.sort_by(|a, b| a.plugin.cmp(&b.plugin));
+        Err(_) if commands.is_empty() => {}
+        Err(index) => {
+            menus.1.insert(
+                index,
+                Menu {
+                    plugin: plugin.to_owned(),
+                    commands,
+                },
+            );
             menus.0 += 1;
         }
     }
+}
+
+#[test]
+fn menu_order_and_revision_do_not_depend_on_plugin_start_order() {
+    let mut menus = (0, Vec::new());
+    let commands = |enabled| {
+        vec![MenuCommand {
+            id: 1,
+            name: "Open".into(),
+            menu: 1,
+            after: 0,
+            enabled,
+            checked: false,
+        }]
+    };
+    for path in ["b", "c", "a"] {
+        update_menus(&mut menus, Path::new(path), commands(true));
+    }
+    update_menus(&mut menus, Path::new("b"), commands(false));
+    update_menus(&mut menus, Path::new("d"), Vec::new());
+    assert_eq!(menus.0, 3);
+    assert!(menus.1.iter().map(|m| &m.plugin).is_sorted());
+    assert!(!menus.1[1].commands[0].enabled);
+    update_menus(&mut menus, Path::new("b"), Vec::new());
+    assert_eq!(menus.0, 4);
+    assert!(menus.1[1].commands.is_empty());
 }
 
 /// The user chose command `id` of `plugin`: it runs there, and the plug-in is started for it
