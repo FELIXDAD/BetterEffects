@@ -1,0 +1,65 @@
+name: tmp gaps linux
+on:
+  push:
+    branches: ['tmp/gaps-linux-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 25
+          persist-credentials: false
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/gaps-work/home" "$RUNNER_TEMP/gaps-work/bae"
+          rustup toolchain install || rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+      - name: Check focused regressions against the old and new interfaces
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/results"
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          export HOME="$RUNNER_TEMP/gaps-work/home" BAE_HOME="$RUNNER_TEMP/gaps-work/bae"
+          failures=0
+          focused() {
+            cargo test --locked -p bae-ui-motion --lib -- "$@" --test-threads=1 --nocapture
+          }
+          git switch --detach 2e0e2c465ee14547af4854af0c2f824d88280305
+          focused gaps_ font_picker_ 2>&1 | tee "$out/red.log" | tail -100 || true
+          grep -q 'test result: FAILED' "$out/red.log" || failures=1
+          git switch --detach "$GITHUB_SHA"
+          cargo fmt --all -- --check 2>&1 | tee "$out/format.log" | tail -60 || failures=1
+          focused gaps_ font_picker_ system_menu_lines_are_the_drawn_ones remembered_values_survive_a_restart 2>&1 | tee "$out/green.log" | tail -100 || failures=1
+          BAE_UPDATE_DOCS=1 focused catalog_doc_is_up_to_date 2>&1 | tee "$out/docs.log" | tail -30 || failures=1
+          cp docs/ui/ae-commands.md "$out/"
+          git diff --stat docs/ui/ae-commands.md
+          df -h .
+          exit "$failures"
+      - name: Check the UI and the Windows shell
+        if: always()
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/results"
+          git switch --detach "$GITHUB_SHA"
+          failures=0
+          cargo clippy --locked --no-deps --keep-going -p bae-ui-motion -p bae-ui -p bae-i18n -p bae-catalog -p bae-motion --all-targets -- -D warnings 2>&1 | tee "$out/lint.log" | tail -100 || failures=1
+          for v in CC CXX AR RANLIB; do export "${v}_x86_64_pc_windows_msvc=$PWD/tools/ci/no_cc.sh"; done
+          cargo clippy --locked --no-deps --keep-going --target x86_64-pc-windows-msvc -p bae-shell --all-targets -- -D warnings 2>&1 | tee "$out/shell.log" | tail -100 || failures=1
+          df -h .
+          exit "$failures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gaps-linux
+          path: ${{ runner.temp }}/results
+          retention-days: 3
