@@ -1,0 +1,73 @@
+name: Windows desktop, pin order, menu and theme
+on:
+  push:
+    branches: [tmp/feedback-c-winscreen]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 100
+          persist-credentials: false
+      - run: |
+          rustup show
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow comtypes
+          New-Item -ItemType Directory -Force results, work
+          Copy-Item tools/windows -Destination work/windows -Recurse
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Release sizes with the same compiler
+        shell: bash
+        run: |
+          set -eo pipefail
+          failed=0
+          for pair in base:e92eed13b9b menu:6d5bddb640a pins:72fe57a98c1 selection:5c2235d0675 theme:b0c6c686f01; do
+            name=${pair%:*}
+            git switch --detach "${pair#*:}"
+            cargo xtask size --no-breakdown --json "results/$name.json" 2>&1 | tee "results/$name.txt" | tail -22 || failed=1
+            test -s "results/$name.json"
+            case "$name" in
+              menu) python -u work/windows/pins_window.py target/release/bae.exe results/old 2>&1 | tee results/old.txt || failed=1 ;;
+              selection)
+                python -u work/windows/pins_window.py target/release/bae.exe results/new 2>&1 | tee results/new.txt || failed=1
+                python -u work/windows/theme_window.py target/release/bae.exe results/before 2>&1 | tee results/before.txt || failed=1 ;;
+              theme) python -u work/windows/theme_window.py target/release/bae.exe results/after 2>&1 | tee results/after.txt || failed=1 ;;
+            esac
+          done
+          git switch --detach "$GITHUB_SHA"
+          exit "$failed"
+      - name: Script menu and puppet selection run before and after the fixes
+        if: always()
+        shell: bash
+        run: |
+          set -eo pipefail
+          git switch --detach "$GITHUB_SHA"
+          git restore --source=e92eed13b9b -- crates/bae-script/src/project_services.js crates/bae-motion/src/puppet.rs crates/bae-script/src/puppet.js crates/bae-script/src/prelude.js
+          cargo test --locked -p bae-shell --lib -- menu_commands_include_current_plugin_actions scripts_can_walk_pins_selected --test-threads=1 2>&1 | tee results/old-script.txt | tail -35 || true
+          git restore -- crates
+          cargo test --locked -p bae-shell --lib -- menu_commands_include_current_plugin_actions scripts_can_walk_pins_selected a_menu_command_is_done_before_its_script_goes_on --test-threads=1 2>&1 | tee results/new-script.txt | tail -40
+          cargo test --locked -p bae-ui-motion --lib viewer::tests::puppet:: -- --test-threads=1 2>&1 | tee results/controls.txt | tail -24
+          cargo test --locked -p bae-host --lib new_tool_pin_indices 2>&1 | tee results/roundtrip.txt | tail -22
+          cargo test --locked -p bae-motion --test two_people concurrent_puppet_pins 2>&1 | tee results/peers.txt | tail -22
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: winscreen
+          path: |
+            results/*.txt
+            results/*.json
+            results/**/*.png
+          retention-days: 2
