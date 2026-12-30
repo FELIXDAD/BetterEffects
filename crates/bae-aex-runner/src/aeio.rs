@@ -1,12 +1,15 @@
 //! File modules registered by a general plug-in. Only descriptions leave
 //! the runner. A reader's calls, plug-in ID and refcon stay together here.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
 use after_effects_sys as ae;
+use bae_aex_host::ipc::FileInfo;
 use bae_aex_host::stay::FileFormat;
 
+use crate::aegp::input::Spec;
 use crate::{aegp, gaps, general};
 
 // Signed constants on Windows, unsigned on macOS and Linux.
@@ -21,7 +24,21 @@ struct Module {
 }
 
 /// All modules from one plug-in file, in registration order.
-pub struct Formats(Vec<Module>);
+pub struct Formats {
+    modules: Vec<Module>,
+    inputs: BTreeMap<usize, (usize, Spec)>,
+}
+
+impl Module {
+    fn basic(&self) -> ae::AEIO_BasicData {
+        ae::AEIO_BasicData {
+            msg_func: None,
+            pica_basicP: crate::host::suites(),
+            aegp_plug_id: self.id,
+            aegp_refconPV: self.refcon as _,
+        }
+    }
+}
 
 // Both the desktop discovery process and the dedicated I/O process
 // start one plug-in. Guest registrations never reach this list.
@@ -113,9 +130,11 @@ pub(crate) fn register(
 /// Once the entry points have returned, no mutex is needed while calling
 /// plug-ins. A failed start must not leave callbacks for another start.
 pub(crate) fn registered() -> Formats {
-    Formats(std::mem::take(
-        &mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner),
-    ))
+    let modules = std::mem::take(&mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner));
+    Formats {
+        modules,
+        inputs: BTreeMap::new(),
+    }
 }
 
 /// Unlike a resident, this runner returns to the ordinary request loop.
@@ -123,7 +142,7 @@ pub fn start(plugin: &Path) -> Result<Formats, String> {
     let result = general::started_as(plugin, false);
     let modules = registered();
     result?;
-    if modules.0.is_empty() {
+    if modules.modules.is_empty() {
         return Err("no AEIO modules registered".into());
     }
     Ok(modules)
@@ -132,33 +151,27 @@ pub fn start(plugin: &Path) -> Result<Formats, String> {
 impl Formats {
     /// What BAE can cache and match without starting the plug-in again.
     pub fn descriptions(&self) -> Vec<FileFormat> {
-        self.0.iter().map(|m| m.format.clone()).collect()
+        self.modules.iter().map(|m| m.format.clone()).collect()
+    }
+
+    fn reader(&self, index: usize, signature: i32) -> Result<&Module, String> {
+        self.modules
+            .get(index)
+            .filter(|m| m.format.signature == signature && m.format.flags[0] & INPUT != 0)
+            .ok_or_else(|| "no such AEIO reader".into())
     }
 
     /// The caller selects a candidate by suffix. Only its reader knows
     /// whether the contents really belong to it.
     pub fn verify(&self, index: usize, signature: i32, path: &Path) -> Result<bool, String> {
-        let module = self
-            .0
-            .get(index)
-            .filter(|m| m.format.signature == signature && m.format.flags[0] & INPUT != 0)
-            .ok_or("no such AEIO reader")?;
+        let module = self.reader(index, signature)?;
         let verify = module
             .calls
             .AEIO_VerifyFileImportable
             .ok_or("no AEIO_VerifyFileImportable")?;
-        let path = path
-            .to_str()
-            .filter(|s| !s.contains('\0'))
-            .ok_or("invalid file name")?;
-        let name: Vec<_> = path.encode_utf16().chain([0]).collect();
+        let (_, name) = file_name(path)?;
         let mut yes = 0;
-        let mut basic = ae::AEIO_BasicData {
-            msg_func: None,
-            pica_basicP: crate::host::suites(),
-            aegp_plug_id: module.id,
-            aegp_refconPV: module.refcon as _,
-        };
+        let mut basic = module.basic();
         let _doing = crate::crash::doing("AEIO_VerifyFileImportable");
         // SAFETY: registered by this runner's still-loaded plug-in. The
         // NUL-terminated name and output boolean live through the call.
@@ -167,6 +180,72 @@ impl Formats {
             Ok(yes != 0)
         } else {
             Err(format!("AEIO_VerifyFileImportable failed ({err})"))
+        }
+    }
+
+    /// Create a spec only for an initialized reader. A second file uses
+    /// the same module and a different spec and options handle.
+    pub fn open(
+        &mut self,
+        index: usize,
+        signature: i32,
+        path: &Path,
+    ) -> Result<(usize, FileInfo), String> {
+        let module = self.reader(index, signature)?;
+        let open = module
+            .calls
+            .AEIO_InitInSpecFromFile
+            .ok_or("no AEIO_InitInSpecFromFile")?;
+        let (path, name) = file_name(path)?;
+        let spec = Spec::new(path);
+        let _doing = crate::crash::doing("AEIO_InitInSpecFromFile");
+        // SAFETY: the module remains loaded. The file name lives for this
+        // call and the spec is registered until after DisposeInSpec.
+        let err = unsafe { open(&mut module.basic(), name.as_ptr(), spec.handle()) };
+        if err != 0 {
+            return Err(format!("AEIO_InitInSpecFromFile failed ({err})"));
+        }
+        let id = spec.handle() as usize;
+        let info = spec.info();
+        self.inputs.insert(id, (index, spec));
+        Ok((id, info))
+    }
+
+    /// Let the module release its own private options before removing the spec.
+    pub fn close(&mut self, id: usize) -> Result<(), String> {
+        let (index, spec) = self.inputs.remove(&id).ok_or("no such AEIO input")?;
+        let module = &self.modules[index];
+        let mut basic = module.basic();
+        let mut result = Ok(());
+        for (name, callback) in [
+            ("AEIO_CloseSourceFiles", module.calls.AEIO_CloseSourceFiles),
+            ("AEIO_DisposeInSpec", module.calls.AEIO_DisposeInSpec),
+        ] {
+            if let Some(call) = callback {
+                let _doing = crate::crash::doing(name);
+                // SAFETY: the module and its initialized spec are live here.
+                let err = unsafe { call(&mut basic, spec.handle()) };
+                if err != 0 {
+                    result = Err(format!("{name} failed ({err})"));
+                }
+            }
+        }
+        result
+    }
+}
+
+fn file_name(path: &Path) -> Result<(&str, Vec<u16>), String> {
+    let path = path
+        .to_str()
+        .filter(|s| !s.contains('\0'))
+        .ok_or("invalid file name")?;
+    Ok((path, path.encode_utf16().chain([0]).collect()))
+}
+
+impl Drop for Formats {
+    fn drop(&mut self) {
+        while let Some(&id) = self.inputs.keys().next() {
+            let _ = self.close(id);
         }
     }
 }
