@@ -150,6 +150,18 @@ impl Move {
     }
 }
 
+/// Either end can be a temporary folder. The other end names the plug-in.
+pub(super) fn interrupted(root: &Path) -> Option<(String, PathBuf)> {
+    let plan: Move = serde_json::from_slice(&fs::read(root.join(JOURNAL)).ok()?).ok()?;
+    let id = [&plan.from, &plan.to].into_iter().find_map(|path| {
+        let id = path.iter().next()?.to_str()?;
+        bae_plugin::id::check_plugin_id(id)
+            .ok()
+            .map(|()| id.to_owned())
+    })?;
+    Some((id, checked(root, &plan.to).ok()?))
+}
+
 pub(super) fn recover(root: &Path) -> io::Result<()> {
     let journal = root.join(JOURNAL);
     if journal.try_exists()? {

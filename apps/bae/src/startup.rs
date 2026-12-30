@@ -122,14 +122,10 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     let menus = app.resource::<bae_ui_motion::scripts::ScriptMenus>();
     let menus = menus.filter(|_| !is_subcommand).cloned();
     crate::folders::begin(menus, dirs.clone(), added);
-    let plugins_ready = !global.safe_mode
-        && bae_market::Store::new(&dirs)
-            .recover()
-            .map_err(|problem| {
-                tracing::error!("plug-in recovery: {}", problem.sentence());
-            })
-            .is_ok();
-    if plugins_ready && cli::loads_plugins(&invocation, &registry) {
+    if !global.safe_mode && cli::loads_plugins(&invocation, &registry) {
+        if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {
+            bae_market::Store::new(&dirs).prepare_scan(runtime);
+        }
         bae_plugin::load_installed(&app);
         // (Before anything looks for the fonts, for what is rendered without a window, too.)
         if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {
@@ -144,7 +140,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     }
     if !is_subcommand {
         let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();
-        let runtime = runtime.filter(|_| plugins_ready);
+        let runtime = runtime.filter(|_| !global.safe_mode);
         let presets = bae_ui_motion::presets_changed(app.resources());
         let finder = app
             .resource::<std::sync::Arc<crate::cep::Finder>>()
