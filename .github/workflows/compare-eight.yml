@@ -1,0 +1,24 @@
+name: Verify projection, gradient and alpha shader paths
+on: { push: { branches: ['tmp/ae-complete-windows-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 70
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Shader checks
+        run: |
+          cargo test --locked -p bae-effects --no-fail-fast --test simulation --test noise_grain --test immersive -- classic_star_corners_match classic_particles_grow_with_velocity noise_alpha_scale_starts plane_projection_and_viewer noise_alpha_spreads --test-threads=1
