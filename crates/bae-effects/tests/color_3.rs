@@ -187,6 +187,64 @@ fn lumetri_sampled_white_uses_editable_sliders_and_preserves_alpha() {
     );
 }
 
+/// AE 26.2.1, 32 bpc without a working space. The main wheels (not HSL Secondary).
+#[test]
+fn lumetri_strong_wheels_alone_in_pairs_and_together() {
+    use bae_model::effect::lumetri::wheel_color;
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(2, 2);
+    let input = Pixels::new(rect, |_, _| [0.8, 0.3, 0.2, 1.]);
+    let lumetri = builtin("ADBE Lumetri");
+    let mut worst = 0_f32;
+    for (hue, amount, wheels, [r, g, b]) in [
+        (137.6, 0.4, "S", [0.77122, 0.33712, 0.12927]),
+        (137.6, 0.4, "M", [0.74982, 0.34083, 0.15050]),
+        (137.6, 0.4, "H", [0.68268, 0.31605, 0.18241]),
+        (137.6, 0.4, "SM", [0.71441, 0.37807, 0.08996]),
+        (137.6, 0.4, "SH", [0.65764, 0.35489, 0.11782]),
+        (137.6, 0.4, "MH", [0.61008, 0.35687, 0.13493]),
+        (137.6, 0.4, "SMH", [0.58126, 0.39585, 0.08065]),
+        (137.6, 0.8, "S", [0.74185, 0.37401, 0.06372]),
+        (137.6, 0.8, "M", [0.70227, 0.38694, 0.11317]),
+        (137.6, 0.8, "H", [0.56477, 0.33188, 0.16468]),
+        (137.6, 0.8, "SM", [0.62218, 0.46022, 0.02401]),
+        (137.6, 0.8, "SH", [0.52334, 0.41345, 0.05243]),
+        (137.6, 0.8, "MH", [0.40337, 0.41880, 0.08689]),
+        (200.0, 0.8, "S", [0.75680, 0.33316, 0.34444]),
+        (200.0, 0.8, "M", [0.72608, 0.33623, 0.35762]),
+        (200.0, 0.8, "H", [0.62478, 0.31435, 0.23625]),
+        (200.0, 0.8, "SM", [0.66962, 0.36947, 0.50597]),
+        (200.0, 0.8, "SH", [0.59060, 0.34884, 0.40658]),
+        (200.0, 0.8, "MH", [0.50817, 0.35053, 0.39762]),
+        (80.0, 0.8, "S", [0.78541, 0.34027, 0.01096]),
+        (80.0, 0.8, "M", [0.77394, 0.34455, 0.06643]),
+        (80.0, 0.8, "H", [0.73966, 0.31740, 0.13154]),
+        (80.0, 0.8, "SM", [0.75706, 0.38495, 0.00050]),
+        (80.0, 0.8, "SH", [0.72563, 0.35974, 0.00721]),
+        (80.0, 0.8, "MH", [0.70647, 0.36195, 0.03275]),
+        (137.6, 0.8, "SMH", [0.35700, 0.49800, 0.01800]),
+        (80.0, 0.8, "SMH", [0.69100, 0.40400, 0.00000]),
+        (200.0, 0.8, "SMH", [0.46900, 0.38500, 0.56300]),
+    ] {
+        let color = Value::Color(wheel_color(hue, amount));
+        let params = [('S', 1003), ('M', 1004), ('H', 1005)]
+            .into_iter()
+            .filter(|(letter, _)| wheels.contains(*letter))
+            .map(|(_, id)| (id, color.clone()))
+            .collect();
+        let got = run(&gpu, F32, lumetri, params, &input, rect, 1.).get(0, 0);
+        let error = got
+            .into_iter()
+            .zip([r, g, b, 1.])
+            .map(|(v, reference)| (v - reference).abs())
+            .fold(0., f32::max);
+        assert!(got.iter().all(|v| v.is_finite()));
+        worst = worst.max(error);
+        eprintln!("{hue} {amount} {wheels} {got:?} error {error:.6}");
+    }
+    assert!(worst <= 1. / 255., "largest channel error {worst}");
+}
+
 /// The correction's wheel in the HSL key as After Effects 26.2.1 draws it: at two keyframes,
 /// and at 0.52 between them.
 #[test]
