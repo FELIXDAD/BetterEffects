@@ -70,6 +70,39 @@ fn vr_blur_keeps_odd_eyes_separate_at_poles_and_partial_views() {
     }
 }
 
+#[test]
+fn vr_glow_skips_only_dark_tiles_even_next_to_translucent_highlights() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(321, 161);
+    let input = Pixels::new(rect, |x, y| {
+        let a = [0., 0.25, 0.5, 1.][((x + y) % 4) as usize];
+        let bright = (x - 154).abs() <= 2 && (y - 79).abs() <= 2 || x < 3 || y < 3;
+        let v = a * if bright { 0.75 } else { 0.575 };
+        [v, v, v, a]
+    });
+    let render = |float| {
+        run_depth(
+            &gpu,
+            F16,
+            builtin("Mettle SkyBox Glow"),
+            vec![(2, Value::Float(0.6)), (3, Value::Float(30.))],
+            &input,
+            rect,
+            1.,
+            float,
+        )
+    };
+    // Float mode integrates every tap. Use the same half storage in both
+    // renders and apply the non-HDR output clamp to the reference.
+    let reference = render(true);
+    let result = render(false);
+    assert!(result.get(160, 80)[3] > 0.);
+    for (got, expected) in result.data.iter().zip(reference.data) {
+        let a = expected[3];
+        assert_eq!(*got, expected.map(|v| v.min(a)));
+    }
+}
+
 /// #619: a small highlight under a wide radius spreads into a smooth falloff,
 /// not a scatter of copies at the taps (sparse wide taps used to miss it).
 #[test]
