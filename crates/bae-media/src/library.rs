@@ -3173,6 +3173,38 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_vendor = "apple", target_os = "windows"))]
+    #[test]
+    fn nearby_movie_frames_use_one_forward_pass() {
+        let Some(movie) = TwoSizes::new() else { return };
+        let job = |index| FrameJob {
+            file: movie.file.clone(),
+            source: SourceKey {
+                path: movie.path.clone(),
+                options: OpenOptions::default(),
+            },
+            request: FrameRequest::new(index),
+            source_time: crate::FrameRate::FPS_29_97.frame_to_time(index),
+            gpu: movie.gpu.clone(),
+            pixels: Vec::new(),
+        };
+        let mut state = QueueState::default();
+        let jobs = [14, 13, 9, 10, 13, 90].map(job);
+        state.replace(jobs.into(), &movie.library.cache, None);
+        let (first, _) = state.take(Stage::Decode).unwrap();
+        assert_eq!(first.request.index, 9);
+        // Keep another playhead independent, even on the same movie.
+        assert_eq!(state.take(Stage::Decode).unwrap().0.request.index, 90);
+        assert!(state.take(Stage::Decode).is_none());
+        state.finish(first.key(), first.working_bytes(), Ok(()));
+        for index in [10, 13, 14] {
+            let (next, _) = state.take(Stage::Decode).unwrap();
+            assert_eq!(next.request.index, index);
+            assert!(state.take(Stage::Decode).is_none());
+            state.finish(next.key(), next.working_bytes(), Ok(()));
+        }
+    }
+
     /// Two layers show a movie at different sizes in a comp that takes a
     /// second for each layer: the decoder stays at the frame both need until
     /// the second one has it.
