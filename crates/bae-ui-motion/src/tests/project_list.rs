@@ -322,3 +322,58 @@ fn gaps_reveal_in_composition_selects_the_use_and_keeps_a_visible_time() {
     assert_eq!(session.lock().time(&comp), Time::from_seconds(3.0));
     assert_eq!(h.stage.revision(), revision);
 }
+
+#[test]
+fn project_label_swatch_edits_the_selection_once_and_selects_its_group() {
+    let mut h = folders(["First", "Second", "Third"].map(str::to_owned));
+    let mut panel = ProjectPanel::default();
+    let items = panel.shown_items(&h.stage, None);
+    let labels = |h: &Harness| {
+        items
+            .iter()
+            .map(|p| crate::actions::label_of(&h.stage, p))
+            .collect::<Vec<_>>()
+    };
+    for (item, n) in items.iter().zip([2, 3, 1]) {
+        h.run(
+            "attr.set",
+            json!({"path":item,"attr":"label","value":Value::Int(n)}),
+        );
+    }
+    let choose = |h: &mut Harness, panel: &mut ProjectPanel, name: &str| {
+        drawn(h, panel, Vec::new());
+        let shapes = drawn(h, panel, Vec::new());
+        // Label is immediately left of Type.
+        let swatch = pos2(
+            place(&shapes, "Type").center().x - 35.0,
+            place(&shapes, "First").center().y,
+        );
+        click(h, panel, swatch);
+        let shapes = drawn(h, panel, Vec::new());
+        let line = place(&shapes, name).center();
+        h.frame("project", panel, vec![Event::PointerMoved(line)]);
+        h.frame("project", panel, button(line, true, Modifiers::NONE));
+        let r = h.frame("project", panel, button(line, false, Modifiers::NONE));
+        assert_eq!(r.invocations.len(), 1);
+        let edit = h.action(panel, r.invocations.into_iter().next().unwrap());
+        if name == "Red" {
+            assert_eq!(edit.invocations.len(), 1);
+            h.apply(edit);
+        } else {
+            assert!(edit.invocations.is_empty());
+        }
+    };
+    h.session().lock().selected_items = items[..2].to_vec();
+    choose(&mut h, &mut panel, "Red");
+    assert_eq!(labels(&h), [1, 1, 1]);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(labels(&h), [2, 3, 1]);
+    h.session().lock().selected_items = vec![items[2].clone()];
+    choose(&mut h, &mut panel, "Red");
+    assert_eq!(labels(&h), [1, 3, 1]);
+    choose(&mut h, &mut panel, "Select Label Group");
+    assert_eq!(
+        h.session().lock().selected_items,
+        [items[0].clone(), items[2].clone()]
+    );
+}

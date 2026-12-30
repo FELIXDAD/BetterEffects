@@ -1742,6 +1742,15 @@ impl Panel for ProjectPanel {
                     let label = stage.prim(&row.path).map_or(0, |v| label_of(&v));
                     if let Some(&(_, x, width)) = cells.iter().find(|(c, ..)| c.title == "Label") {
                         icons::swatch(p, pos2(rect.left() + x + width / 2.0 + 1.0, rect.center().y - 0.5), 10.0, theme::label_color(label));
+                        let cell = Rect::from_min_size(rect.min + vec2(x, 0.0), vec2(width, rect.height()));
+                        let swatch = ui.interact(cell.intersect(visible), id.with("label"), Sense::click())
+                            .labeled(egui::WidgetType::Button,
+                                &bae_ui::a11y::context(&[&query::display_name_of(stage, &row.path), tr("Label")]));
+                        crate::timeline::label_popup(swatch, cx, || {
+                            if !selected {
+                                session.lock().selected_items = vec![row.path.clone()];
+                            }
+                        });
                     }
                     // Name with icon and twirl, inside their column ([`indent`]).
                     let column = Rect::from_min_max(rect.min, pos2(rect.left() + name_right - 1.0, rect.bottom()));
