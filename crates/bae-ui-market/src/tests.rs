@@ -108,7 +108,16 @@ fn open_with(root: &Path, shipped: bool, built_in: bool) -> Harness<'static, App
             .stage(&plugin.join("../../plugins/market").join(name))
             .unwrap();
         let packed = pack(&staged, &root.join(format!("{name}.baeplugin"))).unwrap();
-        enter(&staged, &packed.file, None, true, &market, "2026-12-28").unwrap();
+        enter(
+            &staged,
+            &packed.file,
+            None,
+            true,
+            &[],
+            &market,
+            "2026-12-28",
+        )
+        .unwrap();
     }
     publish(&market, 1);
     let mut dirs = AppDirs::under_root(root.join("home"));
@@ -191,7 +200,16 @@ fn soft(root: &Path, version: &str, number: u64) {
     let author = Store::new(&AppDirs::under_root(root.join("author")));
     let staged = author.stage(&plugin).unwrap();
     let packed = pack(&staged, &root.join("soft.baeplugin")).unwrap();
-    enter(&staged, &packed.file, None, true, &market, "2026-12-28").unwrap();
+    enter(
+        &staged,
+        &packed.file,
+        None,
+        true,
+        &[],
+        &market,
+        "2026-12-28",
+    )
+    .unwrap();
     publish(&market, number);
 }
 
@@ -255,7 +273,7 @@ fn the_guide_for_authors_is_one_click_away() {
             }
         }
     }
-    assert_eq!(opened, [bae_platform::links::plug_in_guide(false)]);
+    assert_eq!(opened, [bae_platform::links::plug_in_guide("en")]);
 }
 
 #[test]

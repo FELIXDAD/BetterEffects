@@ -8,7 +8,7 @@ use bae_model::ColdSort as _;
 use bae_plugin::{PluginManifest, advice};
 use bae_update::signature::measure;
 
-use crate::catalog::{Author, Kind, Listing, Remote, Words};
+use crate::catalog::{Author, Kind, Listing, MOST_SHELVES, Remote, Shelf, Words};
 use crate::github::Address;
 use crate::{Level, Problem, Staged, files};
 
@@ -36,12 +36,14 @@ fn missing(what: &str) -> Problem {
 /// Lists `package`, which is what `staged` was unpacked from, in the market's folder `market`.
 /// `url` is where the package can be downloaded; without one it is copied into the folder. Is it
 /// in a release on GitHub and `follow` set, the versions after it are taken from there.
-/// `today` is `2026-12-28`. A version that is listed already is written anew.
+/// `today` is `2026-12-28`. A version that is listed already is written anew. `shelves`: where it
+/// is listed; none given are those it has, or what its manifest says.
 pub fn enter(
     staged: &Staged,
     package: &Path,
     url: Option<&str>,
     follow: bool,
+    shelves: &[Shelf],
     market: &Path,
     today: &str,
 ) -> Result<Entry, Problem> {
@@ -50,7 +52,7 @@ pub fn enter(
     let (plugin, id) = (&manifest.plugin, staged.id());
     let about = manifest.market.as_ref();
     let about = about.ok_or_else(|| missing("[market]"))?;
-    let words = |en: &str, path: &[&str]| Words::new(en, locale.get(path));
+    let words = |en: &str, path: &[&str]| Words::new(en, locale.all(path));
     let (size, sha256) = measure(package)?;
     let follow = match url {
         Some(url) if follow && url.contains("/releases/download/") => {
@@ -93,14 +95,29 @@ pub fn enter(
     let author = author.ok_or_else(|| missing("authors"))?;
     let release = crate::pack::release(staged, Remote { url, size, sha256 }, today);
     let file = market.join("entries").join(format!("{id}.json"));
-    let before = match fs::read(&file) {
+    let listed = match fs::read(&file) {
         Ok(text) => {
             let read = crate::from_json::<Listing>(&text);
-            read.map_err(|e| Problem::Catalog(format!("{}: {e}", file.display())))?
-                .versions
+            Some(read.map_err(|e| Problem::Catalog(format!("{}: {e}", file.display())))?)
         }
-        Err(_) => Vec::new(),
+        Err(_) => None,
     };
+    let (before, had, sealed, site) = listed.map_or_else(Default::default, |l| {
+        (l.versions, l.shelves, l.sealed, l.site)
+    });
+    let shelves = match shelves {
+        [] if had.is_empty() => {
+            let places = manifest.shelves().into_iter().take(MOST_SHELVES);
+            places
+                .map(|(kind, category)| Shelf::new(kind, category.as_deref()))
+                .collect()
+        }
+        [] => had,
+        given => given.to_vec(),
+    };
+    if shelves.len() > MOST_SHELVES {
+        return Err(missing(&format!("at most {MOST_SHELVES} --shelf")));
+    }
     let mut versions = vec![release];
     versions.extend(before.into_iter().filter(|r| r.version != plugin.version));
     versions.cold_sort_by(|a, b| b.version.cmp(&a.version));
@@ -118,6 +135,9 @@ pub fn enter(
         license: plugin.license.clone().ok_or_else(|| missing("license"))?,
         repository: about.repository.clone(),
         category: about.category.clone(),
+        shelves,
+        sealed,
+        site,
         tags: tags(about, locale),
         cover: Some(picture(
             about.cover.as_ref().ok_or_else(|| missing("cover"))?,

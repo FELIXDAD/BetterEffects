@@ -652,6 +652,7 @@ const AE_FORMATS: &[(&str, AeFormat)] = &[
     ("DPX/Cineon Sequence", AeFormat::Missing),
     ("H.264", AeFormat::Is(ExportFormat::H264)),
     (HEVC, AeFormat::Is(ExportFormat::Hevc)),
+    ("Animated GIF", AeFormat::Is(ExportFormat::Gif)),
     ("IFF Sequence", AeFormat::Missing),
     ("JPEG Sequence", AeFormat::Is(ExportFormat::Jpeg)),
     ("MP3", AeFormat::Missing),
@@ -677,6 +678,7 @@ fn ae_format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Wav => "WAV",
         ExportFormat::H264 => "H.264",
         ExportFormat::Hevc => HEVC,
+        ExportFormat::Gif => "Animated GIF",
         _ => "QuickTime",
     }
 }
@@ -746,13 +748,14 @@ fn audio_only(format: ExportFormat) -> bool {
 
 /// Whether the output can carry sound.
 fn has_audio(format: ExportFormat) -> bool {
-    !format.is_image()
+    !format.is_image() && format != ExportFormat::Gif
 }
 
 /// Which Format Options dialog a format has.
 fn video_options(format: ExportFormat, channels: Channels) -> Option<SubDialog> {
     match format {
         ExportFormat::H264 | ExportFormat::Hevc => Some(SubDialog::H264 { tab: 0 }),
+        ExportFormat::Gif => Some(SubDialog::Gif),
         ExportFormat::Tiff => Some(SubDialog::Tiff),
         ExportFormat::Jpeg => Some(SubDialog::Jpeg),
         ExportFormat::Targa => Some(SubDialog::Targa {
@@ -810,15 +813,22 @@ fn tr_om(key: &'static str) -> &'static str {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SubDialog {
     /// H.264 Options (tabs Video, Audio, Multiplexer).
-    H264 { tab: usize },
+    H264 {
+        tab: usize,
+    },
     /// QuickTime Options (tabs Video, Audio).
-    QuickTime { tab: usize },
+    QuickTime {
+        tab: usize,
+    },
     /// TIFF Options.
     Tiff,
     /// JPEG Options.
     Jpeg,
     /// Targa Options; `alpha`: RGB + Alpha is what they ask of Channels.
-    Targa { alpha: bool },
+    Targa {
+        alpha: bool,
+    },
+    Gif,
     /// PNG Options.
     Png,
     /// OpenEXR Options.
@@ -1760,6 +1770,7 @@ fn sub_dialog(
         SubDialog::H264 { .. } if opts.format == ExportFormat::Hevc => tr("H.265 (HEVC) Options"),
         SubDialog::H264 { .. } => tr("H.264 Options"),
         SubDialog::QuickTime { .. } => tr("QuickTime Options"),
+        SubDialog::Gif => tr("Animated GIF"),
         SubDialog::Tiff => tr("TIFF Options"),
         SubDialog::Jpeg => tr("JPEG Options"),
         SubDialog::Targa { .. } => tr("Targa Options"),
@@ -1768,7 +1779,8 @@ fn sub_dialog(
         SubDialog::Wav => "WAV Options",
     };
     let [w, h] = size.unwrap_or([0, 0]);
-    let fps = mbps(fps.unwrap_or(30.0));
+    let source_fps = fps.unwrap_or(30.0);
+    let fps = mbps(source_fps);
     let shown = dialog::window(ctx, id, title, |ui| {
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
         match sub {
@@ -1784,6 +1796,28 @@ fn sub_dialog(
                 dialog::line(ui, 24.0, |ui| {
                     dialog::fixed_check(ui, false, tr("IBM PC Byte Order"))
                 });
+            }
+            SubDialog::Gif => {
+                let (dither, count) =
+                    ExportFormat::gif_options(opts.compression.as_deref()).unwrap_or((true, 0));
+                let (mut on, mut n) = (dither, f64::from(count));
+                ui.set_width(315.0);
+                if source_fps > 50.0 {
+                    let output = mbps(source_fps / (source_fps / 50.0).ceil());
+                    ui.label(
+                        tr("GIF supports up to 50 fps. Output: {fps} fps.")
+                            .replace("{fps}", &output),
+                    );
+                }
+                let _ = bae_ui::widgets::checkbox(ui, &mut on, tr("Dither"));
+                let label = tr("Plays (0 = forever):");
+                option_row(ui, 165.0, label, |ui| {
+                    super::fields::number(ui, &mut n, 0.0..=65535.0, 0, "", label);
+                });
+                if (on, n as u16) != (dither, count) {
+                    let mode = if on { "dither" } else { "plain" };
+                    opts.compression = Some(format!("{mode}:{}", n as u16));
+                }
             }
             SubDialog::Jpeg => jpeg_options(ui, opts),
             SubDialog::Targa { alpha } => targa_options(ui, opts, alpha),
@@ -2368,6 +2402,10 @@ pub(crate) const STRINGS: &[&str] = &[
     "H.264 Options",
     "H.265 (HEVC) Options",
     NO_HEVC,
+    "Animated GIF",
+    "GIF supports up to 50 fps. Output: {fps} fps.",
+    "Dither",
+    "Plays (0 = forever):",
     "This encoder only supports 8-bit HEVC.",
     "QuickTime Options",
     "Export Settings",
@@ -2415,6 +2453,14 @@ pub(crate) const STRINGS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gif_is_one_silent_file() {
+        let gif = ExportFormat::parse("gif").expect("GIF export missing");
+        assert!(format_menu(ExportFormat::H264).contains(&("Animated GIF", Some(gif))));
+        assert!(!has_audio(gif) && !gif.is_image());
+        assert_eq!(gif.extension(), "gif");
+    }
 
     #[test]
     fn hevc_follows_h264_even_without_an_encoder() {

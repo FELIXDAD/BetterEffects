@@ -20,11 +20,9 @@ pub(crate) fn ui(ctx: &egui::Context, service: &Arc<Service>) {
             return;
         };
         let plugin = &asked.staged.manifest().plugin;
-        let zh = (bae_ui::i18n::lang() == bae_ui::Lang::Zh)
-            .then(|| asked.staged.package.locale.get(&["plugin", "name"]))
-            .flatten();
+        let theirs = asked.staged.package.locale.get(&["plugin", "name"]);
         (
-            zh.unwrap_or(&plugin.name).to_owned(),
+            theirs.unwrap_or(&plugin.name).to_owned(),
             plugin.id.clone(),
             plugin.version.to_string(),
             asked.ask.grants.clone(),

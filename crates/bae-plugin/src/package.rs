@@ -15,7 +15,7 @@ use bae_model::EffectDef;
 
 use crate::diag::{Diagnostic, has_errors};
 use crate::effect_def::effect_def;
-use crate::locale::Locale;
+use crate::locale::{Locale, ZH};
 use crate::manifest::{EffectDecl, EffectImplementation, MANIFEST_FILE, PluginManifest};
 use crate::wgsl::{self, SourceFile, WorkingFormat};
 
@@ -26,6 +26,9 @@ pub trait PackageSource {
 
     /// `true` if the package-relative file exists.
     fn exists(&self, path: &str) -> bool;
+
+    /// The names of the files in a folder of the package. (Only translations are looked for.)
+    fn names(&self, folder: &str) -> Vec<String>;
 
     /// Human-readable location for logs (`/path/to/pkg`, `builtin:bae.effects`).
     fn describe(&self) -> String;
@@ -67,6 +70,15 @@ impl PackageSource for DirSource {
 
     fn exists(&self, path: &str) -> bool {
         self.resolve(path).is_ok_and(|p| p.is_file())
+    }
+
+    fn names(&self, folder: &str) -> Vec<String> {
+        let entries = self.resolve(folder).and_then(std::fs::read_dir);
+        let entries = entries.into_iter().flatten().flatten();
+        let names = entries.filter_map(|entry| entry.file_name().into_string().ok());
+        let mut names: Vec<String> = names.filter(|name| !name.starts_with('.')).collect();
+        names.sort_unstable();
+        names
     }
 
     fn describe(&self) -> String {
@@ -111,6 +123,14 @@ impl PackageSource for MemorySource {
 
     fn exists(&self, path: &str) -> bool {
         self.files.contains_key(path)
+    }
+
+    fn names(&self, folder: &str) -> Vec<String> {
+        let inside = self.files.keys().filter_map(|path| {
+            let name = path.strip_prefix(folder)?.strip_prefix('/')?;
+            (!name.contains('/')).then(|| name.to_owned())
+        });
+        inside.collect()
     }
 
     fn describe(&self) -> String {
@@ -280,7 +300,7 @@ impl Package {
         let entry = |t: &crate::manifest::FileDecl| crate::scripts::TemplateEntry {
             id: t.id.clone(),
             name: t.name.clone(),
-            name_zh: (self.locale.get(&["template", &t.id, "name"])).map(str::to_owned),
+            name_zh: (self.locale.of(ZH, &["template", &t.id, "name"])).map(str::to_owned),
             path: t.file.split('/').fold(root.clone(), |p, s| p.join(s)),
         };
         self.manifest.templates.iter().map(entry).collect()

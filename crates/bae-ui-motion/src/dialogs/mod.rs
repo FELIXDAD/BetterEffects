@@ -157,6 +157,8 @@ pub enum Dialog {
     StylesLacking(styles_lacking::StylesLacking),
     /// Delete's question for project items in use (Project panel, Flowchart).
     DeleteItems(Box<delete_items::DeleteItems>),
+    /// Visual changes and external children whose parent will become a null.
+    Unprecompose(crate::unprecompose::Confirmation),
     /// AE's warning after a paint or Roto Brush drag in the Composition panel
     /// (`never`: Show Warning: Never Again is chosen; `layer`: the one under
     /// the pointer).
@@ -946,6 +948,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::PackageProject(d) => d.ui(ctx, cx),
             Dialog::PhotoshopLayers(d) => d.ui(ctx, cx),
             Dialog::DeleteItems(d) => d.ui(ctx, cx),
+            Dialog::Unprecompose(confirmation) => confirmation.show(ctx, cx, &session),
             Dialog::ReplaceFiles(d) => d.ui(ctx, cx),
             Dialog::StylesLacking(d) => d.ui(ctx, cx),
             Dialog::LayerPanelTools { never, layer } => {
