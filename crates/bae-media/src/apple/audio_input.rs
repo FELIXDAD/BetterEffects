@@ -34,7 +34,7 @@ fn check(status: i32) -> Result<(), MediaError> {
 pub(super) struct AudioInput {
     pub input: Retained<AVAssetWriterInput>,
     format: CFRetained<CMFormatDescription>,
-    frames: i64,
+    pub(super) frames: i64,
 }
 impl AudioInput {
     pub fn add(writer: &AVAssetWriter, settings: &AudioEncodeSettings) -> Result<Self, MediaError> {

@@ -1,10 +1,107 @@
-//! Uncompressed PCM WAV output: 8-bit (unsigned), 16 or 24-bit integer or
-//! 32-bit float, mono or stereo. The final path is published only after the
+//! Mono or stereo sound files. WAV and AIFF take integer PCM, WAV also takes float.
+//! AAC and MP3 are encoded by the operating system. The final path is published only after the
 //! sizes and data have been flushed successfully.
 use crate::pcm::{self, Pcm};
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
+
+use crate::MediaError;
+#[cfg(target_os = "macos")]
+use crate::apple::AudioFile;
+#[cfg(windows)]
+use crate::media_foundation::AudioFile;
+
+/// Keep an incomplete native file private, just like a PCM output.
+pub struct SoundWriter {
+    path: PathBuf,
+    file: File,
+}
+enum File {
+    Pcm(WavWriter),
+    #[cfg(any(windows, target_os = "macos"))]
+    Native(AudioFile, crate::AudioBuffer, PathBuf, tempfile::TempDir),
+}
+
+impl SoundWriter {
+    pub fn create(
+        path: &Path,
+        format: &str,
+        rate: u32,
+        channels: u16,
+        pcm: Pcm,
+    ) -> Result<Self, MediaError> {
+        let file = match format {
+            "wav" | "aiff" => File::Pcm(
+                WavWriter::pcm_file(path, rate, channels, pcm, format == "aiff")
+                    .map_err(|e| MediaError::write(path, e))?,
+            ),
+            #[cfg(any(windows, target_os = "macos"))]
+            "mp3" | "m4a" if matches!(rate, 44100 | 48000) && matches!(channels, 1 | 2) => {
+                let parent = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                let dir = std::fs::create_dir_all(parent)
+                    .and_then(|_| tempfile::tempdir_in(parent))
+                    .map_err(|e| MediaError::write(path, e))?;
+                let temp = dir.path().join(format!("audio.{format}"));
+                let settings = crate::export::AudioEncodeSettings {
+                    sample_rate: rate,
+                    channels,
+                    codec: if format == "mp3" { "mp3" } else { "aac" }.into(),
+                };
+                let sink = AudioFile::new(&temp, &settings)?;
+                File::Native(
+                    sink,
+                    crate::AudioBuffer {
+                        sample_rate: rate,
+                        channels,
+                        samples: Vec::new(),
+                    },
+                    temp,
+                    dir,
+                )
+            }
+            _ => return Err(MediaError::Unsupported(format.into())),
+        };
+        Ok(Self {
+            path: path.to_owned(),
+            file,
+        })
+    }
+    pub fn write_interleaved(&mut self, samples: &[f32]) -> Result<(), MediaError> {
+        match &mut self.file {
+            File::Pcm(w) => w
+                .write_interleaved(samples)
+                .map_err(|e| MediaError::write(&self.path, e)),
+            #[cfg(any(windows, target_os = "macos"))]
+            File::Native(w, b, _, _) => {
+                if samples.is_empty() {
+                    return Ok(());
+                }
+                b.samples.clear();
+                b.samples.extend_from_slice(samples);
+                w.append(b)
+            }
+        }
+    }
+    pub fn finish(self) -> Result<u64, MediaError> {
+        let path = &self.path;
+        match self.file {
+            File::Pcm(w) => w.finish().map_err(|e| MediaError::write(path, e)),
+            #[cfg(any(windows, target_os = "macos"))]
+            File::Native(w, _, temp, _dir) => {
+                w.finish(&temp)?;
+                let len = std::fs::metadata(&temp)
+                    .map_err(|e| MediaError::write(path, e))?
+                    .len();
+                std::fs::rename(temp, path).map_err(|e| MediaError::write(path, e))?;
+                Ok(len)
+            }
+        }
+    }
+}
 
 pub struct WavWriter {
     out: BufWriter<NamedTempFile>,
@@ -25,10 +122,10 @@ impl WavWriter {
     }
 
     pub fn create_with(path: &Path, rate: u32, channels: u16, pcm: Pcm) -> io::Result<Self> {
-        Self::pcm_file(path,rate,channels,pcm,false)
+        Self::pcm_file(path, rate, channels, pcm, false)
     }
 
-    pub(crate) fn pcm_file(path: &Path,rate:u32,channels:u16,pcm:Pcm,aiff:bool)->io::Result<Self>{
+    fn pcm_file(path: &Path, rate: u32, channels: u16, pcm: Pcm, aiff: bool) -> io::Result<Self> {
         let dir = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -50,18 +147,29 @@ impl WavWriter {
             .filter(|r| *r > 0)
             .ok_or_else(|| io::Error::other("Invalid WAV sample rate"))?;
         if aiff {
-            if pcm.is_float() { return Err(io::Error::other("AIFF needs integer PCM")); }
+            if pcm.is_float() {
+                return Err(io::Error::other("AIFF needs integer PCM"));
+            }
             out.write_all(b"FORM\0\0\0\0AIFFCOMM\0\0\0\x12")?;
             out.write_all(&channels.to_be_bytes())?;
-            out.write_all(&[0;4])?;
+            out.write_all(&[0; 4])?;
             out.write_all(&pcm.bits().to_be_bytes())?;
             // AIFF stores the sample rate as an 80-bit extended float.
             let exp = 31 - rate.leading_zeros();
             out.write_all(&(16383 + exp as u16).to_be_bytes())?;
-            out.write_all(&(u64::from(rate) << (63-exp)).to_be_bytes())?;
+            out.write_all(&(u64::from(rate) << (63 - exp)).to_be_bytes())?;
             out.write_all(b"SSND")?;
-            out.write_all(&[0;12])?;
-            return Ok(Self{out,path:path.to_owned(),channels,pcm,header:54,bytes:0,aiff,scratch:Vec::new()});
+            out.write_all(&[0; 12])?;
+            return Ok(Self {
+                out,
+                path: path.to_owned(),
+                channels,
+                pcm,
+                header: 54,
+                bytes: 0,
+                aiff,
+                scratch: Vec::new(),
+            });
         }
         out.write_all(b"RIFF\0\0\0\0WAVEfmt ")?;
         // Float data: WAVE_FORMAT_IEEE_FLOAT with an empty extension and the
@@ -104,7 +212,7 @@ impl WavWriter {
         let size = samples.len() as u64 * u64::from(self.pcm.bytes());
         let bytes = u64::from(self.bytes).saturating_add(size);
         if bytes > u64::from(u32::MAX - self.header) {
-            return Err(io::Error::other("PCM data exceeds the RIFF size limit"));
+            return Err(io::Error::other("PCM data exceeds the file size limit"));
         }
         self.scratch.clear();
         if self.pcm == Pcm::Int8 && !self.aiff {
@@ -113,7 +221,7 @@ impl WavWriter {
                 .extend(samples.iter().map(|&s| (pcm::int(s, 8) + 128) as u8));
         } else {
             self.pcm.write(samples, &mut self.scratch);
-            if self.aiff {
+            if self.aiff && self.pcm != Pcm::Int8 {
                 for sample in self.scratch.chunks_exact_mut(self.pcm.bytes() as usize) {
                     sample.reverse();
                 }
@@ -124,19 +232,7 @@ impl WavWriter {
         Ok(())
     }
 
-    pub fn finish(mut self) -> io::Result<u64> {
-        if self.aiff {
-            let pad = self.bytes % 2;
-            if pad != 0 { self.out.write_all(&[0])?; }
-            let frames = self.bytes / u32::from(self.channels * self.pcm.bytes());
-            self.out.seek(SeekFrom::Start(4))?;
-            self.out.write_all(&(self.bytes + self.header + pad - 8).to_be_bytes())?;
-            self.out.seek(SeekFrom::Start(22))?;
-            self.out.write_all(&frames.to_be_bytes())?;
-            self.out.seek(SeekFrom::Start(42))?;
-            self.out.write_all(&(self.bytes+8).to_be_bytes())?;
-            self.bytes += pad;
-        } else {
+    fn patch_wav(&mut self) -> io::Result<()> {
         self.out.seek(SeekFrom::Start(4))?;
         self.out
             .write_all(&(self.bytes + self.header - 8).to_le_bytes())?;
@@ -147,6 +243,26 @@ impl WavWriter {
         }
         self.out.seek(SeekFrom::Start(u64::from(self.header) - 4))?;
         self.out.write_all(&self.bytes.to_le_bytes())?;
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> io::Result<u64> {
+        if self.aiff {
+            let pad = self.bytes % 2;
+            if pad != 0 {
+                self.out.write_all(&[0])?;
+            }
+            let frames = self.bytes / u32::from(self.channels * self.pcm.bytes());
+            self.out.seek(SeekFrom::Start(4))?;
+            self.out
+                .write_all(&(self.bytes + (self.header - 8) + pad).to_be_bytes())?;
+            self.out.seek(SeekFrom::Start(22))?;
+            self.out.write_all(&frames.to_be_bytes())?;
+            self.out.seek(SeekFrom::Start(42))?;
+            self.out.write_all(&(self.bytes + 8).to_be_bytes())?;
+            self.bytes += pad;
+        } else {
+            self.patch_wav()?;
         }
         self.out.flush()?;
         let temp = self.out.into_inner().map_err(|e| e.into_error())?;

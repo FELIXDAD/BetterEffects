@@ -16,7 +16,7 @@
 | 带透明，叠在别的片子上 | **QuickTime**，编码选 Apple ProRes 4444 | `.mov` |
 | 带透明，一帧一张图 | **PNG 序列** | `.png` |
 | 交给三维、合成软件 | **OpenEXR 序列** | `.exr` |
-| 只要声音 | **WAV** | `.wav` |
+| 只要声音 | **WAV、AIFF**，系统支持时可用 **AAC (M4A)、MP3** | `.wav`、`.aiff`、`.m4a`、`.mp3` |
 | 放进网页和 App | 文件 ▸ 导出 ▸ Lottie 动画 | `.json` |
 | 只要现在这一帧 | 合成 ▸ 帧另存为 ▸ 文件… | 一张图 |
 
@@ -26,7 +26,9 @@
 
 还能导出 JPEG、TIFF、Targa（0.2.7 起）序列，和无损的 QuickTime 动画。
 
-DPX、AVI、AIFF、MP3 在菜单里是灰的，现在还不能导出。要 AVI 的，先导出 ProRes 再转。
+AIFF 保存未压缩整数音频。AAC 和 MP3 可选 44.1 或 48 kHz。Mac 上 MP3 是灰色的，可用 AAC (M4A) 导出压缩音频。
+
+DPX、AVI 在菜单里是灰的，现在还不能导出。要 AVI 的，先导出 ProRes 再转。
 
 ## 怎么改格式
 
