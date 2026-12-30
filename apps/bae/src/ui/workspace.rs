@@ -517,7 +517,7 @@ pub struct Workspace {
     /// New versions of BAE; none in tests and where nobody looks.
     pub updates: Option<crate::updates::Updates>,
     /// Why BAE cannot be restarted for one now ([`Self::updates`]), as the shell knows.
-    pub busy: Option<&'static str>,
+    pub busy: Option<crate::updates::Busy>,
 }
 
 /// An AE-style alert ([`bae_ui::dialog::alert`]) waiting for its answer:

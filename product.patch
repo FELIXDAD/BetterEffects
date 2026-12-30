@@ -1,0 +1,300 @@
+diff --git a/apps/bae/src/shell/mod.rs b/apps/bae/src/shell/mod.rs
+index 1a9aa7a58af..027cb7d8c20 100644
+--- a/apps/bae/src/shell/mod.rs
++++ b/apps/bae/src/shell/mod.rs
+@@ -4369,17 +4369,14 @@ impl Shell {
+     }
+ 
+     /// What goes on that ending BAE now would break off, for the box about a new version.
+-    fn busy(&self) -> Option<&'static str> {
++    fn busy(&self) -> Option<crate::updates::Busy> {
++        use crate::updates::Busy;
+         if crate::view_state::rendering(&self.app).is_some() {
+-            Some(tr(
+-                "BAE is rendering. It can be restarted when that is done.",
+-            ))
++            Some(Busy::Rendering)
+         } else if self.document.is_saving() || self.document.is_putting_away() {
+-            Some(tr("BAE is saving. It can be restarted when that is done."))
++            Some(Busy::Saving)
+         } else if bae_platform::background::working() {
+-            Some(tr(
+-                "BAE is analyzing footage. It can be restarted when that is done.",
+-            ))
++            Some(Busy::Analyzing)
+         } else {
+             None
+         }
+diff --git a/apps/bae/src/ui/workspace.rs b/apps/bae/src/ui/workspace.rs
+index b8cfbdfc5d3..07ac8612fce 100644
+--- a/apps/bae/src/ui/workspace.rs
++++ b/apps/bae/src/ui/workspace.rs
+@@ -517,7 +517,7 @@ pub struct Workspace {
+     /// New versions of BAE; none in tests and where nobody looks.
+     pub updates: Option<crate::updates::Updates>,
+     /// Why BAE cannot be restarted for one now ([`Self::updates`]), as the shell knows.
+-    pub busy: Option<&'static str>,
++    pub busy: Option<crate::updates::Busy>,
+ }
+ 
+ /// An AE-style alert ([`bae_ui::dialog::alert`]) waiting for its answer:
+diff --git a/apps/bae/src/updates.rs b/apps/bae/src/updates.rs
+index 7f56620b599..16fe733084d 100644
+--- a/apps/bae/src/updates.rs
++++ b/apps/bae/src/updates.rs
+@@ -28,6 +28,23 @@ pub const PLUG_INS: &str = "updates.plug_ins_automatically";
+ /// Quit, and start again as the new version ([`bae_ui::action::ids::QUIT`]).
+ pub const RESTART: &str = "update";
+ 
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub enum Busy {
++    Rendering,
++    Saving,
++    Analyzing,
++}
++
++impl Busy {
++    fn reason(self) -> &'static str {
++        tr(match self {
++            Self::Rendering => "BAE is rendering. It can be restarted when that is done.",
++            Self::Saving => "BAE is saving. It can be restarted when that is done.",
++            Self::Analyzing => "BAE is analyzing footage. It can be restarted when that is done.",
++        })
++    }
++}
++
+ /// The first look, once BAE has settled.
+ const FIRST_LOOK: Duration = Duration::from_secs(40);
+ const BETWEEN_LOOKS: Duration = Duration::from_secs(6 * 60 * 60);
+@@ -64,6 +81,8 @@ pub struct Updates {
+     closed: Option<Status>,
+     /// The box is up.
+     open: bool,
++    /// One request for this download, never persisted across launches.
++    after_render: Option<Version>,
+     /// Who has to be closed first, while the box offers to restart.
+     in_the_way: InTheWay,
+     /// Looks for new versions of plug-ins on the same occasions.
+@@ -180,6 +199,7 @@ impl Updates {
+             asked: false,
+             closed: None,
+             open: false,
++            after_render: None,
+             in_the_way: InTheWay::default(),
+             plug_ins: None,
+             height: 0.0,
+@@ -398,15 +418,31 @@ impl Updates {
+     pub fn show(
+         &mut self,
+         ctx: &egui::Context,
+-        busy: Option<&str>,
++        busy: Option<Busy>,
+         calm: bool,
+     ) -> Option<Invocation> {
+         let status = self.updater.status();
+         let tell = self.news.is_some() || self.to_tell(&status);
+         self.open = tell && (self.open || calm);
++        if self
++            .after_render
++            .is_some_and(|v| !self.open || status != Status::Ready(v))
++        {
++            self.after_render = None;
++        }
+         if !self.open {
+             return None;
+         }
++        let blocker = self
++            .in_the_way
++            .says()
++            .filter(|_| matches!(status, Status::Ready(_)));
++        let rendering = busy == Some(Busy::Rendering);
++        let enabled = blocker.is_none() && (busy.is_none() || rendering);
++        if self.after_render.is_some() && busy.is_none() && blocker.is_none() {
++            self.after_render = None;
++            return Some(restart());
++        }
+         let mut answer = None;
+         let area = egui::Area::new(egui::Id::new("bae-updates"))
+             .order(egui::Order::Foreground)
+@@ -425,12 +461,36 @@ impl Updates {
+                 .inner_margin(egui::Margin::symmetric(14, 12))
+                 .show(ui, |ui| {
+                     ui.set_width(WIDTH);
+-                    let in_the_way = self.in_the_way.says().filter(|_| self.waits());
+-                    let busy = busy.or(in_the_way.as_deref());
++                    let busy = blocker.as_deref().or_else(|| busy.map(Busy::reason));
++                    if self.after_render.is_some() {
++                        let waiting = tr("BAE will restart and update when rendering finishes.");
++                        heading(
++                            ui,
++                            tr("Restart and Update"),
++                            if rendering {
++                                waiting
++                            } else {
++                                busy.unwrap_or(waiting)
++                            },
++                        );
++                        ui.add_space(8.0);
++                        if dialog::pill(ui, tr("Cancel"), false, true).clicked() {
++                            self.after_render = None;
++                        }
++                        return;
++                    }
+                     answer = match self.news.clone() {
+-                        Some(news) => self.tell_news(ui, &news, busy),
+-                        None => self.tell(ui, &status, busy),
++                        Some(news) => self.tell_news(ui, &news, busy, enabled),
++                        None => self.tell(ui, &status, busy, enabled),
+                     };
++                    if rendering
++                        && let Status::Ready(version) = status
++                        && answer.is_some()
++                    {
++                        self.after_render = Some(version);
++                        answer = None;
++                        ctx.request_repaint();
++                    }
+                 });
+         });
+         // Its place comes of the height it had: another one hangs over the edge, and jumps away
+@@ -448,6 +508,7 @@ impl Updates {
+         ui: &mut egui::Ui,
+         news: &News,
+         busy: Option<&str>,
++        enabled: bool,
+     ) -> Option<Invocation> {
+         let mine = self.updater.product.version;
+         let (title, text, by_hand_version) = match news {
+@@ -486,7 +547,7 @@ impl Updates {
+         let mut answer = None;
+         ui.horizontal(|ui| {
+             if let News::NotYet { version, .. } = news {
+-                if dialog::pill(ui, tr("Restart and Update"), true, busy.is_none()).clicked() {
++                if dialog::pill(ui, tr("Restart and Update"), true, enabled).clicked() {
+                     answer = Some(restart());
+                 }
+                 if dialog::pill(ui, tr("Later"), false, true).clicked() {
+@@ -525,6 +586,7 @@ impl Updates {
+         ui: &mut egui::Ui,
+         status: &Status,
+         busy: Option<&str>,
++        enabled: bool,
+     ) -> Option<Invocation> {
+         let (title, text) = self.words(status, busy);
+         heading(ui, &title, &text);
+@@ -580,7 +642,7 @@ impl Updates {
+                 }
+             }
+             Status::Ready(version) => {
+-                if dialog::pill(ui, tr("Restart and Update"), true, busy.is_none()).clicked() {
++                if dialog::pill(ui, tr("Restart and Update"), true, enabled).clicked() {
+                     answer = Some(restart());
+                 }
+                 if dialog::pill(ui, tr("Later"), false, true).clicked() {
+@@ -713,6 +775,10 @@ pub const ZH: &[(&str, &str)] = &[
+     ("Later", "稍后"),
+     ("Skip This Version", "跳过这一版"),
+     ("Restart and Update", "重启并更新"),
++    (
++        "BAE will restart and update when rendering finishes.",
++        "渲染完成后，BAE 将自动重启并更新。",
++    ),
+     ("Try Again", "再试一次"),
+     ("Never", "从未"),
+     (
+@@ -740,7 +806,7 @@ mod tests {
+ 
+     struct Shown {
+         updates: Updates,
+-        busy: Option<&'static str>,
++        busy: Option<Busy>,
+         calm: bool,
+         answer: Option<Invocation>,
+     }
+@@ -767,6 +833,7 @@ mod tests {
+             asked: false,
+             closed: None,
+             open: false,
++            after_render: None,
+             in_the_way: InTheWay::default(),
+             plug_ins: None,
+             height: 0.0,
+@@ -871,20 +938,74 @@ mod tests {
+         assert!(says(&h, "12 / 28 MB"), "{:?}", texts(&h));
+         click(&mut h, "Cancel");
+         set(&mut h, Status::Ready(NEW));
+-        // Not while something is rendered.
++        // One click while rendering should restart exactly once after the export.
+         let reason = "BAE is rendering. It can be restarted when that is done.";
+-        h.state_mut().busy = Some(reason);
++        h.state_mut().busy = Some(Busy::Rendering);
+         h.run_steps(3);
+         assert!(says(&h, reason));
+         click(&mut h, "Restart and Update");
+         assert!(h.state().answer.is_none());
+         h.state_mut().busy = None;
+         h.run_steps(3);
+-        click(&mut h, "Restart and Update");
+-        let quit = h.state_mut().answer.take().unwrap();
++        let quit = h
++            .state_mut()
++            .answer
++            .take()
++            .expect("restart after rendering");
+         assert_eq!(quit.id, bae_ui::action::ids::QUIT);
+         assert_eq!(quit.params, serde_json::json!({ "update": true }));
+         assert!(h.state().updates.waits());
++        h.run_steps(3);
++        assert!(h.state().answer.is_none());
++    }
++
++    #[test]
++    fn restart_after_render_can_be_cancelled_and_never_switches_versions() {
++        let folder = tempfile::tempdir().unwrap();
++        let mut h = harness(place(&folder), &folder);
++        for cancel in [true, false] {
++            h.state_mut().busy = Some(Busy::Rendering);
++            h.state().updates.updater.set(Status::Ready(NEW));
++            h.run_steps(3);
++            click(&mut h, "Restart and Update");
++            assert!(says(&h, "when rendering finishes"));
++            if cancel {
++                click(&mut h, "Cancel");
++            } else {
++                h.state()
++                    .updates
++                    .updater
++                    .set(Status::Ready(Version(0, 2, 8)));
++            }
++            h.state_mut().busy = None;
++            h.run_steps(3);
++            assert!(h.state().answer.is_none());
++            assert_eq!(h.state().updates.after_render, None);
++        }
++    }
++
++    #[test]
++    fn restart_after_render_still_waits_for_saving_and_other_processes() {
++        let folder = tempfile::tempdir().unwrap();
++        let mut h = harness(place(&folder), &folder);
++        h.state_mut().busy = Some(Busy::Rendering);
++        h.state().updates.updater.set(Status::Ready(NEW));
++        h.run_steps(3);
++        click(&mut h, "Restart and Update");
++        h.state_mut().busy = Some(Busy::Saving);
++        h.run_steps(3);
++        assert!(h.state().answer.is_none());
++        let found = h.state().updates.in_the_way.found.clone();
++        *found.lock().unwrap() = Some("Other BAE".into());
++        h.state_mut().busy = None;
++        h.run_steps(3);
++        assert!(says(&h, "Other BAE") && h.state().answer.is_none());
++        *found.lock().unwrap() = None;
++        h.run_steps(3);
++        assert_eq!(
++            h.state().answer.as_ref().unwrap().id,
++            bae_ui::action::ids::QUIT
++        );
+     }
+ 
+     /// Whatever it says next, its buttons are where they stay: drawn no more often than it asks

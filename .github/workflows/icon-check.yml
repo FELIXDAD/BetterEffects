@@ -1,0 +1,40 @@
+name: Restart only after queued export
+on:
+  push:
+    branches: ['tmp/icons-export-mac']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt-mac
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: The old dialog loses the click
+        run: |
+          git apply --ignore-space-change -R product.patch
+          trap 'git restore -- apps/bae/src' EXIT
+          cp initial-test.rs apps/bae/src/updates.rs
+          if cargo test --locked -p bae-shell --lib a_new_version_is_offered_downloaded_and_installed > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -32 "$RUNNER_TEMP/red"
+          grep 'restart after rendering' "$RUNNER_TEMP/red"
+      - name: Verify the button, cancellation and pending blockers
+        if: '!cancelled()'
+        run: cargo test --locked -p bae-shell --lib -- a_new_version_is_offered_downloaded_and_installed restart_after_render the_first_start_and_the_way_back_are_told the_box_stays_in_its_corner
+      - name: Check the shell
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
