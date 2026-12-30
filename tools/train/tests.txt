@@ -1,0 +1,4 @@
+# 0.2.11: the script engine after #3041 was made fast again
+a | -p bae-extendscript
+a | -p bae-script
+a | -p bae-catalog
