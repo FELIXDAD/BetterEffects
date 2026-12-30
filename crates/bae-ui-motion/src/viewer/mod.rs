@@ -1625,7 +1625,11 @@ impl Panel for CompositionViewer {
         // Fast Previews while something is dragged.
         let interacting = resp.dragged() || self.select.busy() || session.lock().scrub.is_some();
         if let Some(g) = self.gpu.as_ref() {
-            self.adaptive.observe(&info.path, g.take_cost());
+            let cost = g.take_cost();
+            if let Some(cost) = cost {
+                session.lock().frame_render_time = Some(cost.took);
+            }
+            self.adaptive.observe(&info.path, cost);
         }
         // Adaptive Resolution: the finest factor that keeps up while the
         // pointer moves; the viewer's own once it rests.

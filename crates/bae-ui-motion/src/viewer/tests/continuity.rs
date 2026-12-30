@@ -50,6 +50,27 @@ fn blank_frames(h: &mut H, registry: &ViewportTextureRegistry, wall: Duration) -
 }
 
 #[test]
+fn the_timeline_receives_background_render_times() {
+    let Some(gpu) = shared_context() else { return };
+    let mut h = H::new();
+    h.layer("solid");
+    h.viewer.gpu = Some(crate::gpu_preview::GpuPreview::with(
+        gpu,
+        Arc::new(ViewportTextureRegistry::new()),
+    ));
+    let cost = std::time::Duration::from_secs(17);
+    h.viewer
+        .gpu
+        .as_ref()
+        .unwrap()
+        .playback
+        .cost()
+        .record([2, 2], cost);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.session().lock().frame_render_time, Some(cost));
+}
+
+#[test]
 fn the_viewer_keeps_its_picture_while_the_next_frame_renders() {
     let Some(gpu) = shared_context() else {
         return;

@@ -316,9 +316,7 @@ fn particle_world_guides_follow_the_selected_layer_and_guide_controls() {
     assert_eq!(lines(&mut h).len(), plain.len() + 6);
 }
 
-#[test]
-fn cryptomatte_click_commits_one_stable_object_id() {
-    use bae_effects::exr_controls::{self, CryptoSelection};
+fn crypto_viewer() -> (H, PrimPath, PrimPath) {
     use bae_gpu::channels::{ChannelInfo, CryptoLayer};
     use std::sync::Arc;
     let mut h = H::new();
@@ -341,7 +339,11 @@ fn cryptomatte_click_commits_one_stable_object_id() {
     h.run("attr.set",json!({"path":effect,"attr":bae_model::effect::param_attr(3),"value":{"type":"bool","value":true}}));
     h.frame(Vec::new(), Modifiers::NONE);
     let dominant: Vec<u32> = (0..640 * 360)
-        .map(|i| if i % 640 < 320 { 98 } else { 99 })
+        .map(|i| match i % 640 {
+            0..100 => 0,
+            100..320 => 98,
+            _ => 99,
+        })
         .collect();
     let info = ChannelInfo {
         channels: vec![],
@@ -356,10 +358,35 @@ fn cryptomatte_click_commits_one_stable_object_id() {
     h.session().lock().channel_frame = Some(Arc::new(crate::gpu_preview::ChannelFrame {
         comp: h.comp.clone(),
         time: bae_model::Time::ZERO,
-        layers: [(layer, Arc::new(info))].into(),
+        layers: [(layer.clone(), Arc::new(info))].into(),
     }));
     h.tools().lock().set(Tool::Selection);
-    h.session().lock().selected_effects = vec![effect.clone()];
+    // Selection Mode still picks when only the layer is selected.
+    h.session().lock().selected_effects.clear();
+    (h, layer, effect)
+}
+
+#[test]
+fn cryptomatte_selection_mode_leaves_empty_clicks_to_the_selection_tool() {
+    let (mut h, layer, _) = crypto_viewer();
+    h.run("attr.set", json!({"path":layer, "attr":"transform:position", "value":{"type":"vec3","value":[420.,180.,0.]}}));
+    let other = h.solid([60., 60.], [150., 120.]);
+    h.select(&[&layer]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    // No ID at layer x=50. The other solid can still be selected.
+    h.click(150., 120., Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_layers, [other]);
+    h.select(&[&layer]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    // Left of both solids, a click clears the selection.
+    h.click(40., 120., Modifiers::NONE);
+    assert!(h.session().lock().selected_layers.is_empty());
+}
+
+#[test]
+fn cryptomatte_click_commits_one_stable_object_id() {
+    use bae_effects::exr_controls::{self, CryptoSelection};
+    let (mut h, _, effect) = crypto_viewer();
     for (x, mods, ids) in [
         (400., Modifiers::NONE, vec![99]),
         (200., Modifiers::SHIFT, vec![98, 99]),
@@ -372,6 +399,16 @@ fn cryptomatte_click_commits_one_stable_object_id() {
         assert_eq!(sel.objects.into_iter().collect::<Vec<_>>(), ids);
         assert_eq!(sel.layer, "Object");
     }
+    h.run("attr.set",json!({"path":effect,"attr":bae_model::effect::param_attr(3),"value":{"type":"bool","value":false}}));
+    h.frame(Vec::new(), Modifiers::NONE);
+    let result = h.click(400., 125., Modifiers::NONE);
+    h.apply(&result);
+    let value = h.value(&effect, &bae_model::effect::param_attr(1));
+    assert_eq!(
+        exr_controls::read::<CryptoSelection>(value.as_ref()).objects,
+        [98].into()
+    );
+    h.session().lock().selected_effects = vec![effect.clone()];
     // Set to a pass this footage has not, as from another project: a click chooses anew.
     let gone = exr_controls::value(&CryptoSelection {
         layer: "Gone".into(),

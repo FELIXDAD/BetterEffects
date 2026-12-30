@@ -1028,17 +1028,21 @@ mod imp {
             let path = footage.file.as_ref()?;
             let open = options_of(footage);
             let depth = |(clips, full_floats)| super::Depth { clips, full_floats };
-            let source = [(false, false), (true, false), (false, true), (true, true)]
+            [(false, false), (true, false), (false, true), (true, true)]
                 .into_iter()
                 .find_map(|of| {
-                    self.sources
-                        .get(&(path.clone(), open, footage.color.clone(), depth(of)))
-                })?
-                .as_ref()
-                .ok()?;
-            source
-                .library
-                .cached_channels(path, &source.open, &source.request, footage.source_time)
+                    let source = self
+                        .sources
+                        .get(&(path.clone(), open, footage.color.clone(), depth(of)))?
+                        .as_ref()
+                        .ok()?;
+                    source.library.cached_channels(
+                        path,
+                        &source.open,
+                        &source.request,
+                        footage.source_time,
+                    )
+                })
         }
 
         /// Forgets open files (they changed on disk or were relinked).
