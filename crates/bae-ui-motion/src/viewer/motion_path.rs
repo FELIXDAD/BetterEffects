@@ -1157,6 +1157,78 @@ mod tests {
     }
 
     #[test]
+    fn separated_position_drag_inserts_the_missing_axis_only_for_a_single_point() {
+        let [x, y, _] = bae_motion::dimensions::COMPONENTS;
+        for axes in [0, 1, 2] {
+            let mut h = H::new();
+            let l = h.layer.clone();
+            for (time, point) in [
+                (0, [100., 240., 0.]),
+                (SEC, [300., 90., 0.]),
+                (2 * SEC, [500., 240., 0.]),
+            ] {
+                h.run(
+                    "attr.set_at",
+                    json!({"path":l, "attr":POSITION, "time":time,"value":Value::Vec3(point)}),
+                );
+            }
+            h.run(
+                "transform.separate_dimensions",
+                json!({"layers":[l],"separated":true}),
+            );
+            h.run(
+                "key.delete",
+                json!({"keys":[KeyRef::new(l.clone(),x,Time(SEC))]}),
+            );
+            {
+                let session = h.session();
+                let mut s = session.lock();
+                for attr in [x, y].into_iter().take(axes) {
+                    s.selected_props.push((l.clone(), attr.to_owned()));
+                    for t in query::attr_spec(&h.stage, &l, attr)
+                        .unwrap()
+                        .keyframes
+                        .keys()
+                    {
+                        s.selected_keys.push(KeyRef::new(l.clone(), attr, *t));
+                    }
+                }
+            }
+            h.frame(vec![], Modifiers::NONE);
+            let d = h.drawn();
+            assert_eq!(d.keys.len(), 3);
+            assert!(d.handles.is_empty());
+            assert_eq!(d.dots.len(), 61);
+            let from = d.keys[1].1;
+            assert!(from.distance(d.dots[30]) < 0.1);
+            let scale = h.scale();
+            let r = h.drag(from, from + vec2(30., 20.) * scale, Modifiers::NONE);
+            assert_eq!(r.invocations.len(), 1);
+            assert_eq!(r.invocations[0].id, "attr.set_many");
+            h.apply(&r);
+            let values = |h: &H, attr: &str| {
+                query::attr_spec(&h.stage, &l, attr)
+                    .unwrap()
+                    .keyframes
+                    .values()
+                    .map(|k| k.value.as_f64().unwrap().round() as i32)
+                    .collect::<Vec<_>>()
+            };
+            if axes == 2 {
+                assert_eq!(values(&h, x), [130, 530]);
+                assert_eq!(values(&h, y), [260, 110, 260]);
+            } else {
+                assert_eq!(values(&h, x), [100, 330, 500]);
+                assert_eq!(values(&h, y), [240, 110, 240]);
+            }
+            assert_eq!(h.session().lock().selected_props.len(), 2);
+            h.stage.undo(&h.author).unwrap();
+            assert_eq!(values(&h, x), [100, 500]);
+            assert_eq!(values(&h, y), [240, 90, 240]);
+        }
+    }
+
+    #[test]
     fn dragging_a_square_moves_that_keyframe_in_one_step() {
         let mut h = H::new();
         let from = h.key_pos(SEC);
