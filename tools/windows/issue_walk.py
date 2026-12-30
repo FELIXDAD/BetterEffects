@@ -45,13 +45,17 @@ def edge_drag(d):
     d.show("Red", "U", "Position · Keyframe")
     d.hand.click(d.layer("Red"))
     d.settle()
-    press("=")
-    d.settle()
+    # One zoom keeps the 2s key on screen. At two, only 1s remains visible.
+    for _ in range(2):
+        press("=")
+        d.settle()
     keys = d.show("Red", "U", "Position · Keyframe")
+    print("before edge", keys, flush=True)
+    assert len(keys) == 1, "the second key must start off screen"
     x0, y0, _, y1 = keys[0]
     y = (y0 + y1)/2
     d.bae.shot("before-edge")
-    d.hand.drag((x0-20, y-4), (d.hand.size[0]-1, y+4), hold=2)
+    d.hand.drag((x0-20, y-4), (d.hand.size[0]-1, y+4), hold=4)
     d.settle()
     d.bae.shot("after-edge")
     found = json.loads(d.selection())["keyframes"]
