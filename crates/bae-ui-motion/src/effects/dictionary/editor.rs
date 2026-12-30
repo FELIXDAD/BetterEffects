@@ -225,11 +225,18 @@ impl Editor {
 
     fn form(&mut self, ui: &mut egui::Ui, cx: &PanelContext<'_>, def: &EffectDef) -> Outcome {
         ui.set_width(432.0);
-        ui.strong(&self.group);
-        ui.weak(format!(
-            "{}   ·   ID {}",
-            self.draft.match_name, self.draft.id
-        ));
+        if self.group == self.draft.match_name {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(&self.group);
+                ui.weak(format!("·   ID {}", self.draft.id));
+            });
+        } else {
+            ui.strong(&self.group);
+            ui.weak(format!(
+                "{}   ·   ID {}",
+                self.draft.match_name, self.draft.id
+            ));
+        }
         ui.separator();
         if let Some(p) = &mut self.preview {
             ui.strong(if p.scoped {
@@ -276,49 +283,66 @@ impl Editor {
                 tr("Cancel"),
             );
         }
-        let row = |ui: &mut egui::Ui, label: &str, value: &str| {
-            ui.horizontal_wrapped(|ui| {
-                ui.add_sized([106., 18.], egui::Label::new(tr(label)));
-                ui.label(value);
-            });
+        // Use the same label edge for read-only values, fields and preview.
+        // The text inside a dialog text edit starts 8 pt after the frame.
+        const INSET: f32 = 8.0;
+        const HEIGHT: f32 = 26.0;
+        let labels = [
+            "Original name",
+            "Default translation",
+            "Personal translation",
+            "Hover note",
+            "Preview",
+        ]
+        .map(tr);
+        let label_end = dialog::widest(ui, &labels);
+        let field_x = label_end + dialog::LABEL_GAP;
+        let start = |ui: &mut egui::Ui, label: &str, inset: f32| {
+            dialog::label_to(ui, label_end, label);
+            dialog::at_x(ui, field_x + inset);
         };
-        row(ui, "Original name", &self.draft.source);
-        row(ui, "Default translation", &self.default);
+        for (label, value) in [(labels[0], &self.draft.source), (labels[1], &self.default)] {
+            dialog::line(ui, HEIGHT, |ui| {
+                start(ui, label, INSET);
+                ui.add(egui::Label::new(value).truncate())
+                    .on_hover_text(value);
+            });
+        }
         let has = self
             .store
             .book
             .get(&self.draft.match_name, self.draft.id)
             .is_some();
-        let mut changed = false;
-        dialog::row(ui, 110., tr("Personal translation"), |ui| {
-            changed |= ui
-                .add(dialog::text_edit(&mut self.draft.value, 306.).char_limit(128))
-                .changed();
-        });
-        dialog::row(ui, 110., tr("Hover note"), |ui| {
-            changed |= ui
-                .add(dialog::text_edit(&mut self.draft.note, 306.).char_limit(512))
-                .changed();
-        });
-        if changed {
-            self.reset = false;
-            self.message.clear();
+        for (label, value, limit) in [
+            (labels[2], &mut self.draft.value, 128),
+            (labels[3], &mut self.draft.note, 512),
+        ] {
+            dialog::line(ui, HEIGHT, |ui| {
+                start(ui, label, 0.0);
+                let field = dialog::text_edit(value, ui.available_width()).char_limit(limit);
+                if ui.add(field).changed() {
+                    self.reset = false;
+                    self.message.clear();
+                }
+            });
         }
-        ui.horizontal(|ui| {
-            ui.label(tr("Preview"));
+        dialog::line(ui, HEIGHT, |ui| {
+            start(ui, labels[4], INSET);
             let preview = if self.reset || self.draft.value.is_empty() {
                 &self.default
             } else {
                 &self.draft.value
             };
-            ui.add_sized(
-                [248., 20.],
-                egui::Label::new(egui::RichText::new(preview).strong()).truncate(),
-            )
-            .on_hover_text(preview);
-            if ui
-                .add_enabled(has, egui::Button::new(tr("Restore default")))
-                .clicked()
+            let restore = tr("Restore default");
+            let button_width = dialog::widest(ui, &[restore]) + 24.0;
+            let button_x = ui.max_rect().width() - button_width;
+            let width = (ui.available_width() - button_width - dialog::LABEL_GAP).max(0.0);
+            ui.allocate_ui(egui::vec2(width, HEIGHT), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(preview).strong()).truncate())
+                    .on_hover_text(preview);
+            });
+            dialog::at_x(ui, button_x);
+            if dialog::enabled_ui(ui, has, |ui| dialog::button(ui, restore, button_width)).clicked()
             {
                 self.reset = true;
                 self.draft.value = self.default.clone();
