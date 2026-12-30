@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.03s
+     Running unittests src\lib.rs (target\debug\build\bae-catalog/96b8257650d0d5ba\out\bae_catalog-96b8257650d0d5ba.exe)
+
+running 2 tests
+test script::script_commands_open_the_named_preference_page ... ok
+test blob::catalog_bin_holds_the_source_tables ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests bae_catalog
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

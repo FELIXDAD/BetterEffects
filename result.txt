@@ -1,0 +1,19 @@
+win-a: of 7f0202a0ba035a58479660d0aba83a9073377ce8 (tmp: train 361 of dd0ebdd2f1066c223918349e5eb965cbdbb61bab), 13:19 UTC
+ok 388s  -p bae-model: 246 passed, 0 failed, 1 ignored
+ok 167s  -p bae-anim: 233 passed, 0 failed, 1 ignored
+ok 353s  -p bae-motion: 288 passed, 0 failed, 1 ignored
+ok 163s  -p bae-script: 165 passed, 0 failed, 1 ignored
+ok 41s  -p bae-extendscript: 65 passed, 0 failed, 1 ignored
+ok 130s  -p bae-interop-ae: 349 passed, 0 failed, 0 ignored
+ok 34s  -p bae-cep: 42 passed, 0 failed, 0 ignored
+ok 6s  -p bae-catalog: 2 passed, 0 failed, 0 ignored
+ok 127s  -p bae-update -p bae-delta: 41 passed, 0 failed, 1 ignored
+ok 460s  -p bae-host: 33 passed, 0 failed, 0 ignored
+ok 343s  -p bae-agent: 94 passed, 0 failed, 0 ignored
+ok 12s  -p bae-package: 44 passed, 0 failed, 0 ignored
+ok 5s  -p bae-prefs -p bae-i18n -p bae-actions -p bae-app: 54 passed, 0 failed, 0 ignored
+ok 66s  -p bae-platform: 59 passed, 0 failed, 1 ignored
+ok 195s  -p bae-text: 116 passed, 0 failed, 1 ignored
+ok 111s  -p bae-plugin: 87 passed, 0 failed, 2 ignored
+ok 62s  -p xtask: 47 passed, 0 failed, 0 ignored
+win-a: done, 44 minutes, 14:03 UTC
