@@ -1,0 +1,68 @@
+name: Market Windows 014 script and font follow-up
+on: { push: { branches: ['tmp/market-014-win2'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, PYTHONUTF8: '1', BAE_AEX_ONLY_PLUGIN_PATH: '1', BAE_AEX_RUNNERS: '1', BAE_LANG: en }
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 220
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          mkdir -p out
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" e953f70787a6ddf92c7d4d8197001d8282806c3e
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: market-014-window, cache-on-failure: true }
+      - name: A temporary catalog on the runner
+        run: |
+          python -c "from secrets import token_hex; open('key.txt','w').write(token_hex(32))"
+          python -c "from pathlib import Path; p=Path('Cargo.toml'); p.write_text(p.read_text().replace('version = \"0.2.12\"','version = \"0.2.14\"',1))"
+          cargo update -w -q
+          key=$(cargo run -q -p xtask -- update-key --key key.txt | tail -1 | tr -d '\r')
+          test "${#key}" = 64
+          echo "BAE_MARKET_KEY=$key" >> "$GITHUB_ENV"
+          echo "BAE_MARKET_CATALOG=http://127.0.0.1:9/catalog.signed" >> "$GITHUB_ENV"
+      - name: Size with the market changes
+        run: |
+          cargo xtask size --no-breakdown --json out/with.json || test -s out/with.json
+          cat out/with.json
+      - name: Package the three samples and include the website-only listing
+        run: |
+          export BAE_HOME="$PWD/pack-home"
+          mkdir -p packed
+          for n in night-harbor signal-dots quick-rename; do
+            target/release/bae.exe plugin check plugins/market/$n
+            target/release/bae.exe plugin pack plugins/market/$n -o packed --json
+            target/release/bae.exe plugin release-entry packed/org.bae.$n-1.0.0.baeplugin --market market
+          done
+          cp walk/com.loyoi.xfxc.json market/entries/
+          cp walk/cover.jpg market/pictures/com.loyoi.xfxc-cc9be399.jpg
+          cargo run -q -p xtask -- market --key key.txt
+          cargo xtask dist --no-build
+          mkdir program && (cd program && 7z x -y ../target/dist/BAE-*-x86_64-windows.zip > /dev/null)
+          mkdir -p program/market/pictures
+          cp market/pictures/* program/market/pictures/
+          program/bae.exe plugin search --json | python -c "import json,sys; t=sys.stdin.read(); p=json.loads(t[t.index('{'):])['plugins']; print(len(p), sorted({x['kind'] for x in p}))"
+      - name: Windows window
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes psutil --quiet
+          $env:RUSTUP_HOME = rustup show home
+          $env:HOME = (New-Item -ItemType Directory out/user).FullName
+          python -u walk/extra.py program/bae.exe out/kinds 2>&1 | Tee-Object out/walk.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          retention-days: 5
+          path: |
+            out/kinds/*.png
+            out/kinds/*.jpg
+            out/kinds/bae*.txt
+            out/walk.txt
+            out/with.json
