@@ -80,6 +80,10 @@ There are three levels of notices. Each one is before the step that it is about:
 | Version file | The small file `bae-plugin.json` that `pack` makes. It contains the size and the fingerprint of the package. |
 | Your repository | Your own public repository on GitHub. It contains the source files of the plug-in and its releases. |
 | Release | One publication on GitHub. The package and the version file are in it. |
+| Assets | The part of the release page with the files. |
+| Tag | The name of a release. Example: `v1.0.0`. |
+| Shader | A small program that calculates the picture. An effect is a shader in the language WGSL. |
+| Fingerprint | A line of characters that is calculated from a file, also called sha256. If the file changes, it changes. |
 | Register | To tell us with the form that the plug-in exists. See 0.1.5. |
 | BAE repository | [`FELIXDAD/BetterEffects`](https://github.com/FELIXDAD/BetterEffects). |
 | Entry | The file `market/entries/〈plug-in ID〉.json` in the BAE repository. The market lists the plug-in by it. |
@@ -113,7 +117,7 @@ The samples are in samples.zip, see part 3.1. Start from soft-tint.
 
 First ask me four things, and start only after my answer: the plug-in ID, the name, the license, the author.
 Then do parts 3.1 and 3.2. After each step, see what the guide says. If you do not see it, go to section 7.
-For step 7 of 3.2, do not open a window. Make the two pictures as in 0.5.4 and look at them yourself.
+In each command, write the full path of bae. For step 7 of 3.2, do not open a window. Make the two pictures as in 0.5.4 and look at them yourself.
 
 Then stop and show me: the unchanged output of the check, the two pictures, and what each parameter does.
 Without my agreement, do not make a repository, upload files, click Publish release or submit the form.
@@ -145,6 +149,8 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 ```
 
 → You see `before.png` and `after.png` in the folder `pictures`. The two pictures are different.
+
+You can use `after.png` as the cover. Save it as `images/cover.png` and change `cover` in the manifest. Then do steps 4 and 5 of 3.2 again.
 
 0.5.5 A plug-in from an agent must obey section 2 and section 6, the same as a plug-in from a person.
 
@@ -233,7 +239,7 @@ The numbers do not change. Check results and reviews refer to them.
 
 **Note**: An `.aep` file keeps 31 bytes of the internal name of an effect. The remaining bytes are lost. If two effects have the same first 31 bytes, the `.aep` file cannot tell them apart.
 
-2.3.6 We recommend that “plug-in ID/effect ID” has 31 bytes or less. One English letter, digit or symbol is one byte.
+2.3.6 We recommend that “plug-in ID/effect ID” has 31 bytes or less. One English letter, digit or symbol is one byte. If the plug-in ID is long, use a short effect ID, for example `io.github.example.edge-dim/dim`.
 
 | | Plug-in ID/effect ID | What stays in the `.aep` file |
 |---|---|---|
@@ -449,6 +455,8 @@ If you have a plug-in folder, start at step 4.
 6. Change `name`, `description`, `authors` and `license`. Obey 2.4 and 2.8.
 7. Change `category`, `about` and `repository` in `[market]`. Obey 2.2 and 2.5.
 8. Put your effect, preset, template or script into the plug-in folder. Replace the one from the sample.
+   - An effect or a script is code. If you do not write code, let an AI do it, see 0.5.
+   - A preset or a template needs no code. Make it in BAE and save it, see appendix B.2 and B.3.
 9. Change the section `[[effect]]`, `[[preset]]`, `[[template]]` or `[[command]]`. Write your own file and name into it.
 10. Save the manifest.
     → A search for `com.example`, `Example Studio` and `github.com/example` finds nothing in the manifest.
@@ -480,7 +488,7 @@ soft-tint/
    Mac:
 
    ```sh
-   alias bae="/Applications/BAE.app/Contents/MacOS/bae"
+   bae() { /Applications/BAE.app/Contents/MacOS/bae "$@"; }
    ```
 
    Windows (replace the path with the folder where you unzipped BAE):
@@ -563,9 +571,9 @@ soft-tint/
 
 ### 3.3 Release it in your repository
 
-1. [Make a new repository](https://github.com/new) on GitHub. Select **Public**.
+1. [Make a new repository](https://github.com/new) on GitHub. For **Repository name**, use the name from step 7 of 3.1. Select **Public**. Click **Create repository** at the bottom.
    → You see the page of the new repository.
-2. Click **uploading an existing file**. Drag all files from **inside** the plug-in folder into the page. Click **Commit changes**.
+2. In the box **Quick setup** at the top of the page, click **uploading an existing file**. Drag all files from **inside** the plug-in folder into the page. Click **Commit changes**.
    → You see `bae-plugin.toml` at the top level of the repository.
 3. Click **Releases** on the right side of the page. Click **Create a new release**.
    → You see the form for a release.
@@ -581,7 +589,7 @@ soft-tint/
 
 6. Click **Publish release**.
    → You see the two files below **Assets**.
-7. Install the plug-in from your repository.
+7. Install the plug-in from your repository. Replace `example/soft-tint` with your user name and the name of your repository.
 
    ```sh
    bae plugin install example/soft-tint
@@ -600,7 +608,10 @@ Steps 4 to 6 look like this (an illustration, not a screenshot):
 
 1. Open [Submit a plug-in](https://github.com/FELIXDAD/BetterEffects/issues/new?template=submit-plugin.yml).
    → You see a form with the title “提交插件 / Submit a plug-in”.
-2. Select the kind. Write the address of the repository. Select the license. If you can only register your kind and have no package, write the address of its web page.
+2. Complete the form from top to bottom: kind, category, address of the repository, version number, license, source code.
+   - Find the category in the [full table of kinds](market-kinds.md), and write its ID.
+   - For the version number, write the tag of the release, for example `v1.0.0`.
+   - If you can only register your kind and have no package, write the address of its web page. Leave the version number empty.
 3. Read each line with a checkbox. If it is correct, select it.
 4. Click **Create** at the bottom.
    → You see a new issue with your text.
@@ -774,6 +785,7 @@ On the left is what BAE or the check says. On the right is the correction. `…`
 | E17 | “… in it is a kind of file no plug-in may have” | Remove the file from the plug-in folder (2.6.1). |
 | E18 | “not every system can have a file named …” | Change the file name (2.6.3). |
 | E19 | `it is for a newer BAE than …` | Write `"1.0"` for `api` (2.2.1), or update BAE. |
+| E26 | `param "…": default … is outside range […]` | Change `default` or `range`. The default value must be in the range. |
 
 ### 7.2 Install and release
 

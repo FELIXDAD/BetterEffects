@@ -80,6 +80,10 @@
 | 版本文件 | 打包得到的小文件 `bae-plugin.json`。它写着发布包的大小和指纹。 |
 | 你的仓库 | 你自己在 GitHub 上的公开仓库。它放插件的源文件和 Release。 |
 | Release | GitHub 上的一次发布。发布包和版本文件放在里面。 |
+| Assets | Release 页面上放文件的那一块。 |
+| 标签 | Release 的名字，英文叫 tag。例如 `v1.0.0`。 |
+| 着色器 | 算画面的一小段程序。效果用它写，语言叫 WGSL。 |
+| 指纹 | 从文件内容算出来的一串字，也叫 sha256。文件改了一点，它就变。 |
 | 登记 | 填表告诉我们有这个插件。见 0.1.5。 |
 | BAE 仓库 | [`FELIXDAD/BetterEffects`](https://github.com/FELIXDAD/BetterEffects)。 |
 | 目录文件 | BAE 仓库里的 `market/entries/〈插件编号〉.json`。市场按它列出插件。 |
@@ -113,7 +117,7 @@ https://raw.githubusercontent.com/FELIXDAD/BetterEffects/main/docs/plugins/manif
 
 动手以前先问我四样，我回答以后再开始：插件编号、插件名字、许可证、作者写谁。
 然后做第 3.1 段和第 3.2 段。每一步都要看到指南写的结果，看不到就查第 7 节。
-第 3.2 段的第 7 步不用打开窗口，照指南 0.5.4 画出前后两张图，自己看过。
+每条命令都写 bae 的完整路径。第 3.2 段的第 7 步不用打开窗口，照指南 0.5.4 画出前后两张图，自己看过。
 
 做完停下来，给我看这些：检查命令的原样输出、前后两张图、每个参数管什么。
 没有我同意，不建仓库，不传文件，不按 Publish release，不提交表单。
@@ -145,6 +149,8 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 ```
 
 → 你应该看到文件夹 `pictures` 里有 `before.png` 和 `after.png`。两张图不一样。
+
+`after.png` 可以当封面。把它存成 `images/cover.png`，清单的 `cover` 也改成它，再做 3.2 的第 4 步和第 5 步。
 
 0.5.5 agent 做的插件和人做的一样，必须符合第 2 节和第 6 节。
 
@@ -233,7 +239,7 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 
 **说明**：工程存成 `.aep` 时，效果的内部名最多留 31 个字节，后面的会被截掉。前 31 个字节一样的两个效果，在 `.aep` 里分不开。
 
-2.3.6 “插件编号/效果编号”建议不超过 31 个字节。一个英文字母、数字或符号是 1 个字节。
+2.3.6 “插件编号/效果编号”建议不超过 31 个字节。一个英文字母、数字或符号是 1 个字节。插件编号长时，效果编号就写短，例如 `io.github.example.edge-dim/dim`。
 
 | | 插件编号/效果编号 | `.aep` 里留下的 |
 |---|---|---|
@@ -452,6 +458,8 @@ python look.py "C:\BAE\bae.exe" com.example.soft-tint/soft-tint pictures
 6. 改 `name`、`description`、`authors` 和 `license`，照 2.4 和 2.8 写。
 7. 改 `[market]` 里的 `category`、`about` 和 `repository`，照 2.2 和 2.5 写。
 8. 把你做的效果、预设、模板或脚本放进插件文件夹，替换样例里的那一个。
+   - 效果和脚本要写代码。不会写时，让 AI 来做，见 0.5。
+   - 预设和模板不用写代码，在 BAE 里做好、存出来就行，见附录 B.2 和 B.3。
 9. 改清单里 `[[effect]]`、`[[preset]]`、`[[template]]` 或 `[[command]]` 那一段，写你自己的文件和名字。
 10. 保存清单。
     → 你应该在清单里查找不到 `com.example`、`Example Studio` 和 `github.com/example`。
@@ -483,7 +491,7 @@ soft-tint/
    Mac：
 
    ```sh
-   alias bae="/Applications/BAE.app/Contents/MacOS/bae"
+   bae() { /Applications/BAE.app/Contents/MacOS/bae "$@"; }
    ```
 
    Windows（把路径换成你解压 BAE 的地方）：
@@ -566,9 +574,9 @@ soft-tint/
 
 ### 3.3 发布到你的仓库
 
-1. 在 GitHub 上[新建一个仓库](https://github.com/new)，选 **Public**。
+1. 在 GitHub 上[新建一个仓库](https://github.com/new)。**Repository name** 填 3.1 第 7 步写的那个仓库名，选 **Public**，点最下面的 **Create repository**。
    → 你应该看到新仓库的页面。
-2. 点 **uploading an existing file**。把插件文件夹**里面**的全部文件拖进去。点 **Commit changes**。
+2. 在页面上面的 **Quick setup** 那一块里，点 **uploading an existing file**。把插件文件夹**里面**的全部文件拖进去。点 **Commit changes**。
    → 你应该看到 `bae-plugin.toml` 在仓库的最上面一层。
 3. 点仓库页面右边的 **Releases**，再点 **Create a new release**。
    → 你应该看到一张发布用的表。
@@ -584,7 +592,7 @@ soft-tint/
 
 6. 点 **Publish release**。
    → 你应该看到 **Assets** 下面有那两个文件。
-7. 从你的仓库安装一次。
+7. 从你的仓库安装一次。`example/soft-tint` 换成你的用户名和仓库名。
 
    ```sh
    bae plugin install example/soft-tint
@@ -603,7 +611,10 @@ soft-tint/
 
 1. 打开[提交插件](https://github.com/FELIXDAD/BetterEffects/issues/new?template=submit-plugin.yml)。
    → 你应该看到一张表，标题是“提交插件”。
-2. 选种类，填仓库地址，选许可证。只能登记的种类没有发布包时，填介绍它的网页。
+2. 从上到下填：种类、分类、仓库地址、版本号、许可证、源码。
+   - 分类从[种类全表](market-kinds.md)里选，写编号。
+   - 版本号写 Release 的标签，例如 `v1.0.0`。
+   - 只能登记的种类没有发布包时，仓库地址写介绍它的网页，版本号不用填。
 3. 看每一条勾选，符合的就勾上。
 4. 点最下面的 **Create**。
    → 你应该看到一个新的 issue，上面有你填的内容。
@@ -777,6 +788,7 @@ soft-tint/
 | E17 | “里面的‘…’不是插件可以带的文件” | 从插件文件夹里拿走它（2.6.1）。 |
 | E18 | “文件名‘…’在有的系统上不能用” | 改文件名（2.6.3）。 |
 | E19 | `it is for a newer BAE than …` | `api` 写 `"1.0"`（2.2.1），或者更新 BAE。 |
+| E26 | `param "…": default … is outside range […]` | 改 `default` 或 `range`，让默认值在范围里面。 |
 
 ### 7.2 安装和发布时
 
