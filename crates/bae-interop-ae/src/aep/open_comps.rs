@@ -484,8 +484,8 @@ fn camera_group(
                 for part in Raw(&chunk.data[4..]) {
                     if part.tag == b"cdat" && part.data.len() >= value.len() * 8 {
                         let mut data = part.data.to_vec();
-                        for (v, dst) in value.iter().zip(data.chunks_exact_mut(8)) {
-                            dst.copy_from_slice(&v.to_be_bytes());
+                        for (v, dst) in value.iter().zip(data.as_chunks_mut::<8>().0) {
+                            *dst = v.to_be_bytes();
                         }
                         leaf(out, b"cdat", &data);
                     } else {
