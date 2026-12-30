@@ -343,9 +343,49 @@ const LEVELS: [&[&[Row]]; 7] = [
     ],
 ];
 
-/// The levels for `radius` pixels in a quality (0-6, as in [`LEVELS`]).
-pub(super) fn plan(radius: f64, quality: usize) -> Plan {
-    let levels = LEVELS[quality.min(LEVELS.len() - 1)];
+/// Fitted pyramid table for Deep Glow v1 (`PEDG`, v1.6.6), calibrated on 2D
+/// shapes and Screen/Add blends across radii 20–1200 (gamma 2.2, inverse-square falloff).
+/// Each bracket boundary `R` starts with `widest_new = sqrt(4 * widest_prev^2 + 3 * FILTERS)`
+/// and zero weight on the new coarsest level so the response is continuous across level transitions.
+#[rustfmt::skip]
+const LEVELS_V1: &[&[Row]] = &[
+    &[
+        (2.0, 0.5000, 1.000, &[0.000]),
+        (4.0, 0.4200, 1.500, &[0.250]),
+        (8.0, 0.2900, 2.600, &[0.550]),
+        (12.0, 0.2200, 3.600, &[0.800]),
+    ],
+    &[
+        (12.0, 0.4561, 3.600, &[0.800, 0.000]),
+        (20.0, 0.1650, 4.000, &[1.601, 0.305]),
+        (50.0, 0.1250, 3.684, &[1.255, 0.952]),
+    ],
+    &[
+        (50.0, 0.2517, 3.684, &[1.255, 0.952, 0.000]),
+        (100.0, 0.1250, 2.547, &[1.270, 1.106, 0.953]),
+    ],
+    &[
+        (100.0, 0.2504, 2.547, &[1.270, 1.106, 0.953, 0.000]),
+        (200.0, 0.1220, 2.026, &[0.868, 1.082, 1.016, 1.022]),
+    ],
+    &[
+        (200.0, 0.2441, 2.026, &[0.868, 1.082, 1.016, 1.022, 0.000]),
+        (400.0, 0.1220, 0.666, &[1.319, 1.020, 1.036, 1.028, 1.011]),
+        (500.0, 0.1220, 0.555, &[1.500, 0.879, 1.060, 0.998, 1.012]),
+    ],
+    &[
+        (500.0, 0.2440, 0.555, &[1.500, 0.879, 1.060, 0.998, 1.012, 0.000]),
+        (800.0, 0.1220, 0.623, &[1.371, 0.982, 1.049, 1.010, 1.035, 0.996]),
+    ],
+    &[
+        (800.0, 0.2440, 0.623, &[1.371, 0.982, 1.049, 1.010, 1.035, 0.996, 0.000]),
+        (1200.0, 0.1400, 0.755, &[1.387, 1.029, 1.025, 1.062, 0.984, 1.115, 0.739]),
+        (2000.0, 0.1220, 0.600, &[1.400, 0.980, 1.040, 1.010, 1.030, 1.000, 1.000]),
+    ],
+];
+
+/// The levels for `radius` pixels from one quality table.
+fn plan_from(levels: &[&[Row]], radius: f64) -> Plan {
     let last = |rows: &&[Row]| rows.last().map_or(0.0, |r| r.0);
     let n = levels
         .iter()
@@ -370,4 +410,14 @@ pub(super) fn plan(radius: f64, quality: usize) -> Plan {
         sharp: mix(a.2, b.2),
         own: a.3.iter().zip(b.3).map(|(a, b)| mix(*a, *b)).collect(),
     }
+}
+
+/// The levels for `radius` pixels in a Deep Glow 2 quality (0-6, as in [`LEVELS`]).
+pub(super) fn plan(radius: f64, quality: usize) -> Plan {
+    plan_from(LEVELS[quality.min(LEVELS.len() - 1)], radius)
+}
+
+/// The levels for `radius` pixels in Deep Glow v1 (`PEDG`).
+pub(super) fn plan_v1(radius: f64) -> Plan {
+    plan_from(LEVELS_V1, radius)
 }

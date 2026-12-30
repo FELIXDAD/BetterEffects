@@ -45,6 +45,9 @@ const UNMULT: u32 = 2u;
 const CUT: u32 = 8u;
 const LUMINANCE: u32 = 16u;
 const INPUT: u32 = 32u;
+const V1: u32 = 64u;
+const V1_LIN_GAMMA: u32 = 128u;
+const MIRROR: u32 = 256u;
 
 fn has(flag: u32) -> bool {
     return (u.origin.w & flag) != 0u;
@@ -54,7 +57,22 @@ const HUGE: f32 = 30000.0;
 // Texture coordinates of `p` in an image (`rect`) at the start of a texture, which may
 // be larger: around it is what somebody else drew.
 fn within(p: vec2<f32>, rect: vec4<i32>) -> vec2<f32> {
-    return clamp(p, vec2(0.5), vec2<f32>(rect.zw) - 0.5);
+    let size = vec2<f32>(rect.zw);
+    if has(MIRROR) && (any(p < vec2(0.0)) || any(p > size)) {
+        let period = 2.0 * size;
+        let m = p - period * floor(p / period);
+        return clamp(size - abs(m - size), vec2(0.5), max(size - 0.5, vec2(0.5)));
+    }
+    return clamp(p, vec2(0.5), size - 0.5);
+}
+
+fn mirror_coord(v: i32, n: i32) -> i32 {
+    if n <= 1 { return 0; }
+    let period = 2 * n;
+    var m = v % period;
+    if m < 0 { m += period; }
+    if m >= n { return period - 1 - m; }
+    return m;
 }
 
 fn powers(x: vec3<f32>, e: f32) -> vec3<f32> {
@@ -63,6 +81,11 @@ fn powers(x: vec3<f32>, e: f32) -> vec3<f32> {
 
 // What of a colour glows.
 fn passed(color: vec3<f32>) -> vec3<f32> {
+    if has(V1) {
+        let t = u.cut.x;
+        let s = u.cut.y;
+        return select((color / max(t, 1e-6)) * s, vec3(1.0), color > vec3(t));
+    }
     let low = u.cut.x;
     let high = max(u.cut.y, low + 1e-6);
     let most = max(color.r, max(color.g, color.b));
@@ -82,10 +105,14 @@ fn light(c: vec4<f32>) -> vec3<f32> {
     return min(powers(rgb, u.values.x), vec3(select(HUGE, 1.0, has(SCREEN))));
 }
 
-// Pixel `q` of texture A, nothing around it.
+// Pixel `q` of texture A, nothing around it (or mirrored in v1 Compatibility mode).
 fn pixel(q: vec2<i32>) -> vec4<f32> {
-    if any(q < vec2(0)) || any(q >= u.a.zw) { return vec4(0.0); }
-    var c = textureLoad(tex_a, vec2<u32>(q) + u.origin.xy, 0);
+    var r = q;
+    if any(q < vec2(0)) || any(q >= u.a.zw) {
+        if !has(MIRROR) || any(u.a.zw <= vec2(0)) { return vec4(0.0); }
+        r = vec2(mirror_coord(q.x, u.a.z), mirror_coord(q.y, u.a.w));
+    }
+    var c = textureLoad(tex_a, vec2<u32>(r) + u.origin.xy, 0);
     if u.origin.z == 2u { c.a = 1.0; }
     if u.origin.z == 1u { c = vec4(c.rgb * c.a, c.a); }
     return c;
@@ -146,6 +173,28 @@ fn first(
     if any(vec2<i32>(id.xy) >= u.dst.zw) { return; }
     let at = 2u * (local.y * SIDE + local.x);
     let sum = (row(at) + row(at + 3u * SIDE) + 3.0 * (row(at + SIDE) + row(at + 2u * SIDE))) * 0.125;
+    textureStore(out, id.xy, vec4(sum, 1.0));
+}
+
+// Level 1 from the picture when at least one axis stays at full pixel resolution.
+@compute @workgroup_size(8, 8)
+fn first_axis(@builtin(global_invocation_id) id: vec3<u32>) {
+    if any(vec2<i32>(id.xy) >= u.dst.zw) { return; }
+    let t = vec2<i32>(id.xy) + u.dst.xy;
+    let rx = u.ratio.x > 1.5;
+    let ry = u.ratio.y > 1.5;
+    let nx = select(1, 4, rx);
+    let ny = select(1, 4, ry);
+    let x0 = select(t.x, 2 * t.x - 1, rx) - u.a.x;
+    let y0 = select(t.y, 2 * t.y - 1, ry) - u.a.y;
+    var sum = vec3(0.0);
+    for (var iy = 0; iy < ny; iy++) {
+        let wy = select(1.0, select(0.125, 0.375, iy == 1 || iy == 2), ry);
+        for (var ix = 0; ix < nx; ix++) {
+            let wx = select(1.0, select(0.125, 0.375, ix == 1 || ix == 2), rx);
+            sum += light(pixel(vec2(x0 + ix, y0 + iy))) * (wx * wy);
+        }
+    }
     textureStore(out, id.xy, vec4(sum, 1.0));
 }
 
@@ -265,6 +314,20 @@ fn tinted(g: vec3<f32>) -> vec3<f32> {
     return max(g + (r - g) * u.tint.w, vec3(0.0));
 }
 
+// Deep Glow v1 applies Monocolor tint in display space (after inverse gamma).
+fn tinted_v1(g: vec3<f32>) -> vec3<f32> {
+    let c = u.tint.rgb;
+    var r = g * c;
+    if u.tone.x == 2.0 {
+        let h = min(g, vec3(1.0));
+        r = select(1.0 - 2.0 * (1.0 - h) * (1.0 - c), 2.0 * h * c, h < vec3(0.5));
+    } else if u.tone.x == 3.0 {
+        let h = min(g, vec3(1.0));
+        r = (1.0 - 2.0 * c) * h * h + 2.0 * h * c;
+    }
+    return max(mix(g, r, u.tint.w), vec3(0.0));
+}
+
 fn hable(x: vec3<f32>) -> vec3<f32> {
     return (x * (0.15 * x + 0.05) + 0.004) / (x * (0.15 * x + 0.5) + 0.06) - 0.02 / 0.3;
 }
@@ -305,10 +368,17 @@ fn compose(@builtin(global_invocation_id) id: vec3<u32>) {
     let opacity = u.values.w;
     let under = c.rgb * opacity;
     var over = max(enlarged(t), vec3(0.0)) * u.values.y;
-    if u.tone.x > 0.0 { over = tinted(over); }
+    if !has(V1) && u.tone.x > 0.0 { over = tinted(over); }
     if u.tone.y > 0.0 { over = mix(over, toned(over), u.tone.z); }
     if has(SCREEN) { over = min(over, vec3(1.0)); }
     over = powers(over, u.values.z);
+    if has(V1_LIN_GAMMA) {
+        let m = max(over.r, max(over.g, over.b));
+        if m > 1e-30 {
+            over *= exp2((1.0 / 2.2) * log2(m)) / m;
+        }
+    }
+    if has(V1) && u.tone.x > 0.0 { over = tinted_v1(over); }
     var sum = under + over;
     if has(SCREEN) { sum -= under * over; }
     var alpha = 1.0;
