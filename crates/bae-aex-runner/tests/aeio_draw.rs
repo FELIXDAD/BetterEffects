@@ -1,7 +1,7 @@
 //! The reader writes ARGB straight into a reusable, padded mapping.
 mod install;
 
-use bae_aex_host::ipc::{Depth, FileInfo, FrameTime, Runner, WORLD_SLACK};
+use bae_aex_host::ipc::{Depth, FileInfo, FileTime, Runner, WORLD_SLACK};
 use install::{RUNNER, install};
 use std::path::Path;
 
@@ -32,10 +32,9 @@ fn read_three_frames_out_of_order_in_one_mapping() {
     let len = stride * 33;
     assert!(stride > 65 * 4);
     let memory = runner.frame_memory(len + WORLD_SLACK).unwrap();
-    let at = |time| FrameTime {
-        time,
-        step: 1,
-        scale: 24,
+    let at = |time| FileTime {
+        start: (time, 24),
+        duration: (1024, 24576),
     };
     for i in [0, 2, 1] {
         let frame = runner.read_file_frame(id, info, at(i)).unwrap();

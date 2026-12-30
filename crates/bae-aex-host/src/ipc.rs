@@ -1652,6 +1652,15 @@ impl FileInfo {
     }
 }
 
+/// A movie frame. AE requests source time and duration on different clocks.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct FileTime {
+    /// Source ticks and ticks per second.
+    pub start: (i32, u32),
+    /// One frame in the composition's finer time units.
+    pub duration: (i32, u32),
+}
+
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
@@ -1668,7 +1677,7 @@ pub enum Request {
         /// Dimensions expected by the consumer.
         size: [i32; 2],
         /// Source time and duration.
-        at: FrameTime,
+        at: FileTime,
         /// Present only on the first use of a mapping.
         shm: Option<ShmSpec>,
     },
@@ -2960,7 +2969,7 @@ impl Runner {
         &mut self,
         id: usize,
         info: FileInfo,
-        at: FrameTime,
+        at: FileTime,
     ) -> Result<&[u8], RunnerError> {
         let len = info
             .argb_bytes()
