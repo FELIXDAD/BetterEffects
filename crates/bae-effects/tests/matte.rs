@@ -1176,22 +1176,62 @@ fn roto_follows_a_moving_subject_from_frame_to_frame() {
     }
 }
 
-#[test]
-fn roto_ae_frozen_segmentation_masks_fill_before_and_after_tuning() {
+fn frozen_plane(outside: u8, inside: u8) -> Value {
     use std::io::Write;
-    let Some(mut renderer) = renderer() else {
-        return;
-    };
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
     for _ in 0..4 {
-        z.write_all(&[0; 8]).unwrap();
-        z.write_all(&[255; 16]).unwrap();
-        z.write_all(&[0; 8]).unwrap();
+        z.write_all(&[outside; 8]).unwrap();
+        z.write_all(&[inside; 16]).unwrap();
+        z.write_all(&[outside; 8]).unwrap();
     }
     let mut bytes = 32u32.to_be_bytes().to_vec();
     bytes.extend(4u32.to_be_bytes());
     bytes.extend(z.finish().unwrap());
-    let frozen = Value::Bytes(bytes.into());
+    Value::Bytes(bytes.into())
+}
+
+/// In AE 26.2.1 the five stored planes of frames 7..=11 were unchanged
+/// when a script toggled Invert. Refreezing complemented every byte.
+#[test]
+fn roto_ae_inversion_is_already_in_the_frozen_plane() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    for (plane, ends) in [
+        (frozen_plane(0, 255), [0, 255]),
+        (frozen_plane(255, 0), [255, 0]),
+    ] {
+        let image = pixels(
+            &mut renderer,
+            |time| {
+                let mut comp = RenderComp::new(path("/comps/main"), 64, 8);
+                comp.time = time;
+                let mut layer = solid(CLIP, 64, [1.; 4]);
+                layer.time = time;
+                layer.effects.push(effect(
+                    "roto",
+                    bae_vision::ROTO,
+                    vec![
+                        (12, Value::Bool(true)),
+                        (13, Value::Bool(false)),
+                        (bae_vision::FROZEN, plane.clone()),
+                    ],
+                ));
+                comp.layers.push(layer);
+                comp
+            },
+            0.,
+        );
+        assert_eq!([image[3], image[32 * 4 + 3]], ends);
+    }
+}
+
+#[test]
+fn roto_ae_frozen_segmentation_masks_fill_before_and_after_tuning() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let frozen = frozen_plane(0, 255);
     let mut render = |t, feather, shift, invert| {
         pixels(
             &mut renderer,
@@ -1235,9 +1275,6 @@ fn roto_ae_frozen_segmentation_masks_fill_before_and_after_tuning() {
     assert!(pixel(&soft, 14)[3] > pixel(&hard, 14)[3]);
     let shifted = render(0., 10., 60., false);
     assert!(pixel(&shifted, 14)[3] > pixel(&soft, 14)[3]);
-    let inverted = render(0., 0., 0., true);
-    assert_eq!(pixel(&inverted, 0), [255; 4]);
-    assert_eq!(pixel(&inverted, 32), [0; 4]);
     for invert in [false, true] {
         assert!(render(0.04, 0., 0., invert).iter().all(|&v| v == 0));
         assert!(render(0.08, 0., 0., invert).iter().all(|&v| v == 255));
