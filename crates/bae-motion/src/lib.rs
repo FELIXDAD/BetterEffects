@@ -106,6 +106,7 @@ pub mod layer_styles;
 pub mod light_background;
 pub mod markers;
 pub mod matte;
+pub mod name_order;
 pub mod names;
 pub mod orient;
 pub mod paint;
