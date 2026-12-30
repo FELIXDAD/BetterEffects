@@ -272,7 +272,7 @@ impl Writer {
                 && bit_rate <= 50_000_000;
             let start_writer = |constant: bool, high: bool| -> Result<_, MediaError> {
                 if high {
-                    h264_options(&attrs, settings, constant)?;
+                    if probe("store") { h264_options(&params, settings, constant)?; }
                     output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
                     // Match the HD preset. For larger pictures, rates or unusual
                     // aspect ratios the MFT selects the required level (Annex A).
@@ -286,7 +286,7 @@ impl Writer {
                 let start = || -> windows::core::Result<(u32, Option<u32>)> {
                     let stream = writer.AddStream(&output)?;
                     writer.SetInputMediaType(stream, &input, &params)?;
-                    if constant {
+                    if !probe("store") || constant {
                         hold_rate(&writer, stream, bit_rate)?;
                     }
                     let audio = settings
@@ -523,7 +523,7 @@ fn h264_options(
         let mut raw = ptr::null_mut();
         PSCreateMemoryPropertyStore(&IPropertyStore::IID, &mut raw)?;
         let store = IPropertyStore::from_raw(raw);
-        let set = |fmtid, value: PROPVARIANT| store.SetValue(&PROPERTYKEY { fmtid, pid: u32::from(probe("pid")) }, &value);
+        let set = |fmtid, value: PROPVARIANT| store.SetValue(&PROPERTYKEY { fmtid, pid: if probe("pid") { 2 } else { 0 } }, &value);
         set(CODECAPI_AVEncH264CABACEnable, (!probe("cavlc")).into())?;
         if probe("peak") { set(CODECAPI_AVEncCommonMaxBitRate,24_000_000u32.into())?; }
         if probe("mean") { set(CODECAPI_AVEncCommonMeanBitRate,15_000_000u32.into())?; }
@@ -556,19 +556,28 @@ fn hold_rate(writer: &IMFSinkWriter, stream: u32, bit_rate: u32) -> windows::cor
             })
             .ok_or(MF_E_UNSUPPORTED_SERVICE)?;
         let codec: ICodecAPI = encoder.cast()?;
-        let constant = eAVEncCommonRateControlMode_CBR.0 as u32;
-        codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &constant.into())?;
+        let mode = if probe("peak") {eAVEncCommonRateControlMode_PeakConstrainedVBR} else if probe("vbr"){ eAVEncCommonRateControlMode_UnconstrainedVBR } else {eAVEncCommonRateControlMode_CBR};
+        codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &(mode.0 as u32).into())?;
         codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &bit_rate.into())?;
-        // How far it may run ahead: a second, in bytes. (Some have a length of their own.)
-        let _ = codec.SetValue(&CODECAPI_AVEncCommonBufferSize, &(bit_rate / 8).into());
+        if probe("peak") {codec.SetValue(&CODECAPI_AVEncCommonMaxBitRate,&(bit_rate*2).into())?;}
+        codec.SetValue(&CODECAPI_AVEncH264CABACEnable, &(!probe("cavlc")).into())?;
+        codec.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed,&100u32.into())?;
+        codec.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount,&2u32.into())?;
         let output = encoder.GetOutputCurrentType(0)?;
         let input = encoder.GetInputCurrentType(0)?;
         encoder.SetOutputType(0, &output, 0)?;
         encoder.SetInputType(0, &input, 0)?;
-        match u32::try_from(&codec.GetValue(&CODECAPI_AVEncCommonRateControlMode)?)? == constant {
-            true => Ok(()),
-            false => Err(MF_E_UNSUPPORTED_SERVICE.into()),
-        }
+        let sync = || -> windows::core::Result<()> {
+            let mut raw = ptr::null_mut();
+            writer.GetServiceForStream(MF_SINK_WRITER_MEDIASINK.0, &GUID::zeroed(), &IMFMediaSink::IID, &mut raw)?;
+            let sink = IMFMediaSink::from_raw(raw);
+            let handler = sink.GetStreamSinkByIndex(stream)?.GetMediaTypeHandler()?;
+            let ty = encoder.GetOutputCurrentType(0)?;
+            eprintln!("header length {:?} vs {:?}",handler.GetCurrentMediaType()?.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER),ty.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER));
+            handler.SetCurrentMediaType(&ty)
+        };
+        eprintln!("sync sink {:?}",sync());
+        Ok(())
     }
 }
 

@@ -1,7 +1,7 @@
 name: Chart export and quality measurements
 on:
   push:
-    branches: [tmp/formats-noise-store-win]
+    branches: [tmp/formats-noise-sync-win]
 permissions:
   contents: read
 env:
@@ -51,8 +51,7 @@ jobs:
           cargo test --locked -p bae-media --test noise --no-run --message-format json > compile.json || { tail -10 compile.json; exit 1; }
           python -c "import shutil,json,sys; items=map(json.loads,open('compile.json',encoding='utf8')); exe=next(d['executable'] for d in items if d.get('executable') and d['target']['name']=='noise'); shutil.copyfile(exe,'quality/chart.exe')"
           chmod +x quality/chart.exe
-          cargo test --locked -p bae-media --lib h264_high_keeps_the_first_and_last_presentation_times -- --nocapture || echo "::warning::profile or timestamps"
-          for mode in vbr vbrnv vbrnvpid cbrnv peaknvmean vbrnvnob vbrnvcavlc cbrnvcavlc; do
+          for mode in syncnv syncnvpeak syncnvvbr syncnvcavlc syncnvpeakcavlc storenv storepidnv; do
             echo "Testing $mode"
             PROBE=$mode CHART_SOFTWARE=1 quality/chart.exe --nocapture || echo "::warning::failed mode $mode"
           done
