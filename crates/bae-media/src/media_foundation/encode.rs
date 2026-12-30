@@ -115,6 +115,8 @@ impl EncoderFormat for MfWriterFormat {
         }
         let input = if settings.bit_depth > 8 {
             VideoInput::P010
+        } else if probe("nv") {
+            VideoInput::LimitedNv12
         } else {
             VideoInput::Bgra
         };
@@ -214,7 +216,8 @@ impl Writer {
         let input = platform.video_type(&input_subtype)?;
         // SAFETY: MF media types and attributes remain live through negotiation.
         unsafe {
-            attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+            let hw = u32::from(std::env::var_os("CHART_SOFTWARE").is_none());
+            attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hw)?;
             attrs.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
             for ty in [&input, &output] {
                 ty.SetUINT64(&MF_MT_FRAME_SIZE, pack(settings.width, settings.height))?;
@@ -310,6 +313,7 @@ impl Writer {
                     match start_writer(constant, true) {
                         Ok(writer) => return Ok(writer),
                         Err(error) => {
+                            eprintln!("Failed to configure High: {error:?}");
                             tracing::warn!(
                                 "H.264 High unavailable ({error}), using device defaults"
                             );
@@ -338,6 +342,51 @@ impl Writer {
                 opened => opened,
             };
             let (writer, stream, audio_stream) = opened?;
+            let ex: IMFSinkWriterEx = writer.cast()?;
+            for i in 0..16 {
+                let mut category = GUID::zeroed();
+                let mut t = None;
+                if ex
+                    .GetTransformForStream(stream, i, Some(&mut category), &mut t)
+                    .is_err()
+                {
+                    break;
+                }
+                let desc = super::describe_transform(category, t.as_ref(), &[]);
+                eprintln!("allow_hw={hw} category={category:?} {desc}");
+                if category != MFT_CATEGORY_VIDEO_ENCODER {
+                    continue;
+                }
+                let Some(t) = t else {
+                    continue;
+                };
+                if let Ok(attrs) = t.GetAttributes() {
+                    eprintln!(
+                        "encoder: hardware_url={} async={:?}",
+                        attrs.GetItemType(&MFT_ENUM_HARDWARE_URL_Attribute).is_ok(),
+                        attrs.GetUINT32(&MF_TRANSFORM_ASYNC).ok()
+                    );
+                }
+                if let Ok(out) = t.GetOutputCurrentType(0) {
+                    eprintln!("MFT profile {:?} level {:?}",out.GetUINT32(&MF_MT_MPEG2_PROFILE),out.GetUINT32(&MF_MT_MPEG2_LEVEL));
+                }
+                if let Ok(api) = t.cast::<ICodecAPI>() {
+                    for (n, key) in [
+                        ("cabac", CODECAPI_AVEncH264CABACEnable),
+                        ("pass", CODECAPI_AVEncCommonPassStart),
+                        ("mode", CODECAPI_AVEncCommonRateControlMode),
+                        ("mean", CODECAPI_AVEncCommonMeanBitRate),
+                        ("buffer", CODECAPI_AVEncCommonBufferSize),
+                        ("quality-speed", CODECAPI_AVEncCommonQualityVsSpeed),
+                        ("low latency", CODECAPI_AVLowLatencyMode),
+                        ("B frames", CODECAPI_AVEncMPVDefaultBPictureCount),
+                    ] {
+                        let value = api.GetValue(&key).ok().and_then(|v| u32::try_from(&v).ok());
+                        let boolean = api.GetValue(&key).ok().and_then(|v| bool::try_from(&v).ok());
+                        eprintln!("{n}: {value:?} {boolean:?}");
+                    }
+                }
+            }
             Ok(Self {
                 writer,
                 stream,
@@ -444,6 +493,7 @@ fn write_trial(
     }
 }
 
+fn probe(key:&str) -> bool { std::env::var("PROBE").unwrap_or_default().contains(key) }
 /// Configure the encoder before the sink copies the AVC parameter sets.
 /// Setting CABAC afterwards leaves the MP4 header describing CAVLC.
 fn h264_options(
@@ -460,7 +510,9 @@ fn h264_options(
         .unwrap_or(1)
         .saturating_sub(1)
         .min(2);
-    let mode = if constant {
+    let mode = if probe("peak") {
+        eAVEncCommonRateControlMode_PeakConstrainedVBR
+    } else if probe("cbr") || constant {
         eAVEncCommonRateControlMode_CBR
     } else {
         eAVEncCommonRateControlMode_UnconstrainedVBR
@@ -471,10 +523,12 @@ fn h264_options(
         let mut raw = ptr::null_mut();
         PSCreateMemoryPropertyStore(&IPropertyStore::IID, &mut raw)?;
         let store = IPropertyStore::from_raw(raw);
-        let set = |fmtid, value: PROPVARIANT| store.SetValue(&PROPERTYKEY { fmtid, pid: 0 }, &value);
-        set(CODECAPI_AVEncH264CABACEnable, true.into())?;
+        let set = |fmtid, value: PROPVARIANT| store.SetValue(&PROPERTYKEY { fmtid, pid: u32::from(probe("pid")) }, &value);
+        set(CODECAPI_AVEncH264CABACEnable, (!probe("cavlc")).into())?;
+        if probe("peak") { set(CODECAPI_AVEncCommonMaxBitRate,24_000_000u32.into())?; }
+        if probe("mean") { set(CODECAPI_AVEncCommonMeanBitRate,15_000_000u32.into())?; }
         set(CODECAPI_AVEncCommonQualityVsSpeed, 100u32.into())?;
-        set(CODECAPI_AVEncMPVDefaultBPictureCount, count.into())?;
+        set(CODECAPI_AVEncMPVDefaultBPictureCount, (if probe("nob"){0} else {count}).into())?;
         set(CODECAPI_AVEncCommonRateControlMode, (mode.0 as u32).into())?;
         attrs.SetUnknown(&MF_SINK_WRITER_ENCODER_CONFIG, &store)
     }
@@ -574,6 +628,25 @@ impl Encoder for Writer {
             return self.write_video(&data);
         }
         let frame = convert_frame_cow(frame, PixelFormat::Bgra8, AlphaMode::Opaque);
+        if self.video_input == VideoInput::LimitedNv12 {
+            let stride = frame.width as usize;
+            let pixels = stride * frame.height as usize;
+            let mut data = vec![0; pixels * 3 / 2];
+            let (luma, chroma) = data.split_at_mut(pixels);
+            crate::yuv::nv12_from_bgra(
+                &frame.data,
+                stride * 4,
+                [frame.width, frame.height],
+                self.settings.color.movie_matrix(),
+                crate::yuv::Nv12 {
+                    luma,
+                    chroma,
+                    luma_stride: stride,
+                    chroma_stride: stride,
+                },
+            );
+            return self.write_video(&data);
+        }
         self.write_video(&frame.data)
     }
 
