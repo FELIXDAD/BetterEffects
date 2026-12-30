@@ -73,9 +73,15 @@ fn star_weight(p: vec2f, opacity: f32) -> f32 {
 // Neither arm reaches the corners outside both strips of half-width 0.3 radii.
 @fragment
 fn classic_star(v: Vary) -> @location(0) vec4f {
-    let size = max(1. / length(fwidth(v.local)) * 1.41421356, .001);
-    let p = v.local * size / max((size - 1.) / 2., .001);
-    if all(abs(p) >= vec2f(.3)) { discard; }
+    let width = fwidth(v.local);
+    // Each sprite extends two radii plus a pixel past the center. A strip
+    // of width 0.3 radii therefore fits inside 0.15 in local coordinates.
+    if all(abs(v.local) > vec2f(.15)) { discard; }
+    let size = max(1. / length(width) * 1.41421356, .001);
+    let kind = u32(v.brush.x);
+    let past = select(select(1., 1.75, kind >= 30u && kind <= 35u), 2., kind == 22u);
+    let radius = max((size - 1.) / past, .001);
+    let p = v.local * size / radius;
     let alpha = saturate(star_weight(p, v.color.a) * v.color.a);
     if alpha <= 0. { discard; }
     let color = select(v.color.rgb, saturate(v.color.rgb), cfg.limited != 0u);
