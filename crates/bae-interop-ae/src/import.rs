@@ -242,6 +242,7 @@ pub(crate) fn plan_for(
     let base_dir = bae_model::project::folder_of(file);
     let project_dir = options.project_dir.as_deref().map(Path::new);
     // The footage files, many at a time: a disk can be slow, or away.
+    let start = std::time::Instant::now();
     let search = crate::relink::ProjectSearch::new(base_dir, project_dir, doc);
     let assets: Vec<_> = items
         .iter()
@@ -249,6 +250,7 @@ pub(crate) fn plan_for(
         .map(|(old, tree, _)| (old, *tree))
         .collect();
     let files = search.find_all(&assets);
+    eprintln!("PROBE footage {}={:?}",assets.len(),start.elapsed());
     for ((old, tree), file) in assets.iter().zip(&files) {
         let key = tree.spec.attrs.get(bae_model::psd::LayerImage::KEY);
         if let Some(Value::Int(key)) = key.and_then(|a| a.value.as_ref())
