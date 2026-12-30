@@ -1,6 +1,6 @@
 //! File ▸ Interpret Footage ▸ Main (AE: Cmd/Ctrl+Alt+G): how footage items are
 //! read — alpha (ignore / straight / premultiplied with a matte color), frame
-//! rate (the file's or an assumed one), pixel aspect ratio, loop count and
+//! rate (the file's or an assumed one), start timecode, pixel aspect ratio, loop count and
 //! whether the pixels are linear light.
 //! `footage.interpret` changes the selected items in one undo step.
 
@@ -67,6 +67,12 @@ pub struct InterpretFootageParams {
     /// name alone; empty: the one the configuration gives the file.
     #[serde(default)]
     pub color_space: Option<String>,
+    /// Override the first displayed frame without slipping the picture.
+    #[serde(default)]
+    pub start_frame: Option<u32>,
+    /// Restore the timecode read from the file.
+    #[serde(default)]
+    pub use_file_timecode: bool,
     /// Assume this frame rate (fps); see `use_file_frame_rate`.
     #[serde(default)]
     pub frame_rate: Option<f64>,
@@ -146,6 +152,15 @@ impl Command for InterpretFootage {
             }
             let current_rate = view.value("frame_rate").cloned();
             let file_rate = view.value(FILE_FRAME_RATE).cloned();
+            if !bae_model::asset::is_still(&view) {
+                if p.use_file_timecode && view.value("timecode:override").is_some() {
+                    tx.clear_attr(item, "timecode:override")?;
+                } else if !p.use_file_timecode
+                    && let Some(n) = p.start_frame
+                {
+                    set(tx, item, "timecode:override", Value::Int(i64::from(n)))?;
+                }
+            }
             if let Some(a) = &p.alpha_mode {
                 set(tx, item, "alpha_mode", Value::Enum(a.clone()))?;
             }

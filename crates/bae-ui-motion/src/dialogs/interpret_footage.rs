@@ -2,7 +2,7 @@
 //! the Project panel's Interpret Footage button) for the selected footage.
 //! Main Options: Alpha, Frame Rate, Start Timecode, Fields and Pulldown, Other
 //! Options; Color. Alpha (Invert Alpha, Guess), frame rate, pixel aspect
-//! ratio, loop, Interpret As Linear Light and, with OCIO, the color space of the
+//! ratio, start timecode, loop, Interpret As Linear Light and, with OCIO, the color space of the
 //! file are editable and go to
 //! `footage.interpret` (one undo step); AE's other settings are shown at
 //! their defaults, greyed.
@@ -44,6 +44,11 @@ pub struct InterpretFootage {
     file_fps: f64,
     assume: bool,
     fps: f64,
+    file_start: i64,
+    start: i64,
+    override_start: bool,
+    drop_frame: bool,
+    timed: bool,
     pixel_aspect: f64,
     loops: f64,
     /// AE greys Loop out for still pictures.
@@ -117,7 +122,17 @@ impl InterpretFootage {
         };
         let fps = fps_of(get("frame_rate")).unwrap_or(30.0);
         let file_fps = fps_of(get(bae_motion::interpret::FILE_FRAME_RATE));
+        let frame = |name| get(name).and_then(|v| v.as_f64()).map(|n| n as i64);
+        let file_start = frame("timecode:start_frame").unwrap_or(0);
+        let edited = frame("timecode:override");
         Some(InterpretFootage {
+            file_start,
+            start: edited.unwrap_or(file_start),
+            override_start: edited.is_some(),
+            drop_frame: get("timecode:drop_frame")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            timed: !bae_model::asset::is_still(&view),
             name: bae_motion::query::display_name_of(stage, first),
             items,
             tab: 0,
@@ -156,6 +171,13 @@ impl InterpretFootage {
             "pixel_aspect": self.pixel_aspect,
             "loop_count": self.loops.round().max(1.0) as i64,
         });
+        if self.timed {
+            if self.override_start {
+                params["start_frame"] = json!(self.start);
+            } else {
+                params["use_file_timecode"] = json!(true);
+            }
+        }
         if let Some(ocio) = &self.ocio {
             params["color_space"] = json!(ocio.space);
         }
@@ -370,12 +392,41 @@ impl InterpretFootage {
         ]
         .map(tr);
         let column = dialog::widest(ui, &labels);
-        dialog::enabled_ui(ui, false, |ui| {
+        dialog::enabled_ui(ui, self.timed, |ui| {
             dialog::group(ui, tr("Start Timecode"), |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                let _ = bae_ui::widgets::radio(ui, true, tr("Use Source Timecode from File:"));
-                let _ = bae_ui::widgets::radio(ui, false, tr("Override Start Timecode:"));
+                let file = tr("Use Source Timecode from File:");
+                let edit = tr("Override Start Timecode:");
+                let x = dialog::widest(ui, &[file, edit]) + 32.;
+                let fps = if self.assume { self.fps } else { self.file_fps };
+                dialog::line(ui, dialog::CONTROL_H, |ui| {
+                    bae_ui::widgets::radio_value(ui, &mut self.override_start, false, file);
+                    dialog::at_x(ui, x);
+                    ui.label(
+                        bae_ui::widgets::TimeFormat::timecode_drop(self.file_fps, self.drop_frame)
+                            .format(self.file_start),
+                    );
+                });
+                dialog::line(ui, dialog::CONTROL_H, |ui| {
+                    bae_ui::widgets::radio_value(ui, &mut self.override_start, true, edit);
+                    dialog::at_x(ui, x);
+                    let before = self.start;
+                    fields::timecode_edit(
+                        ui,
+                        id.with("start"),
+                        &mut self.start,
+                        fps,
+                        self.drop_frame,
+                        (0, i64::from(u32::MAX)),
+                        edit,
+                    );
+                    if before != self.start {
+                        self.override_start = true;
+                    }
+                });
             });
+        });
+        dialog::enabled_ui(ui, false, |ui| {
             dialog::group(ui, tr("Fields and Pulldown"), |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 dialog::row(ui, column, labels[0], |ui| {
@@ -491,6 +542,50 @@ mod tests {
             .output;
         let item = PrimPath::new(out["items"][0].as_str().unwrap()).unwrap();
         (stage, reg, author, item)
+    }
+
+    #[test]
+    fn override_timecode_keeps_the_file_start_and_undo_restores_the_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut stage, reg, author, item) = imported(dir.path());
+        let params = |stage: &Stage| {
+            InterpretFootage::new(stage, std::slice::from_ref(&item))
+                .unwrap()
+                .settings()
+        };
+        assert!(params(&stage).get("use_file_timecode").is_none());
+        for (attr, value) in [
+            ("kind", Value::Enum("sequence".into())),
+            (
+                "frame_rate",
+                Value::FrameRate(bae_model::FrameRate::from_fps(25.)),
+            ),
+            ("timecode:start_frame", Value::Int(90000)),
+        ] {
+            reg.execute(
+                &mut stage,
+                &author,
+                "attr.set",
+                json!({"path":item,"attr":attr,"value":value}),
+            )
+            .unwrap();
+        }
+        let apply = |stage: &mut Stage, mut p: serde_json::Value| {
+            p["items"] = json!([item]);
+            reg.execute(stage, &author, "footage.interpret", p).unwrap();
+        };
+        apply(&mut stage, json!({"start_frame":48}));
+        assert_eq!(params(&stage)["start_frame"], 48);
+        assert_eq!(
+            stage.prim(&item).unwrap().value("timecode:start_frame"),
+            Some(&Value::Int(90000))
+        );
+        apply(&mut stage, json!({"use_file_timecode":true}));
+        assert_eq!(params(&stage)["use_file_timecode"], true);
+        stage.undo(&author).unwrap();
+        assert_eq!(params(&stage)["start_frame"], 48);
+        let df = bae_ui::widgets::TimeFormat::timecode_drop(30000. / 1001., true);
+        assert_eq!(df.format(df.parse("10000").unwrap()), "0;00;59;28");
     }
 
     /// Invert Alpha shows the item's setting and goes to the command; with
