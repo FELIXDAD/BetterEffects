@@ -1,0 +1,18 @@
+    Updating crates.io index
+error: unused import: `super::*`
+   --> crates/bae-gpu/src/memory.rs:237:9
+    |
+237 |     use super::*;
+    |         ^^^^^^^^
+    |
+    = note: `-D unused-imports` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(unused_imports)]`
+
+error: unused imports: `Level`, `Limits`, and `Machine`
+   --> crates/bae-gpu/src/memory.rs:238:24
+    |
+238 |     use crate::level::{Level, Limits, Machine};
+    |                        ^^^^^  ^^^^^^  ^^^^^^^
+
+error: could not compile `bae-gpu` (lib test) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...

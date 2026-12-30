@@ -1,0 +1,45 @@
+mac: of f4d092959640d4ca33d439717a181a34305ec290 (Merge fix/adjustment-edges into try/0211c (#2934: Motion Tile before a transform), 02:27 UTC
+RED 101 471s clippy
+error: unused import: `super::*`
+   --> crates/bae-gpu/src/memory.rs:237:9
+    |
+237 |     use super::*;
+    |         ^^^^^^^^
+    |
+    = note: `-D unused-imports` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(unused_imports)]`
+
+error: unused imports: `Level`, `Limits`, and `Machine`
+   --> crates/bae-gpu/src/memory.rs:238:24
+    |
+238 |     use crate::level::{Level, Limits, Machine};
+    |                        ^^^^^  ^^^^^^  ^^^^^^^
+
+error: could not compile `bae-gpu` (lib test) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+ok 333s  -p bae-script: 147 passed, 0 failed, 1 ignored
+ok 48s  -p bae-platform: 56 passed, 0 failed, 1 ignored
+ok 124s  -p bae-aex-host --lib: 102 passed, 0 failed, 1 ignored
+ok 232s  -p bae-aex --lib: 89 passed, 0 failed, 4 ignored
+ok 58s  -p bae-plugin: 84 passed, 0 failed, 2 ignored
+ok 330s  -p bae-media: 334 passed, 0 failed, 27 ignored
+ok 26s  -p bae-aex-runner --examples: 0 passed, 0 failed, 0 ignored
+ok 12s  -p bae-aex-runner --lib: 188 passed, 0 failed, 3 ignored
+ok 36s  -p bae-aex-runner --test asleep: 1 passed, 0 failed, 0 ignored
+ok 197s  -p bae-ui --lib: 220 passed, 0 failed, 0 ignored
+RED 101 403s  -p bae-ui-motion --lib: 1172 passed, 1 failed, 21 ignored
+test viewer::tests::type_tool::the_axes_of_a_variable_font_are_set_in_the_character_panel ... FAILED
+test viewer::tests::type_tool::the_text_menu_converts_point_and_paragraph_text ... ok
+test viewer::tests::type_tool::the_text_menu_sets_the_writing_direction ... ok
+test viewer::tests::type_tool::type_selection_drags_and_extends_by_character_then_styles_once ... ok
+thread 'viewer::tests::type_tool::the_axes_of_a_variable_font_are_set_in_the_character_panel' (152280) panicked at crates/bae-ui-motion/src/viewer/tests/type_tool.rs:1388:5:
+assertion `left == right` failed: []
+  left: 0
+ right: 1
+test result: FAILED. 1172 passed; 1 failed; 21 ignored; 0 measured; 0 filtered out; finished in 114.89s
+
+error: test failed, to rerun pass `-p bae-ui-motion --lib`
+error: 1 target failed:
+    `-p bae-ui-motion --lib`
+ok 1152s  -p bae-shell --lib: 739 passed, 0 failed, 20 ignored
+mac: done, 57 minutes, 03:24 UTC
