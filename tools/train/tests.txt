@@ -1,0 +1,1 @@
+l | -p bae-model --test every_released_version
