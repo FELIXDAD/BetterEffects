@@ -65,7 +65,6 @@ out_flags	PF_OutFlag_SEQUENCE_DATA_NEEDS_FLATTENING	nothing	不看也对：BAE �
 out_flags	PF_OutFlag_PiPL_OVERRIDES_OUTDATA_OUTFLAGS	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags2	PF_OutFlag2_DOESNT_NEED_EMPTY_PIXELS	nothing	读了没用上，只影响快慢
 out_flags2	PF_OutFlag2_PRESERVES_FULLY_OPAQUE_PIXELS	nothing	读了没用上，只影响快慢
-out_flags2	PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING	pretends	读了没用上：没有 DirectX 12
 out_flags2	PF_OutFlag2_I_AM_THREADSAFE	nothing	停用的，或者只给 Premiere
 out_flags2	PF_OutFlag2_AE13_5_THREADSAFE	nothing	停用的，或者只给 Premiere
 out_flags2	PF_OutFlag2_CAN_COMBINE_WITH_DESTINATION	nothing	停用的，或者只给 Premiere
@@ -77,7 +76,7 @@ arbitrary data function	PF_Arbitrary_NEW_FUNC	part	不问，按压平的字节�
 arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	none	不问：复制成文字时没有这个参数
 arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	不问：复制成文字时没有这个参数
 arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	不问：复制成文字时没有这个参数
-parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	pretends	读了没用上（Premiere 用）
+parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	part	保留标志，同一普通层的图层参数取图不受该标志影响。其他素材未测
 parameter flag	PF_ParamFlag_unused1	nothing	
 parameter type	PF_Param_CUSTOM	none	停用的
 parameter UI flag	PF_PUI_RADIO_BUTTON	part	认，但画成下拉菜单

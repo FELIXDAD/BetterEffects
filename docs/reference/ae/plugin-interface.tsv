@@ -1110,7 +1110,7 @@
 参数标志	PF_ParamFlag		PF_ParamFlag_SUPERVISE	做了			有	
 参数标志	PF_ParamFlag		PF_ParamFlag_START_COLLAPSED	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_USE_VALUE_FOR_OLD_PROJECTS	做了				
-参数标志	PF_ParamFlag		PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	假装成功	读了没用上（Premiere 用）			
+参数标志	PF_ParamFlag		PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	一半	保留标志，同一普通层的图层参数取图不受该标志影响。其他素材未测		有	量过
 参数标志	PF_ParamFlag		PF_ParamFlag_EXCLUDE_FROM_HAVE_INPUTS_CHANGED	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_SKIP_REVEAL_WHEN_UNHIDDEN	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_unused1	做了				
@@ -1181,7 +1181,7 @@
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_GPU_RENDER_F32	做了				
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_THREADED_RENDERING	做了				
 输出标志	PF_OutFlag2		PF_OutFlag2_MUTABLE_RENDER_SEQUENCE_DATA_SLOWER	做了				
-输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING	假装成功	读了没用上：没有 DirectX 12			
+输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING	做了			有	
 输入标志	PF_InFlag		PF_InFlag_PROJECT_IS_RENDER_ONLY	做了				量过
 事件	PF_Event		PF_Event_NEW_CONTEXT	做了			有	
 事件	PF_Event		PF_Event_ACTIVATE	做了			有	
