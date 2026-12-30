@@ -1,0 +1,34 @@
+OF f9e973866c88d1717c64ac919913bb2de640ad17
+vec eda304ee8d0550ee3e73fd5127f39df2efd507d4
+tests EXIT 0
+total 53776
+drwxr-xr-x 2 runner runner    4096 Dec 30 02:43 .
+drwxr-xr-x 3 runner runner    4096 Dec 30 02:43 ..
+-rwxr-xr-x 1 runner runner 1269404 Dec 30 02:43 ae_layouts.xz
+-rwxr-xr-x 1 runner runner 1246408 Dec 30 02:43 ae_styles.xz
+-rwxr-xr-x 1 runner runner 1582076 Dec 30 02:43 animators.xz
+-rwxr-xr-x 1 runner runner 2222000 Dec 30 02:43 cpu-2.xz
+-rwxr-xr-x 1 runner runner 3000768 Dec 30 02:43 cpu.xz
+-rwxr-xr-x 1 runner runner 2076984 Dec 30 02:43 cuts.xz
+-rwxr-xr-x 1 runner runner  459940 Dec 30 02:43 direction.xz
+-rwxr-xr-x 1 runner runner 8956040 Dec 30 02:43 effect_parts.xz
+-rwxr-xr-x 1 runner runner 4520460 Dec 30 02:43 evaluated.xz
+-rwxr-xr-x 1 runner runner 1362596 Dec 30 02:43 font_fallback.xz
+-rwxr-xr-x 1 runner runner  452792 Dec 30 02:43 fonts_later.xz
+-rwxr-xr-x 1 runner runner 2287492 Dec 30 02:43 gpu-2.xz
+-rwxr-xr-x 1 runner runner 6772452 Dec 30 02:43 gpu.xz
+-rwxr-xr-x 1 runner runner 3511916 Dec 30 02:43 graph.xz
+-rwxr-xr-x 1 runner runner 1571944 Dec 30 02:43 layout.xz
+-rwxr-xr-x 1 runner runner 1217204 Dec 30 02:43 named_instances.xz
+-rwxr-xr-x 1 runner runner  275540 Dec 30 02:43 package.xz
+-rwxr-xr-x 1 runner runner 5953132 Dec 30 02:43 plug_in_ink.xz
+-rwxr-xr-x 1 runner runner  849236 Dec 30 02:43 shape_operators.xz
+-rwxr-xr-x 1 runner runner 1793472 Dec 30 02:43 t-lib.xz
+-rwxr-xr-x 1 runner runner 3631668 Dec 30 02:43 v-lib.xz
+meas a8cdc018c79f9c6eebffe39e6f012f836c363f6d EXIT 0
+total 19764
+drwxr-xr-x 2 runner runner     4096 Dec 30 02:51 .
+drwxr-xr-x 4 runner runner     4096 Dec 30 02:51 ..
+-rwxr-xr-x 1 runner runner  1009456 Dec 30 02:51 bae-aex-runner.xz
+-rwxr-xr-x 1 runner runner 19218328 Dec 30 02:51 bae.xz
+DONE
