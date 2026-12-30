@@ -91,6 +91,7 @@ pub struct LayerPanel {
     puppet: crate::viewer::puppet_tool::PuppetState,
     /// The masks: drawn, and their points moved, here too (AE).
     masks: crate::viewer::layer_masks::LayerMasks,
+    anchor: crate::viewer::motion_path::MotionPathState,
     /// The layer with all its masks, the view of it and its magnification, as last
     /// drawn: what a key moves or deletes.
     masked: Option<(EvaluatedComp, View, f32)>,
@@ -572,6 +573,7 @@ impl Panel for LayerPanel {
             }
             let pictured = Some((session.lock().project, layer.clone()));
             if self.pictured != pictured {
+                self.anchor.clear();
                 self.pictured = pictured;
                 if let Some(g) = &mut self.gpu {
                     g.blank();
@@ -667,6 +669,26 @@ impl Panel for LayerPanel {
             }
             // The masks. A tool that makes one goes to their view.
             let tool = crate::tools::shared(cx.resources).lock().current();
+            if self.show == Show::AnchorPath && !effect_view && !panning && !guide_busy {
+                let prefs = crate::viewer::prefs::ViewerPrefs::current(cx.resources);
+                crate::viewer::motion_path::frame(
+                    &mut self.anchor,
+                    ui,
+                    &picture,
+                    cx,
+                    &session,
+                    &info,
+                    &one,
+                    &view,
+                    tool,
+                    &clip,
+                    &prefs,
+                    &[],
+                    Some(&layer),
+                );
+            } else {
+                self.anchor.clear();
+            }
             let makes = tool.is_shape() || tool.is_pen();
             self.masked = None;
             if (show_masks || makes)

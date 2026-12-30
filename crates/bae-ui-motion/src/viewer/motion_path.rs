@@ -2,7 +2,8 @@
 //! Position is animated, the path it travels — a dot per frame (their spacing shows
 //! the speed), a square per keyframe (filled when the keyframe is selected, in sync
 //! with the Timeline) and the spatial Bezier handles. Selected puppet pins and
-//! effect points (their Timeline rows) show theirs too.
+//! effect points (their Timeline rows) show theirs too. The Layer panel can
+//! instead show just the anchor in the isolated layer’s coordinates.
 //!
 //! With the Selection tool: click a keyframe square to select the keyframe (Shift
 //! adds or removes); drag it to change that keyframe's value; drag a handle to
@@ -39,6 +40,7 @@ use crate::session::SharedSession;
 use crate::tools::Tool;
 
 const POSITION: &str = "transform:position";
+const ANCHOR: &str = "transform:anchor_point";
 /// Pick distance for squares and handles (points).
 const PICK: f32 = 6.0;
 
@@ -128,7 +130,7 @@ struct Keyed {
 impl MotionPathState {
     /// Clears transient interaction and test-drawn geometry when motion paths
     /// are suppressed (e.g. while editing mask/path points).
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.drag = None;
         self.pressed = None;
         self.on_screen.clear();
@@ -414,7 +416,11 @@ fn layer_paths(
                 spec: edited(spec, &p.prim, &p.attr, edits),
                 axes: None,
                 timing: query::key_timing(stage, &p.layer),
-                to_comp: l.effect_to_comp(),
+                to_comp: if p.attr == ANCHOR {
+                    l.world_matrix
+                } else {
+                    l.effect_to_comp()
+                },
                 color: color(&p.layer),
             });
         }
@@ -656,6 +662,7 @@ pub(crate) fn frame(
     painter: &egui::Painter,
     prefs: &ViewerPrefs,
     overrides: &[AttrOverride],
+    anchor_layer: Option<&PrimPath>,
 ) -> PathFrame {
     let mode = PathMode::current(cx.resources);
     #[cfg(test)]
@@ -676,9 +683,24 @@ pub(crate) fn frame(
     }
     let now = session.lock().time(&info.path);
     let pointer = ui.input(|i| i.pointer.interact_pos());
-    let selected_layers = session.lock().selected_layers.clone();
+    let (selected_layers, points) = if let Some(layer) = anchor_layer {
+        // A pinned Layer panel can show a layer outside the selection.
+        (
+            Vec::new(),
+            vec![Point {
+                layer: layer.clone(),
+                prim: layer.clone(),
+                attr: ANCHOR.to_owned(),
+            }],
+        )
+    } else {
+        let s = session.lock();
+        (
+            s.selected_layers.clone(),
+            selected_points(cx.stage, &s, overrides),
+        )
+    };
     let keyed = state.keyed_layers(cx.stage, &selected_layers);
-    let points = selected_points(cx.stage, &session.lock(), overrides);
     // Drag preview: live overrides (viewer layer drag, timeline scrub / key
     // preview) plus the local edit this motion-path drag would make now.
     let base = layer_paths(
@@ -806,7 +828,11 @@ pub(crate) fn frame(
         let at_cti =
             |k: &KeyRef| crate::common::key_here(cx.stage, &k.path, &k.attr, now) == Some(k.time);
         for (_, d) in &drawn {
-            if let Some((k, _)) = d.keys.iter().find(|(k, p)| near(p) && !at_cti(k)) {
+            if let Some((k, _)) = d
+                .keys
+                .iter()
+                .find(|(k, p)| near(p) && (anchor_layer.is_some() || !at_cti(k)))
+            {
                 return Some((k.clone(), None));
             }
         }
