@@ -1988,6 +1988,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn held_feather_stays_ten_pixels_wide_up_to_the_next_point() {
+        let mut path = BezierPath {
+            vertices: vec![[160., 140.], [480., 140.], [480., 310.], [160., 310.]],
+            in_tangents: vec![[0.; 2]; 4],
+            out_tangents: vec![[0.; 2]; 4],
+            closed: true,
+            feather: Vec::new(),
+        };
+        for (part, radius, hold) in [(0.25, 10., true), (0.75, 50., false)] {
+            path.feather.push(bae_model::FeatherPoint {
+                t: path.t_at_part(0, part),
+                radius,
+                hold,
+                ..Default::default()
+            });
+        }
+        let edge = |p: &BezierPath, x: f64| {
+            let mut top = f64::INFINITY;
+            for line in feather_offsets(p, &[1.]) {
+                for (a, b) in line.iter().zip(line.iter().cycle().skip(1)) {
+                    if (a.x <= x) != (b.x <= x) {
+                        top = top.min(a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x));
+                    }
+                }
+            }
+            top
+        };
+        for x in [280., 320., 360.] {
+            assert!((edge(&path, x) - 130.).abs() < 0.5);
+        }
+        path.feather[0].corner_angle = 0.5;
+        assert!((edge(&path, 320.) - 130.).abs() < 0.5);
+        path.feather[0].hold = false;
+        assert!(edge(&path, 320.) < 120.);
+    }
+
     /// The outlines of a feather band end where they meet at a corner inside, and go around it
     /// outside (AE 26.2.1); where the band is wider than the shape there is none.
     #[test]
