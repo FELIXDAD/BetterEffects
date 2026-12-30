@@ -15,6 +15,35 @@ impl bae_ui::files::FilePicker for PickOnce {
 }
 
 #[test]
+fn import_ae_failure_names_the_unreadable_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("broken.aep");
+    std::fs::write(&file, b"RIFX\0\0\0\x04Egg!").unwrap();
+    let mut h = gui();
+    h.state_mut()
+        .app
+        .insert_resource(bae_ui::files::SharedFilePicker::new(PickOnce(
+            std::sync::Arc::new(std::sync::Mutex::new(vec![file])),
+        )));
+    let id = h
+        .state()
+        .menu_items()
+        .into_iter()
+        .find(|i| i.invocation.id == "motion.file.import_file")
+        .unwrap()
+        .id;
+    assert!(h.state_mut().menu(&id));
+    settle(&mut h);
+    let alert = h.state().workspace.current_alert().expect("failed import");
+    for part in ["broken.aep", "Fold", bae_platform::VERSION] {
+        assert!(alert.message.contains(part), "{}", alert.message);
+    }
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert!(!dialog_open(&h));
+    assert!(h.state().doc.undo_state().0.is_none());
+}
+
+#[test]
 fn import_ae_project_from_the_file_menu() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../bridges/ae/examples/ae26-fixture.bae-interchange.json");
