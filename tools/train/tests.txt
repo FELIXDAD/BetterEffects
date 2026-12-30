@@ -1,0 +1,12 @@
+# limit 2400
+l | -p bae-agent --test command_schemas
+b m | -p bae-ui-motion --lib -- rectangular_templates_keep_the_legacy_library_readable queue_custom_steps_survive_template_and_duplicate queue_depth_is_per_item_and_independent_of_output paragraph_selection_handles_follow_ink_inside_the_editable_box lumetri_auto_waits_for_the_input_and_sets_six_sliders_together preserve_rgb_overrides_linear_light_until_undone recent_script_shortcut_repeats_only_the_first_available_entry animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers project_audio_tab_reads_the_stored_rate standalone_audio_formats_have_file_extensions film_and_photoshop_sequence_choices movie_formats_channels_and_names gif_is_one_silent_file unmult_white_background_menu_switches_the_level_in_one_undo_step
+b m | -p bae-effects --lib -- lumetri_tone_protects_flat_frames_and_balances_dark_and_bright_ramps
+b m | -p bae-interop-ae --lib -- preserve_rgb_on_a_kept_source_only_changes_the_flag
+b m | -p bae-model --test project -- preserve_rgb_survives_an_unrelated_edit_and_resave
+b m | -p bae-model --lib -- moving_one_sublayers_folder_keeps_the_other_sublayers_comps
+b m | -p bae-motion --lib -- project_audio_rate_
+b m | -p bae-media --test audio -- project_mix_rate_limits_bandwidth_without_changing_the_output_clock standalone_pcm_keeps_every_sample
+b | -p bae-media --lib -- h264_high_keeps_the_first_and_last_presentation_times
+b m | -p bae-effects --test simulation -- classic_ particle_world_solids_light
+b m | -p bae-effects --test ae_golden
