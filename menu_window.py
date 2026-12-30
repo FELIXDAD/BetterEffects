@@ -54,7 +54,7 @@ try:
         def find():
             return next((r for n,*r in mouse.inside(win) if n.split("\t")[0] == name), None)
         def inside(r):
-            return r and r[2] > r[0] and r[3] > r[1] and r[1] >= bounds.top and r[3] <= bounds.bottom - (12 if bounds.bottom - bounds.top > 1050 and bounds.top < 12 else 0)
+            return r and r[2] > r[0] and r[3] > r[1] and r[1] >= bounds.top and r[3] <= bounds.bottom and (r[1]+r[3])/2 < bounds.bottom-9
         pos = find()
         if not inside(pos):
             mouse.hand.go((bounds.left+40, bounds.bottom-7))
