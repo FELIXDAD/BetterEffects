@@ -1,0 +1,28 @@
+mac: of 0e346e6d3754f2ed4e79ed26c8dfffbb0439e3d2 (Merge shapes/toolbar-gradient into next/0.2.12 (#3235: gradients and blending mo), 09:22 UTC
+ok 312s clippy
+ok 444s  -p bae-render: 466 passed, 0 failed, 11 ignored
+ok 101s  -p bae-anim: 233 passed, 0 failed, 1 ignored
+ok 208s  -p bae-script: 157 passed, 0 failed, 1 ignored
+ok 23s  -p bae-cep: 47 passed, 0 failed, 0 ignored
+ok 82s  -p bae-gpu: 54 passed, 0 failed, 0 ignored
+RED 101 186s  -p bae-effects --test blur_sharpen --test huge_controls --test endless_values --test kept_pictures: 15 passed, 1 failed, 0 ignored
+test a_picture_without_room_leaves_the_effect_out ... FAILED
+test smart_blur_edge_only_keeps_full_resolution_edges_at_wide_radii ... ok
+test channel_blur_matches_independent_gaussians_with_partial_coverage ... ok
+test optics_render_an_offset_tile_and_channel_blur_preserves_other_channels ... ok
+thread 'a_picture_without_room_leaves_the_effect_out' (95191) panicked at crates/bae-effects/tests/blur_sharpen.rs:383:5:
+assertion `left == right` failed
+  left: ["/comps/room/a"]
+ right: ["Gaussian Blur"]
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.24s
+
+error: test failed, to rerun pass `-p bae-effects --test blur_sharpen`
+     Running tests/endless_values.rs (target/debug/build/bae-effects/a794aa3120586aac/out/endless_values-a794aa3120586aac)
+
+running 1 test
+error: 1 target failed:
+    `-p bae-effects --test blur_sharpen`
+ok 41s  -p bae-effects --test grown_pictures --test distort --test cc --test cc_exact --test stylize --test perspective --test spatial --test adjustment_edges --test adjustment_modes: 88 passed, 0 failed, 0 ignored
+ok 14s  -p bae-extendscript: 65 passed, 0 failed, 1 ignored
+ok 76s  -p bae-update -p bae-delta: 39 passed, 0 failed, 1 ignored
+mac: done, 24 minutes, 09:47 UTC
