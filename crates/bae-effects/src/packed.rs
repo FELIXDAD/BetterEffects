@@ -21,6 +21,13 @@ pub(crate) fn file(name: &str) -> &'static [u8] {
 
 /// [`file`] of a text.
 pub(crate) fn text(name: &str) -> &'static str {
+    if let Some(dir) = std::env::var_os("RANK_VARIANT")
+        && let Some(file @ ("bae-plugin.toml" | "shaders/rank.wgsl" | "shaders/median.wgsl" | "shaders/dust_scratches.wgsl")) = name.strip_prefix("rank-filters/")
+    {
+        println!("BENCH {file}");
+        return std::fs::read_to_string(std::path::Path::new(&dir).join(file))
+            .unwrap().leak();
+    }
     PACKAGES.text(name)
 }
 
