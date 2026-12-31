@@ -1,0 +1,57 @@
+name: train 392 UI frame
+on:
+  push:
+    branches: [tmp/train-392-ui]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: bae-x86_64-pc-windows-msvc
+          path: candidate
+          github-token: ${{ github.token }}
+          run-id: 52950054842
+      - shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 -o old.zip https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.15/BAE-0.2.15-x86_64-windows.zip
+          python -m pip install --quiet pillow
+          cp tools/windows/count_ui_392.py "$RUNNER_TEMP/count-ui.py"
+          python -u "$RUNNER_TEMP/count-ui.py" archives
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frame-392
+          path: ui-result/archive*
+          retention-days: 7
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin --no-tags --depth=1 476c34c25f81a618b5366fd034d227c3fc5a1646
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - shell: bash
+        env:
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=2 origin tmp/train-392-ui
+          python -u "$RUNNER_TEMP/count-ui.py" count
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: geometry-392
+          path: ui-result/probe*
+          retention-days: 7
