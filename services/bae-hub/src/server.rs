@@ -425,6 +425,7 @@ fn create(req: &Request, shared: &Shared) -> Reply {
     if name != id.as_str()
         && crate::private::write(&dir.join("display-name"), name.as_bytes()).is_err()
     {
+        let _ = std::fs::remove_file(dir.join("display-name"));
         let _ = std::fs::remove_dir(&dir);
         return Reply::error(500, "cannot store project name");
     }
@@ -436,6 +437,38 @@ fn projects(req: &Request, shared: &Shared) -> Reply {
         Ok(g) => g,
         Err(r) => return r,
     };
+    if req.query("compact") == Some("1") {
+        let after = req.query("after").unwrap_or_default();
+        let list = match shared
+            .registry
+            .page(after, 501, |id| grant.access_to(id).is_some())
+        {
+            Ok(list) => list,
+            Err(e) => return e.into(),
+        };
+        let projects: Vec<_> = list
+            .iter()
+            .take(500)
+            .map(|(p, modified)| {
+                let file = shared
+                    .config
+                    .projects_dir()
+                    .join(&p.id)
+                    .join("display-name");
+                let name = std::fs::symlink_metadata(&file)
+                    .ok()
+                    .filter(|m| m.is_file() && m.len() <= 255)
+                    .and_then(|_| std::fs::read_to_string(file).ok())
+                    .filter(|n| project_id(n).is_some_and(|id| id.as_str() == p.id))
+                    .unwrap_or_else(|| p.id.clone());
+                json!({"id":p.id,"name":name,"modified":modified,"peers":p.peers.len()})
+            })
+            .collect();
+        return Reply::json(
+            200,
+            json!({"projects":projects,"more": list.len()>500,"writable":grant.access==Access::Write}),
+        );
+    }
     match shared.registry.list() {
         Ok(list) => {
             let visible: Vec<_> = list
@@ -446,27 +479,6 @@ fn projects(req: &Request, shared: &Shared) -> Reply {
                         .is_some_and(|id| grant.access_to(&id).is_some())
                 })
                 .collect();
-            if req.query("compact") == Some("1") {
-                let projects: Vec<_> = visible
-                    .iter()
-                    .map(|p| {
-                        let file = shared
-                            .config
-                            .projects_dir()
-                            .join(&p.id)
-                            .join("display-name");
-                        let name = std::fs::read_to_string(file)
-                            .ok()
-                            .filter(|n| project_id(n).is_some_and(|id| id.as_str() == p.id))
-                            .unwrap_or_else(|| p.id.clone());
-                        json!({"id":p.id,"name":name})
-                    })
-                    .collect();
-                return Reply::json(
-                    200,
-                    json!({"projects":projects,"writable":grant.access==Access::Write}),
-                );
-            }
             Reply::json(200, json!({ "projects": visible }))
         }
         Err(e) => e.into(),

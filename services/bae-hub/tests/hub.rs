@@ -1050,3 +1050,22 @@ fn the_desktop_catalog_round_trips_unicode_without_overwriting() {
     assert_eq!(catalog.projects[0].name, name);
     assert_eq!(catalog.projects[0].id, created.id);
 }
+
+#[test]
+fn the_catalog_lists_more_than_one_page_without_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config(dir.path());
+    let root = cfg.projects_dir();
+    let hub = start(cfg);
+    for i in 0..501 {
+        std::fs::create_dir(root.join(format!("project{i:04}"))).unwrap();
+    }
+    let catalog = bae_sync::hub_catalog(
+        &url(hub.local_addr(), PROJECT),
+        Some(WRITE),
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    assert_eq!(catalog.projects.len(), 501);
+    assert_eq!(catalog.projects[500].id, "project0500");
+}

@@ -361,11 +361,17 @@ pub(crate) fn status_access(url: &str, token: Option<&str>, timeout: Duration) -
 pub struct HubProject {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub modified: u64,
+    #[serde(default)]
+    pub peers: usize,
 }
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct HubCatalog {
     pub projects: Vec<HubProject>,
     pub writable: bool,
+    #[serde(default)]
+    more: bool,
 }
 
 pub fn hub_catalog(
@@ -373,7 +379,49 @@ pub fn hub_catalog(
     token: Option<&str>,
     timeout: Duration,
 ) -> Result<HubCatalog, SyncError> {
-    json_reply(url, token, timeout, Some("/v1/projects?compact=1"), false)
+    let base = "/v1/projects?compact=1";
+    let mut entries: HubCatalog = json_reply(url, token, timeout, Some(base), false)?;
+    while entries.more {
+        let after = &entries
+            .projects
+            .last()
+            .ok_or_else(|| hub_err("empty page"))?
+            .id;
+        if !valid_id(after) || entries.projects.len() > 100_000 {
+            return Err(hub_err("invalid catalog"));
+        }
+        let next: HubCatalog = json_reply(
+            url,
+            token,
+            timeout,
+            Some(&format!("{base}&after={after}")),
+            false,
+        )?;
+        if next
+            .projects
+            .first()
+            .is_none_or(|p| p.id.as_str() <= after.as_str())
+        {
+            return Err(hub_err("invalid page"));
+        }
+        entries.more = next.more;
+        entries.projects.extend(next.projects);
+    }
+    if entries.projects.iter().any(|entry| !valid_id(&entry.id)) {
+        return Err(hub_err("invalid project"));
+    }
+    entries
+        .projects
+        .sort_by_key(|p| std::cmp::Reverse(p.modified));
+    Ok(entries)
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
 /// Returns 409 if the name was taken, even by a concurrent upload.
@@ -388,7 +436,11 @@ pub fn create_hub_project(
     for byte in name.bytes() {
         let _ = write!(path, "%{byte:02X}");
     }
-    json_reply(url, token, timeout, Some(&path), true)
+    let created: HubProject = json_reply(url, token, timeout, Some(&path), true)?;
+    if !valid_id(&created.id) || created.name != name.trim() {
+        return Err(hub_err("invalid project"));
+    }
+    Ok(created)
 }
 
 fn status_reply(url: &str, token: Option<&str>, timeout: Duration) -> Option<serde_json::Value> {
