@@ -36,3 +36,10 @@ with (shell/"dialogs.rs").open("a") as f:
     f.write('\n#[cfg(target_os="linux")]\npub fn in_a_window() -> bool {panic!("unexpected dialog")}\n')
 with Path("crates/bae-shell/Cargo.toml").open("a") as f:
     f.write('\n[target.\'cfg(target_os = "linux")\'.dependencies]\nlibc.workspace = true\n')
+# The candidate includes a desktop CEP test in the lib test module.
+# Expose the existing cross-platform dock accessor to test builds too.
+p = shell.parent / "ui/workspace.rs"
+s = p.read_text()
+needle = '#[cfg(any(windows, target_os = "macos"))]\n    pub fn dock_mut('
+assert s.count(needle) == 1
+p.write_text(s.replace(needle, needle.replace('any(windows', 'any(test, windows')))
