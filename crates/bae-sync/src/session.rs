@@ -1497,6 +1497,8 @@ impl SyncSession {
             let mut taken = 0;
             let mut batch: Vec<(VersionVector, Vec<u8>)> = Vec::new();
             let mut whole = 0;
+            let mut bytes = 0;
+            let mut heavy = false;
             for a in self.arrived.iter_mut().filter(|a| a.doc == doc) {
                 if retired || have.includes_vv(&a.version) {
                     a.data = UpdateParts::new(Vec::new());
@@ -1505,7 +1507,16 @@ impl SyncSession {
                 }
                 let part = match step {
                     Some(step) => {
+                        // Never reassemble a large transfer on the UI thread.
+                        // A single value bigger than the budget goes alone.
+                        if bytes > 0 && a.data.left() > UpdateParts::MAX_BYTES.saturating_sub(bytes)
+                        {
+                            heavy = true;
+                            break;
+                        }
+                        heavy = a.data.left() > UpdateParts::MAX_BYTES;
                         let (part, ops) = a.data.take(step - taken);
+                        bytes += part.len();
                         taken = (taken + ops).min(step);
                         part
                     }
@@ -1516,7 +1527,7 @@ impl SyncSession {
                     break;
                 }
                 whole += 1;
-                if step == Some(taken) {
+                if heavy || step == Some(taken) {
                     break;
                 }
             }
@@ -1545,7 +1556,7 @@ impl SyncSession {
             if let (Some(budget), Some(aimed)) = (budget, aimed) {
                 let took = began.elapsed().as_secs_f64();
                 self.import_rate = next_rate(self.import_rate, aimed, taken, took);
-                if !self.arrived.is_empty() && started.elapsed() * 2 >= budget {
+                if !self.arrived.is_empty() && (heavy || started.elapsed() * 2 >= budget) {
                     return;
                 }
             }
@@ -2104,6 +2115,38 @@ mod tests {
         assert!(!all_in(&docs, &s));
         s.finish_import(&mut docs);
         assert!(all_in(&docs, &s));
+    }
+
+    #[test]
+    fn a_budget_yields_between_large_values_even_with_few_operations() {
+        use bae_model::loro::{ExportMode, LoroDoc};
+        let source = LoroDoc::new();
+        let mut docs = MemDocs::new();
+        docs.load(key("a"), &source.export(ExportMode::Snapshot).unwrap())
+            .unwrap();
+        let mut link = Lagging::default();
+        for i in 0..3 {
+            let vv = source.oplog_vv();
+            source
+                .get_map("m")
+                .insert(&i.to_string(), text(i, 700_000))
+                .unwrap();
+            source.commit();
+            link.inbox.push_back(Message::Updates {
+                doc: key("a"),
+                version: source.oplog_vv(),
+                data: bae_model::small_blocks(source.export(ExportMode::updates(&vv)).unwrap()),
+            });
+        }
+        let mut settings = SessionConfig::new(ClientId::new("reader").unwrap());
+        settings.import_budget = Some(Duration::from_secs(60));
+        let mut session = SyncSession::new(settings);
+        for n in 1..=3 {
+            session.pump(&mut docs, &mut link).unwrap();
+            assert_eq!(docs.get(&key("a")).unwrap().get_map("m").len(), n);
+        }
+        assert!(!session.is_importing());
+        assert_eq!(docs.version(&key("a")).unwrap(), source.oplog_vv());
     }
 
     /// One import, one event for whoever listens to the document.
