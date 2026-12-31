@@ -1,0 +1,56 @@
+name: Two instances and two renderers
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: panel-3653, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers >/dev/null'
+      - run: |
+          set -eo pipefail
+          mkdir results
+          export BAE_REQUIRE_GPU=1 XDG_RUNTIME_DIR="$RUNNER_TEMP" BAE_AEX_STAGED=1 BAE_GPU_BACKEND=vulkan
+          rc=0
+          for variant in fixed old; do
+            if [[ "$variant" = old ]]; then
+              git restore --source=HEAD^2 -- . ':!.github' ':!checks'
+            fi
+            python3 checks/probe.py
+            cp checks/stack_colors.rs crates/bae-aex-runner/tests/
+            cargo build --locked -p bae-aex-runner --example takes_memory > results/$variant-example.txt 2>&1 || { tail -60 results/$variant-example.txt; exit 1; }
+            cargo test --locked -p bae-aex-runner --features bae-gpu/vulkan --test stack_colors --no-run --message-format=json-render-diagnostics > target-files.json 2>results/$variant-build.txt || { tail -80 results/$variant-build.txt; exit 1; }
+            binary=$(python3 -c 'import json;print(next(o["executable"] for o in map(json.loads,open("target-files.json")) if o.get("executable") and o["target"]["name"]=="stack_colors"))')
+            if [[ "$variant" = old ]];then rounds=1;else rounds=3;fi
+            for n in $(seq 1 "$rounds"); do
+              export BAE_HOME="$RUNNER_TEMP/home-$variant-$n" GATE_DIR="$RUNNER_TEMP/gate-$variant-$n"
+              mkdir -p "$BAE_HOME" "$GATE_DIR"
+              log=results/$variant-hand-$n.txt
+              e=0
+              timeout 95 "$binary" --test-threads=1 --nocapture > "$log" 2>&1 || e=$?
+              tail -19 "$log"
+              if [[ "$variant" = old ]]; then
+                if [[ $e != 101 ]] || ! grep -q 'output changed before readback' "$log";then rc=1;fi
+                continue
+              fi
+              if [[ "$e" != 0 ]];then rc=1;fi
+              unset GATE_DIR
+              export BAE_HOME="$RUNNER_TEMP/concurrent-$n"
+              log=results/$variant-both-$n.txt
+              timeout 160 "$binary" --test-threads=1 --nocapture > "$log" 2>&1 || rc=1
+              tail -10 "$log"
+              grep -q 'HIT .*/effects/a ' "$log" || rc=1
+              grep -q 'STACK .*/effects/a ' "$log" || rc=1
+            done
+          done
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: panel-colors, path: results/*.txt, retention-days: 3}
