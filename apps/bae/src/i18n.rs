@@ -641,10 +641,6 @@ const ZH: &[(&str, &str)] = &[
         "BAE 还在渲染“{}”。继续的话，渲染会停止。已经渲染好的部分会保留。",
     ),
     (crate::files::STOP_RENDERING, "停止渲染"),
-    (
-        "The render queue is still loading. Please save again when it opens.",
-        "渲染队列还在读取，读完后请再保存一次。",
-    ),
     ("copy", "副本"),
     // Status bar: the kind of GPU
     ("Discrete GPU", "独立显卡"),

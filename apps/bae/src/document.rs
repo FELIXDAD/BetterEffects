@@ -2907,9 +2907,7 @@ impl Document {
     /// marks the project offline; once back online and caught up, the merge
     /// of what happened meanwhile comes out to be summarized.
     pub fn pump_sync(&mut self) -> Option<SyncPump> {
-        if let Some(queues) = &mut self.queues {
-            queues.poll();
-        }
+        self.poll_queue();
         // What we make now must not meet a prim of the same name: others are
         // here, or may be while there is no link.
         let sharing = self.sharing.as_ref();
@@ -2995,10 +2993,12 @@ impl Document {
             let peers = connection.presence();
             sharing.others_here = !peers.is_empty();
             peers.iter().any(|peer| {
-                peer.state
-                    .user
-                    .as_ref()
-                    .is_some_and(|user| user != &self.author)
+                peer.client != *connection.client()
+                    || peer
+                        .state
+                        .user
+                        .as_ref()
+                        .is_some_and(|user| user != &self.author)
             })
         } else {
             false
@@ -3675,7 +3675,11 @@ impl CopyJob {
         let mut contents;
         let data = if let Some(queue) = &self.1 {
             contents = self.0.clone();
-            queue.apply(&mut contents, target.parent().unwrap_or(Path::new("")))?;
+            queue.apply(
+                &mut contents,
+                target.parent().unwrap_or(Path::new("")),
+                target,
+            );
             &contents
         } else {
             &self.0
