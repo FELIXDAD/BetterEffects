@@ -1,0 +1,56 @@
+name: User preset drags, keys and FFX
+on:
+  push:
+    branches: [tmp/feedback-user-presets-2]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 12
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+      - name: Before dragging group headings and keys
+        run: |
+          set -eo pipefail
+          out="$RUNNER_TEMP/results"
+          trap 'git restore --source=HEAD -- apps crates' EXIT
+          git restore --source=44c7c1f5bf1 -- apps crates
+          if cargo test --locked -p bae-ui-motion --lib -- preset_drag_ animate_text_adds_an_animator --nocapture --test-threads=1 2>&1 | tee "$out/old.log" | tail -65; then exit 1;fi
+          grep -E 'preset_drag_.*FAILED' "$out/old.log"
+      - name: After dragging, selected rows, round trips and normal movement
+        if: always()
+        run: |
+          set -eo pipefail
+          out="$RUNNER_TEMP/results"
+          cargo test --locked -p bae-ui-motion --lib -- preset_drag_ animate_text_adds_an_animator what_is_selected_or_dragged first_drag_frame_moves shift_snaps_a_dragged alt_drag_scales drag_feedback presets_out_of_sight --nocapture --test-threads=1 2>&1 | tee "$out/drag.log" | tail -90
+          cargo test --locked -p bae-motion --test ffx saved_presets_bring 2>&1 | tee "$out/ffx.log" | tail -35
+      - name: Lint the changed crates
+        if: always()
+        run: |
+          set -o pipefail
+          cargo clippy --locked -p bae-aex-host -p bae-ui-motion --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/lint.log" | tail -100
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-checks
+          path: ${{ runner.temp }}/results
+          retention-days: 4
