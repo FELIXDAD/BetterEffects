@@ -201,6 +201,19 @@ impl VideoCodec {
     }
 }
 
+/// A confirmed output in a render queue job. Never part of a preset.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueuedWriter {
+    /// Queue item ID.
+    pub id: u64,
+    /// Zero-based index of this module within the item.
+    pub index: usize,
+    /// Number of modules on the item.
+    pub count: usize,
+    /// User-facing destination, distinct from the writable staging file.
+    pub path: PathBuf,
+}
+
 /// A persistent writer choice. A suffix can be shared by multiple modules.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriterSettings {
@@ -211,6 +224,9 @@ pub struct WriterSettings {
     /// Composition poster time, in flicks.
     #[serde(default)]
     pub poster: bae_model::Time,
+    /// Only present when rendering from a queue.
+    #[serde(skip)]
+    pub queue: Option<QueuedWriter>,
     /// Composition time display mode.
     #[serde(default)]
     pub drop_frame: bool,

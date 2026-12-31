@@ -325,6 +325,12 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
         .into(),
     );
     s.start_number = 37;
+    s.writer.as_mut().unwrap().queue = Some(bae_media::export::QueuedWriter {
+        id: 57,
+        index: 1,
+        count: 2,
+        path: folder.join("confirmed.b3o"),
+    });
     s.pixel_aspect = bae_media::PixelAspect { num: 4, den: 3 };
     s.frame_rate = FrameRate::FPS_23_976;
     s.frames = Some(1);

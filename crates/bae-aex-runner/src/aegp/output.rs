@@ -55,6 +55,7 @@ struct State {
     size: [i32; 2],
     fps: i32,
     timing: MovieTiming,
+    queue: Option<std::sync::Arc<bae_aex_host::ipc::MovieQueue>>,
     icc: Option<std::sync::Arc<[u8]>>,
     cicp: Option<[u8; 4]>,
     aspect: ae::A_Ratio,
@@ -90,6 +91,7 @@ impl Spec {
             fps,
             timing,
             aspect: ae::A_Ratio { num: 1, den: 1 },
+            queue: None,
             icc: None,
             cicp: None,
             field: super::progressive(),
@@ -131,6 +133,19 @@ impl Spec {
 
     pub(crate) fn accepts(&self, s: bae_aex_host::ipc::MovieSound) -> bool {
         live()[&self.0].sound == s.into()
+    }
+
+    pub(crate) fn confirm(
+        &self,
+        queue: Option<bae_aex_host::ipc::MovieQueue>,
+    ) -> Result<(), String> {
+        if let Some(q) = queue {
+            if q.index >= q.count || q.count > i32::MAX as usize || q.id > i64::MAX as u64 {
+                return Err("invalid AEIO queue module".into());
+            }
+            live().get_mut(&self.0).unwrap().queue = Some(std::sync::Arc::new(q));
+        }
+        Ok(())
     }
 
     pub(crate) fn set_color(&self, cicp: Option<[u8; 4]>, icc: Vec<u8>) -> Result<(), String> {
@@ -379,6 +394,31 @@ fn spec_time(mut ticks: i128, mut scale: u32) -> Option<ae::A_Time> {
     })
 }
 
+pub(super) fn queued(id: i64) -> Option<std::sync::Arc<bae_aex_host::ipc::MovieQueue>> {
+    live()
+        .values()
+        .filter_map(|s| s.queue.as_ref())
+        .find(|q| q.id == id as u64)
+        .cloned()
+}
+
+unsafe extern "C" fn output_module(
+    h: Handle,
+    item: *mut ae::AEGP_RQItemRefH,
+    module: *mut ae::AEGP_OutputModuleRefH,
+) -> Err {
+    // SAFETY: two distinct writable handles. An editor or stand-alone
+    // export has no confirmed item and must not yield either reference.
+    let (Some(item), Some(module)) = (unsafe { (fresh(item), fresh(module)) }) else {
+        return bad();
+    };
+    let Some(queue) = live().get(&(h as usize)).and_then(|s| s.queue.clone()) else {
+        return bad();
+    };
+    (*item, *module) = super::queue::references(queue.id as i64, queue.index);
+    ok()
+}
+
 getter!(embed, ae::A_Boolean, |s| s.icc.is_some().into());
 
 unsafe extern "C" fn profile(
@@ -480,6 +520,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_SetOutSpecSoundSampleSize", set_bytes, i16),
         f!("AEGP_GetOutSpecSoundChannels", channels, *mut i16),
         f!("AEGP_SetOutSpecSoundChannels", set_channels, i16),
+        f!("AEGP_GetOutSpecOutputModule",output_module,*mut ae::AEGP_RQItemRefH,*mut ae::AEGP_OutputModuleRefH),
         f!("AEGP_GetOutSpecShouldEmbedICCProfile",embed,*mut ae::A_Boolean),
         ("AEGP_GetNewOutSpecColorProfile", slot!(profile,unsafe extern "C" fn(ae::AEGP_PluginID,Handle,*mut ae::AEGP_ColorProfileP)->Err)),
         f!("AEGP_GetOutSpecColorSpaceAsCICPIfCompatible",codes,*mut i32,*mut i32,*mut i32,*mut i32,*mut u8),
@@ -503,6 +544,48 @@ mod tests {
     use super::*;
     use bae_model::FrameRate;
     use std::ptr::null_mut;
+
+    #[test]
+    fn only_a_confirmed_spec_provides_queue_references() {
+        let spec = Spec::new(
+            "temporary",
+            [1; 2],
+            24 << 16,
+            MovieTiming {
+                first: 0,
+                rate: FrameRate::FPS_24,
+            },
+            null_mut(),
+        );
+        let (mut item, mut module) = (null_mut(), null_mut());
+        // SAFETY: both returned references are opaque; all result slots are local.
+        unsafe {
+            assert_ne!(output_module(spec.handle(), &mut item, &mut module), 0);
+            assert!(item.is_null() && module.is_null());
+            let queue = |index| {
+                Some(bae_aex_host::ipc::MovieQueue {
+                    id: 123456,
+                    index,
+                    count: 2,
+                    path: "original.b3o".into(),
+                })
+            };
+            assert!(spec.confirm(queue(2)).is_err());
+            spec.confirm(queue(1)).unwrap();
+            let copy = spec.render_copy(null_mut());
+            assert_eq!(output_module(spec.handle(), &mut item, &mut module), 0);
+            assert!(!item.is_null() && !module.is_null());
+            let first = (item, module);
+            drop(spec);
+            assert_eq!(output_module(copy.handle(), &mut item, &mut module), 0);
+            assert_eq!(first, (item, module));
+            let stale = copy.handle();
+            drop(copy);
+            assert!(queued(123456).is_none());
+            assert_ne!(output_module(stale, &mut item, &mut module), 0);
+            assert!(item.is_null() && module.is_null());
+        }
+    }
 
     #[test]
     fn each_profile_outlives_the_movie_and_unavailable_codes_have_no_claim() {

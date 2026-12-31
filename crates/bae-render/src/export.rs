@@ -1667,6 +1667,9 @@ pub struct ExportSettings {
     pub format: ExportFormat,
     /// Private flattened data for the selected movie module.
     pub writer_options: Vec<u8>,
+    /// Confirmed module identity, absent for unqueued output.
+    #[cfg(feature = "media")]
+    pub writer_queue: Option<Box<bae_media::export::QueuedWriter>>,
     /// Output file; for sequences a pattern whose first run of `#` in the file
     /// name is the frame number (`out_####.png`, AE's `out_[####].png`), else
     /// `_####` is added.
@@ -1884,6 +1887,8 @@ impl ExportSettings {
         Self {
             format,
             writer_options: Vec::new(),
+            #[cfg(feature = "media")]
+            writer_queue: None,
             path: path.into(),
             compression: None,
             bits: None,
@@ -2189,6 +2194,7 @@ fn encode_settings(
         encode.writer = Some(Box::new(bae_media::export::WriterSettings {
             id: key.writer().id().into(),
             options: settings.writer_options.clone(),
+            queue: settings.writer_queue.as_deref().cloned(),
             ..Default::default()
         }));
     }

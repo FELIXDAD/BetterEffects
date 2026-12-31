@@ -92,6 +92,14 @@ impl Writer {
                 ]
             }),
             icc: s.color.icc_profile.as_deref().unwrap_or_default().to_vec(),
+            queue: s.writer.as_ref().and_then(|w| w.queue.as_ref()).map(|q| {
+                bae_aex_host::ipc::MovieQueue {
+                    id: q.id,
+                    index: q.index,
+                    count: q.count,
+                    path: q.path.clone(),
+                }
+            }),
             picture: bae_aex_host::ipc::MoviePicture {
                 aspect: Some([s.pixel_aspect.num, s.pixel_aspect.den]),
                 poster: s.writer.as_ref().map(|w| w.poster).unwrap_or_default(),

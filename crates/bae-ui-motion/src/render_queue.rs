@@ -2223,10 +2223,19 @@ pub(crate) fn render_job(
     let destinations = job
         .outputs
         .iter()
-        .map(|o| {
+        .enumerate()
+        .map(|(index, o)| {
             let path = output_path(Path::new(&o.output), o.format, &info.name)?;
             let mut settings =
                 export_settings(o, path.clone(), job.render_threads, job.audio_block);
+            if matches!(o.format, ExportFormat::Installed(_)) {
+                settings.writer_queue = Some(Box::new(bae_media::export::QueuedWriter {
+                    id: job.id,
+                    index,
+                    count: job.outputs.len(),
+                    path: path.clone(),
+                }));
+            }
             settings.grid = grid;
             settings.hardware_prores = job.hardware_prores;
             settings.segment_bytes = job.movie_segment_bytes;

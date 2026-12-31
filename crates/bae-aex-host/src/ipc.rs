@@ -1784,6 +1784,19 @@ pub struct MoviePicture {
     pub drop_frame: bool,
 }
 
+/// Confirmed output identity. Does not grant access to any sibling path.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MovieQueue {
+    /// Queue item ID.
+    pub id: u64,
+    /// Index within the item's outputs.
+    pub index: usize,
+    /// Total number of modules.
+    pub count: usize,
+    /// Confirmed user selection, independent of temporary file names.
+    pub path: PathBuf,
+}
+
 /// Plain settings shared by the separate editor and encoder processes.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MovieSpec {
@@ -1800,6 +1813,9 @@ pub struct MovieSpec {
     /// Display metadata shared by both specs.
     #[serde(default)]
     pub picture: MoviePicture,
+    /// Present only on queue exports.
+    #[serde(default)]
+    pub queue: Option<MovieQueue>,
     /// Optional RGB output code points including full-range flag.
     #[serde(default)]
     pub cicp: Option<[u8; 4]>,
