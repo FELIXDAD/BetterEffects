@@ -530,7 +530,8 @@ pub fn processes() -> Vec<(u32, String)> {
     };
     let bae = BAE.lock();
     let all = bae.residents.iter();
-    all.map(|(_, path, r)| (r.process(), named(path))).collect()
+    all.map(|(_, path, _, r)| (r.process(), named(path)))
+        .collect()
 }
 
 /// What starting one takes.
