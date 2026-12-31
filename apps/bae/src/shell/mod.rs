@@ -792,9 +792,14 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         }
     });
     if let Some(folders) = folders.clone() {
+        let refresh_presets = bae_ui_motion::presets_changed(app.resources());
         prefs.subscribe(move |p| {
             let now = crate::folders::added(p);
-            if now != bae_aex::added_folders() {
+            let changed = bae_aex::prefer_ae(p.str(bae_prefs::keys::AE_VERSION));
+            if changed {
+                refresh_presets();
+            }
+            if changed || now != bae_aex::added_folders() {
                 folders.search(now);
             }
         });
