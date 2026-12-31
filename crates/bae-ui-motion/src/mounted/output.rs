@@ -21,6 +21,8 @@ pub(super) struct Question {
 }
 
 impl Mounted {
+    pub fn prepare_saved(&self, _stage: &Stage, _range: RenderSpan, _files: &mut AssetFiles) {}
+
     pub(crate) fn check(&self, interactive: bool) -> Check {
         Check(self.0.clone(), interactive)
     }
@@ -256,6 +258,11 @@ fn clearing_from_another_window_keeps_every_frame_until_both_exports_finish() {
     check_original("clear");
 }
 
+#[test]
+fn command_line_render_uses_only_this_network_and_its_remembered_export_choice() {
+    check_original("cli");
+}
+
 #[cfg(test)]
 fn check_original(case: &str) {
     use bae_model::{AssetFile, AuthorId, CommandRegistry, PrimPath, Time};
@@ -304,6 +311,48 @@ fn check_original(case: &str) {
         s.profile = root.join("profile");
         s.policy.mode = Mode::Remote;
         s.choice.role = Role::Edit;
+    }
+    if case == "cli" {
+        let span = (
+            PrimPath::new("/Film").unwrap(),
+            Time::ZERO,
+            Time::from_seconds(1.),
+        );
+        let item = stage.prim(&PrimPath::new("/Card").unwrap()).unwrap();
+        for (network, role, mode, expected) in [
+            ("other", Role::Export, Mode::Remote, false),
+            ("test", Role::Edit, Mode::Remote, false),
+            ("test", Role::Export, Mode::Local, false),
+            ("test", Role::Export, Mode::Remote, true),
+        ] {
+            let mount = Mounted::new(
+                &root.join("Film.bae"),
+                &bae_platform::AppDirs::under_root(root),
+                || ("test".into(), false),
+            );
+            let profile = mount.0.settings.join(key(network.as_bytes()));
+            save(
+                &profile,
+                Policy {
+                    mode,
+                    role,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let mut files = AssetFiles::new(None);
+            mount.prepare_saved(&stage, span.clone(), &mut files);
+            assert_eq!(
+                files
+                    .file(&item)
+                    .unwrap()
+                    .unwrap()
+                    .starts_with(&mount.0.cache),
+                expected
+            );
+            assert!(mount.0.state.lock().output.is_none());
+        }
+        return;
     }
     if case == "clear" {
         commands
