@@ -404,7 +404,7 @@ impl Selection {
                         .cloned()
                 })
                 .is_some_and(|r| !r.is_root() && cx.stage.has_prim(&r));
-            resp.context_menu(|ui| {
+            bae_ui::native_menu::context_menu(resp, &mut |ui| {
                 let light = query::comp_layers(cx.stage, &comp.path)
                     .iter()
                     .any(|l| query::layer_kind(cx.stage, l).as_deref() == Some("light"));

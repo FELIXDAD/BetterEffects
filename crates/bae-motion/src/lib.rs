@@ -389,9 +389,11 @@ impl AppModule for MotionModule {
     fn build(&self, app: &mut AppBuilder) {
         let owner = app.current_owner();
         let defs = app.registry::<bae_model::EffectDef>();
+        let (effects, import) = effect::commands_with_import(defs);
+        app.insert_resource(import);
         let registry = app.registry::<dyn DynCommand>();
         registry.batch(|tx| {
-            for cmd in commands().into_iter().chain(effect::effect_commands(defs)) {
+            for cmd in commands().into_iter().chain(effects) {
                 let id = cmd.info().id.clone();
                 if !tx.contains(&id) {
                     let _ = tx.register_arc(owner.clone(), id, cmd);

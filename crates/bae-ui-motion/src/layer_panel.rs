@@ -407,6 +407,15 @@ impl Panel for LayerPanel {
             }
             return true;
         }
+        if action.id == crate::masks::ids::CLEAR_MASK {
+            if !bae_ui::read_only::ProjectReadOnly::of(cx.resources) && !self.on_masks(action, cx) {
+                let session = common::session(cx.resources);
+                if let Some(layer) = self.layer(&session) {
+                    crate::masks::clear_whole(cx, &session, &layer);
+                }
+            }
+            return true;
+        }
         if self.on_masks(action, cx) {
             return true;
         }
@@ -772,7 +781,7 @@ impl LayerPanel {
                 let d = DVec2::new(x, y) / f64::from(mag.max(1e-6));
                 self.masks.nudge(cx, &session, comp, view, d)
             }
-            crate::actions::ids::DELETE => {
+            crate::actions::ids::DELETE | crate::masks::ids::CLEAR_MASK => {
                 let info = self.comp(cx.stage, &session);
                 info.is_some_and(|info| self.masks.delete(cx, &session, &info, comp, view))
             }

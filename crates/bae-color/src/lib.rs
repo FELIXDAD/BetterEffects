@@ -24,6 +24,7 @@
 
 pub mod aces;
 pub mod context;
+pub mod icc;
 pub mod interpret;
 pub mod lut;
 pub mod lutfile;

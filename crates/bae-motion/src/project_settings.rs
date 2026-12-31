@@ -177,6 +177,9 @@ impl Command for SetMetadata {
 #[derive(Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectSettingsParams {
+    /// Mixing rate in Hz for preview and export. The output module has its own rate.
+    #[serde(default)]
+    pub audio_sample_rate: Option<u32>,
     /// Bits per channel: `8`, `16` or `32`.
     #[serde(default)]
     pub bit_depth: Option<String>,
@@ -227,7 +230,7 @@ impl Command for SetProjectSettings {
     type Output = ();
     const ID: &'static str = "project.set_settings";
     const TITLE: &'static str = "Project Settings";
-    const DESCRIPTION: &'static str = "Change the project settings (AE File > Project Settings): color depth (8/16/32), color engine (Adobe or OCIO, its configuration and display), working space, working gamma (2.2/2.4), linearize, blend colors using 1.0 gamma, time display style (timecode/frames), expression engine, GPU acceleration or Mercury Software Only.";
+    const DESCRIPTION: &'static str = "Change the project settings (AE File > Project Settings): audio sample rate, color depth (8/16/32), color engine (Adobe or OCIO, its configuration and display), working space, working gamma (2.2/2.4), linearize, blend colors using 1.0 gamma, time display style (timecode/frames), expression engine, GPU acceleration or Mercury Software Only.";
 
     fn run(&self, tx: &mut Transaction<'_>, mut p: Self::Params) -> Result<(), CommandError> {
         let path = PrimPath::new(PROJECT).map_err(|e| fail(e.to_string()))?;
@@ -256,10 +259,21 @@ impl Command for SetProjectSettings {
         if let Some(g) = p.working_gamma.filter(|g| ![2.2, 2.4].contains(g)) {
             return Err(fail(format!("working_gamma must be 2.2 or 2.4, not {g}")));
         }
+        if let Some(rate) = p.audio_sample_rate
+            && !bae_model::project::AUDIO_RATES.contains(&rate)
+        {
+            return Err(fail(format!(
+                "unsupported project audio sample rate: {rate} Hz"
+            )));
+        }
         if !tx.stage().has_prim(&path) {
             create(tx, &path, PrimType::PROJECT, None)?;
         }
-        let edits: [(&str, Option<Value>); 10] = [
+        let edits: [(&str, Option<Value>); 11] = [
+            (
+                bae_model::project::AUDIO_RATE,
+                p.audio_sample_rate.map(|r| Value::Float(f64::from(r))),
+            ),
             (COLORS, colors.json.map(Value::String)),
             (DISPLAY, colors.display.map(Value::String)),
             ("bit_depth", p.bit_depth.map(Value::Enum)),
@@ -424,6 +438,70 @@ mod tests {
     use super::*;
     use bae_model::{AuthorId, CommandRegistry, Stage};
     use serde_json::json;
+
+    #[test]
+    fn project_audio_rate_uses_the_ae_field_and_undo() {
+        let mut stage = Stage::new();
+        let mut reg = CommandRegistry::with_builtins();
+        crate::register_commands(&mut reg);
+        let author = AuthorId::new("user:test").unwrap();
+        let path = PrimPath::new(PROJECT).unwrap();
+        let set = |stage: &mut Stage, rate: u32| {
+            reg.execute(
+                stage,
+                &author,
+                "project.set_settings",
+                json!({"audio_sample_rate":rate}),
+            )
+        };
+        assert!(set(&mut stage, 12345).is_err());
+        assert!(!stage.has_prim(&path));
+        for rate in [22050, 32000, 44100, 48000, 96000] {
+            set(&mut stage, rate).unwrap();
+            assert_eq!(
+                stage.prim(&path).unwrap().value("ae:audioSampleRate"),
+                Some(&Value::Float(f64::from(rate)))
+            );
+            stage.undo(&author).unwrap();
+            assert!(!stage.has_prim(&path));
+        }
+    }
+
+    #[test]
+    fn project_audio_rate_round_trips_through_ae_and_defaults_in_old_projects() {
+        use bae_interop_ae as ae;
+        use bae_model::{Project, project::audio_rate};
+        fn no_effects(_: &str) -> Option<bae_model::EffectDef> {
+            None
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.bae");
+        Project::new().save_as(&old).unwrap();
+        assert_eq!(audio_rate(&Project::open(old).unwrap().stage), 48_000);
+        let mut reg = CommandRegistry::with_builtins();
+        crate::register_commands(&mut reg);
+        ae::register_commands(&mut reg, std::sync::Arc::new(no_effects)).unwrap();
+        let author = AuthorId::new("user:test").unwrap();
+        let mut stage = Stage::new();
+        reg.execute(&mut stage, &author, "comp.create", json!({}))
+            .unwrap();
+        let file = dir.path().join("audio.aep");
+        for rate in [44_100, 96_000] {
+            reg.execute(
+                &mut stage,
+                &author,
+                "project.set_settings",
+                json!({"audio_sample_rate":rate}),
+            )
+            .unwrap();
+            let doc = ae::export::export(&stage, &Default::default());
+            std::fs::write(&file, ae::aep::encode(&doc, &no_effects).unwrap()).unwrap();
+            stage = Stage::new();
+            reg.execute(&mut stage, &author, "ae.import", json!({"file":file}))
+                .unwrap();
+            assert_eq!(audio_rate(&stage), rate);
+        }
+    }
 
     #[test]
     fn settings_go_to_the_project_prim_in_one_step() {

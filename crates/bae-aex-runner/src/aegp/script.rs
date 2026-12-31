@@ -142,9 +142,10 @@ pub(crate) fn with_idle<R>(
     // SAFETY: only the lifetime is erased; the pointer is taken away below,
     // before `script` goes.
     let erased: *mut Script<'static> = unsafe { std::mem::transmute(script as *mut Script<'_>) };
-    SCRIPT.with(|s| *s.borrow_mut() = Some(erased));
+    // An editor can request idle time inside the event's script scope.
+    let outer = SCRIPT.replace(Some(erased));
     let r = f();
-    SCRIPT.with(|s| *s.borrow_mut() = None);
+    SCRIPT.set(outer);
     *IDLE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     r
 }

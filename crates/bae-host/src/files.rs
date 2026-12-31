@@ -243,7 +243,7 @@ pub fn save_error(path: &Path, error: &anyhow::Error) -> String {
         )
     });
     if let Some(refused) = refused {
-        reason = refused.text.clone();
+        reason = format!("{}\n\n{}", path.display(), refused.text);
     } else if files_gone {
         reason = tr(FILES_GONE).replace("{file}", &path.display().to_string());
     } else if replaced {
