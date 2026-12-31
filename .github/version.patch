@@ -1,0 +1,253 @@
+diff --git a/crates/bae-aex-host/src/binary.rs b/crates/bae-aex-host/src/binary.rs
+index 497e2b8efca..1582baaec71 100644
+--- a/crates/bae-aex-host/src/binary.rs
++++ b/crates/bae-aex-host/src/binary.rs
+@@ -168,9 +168,10 @@ fn c_string(data: &[u8]) -> String {
+ }
+ 
+ /// `vers` / `eVER`: major (7 bits), minor (4), bug (4), stage (2), build (9).
+-fn version(v: u32) -> EffectVersion {
++/// The three low major bits and the four added in AE 13.5 are not contiguous.
++pub fn version(v: u32) -> EffectVersion {
+     EffectVersion {
+-        major: ((v >> 19) & 0x7f) as u16,
++        major: (((v >> 19) & 7) | (((v >> 26) & 15) << 3)) as u16,
+         minor: ((v >> 15) & 0xf) as u16,
+         bug: ((v >> 11) & 0xf) as u16,
+         stage: match (v >> 9) & 0x3 {
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 35176ddab16..60fb8cb8e48 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1408,6 +1408,9 @@ pub fn memory_of(shm: &mut Shm, id: u64) -> FrameMemory {
+ /// What an effect is, after its global and parameter setup.
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub struct EffectInfo {
++    /// Effect version at global setup. Older description caches omitted it.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub version: Option<crate::pipl::EffectVersion>,
+     /// Display name.
+     pub name: String,
+     /// Effects-menu category.
+diff --git a/crates/bae-aex-host/src/pipl.rs b/crates/bae-aex-host/src/pipl.rs
+index 95ff16748f6..dbac58a03ee 100644
+--- a/crates/bae-aex-host/src/pipl.rs
++++ b/crates/bae-aex-host/src/pipl.rs
+@@ -64,7 +64,9 @@ pub enum PluginKind {
+ }
+ 
+ /// Development stage component of an effect version.
+-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
++#[derive(
++    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
++)]
+ pub enum VersionStage {
+     /// In development.
+     Develop,
+@@ -80,7 +82,9 @@ pub enum VersionStage {
+ /// uses it to pick between duplicate installs of the same match name; BAE uses
+ /// it the same way and stores it next to the effect Prim so a project can warn
+ /// when it is opened with a different plug-in version.
+-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
++#[derive(
++    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
++)]
+ pub struct EffectVersion {
+     /// Major version.
+     pub major: u16,
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 1bea75e9599..82ccb4d10ee 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -5827,6 +5827,9 @@ impl Module {
+             .command(ae::PF_Cmd_GLOBAL_SETUP as u32, "GLOBAL_SETUP", &mut setup)
+             .map_err(lacks)?;
+         module.set_up = true;
++        if out.my_version != 0 {
++            module.descriptor.version = bae_aex_host::binary::version(out.my_version);
++        }
+         module.global = out.global_data;
+         module.out_flags = out.out_flags as u32;
+         module.out_flags2 = out.out_flags2 as u32;
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index a441eb5ab71..f49d310aaaf 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -207,6 +207,7 @@ fn find_ae_libraries() {
+ fn info(module: &Module) -> EffectInfo {
+     let d = &module.descriptor;
+     EffectInfo {
++        version: Some(d.version),
+         name: d.name.clone(),
+         category: d.category.clone(),
+         match_name: d.match_name.as_str().to_owned(),
+diff --git a/crates/bae-aex/src/catalog.rs b/crates/bae-aex/src/catalog.rs
+index 1120f2fad64..276409aff89 100644
+--- a/crates/bae-aex/src/catalog.rs
++++ b/crates/bae-aex/src/catalog.rs
+@@ -692,7 +692,7 @@ fn register_known(
+ ) -> (Registered, usize) {
+     let Found {
+         effects: mut found,
+-        others,
++        mut others,
+         skipped,
+         unread,
+         general,
+@@ -772,7 +772,11 @@ fn register_known(
+     cache.general = general.into_iter().map(|(_, path, f)| (path, f)).collect();
+     for (path, in_ae) in unread {
+         match says_itself(&path, in_ae, &mut cache, &describe, again) {
+-            Ok(effects) => found.extend(effects),
++            Ok(effects) => {
++                for effect in effects {
++                    include_announced(&mut found, &mut others, effect);
++                }
++            }
+             Err((why, new)) => {
+                 done.problems.push(why.clone());
+                 let unused = Unused {
+@@ -960,20 +964,46 @@ fn says_itself(
+         });
+         let not = |why| tracing::info!("one of {}'s effects is not there: {why}", path.display());
+         let (match_name, info) = named.map_err(not).ok()?;
++        let mut descriptor = PluginDescriptor::registered(match_name);
++        descriptor.name = info.name;
++        descriptor.category = info.category;
++        if let Some(version) = info.version {
++            descriptor.version = version;
++        }
+         Some(Installed {
+             path: path.to_owned(),
+             effect: i as u32,
+-            descriptor: PluginDescriptor {
+-                name: info.name,
+-                category: info.category,
+-                ..PluginDescriptor::registered(match_name)
+-            },
++            descriptor,
+             in_ae,
+         })
+     };
+     Ok(effects.into_iter().enumerate().filter_map(effect).collect())
+ }
+ 
++/// A file without a readable PiPL only joins the search after global setup.
++/// Keep the first of a version and the same descending order for fallbacks
++/// as in the static scan. Do not start any additional runners to compare them.
++fn include_announced(found: &mut Vec<Installed>, others: &mut Vec<Installed>, mut new: Installed) {
++    let Some(best) = found
++        .iter_mut()
++        .find(|f| f.descriptor.match_name == new.descriptor.match_name)
++    else {
++        found.push(new);
++        return;
++    };
++    let replaced = new.descriptor.version > best.descriptor.version;
++    if replaced {
++        std::mem::swap(&mut new, best);
++    }
++    let before = others.iter().position(|f| {
++        let d = &f.descriptor;
++        d.match_name == new.descriptor.match_name
++            && (d.version < new.descriptor.version
++                || (replaced && d.version == new.descriptor.version))
++    });
++    others.insert(before.unwrap_or(others.len()), new);
++}
++
+ /// `why` with the file's path before it, unless it has that.
+ fn of_file(path: &Path, why: String) -> String {
+     let path = path.display().to_string();
+@@ -1455,6 +1485,7 @@ mod tests {
+                     return Ok(vec![Err(format!("{NOT_PROVIDED}A Suite v1"))]);
+                 }
+                 Ok(vec![Ok(EffectInfo {
++                    version: None,
+                     match_name: format!("Vendor {name}"),
+                     name,
+                     category: "Test".into(),
+@@ -1532,6 +1563,7 @@ mod tests {
+                 asked.fetch_add(1, Ordering::Relaxed);
+                 let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+                 Ok(vec![Ok(EffectInfo {
++                    version: None,
+                     match_name: name.clone(),
+                     name,
+                     category: "Test".into(),
+@@ -1626,6 +1658,7 @@ mod tests {
+                             return Ok(Vec::new());
+                         }
+                         Ok(vec![Ok(EffectInfo {
++                            version: None,
+                             name: "Needed".into(),
+                             category: "Test".into(),
+                             match_name: "Needed".into(),
+@@ -1700,6 +1733,7 @@ mod tests {
+                     ));
+                 }
+                 Ok(vec![Ok(EffectInfo {
++                    version: None,
+                     match_name: format!("Vendor {name}"),
+                     name,
+                     category: "Test".into(),
+@@ -2013,8 +2047,43 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn announced_versions_compete_with_static_copies_in_order() {
++        let named = |file: &str, major| {
++            let mut d = PluginDescriptor::registered(MatchName::new("One").unwrap());
++            d.version.major = major;
++            Installed {
++                path: file.into(),
++                descriptor: d,
++                effect: 0,
++                in_ae: false,
++            }
++        };
++        let mut found = vec![named("seven", 7)];
++        let mut others = vec![named("tie", 7), named("old", 2)];
++        for new in [named("last", 7), named("eight", 8), named("five", 5)] {
++            include_announced(&mut found, &mut others, new);
++        }
++        assert_eq!(found.len(), 1);
++        assert_eq!(found[0].path, Path::new("eight"));
++        let names = others.iter().map(|f| f.path.as_path()).collect::<Vec<_>>();
++        assert_eq!(
++            names,
++            ["seven", "tie", "last", "five", "old"].map(Path::new)
++        );
++        // A pre-version cache can still be read. New entries keep the reported version.
++        let mut info = described("One");
++        for version in [None, Some(found[0].descriptor.version)] {
++            info.version = version;
++            let bytes = serde_json::to_vec(&info).unwrap();
++            let got = bae_model::read_json::<EffectInfo>(&bytes).unwrap();
++            assert_eq!(got.version, version);
++        }
++    }
++
+     fn described(match_name: &str) -> EffectInfo {
+         EffectInfo {
++            version: None,
+             name: match_name.into(),
+             category: "Test".into(),
+             match_name: match_name.into(),
+@@ -2118,6 +2187,7 @@ mod tests {
+                 Box::new(move |_, _| {
+                     counted.fetch_add(1, Ordering::SeqCst);
+                     Ok(vec![Ok(EffectInfo {
++                        version: None,
+                         name: "Told".into(),
+                         category: "Test".into(),
+                         match_name: "Vendor Told".into(),
+@@ -2237,6 +2307,7 @@ mod tests {
+                     crash()
+                 } else {
+                     Ok(vec![Ok(EffectInfo {
++                        version: None,
+                         name: "Fuse".into(),
+                         category: "Test".into(),
+                         match_name: "Vendor Fuse".into(),

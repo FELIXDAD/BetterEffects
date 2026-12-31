@@ -1,0 +1,256 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 35176ddab16..cd8d94c27a2 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1174,6 +1174,8 @@ pub struct SourceItem {
+ #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+ #[serde(default)]
+ pub struct Footage {
++    #[serde(skip_serializing_if = "bae_model::asset::PictureInterpretation::is_empty")]
++    pub picture: bae_model::asset::PictureInterpretation,
+     /// Its file; empty: a solid or a placeholder.
+     pub file: String,
+     /// A solid's colour.
+diff --git a/crates/bae-aex-runner/src/aegp/footage.rs b/crates/bae-aex-runner/src/aegp/footage.rs
+index 453da7dce5d..30af72cafad 100644
+--- a/crates/bae-aex-runner/src/aegp/footage.rs
++++ b/crates/bae-aex-runner/src/aegp/footage.rs
+@@ -97,9 +97,10 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
+     let source = format!(
+         "(function () {{ {} var i = app.project.itemByID({id}); if (!(i instanceof FootageItem)) return ''; \
+          var s = {}; if (!s) return ''; var solid = s instanceof SolidSource, f = s.file, still = !!s.isStill; \
++         var p = s._item._i().picture || [0, null, false]; \
+          return j([f ? String(f.fsName) : '', solid ? s.color : [], still || !i.hasVideo ? 0 : s.nativeFrameRate, \
+          still ? 0 : s.conformFrameRate, s.hasAlpha ? s.alphaMode : 0, !!s.invertAlpha, s.premulColor || [0, 0, 0], \
+-         s.loop || 1, i.width, i.height, i.duration, !!i.hasAudio, !!i.footageMissing]); }})()",
++         s.loop || 1, i.width, i.height, i.duration, !!i.hasAudio, !!i.footageMissing, p[0], p[1], p[2]]); }})()",
+         idle::TO_JSON,
+         if proxy {
+             "i.proxySource"
+@@ -137,6 +138,11 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
+             inverted: on(5),
+             matte: (color(6).unwrap_or_default()).map(|v| (v * 255.0).round() as u8),
+             loops: number(7) as i32,
++            picture: bae_model::asset::PictureInterpretation {
++                depth: number(13) as i16,
++                lower_first: f.get(14).and_then(Json::as_bool),
++                high_quality: on(15),
++            },
+         },
+         seconds: number(10),
+         has_audio: on(11),
+@@ -364,6 +370,17 @@ unsafe extern "C" fn interpretation(
+         ];
+         let flags = flags.iter().filter(|(on, _)| *on).map(|(_, flag)| flag);
+         i.al.flags = flags.sum::<u32>() as _;
++        i.depthL = i32::from(how.picture.depth);
++        if let Some(lower) = how.picture.lower_first {
++            i.il.version = ae::FIEL_Label_VERSION as _;
++            i.il.type_ = ae::FIEL_Type_INTERLACED as _;
++            i.il.order = if lower {
++                ae::FIEL_Order_LOWER_FIRST
++            } else {
++                ae::FIEL_Order_UPPER_FIRST
++            } as _;
++            i.motion_dB = u8::from(how.picture.high_quality);
++        }
+         if premultiplied {
+             [i.al.redCu, i.al.greenCu, i.al.blueCu] = how.matte;
+         }
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index 0a57e8b25c7..afffc237119 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -4460,6 +4460,7 @@ fn layer_facts(
+ /// What footage is made of, for AE's Footage suite.
+ fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
+     bae_aex_host::ipc::Footage {
++        picture: f.picture,
+         file: f.file.clone(),
+         color: f.color,
+         rates: f.rates.map(|r| r.map_or(0.0, |r| r.as_f64())),
+diff --git a/crates/bae-interop-ae/src/aep/settings.rs b/crates/bae-interop-ae/src/aep/settings.rs
+index 92b60d3db0b..e11c1e99b4b 100644
+--- a/crates/bae-interop-ae/src/aep/settings.rs
++++ b/crates/bae-interop-ae/src/aep/settings.rs
+@@ -222,6 +222,14 @@ const PULLDOWNS: [&str; 10] = [
+ /// Interpret Footage's fields and pulldown, of a footage record (`sspc`).
+ pub(super) fn footage(sspc: &Fields<'_>) -> Vec<(&'static str, Value)> {
+     let mut out = Vec::new();
++    // The sample depth immediately after the native 16.16 rate. A
++    // negative value denotes 16-bit grayscale. Solids and audio have none.
++    if let Some(depth) = sspc.u16(62).map(|d| d as i16).filter(|d| *d != 0) {
++        out.push((
++            bae_model::asset::attrs::PIXEL_DEPTH,
++            Value::Int(i64::from(depth)),
++        ));
++    }
+     let mut token = |attr, name: &str| out.push((attr, Enum(name.to_owned())));
+     if sspc.u8(83) == Some(1) {
+         let lower = sspc.u8(87) == Some(1);
+@@ -271,6 +279,12 @@ pub(super) fn interpret(t: &PrimTree, movie: bool, sspc: &mut [u8]) {
+         fields[1..5].copy_from_slice(&n.to_be_bytes());
+         fields[5..].copy_from_slice(&(fps.as_f64().round().max(1.) as u32).to_be_bytes());
+     }
++    if let Some(Value::Int(n)) = value(t, bae_model::asset::attrs::PIXEL_DEPTH)
++        && let Ok(depth) = i16::try_from(*n)
++        && depth != 0
++    {
++        sspc[62..64].copy_from_slice(&depth.to_be_bytes());
++    }
+     // (AE's scripts say "off" where an `.aep` says nothing.)
+     if let Some(first) = string(t, FIELDS).filter(|first| *first != "off") {
+         sspc[83] = 1;
+diff --git a/crates/bae-interop-ae/src/export.rs b/crates/bae-interop-ae/src/export.rs
+index 164cd07d957..3a9cd3d2dc0 100644
+--- a/crates/bae-interop-ae/src/export.rs
++++ b/crates/bae-interop-ae/src/export.rs
+@@ -463,6 +463,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
+         "guide_colors",
+         "file:frame_rate",
+         "timecode:override",
++        bae_model::asset::attrs::PIXEL_DEPTH,
+         "sequence:first_frame",
+         "sequence:pattern",
+         "sequence:part",
+diff --git a/crates/bae-interop-ae/tests/import.rs b/crates/bae-interop-ae/tests/import.rs
+index 96f8a3d70b3..3b728419dc3 100644
+--- a/crates/bae-interop-ae/tests/import.rs
++++ b/crates/bae-interop-ae/tests/import.rs
+@@ -9256,6 +9256,11 @@ fn footage_keeps_the_pixel_depth_recorded_in_the_project() {
+             .find(|p| p.name() == "movie_highQualityFieldSeparation")
+             .unwrap();
+         let item = stage.prim(&path).unwrap();
++        let picture = bae_model::asset::PictureInterpretation::from_prim(&item);
++        assert_eq!(
++            (picture.depth, picture.lower_first, picture.high_quality),
++            (24, Some(true), true)
++        );
+         assert_eq!(item.value("file:pixel_depth"), Some(&Value::Int(24)));
+         assert_eq!(
+             item.value("ae:highQualityFieldSeparation"),
+diff --git a/crates/bae-model/src/asset.rs b/crates/bae-model/src/asset.rs
+index b29fc0616d6..b6b95b7e783 100644
+--- a/crates/bae-model/src/asset.rs
++++ b/crates/bae-model/src/asset.rs
+@@ -40,6 +40,52 @@ pub mod attrs {
+     pub const TRIM_START: &str = "file:trim_start";
+     /// The movie's own frame rate, where another is assumed ([`AssumedRate`]).
+     pub const FRAME_RATE: &str = "file:frame_rate";
++    /// Recorded source pixel depth, distinct from project bits per channel.
++    pub const PIXEL_DEPTH: &str = "file:pixel_depth";
++}
++
++/// Picture properties of this particular source, not of its comp or working space.
++/// Field separation can be off (None), upper first (Some(false)) or lower first.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
++pub struct PictureInterpretation {
++    pub depth: i16,
++    pub lower_first: Option<bool>,
++    pub high_quality: bool,
++}
++
++impl PictureInterpretation {
++    /// Unknown depths and absent metadata must not turn into inferred channel counts.
++    pub fn from_prim(item: &PrimView<'_>) -> Self {
++        let lower_first = match item.value("ae:fieldSeparationType").and_then(Value::as_str) {
++            Some("lower_field_first") => Some(true),
++            Some("upper_field_first") => Some(false),
++            _ => None,
++        };
++        let depth = match item.value(attrs::PIXEL_DEPTH) {
++            Some(Value::Int(n))
++                if matches!(
++                    *n,
++                    -16 | 1 | 2 | 4 | 8 | 16 | 24 | 30 | 32 | 34 | 36 | 40 | 48 | 64
++                ) =>
++            {
++                *n as i16
++            }
++            _ => 0,
++        };
++        Self {
++            depth,
++            lower_first,
++            high_quality: lower_first.is_some()
++                && item
++                    .value("ae:highQualityFieldSeparation")
++                    .and_then(Value::as_bool)
++                    == Some(true),
++        }
++    }
++
++    pub fn is_empty(&self) -> bool {
++        *self == Self::default()
++    }
+ }
+ 
+ /// Incremented by Replace Footage, including a reload of the same path.
+diff --git a/crates/bae-model/src/schema.rs b/crates/bae-model/src/schema.rs
+index 75cecd0ee1a..a411cd834a6 100644
+--- a/crates/bae-model/src/schema.rs
++++ b/crates/bae-model/src/schema.rs
+@@ -1307,6 +1307,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
+             string("file:relative"),
+             string("file:original"),
+             int("file:size", 0),
++            int(crate::asset::attrs::PIXEL_DEPTH, 0),
+             int("file:mtime", 0),
+             string("file:hash"),
+             time_none("file:trim_start").doc(
+diff --git a/crates/bae-motion/src/import.rs b/crates/bae-motion/src/import.rs
+index c10ca5fc348..e281ac7849b 100644
+--- a/crates/bae-motion/src/import.rs
++++ b/crates/bae-motion/src/import.rs
+@@ -123,6 +123,7 @@ const ATTRS: &[&str] = &[
+     "linear_light",
+     "has_video",
+     "has_audio",
++    bae_model::asset::attrs::PIXEL_DEPTH,
+     "sequence:first_frame",
+     "sequence:pattern",
+     "sequence:part",
+diff --git a/crates/bae-render/src/effect.rs b/crates/bae-render/src/effect.rs
+index 7812353c1b4..2350c76d3c0 100644
+--- a/crates/bae-render/src/effect.rs
++++ b/crates/bae-render/src/effect.rs
+@@ -304,6 +304,7 @@ pub struct SourceFacts {
+ /// What footage is made of, and how it is read.
+ #[derive(Clone, Debug, Default, PartialEq)]
+ pub struct FootageFacts {
++    pub picture: bae_model::asset::PictureInterpretation,
+     /// Where the project says its file is; empty: a solid or a placeholder.
+     pub file: String,
+     /// A solid's colour.
+diff --git a/crates/bae-render/src/eval.rs b/crates/bae-render/src/eval.rs
+index f27f3278261..adcd67e4c35 100644
+--- a/crates/bae-render/src/eval.rs
++++ b/crates/bae-render/src/eval.rs
+@@ -1294,6 +1294,7 @@ fn footage_facts(item: &PrimView<'_>) -> crate::effect::FootageFacts {
+         rate("frame_rate"),
+     );
+     crate::effect::FootageFacts {
++        picture: bae_model::asset::PictureInterpretation::from_prim(item),
+         file: bae_model::asset::AssetFile::from_prim(item).map_or(String::new(), |f| f.original),
+         color: color("solid_color").filter(|_| text("kind") == "solid"),
+         rates: match moves {
+diff --git a/crates/bae-script/src/host.rs b/crates/bae-script/src/host.rs
+index 98a6ab0b208..20ab4a637fa 100644
+--- a/crates/bae-script/src/host.rs
++++ b/crates/bae-script/src/host.rs
+@@ -440,6 +440,7 @@ fn item(stage: &Stage, path: &PrimPath) -> R {
+ 
+ /// What scripts read of an asset: footage, a solid, a placeholder or a proxy.
+ fn asset(v: &PrimView<'_>) -> Json {
++    let picture = bae_model::asset::PictureInterpretation::from_prim(v);
+     let num = |a: &str| query::static_value(v, a).and_then(|x| x.as_f64());
+     let duration = bae_model::asset::item_duration(v).map_or(0.0, secs);
+     let rate = match query::static_value(v, "frame_rate") {
+@@ -471,6 +472,7 @@ fn asset(v: &PrimView<'_>) -> Json {
+                     "invertAlpha": bool_attr(v, "invert_alpha", false),
+                     // Set for a file with alpha.
+                     "hasAlpha": v.value("alpha_mode").is_some(),
++                    "picture": [picture.depth, picture.lower_first, picture.high_quality],
+                     "hasVideo": bool_attr(v, "has_video", true),
+                     "hasAudio": bool_attr(v, "has_audio", false),
+                     "loop": v.value(bae_model::asset::LOOP).and_then(Value::as_f64).unwrap_or(1.0),
