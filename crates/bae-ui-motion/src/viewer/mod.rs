@@ -1143,6 +1143,32 @@ pub(crate) fn checkerboard(p: &egui::Painter, r: Rect, resources: &bae_app::Reso
     p.image(texture.id(), r, uv, egui::Color32::WHITE);
 }
 
+/// The viewer and the panel editing a value share a preview, but each OS
+/// window has its own pointer. Check the other live windows only when we
+/// would otherwise discard an uncommitted preview.
+fn dragging_elsewhere(ctx: &egui::Context) -> bool {
+    let others = ctx.input(|i| {
+        i.raw
+            .viewports
+            .keys()
+            .copied()
+            .filter(|id| *id != i.raw.viewport_id)
+            .collect::<Vec<_>>()
+    });
+    for id in others {
+        let (down, released) =
+            ctx.input_for(id, |i| (i.pointer.any_down(), i.pointer.any_released()));
+        if down {
+            return true;
+        }
+        if released {
+            ctx.request_repaint();
+            return true;
+        }
+    }
+    false
+}
+
 impl Panel for CompositionViewer {
     fn tab(&self, cx: &PanelContext<'_>) -> TabInfo {
         // Read from the session every frame, so New / Open / Close Project
@@ -1818,7 +1844,7 @@ impl Panel for CompositionViewer {
             if s.scrub.as_ref().is_some_and(|s| s.committed.is_none()) {
                 if ui.input(|i| i.pointer.any_released()) {
                     ui.ctx().request_repaint();
-                } else {
+                } else if !dragging_elsewhere(ui.ctx()) {
                     s.scrub = None;
                 }
             }
