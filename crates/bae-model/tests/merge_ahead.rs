@@ -20,11 +20,13 @@ fn pending_suffix_blocks_a_shallow_baseline_without_being_consumed() {
         .unwrap();
     let original = local.oplog_vv();
     map.insert("missing", 2).unwrap();
+    // The shallow snapshot includes the frontier op itself. Leave an
+    // earlier op between the local version and that frontier.
+    map.insert("floor", 3).unwrap();
     source.commit();
-    let middle = source.oplog_vv();
     let floor = source.oplog_frontiers();
     let missing = source.export(ExportMode::updates(&original)).unwrap();
-    map.insert("last", 3).unwrap();
+    map.insert("last", 4).unwrap();
     source.commit();
     let shallow = source.export(ExportMode::shallow_snapshot(&floor)).unwrap();
     assert!(
@@ -32,9 +34,12 @@ fn pending_suffix_blocks_a_shallow_baseline_without_being_consumed() {
             .unwrap()
             .is_some()
     );
-    local
-        .import(&source.export(ExportMode::updates(&middle)).unwrap())
+    let tail = source
+        .export(ExportMode::updates_in_range(vec![loro::IdSpan::new(
+            1, 3, 4,
+        )]))
         .unwrap();
+    local.import(&tail).unwrap();
     let pending = local.export_pending_updates().unwrap().unwrap();
     assert!(matches!(
         Sublayer::incoming_baseline(&local, &shallow),
