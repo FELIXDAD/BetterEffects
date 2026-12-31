@@ -1,0 +1,59 @@
+name: Advanced 3D collapsed plates
+on: { push: { branches: ['tmp/effects-depth-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+      - name: Time planning and drawing on the same adapter
+        run: |
+          set -eo pipefail
+          mkdir output
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+          git rev-parse HEAD^2 HEAD^3 HEAD^1 | tee output/commits.txt
+          cat .github/bench.rs >> crates/bae-render/tests/collapse.rs
+          for version in old reference new; do
+            ref=HEAD^2
+            if [[ "$version" = reference ]]; then ref=HEAD^3; fi
+            if [[ "$version" = new ]]; then ref=HEAD^1; fi
+            git restore --source="$ref" --worktree -- crates/bae-render/src/{three_d,graph,light}.rs
+            cargo test --locked -p bae-render --features bae-gpu/vulkan --test collapse --config 'profile.test.package.bae-render.opt-level=2' --no-run --message-format json-render-diagnostics 2>"output/build-$version.log" | jq -r 'select(.reason=="compiler-artifact" and .target.name=="collapse")|.executable' > "$RUNNER_TEMP/binary" || { tail -30 "output/build-$version.log"; exit 1; }
+            cp "$(tail -1 "$RUNNER_TEMP/binary")" "$RUNNER_TEMP/$version"
+          done
+          for run in old1 new1 new2 old2 old3 new3; do
+            "$RUNNER_TEMP/${run%?}" --exact cards_bench --nocapture > "output/$run.txt" 2>&1 || { tail -20 "output/$run.txt";exit 1; }
+          done
+          for snap in reference new; do
+            SNAPSHOT="$RUNNER_TEMP/$snap" "$RUNNER_TEMP/$snap" --exact cards_bench --nocapture > "$RUNNER_TEMP/$snap.log" 2>&1 || { tail -20 "$RUNNER_TEMP/$snap.log";exit 1; }
+          done
+          for n in 50 200; do
+            for cross in true false; do
+              for i in 0 1 2; do
+                cmp "$RUNNER_TEMP/reference-$n-$cross-$i.rgba" "$RUNNER_TEMP/new-$n-$cross-$i.rgba"
+              done
+              echo "$n $cross identical" >> output/pixel.txt
+            done
+          done
+          git restore crates/bae-render/tests/collapse.rs
+          cargo test --locked -p bae-render --features bae-gpu/vulkan --config 'profile.test.package.bae-render.opt-level=2' --lib -- advanced_plan_follows_changes_to_camera_bounds_and_planes the_hidden_light_is_one_factor_for_plain_layers 2>&1 | tee output/unit.log
+          cargo clippy --locked -p bae-render --all-targets --features bae-gpu/vulkan -- -D warnings 2>&1 | tee output/clippy.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: depth
+          path: output/
+          retention-days: 3
