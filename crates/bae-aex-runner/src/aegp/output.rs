@@ -393,6 +393,60 @@ mod tests {
         }
     }
 
+    #[test]
+    fn output_revisions_share_only_the_same_live_spec() {
+        let open = || {
+            Spec::new(
+                "one.b3o",
+                [64, 34],
+                24 << 16,
+                MovieTiming {
+                    first: 37,
+                    rate: FrameRate::FPS_24,
+                },
+                null_mut(),
+            )
+        };
+        let one = open();
+        let other = open();
+        let h = one.handle();
+        // SAFETY: use each table's exact named fields. A stale ID is opaque.
+        unsafe {
+            let v7 = &*crate::aegp::suite(NAME, 7)
+                .unwrap()
+                .cast::<ae::AEGP_IOOutSuite4>();
+            let v8 = &*crate::aegp::suite(NAME, 8)
+                .unwrap()
+                .cast::<ae::AEGP_IOOutSuite5>();
+            let v9 = &*crate::aegp::suite(NAME, 9)
+                .unwrap()
+                .cast::<ae::AEGP_IOOutSuite6>();
+            let mut frame = 0;
+            assert_eq!(v7.AEGP_GetOutSpecStartFrame.unwrap()(h, &mut frame), 0);
+            assert_eq!(frame, 37);
+            assert_eq!(v8.AEGP_SetOutSpecSoundRate.unwrap()(h, 44100.), 0);
+            let mut hz = 0.;
+            assert_eq!(v7.AEGP_GetOutSpecSoundRate.unwrap()(h, &mut hz), 0);
+            assert_eq!(hz, 44100.);
+            let mut duration = ae::A_Time {
+                value: 3,
+                scale: 24,
+            };
+            assert_eq!(v7.AEGP_SetOutSpecDuration.unwrap()(h, &duration), 0);
+            assert_eq!(
+                v9.AEGP_GetOutSpecDuration.unwrap()(other.handle(), &mut duration),
+                0
+            );
+            assert_eq!((duration.value, duration.scale), (0, 0));
+            assert_ne!(v8.AEGP_SetOutSpecDuration.unwrap()(h, std::ptr::null()), 0);
+            assert_eq!(v8.AEGP_GetOutSpecDuration.unwrap()(h, &mut duration), 0);
+            assert_eq!((duration.value, duration.scale), (3, 24));
+            drop(one);
+            assert_ne!(v7.AEGP_GetOutSpecStartFrame.unwrap()(h, &mut frame), 0);
+            assert_eq!(frame, 0);
+        }
+    }
+
     // AE 26.2.1, B3ow OutputInfoChanged. The four getters returned
     // 48000, 2, 2, 2 before the change, then 44100, 1, 2, 2.
     #[test]
