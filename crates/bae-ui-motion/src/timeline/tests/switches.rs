@@ -226,6 +226,95 @@ fn comp_switches_and_layer_switches_reach_the_render_request() {
 }
 
 #[test]
+fn selected_layers_share_each_switch_in_one_undo() {
+    use crate::timeline::{Column, SW};
+    let mut h = H::new();
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(bae_effects::EffectsModule);
+    bae_motion::effect::register_effect_commands(
+        &mut h.reg,
+        app.build().get_registry::<bae_model::EffectDef>().unwrap(),
+    );
+    let inner = path(&h.run("comp.create", json!({"width":64,"height":64,"fps":30}))["path"]);
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let asset = path(&h.run("item.import",json!({"files":[{"path":file.path(),"attrs":{
+        "kind":Value::Enum("footage".into()),"has_audio":Value::Bool(true),"duration":Value::Time(Time::from_seconds(2.))
+    }}]}))["items"][0]);
+    h.run(
+        "layer.create",
+        json!({"comp":inner,"kind":"footage","source":asset}),
+    );
+    let layers = [0, 1, 2].map(|_| {
+        path(
+            &h.run(
+                "layer.create",
+                json!({"comp":h.comp,"kind":"pre_comp","source":inner}),
+            )["path"],
+        )
+    });
+    let effects = h.run(
+        "effect.apply",
+        json!({"layers":layers,"match_name":"ADBE Invert"}),
+    );
+    let mut tl = h.bars();
+    let (cols, at) = tl.last_cols.clone().unwrap();
+    let y = tl
+        .last_bars
+        .iter()
+        .find(|(p, _)| p == &layers[0])
+        .unwrap()
+        .1
+        .center()
+        .y;
+    for (i, attr) in [
+        "enabled",
+        "audio_enabled",
+        "solo",
+        "locked",
+        "shy",
+        "collapse_transformation",
+        "quality",
+        "effects_enabled",
+        "frame_blending",
+        "motion_blur",
+        "adjustment_layer",
+        "three_d",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (column, index) = if i < 4 {
+            (Column::Av, i)
+        } else {
+            (Column::Switches, i - 4)
+        };
+        let x = at.x + cols.x(column) + (index as f32 + 0.5) * SW;
+        h.session().lock().selected_layers = layers[..2].to_vec();
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let read = |h: &H| {
+            layers
+                .each_ref()
+                .map(|p| query::static_value(&h.stage.prim(p).unwrap(), attr))
+        };
+        let before = read(&h);
+        let r = h.click(&mut tl, pos2(x, y), Modifiers::NONE);
+        h.apply(&r);
+        let after = read(&h);
+        assert_ne!(before[0], after[0], "{attr}");
+        assert_eq!(after[0], after[1], "{attr}");
+        assert_eq!(after[2], before[2], "{attr}");
+        for effect in effects["effects"].as_array().unwrap() {
+            assert_ne!(
+                query::static_value(&h.stage.prim(&path(effect)).unwrap(), "enabled"),
+                Some(Value::Bool(false))
+            );
+        }
+        h.undo();
+        assert_eq!(read(&h), before, "undo {attr}");
+    }
+}
+
+#[test]
 fn sweeping_a_switch_crosses_skipped_rows_and_backtracks_in_one_undo() {
     let mut h = H::new();
     for _ in 0..3 {

@@ -2728,12 +2728,27 @@ fn sweep_effect_switches_in_effect_controls() {
 fn twirl_and_fx_switch_apply_to_every_selected_effect() {
     let mut fx = Fx::new();
     let layer = fx.comp_with_layer();
-    let effects: Vec<PrimPath> = ["ADBE Tint", "ADBE Fill"]
-        .iter()
-        .map(|m| fx.apply(&layer, m))
-        .collect();
+    let effects: Vec<PrimPath> = [
+        "ADBE Tint",
+        "ADBE Fill",
+        "ADBE Invert",
+        "ADBE Gaussian Blur 2",
+    ]
+    .iter()
+    .map(|m| fx.apply(&layer, m))
+    .collect();
+    fx.run(
+        "effect.set_enabled",
+        json!({"effects":[effects[1],effects[3]],"enabled":false}),
+    );
     let session = fx.resources.get::<SharedSession>().unwrap().clone();
-    session.lock().selected_effects = effects.clone();
+    session
+        .lock()
+        .click_effect(&fx.stage, &effects[0], egui::Modifiers::NONE);
+    session
+        .lock()
+        .click_effect(&fx.stage, &effects[3], egui::Modifiers::SHIFT);
+    assert_eq!(session.lock().selected_effects.len(), 4);
     let mut panel = crate::EffectControlsPanel::default();
     let kind = "effect_controls";
     fx.frame(kind, &mut panel);
@@ -2772,6 +2787,14 @@ fn twirl_and_fx_switch_apply_to_every_selected_effect() {
             bae_motion::query::static_value(&fx.stage.prim(e).unwrap(), "enabled"),
             Some(Value::Bool(false)),
             "{e} disabled"
+        );
+    }
+    fx.stage.undo(&fx.author).unwrap();
+    for (i, e) in effects.iter().enumerate() {
+        assert_eq!(
+            bae_motion::query::static_value(&fx.stage.prim(e).unwrap(), "enabled")
+                != Some(Value::Bool(false)),
+            i % 2 == 0
         );
     }
     // The disclosure arrow collapses every selected effect.
