@@ -240,7 +240,7 @@ fn a_queue_listener_stays_without_an_idle_hook() {
         [
             "start\tcallback\t0\t41",
             "item\tcallback\t0\t41 93",
-            "log\tcallback\t0\t41 93 0",
+            "log\tcallback\t0\t41 93 0 1",
             "frame\tcallback\t0\t41 93 1",
             "done\tcallback\t0\t41 93 1",
             "finish\tcallback\t0\t41"

@@ -640,7 +640,7 @@
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemFrameProperty	一半	当前进度和总帧数来自输出队列，跳过已有输出时可跳号	aegp/monitor.rs:313		
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItemOutputModuleProperties	一半	指定模块的文件属性条数	aegp/monitor.rs:281		
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemOutputModuleProperty	一半	本批次输出模板的完整路径和文件名	aegp/monitor.rs:286		
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemFrameThumbnail	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetJobItemFrameThumbnail	没做	未证实 AE 返回的图像格式及实际插件需求，调用报错并清空输出			
 接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_IsStreamLegal	做了		aegp/streams.rs:929	有	量过
 接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_CanVaryOverTime	做了		aegp/streams.rs:951		量过
 接口函数	AEGP Stream Suite	4 7 8 9 10 11	AEGP_GetNewLayerStream	做了		aegp/streams.rs:1033	有	量过
