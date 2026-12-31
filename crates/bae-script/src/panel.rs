@@ -150,6 +150,7 @@ pub fn classify(id: &str) -> Option<Result<(), &'static str>> {
         | "prim.create"
         | "prim.set_references"
         | "project.set_settings" => Err("Can import arbitrary attributes or serialized state"),
+        "project.solids_folder" => Err("Changes the project-wide destination of new solids"),
         "opinion.move"
         | "opinion.move_up"
         | "proposal.accept"

@@ -490,7 +490,7 @@ pub struct Workspace {
     /// Home's Recent list, read when Home opens.
     home_rows: Option<Vec<super::home::Row>>,
     /// The After Effects whose settings Home offers to import, once looked for.
-    ae_to_offer: Option<Option<String>>,
+    ae_to_offer: Option<Option<super::home::Offer>>,
     /// A project is open or being opened / imported: Home no longer shows.
     project_requested: bool,
     /// AE's Clear Disk Cache / Clear 3D Cache question before a purge.
@@ -844,9 +844,18 @@ impl Workspace {
 
     /// The first alert, drawn before everything else so it takes Enter, Esc
     /// and the mnemonics first; what its chosen button runs.
-    fn show_alert(&mut self, ctx: &egui::Context) -> Option<Invocation> {
+    fn show_alert(&mut self, ctx: &egui::Context, resources: &Resources) -> Option<Invocation> {
         let pending = self.alerts.front()?;
-        let chosen = bae_ui::dialog::alert(ctx, egui::Id::new("bae.alert"), &pending.alert)?;
+        let alert = &pending.alert;
+        let chosen =
+            bae_ui::dialog::alert_with_details(ctx, egui::Id::new("bae.alert"), alert, |ui| {
+                if alert.kind == bae_ui::dialog::AlertKind::Error
+                    && let Some(request) =
+                        bae_ui_motion::dialogs::logs::buttons(ui, &alert.message, None)
+                {
+                    request.run(ctx, resources);
+                }
+            })?;
         let mut pending = self.alerts.pop_front()?;
         ctx.request_repaint();
         pending.then.get_mut(chosen).and_then(Option::take)
@@ -985,7 +994,7 @@ impl Workspace {
     /// Home offers to import from `ae` (tests: as if it were on this computer).
     #[cfg(test)]
     pub fn offer_ae(&mut self, ae: &str) {
-        self.ae_to_offer = Some(Some(ae.to_owned()));
+        self.ae_to_offer = Some(Some(super::home::Offer::One(ae.to_owned())));
     }
 
     /// Home does not offer the import from After Effects again.
@@ -1178,7 +1187,7 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Vec<Invocation> {
-        let answered = self.show_alert(ui.ctx());
+        let answered = self.show_alert(ui.ctx(), resources);
         if self.settings.is_open()
             && let Some(updates) = &self.updates
         {
@@ -1453,10 +1462,11 @@ impl Workspace {
                     true => Vec::new(),
                     false => bae_host::ae_prefs::on_this_computer(),
                 };
-                self.ae_to_offer = Some(all.into_iter().next().map(|ae| ae.name));
+                self.ae_to_offer =
+                    Some(home::versions(all.into_iter().map(|ae| ae.name).collect()));
             }
             let ae = self.ae_to_offer.iter().flatten().next().filter(|_| offer);
-            if let Some(choice) = home::show(ui.ctx(), area, rows, now, ae.map(String::as_str)) {
+            if let Some(choice) = home::show(ui.ctx(), area, rows, now, ae) {
                 let mut stays = false;
                 match choice {
                     Choice::ImportFromAe => self.ae_import_asked = true,

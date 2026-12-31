@@ -21,7 +21,7 @@ use bae_ui::color_picker::{self, ColorEdit};
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::{self, color};
 use bae_ui::{Keymap, PanelContext, Toolbar, tr, widgets};
-use egui::{Align2, Color32, Id, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::json;
 
 use super::{
@@ -67,19 +67,11 @@ fn shortcut_text(keymap: &Keymap, group: Group) -> Option<String> {
     keymap.chords_for(action).next().map(|c| c.display())
 }
 
-#[derive(Default)]
-struct ViewState {
-    /// Group whose flyout is open.
-    flyout: Option<Group>,
-    /// It was opened by pressing and holding the button: the release is not a
-    /// click that closes it.
-    by_hold: bool,
-}
-
 /// The AE toolbar. Holds the [`SharedTools`] resource it was registered with.
 pub struct AeToolbar {
     tools: SharedTools,
-    view: Mutex<ViewState>,
+    /// Button whose long press opened a menu and has not yet been released.
+    held: Mutex<Option<Group>>,
     /// What the options bar shows about the selected layers, for the stage
     /// revision and selection it was worked out for: not looked up again
     /// every frame (with hundreds of layers selected that took a
@@ -102,13 +94,9 @@ impl AeToolbar {
     pub fn new(tools: SharedTools) -> Self {
         AeToolbar {
             tools,
-            view: Mutex::new(ViewState::default()),
+            held: Mutex::new(None),
             selection: Mutex::new(None),
         }
-    }
-
-    fn view(&self) -> std::sync::MutexGuard<'_, ViewState> {
-        self.view.lock().unwrap()
     }
 
     /// The selected layers' paint and whether one is 3D, worked out again
@@ -261,17 +249,19 @@ impl AeToolbar {
             open_flyout = held || resp.secondary_clicked() || on_triangle;
         }
         if open_flyout {
-            let mut v = self.view();
-            v.flyout = Some(group);
-            v.by_hold = resp.is_pointer_button_down_on();
+            *self.held.lock().unwrap() = resp.is_pointer_button_down_on().then_some(group);
             egui::Popup::open_id(ui.ctx(), flyout_id);
         }
         let flyout_open = egui::Popup::is_id_open(ui.ctx(), flyout_id);
+        // A drag or a long wait can make the release cease to be a click.
+        let released_hold = flyout_open
+            && ui.input(|i| i.pointer.primary_released())
+            && self.held.lock().unwrap().take() == Some(group);
         if resp.clicked() && !open_flyout {
             if flyout_open {
                 // A click on the button closes its open flyout, except the
                 // release of the press that opened it.
-                if !std::mem::take(&mut self.view().by_hold) {
+                if !released_hold {
                     egui::Popup::close_id(ui.ctx(), flyout_id);
                 }
             } else {
@@ -300,37 +290,44 @@ impl AeToolbar {
                 .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
                 .gap(2.0)
                 .show(|ui| {
-                    ui.set_min_width(220.0);
                     let key = shortcut_text(keymap, group).unwrap_or_default();
+                    let measure = |text: &str| {
+                        ui.painter()
+                            .layout_no_wrap(text.to_owned(), theme::body(), color::TEXT)
+                            .size()
+                            .x
+                    };
+                    let longest = group
+                        .members()
+                        .iter()
+                        .map(|t| measure(tr(t.name())))
+                        .fold(0.0, f32::max);
+                    // Icon gutter, label, gap, shortcut, right inset.
+                    let width = (36.0 + longest + 20.0 + measure(&key) + 8.0)
+                        .ceil()
+                        .max(220.0);
+                    ui.set_width(width);
                     for &tool in group.members() {
-                        let r = flyout_row(ui, tool, tool == shown, &key);
-                        // Click a row, or press the button, move here and release.
-                        let released_here = r.contains_pointer()
-                            && ui.input(|i| i.pointer.primary_released());
-                        if r.clicked() || released_here {
+                        if flyout_row(ui, tool, tool == shown, &key) {
                             picked = Some(tool);
                         }
                     }
                 });
             let popup_rect = shown_popup.map(|r| r.response.rect);
-            let (clicked_at, escape) = ui.input(|i| {
-                (
-                    i.pointer
-                        .any_click()
-                        .then(|| i.pointer.interact_pos())
-                        .flatten(),
-                    i.key_pressed(egui::Key::Escape),
-                )
-            });
-            let outside = clicked_at.is_some_and(|p| {
-                !resp.rect.contains(p) && !popup_rect.is_some_and(|r| r.contains(p))
+            let dismiss = ui.input(|i| {
+                let p = &i.pointer;
+                i.key_pressed(egui::Key::Escape)
+                    || !released_hold
+                        && p.any_click()
+                        && p.interact_pos().is_some_and(|at| {
+                            !resp.rect.contains(at) && !popup_rect.is_some_and(|r| r.contains(at))
+                        })
             });
             if let Some(tool) = picked {
                 self.tools.lock().set(tool);
             }
-            if picked.is_some() || outside || escape {
+            if picked.is_some() || dismiss {
                 egui::Popup::close_id(ui.ctx(), flyout_id);
-                self.view().flyout = None;
             }
         }
     }
@@ -433,7 +430,7 @@ impl AeToolbar {
                 let shape_target = selected.is_empty() || (one_shape_layer && !o.creates_mask);
                 ui.add_enabled_ui(shape_target, |ui| {
                     if paint.is_empty() {
-                        match paint_controls(ui, &mut o, Mixed::default()) {
+                        match paint_controls(ui, cx, &mut o, Mixed::default(), &paint) {
                             Some(Opens::Options(stroke)) => {
                                 let paint = o.paint_mut(stroke).clone();
                                 let d = PaintOptions::new(stroke, &[], &paint, Default::default());
@@ -762,12 +759,18 @@ fn small(text: &str) -> egui::RichText {
         .color(color::TEXT)
 }
 
-fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> Response {
-    let w = ui.available_width().max(200.0);
+fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> bool {
+    let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
     let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, tr(tool.name()), current);
     let p = ui.painter();
-    if resp.hovered() {
+    // The toolbar still owns the press. Hit-test this frame’s popup geometry
+    // directly, including when a move and release arrive in the same frame.
+    let (over, released) = ui.input(|i| {
+        let over = i.pointer.interact_pos().is_some_and(|at| rect.contains(at));
+        (over, i.pointer.primary_released())
+    });
+    if over {
         p.rect_filled(rect, 2.0, color::ACCENT_DIM);
     }
     if current {
@@ -797,7 +800,7 @@ fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> Response {
         theme::body(),
         color::TEXT_DIM,
     );
-    resp
+    resp.clicked() || (over && released)
 }
 
 /// A toolbar separator whose left edge is at `x`: 2 × 22 pt, centered on
@@ -911,9 +914,15 @@ enum Opens {
 }
 
 /// Fill: [swatch] Stroke: [swatch] [width] px.
-fn paint_controls(ui: &mut Ui, o: &mut ToolOptions, mixed: Mixed) -> Option<Opens> {
-    let fill = paint_control(ui, &mut o.fill, false, mixed.fill);
-    let stroke = paint_control(ui, &mut o.stroke, true, mixed.stroke);
+fn paint_controls(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    o: &mut ToolOptions,
+    mixed: Mixed,
+    targets: &SelectedPaint,
+) -> Option<Opens> {
+    let fill = paint_control(ui, cx, &mut o.fill, false, mixed.fill, &targets.fills);
+    let stroke = paint_control(ui, cx, &mut o.stroke, true, mixed.stroke, &targets.strokes);
     let mut w = egui::DragValue::new(&mut o.stroke_width)
         .range(0.0..=1000.0)
         .speed(0.25)
@@ -1090,7 +1099,7 @@ fn selection_paint_controls(
         stroke: stroke.is_none(),
         width: width.is_none(),
     };
-    let opens = paint_controls(ui, o, mixed);
+    let opens = paint_controls(ui, cx, o, mixed, paint);
     let time = common::session(cx.resources).lock().active_time();
     let items = |stroke: bool| if stroke { &paint.strokes } else { &paint.fills };
     match opens {
@@ -1127,8 +1136,6 @@ fn selection_paint_controls(
                 params["color"] = json!(is.color);
             }
             types.push(params);
-        } else if is.color != was.color {
-            edit(items, "color", Value::Color(is.color));
         }
     }
     if o.stroke_width != before.stroke_width {
@@ -1160,7 +1167,14 @@ fn auto_open(ui: &mut Ui, cx: &mut PanelContext<'_>, o: &mut ToolOptions) {
         .on_hover_text(tr("Automatically open the utility panel for this tool."));
 }
 
-fn paint_control(ui: &mut Ui, paint: &mut Paint, stroke: bool, mixed: bool) -> Option<Opens> {
+fn paint_control(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    paint: &mut Paint,
+    stroke: bool,
+    mixed: bool,
+    items: &[PrimPath],
+) -> Option<Opens> {
     let (id, label, options, color_name) = if stroke {
         ("stroke", "Stroke:", "Stroke Options", "Stroke Color")
     } else {
@@ -1177,8 +1191,28 @@ fn paint_control(ui: &mut Ui, paint: &mut Paint, stroke: bool, mixed: bool) -> O
         d.insert_temp(Id::new(("swatch", stroke)), rect);
         d.insert_temp(Id::new(("options", stroke)), link.rect);
     });
+    // A preview must not change the defaults for the next shape.
+    let session = common::session(cx.resources);
+    let preview = items.first().and_then(|first| {
+        if paint.kind.is_gradient() {
+            let g = dialogs::gradient_editor::preview(cx, first)?;
+            Some(Paint {
+                gradient: (&g).into(),
+                ..paint.clone()
+            })
+        } else if let Some(Value::Color(c)) = session.lock().preview_value(first, "color") {
+            Some(Paint {
+                color: *c,
+                ..paint.clone()
+            })
+        } else {
+            None
+        }
+    });
+    let shown = preview.as_ref().unwrap_or(paint);
+    let show_mixed = mixed && preview.is_none();
     let hex = {
-        let c = color32(paint.color);
+        let c = color32(shown.color);
         format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
     };
     // Several different values: AE shows "?".
@@ -1188,14 +1222,14 @@ fn paint_control(ui: &mut Ui, paint: &mut Paint, stroke: bool, mixed: bool) -> O
         _ => None,
     };
     let value = match gradient {
-        _ if mixed => "?",
+        _ if show_mixed => "?",
         Some(name) => tr(name),
         None => hex.as_str(),
     };
     let resp = resp
         .labeled_value(egui::WidgetType::ColorButton, tr(color_name), value)
         .on_hover_text(tr(color_name));
-    paint_swatch(ui, rect, paint, stroke, mixed, resp.hovered());
+    paint_swatch(ui, rect, shown, stroke, show_mixed, resp.hovered());
     let alt = ui.input(|i| i.modifiers.alt);
     if resp.clicked() && alt {
         paint.kind = paint.kind.next();
@@ -1214,7 +1248,20 @@ fn paint_control(ui: &mut Ui, paint: &mut Paint, stroke: bool, mixed: bool) -> O
         tr(color_name),
         &mut rgba,
     );
-    // Changed with OK only: one step to undo.
+    if edit != ColorEdit::None
+        && paint.kind == PaintKind::Solid
+        && let Some((first, rest)) = items.split_first()
+    {
+        let change = match edit {
+            ColorEdit::Live([r, g, b, _]) => common::Edit::Live(Value::Color([r, g, b, 1.0])),
+            ColorEdit::Commit([r, g, b, _]) if mixed || [r, g, b, 1.0] != paint.color => {
+                common::Edit::Commit(Value::Color([r, g, b, 1.0]))
+            }
+            _ => common::Edit::Cancel,
+        };
+        let time = session.lock().active_time();
+        common::apply_edit_with(cx, &session, first, "color", time, change, rest);
+    }
     if let ColorEdit::Commit([r, g, b, _]) = edit {
         paint.color = [r, g, b, 1.0];
         if paint.kind == PaintKind::None {

@@ -37,6 +37,7 @@ mod project_drops;
 mod project_list;
 mod project_rows;
 mod says_why;
+mod toolbar;
 mod track_survey;
 mod unprecompose;
 mod unread_sounds;
@@ -2946,6 +2947,67 @@ impl Paints {
 
 const GREEN: [f64; 4] = [0.0, 1.0, 0.0, 1.0];
 
+#[test]
+fn toolbar_color_drag_previews_both_shapes_before_ok() {
+    use egui::{Key, Modifiers as M};
+    for stroke in [false, true] {
+        let mut p = Paints::new([GREEN; 2]);
+        let paths = p
+            .contents
+            .each_ref()
+            .map(|c| p.h.stage.children(c)[if stroke { 1 } else { 2 }].clone());
+        let values = |p: &Paints| {
+            paths.each_ref().map(|path| {
+                p.h.stage
+                    .prim(path)
+                    .unwrap()
+                    .value("color")
+                    .cloned()
+                    .unwrap()
+            })
+        };
+        let original = values(&p);
+        for answer in [Key::Escape, Key::Enter] {
+            p.click(false, stroke, M::NONE);
+            let name = if stroke { "stroke" } else { "fill" };
+            let window = egui::Id::new(("paint_color", name))
+                .with("picker")
+                .with("window");
+            let field = p.h.ctx.memory(|m| m.area_rect(window)).unwrap().min + vec2(80., 110.);
+            let end = field + vec2(30., 30.);
+            for (at, pressed) in [(field, None), (field, Some(true)), (end, None)] {
+                let mut events = Vec::new();
+                pointer(&mut events, at, pressed);
+                assert!(p.frame(events, M::NONE).invocations.is_empty());
+            }
+            let live = paths.each_ref().map(|path| {
+                p.h.session()
+                    .lock()
+                    .preview_value(path, "color")
+                    .cloned()
+                    .expect("preview while held")
+            });
+            assert_eq!(live[0], live[1]);
+            assert_ne!(live, original);
+            assert_eq!(values(&p), original);
+            let mut up = Vec::new();
+            pointer(&mut up, end, Some(false));
+            assert!(p.frame(up, M::NONE).invocations.is_empty());
+            let request = p.frame(vec![key(answer)], M::NONE);
+            if answer == Key::Escape {
+                assert!(request.invocations.is_empty());
+                assert!(p.h.session().lock().scrub.is_none());
+            } else {
+                assert_eq!(request.invocations.len(), 1);
+                p.h.apply(request);
+                assert_eq!(values(&p), live);
+                p.undo();
+            }
+            assert_eq!(values(&p), original);
+        }
+    }
+}
+
 /// Alt/Option on the fill's swatch goes through the types, for all that is selected and as one
 /// undo step each; solid again, the color is the one it was (AE 26.2.1).
 #[test]
@@ -3970,7 +4032,10 @@ fn import_file_and_files_dropped_on_the_project_panel() {
     assert!(r.invocations.is_empty());
     assert!(matches!(
         h.dialogs().lock().open,
-        Some(crate::dialogs::Dialog::Alert { .. })
+        Some(crate::dialogs::Dialog::Alert {
+            diagnostics: true,
+            ..
+        })
     ));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -6250,6 +6315,91 @@ fn project_panel_renames_the_item_another_panel_asks_for() {
     out.textures_delta.clear();
     assert!(project.is_renaming());
     assert!(h.session().lock().rename_item.is_none());
+}
+
+#[test]
+fn external_png_dropped_on_empty_viewer_creates_a_comp_in_one_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plate.png");
+    std::fs::write(&path, PNG_1X1).unwrap();
+    let mut h = Harness::new();
+    let mut viewer = CompositionViewer::new(None);
+    h.frame("composition", &mut viewer, Vec::new());
+    let id = PanelId::new("composition");
+    let mut requests = PanelRequests::default();
+    let raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+        dropped_files: vec![std::sync::Arc::new(Dropped(path))],
+        events: vec![egui::Event::PointerMoved(pos2(400., 300.))],
+        ..Default::default()
+    };
+    let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
+    let mut out = h.ctx.run_ui(raw, |ui| {
+        let mut cx = PanelContext::new(&id, "composition", stage, author, resources, &mut requests);
+        viewer.ui(ui, &mut cx);
+    });
+    out.textures_delta.clear();
+    let imp = requests
+        .invocations
+        .iter()
+        .find(|i| i.id == "item.import")
+        .unwrap();
+    assert_eq!(imp.params["create_comp"], json!(true));
+    assert!(imp.params.get("comp").is_none());
+    h.apply(requests);
+    h.frame("composition", &mut viewer, Vec::new());
+    let comp = h.session().lock().active_comp.clone().unwrap();
+    assert_eq!(query::comp_layers(&h.stage, &comp).len(), 1);
+    h.stage.undo(&h.author).unwrap();
+    assert!(query::comps(&h.stage).is_empty());
+}
+
+#[test]
+fn project_image_dropped_on_empty_viewer_opens_a_matching_comp() {
+    let mut h = Harness::new();
+    let folder = tempfile::tempdir().unwrap();
+    let plate = folder.path().join("plate.png");
+    let file = std::fs::File::create(&plate).unwrap();
+    let encoder = png::Encoder::new(file, 640, 360);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&vec![128; 640 * 360]).unwrap();
+    writer.finish().unwrap();
+    h.run(
+        "item.import",
+        json!({"files":[{"path":plate,"name":"plate.png","attrs":{
+            "width":{"type":"int","value":640},"height":{"type":"int","value":360}
+        }}]}),
+    );
+    let image = h
+        .stage
+        .children(&PrimPath::new(query::ASSETS_FOLDER).unwrap())[0]
+        .clone();
+    let mut viewer = CompositionViewer::new(None);
+    crate::drag_feedback::install(&h.ctx);
+    h.frame("composition", &mut viewer, Vec::new());
+    egui::DragAndDrop::set_payload(&h.ctx, crate::project::ItemDrag(vec![image.clone()]));
+    for state in [None, Some(false)] {
+        let mut events = Vec::new();
+        pointer(&mut events, egui::pos2(640., 360.), state);
+        let r = h.frame("composition", &mut viewer, events);
+        if state.is_none() {
+            assert!(crate::drag_feedback::accepted(&h.ctx));
+        } else {
+            assert_eq!(r.invocations.len(), 1);
+            assert_eq!(r.invocations[0].id, "comp.create_from_items");
+            h.apply(r);
+        }
+    }
+    h.frame("composition", &mut viewer, Vec::new());
+    let comp = h.session().lock().active_comp.clone().unwrap();
+    let info = query::comp_info(&h.stage, &comp).unwrap();
+    assert_eq!((info.width, info.height), (640, 360));
+    let layers = query::comp_layers(&h.stage, &comp);
+    assert_eq!(layers.len(), 1);
+    assert_eq!(
+        query::static_value(&h.stage.prim(&layers[0]).unwrap(), "source"),
+        Some(Value::PrimRef(image))
+    );
 }
 
 /// A new folder is the item selected, and what is typed right after is its name (AE 26.2.1: by
@@ -9288,6 +9438,30 @@ fn a_render_with_failed_footage_is_done_with_warnings() {
     assert!(texts.contains(&warning), "{texts:?}");
 }
 
+#[test]
+fn failed_script_export_offers_diagnostics() {
+    let h = Harness::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut viewer = CompositionViewer::new(None);
+    h.action(
+        &mut viewer,
+        Invocation::with_params(
+            crate::actions::ids::EXPORT_AE_SCRIPT,
+            json!({"path": dir.path()}),
+        ),
+    );
+    assert!(matches!(
+        h.dialogs().lock().open,
+        Some(crate::dialogs::Dialog::Alert {
+            diagnostics: true,
+            ..
+        })
+    ));
+    h.dialog_frame(Vec::new());
+    h.dialog_frame(vec![key(egui::Key::Escape)]);
+    assert!(!h.dialogs().is_open());
+}
+
 /// An error that comes while a dialog is open is shown once that is closed, each once.
 #[test]
 fn alerts_wait_for_the_open_dialog() {
@@ -9436,4 +9610,16 @@ fn gaps_effects_and_presets_have_accessible_row_icons() {
         let labels = h.labels("effects", &mut panel);
         assert!(labels.iter().any(|l| l == label), "{labels:?}");
     }
+}
+
+#[test]
+fn canceling_unlabeled_alpha_does_not_import_the_item() {
+    let h = Harness::new();
+    let file = serde_json::from_value(json!({"path":"edge.tga"})).unwrap();
+    h.dialogs().lock().unlabeled_queue.push_back(
+        crate::dialogs::unlabeled_alpha::UnlabeledAlpha::new(file, json!({})),
+    );
+    let out = h.answer_dialog(egui::Key::Escape);
+    assert!(out.invocations.is_empty());
+    assert!(!h.dialogs().is_open());
 }

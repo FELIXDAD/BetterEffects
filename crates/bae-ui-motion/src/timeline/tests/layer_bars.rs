@@ -868,3 +868,22 @@ fn gaps_pan_behind_slips_the_trimmed_body_unless_alt_is_held() {
     let r = h.drag(&mut tl, from, to, alt());
     assert_eq!(r.invocations[0].id, "layer.shift_time");
 }
+
+#[test]
+fn time_navigator_only_shows_resize_arrows_on_the_caps() {
+    let mut h = H::new();
+    let mut tl = h.bars();
+    let nav = tl.last_navigator.unwrap();
+    for (pos, expected) in [
+        (nav.left_center(), egui::CursorIcon::ResizeHorizontal),
+        (nav.center(), egui::CursorIcon::Default),
+        (nav.right_center(), egui::CursorIcon::ResizeHorizontal),
+    ] {
+        h.frame(
+            &mut tl,
+            vec![egui::Event::PointerMoved(pos)],
+            Modifiers::NONE,
+        );
+        assert_eq!(h.cursor, expected, "{pos:?}");
+    }
+}

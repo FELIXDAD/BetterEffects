@@ -382,7 +382,7 @@ pub struct ParagraphStyle {
     /// Auto-hyphenate off, as AE has it. BAE hyphenates nothing.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_hyphens: bool,
-    /// Right-to-left paragraph direction. Kept for AE: BAE goes by the text.
+    /// Right-to-left base direction for the Unicode bidirectional algorithm.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub right_to_left: bool,
 }
@@ -391,6 +391,25 @@ fields!(ParagraphStyle = ParagraphStyle::default();
     justification left_indent right_indent first_line_indent space_before space_after
     hanging_punctuation top_leading every_line no_hyphens right_to_left;
     needs; within);
+
+impl ParagraphStyle {
+    /// AE stores logical alignment. Swapping the two sides is its own inverse,
+    /// so this also converts a panel button back to the stored token.
+    pub fn side<'a>(&self, token: &'a str) -> &'a str {
+        match (self.right_to_left, token) {
+            (true, "left") => "right",
+            (true, "right") => "left",
+            (true, "justify_last_left") => "justify_last_right",
+            (true, "justify_last_right") => "justify_last_left",
+            _ => token,
+        }
+    }
+
+    /// The physical side displayed in the panel and used for layout.
+    pub fn alignment(&self) -> &str {
+        self.side(&self.justification)
+    }
+}
 
 impl Default for ParagraphStyle {
     fn default() -> Self {
