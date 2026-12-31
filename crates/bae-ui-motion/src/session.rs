@@ -663,6 +663,8 @@ pub struct Session {
     pub(crate) loading_lut: Option<crate::effects::lut::Load>,
     /// Automatically key animatable UI value edits.
     pub auto_key: bool,
+    /// A live drag on the time ruler, distinct from a property scrub.
+    pub(crate) dragging_time: bool,
     pub(crate) held_viewer_time: Option<(PrimPath, Time)>,
     /// While following someone (Window ▸ Collaborators): the comp and time
     /// [`crate::presence::follow`] last put the view on; the user's own move
@@ -1033,6 +1035,7 @@ impl Session {
             locating: _,
             loading_lut: _,
             auto_key: _,
+            dragging_time: _,
             held_viewer_time: _,
             follow_view: _,
             my_pointer: _,
