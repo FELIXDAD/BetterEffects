@@ -74,7 +74,7 @@ pub(crate) use menus::{
 pub(crate) use modes::blend_mode_name;
 #[cfg(test)]
 pub(crate) use modes::flip_matte;
-pub(crate) use switches::has_switch;
+pub(crate) use switches::{Sweep, has_switch};
 
 // Registration contract of the footage optical-flow backend.
 const FRAME_INTERPOLATOR_ID: &str = "bae.render/frame-interpolator";
@@ -2327,7 +2327,7 @@ impl TimelinePanel {
         }
 
         self.finish_switch_drag(switch_input, cx);
-        self.finish_sweep(switch_input, cx, now);
+        Sweep::finish(&mut self.key_sweep, switch_input, cx, now);
 
         // Drags that span rows.
         let bars = std::mem::take(&mut self.bars);

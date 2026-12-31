@@ -333,13 +333,14 @@ pub(super) enum Swept {
     /// The navigator's diamonds: a keyframe at the current time.
     Key,
     Stopwatch,
+    Effect,
 }
 
 /// A stroke that began on a diamond or a stopwatch: each it crosses becomes as the first
 /// one does. (Asked for by users; in AE 26.2.1 on the Mac only the first one changes.)
 /// Stopwatches are only turned on this way: off, every keyframe of the row would go.
 #[derive(Clone, Debug)]
-pub(super) struct Sweep {
+pub(crate) struct Sweep {
     what: Swept,
     on: bool,
     previous: Pos2,
@@ -359,6 +360,20 @@ impl TimelinePanel {
         attr: &str,
         on: bool,
     ) -> bool {
+        Sweep::visit(&mut self.key_sweep, ui, rect, what, path, attr, on)
+    }
+}
+
+impl Sweep {
+    fn visit(
+        active: &mut Option<Self>,
+        ui: &Ui,
+        rect: Rect,
+        what: Swept,
+        path: &PrimPath,
+        attr: &str,
+        on: bool,
+    ) -> bool {
         let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
         let Some(pos) = pos else {
             return on;
@@ -369,10 +384,10 @@ impl TimelinePanel {
         let this = || (path.clone(), attr.to_owned());
         if pressed && ui.rect_contains_pointer(rect) {
             if on && what == Swept::Stopwatch {
-                self.key_sweep = None;
+                *active = None;
                 return on;
             }
-            self.key_sweep = Some(Sweep {
+            *active = Some(Sweep {
                 what,
                 on: !on,
                 previous: pos,
@@ -380,7 +395,7 @@ impl TimelinePanel {
             });
             return on;
         }
-        let Some(sweep) = self.key_sweep.as_mut().filter(|s| s.what == what) else {
+        let Some(sweep) = active.as_mut().filter(|s| s.what == what) else {
             return on;
         };
         // Rows between two places of the pointer, too, and a hand that is not quite steady.
@@ -395,20 +410,61 @@ impl TimelinePanel {
             sweep.props.push(this());
             among = true;
         }
-        match among && sweep.props.len() > 1 {
+        match among && (what == Swept::Effect || sweep.props.len() > 1) {
             true => sweep.on,
             false => on,
         }
     }
 
-    /// The end of a stroke over diamonds or stopwatches: one undo step.
-    pub(super) fn finish_sweep(
-        &mut self,
+    /// Effect Controls and the Timeline share the same stroke and initial
+    /// selection. Do not select additional rows when crossing them.
+    pub(crate) fn effect(
+        active: &mut Option<Self>,
+        ui: &Ui,
+        resp: &egui::Response,
+        session: &SharedSession,
+        effect: &PrimPath,
+        enabled: bool,
+    ) -> bool {
+        let pressed = ui.input(|i| i.pointer.primary_pressed());
+        if !resp.enabled() || bae_ui::read_only::locked(ui) {
+            return enabled;
+        }
+        let preview = Self::visit(active, ui, resp.rect, Swept::Effect, effect, "", enabled);
+        if pressed
+            && ui.rect_contains_pointer(resp.rect)
+            && let Some(sweep) = active.as_mut().filter(|s| s.what == Swept::Effect)
+        {
+            sweep.props = session
+                .lock()
+                .with_selected(effect)
+                .into_iter()
+                .map(|p| (p, String::new()))
+                .collect();
+            return !enabled;
+        }
+        preview
+    }
+
+    pub(crate) fn finish_effects(active: &mut Option<Self>, ui: &Ui, cx: &mut PanelContext<'_>) {
+        if active.is_some() {
+            Self::finish(
+                active,
+                ui.input(|i| SwitchInput::read(i, false)),
+                cx,
+                Time::ZERO,
+            );
+        }
+    }
+
+    /// The end of a stroke: one undo step.
+    pub(super) fn finish(
+        active: &mut Option<Self>,
         input: SwitchInput,
         cx: &mut PanelContext<'_>,
         now: Time,
     ) {
-        let Some(sweep) = &mut self.key_sweep else {
+        let Some(sweep) = active.as_mut() else {
             return;
         };
         if let Some(pos) = input.pos {
@@ -419,26 +475,35 @@ impl TimelinePanel {
         }
         let Some(Sweep {
             what, on, props, ..
-        }) = self.key_sweep.take()
+        }) = active.take()
         else {
             return;
         };
-        if input.cancel || props.len() < 2 {
+        if input.cancel || (what != Swept::Effect && props.len() < 2) {
             return;
         }
         let props = props.iter().map(|(path, attr)| (path, attr.as_str()));
         match what {
             Swept::Key => common::set_keys_here(cx, props, on, now),
             Swept::Stopwatch => common::set_stopwatches(cx, props, on, now),
+            Swept::Effect => {
+                let effects = props.map(|(path, _)| path).collect::<Vec<_>>();
+                cx.invoke_with(
+                    "effect.set_enabled",
+                    json!({"effects":effects,"enabled":on}),
+                );
+            }
         }
     }
+}
 
+impl TimelinePanel {
     /// The fx switch of `effect` on its row `rect`, where a layer has its eye (AE
     /// 26.2.1): an empty box while it is off. With several effects selected, all of
     /// them get what this one has now.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn fx_switch(
-        &self,
+        &mut self,
         ui: &Ui,
         cx: &mut PanelContext<'_>,
         session: &SharedSession,
@@ -461,15 +526,16 @@ impl TimelinePanel {
             vec2(SW, ROW_H),
         );
         let resp = ui
-            .interact(slot, base.with("fx"), Sense::click())
+            .interact(slot, base.with("fx"), Sense::click_and_drag())
             .labeled_toggle(
                 egui::WidgetType::Checkbox,
                 &bae_ui::a11y::context(&[label, tr("Effect")]),
                 on,
             );
+        let preview = Sweep::effect(&mut self.key_sweep, ui, &resp, session, effect, on);
         let (p, cell) = (ui.painter(), cell(slot));
         paint_cell(p, cell, true);
-        if on {
+        if preview {
             let ink = if resp.hovered() {
                 color::TEXT_STRONG
             } else {
@@ -478,7 +544,7 @@ impl TimelinePanel {
             let icon = Rect::from_center_size(cell.center(), vec2(12.0, 12.0));
             icons::paint(p, icon, Icon::Fx, ink);
         }
-        if resp.clicked() {
+        if resp.clicked() && self.key_sweep.is_none() {
             let effects = session.lock().with_selected(effect);
             cx.invoke_with(
                 "effect.set_enabled",
