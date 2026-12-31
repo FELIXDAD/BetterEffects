@@ -2152,29 +2152,37 @@ fn a_cancelled_scrub_frame_is_never_shown_or_cached_and_renders_again() {
         "effect.apply",
         serde_json::json!({"layers": [p.solid], "match_name": fx.def.match_name}),
     );
-    p.h.session().lock().dragging_time = true;
+    // A seek from another panel advances the epoch while the old frame
+    // is in flight. A ruler drag waits for that frame before advancing.
+    p.h.session().lock().dragging_time = false;
     let deadline = crate::tests::hang_deadline();
-    let wait = || {
-        assert!(Instant::now() < deadline);
+    let wait = |frame, worker: &PlaybackPreview| {
+        assert!(
+            Instant::now() < deadline,
+            "frame {frame}: {}",
+            worker.debug_state()
+        );
         std::thread::sleep(Duration::from_millis(1));
     };
     while !p.shows_parked(0) {
-        wait();
+        wait(0, &p.worker);
     }
     while fx.attempts.load(Ordering::SeqCst) == 0 {
         assert!(!p.shows_parked(12));
-        wait();
+        wait(12, &p.worker);
     }
+    let epoch = p.worker.scene_generation().0;
     while !p.shows_parked(24) {
         assert_ne!(p.worker.shown_time(), Some(at));
         assert!(!p.worker.saved_on_gpu_or_pending_display(at));
-        wait();
+        wait(24, &p.worker);
     }
+    assert!(p.worker.scene_generation().0 > epoch);
     assert!(!p.worker.saved_on_gpu_or_pending_display(at));
     assert!(!p.worker.saved_in_ram(at));
     assert_eq!(fx.attempts.load(Ordering::SeqCst), 1);
     while !p.shows_parked(12) {
-        wait();
+        wait(12, &p.worker);
     }
     assert!(fx.attempts.load(Ordering::SeqCst) >= 2);
 }
