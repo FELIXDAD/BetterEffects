@@ -55,6 +55,7 @@ jobs:
           check duplex -p bae-hub --lib -- simultaneous_twenty the_header_deadline || failures=1
           check private -p bae-hub --test private -- the_hub_protects encrypted_routing publishing_a_new_secret || failures=1
           check service -p bae-hub --test hub -- http_endpoints_and_tokens clients_converge_and_the_hub_keeps_the_project read_only_clients_see_but_cannot_edit || failures=1
+          check safety -p bae-sync --features hub --lib -- plaintext_is_limited_to_loopback an_unusable_url_fails_without_retrying retry_does_not_connect_to_an_unusable_url || failures=1
           check folder -p bae-sync --features hub --test connection -- a_folder_we_cannot_write_is_joined_read_only a_lock_file_we_cannot_open_joins_read_only a_document_the_folder_does_not_write_is_reported || failures=1
           check wire -p bae-sync --features hub --test hub -- one_parameter_across_loopback || failures=1
           if sudo tc qdisc add dev lo root netem delay 100ms rate 10mbit loss 2%; then
