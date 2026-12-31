@@ -39,6 +39,7 @@ jobs:
       - name: Check bare button row on 7c2cee067b8
         if: '!cancelled()'
         run: |
+          echo 'pub(crate) fn work_area(ctx: &egui::Context) -> egui::Rect {ctx.content_rect()}' >> bare.rs
           cp bare.rs crates/bae-ui/src/dialog.rs
           if ! cargo test --locked -p bae-ui --lib tall_list_keeps_one_pass_and_clickable_rows -- --nocapture > bare.log 2>&1; then
             tail -35 bare.log
@@ -67,6 +68,7 @@ jobs:
         if: '!cancelled()'
         run: |
           cp crates/bae-ui/src/dialog.rs fixed.rs
+          echo 'pub(crate) fn work_area(ctx: &egui::Context) -> egui::Rect {ctx.content_rect()}' >> dialog-before.rs
           cp dialog-before.rs crates/bae-ui/src/dialog.rs
           python matrix.py
           BEFORE=1 cargo test --locked --no-fail-fast -p bae-ui -p bae-ui-motion --lib seal_dialog_matrix -- --nocapture --test-threads=1
