@@ -1,0 +1,65 @@
+name: Inspect literal extension names in Chinese
+on:
+  push:
+    branches: ['tmp/icons-names-win']
+permissions:
+  contents: read
+env:
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Five pairs before the panel change
+        shell: bash
+        run: |
+          git apply -R outer.patch
+          git apply -R titles.patch
+          if cargo test --locked -p bae-shell --lib third_party_panel_names_in_chinese > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -45 "$RUNNER_TEMP/red"
+          grep '流量' "$RUNNER_TEMP/red"
+      - name: Five pairs with literal names
+        if: '!cancelled()'
+        shell: bash
+        run: |
+          git restore -- .
+          git apply -R outer.patch
+          cargo test --locked -p bae-shell --lib -- third_party_panel_names_in_chinese extensions_are_window_extensions_panels --test-threads=1
+      - name: Shell lints
+        if: '!cancelled()'
+        run: |
+          git restore -- .
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
+      - name: Launch the desktop and build
+        if: '!cancelled()'
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install pillow comtypes psutil --quiet
+          cargo build --locked -p bae -p bae-aex-runner
+      - name: Show the panels, menus and dictionary
+        if: '!cancelled()'
+        run: |
+          $env:RUSTUP_TOOLCHAIN = (rustup show active-toolchain).Split(" ")[0]
+          python tools/windows/check_titles.py target/debug/bae.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop
+          path: |
+            result/*/*.png
+            result/*/bae.txt
+          retention-days: 5
