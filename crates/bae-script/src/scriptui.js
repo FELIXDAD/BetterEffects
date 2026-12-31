@@ -895,7 +895,7 @@
   var CONTAINERS = /^(dialog|palette|window|panel|tabbedpanel|tab|group)$/;
   // The controls where the last layout or the script put them. What neither has reached has no
   // place, and is not shown.
-  function snapshot(node, nodes) {
+  function snapshot(node, nodes, deferDrawing) {
     nodes[node.id] = node;
     var box = boxOf(node);
     var listeners = node._listeners || {}, gr = node._graphics;
@@ -903,7 +903,9 @@
     var tabs = node.type === "tabbedpanel", tree = node.type === "treeview";
     var items = tabs ? node.children : tree ? rows(node, true) : node.items;
     var selection = node.selection;
-    var draw = drawn(node, box);
+    // Keep an already shown palette closable while delivering the startup
+    // error. The next pointer event can ask for its custom drawing again.
+    var draw = deferDrawing && typeof node.onDraw === "function" ? [{ os: true }] : drawn(node, box);
     // A list with more than one column: how wide they are, and their titles where they show.
     var columns = !tree && props.numberOfColumns > 1 ? { widths: node.columnWidths || props.columnWidths || null,
       titles: props.showHeaders ? [].concat(props.columnTitles || []).map(String) : null } : null;
@@ -938,7 +940,7 @@
       keys: heard("keydown") || heard("keyup"), focus: node.active && node.window._focus || null,
       activates: asks("onActivate") || asks("onDeactivate"), enters: asks("onEnterKey"), doubles: asks("onDoubleClick"),
       children: node.children.filter(function (c) { return c.visible && (tabs ? c === node.selection : c._box || c._bounds); })
-        .map(function (c) { return snapshot(c, nodes); })
+        .map(function (c) { return snapshot(c, nodes, deferDrawing); })
     };
   }
   // The image sources the host has not had yet ({number: source}).
@@ -975,10 +977,12 @@
     }
     root.visible = true;
     if (error === undefined) error = null;
+    var deferDrawing = error !== null;
     while (open()) {
-      var nodes = {}, tree = snapshot(root, nodes);
+      var nodes = {}, tree = snapshot(root, nodes, deferDrawing);
       var others = palettes.concat(docked && docked.visible ? [docked] : []).filter(function (w) { return w !== root; });
-      if (others.length) tree.others = others.map(function (w) { return snapshot(w, nodes); });
+      if (others.length) tree.others = others.map(function (w) { return snapshot(w, nodes, deferDrawing); });
+      deferDrawing = false;
       tree.images = newImages();
       // A callback error is reported for that event; the window stays usable, as in AE.
       if (error !== null) { tree.error = error; error = null; }
@@ -1142,7 +1146,10 @@
   // The script has ended, with `error` (or null). False: there is no window and no
   // task, so nobody has told the error.
   g.__finishUI = function (panel, error) {
-    docked = panel && panel.children.length ? panel : null;
+    // A failed constructor leaves the dock half built. Its first snapshot
+    // could call onDraw and block on a second dialog before showing the error.
+    // Already shown palettes and scheduled tasks still belong to the script.
+    docked = error === null && panel && panel.children.length ? panel : null;
     var root = docked || palettes.filter(function (w) { return w.visible; })[0] || null;
     if (!root && !g.__tasksLeft()) return false;
     if (root) { interact(root, error); error = null; }

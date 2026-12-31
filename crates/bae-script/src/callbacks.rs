@@ -620,6 +620,55 @@ fn tasks_wait_for_a_dialog_and_outlive_a_panel() {
     assert!(desk.windows.windows().is_empty());
 }
 
+/// Failed panel construction must not run user drawing code before reporting
+/// the failure. A drawing handler can even open another modal dialog.
+#[test]
+fn a_failed_panel_releases_progress_before_drawing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Broken.jsx");
+    let source = r#"var item = this.add("button", [0, 0, 40, 30], "item");
+item.onDraw = function () { confirm("Should not run"); };
+$.sleep(1250);
+this.add("noSuchControl");"#;
+    std::fs::write(&file, source).unwrap();
+    let mut desk = Desk::new(false);
+    desk.windows
+        .register_panel("broken".into(), Arc::new(PanelProgram::new(file)));
+    let started =
+        desk.run(json!({"panel":"broken","name":"Broken","interactive":true,"by_user":true}));
+    assert_eq!(started.error, None);
+    assert!(desk.windows.windows()[0].is_running());
+    let (ended, _) = desk.go_on();
+    assert!(desk.windows.windows().is_empty());
+    let reason = ended.error.unwrap();
+    assert!(
+        reason.contains("line 4") && reason.contains("nosuchcontrol"),
+        "{reason}"
+    );
+    assert_eq!(
+        ended.error_at.as_deref(),
+        Some(r#"Broken.jsx:4: this.add("noSuchControl");"#)
+    );
+    assert_eq!(desk.run(json!({"source":"String(6 * 7)"})).result, "42");
+}
+
+#[test]
+fn an_already_shown_palette_can_close_before_its_first_draw_after_an_error() {
+    let source = r#"var w = new Window("palette", "Open");
+        var b = w.add("button", undefined, "Go");
+        b.onDraw = function () { confirm("Should not run"); };
+        w.show();
+        w.add("noSuchControl");"#;
+    let mut desk = Desk::new(false);
+    let begun = desk.run(json!({"source": source, "interactive": true}));
+    assert!(begun.error.unwrap().contains("nosuchcontrol"));
+    let window = desk.windows.windows().remove(0);
+    assert_eq!(window.tree["type"], "palette");
+    let end = desk.run(json!({"window":window.id, "event":{"close":true}}));
+    assert_eq!(end.error, None);
+    assert!(desk.windows.windows().is_empty());
+}
+
 /// An error ends a script, but not its tasks and its window (as measured in
 /// AE 26.2): it is told once.
 #[test]
