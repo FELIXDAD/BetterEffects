@@ -186,8 +186,8 @@ unsafe extern "system" fn paint_menu(
                 fit_menu(hwnd, HMENU(w.0 as _));
                 return result;
             }
-            columns::ARROWS => {
-                columns::arrows(hwnd, HMENU(w.0 as _));
+            columns::DETAILS => {
+                columns::details(hwnd, HMENU(w.0 as _));
                 return LRESULT(0);
             }
             WM_UNINITMENUPOPUP => columns::close(hwnd, Some(HMENU(w.0 as _))),

@@ -20,7 +20,12 @@ struct Popup {
     rows: Vec<Row>,
     height: i32,
     light: bool,
-    arrows: RefCell<Vec<(RECT, COLORREF, COLORREF)>>,
+    details: RefCell<Vec<Detail>>,
+}
+
+enum Detail {
+    Arrow(RECT, COLORREF, COLORREF),
+    Divider(i32),
 }
 
 // dwItemData points to the MSAA prefix. Neither allocation moves while published.
@@ -33,6 +38,8 @@ struct Row {
     height: i32,
     key: Option<u16>,
     submenu: bool,
+    has_divider: bool,
+    starts_column: bool,
 }
 
 impl Row {
@@ -107,7 +114,7 @@ pub(super) fn open(
         let light = theme::is_light();
         let mut popup = Popup {
             owner: hwnd,
-            arrows: RefCell::default(),
+            details: RefCell::default(),
             menu,
             previous,
             light,
@@ -164,6 +171,8 @@ pub(super) fn open(
                         pszWText: windows::core::PWSTR(text.as_mut_ptr()),
                     },
                     text,
+                    has_divider: from != 0,
+                    starts_column: from != 0 && from == i,
                     submenu: !GetSubMenu(menu, i as i32).is_invalid(),
                     kind,
                     width: w,
@@ -193,8 +202,8 @@ pub(super) fn open(
         for (i, row) in popup.rows.iter().enumerate() {
             let mut item = info();
             item.fType = row.kind | MFT_OWNERDRAW;
-            if starts.binary_search(&i).is_ok() {
-                item.fType |= MFT_MENUBARBREAK;
+            if row.starts_column {
+                item.fType |= MFT_MENUBREAK;
             }
             item.dwItemData = row.data();
             if SetMenuItemInfoW(menu, i as u32, true, &item).is_err() {
@@ -236,6 +245,10 @@ pub(super) fn close(hwnd: HWND, menu: Option<HMENU>) {
 }
 
 impl Popup {
+    fn separator(&self) -> COLORREF {
+        gray(if self.light { 0xda } else { 0x40 })
+    }
+
     // Never dereference itemData from another menu or control.
     fn row(&self, data: usize) -> Option<&Row> {
         let index = data.checked_sub(self.rows.as_ptr() as usize)? / size_of::<Row>();
@@ -327,29 +340,38 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT) -> bool {
                 } else {
                     tone(0xff, 0x10)
                 };
+                // Leave the divider untouched when moving the selection.
+                if row.has_divider {
+                    r.left += 1;
+                }
                 SetDCBrushColor(dc, bg);
                 FillRect(dc, &r, stock);
+                if row.submenu || row.starts_column {
+                    let mut pending = p.details.borrow_mut();
+                    if pending.is_empty() {
+                        let _ = PostMessageW(
+                            Some(p.owner),
+                            DETAILS,
+                            WPARAM(p.menu.0 as usize),
+                            LPARAM(0),
+                        );
+                    }
+                    if row.starts_column {
+                        pending.push(Detail::Divider(item.rcItem.left));
+                    }
+                    if row.submenu {
+                        pending.push(Detail::Arrow(r, bg, fg));
+                    }
+                }
                 if row.kind.contains(MFT_SEPARATOR) {
                     r.top = (r.top + r.bottom) / 2;
                     r.bottom = r.top + 1;
                     r.left += h / 3;
                     r.right -= h / 3;
-                    SetDCBrushColor(dc, tone(0x40, 0xda));
+                    SetDCBrushColor(dc, p.separator());
                     FillRect(dc, &r, stock);
                 } else {
                     SetTextColor(dc, fg);
-                    if row.submenu {
-                        let mut pending = p.arrows.borrow_mut();
-                        if pending.is_empty() {
-                            let _ = PostMessageW(
-                                Some(p.owner),
-                                ARROWS,
-                                WPARAM(p.menu.0 as usize),
-                                LPARAM(0),
-                            );
-                        }
-                        pending.push((r, bg, fg));
-                    }
                     let flags = DT_SINGLELINE | DT_VCENTER;
                     if state.0 & ODS_CHECKED.0 != 0 {
                         let mut check = RECT {
@@ -382,14 +404,14 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT) -> bool {
 
 // USER32 stamps a black triangle *after* WM_DRAWITEM even for dark menus.
 // Paint the visible rows together once it has finished. No timer or hook.
-pub(super) const ARROWS: u32 = WM_APP + 0x3c5;
-pub(super) fn arrows(owner: HWND, menu: HMENU) {
+pub(super) const DETAILS: u32 = WM_APP + 0x3c5;
+pub(super) fn details(owner: HWND, menu: HMENU) {
     OPEN.with(|all| {
         let all = all.borrow();
         let Some(p) = all.iter().find(|p| p.owner == owner && p.menu == menu) else {
             return;
         };
-        let pending = p.arrows.take();
+        let pending = p.details.take();
         // SAFETY: resolve the currently open popup again. Never draw on a
         // different window, including a submenu that now overlaps this one.
         unsafe {
@@ -421,7 +443,21 @@ pub(super) fn arrows(owner: HWND, menu: HMENU) {
             if saved != 0 {
                 SelectObject(dc, GetStockObject(DC_PEN));
                 let stock = HBRUSH(GetStockObject(DC_BRUSH).0);
-                for (mut r, bg, fg) in pending {
+                for detail in pending {
+                    let (mut r, bg, fg) = match detail {
+                        Detail::Arrow(r, bg, fg) => (r, bg, fg),
+                        Detail::Divider(x) => {
+                            // Include the blank area below a shorter column.
+                            let mut line = RECT::default();
+                            if GetClientRect(win, &mut line).is_ok() {
+                                line.left = x;
+                                line.right = x + 1;
+                                SetDCBrushColor(dc, p.separator());
+                                FillRect(dc, &line, stock);
+                            }
+                            continue;
+                        }
+                    };
                     let h = p.height;
                     r.left = r.right - h * 3 / 4;
                     SetDCBrushColor(dc, bg);
