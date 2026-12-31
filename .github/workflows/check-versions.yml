@@ -1,7 +1,7 @@
 name: Choose AE source, time plug-ins and measure toolbar popups
 on:
   push:
-    branches: ['tmp/icons-choose-015a']
+    branches: ['tmp/icons-choose-015b']
 permissions:
   contents: read
 env:
@@ -25,28 +25,28 @@ jobs:
           cache-all-crates: true
           cache-on-failure: true
 
-      - name: Reproduce the old default
+      - name: Reproduce missing live updates
         run: |
-          git apply -R product.patch width.patch
-          trap 'git restore -- apps crates' EXIT
-          if cargo test --locked --no-fail-fast -p bae-shell -p bae-ui-motion --lib -- choose_ae_version_by_last_edit_then_switch_before_import flyout_width_fits flyout_keeps_open > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
-          tail -62 "$RUNNER_TEMP/red"
-          grep 'most recently edited version' "$RUNNER_TEMP/red"
-          grep 'release outside' "$RUNNER_TEMP/red"
+          git apply -R a.patch width.patch
+          trap 'git restore -- crates' EXIT
+          if cargo test --locked -p bae-ui-motion --lib -- toolbar_color_drag_previews_both_shapes_before_ok flyout_width_fits flyout_keeps_open > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -60 "$RUNNER_TEMP/red"
           grep 'oversized flyout' "$RUNNER_TEMP/red"
-      - name: Switch versions and verify what was imported
+          grep 'release outside' "$RUNNER_TEMP/red"
+          grep 'preview while held' "$RUNNER_TEMP/red"
+      - name: Check swatches and both selection paths
         if: '!cancelled()'
         run: |
-          cargo test --locked --no-fail-fast -p bae-shell -p bae-host -p bae-aex-host -p bae-ui-motion --lib -- window_import_from_ae:: ae_prefs::tests:: choose_ae_version scripts_are_found_again_while_the_app_runs flyout_width_fits flyout_keeps_open --nocapture
+          cargo test --locked --no-fail-fast -p bae-host -p bae-aex-host -p bae-ui-motion --lib -- ae_prefs::tests:: choose_ae_version scripts_are_found_again_while_the_app_runs flyout_width_fits flyout_keeps_open toolbar_color_drag_previews_both_shapes_before_ok fill_options_change_every_selected_shape gradient_editor_previews_and_commits_in_one_step alt_on_the_swatch_goes_through_the_types
       - name: Clippy and format
         if: '!cancelled()'
         run: |
           cargo fmt -p bae-shell -p bae-host -p bae-aex-host -p bae-aex -p bae-script -p bae-prefs -p bae-ui-motion --check
-          cargo clippy --locked -p bae-shell -p bae-host -p bae-aex-host -p bae-aex -p bae-script -p bae-prefs -p bae-ui-motion --all-targets --no-deps -- -D warnings
+          cargo clippy --locked -p bae-host -p bae-aex-host -p bae-aex -p bae-script -p bae-prefs -p bae-ui-motion --all-targets --no-deps -- -D warnings
   window:
     needs: check
     runs-on: windows-latest
-    timeout-minutes: 175
+    timeout-minutes: 205
     env:
       PYTHONUTF8: '1'
     steps:
@@ -70,6 +70,10 @@ jobs:
       - name: Check both toolbar languages
         run: |
           python tools/windows/check_width.py (Get-Content after.json | ConvertFrom-Json).binary
+      - name: Preview the selected shape and restore its color
+        if: '!cancelled()'
+        run: |
+          python tools/windows/check_shape.py (Get-Content after.json | ConvertFrom-Json).binary
       - name: Import from two installations
         if: '!cancelled()'
         run: |
@@ -85,6 +89,26 @@ jobs:
             versions/*.png
             after.json
           retention-days: 7
+      - name: Shell acceptance with two sets of preferences
+        if: '!cancelled()'
+        shell: bash
+        run: |
+          git apply -R product.patch
+          trap 'git restore -- apps crates' EXIT
+          if cargo test --locked -p bae-shell --lib choose_ae_version_by_last_edit_then_switch_before_import > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -32 "$RUNNER_TEMP/red"
+          grep 'most recently edited version' "$RUNNER_TEMP/red"
+      - name: Switch versions, then apply and put back
+        if: '!cancelled()'
+        run: cargo test --locked -p bae-shell --lib -- window_import_from_ae:: choose_ae_version
+      - name: Native shell check
+        if: '!cancelled()'
+        run: cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
+      - name: Size without color preview
+        if: '!cancelled()'
+        run: |
+          git apply -R a.patch
+          cargo xtask size --json without_preview.json
       - name: Size without menu resizing
         if: '!cancelled()'
         run: |
@@ -102,4 +126,5 @@ jobs:
           path: |
             before.json
             without_width.json
+            without_preview.json
           retention-days: 7
