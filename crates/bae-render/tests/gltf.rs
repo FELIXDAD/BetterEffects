@@ -277,9 +277,12 @@ fn glb_sampler_slots() {
     let mut comp = scene(&file, 700, 220);
     comp.layers[0].material.accepts_lights = false;
     let image = pixels(&mut Renderer::new(gpu), &comp, &RenderRequest::full());
+    // Stay inside one triangle. On the shared diagonal, MSAA can resolve
+    // different texels from the two primitives even with nearest sampling.
+    let row = 90;
     let midtones = |center: u32, channel: usize| {
         (center - 12..center + 12)
-            .filter(|&x| (4..=251).contains(&image.get_pixel(x, 110)[channel]))
+            .filter(|&x| (4..=251).contains(&image.get_pixel(x, row)[channel]))
             .count()
     };
     let counts = [
@@ -288,15 +291,15 @@ fn glb_sampler_slots() {
         midtones(400, 0),
         midtones(500, 0),
     ];
-    let repeat = image.get_pixel(100, 110);
-    let wrapped = image.get_pixel(200, 110);
+    let repeat = image.get_pixel(100, row);
+    let wrapped = image.get_pixel(200, row);
     println!("sampler pixels {counts:?}, repeat {repeat:?}, clamp/mirror {wrapped:?}");
     // The base and emission slots magnify differently. Only box five uses a smaller mip.
     assert_eq!(counts[0], 0);
     assert!(counts[1] > 18);
     assert_eq!(counts[2], 0);
     assert_eq!(counts[3], 24);
-    assert!(image.get_pixel(288, 110)[0] < 4 && image.get_pixel(311, 110)[0] > 251);
+    assert!(image.get_pixel(288, row)[0] < 4 && image.get_pixel(311, row)[0] > 251);
     assert!(repeat[0] > 150 && repeat[2] > 150);
     assert!(wrapped[0] < 4 && wrapped[2] < 4 && wrapped[3] == 255);
 }
