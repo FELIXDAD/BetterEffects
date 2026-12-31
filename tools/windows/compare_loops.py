@@ -6,7 +6,7 @@ import numpy as np
 import mss
 from PIL import Image
 assert sys.platform=='win32' and os.environ.get('GITHUB_ACTIONS')=='true'
-FPS=20
+FPS=10
 GIB=round(int(os.environ['PHYSICAL'])/(1<<30))
 def fetch(root,v):
     name=f'BAE-0.2.{v}-x86_64-windows.zip'
@@ -70,6 +70,8 @@ def run(root,exe,v,h,length,limit):
                     shot=grab.grab(grab.monitors[1])
                     Image.frombytes("RGB",shot.size,shot.bgra,"raw","BGRX").save(out/f'playing-{turns}.png')
                     captured.add(turns)
+                if turns==0 and len(played)>1 and played[1]>0 and last<15 and time.monotonic()-start>60:
+                    raise RuntimeError("unusable presentation rate")
                 if time.monotonic()-start>40 and not played and txt.tell()==offset:
                     raise RuntimeError("no playback activity")
                 row=np.asarray(grab.grab(cap))
@@ -101,7 +103,8 @@ with tempfile.TemporaryDirectory() as tmp:
         h,seconds,limit=map(int,case.split('-'))
         for v,exe in exes.items():
             try: run(root,exe,v,h,seconds,limit)
-            except Exception:
+            except Exception as e:
+                if 'unusable presentation' in str(e): raise
                 failures+=1
                 traceback.print_exc()
         if failures >= 3: break

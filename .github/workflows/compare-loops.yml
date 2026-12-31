@@ -24,15 +24,27 @@ jobs:
           python -m pip install -q pillow comtypes mss==10.1.0 numpy
           "PHYSICAL=$((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)" >> $env:GITHUB_ENV
           Get-CimInstance Win32_SoundDevice | Select-Object Name,Status
-      - name: Compare releases without rebuilding
-        run: python -u tools/windows/compare_loops.py 1080-10-0 2160-10-0 1080-10-512 1080-10-2048 2160-10-2048 1080-60-0 2160-60-0 1080-60-2048 2160-60-2048 2160-60-512
+      - name: Play 2160-10-512, three signed releases
+        run: python -u tools/windows/compare_loops.py 2160-10-512
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: loops-extra
+          name: loops-2160-10-512
           path: |
-            results/*/*.txt
-            results/*/*.csv
-            results/*/*.png
-            results/*/*.json
+            results/*-2160-10s-512/*.txt
+            results/*-2160-10s-512/*.csv
+            results/*-2160-10s-512/*.png
+            results/*-2160-10s-512/*.json
+          retention-days: 2
+      - name: Play 1080-60-512, three signed releases
+        run: python -u tools/windows/compare_loops.py 1080-60-512
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loops-1080-60-512
+          path: |
+            results/*-1080-60s-512/*.txt
+            results/*-1080-60s-512/*.csv
+            results/*-1080-60s-512/*.png
+            results/*-1080-60s-512/*.json
           retention-days: 2
