@@ -1774,6 +1774,11 @@ impl RenderQueue {
         })
     }
 
+    /// Progress between the beginning and end of a render is transient.
+    pub fn report_progress(&mut self, id: u64, done: usize, total: usize) {
+        self.set_status(id, ItemStatus::Rendering { done, total });
+    }
+
     fn set_status(&mut self, id: u64, status: ItemStatus) {
         if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
             let finished = !matches!(status, ItemStatus::Rendering { .. });
@@ -3108,7 +3113,7 @@ pub(crate) fn run_worker(
                     }
                     log.progress(&job, done, total);
                     let mut q = queue.lock();
-                    q.set_status(job.id, ItemStatus::Rendering { done, total });
+                    q.report_progress(job.id, done, total);
                 };
                 // Preview Output During Render Queue Output: the comp's
                 // viewer shows the frames as they render (AE).
