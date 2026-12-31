@@ -62,7 +62,8 @@ def test(root,exe,n):
         box=d.box('^Time Ruler$')
         print(box)
         with mss.mss() as g:
-            for i,chord in enumerate(['Ctrl+J','Ctrl+Shift+J','Ctrl+Shift+Alt+J']):
+            for i,chord in enumerate(['Ctrl+J','Ctrl+Shift+J','Ctrl+Shift+Alt+J']+(['Ctrl+Shift+J'] if n==0 else [])):
+                if i==3:toggle(d)
                 d.key(chord)
                 time.sleep(1.4)
                 def save(name):
@@ -113,6 +114,78 @@ def test(root,exe,n):
         raise
     finally:
         d.stop()
+def toggle(d):
+    d.tap('^Timeline .*Panel Menu$')
+    d.tap('^Live Update$')
+    d.key('Esc')
+
+def bars(root,exe):
+    home=root/'bars'
+    (home/'Documents').mkdir(parents=True)
+    os.environ['HOME']=str(home)
+    out=Path('results','bars').resolve()
+    d=Desktop(exe,out)
+    (d.home/'config/preferences.json').write_text(json.dumps({'kind':'bae-preferences','version':1,'data':{'previews.cache_frames_when_idle':False,'memory_cpu.performance_level_asked':True}}))
+    try:
+        d.open()
+        d.key('Esc')
+        if d.find('^New project$'):d.tap('^New project$')
+        print(d.js('var c=app.project.items.addComp("Live",640,360,1,6,25);var bg=c.layers.addSolid([0,0,0.8],"Sky",640,360,1,6);bg.selected=false;var l=c.layers.addSolid([1,0,0],"Block",360,260,1,6);l.inPoint=2;l.outPoint=4;c.openInViewer();c.time=3;l.selected=true;c.time;'))
+        time.sleep(1)
+        d.key('Ctrl+J')
+        time.sleep(1)
+        print([r for r in d.rows() if 'Duration Bar' in r[0] or 'Panel Menu' in r[0]])
+        with mss.mss() as g:
+            for on in (True,False):
+                if not on:toggle(d)
+                for case in ('move','in','out','key'):
+                    if case=='key':
+                        print(d.js('var c=app.project.activeItem;var l=c.layer(1);var p=l.transform.opacity;p.setValueAtTime(2.24,10);p.setValueAtTime(3.76,90);l.selected=true;p.value;'))
+                        d.key('T')
+                        time.sleep(.8)
+                    l,t,r,b=d.box('Block .*Duration Bar$')
+                    x,y=l+(r-l)//4,(t+b)//2
+                    dx=round((r-l-6)*.68)
+                    if case=='in':x=l+4
+                    if case=='out':x,dx=r-4,-dx
+                    if case=='key':
+                        l0,t0,r0,b0=d.box('Opacity .*Keyframe')
+                        x,y=(l0+r0)//2,(t0+b0)//2
+                        dx=round((r-l-6)*.26)
+                    print(on,case,x,y,dx)
+                    name=f'{on}-{case}'
+                    def capture(s):
+                        a=snap(g)
+                        Image.fromarray(a).save(out/f'{name}-{s}.png')
+                        print(name,s,a[240:360,835:1050].mean(axis=(0,1)))
+                    capture('before')
+                    u.SetCursorPos(x,y)
+                    time.sleep(.2)
+                    u.mouse_event(2,0,0,0,0)
+                    try:
+                        for i in range(1,21):
+                            time.sleep(.025)
+                            u.SetCursorPos(x+round(i*dx/20),y)
+                        time.sleep(.8)
+                        capture('held')
+                    finally:
+                        u.mouse_event(4,0,0,0,0)
+                    time.sleep(1)
+                    capture('released')
+                    print(d.js('var c=app.project.activeItem;var l=c.layer(1); [c.time,l.inPoint,l.outPoint,l.transform.opacity.value].join();'))
+                    d.key('Ctrl+Z')
+                    time.sleep(.75)
+                    if case=='key':
+                        d.key('T')
+                        d.js('var p=app.project.activeItem.layer(1).transform.opacity;while(p.numKeys>0)p.removeKey(1);p.setValue(100);p.value;')
+                        time.sleep(.6)
+    except Exception:
+        d.shot('error')
+        print([r for r in d.rows() if 'eyframe' in r[0] or 'Live Update' in r[0]])
+        raise
+    finally:
+        d.stop()
+
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
     exe=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else fetch(root,14)
@@ -122,4 +195,5 @@ with tempfile.TemporaryDirectory() as tmp:
         except Exception:
             failed+=1
             traceback.print_exc()
+    bars(root,exe)
     assert not failed
