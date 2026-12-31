@@ -180,11 +180,11 @@
 接口函数	AEGP Effect Suite	4 5	AEGP_RemoveEffectMask	做了		aegp/idle_effects.rs:367	有	量过
 接口函数	AEGP Effect Suite	4 5	AEGP_SetEffectMask	一半	BAE 的效果只能限在一张蒙版里；不给那个属性的流	aegp/idle_effects.rs:379	有	量过
 接口函数	AEGP Effect Suite	5	AEGP_GetIsInternalEffect	做了		aegp.rs:1821	有	量过
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	一半	保存格式名，分配编号。独立通用插件登记的普通素材可导入	aegp/fim.rs:38	有	量过
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	一半	按后缀选择导入插件，内置格式优先。尚不按旧式文件类型匹配	aegp/fim.rs:78	有	
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	一半	调用普通素材的校验和导入回调。合成回调只登记，不执行	aegp/fim.rs:104	有	
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_SetImportedItem	一半	只接受这次导入暂存的一项同目录素材，回调失败不加入工程	aegp/fim.rs:161	有	
-接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	一半	普通导入可取单张或序列、按文件名排序和所选帧范围，限三十二位帧号	aegp/fim.rs:147	有	
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	一半	保存格式名，分配编号。独立通用插件登记的普通素材可导入	aegp/fim.rs:37	有	量过
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	一半	按后缀选择导入插件，内置格式优先。没有可匹配的后缀时报不支持	aegp/fim.rs:75	有	
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	一半	调用普通素材的校验和导入回调。合成导入登记明确报不支持	aegp/fim.rs:111	有	
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_SetImportedItem	一半	只接受这次导入暂存的一项同目录素材，回调失败不加入工程	aegp/fim.rs:174	有	
+接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	一半	普通导入可取单张或序列、按文件名排序和所选帧范围，限三十二位帧号	aegp/fim.rs:160	有	
 接口函数	AEGP Footage Suite	11	AEGP_GetMainFootageFromItem	做了		aegp/footage.rs:188	有	量过
 接口函数	AEGP Footage Suite	11	AEGP_GetProxyFootageFromItem	做了		aegp/footage.rs:188	有	量过
 接口函数	AEGP Footage Suite	11	AEGP_GetFootageNumFiles	做了		aegp/footage.rs:223	有	量过
