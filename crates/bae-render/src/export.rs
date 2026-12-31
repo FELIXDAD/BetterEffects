@@ -1245,6 +1245,10 @@ impl ExportFormat {
     /// BAE writes these movies itself, not the system: their sound is always PCM. (macOS has a
     /// ProRes encoder.)
     pub fn only_pcm(self) -> bool {
+        #[cfg(feature = "media")]
+        if let Self::Installed(key) = self {
+            return key.writer().carries_audio();
+        }
         matches!(self, Self::QuickTimeAnimation | Self::Avi)
             || self.is_prores() && !cfg!(target_os = "macos")
     }
@@ -1261,8 +1265,8 @@ impl ExportFormat {
     /// Whether a configured audio track can be sent to this output.
     pub fn carries_audio(self) -> bool {
         #[cfg(feature = "media")]
-        if matches!(self, Self::Installed(_)) {
-            return false;
+        if let Self::Installed(key) = self {
+            return key.writer().carries_audio();
         }
         !self.is_image() && self != Self::Gif
     }

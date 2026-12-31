@@ -1,6 +1,6 @@
 //! The RGB movie sequence recorded with B3ow in AE 26.2.1. All callbacks
 //! here run on the plug-in thread. A frame crosses the process boundary once.
-use bae_aex_host::ipc::MovieSpec;
+use bae_aex_host::ipc::{MovieSound, MovieSpec};
 use std::ptr::{null, null_mut};
 
 use super::{Depth, Formats, Module, WORLD_SLACK, World, ae, file_name};
@@ -15,6 +15,8 @@ pub struct Movie {
     len: usize,
     frame: i32,
     started: bool,
+    sound: Option<MovieSound>,
+    samples: i32,
 }
 
 const DEFAULT: i32 = ae::AEIO_Err_USE_DFLT_CALLBACK as _;
@@ -95,7 +97,15 @@ impl Formats {
             len,
             frame: 0,
             started: false,
+            samples: 0,
+            sound: setup.sound,
         };
+        if let Some(s) = movie.sound {
+            if !module.format.movie.is_some_and(|m| m.audio) || s.len_for(1).is_none() {
+                return Err("unsupported AEIO audio".into());
+            }
+            movie.spec.set_sound(s);
+        }
         movie.init()?;
         Ok(movie)
     }
@@ -105,6 +115,7 @@ impl Formats {
     pub fn movie_options(&self, mut setup: MovieSpec) -> Result<Option<Vec<u8>>, String> {
         let movie = self.prepare(&mut setup)?;
         query!(movie, AEIO_OutputInfoChanged);
+        movie.check_sound()?;
         let choose = movie
             .module
             .calls
@@ -144,10 +155,15 @@ impl Formats {
         let (path, wide) = file_name(&setup.path)?;
         query!(movie, AEIO_SetOutputFile, path = wide.as_ptr());
         query!(movie, AEIO_OutputInfoChanged);
+        movie.check_sound()?;
         if let Some(flat) = movie.flatten()? {
             let render = Spec::new(path, setup.size.map(|v| v as i32), setup.fps, flat.cast());
+            if let Some(s) = movie.sound {
+                render.set_sound(s);
+            }
             movie.settings = Some(std::mem::replace(&mut movie.spec, render));
             movie.init()?;
+            movie.check_sound()?;
         }
         let module = &movie.module;
         let start = module
@@ -218,6 +234,55 @@ impl Movie {
         flush?;
         let mut written = 0;
         query!(self, AEIO_WriteLabels, labels = &mut written);
+        Ok(())
+    }
+
+    fn check_sound(&self) -> Result<(), String> {
+        if self.sound.is_some_and(|s| !self.spec.accepts(s)) {
+            return Err("AEIO writer changed the PCM layout".into());
+        }
+        Ok(())
+    }
+
+    pub fn sound(&mut self, count: u32, map: &[u8]) -> Result<(), String> {
+        if self.frame < 0 {
+            return Err("AEIO movie already failed".into());
+        }
+        let frame = std::mem::replace(&mut self.frame, -1);
+        let s = self.sound.ok_or("silent AEIO movie")?;
+        let n = s.len_for(count).ok_or("invalid AEIO sample count")?;
+        if map.len() <= n {
+            return Err("short AEIO sound block".into());
+        }
+        self.check_sound()?;
+        let next = self
+            .samples
+            .checked_add(count as i32)
+            .ok_or("AEIO sound duration overflow")?;
+        let time = ae::A_Time {
+            value: self.samples,
+            scale: s.rate,
+        };
+        let call = self
+            .module
+            .calls
+            .AEIO_AddSoundChunk
+            .ok_or("missing AEIO_AddSoundChunk")?;
+        let _doing = crate::crash::doing("AEIO_AddSoundChunk");
+        // SAFETY: the live spec describes exactly n bytes starting at the
+        // shared base. The sender waits for our reply before reusing them.
+        let err = unsafe {
+            call(
+                &mut self.module.basic(),
+                self.spec.handle(),
+                &time,
+                count,
+                map.as_ptr().cast(),
+            )
+        };
+        checked("AEIO_AddSoundChunk", err)?;
+        self.samples = next;
+        self.frame = frame;
         Ok(())
     }
 

@@ -42,6 +42,20 @@ impl Pcm {
         }
     }
 
+    /// Fill a caller-owned interleaved buffer without allocating a second copy.
+    pub fn write_into(self, samples: &[f32], out: &mut [u8]) {
+        let n = usize::from(self.bytes());
+        assert_eq!(samples.len() * n, out.len());
+        for (&s, dst) in samples.iter().zip(out.chunks_exact_mut(n)) {
+            let bytes = if self.is_float() {
+                s.to_le_bytes()
+            } else {
+                int(s, self.bits().into()).to_le_bytes()
+            };
+            dst.copy_from_slice(&bytes[..n]);
+        }
+    }
+
     pub fn bits(self) -> u16 {
         match self {
             Self::Int8 => 8,
@@ -82,6 +96,22 @@ pub(crate) fn int(sample: f32, bits: u32) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mapped_pcm_matches_movie_bytes() {
+        let samples = [-1.25, -1., -0.1234, 0., 0.875, 1., 1.4];
+        for format in [
+            super::Pcm::Int8,
+            super::Pcm::Int16,
+            super::Pcm::Int24,
+            super::Pcm::Float32,
+        ] {
+            let mut expected = Vec::new();
+            format.write(&samples, &mut expected);
+            let mut dst = vec![0; expected.len()];
+            format.write_into(&samples, &mut dst);
+            assert_eq!(dst, expected);
+        }
+    }
     use super::*;
 
     #[test]

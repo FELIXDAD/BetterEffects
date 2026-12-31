@@ -178,7 +178,64 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
         fs::remove_file(path).unwrap();
     }
     fs::remove_file(folder.join("no-flush")).unwrap();
+    assert!(format.carries_audio() && format.only_pcm());
+    check_movie_sound(&set, &settings, header);
     check_movie_stop(&set, &settings, &folder);
+}
+
+fn check_movie_sound(set: &MediaEncoders, settings: &EncodeSettings, header: &[u8]) {
+    use bae_media::{AudioBuffer, export::AudioEncodeSettings};
+    let mut s = settings.clone();
+    s.audio = Some(AudioEncodeSettings {
+        sample_rate: 48000,
+        channels: 2,
+        codec: "pcm_s16le".into(),
+    });
+    let buffer = |channels, samples| AudioBuffer {
+        sample_rate: 48000,
+        channels,
+        samples,
+    };
+    let samples = buffer(2, [0.25, -0.5].repeat(FILE_SOUND_BLOCK as usize + 1));
+    let frame = |e: &mut dyn Encoder| {
+        assert!(
+            e.push_mapped_rows(
+                PixelFormat::Rgba8,
+                AlphaMode::Opaque,
+                [64, 34],
+                256,
+                &[1, 2, 3, 255].repeat(64 * 34)
+            )
+            .unwrap()
+        )
+    };
+    let mut e = set.create(&s).unwrap();
+    e.push_audio(&samples).unwrap();
+    frame(&mut *e);
+    e.push_audio(&buffer(2, vec![-1., 1.])).unwrap();
+    e.finish().unwrap();
+    let mut expected = header.to_vec();
+    for (first, count) in [(0, FILE_SOUND_BLOCK), (FILE_SOUND_BLOCK, 1)] {
+        expected.extend(first.to_le_bytes());
+        expected.extend(count.to_le_bytes());
+        expected.extend([0, 32, 0, 192].repeat(count as usize));
+    }
+    for n in [0_i32, 64, 34] {
+        expected.extend(n.to_le_bytes());
+    }
+    expected.extend([255, 1, 2, 3].repeat(64 * 34));
+    expected.extend((FILE_SOUND_BLOCK + 1).to_le_bytes());
+    expected.extend(1u32.to_le_bytes());
+    expected.extend([0, 128, 255, 127]);
+    assert!(fs::read(&s.path).unwrap() == expected);
+    // B3ow only accepts stereo. A rejection must not publish the video prefix.
+    s.audio.as_mut().unwrap().channels = 1;
+    let mut e = set.create(&s).unwrap();
+    frame(&mut *e);
+    assert!(e.push_audio(&buffer(1, vec![0.])).is_err());
+    e.abort();
+    assert!(fs::read(&s.path).unwrap() == expected);
+    fs::remove_file(s.path).unwrap();
 }
 
 fn check_movie_stop(set: &MediaEncoders, settings: &EncodeSettings, folder: &Path) {

@@ -919,9 +919,9 @@ impl State {
                 let (Some(movie), Some(map)) = (&mut self.movie, &mut self.shm) else {
                     return Reply::Failed("no movie or output memory".into());
                 };
-                let written=match samples{
-                    Some(count)=>movie.sound(count,map),
-                    None=>movie.append(map),
+                let written = match samples {
+                    Some(count) => movie.sound(count, map),
+                    None => movie.append(map),
                 };
                 match written {
                     Ok(()) => Reply::Rendered,

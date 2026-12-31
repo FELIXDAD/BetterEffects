@@ -1719,18 +1719,20 @@ pub enum FileRead {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MovieSound {
     /// Samples per second, per channel.
-    pub rate:u32,
+    pub rate: u32,
     /// Mono or stereo.
-    pub channels:u16,
+    pub channels: u16,
     /// Bytes per channel sample.
-    pub bytes:u16,
+    pub bytes: u16,
 }
 impl MovieSound {
     /// Bytes of a bounded audio block, checked independently on both sides.
-    pub fn len_for(self, samples:u32)->Option<usize>{
-        ((1..=FILE_SOUND_BLOCK).contains(&samples) && (1..=384_000).contains(&self.rate)
-            && matches!(self.channels,1|2) && matches!(self.bytes,1|2|4))
-             .then(|| samples as usize * usize::from(self.channels) * usize::from(self.bytes))
+    pub fn len_for(self, samples: u32) -> Option<usize> {
+        ((1..=FILE_SOUND_BLOCK).contains(&samples)
+            && (1..=384_000).contains(&self.rate)
+            && matches!(self.channels, 1 | 2)
+            && matches!(self.bytes, 1 | 2 | 4))
+        .then(|| samples as usize * usize::from(self.channels) * usize::from(self.bytes))
     }
 }
 
@@ -1746,7 +1748,7 @@ pub struct MovieSpec {
     /// Signed 16.16 frame rate.
     pub fps: i32,
     /// None for a silent movie.
-    pub sound:Option<MovieSound>,
+    pub sound: Option<MovieSound>,
     /// Private flattened data.
     #[serde(with = "bae_model::base64_bytes")]
     pub options: Vec<u8>,
@@ -1777,7 +1779,7 @@ pub enum Request {
     /// One video frame or audio block in the same mapping.
     WriteMovieFrame {
         /// For sound, the number of sample frames per channel.
-        samples:Option<u32>,
+        samples: Option<u32>,
         /// The first frame supplies the mapping, subsequent frames reuse it.
         shm: Option<ShmSpec>,
     },
@@ -3233,20 +3235,22 @@ impl Runner {
 
     /// Reserve a single shared world for the whole export. Consuming this
     /// runner keeps any other requests from swapping out the frame memory.
-    pub fn begin_movie(
-        mut self,
-        spec:MovieSpec,
-    ) -> Result<MovieEncoder, RunnerError> {
-        let MovieSpec{size,fps,sound,..}=spec;
-        let path=spec.path.clone();
-        let len = spec.format
+    pub fn begin_movie(mut self, spec: MovieSpec) -> Result<MovieEncoder, RunnerError> {
+        let MovieSpec {
+            size, fps, sound, ..
+        } = spec;
+        let path = spec.path.clone();
+        let len = spec
+            .format
             .movie
             .and_then(|m| m.argb_bytes(size))
             .filter(|_| fps > 0)
             .ok_or_else(|| RunnerError::Failed("invalid AEIO movie dimensions or rate".into()))?;
-        let audio=match sound {
-            Some(s)=>s.len_for(FILE_SOUND_BLOCK).ok_or_else(||RunnerError::Failed("invalid AEIO audio".into()))?,
-            None=>0,
+        let audio = match sound {
+            Some(s) => s
+                .len_for(FILE_SOUND_BLOCK)
+                .ok_or_else(|| RunnerError::Failed("invalid AEIO audio".into()))?,
+            None => 0,
         };
         self.frame_memory(len.max(audio) + WORLD_SLACK + 1)?;
         *self.shm.as_mut().unwrap().map.last_mut().unwrap() = 0;
@@ -3654,7 +3658,7 @@ impl Runner {
 
 /// One writer, with a fixed mapping owned until its last reply.
 pub struct MovieEncoder {
-    sound:Option<MovieSound>,
+    sound: Option<MovieSound>,
     runner: Runner,
     size: [u32; 2],
     path: PathBuf,
@@ -3778,14 +3782,24 @@ impl MovieEncoder {
 
     /// Convert a bounded PCM block straight into the shared area. The
     /// previous frame is no longer borrowed after the synchronous reply.
-    pub fn sound(&mut self, samples:u32, fill:impl FnOnce(&mut [u8]))->Result<(),RunnerError> {
-        let len=self.sound.and_then(|s|s.len_for(samples)).ok_or_else(||RunnerError::Failed("invalid AEIO audio block".into()))?;
-        fill(&mut self.runner.shm.as_mut().expect("reserved by begin_movie").map[..len]);
+    pub fn sound(&mut self, samples: u32, fill: impl FnOnce(&mut [u8])) -> Result<(), RunnerError> {
+        let len = self
+            .sound
+            .and_then(|s| s.len_for(samples))
+            .ok_or_else(|| RunnerError::Failed("invalid AEIO audio block".into()))?;
+        fill(
+            &mut self
+                .runner
+                .shm
+                .as_mut()
+                .expect("reserved by begin_movie")
+                .map[..len],
+        );
         self.send_part(Some(samples))
     }
 
-    fn send_part(&mut self,samples:Option<u32>)->Result<(),RunnerError>{
-        let r=&mut self.runner;
+    fn send_part(&mut self, samples: Option<u32>) -> Result<(), RunnerError> {
+        let r = &mut self.runner;
         let ask = Request::WriteMovieFrame {
             samples,
             shm: (!r.mapped).then(|| r.shm.as_ref().unwrap().spec()),
