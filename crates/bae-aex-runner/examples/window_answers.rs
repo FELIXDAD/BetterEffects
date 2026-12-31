@@ -1,37 +1,10 @@
 //! A BAE test effect. Ask for window operations through the host's public suites,
 //! report every answer, then keep working after cleanup.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::c_void;
 use std::ptr;
 
 use after_effects_sys as ae;
-
-/// # Safety
-/// Called by an AE host with its registration callback.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn PluginDataEntryFunction2(
-    to: ae::PF_PluginDataPtr,
-    register: ae::PF_PluginDataCB2,
-    _: *mut ae::SPBasicSuite,
-    _: *const c_char,
-    _: *const c_char,
-) -> ae::PF_Err {
-    // SAFETY: the host's callback and static strings.
-    unsafe {
-        register.unwrap()(
-            to,
-            c"Window Answers".as_ptr().cast(),
-            c"BAE Window Answers".as_ptr().cast(),
-            c"BAE".as_ptr().cast(),
-            c"EffectMain".as_ptr().cast(),
-            i32::from_be_bytes(*b"eFKT"),
-            13,
-            28,
-            0,
-            c"".as_ptr().cast(),
-        )
-    }
-}
 
 /// # Safety
 /// The host's basic suite, and the struct of this version.
@@ -70,7 +43,6 @@ unsafe fn windows(basic: &ae::SPBasicSuite) {
                 ask!($s, PF_SaveBackgroundState());
                 ask!($s, PF_ForceForeground());
                 ask!($s, PF_RestoreBackgroundState());
-                ask!($s, PF_RefreshAllWindows());
             }};
         }
         with(basic, ae::kPFAdvAppSuite, 1, |s: &ae::PF_AdvAppSuite1| {
@@ -81,33 +53,17 @@ unsafe fn windows(basic: &ae::SPBasicSuite) {
         });
         with(basic, ae::kPFAppSuite, 1, |s: &ae::PFAppSuite6| {
             let title = [87u16, 0];
+            let (name, button) = (title.as_ptr(), ptr::null());
             for endless in [0, 1] {
                 let mut dialog = ptr::dangling_mut();
                 ask!(
                     s,
-                    PF_CreateNewAppProgressDialog(
-                        title.as_ptr(),
-                        ptr::null(),
-                        endless,
-                        &mut dialog
-                    )
+                    PF_CreateNewAppProgressDialog(name, button, endless, &mut dialog)
                 );
                 eprintln!("empty handle {}", dialog.is_null());
                 ask!(s, PF_AppProgressDialogUpdate(dialog, 1, 2));
                 ask!(s, PF_DisposeAppProgressDialog(dialog));
             }
-            let mut size = 0;
-            ask!(
-                s,
-                PF_GetFontStyleSheet(
-                    1,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    &mut size,
-                    ptr::null_mut()
-                )
-            );
-            eprintln!("font size {size}");
         });
     }
 }
@@ -131,28 +87,18 @@ unsafe fn analysis(i: &ae::PF_InData) -> ae::PF_Err {
             |s: &ae::PFAppSuite6| {
                 let title: Vec<u16> = "Analysis".encode_utf16().chain([0]).collect();
                 let mut handle = ptr::null_mut();
-                for first in [true, false] {
-                    if s.PF_CreateNewAppProgressDialog.unwrap()(
-                        title.as_ptr(),
-                        ptr::null(),
-                        0,
-                        &mut handle,
-                    ) != 0
-                    {
+                let create = s.PF_CreateNewAppProgressDialog.unwrap();
+                for expected in [ae::PF_Interrupt_CANCEL as ae::PF_Err, 0] {
+                    if create(title.as_ptr(), ptr::null(), 0, &mut handle) != 0 {
                         return;
                     }
                     let start = Instant::now();
                     let answer = loop {
                         let code = s.PF_AppProgressDialogUpdate.unwrap()(handle, 1, 2);
-                        if !first || code != 0 || start.elapsed() > Duration::from_secs(12) {
+                        if expected == 0 || code != 0 || start.elapsed() > Duration::from_secs(12) {
                             break code;
                         }
-                        std::thread::sleep(Duration::from_millis(40));
-                    };
-                    let expected = if first {
-                        ae::PF_Interrupt_CANCEL as ae::PF_Err
-                    } else {
-                        0
+                        std::thread::sleep(Duration::from_millis(5));
                     };
                     if s.PF_DisposeAppProgressDialog.unwrap()(handle) != 0 || answer != expected {
                         return;

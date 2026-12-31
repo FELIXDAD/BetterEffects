@@ -5,7 +5,8 @@
 #![allow(clippy::unnecessary_cast)]
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use after_effects_sys as ae;
 use bae_aex_host::windows::Progress;
@@ -54,8 +55,14 @@ pub(super) unsafe extern "C" fn font(
     ok()
 }
 
-/// Opaque local handles and the corresponding serial numbers in the host.
-static OPEN: Mutex<Option<HashMap<usize, u64>>> = Mutex::new(None);
+struct Dialog {
+    key: u64,
+    endless: bool,
+    sent: Option<(Instant, Option<u8>)>,
+    cancelled: bool,
+}
+
+static OPEN: LazyLock<Mutex<HashMap<usize, Dialog>>> = LazyLock::new(Default::default);
 
 /// PF_CreateNewAppProgressDialog.
 pub(super) unsafe extern "C" fn new_progress(
@@ -76,10 +83,17 @@ pub(super) unsafe extern "C" fn new_progress(
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let key = NEXT.fetch_add(1, Ordering::Relaxed);
     let made = Box::into_raw(Box::new(0u8));
-    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    open.get_or_insert_default().insert(made as usize, key);
-    drop(open);
-    crate::general::progress(Progress::Begin(key, title, cancel, endless != 0));
+    let endless = endless != 0;
+    let state = Dialog {
+        key,
+        endless,
+        sent: None,
+        cancelled: false,
+    };
+    OPEN.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(made as usize, state);
+    crate::general::progress(Progress::Begin(key, title, cancel, endless));
     *out = made.cast();
     ok()
 }
@@ -90,12 +104,34 @@ pub(super) unsafe extern "C" fn update_progress(
     done: ae::A_long,
     total: ae::A_long,
 ) -> ae::PF_Err {
-    let open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(&key) = open.as_ref().and_then(|o| o.get(&(dialog as usize))) else {
+    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(state) = open.get_mut(&(dialog as usize)) else {
         return bad();
     };
+    if state.cancelled {
+        return ae::PF_Interrupt_CANCEL as _;
+    }
+    let percent = (!state.endless && total > 0)
+        .then(|| (i64::from(done.clamp(0, total)) * 100 / i64::from(total)) as u8);
+    let now = Instant::now();
+    if let Some((at, previous)) = state.sent {
+        let interval = if previous == percent {
+            Duration::from_millis(50)
+        } else {
+            Duration::from_nanos(33_333_334)
+        };
+        if now.duration_since(at) < interval {
+            return ok();
+        }
+    }
+    let key = state.key;
+    state.sent = Some((now, percent));
     drop(open);
-    if crate::general::progress(Progress::Tick(key, done, total)) {
+    if crate::general::progress(Progress::Tick(key, percent)) {
+        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(current) = open.get_mut(&(dialog as usize)).filter(|d| d.key == key) {
+            current.cancelled = true;
+        }
         return ae::PF_Interrupt_CANCEL as _;
     }
     ok()
@@ -104,11 +140,11 @@ pub(super) unsafe extern "C" fn update_progress(
 /// PF_DisposeAppProgressDialog.
 pub(super) unsafe extern "C" fn end_progress(dialog: ae::PF_AppProgressDialogP) -> ae::PF_Err {
     let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(key) = open.as_mut().and_then(|o| o.remove(&(dialog as usize))) else {
+    let Some(state) = open.remove(&(dialog as usize)) else {
         return bad();
     };
     drop(open);
-    crate::general::progress(Progress::End(key));
+    crate::general::progress(Progress::End(state.key));
     // SAFETY: made by `new_progress`, and no longer known.
     drop(unsafe { Box::from_raw(dialog.cast::<u8>()) });
     ok()

@@ -239,8 +239,8 @@ fn changed() {
 pub enum Progress {
     /// Begin a command with the plug-in's title and optional cancel label.
     Begin(u64, String, String, bool),
-    /// Work done, total work.
-    Tick(u64, i32, i32),
+    /// Percentage, or no fixed total.
+    Tick(u64, Option<u8>),
     /// The plug-in has finished.
     End(u64),
 }
@@ -259,7 +259,6 @@ pub struct Work {
     /// The user cancelled, but the plug-in is still cleaning up.
     pub cancelled: bool,
     owner: (u32, u64),
-    endless: bool,
 }
 
 static WORK: Mutex<Vec<Work>> = Mutex::new(Vec::new());
@@ -303,17 +302,14 @@ pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
             percent: (!endless).then_some(0),
             cancelled: false,
             owner: (pid, key),
-            endless,
         }),
-        Progress::Tick(key, done, total) => {
+        Progress::Tick(key, percent) => {
             let Some(work) = list.iter_mut().find(|w| w.owner == (pid, key)) else {
                 return Answer::Noted;
             };
             if work.cancelled {
                 return Answer::Cancelled;
             }
-            let percent = (!work.endless && total > 0)
-                .then(|| (i64::from(done.clamp(0, total)) * 100 / i64::from(total)) as u8);
             if percent == work.percent {
                 return Answer::Noted;
             }
@@ -335,12 +331,8 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
             Progress::Begin(1, "Analysis".into(), String::new(), false),
         )
     };
-    let tick = |pid| update(pid, Progress::Tick(1, 5, 10));
+    let tick = |pid| update(pid, Progress::Tick(1, Some(50)));
     assert_eq!(begin(41), Answer::Noted);
-    assert_eq!(update(41, Progress::Tick(1, 11, 10)), Answer::Noted);
-    assert_eq!(work().unwrap().percent, Some(100));
-    assert_eq!(update(41, Progress::Tick(1, 0, 0)), Answer::Noted);
-    assert_eq!(work().unwrap().percent, None);
     assert_eq!(tick(41), Answer::Noted);
     let first = work().unwrap();
     assert_eq!(first.percent, Some(50));
@@ -359,7 +351,7 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
     finished(42);
     assert_eq!(work().unwrap().id, first.id);
     update(41, Progress::Begin(2, "Scan".into(), "Stop".into(), true));
-    assert_eq!(update(41, Progress::Tick(2, 1, 2)), Answer::Noted);
+    assert_eq!(update(41, Progress::Tick(2, None)), Answer::Noted);
     assert_eq!(work().unwrap().percent, None);
     assert_eq!(work().unwrap().cancel, "Stop");
     update(41, Progress::End(2));
