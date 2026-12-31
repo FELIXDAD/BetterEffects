@@ -214,7 +214,39 @@ pub fn compact_on_save(
     now_seconds: i64,
     max: usize,
 ) -> Result<CompactResult, SyncError> {
-    run(path, now_seconds, max, true)
+    // A no-op scan leaves no timestamp in the package. Avoid loading it
+    // again just to find out, including for a baseline above the limit.
+    struct Check {
+        path: std::path::PathBuf,
+        max: usize,
+        at: i64,
+        too_large: bool,
+    }
+    static RECENT: std::sync::Mutex<Vec<Check>> = std::sync::Mutex::new(Vec::new());
+    {
+        let recent = RECENT.lock().unwrap();
+        if let Some(c) = recent.iter().find(|c| {
+            c.path == path && c.max == max && (0..1800).contains(&now_seconds.saturating_sub(c.at))
+        }) {
+            return Ok(CompactResult {
+                written: false,
+                too_large: c.too_large,
+            });
+        }
+    }
+    let result = run(path, now_seconds, max, true)?;
+    let mut recent = RECENT.lock().unwrap();
+    recent.retain(|c| c.path != path || c.max != max);
+    if recent.len() >= 64 {
+        recent.remove(0);
+    }
+    recent.push(Check {
+        path: path.to_owned(),
+        max,
+        at: now_seconds,
+        too_large: result.too_large,
+    });
+    Ok(result)
 }
 
 const LAST_CUT: &str = "checkpoints/last-cut";
