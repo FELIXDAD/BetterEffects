@@ -373,7 +373,7 @@ fn looped(frame: i64, first: i64, end: i64) -> i64 {
 impl Demand {
     /// One picture is asked for: nothing plays.
     fn stands_still(&self) -> bool {
-        self.range.duration() <= self.rate.frame_duration()
+        single_frame(self.range, self.rate)
     }
 
     /// The `n`th frame from the playhead on, in the direction it plays.
@@ -522,10 +522,10 @@ impl DisplayCache {
         key: &SceneKey,
         gpu_budget: u64,
         ram_budget: u64,
-        order: Option<PlayOrder>,
+        order: PlayOrder,
         listens: bool,
     ) {
-        self.fit(gpu_budget, ram_budget, order);
+        self.fit(gpu_budget, ram_budget, Some(order));
         if self.scene.as_ref() == Some(key) {
             return;
         }
@@ -547,6 +547,7 @@ impl DisplayCache {
         if left.is_some() {
             if let Some(ram) = self.kept.take(key) {
                 self.ram = ram;
+                make_room_in_play_order(&mut self.ram, key, order, None, 0, ram_budget);
             }
             self.ram.set_budget(ram_budget);
         } else if let Some(old) = previous
@@ -603,7 +604,11 @@ impl DisplayCache {
                     "preview RAM budget {} → {} MiB: {dropped} cached frames dropped{}",
                     old_budget >> 20,
                     ram_budget >> 20,
-                    if order.is_some() { " (playing)" } else { "" }
+                    if order.is_some_and(|o| o.parked.is_none()) {
+                        " (playing)"
+                    } else {
+                        ""
+                    }
                 );
             }
             self.uncached.clear();
@@ -671,6 +676,19 @@ fn only_heard(stage: &Stage, change: &bae_model::Change) -> bool {
     }
 }
 
+/// Frame starts are rounded up at fractional flick rates, so the distance
+/// between two successive starts can exceed the truncated duration by one.
+fn single_frame(range: TimeRange, rate: FrameRate) -> bool {
+    let ticks = range.duration().0;
+    let step = rate.frame_duration().0;
+    ticks <= step || (ticks == step + 1 && !rate.is_exact())
+}
+
+/// At rest discard the farthest first. At equal distance discard the later frame.
+fn parked_rank(at: i64, frame: i64) -> (u64, bool) {
+    (frame.abs_diff(at), frame > at)
+}
+
 /// Where playback stands, to tell which RAM preview frames it needs last.
 #[derive(Clone, Copy, Debug)]
 struct PlayOrder {
@@ -678,29 +696,22 @@ struct PlayOrder {
     range: TimeRange,
     looping: bool,
     reverse: bool,
+    parked: Option<FrameRate>,
 }
 
 impl PlayOrder {
-    /// Playing `range` from `at` (a range of one frame: the viewer is
-    /// parked, and the least recently used frames go first as ever).
-    fn playing(
-        at: Time,
-        range: TimeRange,
-        looping: bool,
-        reverse: bool,
-        rate: FrameRate,
-    ) -> Option<Self> {
-        (range.duration() > rate.frame_duration()).then_some(Self {
+    fn new(at: Time, range: TimeRange, looping: bool, reverse: bool, rate: FrameRate) -> Self {
+        Self {
             at,
             range,
             looping,
             reverse,
-        })
+            parked: single_frame(range, rate).then_some(rate),
+        }
     }
 
-    /// Where `d`'s playback stands (its first frame is the playhead's).
-    fn of(d: &Demand) -> Option<Self> {
-        Self::playing(d.at, d.range, d.looping, d.reverse, d.rate)
+    fn of(d: &Demand) -> Self {
+        Self::new(d.at, d.range, d.looping, d.reverse, d.rate)
     }
 
     /// How late playback reaches `t` (higher: later). Frames it does not
@@ -747,7 +758,36 @@ fn make_room_in_play_order<T>(
     if fits(cache) {
         return true;
     }
+    if incoming > cache.capacity().min(budget) {
+        return false;
+    }
     let mut times = cache.cached_times(&scene.path);
+    if let Some(rate) = order.parked {
+        // Already sorted by time: one of the two ends is farthest.
+        // On exact rates the tick distance itself gives the same order.
+        let exact = rate.is_exact();
+        let position = |t: Time| if exact { t.0 } else { rate.time_to_frame(t) };
+        let at = position(order.at);
+        let rank = |t| parked_rank(at, position(t));
+        let mut ends = times.as_slice();
+        while let (Some(&left), Some(&right)) = (ends.first(), ends.last()) {
+            let victim = if rank(left) > rank(right) {
+                ends = &ends[1..];
+                left
+            } else {
+                ends = &ends[..ends.len() - 1];
+                right
+            };
+            if time.is_some_and(|t| rank(t) >= rank(victim)) {
+                return false;
+            }
+            cache.remove(&scene.frame(victim));
+            if fits(cache) {
+                return true;
+            }
+        }
+        return false;
+    }
     if let Some(own) = time.map(|t| order.rank(t)) {
         times.retain(|&t| order.rank(t) > own);
     }
@@ -860,11 +900,7 @@ impl Mailbox {
             speed: 0.,
             upcoming: Vec::new(),
         };
-        let Some(d) = self
-            .demand
-            .as_ref()
-            .filter(|d| d.range.duration() > d.rate.frame_duration())
-        else {
+        let Some(d) = self.demand.as_ref().filter(|d| !d.stands_still()) else {
             return schedule;
         };
         schedule.fps = d.preview_fps / (1. + f64::from(d.skip));
@@ -1208,9 +1244,10 @@ impl Mailbox {
     /// playhead each is, the last one first.
     fn spare(&self, d: &Demand) -> Vec<i64> {
         let ram = &self.cache.ram;
-        let Some(order) = PlayOrder::of(d) else {
+        let order = PlayOrder::of(d);
+        if order.parked.is_some() {
             return vec![];
-        };
+        }
         let far = |t: Time| match order.rank(t) {
             (true, _) => Some(i64::MAX),
             (false, late) => {
@@ -1952,7 +1989,7 @@ impl PlaybackPreview {
                     (s.preview_options().fps, s.dragging_time)
                 });
         let preview_fps = fps.unwrap_or_else(|| rate.as_f64());
-        if range.duration() > rate.frame_duration() {
+        if !single_frame(range, rate) {
             self.shared.works();
         }
         let mut state = self.shared.state.lock().unwrap();
@@ -1992,7 +2029,7 @@ impl PlaybackPreview {
             &key,
             gpu,
             ram_budget_now(&self.shared, reserved_gb, explicit),
-            PlayOrder::playing(time, range, looping, reverse, rate),
+            PlayOrder::new(time, range, looping, reverse, rate),
             self.shared
                 .listens
                 .load(std::sync::atomic::Ordering::Relaxed),
@@ -2000,7 +2037,7 @@ impl PlaybackPreview {
         let frame_key = key.frame(time);
         let replaced = !kept_scene && state.demand.as_ref().is_none_or(|d| d.scene.key != key);
         // While playing, an edit after an edit no frame has followed yet.
-        let playing = |range: TimeRange, rate: FrameRate| range.duration() > rate.frame_duration();
+        let playing = |range: TimeRange, rate: FrameRate| !single_frame(range, rate);
         // An edit outside the current frame's dependency intervals may
         // affect a later frame. Replace the snapshot for future work but
         // don't tear down the pipeline or drop the current picture.
@@ -2117,7 +2154,7 @@ impl PlaybackPreview {
         let predicted = d.times[..d.display_times].contains(&time);
         let settings_changed =
             d.range != range || d.skip != skip || d.looping != looping || d.rate != rate;
-        let one = |range: TimeRange| range.duration() <= rate.frame_duration();
+        let one = |range: TimeRange| single_frame(range, rate);
         let scrubbed = !fresh && one(d.range) && one(range) && d.rate == rate;
         d.present_on_submit = present_on_submit | (scrubbed & dragging_time);
         let reverse = !settings_changed
@@ -2530,7 +2567,7 @@ impl Shared {
         let mut state = self.state.lock().unwrap();
         let held = state.cache.ram_budget.bytes();
         if budget < held {
-            let order = state.demand.as_ref().and_then(PlayOrder::of);
+            let order = state.demand.as_ref().map(PlayOrder::of);
             state.cache.fit(gpu, budget, order);
             // (The rest may be other viewers', who look themselves.)
             if state.cache.ram_budget.bytes() < held
@@ -2555,7 +2592,7 @@ fn idle(shared: &Shared) -> bool {
         .unwrap()
         .demand
         .as_ref()
-        .is_none_or(|d| d.range.duration() <= d.rate.frame_duration())
+        .is_none_or(Demand::stands_still)
 }
 
 /// File versions, evaluated content and project versions determine whether a
@@ -3322,7 +3359,7 @@ fn deliver(
         .demand
         .as_ref()
         .is_some_and(|d| d.times.contains(&time));
-    let order = state.demand.as_ref().and_then(PlayOrder::of);
+    let order = state.demand.as_ref().map(PlayOrder::of);
     let cache = &mut state.cache;
     if let Some(frame) = ram {
         let first = slot.same_as.map(|first| scene.key.frame(first));
@@ -3934,7 +3971,7 @@ mod tests {
         // A work area of the frames 10 to 19, some cached outside it.
         let range = TimeRange::new(t(10), t(20));
         let order = |looping, reverse| {
-            let order = PlayOrder::playing(t(14), range, looping, reverse, rate).unwrap();
+            let order = PlayOrder::new(t(14), range, looping, reverse, rate);
             let mut frames = vec![5, 10, 13, 14, 15, 19, 30];
             frames.sort_by_key(|&f| std::cmp::Reverse(order.rank(t(f))));
             frames

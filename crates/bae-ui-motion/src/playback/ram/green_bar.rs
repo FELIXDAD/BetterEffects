@@ -227,3 +227,30 @@ fn parked_bar_cost() {
         );
     }
 }
+
+#[test]
+fn shrinking_while_parked_keeps_near_frames_and_breaks_ties() {
+    let Some(mut p) = parked(5, [9, 10, 11, 0, 15]) else {
+        return;
+    };
+    let session = SharedSession::default();
+    for (count, expected) in [(3, vec![9, 10, 11]), (2, vec![9, 10]), (1, vec![10])] {
+        let mut m = p.shared.state.lock().unwrap();
+        let order = m.demand.as_ref().map(PlayOrder::of);
+        m.cache.fit(0, count * BYTES, order);
+        drop(m);
+        assert_eq!(bar(&mut p, &session), expected);
+    }
+}
+
+#[test]
+fn adjacent_rounded_frame_starts_still_describe_a_parked_view() {
+    let rate = FrameRate::new(27_123, 1_000);
+    let range = TimeRange::new(Time::ZERO, rate.frame_to_time(1));
+    assert!(range.duration() > rate.frame_duration());
+    assert!(single_frame(range, rate));
+    assert!(!single_frame(
+        TimeRange::new(Time::ZERO, rate.frame_to_time(2)),
+        rate
+    ));
+}
