@@ -190,6 +190,12 @@ pub(crate) fn analyze_for_test(
 struct TrackerPanel {
     width: f32,
 }
+#[cfg(test)]
+pub(crate) fn panel_for_test(resources: &mut Resources) -> impl Panel + use<> {
+    resources.insert(Shared::default());
+    TrackerPanel::default()
+}
+
 pub(crate) fn register(app: &mut AppBuilder) {
     app.insert_resource(stabilizer::Shared::default());
     bae_ui::i18n::register(&[
