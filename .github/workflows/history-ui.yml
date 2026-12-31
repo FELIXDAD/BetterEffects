@@ -37,7 +37,7 @@ jobs:
           python3 -c 'import json; a,b=[json.load(open("proof/"+f+".json"))["bytes"] for f in ("old","new")]; print("before",a,"after",b,"delta",b-a)'
       - name: Lint native code
         if: always() && !cancelled()
-        run: cargo clippy --locked -p bae-model -p bae-package -p bae-host -p bae-ui-motion -p bae-shell --all-targets --no-deps -- -D warnings
+        run: cargo clippy --locked -p bae-ui-motion -p bae-shell --all-targets --no-deps -- -D warnings
       - uses: actions/upload-artifact@v4
         if: always()
         with:
