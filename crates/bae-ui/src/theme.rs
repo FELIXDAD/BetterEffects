@@ -1011,6 +1011,8 @@ pub fn apply(ctx: &Context) {
         // One palette whatever the system's theme: the other appearances are
         // drawn by mapping its grays (`apply_appearance`).
         o.theme_preference = egui::ThemePreference::Dark;
+        // The workbench owns Ctrl/Cmd +/- and 0, even when no panel takes them.
+        o.zoom_with_keyboard = false;
         // The shell sets the native window theme from the workbench
         // appearance; egui would hand it back to the system's on the first
         // pass (a dark title bar over Light on a dark-mode Mac).

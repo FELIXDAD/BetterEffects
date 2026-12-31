@@ -517,6 +517,7 @@ pub mod keys {
     // Appearance
     /// BAE: the UI language (`system`, `zh-CN`, `en`).
     pub const LANGUAGE: &str = "appearance.language";
+    pub const INTERFACE_SIZE: &str = "appearance.interface_size";
     /// BAE: floating panels are windows of the system's (as in AE), or drawn
     /// in the main window. Heard at the start.
     pub const FLOATING_WINDOWS: &str = "appearance.floating_panels_are_windows";

@@ -2487,6 +2487,23 @@ mod tests {
     }
 
     #[test]
+    fn unbound_zoom_keys_leave_the_interface_size_alone() {
+        let (kinds, presets, keymaps, actions) = registries();
+        let mut wb =
+            Workbench::with_registries(kinds, presets, keymaps, actions, WorkbenchState::default());
+        let ctx = Context::default();
+        crate::theme::apply(&ctx);
+        ctx.set_zoom_factor(1.25);
+        frame_in(&ctx, &mut wb, vec![]);
+        let mods = Modifiers::CTRL | Modifiers::COMMAND;
+        for k in [Key::Plus, Key::Equals, Key::Minus, Key::Num0] {
+            frame_mods(&ctx, &mut wb, mods, vec![key(k, mods)]);
+            frame_in(&ctx, &mut wb, vec![]);
+            assert_eq!(ctx.zoom_factor(), 1.25, "{k:?}");
+        }
+    }
+
+    #[test]
     fn shortcuts_switch_workspaces_and_keymaps() {
         let (kinds, presets, keymaps, actions) = registries();
         let mut wb =

@@ -321,6 +321,7 @@ impl CepViews {
                                 loaded,
                                 // (Made whole.)
                                 shown: Some(Shown {
+                                    zoom: 1.0,
                                     visible: true,
                                     holes: Vec::new(),
                                     inert: false,
@@ -1126,6 +1127,8 @@ fn reparent(view: &View, window: &winit::window::Window) -> bool {
 /// How a page is shown.
 #[derive(Clone, Debug, PartialEq)]
 struct Shown {
+    /// Scale CSS pixels by the UI zoom. The host already accounts for system DPI.
+    zoom: f32,
     /// `[x, y, width, height]` in the window, in logical pixels.
     bounds: [f64; 4],
     /// Not while all of it is under something.
@@ -1162,6 +1165,7 @@ fn shown_at(placement: &Placement, zoom: f32, host: &winit::window::Window) -> S
         })
         .collect();
     Shown {
+        zoom,
         bounds,
         visible: !crate::cep::without(size, &holes).is_empty(),
         size,
@@ -1192,6 +1196,11 @@ fn show(view: &mut View, state: Option<Shown>) {
         });
         return;
     };
+    if before.as_ref().map_or(1.0, |b| b.zoom) != now.zoom
+        && let Err(error) = view.webview.zoom(f64::from(now.zoom))
+    {
+        tracing::warn!("CEP panel {}: zoom failed: {error}", view.loaded.key());
+    }
     if before.as_ref().map(|b| b.bounds) != Some(now.bounds) {
         let [x, y, w, h] = now.bounds;
         let moved = view.webview.set_bounds(wry::Rect {
