@@ -57,11 +57,12 @@ fn add(
                 enabled,
                 checked,
                 invocation,
+                letter,
                 ..
             } => {
                 let id = format!("{POPUP}{}", paths.len());
                 paths.push(path.clone());
-                let text = super::menu::native_text(label);
+                let text = super::menu::menu_text(label, *letter);
                 let keys = invocation
                     .as_ref()
                     .and_then(|inv| super::menu::popup_accelerator(keymap, inv));

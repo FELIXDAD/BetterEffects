@@ -9,7 +9,7 @@ use egui::Ui;
 
 use crate::catalog::{self, Node};
 use crate::common;
-use crate::timeline::{catalog_node, catalog_nodes, room_for_marks};
+use crate::timeline::{catalog_node, catalog_nodes, lettered_nodes, room_for_marks};
 
 /// One line of a context menu.
 #[derive(Clone, Copy, Debug)]
@@ -196,6 +196,8 @@ fn own_title(entries: &'static [Entry], title: &str) -> Option<&'static str> {
 
 const USAGE: &str = "Reveal in Composition";
 const RECENT: &str = "File/Import Recent Footage";
+/// Its lines have AE's letters in the context menus as well.
+const NEW_LAYER: &str = "Layer/New";
 type Choices = std::sync::Arc<[(String, bae_ui::Invocation)]>;
 
 /// One line for each layer, including multiple uses in the same composition.
@@ -321,6 +323,14 @@ fn native_items(
             Menu(path) => {
                 if let Some(n) = find(path) {
                     native_node(cx, n, top_menu(path), enabled, &mut out);
+                }
+            }
+            Items(NEW_LAYER) => {
+                for node in children(NEW_LAYER) {
+                    let mut line = Vec::new();
+                    native_node(cx, node, top_menu(NEW_LAYER), enabled, &mut line);
+                    let letter = crate::timeline::menus::letter(node);
+                    out.extend(line.into_iter().map(|item| item.letter(letter)));
                 }
             }
             Items(path) => native_nodes(cx, children(path), top_menu(path), enabled, &mut out),
@@ -546,6 +556,7 @@ fn show_entries(
                     catalog_node(ui, cx, n);
                 }
             }
+            Items(NEW_LAYER) => lettered_nodes(ui, cx, children(NEW_LAYER)),
             Items(path) => catalog_nodes(ui, cx, children(path)),
             As(title, path) => {
                 if let Some(Node::Item(it)) = find(path)
@@ -601,7 +612,7 @@ pub(crate) const VIEWER_BLANK: &[Entry] = &[
         &[
             Menu("View/Split with New Locked Viewer"),
             Sep,
-            Items("Layer/New"),
+            Items(NEW_LAYER),
         ],
     ),
     Sep,
@@ -716,7 +727,7 @@ pub(crate) const TIMELINE_BLANK: &[Entry] = &[
         &[
             Menu("View/Split with New Locked Viewer"),
             Sep,
-            Items("Layer/New"),
+            Items(NEW_LAYER),
         ],
     ),
     Sep,

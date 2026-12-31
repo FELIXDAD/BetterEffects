@@ -1113,6 +1113,7 @@ impl Workbench {
         // menu is open): what they do otherwise goes along.
         let first =
             only.is_none() && focus == KeyFocus::None && !busy && crate::key_first::is_claimed(ctx);
+        let letters = crate::menu_letters::of_open_menu(ctx);
         let mut firsts = Vec::new();
         let mut hits = Vec::new();
         let mut captured_tab = false;
@@ -1161,6 +1162,9 @@ impl Workbench {
                     modifiers,
                     repeat,
                 } => {
+                    if crate::menu_letters::among(&letters, *key, *modifiers).is_some() {
+                        return true;
+                    }
                     let binding = lookup(*key, *physical_key, *modifiers);
                     if first && !modifiers.command && crate::key_first::ae_code(*key).is_some() {
                         let steps = |b: &&crate::keymap::Binding| {
