@@ -374,6 +374,12 @@ pub trait MediaFormat: Send + Sync {
         Ok(None)
     }
 
+    /// Classic Finder metadata, considered only after signature and suffix lookup.
+    #[cfg(target_os = "macos")]
+    fn legacy_kind(&self, _path: &Path) -> bool {
+        false
+    }
+
     /// Optional per-sequence reader. Its lifetime spans all member opens,
     /// allowing out-of-process formats to reuse their decoder process.
     fn sequence_reader(&self) -> Option<Arc<dyn MediaFormat>> {
@@ -575,8 +581,16 @@ impl MediaFormats {
             .and_then(|ext| ext.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        self.iter()
-            .find(|format| format.extensions().contains(&ext.as_str()) && format.accepts(path))
+        let matched = self
+            .iter()
+            .find(|format| format.extensions().contains(&ext.as_str()) && format.accepts(path));
+        #[cfg(target_os = "macos")]
+        let matched = matched.or_else(|| {
+            self.installed()
+                .iter()
+                .find(|format| format.legacy_kind(path))
+        });
+        matched
             .cloned()
             .ok_or_else(|| MediaError::UnsupportedFormat(path.display().to_string()))
     }

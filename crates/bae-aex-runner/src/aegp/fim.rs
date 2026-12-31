@@ -27,7 +27,11 @@ thread_local! {
 
 pub(crate) fn registered(first: usize) -> Vec<Flavor> {
     let mut entries = STARTING.take();
-    entries.retain(|f| !f.guest && f.callbacks.is_some() && !f.format.extensions.is_empty());
+    entries.retain(|f| {
+        !f.guest
+            && f.callbacks.is_some()
+            && (!f.format.extensions.is_empty() || !f.format.kinds.is_empty())
+    });
     for (i, entry) in entries.iter_mut().enumerate() {
         entry.format.index = first + i;
     }
@@ -49,6 +53,7 @@ pub(super) unsafe extern "C" fn import_flavor(name: *const c_char, out: *mut i32
                 signature: *out,
                 name,
                 extensions: Vec::new(),
+                kinds: Vec::new(),
                 auxiliary: Vec::new(),
                 creates: None,
                 movie: None,
@@ -82,13 +87,24 @@ pub(super) unsafe extern "C" fn flavor_types(
 ) -> ae::A_Err {
     if !(0..=256).contains(&n)
         || (n > 0 && exts.is_null())
-        || kinds < 0
+        || !(0..=256).contains(&kinds)
         || (kinds > 0 && mac.is_null())
     {
         return bad();
     }
     update(id, |f| {
         let mut matched = false;
+        for i in 0..kinds as usize {
+            // SAFETY: the first array contains exactly kinds classic records.
+            let k = unsafe { (*mac.add(i)).mac };
+            if k.type_ != 0 {
+                matched = true;
+                let code = [k.type_, k.creator];
+                if !f.format.kinds.contains(&code) {
+                    f.format.kinds.push(code);
+                }
+            }
+        }
         for i in 0..n as usize {
             // SAFETY: the host receives n extension entries in the second array.
             if let Some(ext) = crate::aeio::extension(unsafe { (*exts.add(i)).ext }) {
@@ -103,7 +119,7 @@ pub(super) unsafe extern "C" fn flavor_types(
         } else {
             crate::gaps::refused_for(
                 ae::PF_Err_INVALID_CALLBACK as ae::A_Err,
-                "AEGP_RegisterImportFlavorFileTypes: no supported extension",
+                "AEGP_RegisterImportFlavorFileTypes: no supported extension or file kind",
             )
         }
     })
@@ -293,7 +309,14 @@ mod tests {
             assert_ne!(kinds(0, 0, null(), 1, &ext), 0);
             assert_ne!(kinds(id, 0, null(), 1, null()), 0);
             let unsupported = ae::PF_Err_INVALID_CALLBACK as i32;
-            assert_eq!(kinds(id, 1, &ext, 0, null()), unsupported);
+            let classic = ae::AEIO_FileKind {
+                mac: ae::PFILE_FileKind {
+                    type_: 5,
+                    creator: 3,
+                },
+            };
+            assert_eq!(kinds(id, 1, &classic, 0, null()), 0);
+            assert_ne!(kinds(id, 257, &classic, 0, null()), 0);
             assert_eq!(kinds(id, 0, null(), 1, &ext), 0);
             let mut calls = ae::AE_FIM_ImportCallbacks {
                 refcon: null_mut(),
@@ -305,6 +328,7 @@ mod tests {
             assert_eq!(set(id, 2, &calls), unsupported);
             let flavors = registered(4);
             assert_eq!(flavors[0].format.index, 4);
+            assert_eq!(flavors[0].format.kinds, [[5, 3]]);
             let request = FileImport {
                 path: "link.xyz".into(),
                 sequence: None,

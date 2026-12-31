@@ -27,7 +27,47 @@ const STILL: u32 = 8;
 // AEIO descriptions only carry input suffixes when INPUT is set. FIM
 // registrations have no AEIO flags and can only resolve, never decode.
 fn importer(format: &FileFormat) -> bool {
-    format.flags == [0; 2] && !format.extensions.is_empty()
+    format.flags == [0; 2] && available(format)
+}
+
+fn available(format: &FileFormat) -> bool {
+    !format.extensions.is_empty() || cfg!(target_os = "macos") && !format.kinds.is_empty()
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn kind_match(kinds: &[[i32; 2]], [kind, creator]: [i32; 2]) -> bool {
+    kinds
+        .iter()
+        .any(|&[ty, author]| ty == kind && (author == 0 || author == creator))
+}
+
+#[cfg(target_os = "macos")]
+fn legacy<'a>(path: &Path, mut formats: impl Iterator<Item = &'a FileFormat>) -> bool {
+    let mut found = None;
+    formats.any(|m| {
+        !m.kinds.is_empty()
+            && found
+                .get_or_insert_with(|| bae_platform::alias::file_kind(path))
+                .is_some_and(|k| kind_match(&m.kinds, k))
+    })
+}
+
+fn matched(format: &FileFormat, path: &Path, ext: &str, by_suffix: bool) -> bool {
+    if by_suffix {
+        return format
+            .extensions
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(ext));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        legacy(path, std::iter::once(format))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 struct Readers {
@@ -50,9 +90,7 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
     );
     found.retain(|(_, m)| {
         importer(m)
-            || (m.flags[0] & INPUT != 0
-                && m.flags[0] & (VIDEO | STILL) != 0
-                && !m.extensions.is_empty())
+            || (m.flags[0] & INPUT != 0 && m.flags[0] & (VIDEO | STILL) != 0 && available(m))
     });
     if found.is_empty() {
         return;
@@ -80,7 +118,11 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
             .collect();
         suffixes.sort_unstable();
         suffixes.dedup();
-        if suffixes.is_empty() {
+        if suffixes.is_empty()
+            && !modules
+                .iter()
+                .any(|(_, m)| !importer(m) && (m.flags[0] & STILL != 0) == still)
+        {
             continue;
         }
         readers.push(Arc::new(Readers {
@@ -99,7 +141,7 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
         .collect();
     suffixes.sort_unstable();
     suffixes.dedup();
-    if !suffixes.is_empty() {
+    if modules.iter().any(|(_, m)| importer(m)) {
         readers.push(Arc::new(Importers {
             runner: runner.into(),
             modules,
@@ -117,6 +159,13 @@ struct Importers {
 }
 
 impl MediaFormat for Importers {
+    #[cfg(target_os = "macos")]
+    fn legacy_kind(&self, path: &Path) -> bool {
+        legacy(
+            path,
+            self.modules.iter().map(|(_, m)| m).filter(|m| importer(m)),
+        )
+    }
     fn id(&self) -> &str {
         "aegp-import"
     }
@@ -156,13 +205,10 @@ impl MediaFormat for Importers {
             SequenceMode::Alphabetical => Some(true),
         };
         let mut failure = None;
+        let by_suffix =
+            !cfg!(target_os = "macos") || self.suffixes.iter().any(|e| e.eq_ignore_ascii_case(ext));
         for (plugin, flavor) in self.modules {
-            if !importer(flavor)
-                || !flavor
-                    .extensions
-                    .iter()
-                    .any(|e| e.eq_ignore_ascii_case(ext))
-            {
+            if !importer(flavor) || !matched(flavor, path, ext, by_suffix) {
                 continue;
             }
             let resolve = || -> Result<PathBuf, RunnerError> {
@@ -205,6 +251,16 @@ fn sibling(path: &Path, chosen: &Path) -> Result<PathBuf, MediaError> {
 }
 
 impl MediaFormat for Readers {
+    #[cfg(target_os = "macos")]
+    fn legacy_kind(&self, path: &Path) -> bool {
+        legacy(
+            path,
+            self.modules
+                .iter()
+                .map(|(_, m)| m)
+                .filter(|m| !importer(m) && (m.flags[0] & STILL != 0) == self.still),
+        )
+    }
     fn id(&self) -> &str {
         if self.still { "aeio-still" } else { "aeio" }
     }
@@ -267,6 +323,8 @@ impl Readers {
             .and_then(|e| e.to_str())
             .unwrap_or_default();
         let mut failure = None;
+        let by_suffix =
+            !cfg!(target_os = "macos") || self.suffixes.iter().any(|e| e.eq_ignore_ascii_case(ext));
         for (plugin, reader) in self.modules {
             if importer(reader)
                 || (reader.flags[0] & STILL != 0) != self.still
@@ -274,8 +332,7 @@ impl Readers {
             {
                 continue;
             }
-            let accepts = |e: &String| e.eq_ignore_ascii_case(ext);
-            if !reader.extensions.iter().any(accepts) {
+            if !matched(reader, path, ext, by_suffix) {
                 continue;
             }
             let opened = if let Some(sequence) = &self.sequence {
@@ -1366,6 +1423,14 @@ mod tests {
         let mut runner = Runner::start_for(&exe, &plugin).unwrap();
         let modules = runner.file_formats(&plugin).unwrap();
         assert_eq!(modules.len(), 2);
+        let link = modules.iter().find(|f| f.name == "BAE Link").unwrap();
+        assert_eq!(link.extensions, ["b3i"]);
+        assert_eq!(link.kinds.len(), 2);
+        assert!(kind_match(
+            &link.kinds,
+            [i32::from_be_bytes(*b"B3L2"), i32::from_be_bytes(*b"BAET")]
+        ));
+        assert!(!kind_match(&link.kinds, [i32::from_be_bytes(*b"B3L2"), 9]));
         drop(runner);
         publish(
             &exe,

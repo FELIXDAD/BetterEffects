@@ -83,6 +83,9 @@ pub struct FileFormat {
     pub name: String,
     /// Lowercase input suffixes without a dot.
     pub extensions: Vec<String>,
+    /// Classic Mac file type / creator pairs, independent of suffixes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<[i32; 2]>,
     /// Companion suffix, classic file type and creator registered by the module.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub auxiliary: Vec<(String, i32, i32)>,

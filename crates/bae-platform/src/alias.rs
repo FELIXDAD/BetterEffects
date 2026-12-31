@@ -122,9 +122,21 @@ const IS_ALIAS: u8 = 0x80;
 /// Whether the file at `path` is an alias. (Of a whole folder: [`Aliases`].)
 #[cfg(target_os = "macos")]
 pub fn is_one(path: &Path) -> bool {
-    let Some(path) = c_path(path) else {
-        return false;
-    };
+    finder_info(path).is_some_and(|info| info[FLAGS] & IS_ALIAS != 0)
+}
+
+/// Classic type and creator, in the same byte order as file module registrations.
+#[cfg(target_os = "macos")]
+pub fn file_kind(path: &Path) -> Option<[i32; 2]> {
+    let b = finder_info(path)?;
+    let kind = i32::from_be_bytes(b[0..4].try_into().ok()?);
+    let creator = i32::from_be_bytes(b[4..8].try_into().ok()?);
+    (kind != 0).then_some([kind, creator])
+}
+
+#[cfg(target_os = "macos")]
+fn finder_info(path: &Path) -> Option<[u8; 32]> {
+    let path = c_path(path)?;
     let mut info = [0u8; 32];
     // SAFETY: NUL-terminated path and name; `info` holds `info.len()` bytes.
     let read = unsafe {
@@ -137,7 +149,7 @@ pub fn is_one(path: &Path) -> bool {
             libc::XATTR_NOFOLLOW,
         )
     };
-    read == info.len() as isize && info[FLAGS] & IS_ALIAS != 0
+    (read == info.len() as isize).then_some(info)
 }
 
 /// See the one of macOS.
