@@ -48,12 +48,18 @@ jobs:
           # A pull_request run checks out the merge commit; its first parent is the base.
           fetch-depth: 2
 
-      - name: Toolchain for cargo metadata
-        # Only `cargo metadata --no-deps`: the pinned channel without components or targets.
+      - name: Toolchain for cargo metadata and rustfmt
+        # Only `cargo metadata --no-deps` and `cargo fmt`: the pinned channel with rustfmt,
+        # without clippy or the targets the Windows job builds for.
         run: |
           channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
-          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --no-self-update
           echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+
+      - name: Format
+        # The full tier checked formatting only after the merge, on macOS, and its runs on
+        # dev are often cancelled or time out before that step (docs/spec/ci.md).
+        run: cargo fmt --all --check
 
       - name: Self-test
         run: |
@@ -94,7 +100,7 @@ jobs:
       - name: Nothing to build
         if: env.MODE == 'none'
         run: |
-          echo "No crate is affected (see the changes job); fmt, clippy and tests are skipped."
+          echo "No crate is affected (see the changes job); clippy and tests are skipped."
 
       - uses: actions/checkout@v4
         if: env.MODE != 'none'
