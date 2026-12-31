@@ -15,6 +15,7 @@ const OPTIONS: [&str; 4] = ["All", "7 Days", "1 Day", "1 Hour"];
 const NOTE: &str = "Keep each edit for this long, then keep only versions.";
 const ALL_NOTE: &str = "Keep every edit and every named version.";
 const TIP: &str = "BAE saves versions less often as they age, up to six months. Named versions are always kept. If detailed history exceeds twice the current project size (minimum 20 MB), BAE turns the oldest synced edits into versions early.";
+const LARGE: &str = "This project is already very large. BAE will keep its full history for now.";
 const ALL_TIP: &str = "This choice applies to everyone in the project. Choosing a time limit keeps older versions and reduces file size.";
 const WAITING: &str = "Waiting for {name} to sync";
 const STOP: &str = "Stop Waiting";
@@ -34,6 +35,7 @@ pub(super) const ZH: &[(&str, &str)] = &[
     ("1 Hour", "1 小时"),
     (NOTE, "这段时间内保留每一步，更早的只保留版本节点。"),
     (ALL_NOTE, "保留每一步编辑和所有命名版本。"),
+    (LARGE, "这个工程本身很大，历史先不删。"),
     (
         TIP,
         "自动版本越早越稀疏，最多保留半年，命名版本永久保留。编辑明细超过当前项目大小的两倍（最低 20 MB）时，较早且已同步的明细会提前收成节点。",
@@ -89,7 +91,19 @@ pub struct Status {
     pub current: Period,
     pub writable: bool,
     pub ask: bool,
+    pub too_big: bool,
     pub blockers: Vec<Waiting>,
+}
+
+impl Status {
+    fn tooltip(&self, period: Period) -> String {
+        let tip = tr(if period == Period::All { ALL_TIP } else { TIP });
+        if self.too_big {
+            format!("{tip}\n\n{}", tr(LARGE))
+        } else {
+            tip.to_owned()
+        }
+    }
 }
 
 /// Consumed by the shell after the frame. An invocation alone cannot release a client.
@@ -238,39 +252,40 @@ impl Editor {
 
     pub(super) fn fields(&mut self, ui: &mut Ui, status: &Status) {
         let writable = self.generation == status.generation && status.writable;
-        ui.horizontal(|ui| {
-            let label = tr(LABEL);
-            ui.label(label);
-            let labels = OPTIONS.map(tr);
-            ui.add_enabled_ui(writable, |ui| {
-                let shown = labels[self.chosen as usize];
-                if let Some(i) = bae_ui::widgets::list_dropdown(
-                    ui,
-                    ui.id().with("history-period"),
-                    shown,
-                    Some(self.chosen as usize),
-                    &labels.map(Some),
-                    144.0,
-                    label,
-                ) {
-                    self.chosen = PERIODS[i];
-                }
-            });
-        })
-        .response
-        .on_hover_text(tr(if self.chosen == Period::All {
-            ALL_TIP
-        } else {
-            TIP
-        }));
-        let (note, tip) = if self.chosen == Period::All {
-            (ALL_NOTE, ALL_TIP)
-        } else {
-            (NOTE, TIP)
+        let row = ui
+            .horizontal(|ui| {
+                let label = tr(LABEL);
+                ui.label(label);
+                let labels = OPTIONS.map(tr);
+                ui.add_enabled_ui(writable, |ui| {
+                    let shown = labels[self.chosen as usize];
+                    if let Some(i) = bae_ui::widgets::list_dropdown(
+                        ui,
+                        ui.id().with("history-period"),
+                        shown,
+                        Some(self.chosen as usize),
+                        &labels.map(Some),
+                        144.0,
+                        label,
+                    ) {
+                        self.chosen = PERIODS[i];
+                    }
+                });
+            })
+            .response;
+        let tip = |ui: &mut Ui| {
+            ui.label(status.tooltip(self.chosen));
         };
-        let text = egui::RichText::new(tr(if writable { note } else { READ_ONLY }))
-            .color(bae_ui::theme::color::TEXT_DIM);
-        ui.add(egui::Label::new(text).wrap()).on_hover_text(tr(tip));
+        row.on_hover_ui(tip);
+        let note = if !writable {
+            READ_ONLY
+        } else if self.chosen == Period::All {
+            ALL_NOTE
+        } else {
+            NOTE
+        };
+        let text = egui::RichText::new(tr(note)).color(bae_ui::theme::color::TEXT_DIM);
+        ui.add(egui::Label::new(text).wrap()).on_hover_ui(tip);
         if self.chosen == Period::All || status.blockers.is_empty() {
             return;
         }
@@ -311,6 +326,22 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_projects_explain_the_pause_without_changing_the_period() {
+        let mut status = Status {
+            current: Period::Hour,
+            ..Default::default()
+        };
+        assert_eq!(status.tooltip(status.current), tr(TIP));
+        status.too_big = true;
+        let editor = Editor::new(&status, false);
+        assert_eq!(editor.chosen, Period::Hour);
+        for period in PERIODS {
+            assert!(status.tooltip(period).ends_with(tr(LARGE)));
+        }
+        assert!(status.tooltip(editor.chosen).contains("20 MB"));
+    }
 
     #[test]
     fn only_older_editors_trigger_the_upgrade_warning() {

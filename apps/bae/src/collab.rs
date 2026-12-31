@@ -96,6 +96,7 @@ pub fn publish_retention(
             current: period(current),
             writable: writable && native,
             ask: ask && native,
+            too_big: native && doc.history_too_big(),
             blockers: blockers
                 .into_iter()
                 .map(|(id, name)| bae_ui_motion::dialogs::retention::Waiting {
