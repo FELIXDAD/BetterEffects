@@ -1,0 +1,89 @@
+name: Check collaboration release size on win
+on:
+  push:
+    branches: ['tmp/collab-size-win-017-4a']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+  BAE_HOME: ${{ github.workspace }}/.history-home
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - run: |
+          rustup toolchain install || rustup show
+          mkdir -p "$BAE_HOME" proof
+          cp tools/collab-size/* "$RUNNER_TEMP/"
+          rustc --edition=2021 "$RUNNER_TEMP/collect_map.rs" -o "$RUNNER_TEMP/collect_map.exe"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Measure the release executable first
+        run: |
+          set -euo pipefail
+          export BAE_BUILD_SHA=7623d141d53b90f88837e991daa88c9844c06c81
+          git switch --detach "$BAE_BUILD_SHA"
+          git rev-parse HEAD > proof/revision.txt
+          export RUSTC_WRAPPER="$(cygpath -w "$RUNNER_TEMP/collect_map.exe")"
+          cargo xtask size --no-breakdown --json proof/size.json || test -s proof/size.json
+          jq '{target, bytes, headroom_bytes, within_budget}' proof/size.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collab-win-latest
+          path: |
+            proof/size.json
+            proof/revision.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Keep the final map and source lines for overages
+        run: |
+          bin=$(jq -r .binary proof/size.json)
+          bin=$(cygpath -u "$bin")
+          if [ -s bae.map ]; then mv bae.map proof/bae.map; fi
+          if [ "$(jq -r .within_budget proof/size.json)" = false ]; then
+            cp "$(dirname "$bin")/bae.pdb" "$RUNNER_TEMP/bae.pdb"
+            python3 "$RUNNER_TEMP/win_byline.py" "$RUNNER_TEMP" && mv "$RUNNER_TEMP/byline.tsv" proof/
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ranges-win
+          path: |
+            proof/bae.map
+            proof/sections.txt
+            proof/byline.tsv
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Check both languages in the real Windows workspace
+        continue-on-error: true
+        shell: pwsh
+        env:
+          BAE_GPU_VALIDATION: 0
+        run: |
+          Set-DisplayResolution -Width 1600 -Height 900 -Force
+          pip install pillow comtypes --quiet
+          $exe = (Get-Content proof/size.json -Raw | ConvertFrom-Json).binary
+          Copy-Item "$env:RUNNER_TEMP/check_history_picker.py" tools/windows/
+          python tools/windows/check_history_picker.py $exe
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collab-desktop
+          path: |
+            proof/en/*.png
+            proof/zh/*.png
+          retention-days: 7
