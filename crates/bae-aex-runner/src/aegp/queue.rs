@@ -37,6 +37,20 @@ fn handle<T: PartialEq>(all: &Mutex<Vec<Box<T>>>, what: T) -> *mut c_void {
     (&raw mut *all[at]).cast()
 }
 
+/// Return the same opaque references used by the scripting-based suites.
+pub(super) fn references(id: i64, index: usize) -> (Item, Module) {
+    (
+        handle(&ITEMS, id).cast(),
+        handle(&MODULES, (id, index)).cast(),
+    )
+}
+
+// Movie runners have no idle scripting connection. Their read-only source
+// exists exactly as long as a live confirmed output spec does.
+fn current(item: Item) -> Option<std::sync::Arc<bae_aex_host::ipc::MovieQueue>> {
+    super::output::queued(known(&ITEMS, item.cast()).ok()?)
+}
+
 /// What handle `h` is of.
 fn known<T: Copy>(all: &Mutex<Vec<Box<T>>>, h: *mut c_void) -> Result<T, E> {
     let all = all.lock().unwrap_or_else(PoisonError::into_inner);
@@ -230,12 +244,23 @@ unsafe extern "C" fn next(item: Item, out: *mut Item) -> E {
 
 unsafe extern "C" fn count_modules(item: Item, out: *mut ae::A_long) -> E {
     // SAFETY: the plug-in's out value.
-    unsafe { put(on(item, "return String(q.numOutputModules);"), out, |n| n) }
+    unsafe { put(module_count(item), out, |n| n) }
+}
+
+fn module_count(item: Item) -> Result<i32, E> {
+    if let Some(q) = current(item) {
+        return Ok(q.count as i32);
+    }
+    on(item, "return String(q.numOutputModules);")
 }
 
 /// (BAE's scripting has them as AE's has, which counts from 3013.)
 unsafe extern "C" fn render_state(item: Item, out: *mut ae::AEGP_RenderItemStatusType) -> E {
-    let state = on::<ae::A_long>(item, "return String(q.status - RQItemStatus.NEEDS_OUTPUT);");
+    let state = if current(item).is_some() {
+        Ok(ae::AEGP_RenderItemStatus_RENDERING as ae::A_long)
+    } else {
+        on::<ae::A_long>(item, "return String(q.status - RQItemStatus.NEEDS_OUTPUT);")
+    };
     // SAFETY: the plug-in's out value.
     unsafe { put(state, out, |s| s as _) }
 }
@@ -353,8 +378,7 @@ unsafe extern "C" fn remove(item: Item) -> E {
 
 unsafe extern "C" fn module(item: Item, place: ae::A_long, out: *mut Module) -> E {
     let there = known(&ITEMS, item.cast()).and_then(|id| {
-        let many: i64 = on(item, "return String(q.numOutputModules);")?;
-        let place = i64::from(place);
+        let many = module_count(item)?;
         let known = (0..many).contains(&place);
         known.then_some((id, place as usize)).ok_or_else(bad)
     });
@@ -541,7 +565,16 @@ unsafe extern "C" fn set_sound(
 }
 
 unsafe extern "C" fn path(item: Item, module: Module, out: *mut ae::AEGP_MemHandle) -> E {
-    let text = of::<String>(item, module, "return j(m.file ? m.file.fsName : '');");
+    let text = if let Some(q) = current(item) {
+        known(&MODULES, module.cast()).and_then(|pair| {
+            if pair != (q.id as i64, q.index) {
+                return Err(bad());
+            }
+            q.path.to_str().map(str::to_owned).ok_or_else(bad)
+        })
+    } else {
+        of::<String>(item, module, "return j(m.file ? m.file.fsName : '');")
+    };
     // SAFETY: the plug-in's out value.
     unsafe { put(text, out, |t| utf16_handle(&t)) }
 }

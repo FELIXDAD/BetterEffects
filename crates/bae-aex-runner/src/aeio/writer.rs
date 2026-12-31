@@ -161,6 +161,7 @@ impl Formats {
     /// Initialize an independent render copy from the selected settings.
     pub fn begin_movie(&self, mut setup: MovieSpec) -> Result<Movie, String> {
         let mut movie = self.prepare(&mut setup)?;
+        movie.spec.confirm(setup.queue.take())?;
         let (_, wide) = file_name(&setup.path)?;
         query!(movie, AEIO_SetOutputFile, path = wide.as_ptr());
         query!(movie, AEIO_OutputInfoChanged);
