@@ -1,0 +1,45 @@
+name: Check bitrate fields on all four movie formats
+on: { push: { branches: ['tmp/bitrate-dialog-2'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  dialog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 7, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers
+      - run: |
+          set -euo pipefail
+          export BAE_GPU_BACKEND=vulkan XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          src=crates/bae-ui-motion/src/dialogs/render_output.rs
+          git show 13583afe38f:"$src" > "$RUNNER_TEMP/old.rs"
+          python3 -c 'from pathlib import Path
+          import sys
+          f=Path(sys.argv[1])
+          t=f.read_text()
+          prev=Path(sys.argv[2]).read_text()
+          token="#[cfg(test)]\nmod tests {"
+          assert prev.count(token)==1 and t.count(token)==1
+          f.write_text(prev.split(token)[0]+token+t.split(token)[1])' "$src" "$RUNNER_TEMP/old.rs"
+          suite=(cargo test --locked -p bae-ui-motion --lib --features bae-gpu/vulkan target_bitrate_survives -- --nocapture)
+          if "${suite[@]}" > "$RUNNER_TEMP/red.log" 2>&1; then echo Unexpected success; exit 1; fi
+          tail -32 "$RUNNER_TEMP/red.log"
+          grep -q 'left: 80.0' "$RUNNER_TEMP/red.log"
+          grep -q 'right: 200.0' "$RUNNER_TEMP/red.log"
+          git restore --source HEAD --worktree -- "$src"
+          "${suite[@]}" 2>&1 | tee "$RUNNER_TEMP/green.log"
+          grep -q '1 passed; 0 failed' "$RUNNER_TEMP/green.log"
+          cargo test --locked -p bae-ui-motion --lib --features bae-gpu/vulkan bitrate_encoding -- --nocapture
+          cargo clippy --locked -p bae-ui-motion --all-targets --features bae-gpu/vulkan --no-deps -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bitrate-ui
+          path: |
+            ${{ runner.temp }}/red.log
+            ${{ runner.temp }}/green.log
+          retention-days: 7
