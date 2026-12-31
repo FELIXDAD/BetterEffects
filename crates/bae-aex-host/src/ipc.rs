@@ -614,6 +614,9 @@ pub struct SoundAsk {
 }
 
 impl SoundAsk {
+    /// AEGP asks for the enclosing item's mix. No layer parameter has this index.
+    pub const COMP: u32 = u32::MAX;
+
     /// How many samples that is (AE cuts a part of one).
     pub fn samples(&self) -> i64 {
         let all = self.duration.max(0) as u128 * u128::from(self.rate);

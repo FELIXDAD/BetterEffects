@@ -693,3 +693,53 @@ fn examiner_reads_exr_channels() {
         "{log}"
     );
 }
+
+#[test]
+fn examiner_receives_item_sound_while_rendering() {
+    // AEGP_RenderNewItemSoundData: a request in comp time followed by its actual samples.
+    use bae_aex_host::ipc::{CompInfo, Pcm, Sound};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    std::fs::write(dir.join("examiner-folder.txt"), dir.to_str().unwrap()).unwrap();
+    std::fs::write(dir.join("focused"), []).unwrap();
+    let plugin = install(dir, "examiner", false);
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    runner.load(&plugin, 0).unwrap();
+    let mut context = FrameContext {
+        comp: Some(CompInfo {
+            id: 42,
+            name: "Mix".into(),
+            width: 16,
+            height: 4,
+            frame_rate: [30, 1],
+            duration: 1.,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let values = [
+        ParamValue::Int(82),
+        ParamValue::Int(0),
+        ParamValue::None,
+        ParamValue::None,
+    ];
+    let mut draw = |ctx: &FrameContext| draw_in(&mut runner, &[0; 256], &values, &[], ctx);
+    let first = draw(&context);
+    let Err(RunnerError::NeedsSounds(asks)) = first else {
+        panic!("no mix requested: {first:?}")
+    };
+    assert_eq!(asks.len(), 1);
+    let ask = asks[0];
+    assert_eq!((ask.start, ask.samples(), ask.rate), (0, 480, 48000));
+    context.sounds.push(Sound {
+        ask,
+        samples: 480,
+        pcm: Pcm([0.25, -0.125].repeat(480)),
+    });
+    draw(&context).unwrap();
+    let log = std::fs::read_to_string(dir.join("answers.tsv")).unwrap();
+    assert!(
+        log.contains("AEGP_RenderNewItemSoundData\tSMART_RENDER 82 0.000\t0\t480 0.25"),
+        "{log}"
+    );
+}
