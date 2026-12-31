@@ -21,3 +21,5 @@ dup('crates/bae-model/src/parts.rs','pub fn snapshot_as_update','/// An update o
 p=Path('crates/bae-model/src/lib.rs')
 p.write_text(p.read_text().replace('small_blocks, snapshot_as_update','small_blocks, prev_snapshot_as_update, snapshot_as_update'))
 dup('crates/bae-sync/src/protocol.rs','pub fn in_small_blocks','    /// Decode one message')
+p=Path('crates/bae-model/src/parts.rs')
+p.write_text(p.read_text().replace('    prev_update_of_snapshot(snapshot','    loro_internal::encoding::prev_update_of_snapshot(snapshot'))
