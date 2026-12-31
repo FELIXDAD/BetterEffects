@@ -85,6 +85,7 @@ pub mod ids {
     pub const INTERPRET_FOOTAGE_PROXY: &str = "motion.file.interpret_footage_proxy";
     pub const MANAGE_EFFECTS: &str = "motion.effect.manage_effects";
     pub const BROWSE_PRESETS: &str = "motion.anim.browse_presets";
+    pub const ADD_PRESET_FOLDER: &str = "motion.anim.add_preset_folder";
     pub const SAVE_PRESET: &str = "motion.anim.save_animation_preset";
     pub const APPLY_PRESET: &str = "motion.anim.apply_animation_preset";
     pub const TIME_STRETCH: &str = "motion.layer.time_stretch";
@@ -685,6 +686,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (ids::INTERPRET_FOOTAGE_PROXY, "Interpret Footage: Proxy..."),
     (ids::MANAGE_EFFECTS, "Manage Effects..."),
     (ids::BROWSE_PRESETS, "Browse Presets..."),
+    (ids::ADD_PRESET_FOLDER, crate::presets::ADD_FOLDER),
     (ids::SAVE_PRESET, "Save Animation Preset..."),
     (ids::APPLY_PRESET, "Apply Animation Preset..."),
     (ids::TIME_STRETCH, "Time Stretch..."),
@@ -3919,6 +3921,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .find(|i| *i == id)
                 .unwrap_or(ids::TOGGLE_PARENT_COLUMN);
             session.lock().timeline_toggles.push(id);
+            return true;
+        }
+        ids::ADD_PRESET_FOLDER => {
+            crate::presets::add_folder(cx);
             return true;
         }
         ids::SAVE_PRESET => {

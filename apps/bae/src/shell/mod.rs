@@ -69,6 +69,8 @@ mod win_menu_colors;
 #[cfg(windows)]
 mod win_save;
 #[cfg(windows)]
+pub(crate) use win_save::preset_shortcut;
+#[cfg(windows)]
 mod win_stuck;
 mod window_state;
 
@@ -790,9 +792,14 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         }
     });
     if let Some(folders) = folders.clone() {
+        let refresh_presets = bae_ui_motion::presets_changed(app.resources());
         prefs.subscribe(move |p| {
             let now = crate::folders::added(p);
-            if now != bae_aex::added_folders() {
+            let changed = bae_aex::prefer_ae(p.str(bae_prefs::keys::AE_VERSION));
+            if changed {
+                refresh_presets();
+            }
+            if changed || now != bae_aex::added_folders() {
                 folders.search(now);
             }
         });
@@ -6180,12 +6187,18 @@ impl ApplicationHandler<UserEvent> for Shell {
                     menu.set_recent(paths);
                 }
             }
-            UserEvent::CacheVolume { dir, free } => {
+            UserEvent::CacheVolume { dir, mut free } => {
                 if self
                     .app
                     .resource::<AppDirs>()
                     .is_some_and(|d| self.prefs.current().preview_cache_dir(&d.cache) == dir)
                 {
+                    if let Some(cache) = self
+                        .app
+                        .resource::<Arc<bae_ui_motion::disk_frames::DiskFrames>>()
+                    {
+                        free = free.saturating_add(cache.stored_bytes());
+                    }
                     self.prefs.update_capacity(None, Some(free));
                 }
                 self.workspace.cache_free_space(&dir, free);
