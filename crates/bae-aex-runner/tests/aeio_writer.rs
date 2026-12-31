@@ -23,7 +23,7 @@ fn b3ow_reports_its_output_limits_and_dialog_in_both_processes() {
     let mut cached = serde_json::to_value(writer).unwrap();
     assert_eq!(
         cached["movie"],
-        serde_json::json!({"max_size":[256,256], "dialog":true}),
+        serde_json::json!({"max_size":[256,256], "dialog":true,"audio":true}),
         "writer limits not recorded"
     );
     let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
