@@ -393,7 +393,7 @@ unsafe fn source_color(data: Basic, io: &Input, spec: Spec, tag: &[u8]) -> Optio
                     set(spec, profile, null())
                 } else {
                     let desc = [67, 77, 89, 75, 0];
-                    let first = set(spec, null(), desc.as_ptr());
+                    let first = set(spec, null_mut(), desc.as_ptr());
                     if first == 0 {
                         assign(spec, profile)
                     } else {
