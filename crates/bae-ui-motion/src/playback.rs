@@ -2461,6 +2461,8 @@ fn disk_key(job: &Job, engine: &RenderEngine, binary_stamp: u64) -> Option<u64> 
     Some(state.finish())
 }
 
+pub(crate) static PROBE_COST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn render_worker(
     gpu: Arc<GpuContext>,
     registry: Arc<ViewportTextureRegistry>,
@@ -2753,6 +2755,10 @@ fn render_worker(
                 })
             })
         };
+        let ms = PROBE_COST.load(std::sync::atomic::Ordering::Relaxed);
+        if ms >= 34 && disk_key.is_some() {
+            std::thread::sleep(Duration::from_millis(ms).saturating_sub(started.elapsed()));
+        }
         let drawing = crate::pace_log::Drawing::begin();
         let result = match &same {
             Some((slot, _)) => Ok(Some((slot.clone(), false))),
@@ -2835,6 +2841,9 @@ fn render_worker(
                 // (A plug-in may have asked for the first time.)
                 hears(&engine);
                 if same.is_none() {
+                    if PROBE_COST.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                        eprintln!("DRAW {}", job.rc.frame_rate.time_to_frame(time));
+                    }
                     shared
                         .rendered
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3090,7 +3099,10 @@ fn cache_worker(
                 key,
                 image,
                 write.slot.rect,
-                *write.cost.get().expect("waited for"),
+                match PROBE_COST.load(std::sync::atomic::Ordering::Relaxed) {
+                    0 => *write.cost.get().expect("waited for"),
+                    ms => Duration::from_millis(ms),
+                },
                 write.frame,
             );
         }
@@ -3740,6 +3752,43 @@ pub(crate) struct SimulatedMemory {
 
 /// Preferred cache floor before enforcing the system reserve.
 const RAM_FLOOR: u64 = 512 << 20;
+
+#[test]
+fn default_ram_capacity_samples() {
+    let gib = 1u64 << 30;
+    for total in [8, 16, 32] {
+        let installed = total * gib;
+        let mut prefs = bae_prefs::Preferences::default();
+        prefs.set_installed_ram(installed);
+        let gb = prefs.int(bae_prefs::keys::RAM_RESERVED_GB);
+        for free in [total - 3, 4] {
+            let raw = free * gib;
+            let sample = MemorySample {
+                cached: 0,
+                other_resident: Some(512 << 20),
+                available: Some(less_helpers(raw, installed / 8)),
+            };
+            let mut governor = RamGovernor::new();
+            let reserve = preview_reserve(gb, false, Some(installed));
+            let pressure = bae_platform::memory::pressure(Some(raw), reserve);
+            let budget = governor.allowed(
+                (gb, false),
+                Some(installed),
+                sample,
+                pressure,
+                Instant::now(),
+            );
+            eprintln!(
+                "TABLE total={total} free={free} adjusted={} prefs={gb} reserve={} budget={} hd={} uhd={}",
+                sample.available.unwrap() >> 20,
+                reserve >> 20,
+                budget >> 20,
+                budget / (1920 * 1080 * 4),
+                budget / (3840 * 2160 * 4)
+            );
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

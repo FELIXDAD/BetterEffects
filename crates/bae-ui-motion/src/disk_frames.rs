@@ -231,6 +231,8 @@ struct PendingSave {
 /// Saves that wait while one is written; more drop the oldest (a frame the
 /// playback has long moved past).
 const MAX_PENDING_SAVES: usize = 4;
+pub(crate) static OVERFLOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static WRITTEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Queues `item` unless one with its key already waits, dropping the oldest
 /// when the queue is full; returns whether it was queued.
@@ -243,6 +245,7 @@ fn enqueue<T>(
         return false;
     }
     if pending.len() == MAX_PENDING_SAVES {
+        OVERFLOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         pending.pop_front();
     }
     pending.push_back(item);
@@ -618,6 +621,7 @@ fn save_frame(
         let Some(i) = s.index.take() else { return };
         i
     };
+    WRITTEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     index.add(
         key,
         Entry {
@@ -777,6 +781,58 @@ mod tests {
 
     const SLOW: Duration = Duration::from_secs(10);
     const FRAME: Duration = Duration::from_millis(40);
+
+    #[test]
+    fn read_timing_for_loop_pressure() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        for compressed in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut prefs = Preferences::default();
+            prefs.set(bae_prefs::keys::DISK_LIMIT_GB, 1);
+            prefs.set("disk.enable_compressed_frames_lossless", compressed);
+            let store = PrefsStore::new(prefs);
+            let cache = DiskFrames::new(tmp.path().to_owned(), &store);
+            cache.run(&gpu).unwrap();
+            wait(|| cache.enabled().then_some(()));
+            for [w, h] in [[1920, 1080], [3840, 2160]] {
+                let key = u64::from(w);
+                let target = OutputTarget::new(gpu.device(), [w, h]);
+                let texture = target.view().texture().clone();
+                let rgba: Vec<u8> = (0..w * h)
+                    .flat_map(|i| [((i / w) % 200) as u8, (i % 256) as u8, 17, 255])
+                    .collect();
+                transfer::upload_texture(
+                    &gpu,
+                    &texture,
+                    transfer::TextureRegion::full(&texture),
+                    &rgba,
+                )
+                .unwrap();
+                gpu.queue().submit([]);
+                assert!(cache.save(
+                    key,
+                    SaveImage::Texture {
+                        texture,
+                        _hold: Arc::new(target)
+                    },
+                    IRect::new(0, 0, w as i32, h as i32),
+                    SLOW,
+                    FRAME
+                ));
+                wait(|| cache.worth_reading(key).then_some(()));
+                for _ in 0..3 {
+                    let start = Instant::now();
+                    let _read = cache.read(key, &gpu).unwrap();
+                    eprintln!(
+                        "DISK width={w} compressed={compressed} took={:?}",
+                        start.elapsed()
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn gpu_frames_reopen_losslessly_and_purging_preserves_other_files() {

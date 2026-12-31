@@ -1,0 +1,92 @@
+name: Disk playback measurements
+on:
+  push:
+    branches: ['tmp/feedback-disk-facts*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+
+      - name: Existing disk reads and RAM defaults
+        run: |
+          set -euxo pipefail
+          df -h .
+          free -m
+          mkdir report
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- read_timing_for_loop_pressure default_ram_capacity_samples --test-threads=1 --nocapture |& tee report/measure.txt
+          df -h .
+          COST_MS=80 DISK_ON=1 N=48 cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- disk_capacity_two_laps --test-threads=1 --nocapture |& tee report/check.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: disk-check
+          path: report
+          retention-days: 2
+      - name: Two laps at 30 ms, disk 1
+        run: |
+          set -euo pipefail
+          COST_MS=30 DISK_ON=1 N=9000 cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- disk_capacity_two_laps --test-threads=1 --nocapture |& tee report/case-30-1.txt | grep -v '^DRAW '
+          df -h .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: disk-30-1
+          path: report/case-30-1.txt
+          retention-days: 2
+      - name: Two laps at 80 ms, disk 1
+        run: |
+          set -euo pipefail
+          COST_MS=80 DISK_ON=1 N=9000 cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- disk_capacity_two_laps --test-threads=1 --nocapture |& tee report/case-80-1.txt | grep -v '^DRAW '
+          df -h .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: disk-80-1
+          path: report/case-80-1.txt
+          retention-days: 2
+      - name: Two laps at 30 ms, disk 0
+        run: |
+          set -euo pipefail
+          COST_MS=30 DISK_ON=0 N=9000 cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- disk_capacity_two_laps --test-threads=1 --nocapture |& tee report/case-30-0.txt | grep -v '^DRAW '
+          df -h .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: disk-30-0
+          path: report/case-30-0.txt
+          retention-days: 2
+      - name: Two laps at 80 ms, disk 0
+        run: |
+          set -euo pipefail
+          COST_MS=80 DISK_ON=0 N=9000 cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- disk_capacity_two_laps --test-threads=1 --nocapture |& tee report/case-80-0.txt | grep -v '^DRAW '
+          df -h .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: disk-80-0
+          path: report/case-80-0.txt
+          retention-days: 2
