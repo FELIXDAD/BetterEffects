@@ -124,6 +124,10 @@ pub struct Playback {
     pub(crate) shortcut: PreviewShortcut,
     pub(crate) caching: Option<CachePass>,
     pub(crate) cache_report: Option<CacheReport>,
+    /// The requested range and play-from frame survive temporary RAM limits.
+    pub(crate) whole: TimeRange,
+    from: i64,
+    pub(crate) fitted: Option<(u64, u64)>,
     started: Instant,
     /// The frame shown and the frame this run started from (comp frames).
     frame: i64,
@@ -2226,12 +2230,17 @@ impl Session {
         let Some(pb) = self.playback.as_mut().filter(|pb| pb.shortcut == shortcut) else {
             return;
         };
-        let range_changed = old.range != options.range;
+        let range_changed = old.range != options.range
+            || old.repeat != options.repeat
+            || old.from_current != options.from_current;
         if range_changed || old.skip != options.skip || old.resolution != options.resolution {
             pb.cache_report = None;
-        }
-        if range_changed {
+            pb.fitted = None;
             pb.range = range;
+            pb.whole = range;
+            pb.from = pb
+                .rate
+                .time_to_frame(options.start(range, info.frame_duration(), now));
         }
         pb.fps = options
             .fps
@@ -2366,6 +2375,9 @@ impl Session {
             shortcut: self.preview.selected,
             caching: None,
             cache_report: None,
+            whole: range,
+            from: frame,
+            fitted: None,
             comp: info.path.clone(),
             started,
             frame,
@@ -2657,6 +2669,9 @@ impl Session {
                 .is_some_and(|pass| pass.next > pass.first)
         {
             self.finish_cache(info, true);
+            if let Some(pb) = self.playback.as_mut() {
+                pb.whole = pb.range;
+            }
             return;
         }
         let before = self
@@ -2693,6 +2708,43 @@ impl Session {
         }
         let range = pb.range;
         let at = pb.rate.frame_to_time(pb.start);
+        let at = if range.contains(at) { at } else { range.start };
+        self.put_time(&info.path, at);
+        self.restart_clock(at);
+        self.audio_clock = self.sound_clocks(info) && self.cue_sound(Duration::ZERO);
+    }
+
+    /// Refit only when the RAM allowance or the frame size changes. A
+    /// one-shot preview still plays through the entire requested range.
+    pub(crate) fn fit_loop(&mut self, info: &CompInfo, room: u64, bytes: u64) {
+        let options = self.preview_options();
+        let step = i64::from(options.skip) + 1;
+        if !options.repeat || !options.video {
+            return;
+        }
+        let Some(pb) = self.playback.as_mut() else {
+            return;
+        };
+        if pb.fitted == Some((room, bytes)) {
+            return;
+        }
+        pb.fitted = Some((room, bytes));
+        let base = pb.rate.time_to_frame(pb.whole.start);
+        let last = pb.rate.time_to_frame(pb.whole.end - Time(1));
+        let count = (last - base) / step + 1;
+        let capacity = (room / bytes.max(1)).min(count as u64) as i64;
+        let mut range = pb.whole;
+        if capacity > 0 && capacity < count {
+            let from = pb.from - (pb.from - base).rem_euclid(step);
+            range.start = pb.rate.frame_to_time(from);
+            range.end = pb.rate.frame_to_time(from + capacity * step).min(range.end);
+        }
+        if pb.range == range {
+            return;
+        }
+        pb.range = range;
+        pb.cache_report = None;
+        let at = pb.rate.frame_to_time(pb.frame);
         let at = if range.contains(at) { at } else { range.start };
         self.put_time(&info.path, at);
         self.restart_clock(at);
@@ -3209,6 +3261,38 @@ mod tests {
         frames.dedup();
         assert!(frames.windows(2).all(|f| f[1] == f[0] + 1), "{frames:?}");
         assert!(frames.len() > 20, "{frames:?}");
+    }
+
+    #[test]
+    fn ram_loop_follows_the_budget_and_keeps_sound_and_picture_together() {
+        let i = info();
+        let time = |f| i.frame_rate.frame_to_time(f);
+        for from_current in [true, false] {
+            let mut s = Session::default();
+            s.preview.profiles[0].from_current = from_current;
+            s.set_time(&i, time(20));
+            s.play(&i);
+            let first = if from_current { 20 } else { 0 };
+            for frames in [12, 6, 24] {
+                s.fit_loop(&i, frames, 1);
+                let pb = s.playback.as_ref().unwrap();
+                assert_eq!(
+                    pb.range,
+                    TimeRange::new(time(first), time(first + frames as i64))
+                );
+                assert_eq!(
+                    pb.position(Duration::from_secs_f64(frames as f64 / 30.), true),
+                    Some(time(first))
+                );
+                assert_eq!(pb.whole, i.work_area);
+            }
+            s.fit_loop(&i, 60, 1);
+            let pb = s.playback.as_ref().unwrap();
+            assert_eq!(pb.range, i.work_area);
+            let started = pb.started;
+            s.fit_loop(&i, 120, 1);
+            assert_eq!(s.playback.as_ref().unwrap().started, started);
+        }
     }
 
     #[test]

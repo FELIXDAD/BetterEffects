@@ -110,6 +110,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Paste Keyframes", "粘贴关键帧"),
     ("Caching frames", "正在缓存帧"),
     ("Range cached", "已缓存整个范围"),
+    (
+        "RAM can loop {part} s of {total} s",
+        "内存只够循环前 {part} 秒（共 {total} 秒）",
+    ),
     ("RAM cache full", "RAM 缓存已满"),
     ("Frame unavailable", "帧不可用"),
     ("Dropped frames", "丢帧"),

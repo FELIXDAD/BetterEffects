@@ -1955,19 +1955,23 @@ impl Panel for CompositionViewer {
                         }
                     }
                 }
+                let bytes = || {
+                    u64::from(info.width.div_ceil(resolution[0]))
+                        * u64::from(info.height.div_ceil(resolution[1]))
+                        * 4
+                };
+                let room = gpu.playback.loop_room;
                 if let Some(pass) = caching {
                     let mut pass = pass.clone();
-                    let bytes = u64::from(info.width.div_ceil(resolution[0]))
-                        * u64::from(info.height.div_ceil(resolution[1]))
-                        * 4;
+                    let bytes = bytes();
                     let done = gpu.playback.fill_cache(&mut pass, info.frame_rate, bytes);
                     let mut s = session.lock();
                     s.keep_caching(pass);
                     if let Some(report) = done {
-                        // An automatic RAM limit leaves the work area intact:
-                        // uncached frames still play in sequence on demand.
-                        s.finish_cache(&info, false);
+                        let limited = repeat && report.reason == crate::session::CacheEnd::Capacity;
+                        s.finish_cache(&info, limited);
                         if let Some(pb) = s.playback.as_mut() {
+                            pb.fitted = Some((room, bytes));
                             pb.cache_report = Some(report);
                         }
                     }
@@ -1977,7 +1981,11 @@ impl Panel for CompositionViewer {
                     session.lock().stop();
                 } else if playback.is_some() {
                     // A cold start: wait until the first playback frame is ready.
-                    session.lock().hold_first_frame(shown_now);
+                    let mut s = session.lock();
+                    if looping {
+                        s.fit_loop(&info, room, bytes());
+                    }
+                    s.hold_first_frame(shown_now);
                 }
                 let prefs = crate::prefs::current(cx.resources);
                 let source_focused = cx
@@ -2078,7 +2086,29 @@ impl Panel for CompositionViewer {
                 )
             } else {
                 let mut label = format!("{fps:.1} fps   {} {dropped}", tr("Dropped frames"));
-                if let Some(report) = playback.as_ref().and_then(|p| p.cache_report) {
+                if let Some(pb) = playback.as_ref().filter(|pb| pb.range != pb.whole) {
+                    let seconds = |range: bae_model::TimeRange| {
+                        let s = format!("{:.2}", range.duration().as_seconds());
+                        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+                    };
+                    let message = tr("RAM can loop {part} s of {total} s")
+                        .replace("{part}", &seconds(pb.range))
+                        .replace("{total}", &seconds(pb.whole));
+                    let rect = painter.text(
+                        area.right_bottom() - vec2(8., 8.),
+                        Align2::RIGHT_BOTTOM,
+                        message,
+                        theme::body(),
+                        color::TEXT_STRONG,
+                    );
+                    if ui
+                        .interact(rect, ui.id().with("preview-memory"), Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        cx.invoke_with(bae_ui::settings::ACTION, json!({"page":"memory_cpu"}));
+                    }
+                } else if let Some(report) = playback.as_ref().and_then(|p| p.cache_report) {
                     use crate::session::CacheEnd;
                     let result = match report.reason {
                         CacheEnd::Complete => tr("Range cached"),

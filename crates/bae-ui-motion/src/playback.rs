@@ -575,7 +575,11 @@ impl DisplayCache {
             let frames = self.ram.stats().entries;
             // A smaller budget (the system has less free: an AE plug-in's
             // runners rendering ahead) drops what playback needs last.
-            if let (Some(order), Some(scene)) = (order, &self.scene) {
+            if let (Some(mut order), Some(scene)) = (order, &self.scene) {
+                // Shorten a loop from its end, without punching a hole behind the playhead.
+                if order.looping {
+                    order.at = order.range.start;
+                }
                 make_room_in_play_order(&mut self.ram, scene, order, None, 0, ram_budget);
             }
             self.ram.set_budget(ram_budget);
@@ -1231,6 +1235,8 @@ struct Shared {
 }
 
 pub(super) struct PlaybackPreview {
+    /// RAM available to this viewer at the last poll.
+    pub(super) loop_room: u64,
     /// Frames of the comp due in one refresh of the display: it shows one.
     per_refresh: i64,
     shared: Arc<Shared>,
@@ -1253,6 +1259,7 @@ impl PlaybackPreview {
 
     pub(super) fn new(gpu: Arc<GpuContext>, registry: Arc<ViewportTextureRegistry>) -> Self {
         Self {
+            loop_room: 0,
             per_refresh: 1,
             shared: Arc::default(),
             shown: None,
@@ -1851,6 +1858,7 @@ impl PlaybackPreview {
                 .listens
                 .load(std::sync::atomic::Ordering::Relaxed),
         );
+        self.loop_room = state.cache.room();
         let frame_key = key.frame(time);
         let replaced = !kept_scene && state.demand.as_ref().is_none_or(|d| d.scene.key != key);
         // While playing, an edit after an edit no frame has followed yet.
