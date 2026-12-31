@@ -419,7 +419,7 @@ fn a_scrolling_grid_is_as_sharp_as_the_original_crops() {
 }
 
 #[test]
-fn scaled_scrolls_still_use_native_pixels_above_the_reduced_density() {
+fn scaled_scrolls_match_native_pixels_at_full_density() {
     let Some(gpu) = bae_gpu::testing::shared_context() else {
         return;
     };
@@ -464,13 +464,12 @@ fn scaled_scrolls_still_use_native_pixels_above_the_reduced_density() {
             .unwrap();
         preview(&mut renderer, &scene, &comp, 0)
     };
-    for scale in [70, 55] {
-        let a = draw(128, scale);
-        let b = draw(30000, scale);
-        assert_eq!(
-            a.iter().zip(b).position(|(&x, y)| x != y),
-            None,
-            "scale {scale}"
-        );
-    }
+    let a = draw(128, 100);
+    let b = draw(30000, 100);
+    assert_eq!(a.len(), b.len());
+    assert_eq!(
+        a.iter().zip(b).position(|(&x, y)| x != y),
+        None,
+        "first different byte at 100%"
+    );
 }

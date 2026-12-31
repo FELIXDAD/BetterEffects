@@ -5045,6 +5045,7 @@ impl Builder<'_, '_> {
                         && layer.matrix_3d.is_none()
                         && !has_effects
                         && density > coarse
+                        && density == 1.
                         && roi_px.width().max(roi_px.height()) <= side
                 });
                 let reduced = limit.is_some() && !native;
