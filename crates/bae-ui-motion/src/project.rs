@@ -3167,3 +3167,42 @@ mod search_filter_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn project_rows_follow_a_scripted_project_import() {
+    use crate::script_services::test_app::App;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("小 工程.aep");
+    let mut app = App::new(
+        r#"var c=app.project.items.addComp("CHECK",320,180,1,6,25);
+        var l=c.layers.addSolid([0.3,0.2,0.8],"Card",320,180,1,6); c.openInViewer(); 1"#,
+    );
+    let doc = bae_interop_ae::export::export(&app.stage, &Default::default());
+    std::fs::write(
+        &file,
+        bae_interop_ae::aep::encode(&doc, &|_: &str| None).unwrap(),
+    )
+    .unwrap();
+    let panel = ProjectPanel::default();
+    let names = |panel: &ProjectPanel, stage: &Stage| {
+        panel
+            .rows(stage, None)
+            .iter()
+            .map(|r| query::display_name_of(stage, &r.path))
+            .collect::<Vec<_>>()
+    };
+    println!("before {:?}", names(&panel, &app.stage));
+    let name = app.run(&format!(
+        "var f=app.project.importFile(new ImportOptions(new File({}))); f.name;",
+        serde_json::to_string(&file).unwrap()
+    ));
+    assert_eq!(name.as_str(), Some("小 工程.aep"));
+    let after = names(&panel, &app.stage);
+    println!(
+        "cached {after:?}, fresh {:?}",
+        names(&ProjectPanel::default(), &app.stage)
+    );
+    assert!(after.contains(&"小 工程.aep".to_string()));
+    assert_eq!(after.iter().filter(|n| n.as_str() == "CHECK").count(), 2);
+}

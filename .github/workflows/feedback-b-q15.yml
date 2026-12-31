@@ -1,0 +1,57 @@
+name: Check Unicode, GBK and the project rows after importing
+on:
+  push:
+    branches: [tmp/feedback-b-q15-gbk-check]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+  XDG_RUNTIME_DIR: /tmp
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - run: |
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-c
+          cache-on-failure: true
+          cache-all-crates: true
+      - name: Focused cases
+        run: |
+          set -eo pipefail
+          failed=0
+          for job in "bae-import --lib gbk_csv_and_unicode_tables" "bae-interop-ae --test write_aep gbk_csv_from_a_project" "bae-interop-ae --lib text_goes_through_gbk" "bae-ui-motion --lib a_files_text_says_what_it_is" "bae-ui-motion --lib project_rows_follow_a_scripted_project_import"; do
+            log=check-${job##* }.txt
+            echo "$job"
+            cargo test --locked -q -p $job -- --test-threads=1 --nocapture 2>&1 | tee "$log" | tail -c 2500 || failed=1
+            grep -q '^test result: .* [1-9][0-9]* passed' "$log" || failed=1
+          done
+          exit "$failed"
+      - name: Check formatting and lint the three affected crates
+        if: always()
+        run: |
+          set -eo pipefail
+          failed=0
+          cargo fmt --all -- --check 2>&1 | tee check-fmt.txt | tail -c 1900 || failed=1
+          cargo clippy --locked -q -p bae-interop-ae -p bae-model -p bae-import -p bae-ui-motion --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee check-clippy.txt | tail -c 3900 || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focused
+          path: "check-*.txt"
+          retention-days: 2
