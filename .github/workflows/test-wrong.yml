@@ -1,0 +1,54 @@
+name: Live preview RGB
+on:
+  push:
+    branches: ['tmp/feedback-wrong*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 18
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+      - name: Compare release tags with current
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          cp wrong.rs "$RUNNER_TEMP/"
+          path=crates/bae-ui-motion/src/tests/playback_worker.rs
+          status=0
+          for sha in 6293902b541 476c34c25f8 0d83a00f162; do
+            git switch --detach "$sha"
+            cat "$RUNNER_TEMP/wrong.rs" >> "$path"
+            cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- wrong_preview --test-threads=1 --nocapture > "$RUNNER_TEMP/logs/$sha.txt" 2>&1 || status=1
+            tail -35 "$RUNNER_TEMP/logs/$sha.txt"
+            git restore -- "$path"
+            if grep -q '^error\[' "$RUNNER_TEMP/logs/$sha.txt"; then break; fi
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wrong
+          path: ${{ runner.temp }}/logs
+          retention-days: 2
