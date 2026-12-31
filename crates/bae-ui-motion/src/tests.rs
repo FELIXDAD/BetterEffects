@@ -6320,13 +6320,30 @@ fn project_panel_renames_the_item_another_panel_asks_for() {
 
 #[test]
 fn external_png_dropped_on_empty_viewer_creates_a_comp_in_one_step() {
+    drop_png_on_empty_panel("composition", &mut CompositionViewer::new(None));
+}
+
+#[test]
+fn external_png_dropped_on_empty_timeline() {
+    drop_png_on_empty_panel("timeline", &mut TimelinePanel::default());
+}
+
+fn remember_comp_timing(h: &Harness) {
+    let dialogs = h.dialogs();
+    let mut d = dialogs.lock();
+    let values = d.comp.values.get_or_insert_with(Default::default);
+    values.fps = 25.;
+    values.duration = Time::from_seconds(17.);
+}
+
+fn drop_png_on_empty_panel(kind: &str, panel: &mut dyn Panel) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("plate.png");
     std::fs::write(&path, PNG_1X1).unwrap();
     let mut h = Harness::new();
-    let mut viewer = CompositionViewer::new(None);
-    h.frame("composition", &mut viewer, Vec::new());
-    let id = PanelId::new("composition");
+    remember_comp_timing(&h);
+    h.frame(kind, panel, Vec::new());
+    let id = PanelId::new(kind);
     let mut requests = PanelRequests::default();
     let raw = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
@@ -6336,8 +6353,8 @@ fn external_png_dropped_on_empty_viewer_creates_a_comp_in_one_step() {
     };
     let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
     let mut out = h.ctx.run_ui(raw, |ui| {
-        let mut cx = PanelContext::new(&id, "composition", stage, author, resources, &mut requests);
-        viewer.ui(ui, &mut cx);
+        let mut cx = PanelContext::new(&id, kind, stage, author, resources, &mut requests);
+        panel.ui(ui, &mut cx);
     });
     out.textures_delta.clear();
     let imp = requests
@@ -6347,12 +6364,25 @@ fn external_png_dropped_on_empty_viewer_creates_a_comp_in_one_step() {
         .unwrap();
     assert_eq!(imp.params["create_comp"], json!(true));
     assert!(imp.params.get("comp").is_none());
+    assert_eq!(requests.invocations.len(), 1);
     h.apply(requests);
-    h.frame("composition", &mut viewer, Vec::new());
+    h.frame(kind, panel, Vec::new());
     let comp = h.session().lock().active_comp.clone().unwrap();
-    assert_eq!(query::comp_layers(&h.stage, &comp).len(), 1);
+    let info = query::comp_info(&h.stage, &comp).unwrap();
+    assert_eq!(info.frame_rate.as_f64(), 25.);
+    assert_eq!(info.duration, Time::from_seconds(17.));
+    let layers = query::comp_layers(&h.stage, &comp);
+    assert_eq!(layers.len(), 1);
+    assert_eq!(
+        query::layer_timing(&h.stage, &layers[0]).out_point,
+        info.duration
+    );
+    let assets = PrimPath::new(query::ASSETS_FOLDER).unwrap();
+    let item = h.stage.children(&assets)[0].clone();
+    assert!(query::static_value(&h.stage.prim(&item).unwrap(), "duration").is_none());
     h.stage.undo(&h.author).unwrap();
     assert!(query::comps(&h.stage).is_empty());
+    assert!(!h.stage.has_prim(&item));
 }
 
 #[test]
@@ -6375,24 +6405,13 @@ fn project_image_dropped_on_empty_viewer_opens_a_matching_comp() {
         .stage
         .children(&PrimPath::new(query::ASSETS_FOLDER).unwrap())[0]
         .clone();
-    let mut viewer = CompositionViewer::new(None);
-    crate::drag_feedback::install(&h.ctx);
-    h.frame("composition", &mut viewer, Vec::new());
-    egui::DragAndDrop::set_payload(&h.ctx, crate::project::ItemDrag(vec![image.clone()]));
-    for state in [None, Some(false)] {
-        let mut events = Vec::new();
-        pointer(&mut events, egui::pos2(640., 360.), state);
-        let r = h.frame("composition", &mut viewer, events);
-        if state.is_none() {
-            assert!(crate::drag_feedback::accepted(&h.ctx));
-        } else {
-            assert_eq!(r.invocations.len(), 1);
-            assert_eq!(r.invocations[0].id, "comp.create_from_items");
-            h.apply(r);
-        }
-    }
-    h.frame("composition", &mut viewer, Vec::new());
-    let comp = h.session().lock().active_comp.clone().unwrap();
+    let comp = drop_project_item(
+        &mut h,
+        "composition",
+        &mut CompositionViewer::new(None),
+        &image,
+        pos2(640., 360.),
+    );
     let info = query::comp_info(&h.stage, &comp).unwrap();
     assert_eq!((info.width, info.height), (640, 360));
     let layers = query::comp_layers(&h.stage, &comp);
@@ -6401,6 +6420,89 @@ fn project_image_dropped_on_empty_viewer_opens_a_matching_comp() {
         query::static_value(&h.stage.prim(&layers[0]).unwrap(), "source"),
         Some(Value::PrimRef(image))
     );
+}
+
+fn drop_project_item(
+    h: &mut Harness,
+    kind: &str,
+    panel: &mut dyn Panel,
+    item: &PrimPath,
+    at: Pos2,
+) -> PrimPath {
+    crate::drag_feedback::install(&h.ctx);
+    h.frame(kind, panel, Vec::new());
+    egui::DragAndDrop::set_payload(&h.ctx, crate::project::ItemDrag(vec![item.clone()]));
+    for state in [None, Some(false)] {
+        let mut events = Vec::new();
+        pointer(&mut events, at, state);
+        let r = h.frame(kind, panel, events);
+        if state.is_none() {
+            assert!(crate::drag_feedback::accepted(&h.ctx));
+        } else {
+            assert_eq!(r.invocations.len(), 1);
+            assert_eq!(r.invocations[0].id, "comp.create_from_items");
+            h.apply(r);
+        }
+    }
+    h.frame(kind, panel, Vec::new());
+    assert!(!h.dialogs().is_open());
+    h.session().lock().active_comp.clone().unwrap()
+}
+
+// AE 26.2.1: one Project item opens a matching comp without a dialog.
+// As with any item already in Project, the metadata is available before the drop.
+#[test]
+fn project_footage_dropped_on_empty_timeline() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, width, height, x) in [
+        ("TinyClip.mov", 192, 108, 850.),
+        ("OnlyStill.png", 172, 122, 120.),
+    ] {
+        let mut h = Harness::new();
+        remember_comp_timing(&h);
+        let path = dir.path().join(name);
+        std::fs::write(&path, b"probed").unwrap();
+        let mut attrs = json!({"width": Value::Int(width), "height": Value::Int(height)});
+        let (fps, seconds) = if name.ends_with(".mov") {
+            attrs["frame_rate"] = json!(Value::FrameRate(bae_model::FrameRate::from_fps(30.)));
+            attrs["duration"] = json!(Value::Time(Time::from_seconds(1.2)));
+            (30., 1.2)
+        } else {
+            (25., 17.)
+        };
+        let out = h.run(
+            "item.import",
+            json!({"files":[{"path":path,"name":name,"attrs":attrs}]}),
+        );
+        let item = PrimPath::new(out["items"][0].as_str().unwrap()).unwrap();
+        let comp = drop_project_item(
+            &mut h,
+            "timeline",
+            &mut TimelinePanel::default(),
+            &item,
+            pos2(x, 360.),
+        );
+        let info = query::comp_info(&h.stage, &comp).unwrap();
+        assert_eq!((info.width, info.height), (width as u32, height as u32));
+        assert_eq!(info.frame_rate.as_f64(), fps);
+        assert_eq!(info.duration, Time::from_seconds(seconds));
+        assert_eq!(
+            query::display_name_of(&h.stage, &comp),
+            name.split('.').next().unwrap()
+        );
+        let layers = query::comp_layers(&h.stage, &comp);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(
+            query::layer_timing(&h.stage, &layers[0]).out_point,
+            info.duration
+        );
+        assert_eq!(
+            query::static_value(&h.stage.prim(&layers[0]).unwrap(), "source"),
+            Some(Value::PrimRef(item.clone()))
+        );
+        h.stage.undo(&h.author).unwrap();
+        assert!(query::comps(&h.stage).is_empty() && h.stage.has_prim(&item));
+    }
 }
 
 /// A new folder is the item selected, and what is typed right after is its name (AE 26.2.1: by

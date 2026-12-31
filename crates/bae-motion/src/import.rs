@@ -78,6 +78,12 @@ pub struct ImportParams {
     /// Create a composition matching the first imported source.
     #[serde(default)]
     pub create_comp: bool,
+    /// New composition settings when the first source has no frame rate.
+    #[serde(default)]
+    pub comp_fps: Option<f64>,
+    /// New composition duration when the first source has no length.
+    #[serde(default)]
+    pub comp_duration: Option<Time>,
     /// The layers added to `comp` copy their files' markers (default on:
     /// AE's Create Layer Markers from Footage XMP Metadata).
     #[serde(default)]
@@ -202,7 +208,12 @@ impl Command for ImportItems {
                 return Err(fail("choose a new or an existing composition"));
             }
             let first = &p.files[0];
-            let mut settings = serde_json::json!({"name": first.name, "parent": p.parent});
+            let mut settings = serde_json::json!({
+                "name": first.name, "parent": p.parent, "duration": p.comp_duration
+            });
+            if let Some(fps) = p.comp_fps {
+                settings["fps"] = fps.into();
+            }
             for key in ["width", "height", "duration", "pixel_aspect", "frame_rate"] {
                 match first.attrs.get(key) {
                     Some(Value::Int(value)) => settings[key] = (*value).into(),

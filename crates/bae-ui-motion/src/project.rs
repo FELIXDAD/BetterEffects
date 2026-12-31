@@ -44,6 +44,31 @@ pub(crate) enum DropPlacement {
 }
 
 impl ItemDrag {
+    /// The empty Composition and Timeline panels accept the same Project items.
+    pub(crate) fn drop_to_new_comp(
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        session: &SharedSession,
+        body: Rect,
+    ) {
+        if ui.rect_contains_pointer(body)
+            && let Some(drag) = egui::DragAndDrop::payload::<Self>(ui.ctx())
+            && !crate::actions::comp_items(cx.stage, &drag.0).is_empty()
+        {
+            crate::drag_feedback::accept(ui.ctx());
+            ui.painter().rect_stroke(
+                body,
+                0.0,
+                egui::Stroke::new(2., color::ACCENT),
+                egui::StrokeKind::Inside,
+            );
+            if ui.input(|i| i.pointer.primary_released()) {
+                egui::DragAndDrop::clear_payload(ui.ctx());
+                crate::actions::new_comp_from_items(cx, session, &drag.0);
+            }
+        }
+    }
+
     /// The items that can become layers of `comp` (not folders, not `comp`
     /// itself or a comp that contains it).
     pub(crate) fn layer_items(&self, stage: &Stage, comp: &PrimPath) -> Vec<PrimPath> {

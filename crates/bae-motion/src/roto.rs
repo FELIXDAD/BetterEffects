@@ -356,6 +356,8 @@ impl Command for Freeze {
                     parent: None,
                     comp: Some(comp.clone()),
                     create_comp: false,
+                    comp_fps: None,
+                    comp_duration: None,
                     footage_markers: None,
                     precompose: false,
                 },

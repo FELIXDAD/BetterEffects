@@ -287,6 +287,16 @@ pub(crate) fn shared(resources: &Resources) -> SharedDialogs {
         })
 }
 
+/// Timing for footage without its own rate or length. A drop may precede the
+/// first dialog in this session, so load the same memory as New Composition.
+pub(crate) fn new_comp_timing(resources: &Resources) -> (f64, Time) {
+    let dialogs = shared(resources);
+    let mut d = dialogs.lock();
+    remember(resources, &mut d);
+    let v = d.comp.values.clone().unwrap_or_default();
+    (v.fps, v.duration)
+}
+
 /// Open Composition Settings for a new comp (in `folder`, default /comps).
 pub(crate) fn new_comp(cx: &PanelContext<'_>, session: &SharedSession, folder: Option<PrimPath>) {
     let dialogs = shared(cx.resources);
