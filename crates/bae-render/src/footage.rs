@@ -892,6 +892,7 @@ mod imp {
         gpu: Arc<MediaGpu>,
         revisions: FxHashMap<bae_model::PrimPath, i64>,
         sources: FxHashMap<SourceKey, Result<Arc<FootageSource>, String>>,
+        checked_readers: bool,
         /// [`MediaLibrary::generation`] when `sources` were made.
         generation: u64,
     }
@@ -971,6 +972,7 @@ mod imp {
                 gpu,
                 revisions: FxHashMap::default(),
                 sources: FxHashMap::default(),
+                checked_readers: false,
                 generation,
             }
         }
@@ -978,6 +980,7 @@ mod imp {
         /// Uses a shared library.
         pub fn set_library(&mut self, library: Arc<MediaLibrary>) {
             self.library = library;
+            self.checked_readers = false;
             self.sources.clear();
         }
 
@@ -1047,6 +1050,19 @@ mod imp {
                 self.library.looped(path, &options);
             }
             let key = (path.to_path_buf(), options, footage.color.clone(), depth);
+            if !self.checked_readers
+                && let Some(matches) = self.library.installed_readers()
+            {
+                self.checked_readers = true;
+                self.sources.retain(|(file, open, ..), source| {
+                    source.is_ok()
+                        || !matches(file)
+                        || self
+                            .library
+                            .open_error(file, open.psd_layer.map(|l| l.key))
+                            .is_some()
+                });
+            }
             if let Some(entry) = self.sources.get(&key) {
                 return entry.clone().map(|s| Some(s as Arc<dyn LayerSource>));
             }

@@ -2604,7 +2604,13 @@ impl MediaLibrary {
 
     /// Another number after each [`Self::invalidate`]: what is known of files may be old.
     pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Acquire) + u64::from(!self.formats.installed().is_empty())
+        self.generation.load(Ordering::Acquire)
+    }
+
+    /// Once the scan publishes readers, only matching failed opens need a retry.
+    pub fn installed_readers(&self) -> Option<impl Fn(&Path) -> bool + '_> {
+        let formats = &self.formats;
+        (!formats.installed().is_empty()).then_some(move |path: &Path| formats.added_for(path))
     }
 
     /// Number of open files.

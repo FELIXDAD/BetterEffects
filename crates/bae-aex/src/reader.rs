@@ -69,11 +69,8 @@ impl MediaFormat for Readers {
             .unwrap_or_default();
         let mut failure = None;
         for (plugin, reader) in self.modules {
-            if !reader
-                .extensions
-                .iter()
-                .any(|e| e.eq_ignore_ascii_case(ext))
-            {
+            let accepts = |e: &String| e.eq_ignore_ascii_case(ext);
+            if !reader.extensions.iter().any(accepts) {
                 continue;
             }
             match Movie::open(&self.runner, plugin, reader, path) {

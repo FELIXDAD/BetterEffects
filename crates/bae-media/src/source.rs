@@ -415,12 +415,9 @@ impl MediaFormats {
     }
 
     pub(crate) fn installed(&self) -> &[Arc<dyn MediaFormat>] {
-        if self.installed
-            && let Some(readers) = INSTALLED.get()
-        {
-            readers
-        } else {
-            &[]
+        match (self.installed, INSTALLED.get()) {
+            (true, Some(readers)) => readers,
+            _ => &[],
         }
     }
 
