@@ -1134,6 +1134,44 @@ fn layer_position_and_anchor_normalize_depth_per_input() {
 }
 
 #[test]
+fn one_undo_restores_non_adjacent_scale_eases() {
+    let mut fx = Fx::new();
+    fx.ok(r#"
+        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25);
+        var p = c.layers.addSolid([1,0,0],"Test",60,40,1).scale;
+        p.setValuesAtTimes([0,.5,1,2,3],[[11,20],[70,55],[90,78],[42,50],[100,91]]);
+    "#);
+    let layer = query::comp_layers(&fx.stage, &fx.comps()[0])[0].clone();
+    let scale = |fx: &Fx| {
+        query::attr_spec(&fx.stage, &layer, "transform:scale")
+            .unwrap()
+            .clone()
+    };
+    let before = scale(&fx);
+    let result = fx.ok(r#"
+        var p = app.project.item(1).layer(1).scale;
+        function ease(x,y) {
+            return [new KeyframeEase(x,y),new KeyframeEase(x*2,y+1),new KeyframeEase(x*3,y+2)];
+        }
+        for (var i = 1; i <= 5; i += 2) p.setSelectedAtKey(i,true);
+        var keys = p.selectedKeys;
+        app.beginUndoGroup("Ease");
+        for (var j = 0; j < keys.length; j++)
+            p.setTemporalEaseAtKey(keys[j],ease(-9,33),ease(14,32));
+        app.endUndoGroup();
+        p.selectedKeys.join()
+    "#);
+    assert_eq!(result, "1,3,5");
+    let after = scale(&fx);
+    assert_eq!(after.keyframes.len(), 5);
+    for (i, (time, key)) in before.keyframes.iter().enumerate() {
+        assert_eq!(&after.keyframes[time] != key, i % 2 == 0);
+    }
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(scale(&fx), before);
+}
+
+#[test]
 fn scale_ease_has_three_components_on_flat_and_deep_layers() {
     let report = Fx::new().ok(r#"
         var c = app.project.items.addComp("C", 320, 180, 1, 4, 25), out = [];
