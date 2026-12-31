@@ -1,0 +1,434 @@
+diff --git a/crates/bae-aex-runner/src/aegp/later.rs b/crates/bae-aex-runner/src/aegp/later.rs
+index c46aab9600e..f3c075ac5c4 100644
+--- a/crates/bae-aex-runner/src/aegp/later.rs
++++ b/crates/bae-aex-runner/src/aegp/later.rs
+@@ -1,11 +1,13 @@
+ //! Frames a plug-in does not wait for: AEGP_RenderAndCheckoutLayerFrame_Async, and the frames a
+ //! control of its own asks for through its context's manager (AEGP_CheckoutOrRender_…). BAE
+ //! draws the first when the command or the hook that asked is over, and calls the plug-in then,
+-//! on the thread AE calls it on; the others at once, as there is no later to draw them in.
++//! on the thread AE calls it on. Opted-in controls get a second DRAW after checkout.
+ 
+ // SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
+ #![allow(clippy::unnecessary_cast)]
+ 
++pub(crate) mod draw;
++
+ use std::ffi::c_void;
+ use std::sync::Mutex;
+ use std::sync::atomic::{AtomicU64, Ordering};
+@@ -113,26 +115,50 @@ pub(crate) unsafe extern "C" fn manager(
+ 
+ unsafe extern "C" fn item_frame(
+     manager: ae::PF_AsyncManagerP,
+-    _: ae::A_u_long,
++    purpose: ae::A_u_long,
+     options: ae::AEGP_RenderOptionsH,
+     receipt: *mut ae::AEGP_FrameReceiptH,
+ ) -> E {
+     if manager.is_null() {
+         return bad();
+     }
++    // SAFETY: our options, alive during checkout, and a writable result.
++    let (Some(copy), Some(out)) = (unsafe {
++        (
++            options.cast::<super::pictures::Asked>().as_ref(),
++            fresh(receipt),
++        )
++    }) else {
++        return bad();
++    };
++    if let Some(result) = draw::ask(manager, purpose, draw::Frame::Item(*copy), out) {
++        return result;
++    }
+     // SAFETY: the plug-in's handle and out value.
+     unsafe { super::pictures::render(options, None, std::ptr::null_mut(), receipt) }
+ }
+ 
+ unsafe extern "C" fn layer_frame(
+     manager: ae::PF_AsyncManagerP,
+-    _: ae::A_u_long,
++    purpose: ae::A_u_long,
+     options: ae::AEGP_LayerRenderOptionsH,
+     receipt: *mut ae::AEGP_FrameReceiptH,
+ ) -> E {
+     if manager.is_null() {
+         return bad();
+     }
++    // SAFETY: our options, alive during checkout, and a writable result.
++    let (Some(copy), Some(out)) = (unsafe {
++        (
++            options.cast::<super::render::Options>().as_ref(),
++            fresh(receipt),
++        )
++    }) else {
++        return bad();
++    };
++    if let Some(result) = draw::ask(manager, purpose, draw::Frame::Layer(*copy), out) {
++        return result;
++    }
+     // SAFETY: the plug-in's handle and out value.
+     unsafe { super::render::render_layer(options, None, std::ptr::null_mut(), receipt) }
+ }
+diff --git a/crates/bae-aex-runner/src/aegp/later/draw.rs b/crates/bae-aex-runner/src/aegp/later/draw.rs
+new file mode 100644
+index 00000000000..db134e8620b
+--- /dev/null
++++ b/crates/bae-aex-runner/src/aegp/later/draw.rs
+@@ -0,0 +1,138 @@
++//! One control's passive DRAW and its redraw, on the runner's event thread.
++//! Only values are kept after the first callback. Render while its input
++//! session is still available, then offer the answers to the second DRAW.
++use super::{E, ae, bad, ok};
++use crate::aegp::{pictures, render};
++use std::cell::RefCell;
++use std::ptr::null_mut;
++
++#[derive(Clone, Copy, PartialEq)]
++pub(super) enum Frame {
++    Item(pictures::Asked),
++    Layer(render::Options),
++}
++
++struct Request {
++    purpose: u32,
++    frame: Frame,
++    receipt: ae::AEGP_FrameReceiptH,
++    error: E,
++}
++
++impl Request {
++    fn render(&mut self) {
++        // SAFETY: private copies of the host's options, valid until the
++        // render returns. Neither render retains or frees the options.
++        unsafe {
++            self.error = match &mut self.frame {
++                Frame::Item(o) => {
++                    pictures::render((&raw mut *o).cast(), None, null_mut(), &mut self.receipt)
++                }
++                Frame::Layer(o) => {
++                    render::render_layer((&raw mut *o).cast(), None, null_mut(), &mut self.receipt)
++                }
++            };
++        }
++    }
++}
++
++impl Drop for Request {
++    fn drop(&mut self) {
++        if !self.receipt.is_null() {
++            // SAFETY: no redraw took ownership of this receipt.
++            unsafe { render::checkin(self.receipt) };
++        }
++    }
++}
++
++struct Batch {
++    context: ae::PF_ContextH,
++    requests: Vec<Request>,
++    redraw: bool,
++}
++
++thread_local! {
++    static DRAW: RefCell<Option<Batch>> = const { RefCell::new(None) };
++}
++
++/// Return to the previous context on every exit, including a failed draw.
++pub(crate) struct Draw(Option<Batch>);
++
++impl Draw {
++    pub(crate) fn begin(context: ae::PF_ContextH) -> Self {
++        Self(DRAW.replace(Some(Batch {
++            context,
++            requests: Vec::new(),
++            redraw: false,
++        })))
++    }
++
++    pub(crate) fn redraw(&self) -> bool {
++        DRAW.with_borrow(|slot| slot.as_ref().is_some_and(|b| b.redraw))
++    }
++}
++
++impl Drop for Draw {
++    fn drop(&mut self) {
++        DRAW.set(self.0.take());
++    }
++}
++
++/// Called after the plug-in has returned but before its call goes out of scope.
++pub(crate) fn finish(context: ae::PF_ContextH) {
++    let Some(mut batch) = DRAW.take() else { return };
++    if batch.context == context && !batch.redraw && !batch.requests.is_empty() {
++        for request in &mut batch.requests {
++            request.render();
++        }
++        batch.redraw = true;
++    }
++    DRAW.set(Some(batch));
++}
++
++/// None keeps the ordinary synchronous path outside DRAW, for controls
++/// without the flag and for further requests made during the redraw.
++pub(super) fn ask(
++    manager: ae::PF_AsyncManagerP,
++    purpose: u32,
++    frame: Frame,
++    out: &mut ae::AEGP_FrameReceiptH,
++) -> Option<E> {
++    DRAW.with_borrow_mut(|slot| {
++        let batch = slot.as_mut()?;
++        if batch.context.cast() != manager {
++            return Some(bad());
++        }
++        let same = |q: &Request| q.purpose == purpose && q.frame == frame;
++        if batch.redraw {
++            let at = batch.requests.iter().position(same)?;
++            let mut answer = batch.requests.swap_remove(at);
++            *out = std::mem::replace(&mut answer.receipt, null_mut());
++            return Some(answer.error);
++        }
++        if !batch.requests.iter().any(same) {
++            // Bound the number of full worlds held at once. Serve overflow
++            // with the pre-existing immediate checkout.
++            if batch.requests.len() >= 4 {
++                return None;
++            }
++            batch.requests.push(Request {
++                purpose,
++                frame,
++                receipt: null_mut(),
++                error: ok(),
++            });
++        }
++        // A pending checkout is still a receipt the plug-in must check in.
++        *out = render::Receipt::give(
++            null_mut(),
++            ae::A_LRect {
++                left: 0,
++                top: 0,
++                right: 0,
++                bottom: 0,
++            },
++        );
++        Some(ok())
++    })
++}
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 82ccb4d10ee..3b4c747fa22 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -6215,6 +6215,17 @@ impl Module {
+         ]
+         .contains(&cmd)
+         {
++            if cmd == ae::PF_Cmd_EVENT as u32
++                && code == 0
++                && self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0
++                && !extra.is_null()
++            {
++                // SAFETY: the event was supplied by this host for this command.
++                let event = unsafe { &*extra.cast::<ae::PF_EventExtra>() };
++                if event.e_type == ae::PF_Event_DRAW as ae::PF_EventType {
++                    crate::aegp::later::draw::finish(event.contextH);
++                }
++            }
+             crate::aegp::later::deliver();
+         }
+         now_running(outer);
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index 0c716afb975..8e34603ffc6 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -464,15 +464,25 @@ impl Module {
+                 return Ok(result);
+             }
+         }
+-        crate::drawbot::begin(event.frame, event.scale);
+-        let mut draw = at(extra(ae::PF_Event_DRAW as _, editor));
+-        draw.u.draw = ae::PF_DrawEventInfo {
+-            update_rect: rect,
+-            depth: 32,
++        let frames = (self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0)
++            .then(|| crate::aegp::later::draw::Draw::begin(&raw mut editor.context.pointer));
++        let mut paint = || -> Result<(), Error> {
++            crate::drawbot::begin(event.frame, event.scale);
++            let mut draw = at(extra(ae::PF_Event_DRAW as _, editor));
++            draw.u.draw = ae::PF_DrawEventInfo {
++                update_rect: rect,
++                depth: 32,
++            };
++            let drawn = self.send(&mut data, &mut list, draw, editor);
++            answer.drawing = crate::drawbot::end();
++            drawn?;
++            Ok(())
+         };
+-        let drawn = self.send(&mut data, &mut list, draw, editor);
+-        answer.drawing = crate::drawbot::end();
+-        drawn?;
++        paint()?;
++        if frames.as_ref().is_some_and(|scope| scope.redraw()) {
++            paint()?;
++        }
++        drop(frames);
+         if let Some(picture) = &picture
+             && (picture.took_matrix.get() || picture.took_points.get())
+         {
+diff --git a/crates/bae-aex-runner/src/aegp/pictures.rs b/crates/bae-aex-runner/src/aegp/pictures.rs
+index a24433499dc..943913e8fae 100644
+--- a/crates/bae-aex-runner/src/aegp/pictures.rs
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -22,7 +22,7 @@ type E = ae::A_Err;
+ 
+ /// What an options handle holds: AE's at first (26.2.1), and what the plug-in set.
+ #[derive(Clone, Copy)]
+-struct Asked {
++pub(super) struct Asked {
+     item: u32,
+     time: ae::A_Time,
+     step: ae::A_Time,
+@@ -37,6 +37,27 @@ struct Asked {
+     quality: ae::AEGP_ItemQuality,
+ }
+ 
++impl PartialEq for Asked {
++    fn eq(&self, other: &Self) -> bool {
++        self.item == other.item
++            && self.time.value == other.time.value
++            && self.time.scale == other.time.scale
++            && self.step.value == other.step.value
++            && self.step.scale == other.step.scale
++            && self.field == other.field
++            && self.world == other.world
++            && self.down == other.down
++            && self.region.left == other.region.left
++            && self.region.top == other.region.top
++            && self.region.right == other.region.right
++            && self.region.bottom == other.region.bottom
++            && self.matte == other.matte
++            && self.order == other.order
++            && self.guides == other.guides
++            && self.quality == other.quality
++    }
++}
++
+ /// # Safety
+ /// `h` is null or from [`give`], not disposed.
+ unsafe fn asked<'a>(h: Options) -> Option<&'a mut Asked> {
+diff --git a/crates/bae-aex-runner/src/aegp/render.rs b/crates/bae-aex-runner/src/aegp/render.rs
+index 3c8b684e790..e6b370c8971 100644
+--- a/crates/bae-aex-runner/src/aegp/render.rs
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -18,7 +18,7 @@ use crate::host::{
+ 
+ /// What a layer render options handle holds.
+ #[derive(Clone, Copy)]
+-struct Options {
++pub(super) struct Options {
+     upstream: bool,
+     /// Asked for while no frame is drawn: BAE draws the layer when it is wanted, with all its
+     /// effects if `effects` is [`ALL`].
+@@ -32,6 +32,22 @@ struct Options {
+     matte: ae::AEGP_MatteMode,
+ }
+ 
++impl PartialEq for Options {
++    fn eq(&self, other: &Self) -> bool {
++        self.upstream == other.upstream
++            && self.alone == other.alone
++            && self.layer == other.layer
++            && self.effects == other.effects
++            && self.time.value == other.time.value
++            && self.time.scale == other.time.scale
++            && self.step.value == other.step.value
++            && self.step.scale == other.step.scale
++            && self.world == other.world
++            && self.downsample == other.downsample
++            && self.matte == other.matte
++    }
++}
++
+ const ALL: u32 = u32::MAX;
+ 
+ /// A checked-out layer render: its world (none while only the bounds are
+@@ -502,7 +518,7 @@ pub(super) unsafe extern "C" fn render_layer(
+ }
+ 
+ /// AEGP_CheckinFrame.
+-unsafe extern "C" fn checkin(receipt: ae::AEGP_FrameReceiptH) -> ae::A_Err {
++pub(super) unsafe extern "C" fn checkin(receipt: ae::AEGP_FrameReceiptH) -> ae::A_Err {
+     if receipt.is_null() {
+         return bad();
+     }
+@@ -1241,6 +1257,71 @@ mod tests {
+         });
+     }
+ 
++    #[test]
++    fn deferred_item_requests_keep_their_time_and_purpose() {
++        use super::super::{later, pictures, script};
++        use crate::host::dialog::{Asks, Session};
++        use std::ptr::null_mut;
++        let mut input = World {
++            width: 1,
++            height: 1,
++            depth: Depth::Eight,
++            origin: [0; 2],
++            pixels: &mut [],
++        };
++        Call::running_frame(WHEN, &mut input, &mut [], &[], false, |call| {
++            call.frame.as_mut().unwrap().comp_info = Some(bae_aex_host::ipc::CompInfo {
++                id: 731,
++                ..Default::default()
++            });
++            call.dialog = Some(Box::new(Session::new(Asks {
++                frames: Box::new(|at, _| Some(([1, 1], vec![255, at.time as u8, 0, 0]))),
++                ..Asks::none()
++            })));
++            let ro = pictures::options_suite(ae::kAEGPRenderOptionsSuiteVersion4 as i32).unwrap();
++            let am = later::suite(1).unwrap();
++            let mut context: *mut ae::PF_Context = null_mut();
++            let handle = &raw mut context;
++            let draw = later::draw::Draw::begin(handle);
++            // SAFETY: the manager uses only the identity of this context.
++            // Options and receipts are distinct and released once per call.
++            unsafe {
++                let ro = &*ro.cast::<ae::AEGP_RenderOptionsSuite4>();
++                let am = &*am.cast::<ae::AEGP_RenderAsyncManagerSuite1>();
++                let get = am.AEGP_CheckoutOrRender_ItemFrame_AsyncManager.unwrap();
++                let ask = |purpose, value| {
++                    let mut opts = null_mut();
++                    let mut receipt = null_mut();
++                    let mut world = null_mut();
++                    assert_eq!(
++                        ro.AEGP_NewFromItem.unwrap()(0, script::item_handle(731), &mut opts),
++                        ok()
++                    );
++                    assert_eq!(
++                        ro.AEGP_SetTime.unwrap()(opts, ae::A_Time { value, scale: 30 }),
++                        ok()
++                    );
++                    assert_eq!(get(handle.cast(), purpose, opts, &mut receipt), ok());
++                    assert_eq!(ro.AEGP_Dispose.unwrap()(opts), ok());
++                    assert_eq!(receipt_world(receipt, &mut world), ok());
++                    let pixel =
++                        world_ref(world).map(|w| (load_pixel(w, 0, 0)[1] * 255.).round() as u8);
++                    assert_eq!(checkin(receipt), ok());
++                    pixel
++                };
++                assert_eq!(ask(1, 9), None);
++                assert_eq!(ask(1, 13), None);
++                assert_eq!(ask(2, 8), None);
++                assert!(!draw.redraw());
++                later::draw::finish(handle);
++                assert!(draw.redraw());
++                assert_eq!(ask(1, 13), Some(13));
++                assert_eq!(ask(1, 9), Some(9));
++                // No second request for purpose 2: the host must release it.
++            }
++        });
++    }
++
+     #[test]
+     fn dialog_checks_out_upstream_pixels_by_comp_time_in_both_suites() {
+         let mut when = WHEN;
