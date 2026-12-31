@@ -17,7 +17,8 @@ pub struct Movie {
     started: bool,
     alpha: MovieAlpha,
     sound: Option<MovieSound>,
-    samples: i32,
+    samples: u64,
+    fps: i32,
 }
 
 const DEFAULT: i32 = ae::AEIO_Err_USE_DFLT_CALLBACK as _;
@@ -99,6 +100,7 @@ impl Formats {
             frame: 0,
             started: false,
             samples: 0,
+            fps: setup.fps,
             alpha: setup.alpha,
             sound: setup.sound,
         };
@@ -118,7 +120,6 @@ impl Formats {
     pub fn movie_options(&self, mut setup: MovieSpec) -> Result<Option<Vec<u8>>, String> {
         let movie = self.prepare(&mut setup)?;
         query!(movie, AEIO_OutputInfoChanged);
-        movie.check_sound()?;
         let choose = movie
             .module
             .calls
@@ -158,7 +159,7 @@ impl Formats {
         let (path, wide) = file_name(&setup.path)?;
         query!(movie, AEIO_SetOutputFile, path = wide.as_ptr());
         query!(movie, AEIO_OutputInfoChanged);
-        movie.check_sound()?;
+        movie.negotiate()?;
         if movie.alpha != MovieAlpha::Rgb && !movie.spec.matches_alpha(movie.alpha) {
             return Err("AEIO writer does not support requested 32-bit alpha".into());
         }
@@ -170,7 +171,7 @@ impl Formats {
             }
             movie.settings = Some(std::mem::replace(&mut movie.spec, render));
             movie.init()?;
-            movie.check_sound()?;
+            movie.negotiate()?;
         }
         if movie.alpha != MovieAlpha::Rgb {
             movie.check_depth()?;
@@ -190,6 +191,7 @@ impl Formats {
             }
         }
         movie.started = true;
+        movie.negotiate()?;
         // AE also polls the suffix while displaying the queue. Those
         // variable UI queries are not part of the frame/finish protocol.
         Ok(movie)
@@ -247,6 +249,17 @@ impl Movie {
         Ok(())
     }
 
+    pub fn layout(&self) -> Option<MovieSound> {
+        self.sound
+    }
+
+    fn negotiate(&mut self) -> Result<(), String> {
+        if self.sound.is_some() {
+            self.sound = Some(self.spec.layout().ok_or("unsupported AEIO audio layout")?);
+        }
+        Ok(())
+    }
+
     fn check_sound(&self) -> Result<(), String> {
         if self.sound.is_some_and(|s| !self.spec.accepts(s)) {
             return Err("AEIO writer changed the PCM layout".into());
@@ -264,14 +277,20 @@ impl Movie {
         if map.len() <= n {
             return Err("short AEIO sound block".into());
         }
+        self.info()?;
+        self.sizes()?;
         self.check_sound()?;
-        let next = self
-            .samples
-            .checked_add(count as i32)
-            .ok_or("AEIO sound duration overflow")?;
+        let rate = u64::from(s.rate);
+        let (value, scale) = if self.samples == 0 && self.fps & 65535 == 0 {
+            (0, (self.fps >> 16) as u32)
+        } else if self.samples.is_multiple_of(rate) {
+            (self.samples / rate, 1)
+        } else {
+            (self.samples, s.rate)
+        };
         let time = ae::A_Time {
-            value: self.samples,
-            scale: s.rate,
+            value: i32::try_from(value).map_err(|_| "AEIO sound duration overflow")?,
+            scale,
         };
         let call = self
             .module
@@ -291,7 +310,7 @@ impl Movie {
             )
         };
         checked("AEIO_AddSoundChunk", err)?;
-        self.samples = next;
+        self.samples += u64::from(count);
         self.frame = frame;
         Ok(())
     }

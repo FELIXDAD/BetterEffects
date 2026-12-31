@@ -33,6 +33,7 @@ pub(crate) fn encoder(
             settings: EncodeSettings {
                 // What the encoder took.
                 constant_bit_rate: inner.settings().constant_bit_rate,
+                audio: inner.settings().audio.clone(),
                 ..settings.clone()
             },
             written: written.path,

@@ -2313,8 +2313,9 @@ impl Sink {
         size: [u32; 2],
         first: i64,
         float_work: bool,
-        cancel: Option<&Arc<AtomicBool>>,
+        signals: ExportSignals<'_>,
     ) -> Result<Sink, RenderError> {
+        let cancel = signals.cancel;
         let settings = job.settings;
         #[cfg(feature = "media")]
         {
@@ -2391,7 +2392,11 @@ impl Sink {
                 None
             } else {
                 // On: a silent track when the comp has no audio.
-                let track = ExportAudio::new(job, evaluator);
+                let mut track = ExportAudio::new(job, evaluator);
+                if matches!(settings.format, ExportFormat::Installed(_)) {
+                    track.cancel = cancel.cloned();
+                    track.writing = signals.writing_audio.cloned();
+                }
                 (output == AudioOutput::On || !track.is_empty()).then_some(track)
             };
             if audio.is_some() {
@@ -2455,7 +2460,14 @@ impl Sink {
         }
         #[cfg(not(feature = "media"))]
         {
-            let _ = (evaluator, size, first, float_work, cancel);
+            let _ = (
+                evaluator,
+                size,
+                first,
+                float_work,
+                cancel,
+                signals.writing_audio,
+            );
             settings.validate(job.rate, job.request)?;
             Ok(Sink::Png {
                 pattern: settings.path.clone(),
@@ -3364,11 +3376,40 @@ pub fn export_frames(
     cancel: Option<&Arc<AtomicBool>>,
     on_frame: &mut dyn FnMut(&ExportedFrame),
 ) -> Result<ExportReport, RenderError> {
+    export_frames_with_signals(
+        renderer,
+        evaluator,
+        job,
+        ExportSignals {
+            cancel,
+            writing_audio: None,
+        },
+        on_frame,
+    )
+}
+
+/// Per-export signals shared with the queue, never persisted in a template.
+#[derive(Clone, Copy, Default)]
+pub struct ExportSignals<'a> {
+    /// Set by the caller to stop this job.
+    pub cancel: Option<&'a Arc<AtomicBool>>,
+    /// True while the writer takes its audio ahead of the first frame.
+    pub writing_audio: Option<&'a Arc<AtomicBool>>,
+}
+
+/// Like [`export_frames`], also reporting a separate audio pass.
+pub fn export_frames_with_signals(
+    renderer: &mut Renderer,
+    evaluator: &mut dyn CompEvaluator,
+    job: &ExportJob<'_>,
+    signals: ExportSignals<'_>,
+    on_frame: &mut dyn FnMut(&ExportedFrame),
+) -> Result<ExportReport, RenderError> {
     renderer.set_continuous(true);
     let _exporting = bae_gpu::level::exporting();
     #[cfg(feature = "media")]
     bae_media::memory::fit_rendered();
-    let mut export = || export_continuous(renderer, evaluator, job, cancel, on_frame);
+    let mut export = || export_continuous(renderer, evaluator, job, signals, on_frame);
     // What macOS' decoders and encoders leave with this thread goes with the
     // export: a render queue makes all of its movies on one (#1787).
     #[cfg(all(target_vendor = "apple", feature = "media"))]
@@ -3383,9 +3424,10 @@ fn export_continuous(
     renderer: &mut Renderer,
     evaluator: &mut dyn CompEvaluator,
     job: &ExportJob<'_>,
-    cancel: Option<&Arc<AtomicBool>>,
+    signals: ExportSignals<'_>,
     on_frame: &mut dyn FnMut(&ExportedFrame),
 ) -> Result<ExportReport, RenderError> {
+    let cancel = signals.cancel;
     let started = Instant::now();
     replaced::check_sources(&*evaluator, job)?;
     #[cfg(feature = "media")]
@@ -3590,7 +3632,7 @@ fn export_continuous(
                         .start_number
                         .unwrap_or_else(|| frame.unwrap_or_default()),
                     float_work,
-                    cancel,
+                    signals,
                 )?);
             }
             let pending = Pending {

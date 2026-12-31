@@ -236,7 +236,7 @@ fn check_movie_sound(set: &MediaEncoders, settings: &EncodeSettings, header: &[u
         channels,
         samples,
     };
-    let samples = buffer(2, [0.25, -0.5].repeat(FILE_SOUND_BLOCK as usize + 1));
+    let samples = buffer(2, [0.25, -0.5].repeat(48001));
     let frame = |e: &mut dyn Encoder| {
         assert!(
             e.push_mapped_rows(
@@ -255,7 +255,7 @@ fn check_movie_sound(set: &MediaEncoders, settings: &EncodeSettings, header: &[u
     e.push_audio(&buffer(2, vec![-1., 1.])).unwrap();
     e.finish().unwrap();
     let mut expected = header.to_vec();
-    for (first, count) in [(0, FILE_SOUND_BLOCK), (FILE_SOUND_BLOCK, 1)] {
+    for (first, count) in [(0u32, 48000u32), (48000, 1)] {
         expected.extend(first.to_le_bytes());
         expected.extend(count.to_le_bytes());
         expected.extend([0, 32, 0, 192].repeat(count as usize));
@@ -264,7 +264,7 @@ fn check_movie_sound(set: &MediaEncoders, settings: &EncodeSettings, header: &[u
         expected.extend(n.to_le_bytes());
     }
     expected.extend([255, 1, 2, 3].repeat(64 * 34));
-    expected.extend((FILE_SOUND_BLOCK + 1).to_le_bytes());
+    expected.extend(48001u32.to_le_bytes());
     expected.extend(1u32.to_le_bytes());
     expected.extend([0, 128, 255, 127]);
     assert!(fs::read(&s.path).unwrap() == expected);
@@ -276,6 +276,103 @@ fn check_movie_sound(set: &MediaEncoders, settings: &EncodeSettings, header: &[u
     e.abort();
     assert!(fs::read(&s.path).unwrap() == expected);
     fs::remove_file(s.path).unwrap();
+}
+
+#[test]
+#[ignore = "uses the isolated B3ow audio comparison kit"]
+fn b3ow_accepts_the_layout_selected_by_either_output_callback() {
+    let get = |key| PathBuf::from(std::env::var_os(key).unwrap());
+    let folder = get("BAE_EXAMINER");
+    let exe = get("BAE_AEX_RUNNER");
+    let plugin = get("BAE_AEX_TEST_WRITER");
+    let mut runner = Runner::start_for(&exe, &plugin).unwrap();
+    let module = runner.file_formats(&plugin).unwrap().remove(0);
+    drop(runner);
+    publish(&exe, &[(plugin, module)]);
+    let set = MediaEncoders::builtin();
+    let ExportFormat::Installed(key) = ExportFormat::writers()
+        .find(|f| f.extension() == "b3o")
+        .unwrap()
+    else {
+        panic!()
+    };
+    let marker = folder.join("audio-test-mode");
+    fs::File::create_new(&marker).unwrap();
+    for (mode, rate, channels, codec) in [
+        ("init", 44100, 1, "pcm_s16le"),
+        ("changed", 44100, 1, "pcm_s16le"),
+        ("normal", 48000, 2, "pcm_s16le"),
+        ("float", 48000, 2, "pcm_f32le"),
+        ("invalid", 48000, 2, ""),
+    ] {
+        fs::write(&marker, mode).unwrap();
+        let mut s = EncodeSettings::new(
+            folder.join("cells.b3o"),
+            VideoCodec::Installed,
+            64,
+            34,
+            FrameRate::FPS_24,
+        );
+        s.writer = Some(Box::new(WriterSettings {
+            id: key.writer().id().into(),
+            options: Vec::new(),
+        }));
+        s.audio = Some(bae_media::export::AudioEncodeSettings {
+            sample_rate: 48000,
+            channels: 2,
+            codec: "pcm_s16le".into(),
+        });
+        let log = || fs::read_to_string(folder.join("answers.tsv")).unwrap_or_default();
+        let mark = log().len();
+        if mode == "invalid" {
+            fs::File::create_new(&s.path).unwrap();
+            fs::write(&s.path, b"old").unwrap();
+            assert!(set.create(&s).is_err());
+            assert_eq!(fs::read(&s.path).unwrap(), b"old");
+        } else {
+            let mut writer = set.create(&s).unwrap();
+            let a = writer.settings().audio.as_ref().unwrap();
+            assert_eq!(
+                (a.sample_rate, a.channels, a.codec.as_str()),
+                (rate, channels, codec)
+            );
+            let tail = if rate == 44100 { 5513 } else { 6000 };
+            let mut block = bae_media::AudioBuffer {
+                sample_rate: rate,
+                channels,
+                samples: vec![0.0; (rate + tail) as usize * channels as usize],
+            };
+            block.samples[0] = 0.25;
+            writer.push_audio(&block).unwrap();
+            let (_, alpha) = writer.input_format().unwrap();
+            assert!(
+                writer
+                    .push_mapped_rows(
+                        PixelFormat::Rgba8,
+                        alpha,
+                        [64, 34],
+                        256,
+                        &[128, 0, 0, 128].repeat(64 * 34)
+                    )
+                    .unwrap()
+            );
+            writer.finish().unwrap();
+            let trace = log();
+            let trace = &trace[mark..];
+            let one = trace.find(&format!("start=0/24 count={rate} ")).unwrap();
+            let two = trace.find(&format!("start=1/1 count={tail} ")).unwrap();
+            assert!(one < two && two < trace.find("\tAddFrame\t").unwrap());
+            let data = if mode == "float" {
+                "first=[0, 0, 128, 62,"
+            } else {
+                "first=[0, 32,"
+            };
+            assert!(trace.contains(data));
+            eprintln!("B3ow {mode} {codec} {channels}ch {rate}+{tail} before video");
+        }
+        fs::remove_file(s.path).unwrap();
+    }
+    fs::remove_file(marker).unwrap();
 }
 
 fn check_movie_stop(set: &MediaEncoders, settings: &EncodeSettings, folder: &Path) {
