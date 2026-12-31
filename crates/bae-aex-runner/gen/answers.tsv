@@ -118,7 +118,7 @@ AEGP Camera Suite	AEGP_GetCamera	nothing	只有三维渲染器问得着，别人
 PF Color Settings Suite	AEGP_GetBlendingTables	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
 PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	BAE 的合成面板照工作空间显示，照抄一份
 AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	播放时不问插件，所以永远答“没在播放”
-AEGP Render Suite	AEGP_RenderNewItemSoundData	part	画帧时可取所在合成的混音，其他项目只在交互和空闲时可取
+AEGP Render Suite	AEGP_RenderNewItemSoundData	part	帧内当前合成可取混音，实测 48 kHz 下 10 毫秒为 480 对。其他项目只在交互和空闲时可取
 AEGP Item Suite	AEGP_RenderNewItemSoundData	part	画帧时可取所在合成的混音，其他项目只在交互和空闲时可取
 AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒绝
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完了就画，画好叫它；不是另外同时画
