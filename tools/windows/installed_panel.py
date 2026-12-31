@@ -9,7 +9,7 @@ on an idle Windows test desktop. Does not change the install permissions.
 import os
 from pathlib import Path
 import sys
-import tempfile
+import uuid
 
 from bae_window import Bae, Results, until
 from close_one_panel import COLORS, Case, WM_CLOSE, cover, post
@@ -28,11 +28,14 @@ cep.fs.writeFile({file}, String(opens));
 
 
 def run(exe, out):
+    probe = exe.parent / str(uuid.uuid4())
     try:
-        with tempfile.TemporaryDirectory(dir=exe.parent):
-            raise AssertionError("this installation permits creating a WebView profile")
+        probe.mkdir()
     except PermissionError:
         print("Read-only installation:", exe)
+    else:
+        probe.rmdir()
+        raise AssertionError("this installation permits creating a WebView profile")
     assert not os.getenv("WEBVIEW2_USER_DATA_FOLDER"), "unexpected WebView2 override"
     home = out / "home"
     folder = home / "data/CEP/extensions/org.bae.cover"
