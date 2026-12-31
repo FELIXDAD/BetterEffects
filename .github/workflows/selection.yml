@@ -1,0 +1,53 @@
+name: Folders and selection pick whips
+on:
+  push:
+    branches: [tmp/selection-1231-folders-*]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev fonts-liberation
+          rustup show
+          cargo fmt -p bae-motion -p bae-ui-motion --check
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+          printf '\n[profile.test.package.bae-ui-motion]\nopt-level = 1\n' >>Cargo.toml
+      - name: Old selection behavior
+        run: |
+          set -euxo pipefail
+          m=crates/bae-ui-motion/src
+          git restore --source=476c34c25f8 -- "$m" crates/bae-motion/src/{matte,comp,items}.rs
+          git restore --source=HEAD -- "$m/timeline/tests/switches.rs" "$m/tests/project_list.rs"
+          if cargo test --locked -p bae-ui-motion --lib -- batch_shape_whip_ batch_parent_whip_ multi_folder_ --test-threads=1 --nocapture 2>&1 |tee old.txt; then exit 1; fi
+          grep 'test result: FAILED' old.txt
+      - name: Selected rows
+        if: always()
+        run: |
+          set -euxo pipefail
+          git restore --source=HEAD -- crates/bae-ui-motion/src crates/bae-motion/src/{matte,comp,items}.rs
+          cargo test --locked -p bae-ui-motion --lib -- batch_shape_whip_ batch_parent_whip_ multi_folder_ items_dropped_on_new_folder_select_just_the_folder a_box_selects_the_items_it_touches --test-threads=1 --nocapture 2>&1 |tee after.txt
+      - name: Clippy
+        if: always()
+        run: |
+          git restore --source=HEAD -- crates/bae-ui-motion/src
+          cargo clippy -p bae-motion -p bae-ui-motion --all-targets --locked -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: folders
+          path: |
+            old.txt
+            after.txt
+          retention-days: 3
