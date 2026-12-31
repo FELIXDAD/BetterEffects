@@ -151,7 +151,8 @@ fn export_aep() -> CliSubcommand {
                     .help("The After Effects to save for (25.x, 24.x and 23.x: on trial)"),
             )
         })
-        .uses_plugins_for(crate::windowless::is_of_ae)
+        // Encoding the effect parameters needs their definitions for every input.
+        .uses_plugins()
         .with_run(|ctx| {
             let path = |name| ctx.matches.get_one::<PathBuf>(name).expect("required");
             let (project, out) = (path("project"), path("out"));
