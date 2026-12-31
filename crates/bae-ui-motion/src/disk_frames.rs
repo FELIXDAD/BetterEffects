@@ -271,6 +271,7 @@ pub(crate) type TargetFn = Box<dyn FnOnce([u32; 2]) -> OutputTarget + Send>;
 pub(crate) type ReadDone = Box<dyn FnOnce(Option<(OutputTarget, IRect, Vec<u8>)>) + Send>;
 
 struct ReadTask {
+    deadline: Duration,
     mark: Mark,
     key: u64,
     target: TargetFn,
@@ -377,8 +378,16 @@ impl DiskFrames {
                 .is_some_and(|e| s.speed.prefer_disk(e, frame, Instant::now()))
     }
     /// Reads `key` on the reader thread into `target(size)` and hands it to `done`.
-    pub(crate) fn read_async(&self, key: u64, mark: Mark, target: TargetFn, done: ReadDone) {
+    pub(crate) fn read_async(
+        &self,
+        key: u64,
+        mark: Mark,
+        deadline: Duration,
+        target: TargetFn,
+        done: ReadDone,
+    ) {
         if let Err(mpsc::SendError(task)) = self.reads.send(ReadTask {
+            deadline,
             key,
             mark,
             target,
@@ -463,15 +472,32 @@ impl WarmUp for DiskFrames {
                 .spawn(move || {
                     bae_gpu::warm_up::lower_priority();
                     let mut buf = Vec::new();
+                    let mut late = 0u8;
+                    let helper = OnceLock::new();
                     for task in reads {
-                        (task.done)(load(
-                            &state,
-                            &gpu,
-                            task.key,
-                            Some(task.mark),
-                            task.target,
-                            &mut buf,
-                        ));
+                        let task = if late >= 2 {
+                            // A rendezvous: never queue urgent frames behind
+                            // another read if the first thread can take them.
+                            let tx =
+                                helper.get_or_init(|| second_reader(state.clone(), gpu.clone()));
+                            match tx.try_send(task) {
+                                Ok(()) => continue,
+                                Err(
+                                    mpsc::TrySendError::Full(task)
+                                    | mpsc::TrySendError::Disconnected(task),
+                                ) => task,
+                            }
+                        } else {
+                            task
+                        };
+                        let deadline = task.deadline;
+                        let start = Instant::now();
+                        task.run(&state, &gpu, &mut buf);
+                        late = if start.elapsed() > deadline {
+                            late.saturating_add(1)
+                        } else {
+                            0
+                        };
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -503,6 +529,34 @@ impl WarmUp for DiskFrames {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+}
+
+impl ReadTask {
+    fn run(self, state: &Mutex<State>, gpu: &GpuContext, buf: &mut Vec<u8>) {
+        (self.done)(load(
+            state,
+            gpu,
+            self.key,
+            Some(self.mark),
+            self.target,
+            buf,
+        ));
+    }
+}
+
+fn second_reader(state: Arc<Mutex<State>>, gpu: Arc<GpuContext>) -> mpsc::SyncSender<ReadTask> {
+    let (tx, rx) = mpsc::sync_channel::<ReadTask>(0);
+    // If the thread cannot start, try_send returns the job to the first one.
+    let _ = std::thread::Builder::new()
+        .name("bae-disk-read-2".into())
+        .spawn(move || {
+            bae_gpu::warm_up::lower_priority();
+            let mut buf = Vec::new();
+            for task in rx {
+                task.run(&state, &gpu, &mut buf);
+            }
+        });
+    tx
 }
 
 /// Reads, inflates and uploads a stored frame, timing it for later decisions.
