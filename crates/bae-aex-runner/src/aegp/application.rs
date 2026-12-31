@@ -223,7 +223,9 @@ pub fn wants_idle_time() -> bool {
 }
 
 unsafe extern "C" fn cause_idle() -> ae::A_Err {
-    IDLE_SOON.store(true, Ordering::Relaxed);
+    if !IDLE_SOON.swap(true, Ordering::Relaxed) && crate::general::stays() {
+        crate::stay::wake_for_idle();
+    }
     ok()
 }
 

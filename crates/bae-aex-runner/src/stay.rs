@@ -95,6 +95,11 @@ fn bae_rests() -> bool {
     now.as_ref().is_some_and(|now| now.rests)
 }
 
+/// A worker thread can ask for an idle call while the timer is asleep.
+pub(crate) fn wake_for_idle() {
+    app::wake();
+}
+
 /// Starts `plugin` and goes on until BAE ends: what BAE says comes through `input`, and what
 /// is said to it goes where [`general::Turn::through`] sends it. `owner` is BAE's main window
 /// on Windows; `end` ends the process.
@@ -238,8 +243,13 @@ fn tick() -> Next {
         }
     };
     drop(quiet);
-    if front {
+    // A command can defer work until idle even when a CEP view has focus.
+    // Consume the request in front too, so it cannot fire again on blur.
+    let requested = aegp::wants_idle_time();
+    if front || requested {
         aegp::hooks();
+    }
+    if front {
         app::hand_over();
     }
     RUNS.store(false, Ordering::Relaxed);
