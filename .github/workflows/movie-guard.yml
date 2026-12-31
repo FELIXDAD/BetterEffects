@@ -1,0 +1,35 @@
+name: Movie limits and file protection (windows)
+on: { push: { branches: ['tmp/movie-guard-windows-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  guard:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 8, persist-credentials: false }
+      - name: No hardware encoding. Arithmetic, fake writer and reports only
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          features=()
+          cargo test --locked -p bae-media --lib -- movie_bit_rate_limits an_empty_or_broken_movie_never_replaces_the_original --nocapture 2>&1 | tee "$RUNNER_TEMP/guard.log"
+          grep -q '3 passed; 0 failed' "$RUNNER_TEMP/guard.log"
+          cargo test --locked -p bae-render --lib "${features[@]}" movie_bit_rate_limits_are_reported 2>&1 | tee "$RUNNER_TEMP/cli.log"
+          grep -q '1 passed; 0 failed' "$RUNNER_TEMP/cli.log"
+          cargo test --locked -p bae-ui-motion --lib "${features[@]}" -- an_encoder_without_cbr_is_told_under_the_item write_failures_are_explained_in_the_ui_language 2>&1 | tee "$RUNNER_TEMP/queue.log"
+          grep -q '2 passed; 0 failed' "$RUNNER_TEMP/queue.log"
+      - name: Lint export changes
+        run: cargo clippy --locked -p bae-media -p bae-render -p bae-ui-motion  --all-targets --no-deps -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: movie-guard-windows-1
+          path: |
+            ${{ runner.temp }}/guard.log
+            ${{ runner.temp }}/queue.log
+            ${{ runner.temp }}/cli.log
+          retention-days: 7
