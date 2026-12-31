@@ -1275,9 +1275,13 @@ impl Plugin {
         &self,
         ctx: &mut EncodeContext<'_>,
     ) -> Result<parking_lot::MutexGuard<'_, State>, String> {
-        available_slot(ctx, || {
+        available_slot(ctx, |allow_switch| {
             let state = self.state_for_a_frame()?;
-            Ok((!state.runner.as_ref().is_some_and(Runner::outputs_busy)).then_some(state))
+            Ok(state
+                .runner
+                .as_ref()
+                .is_none_or(|r| r.can_write_output(allow_switch))
+                .then_some(state))
         })
     }
 
@@ -3233,17 +3237,18 @@ impl AexEffect {
                 break;
             };
             let layout = FrameLayout::new(&frame, &[]);
-            let (frames, frame_memory) =
-                match available_slot(ctx, || Ok((!runner.outputs_busy()).then_some(())))
-                    .map_err(RunnerError::Failed)
-                    .and_then(|()| memory_buffer(ctx, &mut runner, &mut memory, layout.len))
-                {
-                    Ok(b) => b,
-                    Err(e) => {
-                        Plugin::give_back(&mut self.plugin.ahead.lock(), Some((runner, memory)));
-                        return Err(e.to_string());
-                    }
-                };
+            let (frames, frame_memory) = match available_slot(ctx, |allow_switch| {
+                Ok(runner.can_write_output(allow_switch).then_some(()))
+            })
+            .map_err(RunnerError::Failed)
+            .and_then(|()| memory_buffer(ctx, &mut runner, &mut memory, layout.len))
+            {
+                Ok(b) => b,
+                Err(e) => {
+                    Plugin::give_back(&mut self.plugin.ahead.lock(), Some((runner, memory)));
+                    return Err(e.to_string());
+                }
+            };
             let alpha = (image.alpha, params.hidden_colors);
             passes.to_ae(
                 ctx.gpu,
@@ -3821,13 +3826,16 @@ impl AexEffect {
                 .cloned()
                 .chain(std::iter::once(start..layout.output.start))
                 .filter(|r| !r.is_empty());
-            for range in written.clone() {
-                frames.record_written(ctx.encoder(), range);
+            // Reused inputs have no GPU writes for the plug-in to wait for.
+            if written.clone().next().is_some() {
+                for range in written.clone() {
+                    frames.record_written(ctx.encoder(), range);
+                }
+                flush(ctx).map_err(RunnerError::Failed)?;
+                frames
+                    .deliver(ctx.gpu, frame_memory, written)
+                    .map_err(RunnerError::Failed)?;
             }
-            flush(ctx).map_err(RunnerError::Failed)?;
-            frames
-                .deliver(ctx.gpu, frame_memory, written)
-                .map_err(RunnerError::Failed)?;
             // What its rows held as the plug-in got it, to see after whether
             // it wrote into it.
             let row_bytes = depth.row_bytes(w);
@@ -4047,24 +4055,34 @@ fn too_large(len: usize, free: Option<u64>) -> Option<String> {
 /// Each renderer must be able to get here to submit its part of the frame.
 fn available_slot<T>(
     ctx: &mut EncodeContext<'_>,
-    mut take: impl FnMut() -> Result<Option<T>, String>,
+    mut take: impl FnMut(bool) -> Result<Option<T>, String>,
 ) -> Result<T, String> {
-    if let Some(slot) = take()? {
+    if let Some(slot) = take(false)? {
         return Ok(slot);
     }
-    submit(ctx);
-    let deadline = Instant::now() + Duration::from_secs(2);
+    // The previous reader is often this encoder. Wait for this submission
+    // without holding the runner, so its mapping and input key can stay.
+    let index = submit(ctx);
+    let limit = Duration::from_secs(2);
+    let deadline = Instant::now() + limit;
+    let device = ctx.gpu.device();
+    match device.poll(wgpu::PollType::Wait {
+        submission_index: Some(index),
+        timeout: Some(limit),
+    }) {
+        Ok(_) | Err(wgpu::PollError::Timeout) => {}
+        Err(e) => return Err(e.to_string()),
+    }
     loop {
-        ctx.gpu
-            .device()
-            .poll(wgpu::PollType::Poll)
-            .map_err(|e| e.to_string())?;
-        if let Some(slot) = take()? {
+        if let Some(slot) = take(true)? {
             return Ok(slot);
         }
         if Instant::now() >= deadline {
             return Err(idle::BUSY.into());
         }
+        device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|e| e.to_string())?;
         std::thread::sleep(Duration::from_millis(1));
     }
 }
@@ -6132,7 +6150,7 @@ mod tests {
     // Keep the output busy across layers, including commands not yet submitted.
     fn draw_slots(layers: usize, count: i64, clients: usize) {
         use bae_render::{RenderPurpose, RenderRequest, Renderer, RendererConfig};
-        struct Slow(EffectDef, Arc<Plugin>, std::sync::atomic::AtomicUsize);
+        struct Slow(EffectDef, Arc<Plugin>, std::sync::atomic::AtomicUsize, bool);
         impl Effect for Slow {
             fn def(&self) -> &EffectDef {
                 &self.0
@@ -6147,7 +6165,13 @@ mod tests {
                 let mut state = self.1.output_slot(ctx).unwrap();
                 let State { runner, memory, .. } = &mut *state;
                 let runner = runner.as_mut().unwrap();
-                let _ = memory_buffer(ctx, runner, memory, 4096).unwrap();
+                let previous = memory.as_ref().map(|(id, _)| *id);
+                let (_, current) = memory_buffer(ctx, runner, memory, 4096).unwrap();
+                if self.3
+                    && let Some(id) = previous
+                {
+                    assert_eq!(id, current.id, "single renderer remapped its own input");
+                }
                 let hold = runner.hold_frame();
                 ctx.encoder().on_submitted_work_done(move || {
                     std::thread::sleep(Duration::from_millis(1));
@@ -6162,7 +6186,7 @@ mod tests {
         };
         let plugin = unstartable("Slots");
         plugin.state.lock().runner = Some(stand_in());
-        let effect = Arc::new(Slow(slot_def(), plugin, Default::default()));
+        let effect = Arc::new(Slow(slot_def(), plugin, Default::default(), clients == 1));
         let ready = std::sync::Barrier::new(clients);
         std::thread::scope(|scope| {
             for client in 0..clients {
@@ -6261,9 +6285,10 @@ mod tests {
         assert_ne!(first.ptr, second.ptr);
         assert_ne!(first.id, second.id);
         let green = runner.hold_frame();
-        assert!(runner.outputs_busy());
+        assert!(!runner.can_write_output(true));
         drop(red);
-        assert!(!runner.outputs_busy());
+        assert!(!runner.can_write_output(false));
+        assert!(runner.can_write_output(true));
         let third = runner.frame_memory(1024).unwrap();
         assert_eq!(first.ptr, third.ptr);
         assert_ne!(first.id, third.id, "old input keys must miss");
