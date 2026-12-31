@@ -755,12 +755,7 @@ impl AppMenu {
     /// make, which [`invocation`] decodes).
     pub fn contributed_invocation(&self, menu_id: &str) -> Option<Invocation> {
         if let Some(step) = menu_id.strip_prefix(HISTORY) {
-            let step = step.parse::<i32>().ok()?;
-            let (revision, _, _) = self.history.as_ref()?.shown?;
-            return Some(Invocation::with_params(
-                if step < 0 { ids::UNDO } else { ids::REDO },
-                serde_json::json!({"history_steps":step.unsigned_abs(),"history_revision":revision}),
-            ));
+            return self.history.as_ref()?.invocation(step.parse().ok()?);
         }
         if menu_id.starts_with(RECENT) {
             return recent_invocation(&self.recent.as_ref()?.1, menu_id);
@@ -1201,47 +1196,127 @@ fn line_invocation(lines: &[MenuLine], menu_id: &str) -> Option<Invocation> {
 
 struct HistoryMenu {
     sub: Submenu,
-    // Purge and cancelling a preview can drop steps without a new revision.
-    shown: Option<(u64, usize, usize)>,
+    revision: u64,
+    redo: usize,
+    rows: Vec<HistoryRow>,
+}
+
+struct HistoryRow {
+    id: usize,
+    action: &'static str,
+    label: String,
 }
 
 impl HistoryMenu {
     fn new(sub: Submenu) -> Self {
-        Self { sub, shown: None }
+        Self {
+            sub,
+            revision: 0,
+            redo: 0,
+            rows: Vec::new(),
+        }
+    }
+
+    fn invocation(&self, id: usize) -> Option<Invocation> {
+        let i = self
+            .rows
+            .iter()
+            .position(|row| row.id == id && !row.action.is_empty())?;
+        // Native ids stay with their rows, even when a new step shifts them.
+        let (action, steps) = if i < self.redo {
+            (ids::REDO, self.redo - i)
+        } else {
+            (ids::UNDO, i + 1 - self.redo - usize::from(self.redo != 0))
+        };
+        Some(Invocation::with_params(
+            action,
+            serde_json::json!({"history_steps":steps,"history_revision":self.revision}),
+        ))
     }
 
     fn sync(&mut self, doc: &crate::document::Document, typing: bool) {
         let stage = doc.stage();
+        if stage.has_preview() {
+            return;
+        }
+        self.revision = stage.revision();
         let past = stage.history_labels(doc.author(), true);
         let future = stage.history_labels(doc.author(), false);
-        let key = (stage.revision(), past.len(), future.len());
-        let enabled = !typing && !doc.read_only() && key.1 + key.2 != 0;
+        let enabled = !typing && !doc.read_only() && past.len() + future.len() != 0;
         if self.sub.is_enabled() != enabled {
             self.sub.set_enabled(enabled);
         }
-        if !enabled || self.shown == Some(key) {
+        if !enabled {
             return;
         }
-        while self.sub.remove_at(0).is_some() {}
-        let append = |step: i32, label: &str| {
-            let action = if step < 0 { "Undo" } else { "Redo" };
-            let title = undo_redo_text(action, Some(&bae_ui_collab::shown_label(label)));
-            let item =
-                MenuItem::with_id(format!("{HISTORY}{step}"), native_text(&title), true, None);
-            let _ = self.sub.append(&item);
-        };
-        // Newest first on both sides, with the next redo nearest the divider.
         let redo = future.len().min(99 - usize::from(past.len() != 0));
-        for (i, label) in future.take(redo).enumerate().rev() {
-            append(i as i32 + 1, label);
+        let divider = redo > 0 && past.len() > 0;
+        let entries = future
+            .take(redo)
+            .rev()
+            .map(|l| ("Redo", l))
+            .chain(divider.then_some(("", "")))
+            .chain(past.take(99 - redo).map(|l| ("Undo", l)));
+        // At most 99 steps and one separator. Compare borrowed labels without
+        // allocating, translating or querying native rows on unchanged frames.
+        let mut labels = [("", ""); 100];
+        let mut len = 0;
+        for entry in entries {
+            labels[len] = entry;
+            len += 1;
         }
-        if redo > 0 && key.1 > 0 {
-            let _ = self.sub.append(&PredefinedMenuItem::separator());
+        let next = &labels[..len];
+        let matches =
+            |(row, label): (&HistoryRow, &(&str, &str))| (row.action, row.label.as_str()) == *label;
+        if self.rows.len() == len && self.rows.iter().zip(next).all(matches) {
+            return;
         }
-        for (i, label) in past.take(99 - redo).enumerate() {
-            append(-(i as i32 + 1), label);
+        self.redo = redo;
+        // A full list loses its oldest entry before a new one is prepended.
+        if redo == 0
+            && next.len() == self.rows.len()
+            && self.rows.iter().zip(&next[1..]).all(matches)
+        {
+            self.sub.remove_at(self.rows.len() - 1);
+            self.rows.pop();
         }
-        self.shown = Some(key);
+        let tail = self
+            .rows
+            .iter()
+            .rev()
+            .zip(next.iter().rev())
+            .take_while(|&pair| matches(pair))
+            .count();
+        let end = self.rows.len() - tail;
+        let head = self.rows[..end]
+            .iter()
+            .zip(&next[..next.len() - tail])
+            .take_while(|&pair| matches(pair))
+            .count();
+        for i in (head..end).rev() {
+            self.sub.remove_at(i);
+        }
+        self.rows.drain(head..end);
+        for (i, &(action, label)) in next.iter().enumerate().take(next.len() - tail).skip(head) {
+            static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            if action.is_empty() {
+                let _ = self.sub.insert(&PredefinedMenuItem::separator(), i);
+            } else {
+                let title = undo_redo_text(action, Some(&bae_ui_collab::shown_label(label)));
+                let item =
+                    MenuItem::with_id(format!("{HISTORY}{id}"), native_text(&title), true, None);
+                let _ = self.sub.insert(&item, i);
+            }
+            self.rows.insert(
+                i,
+                HistoryRow {
+                    id,
+                    action,
+                    label: label.to_owned(),
+                },
+            );
+        }
     }
 }
 
