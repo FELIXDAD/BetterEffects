@@ -86,7 +86,7 @@ change flag	PF_ChangeFlag_SET_TO_CONSTANT	nothing	手册写明没做
 get_callback_addr	PF_Callback_OBSOLETE0	nothing	
 get_platform_data	PF_PlatData_RES_REFNUM	none	报“没有”；老 Mac 才用
 get_platform_data	PF_PlatData_SP_PLUG_REF	none	报“没有”；老 Mac 才用
-callback	abort	other	永远答“继续”：用户取消时插件不会停（BAE 直接不要这一帧）
+callback	abort	part	渲染时可收到宿主的取消信号，其他命令仍答继续
 callback	progress	nothing	BAE 没有单帧的进度条
 callback	app	none	报错并写日志
 callback	get_batch_func_is_deprecated	nothing	手册写明停用

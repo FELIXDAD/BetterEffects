@@ -1343,7 +1343,7 @@ impl Plugin {
             Err(e @ (RunnerError::NeedsTimes | RunnerError::NeedsSounds(_))) => Err(e.to_string()),
             // No fault: FMT Metallic Paint does until its idle hook has made
             // the layer it needs. The frame is without the effect all the same.
-            Err(e @ RunnerError::Cancelled) => Err(e.to_string()),
+            Err(e @ (RunnerError::Cancelled | RunnerError::Superseded)) => Err(e.to_string()),
             Err(e) => {
                 let now = Instant::now();
                 let lately = |t: Instant| now.duration_since(t) < CRASH_WINDOW;
@@ -4364,6 +4364,16 @@ fn ocio_names(project: &bae_color::OcioProject) -> bae_aex_host::ipc::OcioNames 
 /// Why a frame is planned again with more values ([`AexEffect::again_with_values`]).
 const MORE_VALUES: &str = "the plug-in asks for an animated parameter at more times";
 
+/// An obsolete preview can still arrive during a scrub. Only a complete
+/// picture may replace the previous one or become a reusable cache entry.
+fn stopped_frame<T: Clone>(reason: String, input: &T) -> Result<T, RenderError> {
+    if bae_render::effect::frame_wanted().is_some() {
+        Err(RenderError::Unfinished(reason))
+    } else {
+        Ok(input.clone())
+    }
+}
+
 /// Whether the frame failed (`e`) only for what BAE did not say of its
 /// `layers`, and can, or because CUDA crashed or the user is to see a window of its:
 /// planned again, it comes.
@@ -4895,13 +4905,14 @@ impl Effect for AexEffect {
                 Err(RenderError::Unfinished(e))
             }
             Err(e) => {
-                tracing::warn!("{}: {e}", self.def.name);
-                // The frame shows the layer without the effect: an export
-                // says so. A frame given up because nobody wanted it any
-                // more is not a failure.
-                if e == RunnerError::Abandoned.to_string() {
-                    return Ok(input.clone());
+                // Neither a cooperative stop nor a forced one should disable
+                // the plug-in or switch future frames to the built-in effect.
+                if e == RunnerError::Abandoned.to_string()
+                    || e == RunnerError::Superseded.to_string()
+                {
+                    return stopped_frame(e, input);
                 }
+                tracing::warn!("{}: {e}", self.def.name);
                 let own = self.own.as_ref();
                 let asks = [
                     LayerDetail::Facts,
@@ -6394,6 +6405,33 @@ mod tests {
             };
             assert_eq!(draws_without_a_scene(&caps), !(camera || lights));
         }
+    }
+
+    #[test]
+    fn an_obsolete_preview_is_unfinished_even_after_a_forced_stop() {
+        for error in [RunnerError::Abandoned, RunnerError::Superseded] {
+            let result = bae_render::effect::with_frame_wanted(Arc::new(|| false), || {
+                stopped_frame(error.to_string(), &42)
+            });
+            assert!(matches!(result, Err(RenderError::Unfinished(_))));
+            assert_eq!(stopped_frame(error.to_string(), &42).unwrap(), 42);
+        }
+    }
+
+    #[test]
+    fn a_cooperative_stop_keeps_the_runner() {
+        let plugin = unstartable("Superseded");
+        let runner = stand_in();
+        let pid = runner.pid();
+        plugin.state.lock().runner = Some(runner);
+        let err = plugin
+            .with_runner(|_| Err::<(), _>(RunnerError::Superseded))
+            .unwrap_err();
+        assert_eq!(err, RunnerError::Superseded.to_string());
+        let state = plugin.state.lock();
+        assert_eq!(state.runner.as_ref().unwrap().pid(), pid);
+        assert!(state.crashes.is_empty());
+        assert!(!state.disabled);
     }
 
     /// Three plug-ins warm up at once while twice the room a runner needs is

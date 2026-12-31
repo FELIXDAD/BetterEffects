@@ -100,6 +100,37 @@ fn draw_list(
     Ok(drawn.to_vec())
 }
 
+/// A plug-in polling abort can stop a stale preview without losing its process.
+/// The next frame reuses the same mapping with a fresh cancellation state.
+#[test]
+fn a_cancelled_effect_can_release_its_handle_and_draw_the_next_frame() {
+    let folder = tempfile::tempdir().unwrap();
+    install::install_as(folder.path(), "polls_abort", "Poll", "BAE Poll");
+    let file = if cfg!(windows) {
+        "Poll.aex"
+    } else {
+        "Poll.plugin"
+    };
+    let plugin = folder.path().join(file);
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    runner.load(&plugin, 0).unwrap();
+    let pid = runner.pid();
+    let input: Vec<u8> = (0..=255).collect();
+    let draw = |runner: &mut Runner| draw_in(runner, &input, &[], &[], &FrameContext::default());
+    runner.set_wanted(Some(Arc::new(|| false)));
+    let cancelled = draw(&mut runner);
+    assert_eq!(
+        cancelled.unwrap_err().to_string(),
+        "the preview has moved on"
+    );
+    assert!(runner.alive());
+    runner.set_wanted(Some(Arc::new(|| true)));
+    assert_eq!(draw(&mut runner).unwrap(), input);
+    runner.set_wanted(None);
+    assert_eq!(draw(&mut runner).unwrap(), input);
+    assert_eq!(runner.pid(), pid);
+}
+
 /// An effect that needs the suite of a general plug-in starts once that is installed, with
 /// it in the same process; it is told of every effect there is. A general plug-in that falls
 /// over takes only the process that asked for its suite, once.
