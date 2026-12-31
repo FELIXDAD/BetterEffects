@@ -866,6 +866,11 @@ pub fn is_adobes(path: &Path) -> bool {
 
 /// The effects in `folders`, without running any.
 pub fn scan(folders: &[PathBuf]) -> Found {
+    scan_if(folders, |_| true)
+}
+
+/// Exclude disabled files before resolving duplicate effects and discovering general plug-ins.
+pub fn scan_if(folders: &[PathBuf], mut enabled: impl FnMut(&Path) -> bool) -> Found {
     let installed = installed_ae();
     let Walked { files, shut, .. } = files_in(folders, &installed);
     // (One that was copied here has its plug-ins in a folder like the installed ones.)
@@ -884,7 +889,7 @@ pub fn scan(folders: &[PathBuf]) -> Found {
     let (mut skipped, mut unread, mut general) = (shut, Vec::new(), Vec::new());
     let mut fx_console = None;
     let mut by_name: BTreeMap<String, Vec<Installed>> = BTreeMap::new();
-    for path in files {
+    for path in files.into_iter().filter(|path| enabled(path)) {
         if is_cineware(&path) {
             tracing::debug!("{}: BAE does not support Cineware", path.display());
             continue;

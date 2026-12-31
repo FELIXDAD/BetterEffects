@@ -429,7 +429,13 @@ static STARTS: OnceLock<Starts> = OnceLock::new();
 
 /// Starts those of the general plug-ins in `files` that stay, once BAE's window is there, and FX
 /// Console where the user wants it; what they ask for is kept at `kept`.
-pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices: &Notices) {
+pub(crate) fn start(
+    mut files: Vec<PathBuf>,
+    runner_exe: &Path,
+    kept: &Path,
+    notices: &Notices,
+    startup: &crate::startup::Startup,
+) {
     let runner = stamp(runner_exe);
     let known = std::fs::read(kept)
         .ok()
@@ -476,19 +482,47 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
         !adobes
     });
     kept.lock().save();
-    if files.is_empty() {
-        return;
-    }
+    let any = !files.is_empty();
     for path in files {
         starts.start(path, None);
     }
-    let nobody = BAE.lock().residents.is_empty();
-    if nobody {
-        WANTED.store(false, Ordering::Release);
+    starts.report(startup, |_| true, any);
+}
+
+/// Only retry re-enabled general plug-ins still present in this search.
+pub(crate) fn retry(files: &[PathBuf], startup: &crate::startup::Startup) {
+    let Some(starts) = STARTS.get() else { return };
+    let mut any = false;
+    for path in startup.take_retries() {
+        if files.contains(&path) {
+            starts.start(path, None);
+            any = true;
+        }
     }
+    starts.report(startup, |path| files.contains(path), any);
 }
 
 impl Starts {
+    /// Each synchronous start has already written its result to kept, including first failures.
+    fn report(
+        &self,
+        startup: &crate::startup::Startup,
+        included: impl Fn(&PathBuf) -> bool,
+        tried: bool,
+    ) {
+        for (path, file) in &self.kept.lock().files {
+            if let Err(why) = &file.stays
+                && why != ADOBES
+                && included(path)
+            {
+                startup.failed(path, why, &[]);
+            }
+        }
+        if tried && BAE.lock().residents.is_empty() {
+            WANTED.store(false, Ordering::Release);
+        }
+    }
+
     /// Starts the plug-in file `path`, for its `command` if there is one: it stays if it asks
     /// for idle time, or for its command.
     fn start(&self, path: PathBuf, command: Option<i32>) {
