@@ -305,6 +305,9 @@ impl RamFrame {
 }
 
 #[cfg(test)]
+mod green_bar;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
