@@ -372,6 +372,7 @@ unsafe extern "C" fn interpretation(
         let flags = flags.iter().filter(|(on, _)| *on).map(|(_, flag)| flag);
         i.al.flags = flags.sum::<u32>() as _;
         i.depthL = i32::from(how.picture.depth);
+        i.il = super::progressive();
         if let Some(lower) = how.picture.lower_first {
             i.il.version = ae::FIEL_Label_VERSION as _;
             i.il.type_ = ae::FIEL_Type_INTERLACED as _;
@@ -441,6 +442,28 @@ unsafe extern "C" fn set_interpretation(
     let Some(to) = (!to.is_null()).then(|| unsafe { to.read_unaligned() }) else {
         return bad();
     };
+    const FRAME: u32 = ae::FIEL_Type_FRAME_RENDERED as u32;
+    const BOTH: u32 = ae::FIEL_Type_INTERLACED as u32;
+    const LOWER: u32 = ae::FIEL_Order_LOWER_FIRST as u32;
+    const UPPER: u32 = ae::FIEL_Order_UPPER_FIRST as u32;
+    const UNSPECIFIED: u32 = ae::FIEL_Type_UNSPECIFIED as u32;
+    let fields = match (to.il.type_, to.il.order) {
+        (FRAME, _) => Some("OFF"),
+        (BOTH, LOWER) => Some("LOWER_FIELD_FIRST"),
+        (BOTH, UPPER) => Some("UPPER_FIELD_FIRST"),
+        (UNSPECIFIED, _) => None,
+        _ => return bad(),
+    };
+    let mut set_fields = String::new();
+    if let Some(order) = fields {
+        set_fields = format!("s.fieldSeparationType = FieldSeparationType.{order};");
+        if order != "OFF" {
+            set_fields.push_str(&format!(
+                " s.highQualityFieldSeparation = {};",
+                to.motion_dB != 0
+            ));
+        }
+    }
     let flags = to.al.flags as u32;
     let is = |flag: u32| flags & flag != 0;
     let alpha = match () {
@@ -459,7 +482,7 @@ unsafe extern "C" fn set_interpretation(
     let body = format!(
         "if (s.hasAlpha) {{ s.alphaMode = AlphaMode.{alpha}; s.invertAlpha = {}; \
          if (s.alphaMode === AlphaMode.PREMULTIPLIED) s.premulColor = {matte:?}; }} \
-         if (!s.isStill) {{ s.loop = {}; if ({conform} !== s.conformFrameRate) s.conformFrameRate = {conform}; }} \
+         if (!s.isStill && i.hasVideo) {{ {set_fields} }} if (!s.isStill) {{ s.loop = {}; if ({conform} !== s.conformFrameRate) s.conformFrameRate = {conform}; }} \
          if (Math.abs(i.pixelAspect - {aspect}) > 0.0001) i.pixelAspect = {aspect};",
         is(ae::AEGP_AlphaInverted as u32),
         loops.max(1),
@@ -890,6 +913,16 @@ fn footage_interpretation_reports_source_fields_and_pixel_depth() {
     // The movie in settings.aep has 24 bits per pixel and, for the high
     // quality example, lower fields first. A proxy may have other settings.
     let mut script = |source: &str| {
+        if source.contains("var s = i.") && source.contains("s.loop =") {
+            let lower = !source.contains("i.proxySource");
+            assert!(source.contains(if lower {
+                "LOWER_FIELD_FIRST"
+            } else {
+                "UPPER_FIELD_FIRST"
+            }));
+            assert!(source.contains(&format!("highQualityFieldSeparation = {lower}")));
+            return Ok(String::new());
+        }
         if source.contains("pixelAspect") {
             return Ok("1".to_string());
         }
@@ -912,6 +945,8 @@ fn footage_interpretation_reports_source_fields_and_pixel_depth() {
             let mut answer: ae::AEGP_FootageInterp = unsafe { std::mem::zeroed() };
             // SAFETY: a live item and a writable result.
             assert_eq!(unsafe { interpretation(item, proxy, &mut answer) }, 0);
+            // SAFETY: this is the exact record from the get call above.
+            assert_eq!(unsafe { set_interpretation(item, proxy, &answer) }, 0);
             let got = (
                 answer.depthL,
                 answer.il.type_,

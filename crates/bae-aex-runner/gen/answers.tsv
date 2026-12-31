@@ -121,6 +121,5 @@ AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	当场画好再给，不是先给旧的
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	当场画好再给，不是先给旧的
 AEGP IO In Suite	AEGP_SetInSpecStillSequenceNativeFPS	part	读入静帧序列时采用首个文件声明的帧率，未指定就沿用导入偏好。限已支持的八位图像
-field	il	part	读取工程保留的上下场优先，尚未核对标签签名或支持改写
-field	depthL	part	读取 .aep 记录的素材像素深度，缺记录时不拿工程位深推算
-field	motion_dB	part	读取分场素材的高质量分场设置，未接写入和实际去隔行
+field	il	part	设置、读取上下场优先。标签的签名尚待实测
+field	motion_dB	part	读写高质量分场设置，画面分场另接

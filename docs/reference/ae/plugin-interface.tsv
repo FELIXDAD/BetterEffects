@@ -1664,15 +1664,15 @@
 结构字段	AEGP_MaskFeather		type_	做了			有	
 结构字段	AEGP_KeyframeEase		speedF	做了				
 结构字段	AEGP_KeyframeEase		influenceF	做了				
-结构字段	AEGP_FootageInterp		il	一半	读取工程保留的上下场优先，尚未核对标签签名或支持改写		有	
+结构字段	AEGP_FootageInterp		il	一半	设置、读取上下场优先。标签的签名尚待实测		有	
 结构字段	AEGP_FootageInterp		al	做了			有	
 结构字段	AEGP_FootageInterp		pd	做了			有	
 结构字段	AEGP_FootageInterp		loop_	做了				
 结构字段	AEGP_FootageInterp		pix_aspect_ratio	做了				
 结构字段	AEGP_FootageInterp		native_fpsF	做了				
 结构字段	AEGP_FootageInterp		conform_fpsF	做了				
-结构字段	AEGP_FootageInterp		depthL	一半	读取 .aep 记录的素材像素深度，缺记录时不拿工程位深推算		有	
-结构字段	AEGP_FootageInterp		motion_dB	一半	读取分场素材的高质量分场设置，未接写入和实际去隔行		有	
+结构字段	AEGP_FootageInterp		depthL	做了			有	
+结构字段	AEGP_FootageInterp		motion_dB	一半	读写高质量分场设置，画面分场另接		有	
 结构字段	AEGP_SoundDataFormat		sample_rateF	做了				
 结构字段	AEGP_SoundDataFormat		encoding	做了				
 结构字段	AEGP_SoundDataFormat		bytes_per_sampleL	做了				

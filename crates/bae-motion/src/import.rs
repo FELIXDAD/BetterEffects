@@ -124,6 +124,8 @@ const ATTRS: &[&str] = &[
     "has_video",
     "has_audio",
     bae_model::asset::attrs::PIXEL_DEPTH,
+    "ae:fieldSeparationType",
+    "ae:highQualityFieldSeparation",
     "sequence:first_frame",
     "sequence:pattern",
     "sequence:part",

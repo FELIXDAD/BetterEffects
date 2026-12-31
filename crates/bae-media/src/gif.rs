@@ -47,6 +47,7 @@ impl MediaFormat for GifFormat {
         let moves = file.list.len() > 1;
         let (hundredths, frames) = shown(file.list.iter().map(|p| p.delay));
         let video = VideoInfo {
+            source_picture: None,
             width: file.width,
             height: file.height,
             pixel_aspect: PixelAspect::SQUARE,
