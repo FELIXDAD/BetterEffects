@@ -668,6 +668,14 @@ pub trait MovieWriter: EncoderFormat {
     fn name(&self) -> &str;
     /// Suggested file extension without a dot.
     fn extension(&self) -> &str;
+    /// True when the installed module has a native options dialog.
+    fn has_options(&self) -> bool {
+        false
+    }
+    /// Edit an independent copy. None preserves the current bytes on cancel.
+    fn edit_options(&self, _settings: &EncodeSettings) -> Result<Option<Vec<u8>>, MediaError> {
+        Ok(None)
+    }
     /// True when the module accepts 8-bit RGB with an alpha channel.
     fn carries_alpha(&self) -> bool {
         false

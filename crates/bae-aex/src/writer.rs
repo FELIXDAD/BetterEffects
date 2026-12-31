@@ -59,6 +59,29 @@ struct Writer {
 }
 
 impl MovieWriter for Writer {
+    fn has_options(&self) -> bool {
+        self.format.movie.is_some_and(|m| m.dialog)
+    }
+
+    fn edit_options(&self, s: &EncodeSettings) -> Result<Option<Vec<u8>>, MediaError> {
+        let fps = (s.frame_rate.as_f64() * 65536.0).round();
+        if !self.has_options() || !self.supports(s) || !(1.0..=f64::from(i32::MAX)).contains(&fps) {
+            return Err(MediaError::Unsupported(self.id.clone()));
+        }
+        let edit = || {
+            let mut runner = Runner::start_for_user(&self.exe, &self.plugin)?;
+            runner.file_formats(&self.plugin)?;
+            runner.movie_options(bae_aex_host::ipc::MovieSpec {
+                format: self.format.clone(),
+                path: s.path.clone(),
+                size: [s.width, s.height],
+                fps: fps as i32,
+                options: s.writer.as_ref().unwrap().options.clone(),
+            })
+        };
+        edit().map_err(|e| failed(self.name(), e))
+    }
+
     fn name(&self) -> &str {
         &self.format.name
     }

@@ -292,8 +292,18 @@ unsafe extern "C" fn choose(
             "sample"
         },
     );
-    // SAFETY: scripted test choice. Change only byte eight of the validated
-    // options while locked. The probe never opens a native dialog.
+    // A native dialog only in the opt-in BAE window test on Windows.
+    #[cfg(windows)]
+    if log::is_bae() && std::env::var_os("BAE_CELLS_WINDOW").is_some() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IDOK, MB_OKCANCEL, MessageBoxW};
+        let title = windows_sys::w!("BAE Cells");
+        let body = windows_sys::w!("Use alternate cell order?");
+        // SAFETY: the two strings live through the modal call.
+        if unsafe { MessageBoxW(null_mut(), body, title, MB_OKCANCEL) } != IDOK {
+            return ae::AEIO_Err_USER_CANCEL as _;
+        }
+    }
+    // SAFETY: change only byte eight of the validated options while locked.
     unsafe {
         if let Some(flag) = changed.as_mut() {
             *flag = 0;

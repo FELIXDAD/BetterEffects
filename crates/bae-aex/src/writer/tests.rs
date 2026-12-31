@@ -35,8 +35,19 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
     );
     settings.writer = Some(Box::new(WriterSettings {
         id: key.writer().id().into(),
-        options: header.to_vec(),
+        options: Vec::new(),
     }));
+    assert!(key.writer().has_options());
+    let chosen = key.writer().edit_options(&settings).unwrap().unwrap();
+    assert_eq!(chosen, header);
+    settings.writer.as_mut().unwrap().options = chosen;
+    let again = key.writer().edit_options(&settings).unwrap().unwrap();
+    assert_eq!(again[8], 0);
+    assert_eq!(settings.writer.as_ref().unwrap().options[8], 1);
+    assert!(!settings.path.exists());
+    let before = fs::read_to_string(folder.join("answers.tsv")).unwrap();
+    assert!(before.contains("no sample"));
+    assert!(!before.contains("StartAdding"));
     let log = || fs::read_to_string(folder.join("answers.tsv")).unwrap();
     for case in ["cells", "failed", "default", "aborted", "omitted"] {
         let stem = match case {
@@ -88,7 +99,7 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
             _ => {
                 let done = writer.finish().unwrap();
                 assert_eq!(done.frames, 3);
-                assert_eq!(done.files, [path.clone()]);
+                assert_eq!(done.files, std::slice::from_ref(&path));
             }
         }
         let actual = fs::read(&path).unwrap();
@@ -106,6 +117,12 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
             .collect();
         let count = |name| callbacks.iter().filter(|&&n| n == name).count();
         assert_eq!(count("EndAdding"), 1, "{callbacks:?}");
+        assert_eq!(
+            count("WriteLabels"),
+            usize::from(case != "failed"),
+            "{callbacks:?}"
+        );
+        assert_eq!(count("DisposeOutputOptions"), 2, "{callbacks:?}");
         assert_eq!(
             count("Flush"),
             usize::from(case != "omitted"),
@@ -126,7 +143,6 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
                     "StartAdding",
                     "StartAdding",
                     "Sequence",
-                    "GetOutputSuffix",
                     "GetSizes",
                     "GetDepths",
                     "AddFrame",
@@ -144,13 +160,12 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
                     "AddFrame",
                     "GetSizes",
                     "GetOutputInfo",
-                    "GetOutputSuffix",
                     "GetSizes",
                     "GetOutputInfo",
                     "GetSizes",
                     "EndAdding",
-                    "GetOutputSuffix",
                     "Flush",
+                    "WriteLabels",
                     "DisposeOutputOptions",
                     "DisposeOutputOptions"
                 ]
@@ -231,4 +246,47 @@ fn check_movie_stop(set: &MediaEncoders, settings: &EncodeSettings, folder: &Pat
         fs::remove_file(folder.join(stage)).unwrap();
     }
     fs::remove_file(&settings.path).unwrap();
+
+    let mut cancel = settings.clone();
+    cancel.path = folder.join("cancel.b3o");
+    let offset = fs::metadata(folder.join("answers.tsv")).unwrap().len() as usize;
+    let mut e = set.create(&cancel).unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    e.set_cancel(flag.clone());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let since = Instant::now();
+            while !fs::read_to_string(folder.join("answers.tsv")).unwrap()[offset..]
+                .contains("StopWindow")
+            {
+                assert!(since.elapsed() < Duration::from_secs(8));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            flag.store(true, Ordering::Relaxed);
+        });
+        assert!(matches!(frame(&mut *e), Err(MediaError::Canceled)));
+        e.abort();
+    });
+    let log = fs::read_to_string(folder.join("answers.tsv")).unwrap();
+    let tail = &log[offset..];
+    let mut lines = tail.lines();
+    for name in [
+        "Interrupted",
+        "GetOutputInfo",
+        "GetSizes",
+        "EndAdding",
+        "Flush",
+        "WriteLabels",
+        "DisposeOutputOptions",
+    ] {
+        assert!(
+            lines.any(|l| l.starts_with(&format!("AEIO\t{name}\t"))),
+            "{tail}"
+        );
+    }
+    assert!(
+        tail.lines()
+            .any(|l| l.contains("Interrupted") && l.ends_with("\t517"))
+    );
+    assert!(!cancel.path.exists());
 }
