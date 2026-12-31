@@ -50,7 +50,9 @@ pub fn audio_rate(stage: &Stage) -> u32 {
         .map_or(48_000, |rate| rate.round() as u32)
 }
 
+mod compact;
 mod container;
+pub use compact::HistoryRewrite;
 mod contents;
 mod tail;
 
