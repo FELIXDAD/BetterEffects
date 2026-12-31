@@ -595,6 +595,12 @@ fn an_existing_reader_advances_across_a_pruned_prefix_but_never_loses_local_work
             } else {
                 result.unwrap();
                 assert_eq!(current.oplog_vv(), source.oplog_vv());
+                // Stage opens two empty schema roots that a raw LoroDoc
+                // does not. Materialize both before comparing all IDs.
+                for side in [&source, &current] {
+                    side.get_map("meta");
+                    side.get_tree("prims");
+                }
                 assert_eq!(
                     current.get_deep_value_with_id(),
                     source.get_deep_value_with_id()
