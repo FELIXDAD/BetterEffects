@@ -213,9 +213,12 @@ impl std::fmt::Debug for MappedFrame {
 
 impl MappedFrame {
     #[cfg(feature = "media")]
-    fn write_to(self, encoder: &mut dyn bae_media::Encoder) -> Result<Duration, RenderError> {
-        #[cfg(target_os = "macos")]
-        {
+    fn write_to(
+        self,
+        encoder: &mut dyn bae_media::Encoder,
+        borrow_rows: bool,
+    ) -> Result<Duration, RenderError> {
+        if borrow_rows {
             let staging = self.staging.as_ref().expect("present until consumed");
             let view = staging
                 .buffer
@@ -231,7 +234,7 @@ impl MappedFrame {
                 )
                 .map_err(media_error)?
             {
-                // The encoder consumed shared Metal storage directly.
+                // The encoder consumed the view before the buffer was unmapped.
                 return Ok(Duration::ZERO);
             }
         }
@@ -756,6 +759,9 @@ impl ExportReadback {
 #[cfg(feature = "media")]
 pub(crate) struct EncoderThread {
     sender: Option<std::sync::mpsc::SyncSender<MappedFrame>>,
+    // Disconnect alone cannot distinguish normal completion (including
+    // Stop) from a failed render. Only an installed writer needs this bit.
+    finish_movie: Option<Arc<AtomicBool>>,
     handle: Option<std::thread::JoinHandle<Result<EncoderOutput, RenderError>>>,
 }
 
@@ -837,9 +843,9 @@ impl EncoderThread {
     /// Frames queued ahead of the encoder thread.
     const QUEUE: usize = 2;
 
-    /// Frames that were written stay written when the export stops or fails
-    /// (AE keeps the frames rendered before Stop): on an error the encoder is
-    /// finished, not aborted, so complete files are kept.
+    /// Stop keeps completed frames. On a render error, keep the built-in
+    /// encoders' existing behavior, but never let a plugin publish a partial
+    /// movie over the previous output by succeeding in its final callback.
     /// An error when the system has no thread to give (the export fails;
     /// release builds abort on a panic).
     fn spawn(
@@ -848,16 +854,37 @@ impl EncoderThread {
         mut segments: Option<Segments>,
     ) -> Result<Self, RenderError> {
         let (sender, receiver) = std::sync::mpsc::sync_channel::<MappedFrame>(Self::QUEUE);
+        let installed = encoder.settings().codec == bae_media::VideoCodec::Installed;
+        let finish_movie = installed.then(|| Arc::new(AtomicBool::new(false)));
+        let finish = finish_movie.clone();
         let handle = std::thread::Builder::new()
             .name("bae-render.encode".into())
             .spawn(move || {
                 let mut copy = Duration::ZERO;
                 let mut written: Option<bae_media::EncodeOutput> = None;
+                let borrow_rows = cfg!(target_os = "macos") || installed;
                 for (index, mapped) in receiver.iter().enumerate() {
                     // A full movie segment: the frame starts the next file.
                     if let Some(next) = segments.as_mut().and_then(|s| s.next_after(&*encoder)) {
-                        let full = std::mem::replace(&mut encoder, next?);
-                        let done = full.finish().map_err(media_error)?;
+                        let next = match next {
+                            Ok(next) => next,
+                            Err(error) => {
+                                if installed {
+                                    encoder.abort();
+                                }
+                                return Err(error);
+                            }
+                        };
+                        let full = std::mem::replace(&mut encoder, next);
+                        let done = match full.finish() {
+                            Ok(done) => done,
+                            Err(error) => {
+                                if installed {
+                                    encoder.abort();
+                                }
+                                return Err(media_error(error));
+                            }
+                        };
                         written = Some(merged(written, done));
                     }
                     // The audio leads the video it accompanies (#793).
@@ -865,13 +892,20 @@ impl EncoderThread {
                         Some(track) => track.push_ahead_of(index, &mut *encoder),
                         None => Ok(()),
                     }
-                    .and_then(|()| mapped.write_to(&mut *encoder))
+                    .and_then(|()| mapped.write_to(&mut *encoder, borrow_rows))
                     .map(|elapsed| copy += elapsed);
                     if let Err(error) = pushed {
-                        // Wait for the frames before this one; keep them.
-                        let _ = encoder.finish();
+                        if installed {
+                            encoder.abort();
+                        } else {
+                            let _ = encoder.finish();
+                        }
                         return Err(error);
                     }
+                }
+                if finish.is_some_and(|ok| !ok.load(std::sync::atomic::Ordering::Acquire)) {
+                    encoder.abort();
+                    return Err(RenderError::Canceled);
                 }
                 let output = merged(written, encoder.finish().map_err(media_error)?);
                 Ok(EncoderOutput { output, copy })
@@ -879,6 +913,7 @@ impl EncoderThread {
             .map_err(|e| RenderError::Other(format!("cannot start the encoder thread: {e}")))?;
         Ok(Self {
             sender: Some(sender),
+            finish_movie,
             handle: Some(handle),
         })
     }
@@ -900,12 +935,14 @@ impl EncoderThread {
 
     /// Waits for every queued frame to be written.
     pub(crate) fn finish(mut self) -> Result<EncoderOutput, RenderError> {
+        if let Some(ok) = &self.finish_movie {
+            ok.store(true, std::sync::atomic::Ordering::Release);
+        }
         self.sender = None;
         self.join()
     }
 
-    /// Stops after an error: waits for the queued frames, keeps what was
-    /// written.
+    /// Stops after an error. An installed writer aborts the current file.
     pub(crate) fn close(mut self) {
         self.sender = None;
         let _ = self.join();
@@ -933,6 +970,20 @@ impl Drop for EncoderThread {
 }
 
 // ---- output settings ----------------------------------------------------------
+
+/// Position in the immutable list published by the startup scan. Templates
+/// store the full module ID, never this process-local position.
+#[cfg(feature = "media")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WriterKey(u32);
+
+#[cfg(feature = "media")]
+impl WriterKey {
+    /// The module selected in the output format menu.
+    pub fn writer(self) -> &'static dyn bae_media::export::MovieWriter {
+        &*bae_media::MediaEncoders::writers()[self.0 as usize]
+    }
+}
 
 /// Output format of an export.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -989,6 +1040,9 @@ pub enum ExportFormat {
     QuickTimeAnimation,
     /// A single, silent GIF89a animation.
     Gif,
+    /// Explicitly selected movie module, independent of the file extension.
+    #[cfg(feature = "media")]
+    Installed(WriterKey),
 }
 
 /// The quality JPEG files are written with when none is given.
@@ -1025,7 +1079,15 @@ impl ExportFormat {
         "mp3",
     ];
 
-    /// From a name in [`Self::NAMES`] or a file extension.
+    /// Installed movies in the output format menu.
+    #[cfg(feature = "media")]
+    pub fn writers() -> impl Iterator<Item = Self> {
+        (0..)
+            .zip(bae_media::MediaEncoders::writers())
+            .map(|(index, _)| Self::Installed(WriterKey(index)))
+    }
+
+    /// Only built-in names and extensions. An installed writer requires explicit selection.
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "wav" => Self::Wav,
@@ -1063,7 +1125,7 @@ impl ExportFormat {
         Self::parse(&ext)
     }
 
-    /// The name in [`Self::NAMES`].
+    /// The built-in name or persistent module ID.
     pub fn name(self) -> &'static str {
         match self {
             Self::Wav => "wav",
@@ -1091,6 +1153,8 @@ impl ExportFormat {
             Self::ProRes4444Xq => "prores4444-xq",
             Self::QuickTimeAnimation => "mov-animation",
             Self::Gif => "gif",
+            #[cfg(feature = "media")]
+            Self::Installed(key) => key.writer().id(),
         }
     }
 
@@ -1118,6 +1182,8 @@ impl ExportFormat {
             | Self::QuickTimeHevc
             | Self::QuickTimeAnimation => "mov",
             Self::Gif => "gif",
+            #[cfg(feature = "media")]
+            Self::Installed(key) => key.writer().extension(),
         }
     }
 
@@ -1128,6 +1194,8 @@ impl ExportFormat {
         match self {
             #[cfg(feature = "media")]
             Self::QuickTimeHevc => bae_media::VideoCodec::Hevc.supports_alpha(),
+            #[cfg(feature = "media")]
+            Self::Installed(key) => key.writer().carries_alpha(),
             // Without the media feature nothing writes movies.
             #[cfg(not(feature = "media"))]
             Self::QuickTimeHevc => false,
@@ -1170,9 +1238,22 @@ impl ExportFormat {
             || self.is_prores() && !cfg!(target_os = "macos")
     }
 
-    /// The output module writes a QuickTime container.
+    /// The built-in QuickTime options apply to this format.
     pub fn is_quicktime(self) -> bool {
+        #[cfg(feature = "media")]
+        if matches!(self, Self::Installed(_)) {
+            return false;
+        }
         self.extension() == "mov"
+    }
+
+    /// Whether a configured audio track can be sent to this output.
+    pub fn carries_audio(self) -> bool {
+        #[cfg(feature = "media")]
+        if matches!(self, Self::Installed(_)) {
+            return false;
+        }
+        !self.is_image() && self != Self::Gif
     }
 
     /// GIF palette dither and play count, shared by CLI, templates and the menu.
@@ -1564,6 +1645,8 @@ pub struct ExportSettings {
     pub grid: Option<crate::DisplayGrid>,
     /// Format.
     pub format: ExportFormat,
+    /// Private flattened data for the selected movie module.
+    pub writer_options: Vec<u8>,
     /// Output file; for sequences a pattern whose first run of `#` in the file
     /// name is the frame number (`out_####.png`, AE's `out_[####].png`), else
     /// `_####` is added.
@@ -1776,6 +1859,7 @@ impl ExportSettings {
     pub fn new(format: ExportFormat, path: impl Into<PathBuf>) -> Self {
         Self {
             format,
+            writer_options: Vec::new(),
             path: path.into(),
             compression: None,
             bits: None,
@@ -2012,6 +2096,7 @@ fn encode_settings(
     };
     let format = settings.format;
     let codec = match format {
+        ExportFormat::Installed(_) => VideoCodec::Installed,
         ExportFormat::Wav | ExportFormat::Aiff | ExportFormat::Mp3 | ExportFormat::M4a => {
             return Err(RenderError::Other("audio only".into()));
         }
@@ -2075,6 +2160,12 @@ fn encode_settings(
         }
     };
     let mut encode = EncodeSettings::new(path, codec, size[0], size[1], rate);
+    if let ExportFormat::Installed(key) = format {
+        encode.writer = Some(Box::new(bae_media::export::WriterSettings {
+            id: key.writer().id().into(),
+            options: settings.writer_options.clone(),
+        }));
+    }
     encode.hardware_prores = settings.hardware_prores;
     match (format, level) {
         (ExportFormat::Png, Some(level)) => {
@@ -2261,7 +2352,10 @@ impl Sink {
             };
             let mut encode =
                 encode_settings(settings, float_project, &path, size, job.rate, first)?;
-            if settings.format == ExportFormat::Gif {
+            if matches!(
+                settings.format,
+                ExportFormat::Gif | ExportFormat::Installed(_)
+            ) {
                 encode.frames = Some(job.times.len() as u64);
             }
             if settings.format.is_image() {
@@ -2276,10 +2370,7 @@ impl Sink {
                 encode.frames = Some(job.times.len() as u64);
             }
             let output = settings.audio.output;
-            let audio = if settings.format.is_image()
-                || settings.format == ExportFormat::Gif
-                || output == AudioOutput::Off
-            {
+            let audio = if !settings.format.carries_audio() || output == AudioOutput::Off {
                 None
             } else {
                 // On: a silent track when the comp has no audio.
@@ -3558,6 +3649,205 @@ fn export_continuous(
         stopped,
         no_constant_bit_rate: written.no_constant_bit_rate,
     })
+}
+
+#[cfg(all(test, feature = "media"))]
+mod writer_tests {
+    use super::*;
+    use bae_media::{
+        AlphaMode, CpuFrame, EncodeOutput, EncodeSettings, Encoder, MediaError, PixelFormat,
+        VideoCodec,
+    };
+
+    struct Borrowed {
+        settings: EncodeSettings,
+        frames: u64,
+        fail: bool,
+        end: std::sync::mpsc::Sender<&'static str>,
+    }
+
+    impl Encoder for Borrowed {
+        fn settings(&self) -> &EncodeSettings {
+            &self.settings
+        }
+
+        fn push_mapped_rows(
+            &mut self,
+            format: PixelFormat,
+            alpha: AlphaMode,
+            size: [u32; 2],
+            stride: usize,
+            bytes: &[u8],
+        ) -> Result<bool, MediaError> {
+            assert_eq!(format, PixelFormat::Rgba8);
+            assert_eq!(alpha, AlphaMode::Straight);
+            assert_eq!((size, stride), ([3, 2], 256));
+            assert_eq!(bytes[11], 37);
+            assert_eq!(bytes[stride], 19);
+            if self.fail {
+                return Err(MediaError::Unsupported("rejected frame".into()));
+            }
+            self.frames += 1;
+            Ok(true)
+        }
+
+        fn push_frame(&mut self, _: &CpuFrame) -> Result<(), MediaError> {
+            panic!("a second, tightly packed frame was allocated")
+        }
+
+        fn frames_written(&self) -> u64 {
+            self.frames
+        }
+
+        fn finish(self: Box<Self>) -> Result<EncodeOutput, MediaError> {
+            self.end.send("finish").unwrap();
+            Ok(EncodeOutput {
+                frames: self.frames,
+                ..Default::default()
+            })
+        }
+
+        fn abort(self: Box<Self>) {
+            self.end.send("abort").unwrap();
+        }
+    }
+
+    fn writer(
+        codec: VideoCodec,
+        fail: bool,
+    ) -> (EncoderThread, std::sync::mpsc::Receiver<&'static str>) {
+        let (end, result) = std::sync::mpsc::channel();
+        let encoder = Borrowed {
+            settings: EncodeSettings::new("test.mov", codec, 3, 2, bae_model::FrameRate::FPS_24),
+            frames: 0,
+            fail,
+            end,
+        };
+        (
+            EncoderThread::spawn(Box::new(encoder), None, None).unwrap(),
+            result,
+        )
+    }
+
+    #[test]
+    fn installed_movie_writer_aborts_on_render_error_but_not_on_stop() {
+        let (thread, end) = writer(VideoCodec::Installed, false);
+        thread.close();
+        assert_eq!(end.try_recv().unwrap(), "abort");
+
+        let (thread, end) = writer(VideoCodec::Installed, false);
+        drop(thread);
+        assert_eq!(end.try_recv().unwrap(), "abort");
+
+        // A normal drain (including Stop) still asks the writer to finish.
+        let (thread, end) = writer(VideoCodec::Installed, false);
+        thread.finish().unwrap();
+        assert_eq!(end.try_recv().unwrap(), "finish");
+
+        let (thread, end) = writer(VideoCodec::Animation, false);
+        thread.close();
+        assert_eq!(end.try_recv().unwrap(), "finish");
+    }
+
+    fn padded_frame() -> Option<(MappedFrame, std::sync::mpsc::Receiver<Staging>)> {
+        let gpu = bae_gpu::testing::shared_context()?;
+        let buffer = gpu.device().create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 512,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut rows = [0; 512];
+        rows[11] = 37;
+        rows[256] = 19;
+        gpu.queue().write_buffer(&buffer, 0, &rows);
+        gpu.queue().submit([]);
+        let (mapped, ready) = std::sync::mpsc::channel();
+        buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+            mapped.send(result).unwrap()
+        });
+        gpu.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        ready.try_recv().unwrap().unwrap();
+        let (recycle, returned) = std::sync::mpsc::channel();
+        let frame = MappedFrame {
+            staging: Some(Staging { buffer, size: 512 }),
+            recycle,
+            padded_bytes_per_row: 256,
+            width: 3,
+            height: 2,
+            format: ReadbackFormat::Rgba8,
+            alpha: OutputAlpha::Straight,
+            tag: 0,
+            wait: Duration::ZERO,
+        };
+        Some((frame, returned))
+    }
+
+    #[test]
+    fn installed_movie_writer_aborts_when_the_next_segment_cannot_open() {
+        let Some((frame, returned)) = padded_frame() else {
+            return;
+        };
+        let mut settings = EncodeSettings::new(
+            "test.mov",
+            VideoCodec::Installed,
+            3,
+            2,
+            bae_model::FrameRate::FPS_24,
+        );
+        settings.writer = Some(Box::new(bae_media::export::WriterSettings {
+            id: "absent".into(),
+            options: vec![],
+        }));
+        let segments = Segments {
+            limit: 0,
+            encoders: bae_media::MediaEncoders::from_formats([]),
+            settings: settings.clone(),
+            next: 2,
+        };
+        let (end, result) = std::sync::mpsc::channel();
+        let encoder = Borrowed {
+            settings,
+            frames: 1,
+            fail: false,
+            end,
+        };
+        let mut thread = EncoderThread::spawn(Box::new(encoder), None, Some(segments)).unwrap();
+        thread.push(frame).unwrap();
+        assert!(thread.finish().is_err());
+        assert_eq!(result.try_recv().unwrap(), "abort");
+        assert_eq!(returned.try_recv().unwrap().size, 512);
+    }
+
+    #[test]
+    fn installed_movie_writer_aborts_on_rejected_frame_even_during_drain() {
+        let Some((frame, returned)) = padded_frame() else {
+            return;
+        };
+        let (mut thread, end) = writer(VideoCodec::Installed, true);
+        thread.push(frame).unwrap();
+        assert!(
+            matches!(thread.finish(), Err(RenderError::Other(text)) if text.contains("rejected frame"))
+        );
+        assert_eq!(end.try_recv().unwrap(), "abort");
+        assert_eq!(returned.try_recv().unwrap().size, 512);
+    }
+
+    #[test]
+    fn installed_movie_writer_borrows_and_returns_padded_gpu_rows() {
+        let Some((frame, returned)) = padded_frame() else {
+            return;
+        };
+        let (mut thread, end) = writer(VideoCodec::Installed, false);
+        thread.push(frame).unwrap();
+        let result = thread.finish().unwrap();
+        assert_eq!(result.output.frames, 1);
+        assert_eq!(end.try_recv().unwrap(), "finish");
+        assert_eq!(result.copy, Duration::ZERO);
+        assert_eq!(returned.try_recv().unwrap().size, 512);
+    }
 }
 
 #[cfg(test)]

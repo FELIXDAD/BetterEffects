@@ -168,7 +168,19 @@ impl Encoder for MovieFile {
             inner,
         } = *self;
         let path = settings.path.clone();
-        let mut output = match inner.finish() {
+        let result = inner.finish().and_then(|output| {
+            if settings.codec == VideoCodec::Installed {
+                // A plugin can return success even when it didn't produce
+                // a movie. Don't replace a good destination with a stub.
+                let metadata = std::fs::symlink_metadata(&written)
+                    .map_err(|error| MediaError::write(&written, error))?;
+                if output.frames == 0 || !metadata.is_file() || metadata.len() == 0 {
+                    return Err(MediaError::write(&written, ErrorKind::InvalidData.into()));
+                }
+            }
+            Ok(output)
+        });
+        let mut output = match result {
             Ok(output) => output,
             // Hours of rendering may be in it: it stays where it is.
             Err(error @ MediaError::Unanswered { .. }) => return Err(error),
@@ -252,6 +264,104 @@ mod tests {
         }
     }
 
+    struct Writer(&'static str);
+
+    impl crate::EncoderFormat for Writer {
+        fn id(&self) -> &str {
+            self.0
+        }
+
+        fn supports(&self, settings: &EncodeSettings) -> bool {
+            settings.path.extension().is_some_and(|ext| ext == "mov")
+        }
+
+        fn create(&self, settings: &EncodeSettings) -> Result<Box<dyn Encoder>, MediaError> {
+            assert_eq!(self.0, "test/second");
+            let choice = settings.writer.as_ref().unwrap();
+            assert_eq!(choice.options[..2], [255, 0]);
+            std::fs::write(&settings.path, &choice.options).unwrap();
+            Ok(Box::new(Fake {
+                settings: settings.clone(),
+                frames: 1,
+                full: choice.options[2] == 1,
+            }))
+        }
+    }
+
+    impl crate::export::MovieWriter for Writer {
+        fn name(&self) -> &str {
+            "Shared name"
+        }
+        fn extension(&self) -> &str {
+            "mov"
+        }
+    }
+
+    #[test]
+    fn installed_movie_writer_uses_the_saved_id_and_protects_the_previous_movie() {
+        use crate::MediaEncoders;
+        use crate::export::WriterSettings;
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shot.mov");
+        std::fs::write(&path, b"old movie").unwrap();
+        let old = || {
+            assert_eq!(std::fs::read(&path).unwrap(), b"old movie");
+            assert_eq!(names(dir.path()), ["shot.mov"]);
+        };
+        let set = MediaEncoders::builtin();
+        let mut settings =
+            EncodeSettings::new(&path, VideoCodec::Animation, 1, 1, FrameRate::FPS_24);
+        let original = serde_json::to_value(&settings).unwrap();
+        assert!(original.get("writer").is_none());
+        assert_eq!(
+            serde_json::from_value::<EncodeSettings>(original).unwrap(),
+            settings
+        );
+        settings.codec = VideoCodec::Installed;
+        assert!(set.create(&settings).is_err());
+        settings.writer = Some(Box::new(WriterSettings {
+            id: "test/second".into(),
+            options: vec![255, 0, 1],
+        }));
+        assert!(set.create(&settings).is_err());
+        MediaEncoders::install_writers(vec![
+            Arc::new(Writer("test/first")),
+            Arc::new(Writer("test/second")),
+            Arc::new(Writer("collision")),
+            Arc::new(Writer("collision")),
+        ]);
+        assert_eq!(MediaEncoders::writers().len(), 2);
+        let stored = serde_json::to_vec(&settings).unwrap();
+        let mut restored: EncodeSettings = serde_json::from_slice(&stored).unwrap();
+        assert_eq!(restored, settings);
+        settings.codec = VideoCodec::Animation;
+        assert!(set.create(&settings).is_err());
+        settings.writer = None;
+        set.create(&settings).unwrap().abort();
+        settings.codec = VideoCodec::Installed;
+        settings.writer = restored.writer.clone();
+        for id in ["missing", "collision"] {
+            settings.writer.as_mut().unwrap().id = id.into();
+            assert!(set.create(&settings).is_err());
+        }
+        assert!(MediaEncoders::from_formats([]).create(&restored).is_err());
+        settings = restored.clone();
+        settings.path.set_extension("bad");
+        assert!(set.create(&settings).is_err());
+        old();
+        assert!(set.create(&restored).unwrap().finish().is_err());
+        old();
+        set.create(&restored).unwrap().abort();
+        old();
+        restored.writer.as_mut().unwrap().options[2] = 2;
+        let out = set.create(&restored).unwrap().finish().unwrap();
+        assert_eq!(out.files, std::slice::from_ref(&path));
+        assert_eq!(std::fs::read(path).unwrap(), [255, 0, 2]);
+        assert_eq!(names(dir.path()), ["shot.mov"]);
+    }
+
     fn start(path: &Path, full: bool) -> Box<dyn Encoder> {
         let settings = EncodeSettings::new(path, VideoCodec::Animation, 1, 1, FrameRate::FPS_30);
         let mut encoder = encoder(&settings, |s| {
@@ -286,6 +396,36 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn installed_movie_writer_cannot_publish_empty_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shot.mov");
+        std::fs::write(&path, b"old movie").unwrap();
+        let settings = EncodeSettings::new(&path, VideoCodec::Installed, 1, 1, FrameRate::FPS_24);
+        for (frames, data) in [(0, b"header".as_slice()), (1, b""), (1, b"missing")] {
+            let movie = encoder(&settings, |s| {
+                assert_ne!(s.path, path);
+                if data != b"missing" {
+                    std::fs::write(&s.path, data).unwrap();
+                }
+                Ok(Box::new(Fake {
+                    settings: s.clone(),
+                    frames,
+                    full: false,
+                }))
+            })
+            .unwrap();
+            let result = movie.finish();
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                b"old movie",
+                "bad movie replaced destination"
+            );
+            assert!(matches!(result, Err(MediaError::Write { path: p, .. }) if p == path));
+            assert_eq!(names(dir.path()), ["shot.mov"]);
+        }
     }
 
     #[test]

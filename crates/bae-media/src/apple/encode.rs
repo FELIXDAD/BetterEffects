@@ -159,6 +159,7 @@ fn movie_codec(settings: &EncodeSettings) -> bool {
         | VideoCodec::Psd
         | VideoCodec::Avi
         | VideoCodec::Png
+        | VideoCodec::Installed
         | VideoCodec::Animation
         | VideoCodec::Gif { .. }
         | VideoCodec::Exr(_)
@@ -973,6 +974,7 @@ fn video_settings(
             | VideoCodec::Psd
             | VideoCodec::Avi
             | VideoCodec::Png
+            | VideoCodec::Installed
             | VideoCodec::Animation
             | VideoCodec::Gif { .. }
             | VideoCodec::Exr(_)

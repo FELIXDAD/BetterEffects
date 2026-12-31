@@ -1,0 +1,267 @@
+//! The RGB movie sequence recorded with B3ow in AE 26.2.1. All callbacks
+//! here run on the plug-in thread. A frame crosses the process boundary once.
+use std::path::Path;
+use std::ptr::{null, null_mut};
+
+use super::{Depth, FileFormat, Formats, Module, WORLD_SLACK, World, ae, file_name};
+use crate::aegp::output::{Spec, restore};
+
+/// A private copy of the output settings and the open sequence in one runner.
+pub struct Movie {
+    module: Module,
+    settings: Option<Spec>,
+    spec: Spec,
+    size: [u32; 2],
+    len: usize,
+    frame: i32,
+    started: bool,
+}
+
+const DEFAULT: i32 = ae::AEIO_Err_USE_DFLT_CALLBACK as _;
+
+fn checked(name: &str, err: i32) -> Result<(), String> {
+    if err == 0 {
+        Ok(())
+    } else {
+        Err(format!("{name} failed ({err})"))
+    }
+}
+
+// Queries and optional cleanup can defer to the host. StartAdding,
+// AddFrame and EndAdding write private data and must succeed themselves.
+macro_rules! query {
+    ($movie:ident, $name:ident $(, $arg:ident = $value:expr)*) => {{
+        if let Some(call) = $movie.module.calls.$name {
+            let _doing = crate::crash::doing(stringify!($name));
+            $(let $arg = $value;)*
+            // SAFETY: this module owns the live spec. The call site supplies
+            // the typed local buffer(s), borrowed only during this call.
+            let err = unsafe { call(&mut $movie.module.basic(), $movie.spec.handle() $(, $arg)*) };
+            if err != DEFAULT {
+                checked(stringify!($name), err)?;
+            }
+        }
+    }};
+}
+
+impl Formats {
+    /// Restore the flat settings, then initialize the render copy. The selected
+    /// module must still match the description obtained during discovery.
+    pub fn begin_movie(
+        &self,
+        format: &FileFormat,
+        path: &Path,
+        size: [u32; 2],
+        fps: i32,
+        options: Vec<u8>,
+    ) -> Result<Movie, String> {
+        let module = self
+            .modules
+            .get(format.index)
+            .filter(|m| &m.format == format)
+            .ok_or("no such AEIO writer")?;
+        let len = format
+            .movie
+            .and_then(|m| m.argb_bytes(size))
+            .filter(|_| fps > 0)
+            .ok_or("invalid AEIO movie dimensions or rate")?;
+        let (path, wide) = file_name(path)?;
+        let dims = size.map(|v| v as i32);
+        let mut movie = Movie {
+            module: module.clone(),
+            settings: None,
+            spec: Spec::new(path, dims, fps, restore(options)),
+            size,
+            len,
+            frame: 0,
+            started: false,
+        };
+        movie.init()?;
+        query!(movie, AEIO_SetOutputFile, path = wide.as_ptr());
+        query!(movie, AEIO_OutputInfoChanged);
+        if let Some(flatten) = module.calls.AEIO_GetFlatOutputOptions {
+            let mut flat = null_mut();
+            let err = {
+                let _doing = crate::crash::doing("AEIO_GetFlatOutputOptions");
+                // SAFETY: the module returns an independent handle for the
+                // render copy. It remains opaque and lives in this process.
+                unsafe { flatten(&mut module.basic(), movie.spec.handle(), &mut flat) }
+            };
+            if err != DEFAULT {
+                checked("AEIO_GetFlatOutputOptions", err)?;
+                if !flat.is_null() && flat.cast() == movie.spec.options() {
+                    return Err("AEIO_GetFlatOutputOptions reused live options".into());
+                }
+                let render = Spec::new(path, dims, fps, flat.cast());
+                movie.settings = Some(std::mem::replace(&mut movie.spec, render));
+                movie.init()?;
+            }
+        }
+        let start = module
+            .calls
+            .AEIO_StartAdding
+            .ok_or("missing AEIO_StartAdding")?;
+        {
+            let _doing = crate::crash::doing("AEIO_StartAdding");
+            // SAFETY: the output and options stay live through EndAdding.
+            let err = unsafe { start(&mut module.basic(), movie.spec.handle(), 0) };
+            checked("AEIO_StartAdding", err)?;
+        }
+        movie.started = true;
+        movie.suffix()?;
+        Ok(movie)
+    }
+}
+
+impl Movie {
+    fn init(&self) -> Result<(), String> {
+        let mut interacted = 0;
+        query!(self, AEIO_InitOutputSpec, flag = &mut interacted);
+        Ok(())
+    }
+
+    fn sizes(&self) -> Result<(), String> {
+        let (mut free, mut used) = (0, 0);
+        query!(self, AEIO_GetSizes, space = &mut free, length = &mut used);
+        Ok(())
+    }
+
+    fn info(&self) -> Result<(), String> {
+        // SAFETY: the verbiage is a group of plain character arrays.
+        let mut info: ae::AEIO_Verbiage = unsafe { std::mem::zeroed() };
+        query!(self, AEIO_GetOutputInfo, text = &mut info);
+        Ok(())
+    }
+
+    fn suffix(&self) -> Result<(), String> {
+        let mut suffix = [0; 1024];
+        query!(self, AEIO_GetOutputSuffix, buf = suffix.as_mut_ptr());
+        Ok(())
+    }
+
+    /// Append exactly one frame. A rejected frame poisons this sequence.
+    pub fn append(&mut self, mapping: &mut [u8]) -> Result<(), String> {
+        if self.frame < 0 {
+            return Err("AEIO movie already failed".into());
+        }
+        let index = std::mem::replace(&mut self.frame, -1);
+        if mapping.len() < self.len + WORLD_SLACK {
+            return Err("short AEIO output frame".into());
+        }
+        if index != 0 {
+            self.sizes()?;
+        }
+        self.sizes()?;
+        const RGB: i32 = ae::AEIO_SupportedDepthFlags_DEPTH_24 as _;
+        let mut depths = RGB;
+        query!(self, AEIO_GetDepths, bits = &mut depths);
+        if depths & RGB == 0 {
+            return Err("AEIO writer does not support 24-bit RGB".into());
+        }
+        let world = World {
+            width: self.size[0],
+            height: self.size[1],
+            depth: Depth::Eight,
+            origin: [0; 2],
+            pixels: &mut mapping[..self.len],
+        }
+        .layer();
+        let mut interrupt = ae::AEIO_InterruptFuncs {
+            refcon: null_mut(),
+            abort0: Some(super::keep_reading),
+            progress0: Some(super::progress),
+        };
+        let add = self
+            .module
+            .calls
+            .AEIO_AddFrame
+            .ok_or("missing AEIO_AddFrame")?;
+        {
+            let _doing = crate::crash::doing("AEIO_AddFrame");
+            // SAFETY: one uncompressed full frame in the checked shared
+            // mapping. Neither the world nor the interrupt hooks escape.
+            let err = unsafe {
+                add(
+                    &mut self.module.basic(),
+                    self.spec.handle(),
+                    index,
+                    1,
+                    &world,
+                    null(),
+                    0,
+                    &mut interrupt,
+                )
+            };
+            checked("AEIO_AddFrame", err)?;
+        }
+        self.sizes()?;
+        self.info()?;
+        self.frame = index.checked_add(1).ok_or("too many AEIO frames")?;
+        Ok(())
+    }
+
+    fn end(&mut self) -> Result<(), String> {
+        self.started = false;
+        let end = self
+            .module
+            .calls
+            .AEIO_EndAdding
+            .ok_or("missing AEIO_EndAdding")?;
+        let _doing = crate::crash::doing("AEIO_EndAdding");
+        // SAFETY: called once per successful StartAdding on the same spec.
+        let err = unsafe { end(&mut self.module.basic(), self.spec.handle(), 0) };
+        checked("AEIO_EndAdding", err)
+    }
+
+    fn flush(&mut self) -> Result<(), String> {
+        // The callback table belongs to this movie. Take the slot before
+        // calling, so a failed cleanup is never retried during Drop.
+        let Some(flush) = self.module.calls.AEIO_Flush.take() else {
+            return Ok(());
+        };
+        let _doing = crate::crash::doing("AEIO_Flush");
+        // SAFETY: the module's output spec is still live after EndAdding.
+        let err = unsafe { flush(&mut self.module.basic(), self.spec.handle()) };
+        if err == DEFAULT {
+            Ok(())
+        } else {
+            checked("AEIO_Flush", err)
+        }
+    }
+
+    /// Finish the stream and give the module a chance to clean up its state.
+    pub fn finish(mut self) -> Result<(), String> {
+        if self.frame <= 0 {
+            return Err("no complete AEIO movie".into());
+        }
+        self.suffix()?;
+        self.sizes()?;
+        self.info()?;
+        self.sizes()?;
+        self.end()?;
+        self.suffix()?;
+        self.flush()
+    }
+}
+
+impl Drop for Movie {
+    fn drop(&mut self) {
+        if self.started {
+            let _ = self.end();
+        }
+        // Also clean up interrupted exports and partially initialized specs.
+        // Preserve the first failure if this was the error path.
+        if let Err(e) = self.flush() {
+            crate::eprintln!("bae-aex-runner: {e} during cleanup");
+        }
+        if let Some(dispose) = self.module.calls.AEIO_DisposeOutputOptions {
+            for spec in std::iter::once(&self.spec).chain(self.settings.as_ref()) {
+                if let Some(handle) = spec.live_options() {
+                    let _doing = crate::crash::doing("AEIO_DisposeOutputOptions");
+                    // SAFETY: one final callback per independent option handle.
+                    unsafe { dispose(&mut self.module.basic(), handle) };
+                }
+            }
+        }
+    }
+}

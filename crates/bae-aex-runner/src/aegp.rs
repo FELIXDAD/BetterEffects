@@ -25,7 +25,7 @@ use crate::host::{Call, OtherEffect, When, call, running, unsupported};
 /// Suites AE always has whose functions the runner does not give yet:
 /// plug-ins get them, and every function says which one was called (its
 /// slot in the suite) and fails, so a log shows what to implement next.
-const STUBBED_SUITES: [&[u8]; 35] = [
+const STUBBED_SUITES: [&[u8]; 37] = [
     b"AEGP Stream Suite\0",
     b"AEGP Keyframe Suite\0",
     b"AEGP Dynamic Stream Suite\0",
@@ -61,13 +61,15 @@ const STUBBED_SUITES: [&[u8]; 35] = [
     b"AEGP Output Module Suite\0",
     b"AEGP File Import Manager Suite\0",
     b"AEGP Render Asyc Manager Suite\0",
+    b"AEGP IO In Suite\0",
+    b"AEGP IO Out Suite\0",
 ];
 
 /// Function slots of a stubbed suite (more than any of them has).
 pub(crate) const STUB_SLOTS: usize = 64;
 /// Tables for suites AE has that the runner does not: a plug-in gets them as
 /// in AE, and is told when it calls one of their functions.
-const SPARE_TABLES: usize = 9;
+const SPARE_TABLES: usize = 8;
 
 /// A suite function slot. Stubs read the first eight integer arguments
 /// (registers or stack slots of the call; those a caller did not pass are
@@ -487,6 +489,7 @@ static STUB_TABLES: [[Stub; STUB_SLOTS]; STUBBED_SUITES.len() + SPARE_TABLES] = 
     stub_table!(41; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
     stub_table!(42; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
     stub_table!(43; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
+    stub_table!(44; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
 ];
 
 /// The plug-in's out value `out`, emptied: a function that refuses gives no handle, nor
@@ -1051,6 +1054,7 @@ mod footage;
 mod hash;
 mod idle;
 mod idle_effects;
+pub(crate) mod input;
 mod item_sound;
 mod items;
 mod iterate;
@@ -1064,6 +1068,7 @@ mod markers;
 mod masks;
 mod math;
 mod menus;
+pub(crate) mod output;
 mod panels;
 mod pictures;
 mod places;
@@ -1151,9 +1156,11 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         }
         n if n == ae::kAEGPUtilitySuite => utility_suite(version)?,
         n if n == ae::kAEGPRegisterSuite && (6..=8).contains(&version) => {
-            stub_pointer(&register::REGISTER_SUITE5)
+            stub_pointer(register::suite(version))
         }
         n if n == ae::kAEGPFIMSuite => register::import_suite(version)?,
+        b"AEGP IO In Suite\0" => input::suite(version)?,
+        b"AEGP IO Out Suite\0" if version == 9 => output::suite(version)?,
         n if n == ae::kAEGPCommandSuite && v(ae::kAEGPCommandSuiteVersion1) => {
             stub_pointer(&menus::SUITE1)
         }

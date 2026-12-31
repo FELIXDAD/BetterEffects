@@ -179,6 +179,7 @@ pub fn stay(
         Ok(()) => Reply::Stays(Stays {
             idle: effect.is_none() && aegp::has_idle_hooks(),
             commands: aegp::commands(),
+            formats: Some(crate::aeio::registered().descriptions()),
         }),
         Err(e) => Reply::Failed(e),
     };

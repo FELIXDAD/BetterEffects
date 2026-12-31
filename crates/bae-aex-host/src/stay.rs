@@ -71,6 +71,37 @@ pub struct MenuCommand {
     pub checked: bool,
 }
 
+/// File formats in registration order. No addresses from the registering process.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileFormat {
+    /// Zero-based index among the modules kept from this plug-in.
+    #[serde(default)]
+    pub index: usize,
+    /// The module's four-byte ID. Multiple modules can share one.
+    pub signature: i32,
+    /// The plug-in's name for this format.
+    pub name: String,
+    /// Lowercase input suffixes without a dot.
+    pub extensions: Vec<String>,
+    /// The output suffix, if any.
+    pub creates: Option<String>,
+    /// An installed file writer with the callbacks for a sequence of frames.
+    /// Older caches only know the suffix and cannot authorize a movie export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movie: Option<MovieOutput>,
+    /// The two words of module capabilities, preserved separately.
+    pub flags: [u32; 2],
+}
+
+/// Plain registration data. The function pointers stay in the runner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovieOutput {
+    /// Width and height limits as declared by the module.
+    pub max_size: [i32; 2],
+    /// The module registered a format-options callback.
+    pub dialog: bool,
+}
+
 /// What a general plug-in asked for when it was started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
@@ -78,6 +109,9 @@ pub struct Stays {
     pub idle: bool,
     /// Its commands in the menus.
     pub commands: Vec<MenuCommand>,
+    /// None in the cache from before runners reported file formats.
+    #[serde(default)]
+    pub formats: Option<Vec<FileFormat>>,
 }
 
 /// What BAE does for one of them, on a thread of its own.
@@ -220,5 +254,32 @@ fn said_by(
             tracing::debug!("a plug-in that stays said {other:?}");
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MovieOutput;
+    use crate::ipc::Depth;
+
+    #[test]
+    fn output_dimensions_are_checked_before_allocating_a_world() {
+        let mut movie = MovieOutput {
+            max_size: [256, 128],
+            dialog: false,
+        };
+        for [w, h] in [[1, 1], [64, 34], [65, 33], [256, 128]] {
+            assert_eq!(
+                movie.argb_bytes([w, h]),
+                Some(Depth::Eight.world_bytes(w, h))
+            );
+        }
+        for size in [[0, 1], [1, 0], [1, 129], [257, 1], [u32::MAX, 1]] {
+            assert_eq!(movie.argb_bytes(size), None);
+        }
+        movie.max_size = [0; 2];
+        assert_eq!(movie.argb_bytes([1, 33]), Some(64 * 33));
+        assert_eq!(movie.argb_bytes([16384, 32768]), None);
+        assert_eq!(movie.argb_bytes([u32::MAX, 1]), None);
     }
 }
