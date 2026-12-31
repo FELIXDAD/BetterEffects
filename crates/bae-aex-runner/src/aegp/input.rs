@@ -19,6 +19,8 @@ struct State {
     path: String,
     options: usize,
     sound: Sound,
+    color: bae_aex_host::ipc::FileColor,
+    assigned: Option<Vec<u8>>,
     // Keep an omitted field distinct from a reader explicitly writing zero.
     size: Option<[i32; 2]>,
     depth: Option<i16>,
@@ -74,6 +76,16 @@ impl Spec {
 
     pub(crate) fn handle(&self) -> Handle {
         self.0 as Handle
+    }
+
+    pub(crate) fn take_color(&self) -> bae_aex_host::ipc::FileColor {
+        let mut specs = live();
+        let state = specs.get_mut(&self.0).unwrap();
+        let mut color = std::mem::take(&mut state.color);
+        if let Some(assigned) = state.assigned.take() {
+            color.icc = assigned;
+        }
+        color
     }
 
     pub(crate) fn info(&self) -> FileInfo {
@@ -326,6 +338,82 @@ unsafe extern "C" fn set_drop_frame(h: Handle, value: u8) -> Err {
     update(h, |s| s.drop_frame = Some(u8::from(value != 0)))
 }
 
+unsafe extern "C" fn embedded(
+    h: Handle,
+    profile: ae::AEGP_ConstColorProfileP,
+    desc: *const u16,
+) -> Err {
+    if profile.is_null() == desc.is_null() {
+        return bad();
+    }
+    if profile.is_null() {
+        // SAFETY: the module lends a terminated UTF-16 description.
+        let Some(name) = (unsafe { super::idle::name(desc.cast(), true) }) else {
+            return bad();
+        };
+        if name.is_empty() {
+            return bad();
+        }
+        update(h, |s| {
+            s.color.icc.clear();
+            s.color.description = Some(name);
+        })
+    } else {
+        let Some(bytes) = super::profiles::copy_rgb(profile) else {
+            return bad();
+        };
+        update(h, |s| {
+            s.color.icc = bytes;
+            s.color.description = None;
+        })
+    }
+}
+
+unsafe extern "C" fn assigned(h: Handle, profile: ae::AEGP_ConstColorProfileP) -> Err {
+    let Some(bytes) = super::profiles::copy_rgb(profile) else {
+        return bad();
+    };
+    update(h, |s| s.assigned = Some(bytes))
+}
+
+fn set_codes(h: Handle, codes: [i32; 4], model: [i32; 3]) -> Err {
+    if !codes.iter().all(|&c| (0..=255).contains(&c))
+        || codes[3] > 1
+        || !(1..=32).contains(&model[0])
+    {
+        return bad();
+    }
+    update(h, |s| {
+        s.color.codes = Some(codes.map(|c| c as u8));
+        s.color.model = Some(model);
+    })
+}
+
+unsafe extern "C" fn cicp(
+    h: Handle,
+    p: i32,
+    t: i32,
+    m: i32,
+    full: i32,
+    depth: i32,
+    rgb: u8,
+) -> Err {
+    set_codes(h, [p, t, m, full], [depth, i32::from(rgb != 0), 0])
+}
+
+unsafe extern "C" fn cicp2(
+    h: Handle,
+    p: i32,
+    t: i32,
+    m: i32,
+    full: i32,
+    depth: i32,
+    model: i32,
+    colorimetry: i32,
+) -> Err {
+    set_codes(h, [p, t, m, full], [depth, model, colorimetry])
+}
+
 unsafe extern "C" fn still_rate(h: Handle, value: i32) -> Err {
     if value < 0 {
         return bad();
@@ -357,6 +445,10 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_ClearInSpecNativeStartTime",clear_start),
         f!("AEGP_GetInSpecNativeDisplayDropFrame",drop_frame,*mut ae::A_Boolean),
         f!("AEGP_SetInSpecNativeDisplayDropFrame",set_drop_frame,ae::A_Boolean),
+        f!("AEGP_SetInSpecEmbeddedColorProfile",embedded,ae::AEGP_ConstColorProfileP,*const u16),
+        f!("AEGP_SetInSpecAssignedColorProfile",assigned,ae::AEGP_ConstColorProfileP),
+        f!("AEGP_SetInSpecColorSpaceFromCICP",cicp,i32,i32,i32,i32,i32,u8),
+        f!("AEGP_SetInSpecColorSpaceFromCICP2",cicp2,i32,i32,i32,i32,i32,i32,i32),
         f!("AEGP_SetInSpecStillSequenceNativeFPS", still_rate, i32),
         f!("AEGP_GetInSpecDepth", get_depth, *mut i16),
         f!("AEGP_SetInSpecDepth", depth, i16),

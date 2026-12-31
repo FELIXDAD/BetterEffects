@@ -78,7 +78,23 @@ fn the_reader_can_supply_rgb_and_non_rgb_color_metadata() {
     for tag in ["icc!", "non!", "cic1", "cic2"] {
         let path = dir.path().join(format!("{tag}.b3f"));
         std::fs::write(&path, format!("BAE3{tag}grn!blu!")).unwrap();
-        let (id, _) = runner.open_file(&formats[0], &path).expect("accept color");
+        let (id, _, color) = runner
+            .open_file_with_color(&formats[0], &path)
+            .expect("accept color");
+        match tag {
+            "icc!" | "non!" => {
+                assert_eq!(&color.icc[36..40], b"acsp");
+                assert_eq!(
+                    color.description.as_deref(),
+                    (tag == "non!").then_some("CMYK")
+                );
+            }
+            "cic1" => assert_eq!(color.codes, Some([1, 13, 0, 1])),
+            _ => {
+                assert_eq!(color.codes, Some([9, 16, 9, 0]));
+                assert_eq!(color.model, Some([10, 0, 0]));
+            }
+        }
         runner.close_file(id).unwrap();
     }
 }

@@ -193,6 +193,11 @@ pub trait MediaSource: Send {
     /// Metadata, available immediately after opening.
     fn info(&self) -> &MediaInfo;
 
+    /// A reader that converts a non-RGB source names its native space here.
+    fn source_color_description(&self) -> Option<&str> {
+        None
+    }
+
     /// Preferred rate reported by a still reader for an image sequence only.
     fn native_sequence_rate(&self) -> Option<FrameRate> {
         None

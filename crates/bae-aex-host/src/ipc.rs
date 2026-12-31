@@ -1646,6 +1646,20 @@ pub struct FileAlpha {
     pub kind: u8,
 }
 
+/// Color interpretation delivered once, never with a frame request.
+#[derive(Default, Debug, Serialize, Deserialize)]
+pub struct FileColor {
+    /// Output RGB profile (assigned first, otherwise embedded).
+    #[serde(with = "bae_model::base64_bytes")]
+    pub icc: Vec<u8>,
+    /// Non-RGB native space named by the reader.
+    pub description: Option<String>,
+    /// Source H.273 primaries, transfer, matrix and full-range flag.
+    pub codes: Option<[u8; 4]>,
+    /// Code precision, color model and colorimetry as declared by the reader.
+    pub model: Option<[i32; 3]>,
+}
+
 /// Metadata returned by an AEIO file reader. Keep the original time bases.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileInfo {
@@ -2025,7 +2039,7 @@ pub enum Reply {
     /// The result of file verification, distinct from a failed call.
     Verified(bool),
     /// The process-local input number and its description, never any pointers.
-    OpenedFile(usize, FileInfo),
+    OpenedFile(usize, Box<(FileInfo, FileColor)>),
     /// [`Request::Describe`]: each effect, or why it could not be set up.
     Described(Vec<Result<EffectInfo, String>>),
     /// [`Request::Load`].
@@ -3287,9 +3301,22 @@ impl Runner {
         reader: &FileFormat,
         path: &Path,
     ) -> Result<(usize, FileInfo), RunnerError> {
+        self.open_file_with_color(reader, path)
+            .map(|(id, info, _)| (id, info))
+    }
+
+    /// The full source interpretation, including the independent ICC copy.
+    pub fn open_file_with_color(
+        &mut self,
+        reader: &FileFormat,
+        path: &Path,
+    ) -> Result<(usize, FileInfo, FileColor), RunnerError> {
         let ask = Request::OpenFile(reader.index, reader.signature, path.to_owned());
         match self.exchange(&ask, LOAD_TIMEOUT)? {
-            Reply::OpenedFile(id, info) => Ok((id, info)),
+            Reply::OpenedFile(id, pair) => {
+                let (info, color) = *pair;
+                Ok((id, info, color))
+            }
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
     }

@@ -208,9 +208,9 @@
 接口函数	AEGP Footage Suite	11	AEGP_GetFootageSequenceImportOptions	做了		aegp/footage.rs:338	有	
 接口函数	AEGP Hash Suite	1	AEGP_CreateHashFromPtr	做了		aegp/hash.rs:37	有	
 接口函数	AEGP Hash Suite	1	AEGP_HashMixInPtr	做了		aegp/hash.rs:53	有	
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecOptionsHandle	做了		aegp/input.rs:297	有	量过
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecOptionsHandle	做了		aegp/input.rs:287	有	量过
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecFilePath	做了		aegp/input.rs:279	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecOptionsHandle	做了		aegp/input.rs:309	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecOptionsHandle	做了		aegp/input.rs:299	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecFilePath	做了		aegp/input.rs:291	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecNativeFPS	做了		aegp/input.rs	有	
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecNativeFPS	做了		aegp/input.rs	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecDepth	做了		aegp/input.rs	有	
@@ -218,16 +218,16 @@
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSize	做了		aegp/input.rs	有	
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSize	做了		aegp/input.rs	有	
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecInterlaceLabel	做了		aegp/input.rs	有	
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecInterlaceLabel	做了		aegp/input.rs:167		
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecInterlaceLabel	做了		aegp/input.rs:179		
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecAlphaLabel	做了		aegp/input.rs	有	
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecAlphaLabel	做了		aegp/input.rs:254	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecAlphaLabel	做了		aegp/input.rs:266	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecDuration	做了		aegp/input.rs	有	
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecDuration	做了		aegp/input.rs:243	有	量过
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecDimensions	做了		aegp/input.rs:117	有	
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecDimensions	做了		aegp/input.rs:113	有	量过
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_InSpecGetRationalDimensions	做了		aegp/input.rs:185	有	
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecDuration	做了		aegp/input.rs:255	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecDimensions	做了		aegp/input.rs:129	有	
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecDimensions	做了		aegp/input.rs:125	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_InSpecGetRationalDimensions	做了		aegp/input.rs:197	有	
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecHSF	做了		aegp/input.rs	有	
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecHSF	做了		aegp/input.rs:154		
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecHSF	做了		aegp/input.rs:166		
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSoundRate	做了		aegp/input.rs	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSoundRate	做了		aegp/input.rs	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSoundEncoding	做了		aegp/input.rs	有	量过
@@ -237,16 +237,16 @@
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSoundChannels	做了		aegp/input.rs	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSoundChannels	做了		aegp/input.rs	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_AddAuxExtMap	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecEmbeddedColorProfile	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecAssignedColorProfile	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecEmbeddedColorProfile	做了		aegp/input.rs:341		
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecAssignedColorProfile	做了		aegp/input.rs:372		
 接口函数	AEGP IO In Suite	6 7 8	AEGP_GetInSpecNativeStartTime	做了		aegp/input.rs	有	
-接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecNativeStartTime	做了		aegp/input.rs:311	有	
-接口函数	AEGP IO In Suite	6 7 8	AEGP_ClearInSpecNativeStartTime	做了		aegp/input.rs:321	有	
+接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecNativeStartTime	做了		aegp/input.rs:323	有	
+接口函数	AEGP IO In Suite	6 7 8	AEGP_ClearInSpecNativeStartTime	做了		aegp/input.rs:333	有	
 接口函数	AEGP IO In Suite	6 7 8	AEGP_GetInSpecNativeDisplayDropFrame	做了		aegp/input.rs	有	
-接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecNativeDisplayDropFrame	做了		aegp/input.rs:325	有	
-接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecStillSequenceNativeFPS	一半	读入静帧序列时采用首个文件声明的帧率，未指定就沿用导入偏好。限已支持的八位图像	aegp/input.rs:329	有	
-接口函数	AEGP IO In Suite	7 8	AEGP_SetInSpecColorSpaceFromCICP	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	8	AEGP_SetInSpecColorSpaceFromCICP2	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecNativeDisplayDropFrame	做了		aegp/input.rs:337	有	
+接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecStillSequenceNativeFPS	一半	读入静帧序列时采用首个文件声明的帧率，未指定就沿用导入偏好。限已支持的八位图像	aegp/input.rs:417	有	
+接口函数	AEGP IO In Suite	7 8	AEGP_SetInSpecColorSpaceFromCICP	做了		aegp/input.rs:392		
+接口函数	AEGP IO In Suite	8	AEGP_SetInSpecColorSpaceFromCICP2	做了		aegp/input.rs:404		
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecOptionsHandle	做了		aegp/output.rs:260	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecOptionsHandle	做了		aegp/output.rs:249	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecFilePath	做了		aegp/output.rs:268	有	量过
