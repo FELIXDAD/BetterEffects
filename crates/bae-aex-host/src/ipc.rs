@@ -1813,6 +1813,8 @@ pub enum Request {
     CheckMenuWindow,
     /// The user chose this command ([`MenuCommand::id`]) of a plug-in that stays. No reply.
     Command(i32),
+    /// Progress of a queue the plug-in monitors. No reply.
+    Queue(std::sync::Arc<crate::stay::QueueEvent>),
     /// What the script a plug-in asked to run (a [`Reply::Script`]) gave: its
     /// result as text, or its error.
     ScriptDone {

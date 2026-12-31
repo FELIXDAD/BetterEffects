@@ -163,10 +163,66 @@ fn a_queue_listener_stays_without_an_idle_hook() {
     let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
     let stays = runner.stay(&plugin, 0).unwrap();
     assert!(!stays.idle && stays.commands.is_empty());
+    assert_eq!(stays.monitors, Some(true));
+    assert!(stays.resident());
     let log = folder.path().join("answers.tsv");
     let text = std::fs::read_to_string(&log).unwrap();
     assert_eq!(text.matches("AEGP_RegisterListener\t").count(), 2);
     assert!(text.contains("AEGP_DeregisterListener\tqueue\tstart\t0"));
+    use bae_aex_host::stay::{End, QueueEvent};
+    let (tell, _ended) = channel();
+    let (tx, _commands) = channel();
+    let resident = Resident::new(
+        runner,
+        Bae {
+            ended: tell,
+            commands: tx,
+        },
+    )
+    .unwrap();
+    let target = resident.listener();
+    for event in [
+        QueueEvent::Begin {
+            session: 41,
+            project: "試験.bae".into(),
+            items: vec![93],
+        },
+        QueueEvent::Started(93),
+        QueueEvent::Frame {
+            item: 93,
+            done: 1,
+            total: 1,
+        },
+        QueueEvent::Finished {
+            item: 93,
+            status: End::Done,
+        },
+        QueueEvent::End,
+    ] {
+        target.send(std::sync::Arc::new(event));
+    }
+    until("queue ended", || {
+        std::fs::read_to_string(&log).is_ok_and(|s| s.contains("listener\tfinish\tcallback"))
+    });
+    let text = std::fs::read_to_string(&log).unwrap();
+    let heard: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("listener\t"))
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            "start\tcallback\t0\t41",
+            "item\tcallback\t0\t41 93",
+            "frame\tcallback\t0\t41 93 1",
+            "done\tcallback\t0\t41 93 1",
+            "finish\tcallback\t0\t41"
+        ]
+    );
+    assert!(
+        text.contains("試験.bae") && text.contains("AEGP_GetJobItemID\tqueue\tstart\t0\t0 93"),
+        "{text}"
+    );
 }
 
 /// An effect can offer the same sort of menu item as a general plug-in.

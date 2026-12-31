@@ -1066,6 +1066,7 @@ mod markers;
 mod masks;
 mod math;
 mod menus;
+pub(crate) mod monitor;
 mod panels;
 mod pictures;
 mod places;
@@ -1227,6 +1228,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
         }
         n if n == ae::kAEGPItemSuite => items::suite(version)?,
         n if n == ae::kAEGPRenderQueueSuite => queue::queue_suite(version)?,
+        n if n == ae::kAEGPRenderQueueMonitorSuite && v(1) => (&raw const monitor::SUITE).cast(),
         n if n == ae::kAEGPRQItemSuite => queue::item_suite(version)?,
         n if n == ae::kAEGPOutputModuleSuite => queue::module_suite(version)?,
         n if n == ae::kAEGPFootageSuite => footage::suite(version)?,

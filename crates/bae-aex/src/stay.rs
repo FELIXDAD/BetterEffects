@@ -19,6 +19,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
+pub use bae_aex_host::stay::{End, Listener, QueueEvent};
 pub use bae_aex_host::stay::{Keys, MenuCommand};
 use bae_aex_host::stay::{Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
@@ -78,12 +79,13 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
     };
     let wants = match &known.stays {
         Ok(stays) => {
-            stays.idle
+            stays.resident()
                 || (known.runner != runner
-                    && stays
-                        .formats
-                        .as_ref()
-                        .is_none_or(|formats| !formats.is_empty()))
+                    && (stays.monitors.is_none()
+                        || stays
+                            .formats
+                            .as_ref()
+                            .is_none_or(|formats| !formats.is_empty())))
         }
         Err(why) => why != ADOBES,
     };
@@ -300,6 +302,7 @@ struct Bae {
     residents: Vec<(u64, PathBuf, Option<u32>, Resident)>,
     /// Registry id and first check without a layer or a window.
     usage: BTreeMap<(PathBuf, u32), (String, Option<Instant>)>,
+    listeners: Vec<(u64, Listener)>,
 }
 
 static BAE: Mutex<Bae> = Mutex::new(Bae {
@@ -315,6 +318,7 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
         rests: false,
     },
     residents: Vec::new(),
+    listeners: Vec::new(),
     usage: BTreeMap::new(),
 });
 
@@ -367,6 +371,14 @@ fn count_menus(bae: &Bae) {
     tracing::info!("AE effect menu processes: {count}");
 }
 
+/// Only residents already present at the start receive this batch.
+pub fn listeners() -> Vec<Listener> {
+    BAE.lock()
+        .listeners
+        .iter()
+        .map(|(_, l)| l.clone())
+        .collect()
+}
 /// BAE's window is there.
 static THERE: Condvar = Condvar::new();
 /// There are plug-ins that stay, or that may: they want to know what [`tell`] says.
@@ -487,6 +499,8 @@ fn end_fx_console() {
         let mut bae = BAE.lock();
         let is_it = |(_, path, _, _): &mut (u64, PathBuf, Option<u32>, Resident)| is_replaced(path);
         let gone: Vec<_> = bae.residents.extract_if(.., is_it).collect();
+        bae.listeners
+            .retain(|(n, _)| !gone.iter().any(|(id, ..)| id == n));
         (gone, bae.owner)
     };
     if gone.is_empty() {
@@ -615,7 +629,7 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
         if !is_started(known, runner) {
             return false;
         }
-        if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.idle)) {
+        if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.resident())) {
             probes.push(std::mem::take(path));
             return false;
         }
@@ -684,7 +698,7 @@ impl Starts {
         // What one opens that stays is for the user. (Of those not known yet most do not.)
         let known = command.is_some()
             || (kept.lock().files.get(&path))
-                .is_some_and(|k| k.stays.as_ref().is_ok_and(|s| s.idle));
+                .is_some_and(|k| k.stays.as_ref().is_ok_and(Stays::resident));
         let started = started(&self.runner_exe, &path, effect, owner, known);
         // A shutdown during an entry script is not a plug-in crash.
         if crate::effect::scripts::closing() {
@@ -703,7 +717,8 @@ impl Starts {
             ),
             Err(e) => tracing::warn!("AE plug-in {name} did not start: {e}"),
         }
-        let stays_on = command.is_some() || stays.as_ref().is_ok_and(|s| s.idle);
+        let monitors = stays.as_ref().is_ok_and(|s| s.monitors == Some(true));
+        let stays_on = command.is_some() || stays.as_ref().is_ok_and(Stays::resident);
         if let Ok(stays) = &stays {
             show(&path, effect, stays.commands.clone());
             if effect.is_some()
@@ -752,6 +767,9 @@ impl Starts {
                 if let Some(id) = command {
                     resident.choose(id);
                 }
+                if monitors {
+                    bae.listeners.push((number, resident.listener()));
+                }
                 bae.residents.push((number, path, effect, resident));
                 if effect.is_some() {
                     count_menus(&bae);
@@ -787,7 +805,7 @@ fn started(
         Ok((stays, runner))
     };
     match start(known) {
-        Ok((stays, runner)) if stays.idle && runner.is_unseen() => {
+        Ok((stays, runner)) if stays.resident() && runner.is_unseen() => {
             drop(runner);
             start(true)
         }
@@ -841,6 +859,7 @@ impl Serves for Host {
         let owner = {
             let mut bae = BAE.lock();
             bae.residents.retain(|(n, ..)| *n != self.number);
+            bae.listeners.retain(|(n, _)| *n != self.number);
             bae.owner
         };
         // (It may have had a window open that BAE's waited for.)
@@ -945,6 +964,7 @@ mod tests {
         };
         let idle = |idle| {
             Ok(Stays {
+                monitors: Some(false),
                 idle,
                 commands: Vec::new(),
                 formats: Some(Vec::new()),
@@ -957,6 +977,13 @@ mod tests {
         // Another BAE: what failed is tried again, what it asks for stays known.
         assert!(is_started(Some(&known(idle(true), (2, 2), 3)), bae));
         assert!(!is_started(Some(&known(idle(false), (2, 2), 0)), bae));
+        // An older scan could not see a listener with no idle hook.
+        let old: Stays =
+            serde_json::from_str(r#"{"idle":false,"commands":[],"formats":[]}"#).unwrap();
+        assert!(is_started(Some(&known(Ok(old), (2, 2), 0)), bae));
+        let mut listener = idle(false).unwrap();
+        listener.monitors = Some(true);
+        assert!(is_started(Some(&known(Ok(listener), bae, 0)), bae));
         // A pre-AEIO cache has no record of the file formats. Probe it once.
         let cached: Stays = serde_json::from_str(r#"{"idle":false,"commands":[]}"#).unwrap();
         assert!(is_started(Some(&known(Ok(cached), (2, 2), 0)), bae));
