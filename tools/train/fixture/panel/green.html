@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><style>body{background:rgb(17,183,94);font:28px sans-serif}</style>
+<body><p>BAE installed panel</p><script>
+const n = Number(localStorage.getItem('opens') || '0')+1;
+localStorage.setItem('opens', String(n));
+document.body.append('Opened '+n+' times');
+</script></body>

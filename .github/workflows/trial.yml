@@ -1,0 +1,89 @@
+{
+  "name": "Isolated update checks and CEP test fixture",
+  "on": {
+    "push": {
+      "branches": [
+        "tmp/train-tools-rc015"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "env": {
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0"
+  },
+  "jobs": {
+    "tools": {
+      "runs-on": "windows-latest",
+      "timeout-minutes": 35,
+      "steps": [
+        {
+          "uses": "actions/checkout@v4",
+          "with": {
+            "persist-credentials": false,
+            "fetch-depth": 1
+          }
+        },
+        {
+          "name": "Build the test panel only",
+          "shell": "bash",
+          "run": "set -euo pipefail\nmkdir -p crates/bae-cep/examples out\ncp tools/train/fixture/make_panel.rs crates/bae-cep/examples/\ncp -r tools/train/fixture/panel out/\ncargo run --locked -p bae-cep --example make_panel --features test-signing\ncp -r plugins/market/duotone out/\ncp tools/windows/{releases_page.py,shipped_scenes.jsx,shipped_shaders.py} out/\n"
+        },
+        {
+          "uses": "actions/checkout@v4",
+          "with": {
+            "ref": "cb5ce61477607495d0d343464214cf97e6571f65",
+            "path": "v12",
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Build only the updater harness against 0.2.12",
+          "shell": "bash",
+          "run": "set -euo pipefail\ncd v12\ntest \"$(git rev-parse HEAD)\" = \"cb5ce61477607495d0d343464214cf97e6571f65\"\nmkdir -p crates/bae-update/examples\ncp ../tools/train/fixture/updater_trial.rs crates/bae-update/examples/\ncargo build --locked -p bae-update --example updater_trial\ncp target/debug/examples/updater_trial.exe ../out/update-12.exe\n"
+        },
+        {
+          "uses": "actions/checkout@v4",
+          "with": {
+            "ref": "84ba2f8b431c850cfdb278078e084c85235d49d4",
+            "path": "v13",
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Build only the updater harness against 0.2.13",
+          "shell": "bash",
+          "run": "set -euo pipefail\ncd v13\ntest \"$(git rev-parse HEAD)\" = \"84ba2f8b431c850cfdb278078e084c85235d49d4\"\nmkdir -p crates/bae-update/examples\ncp ../tools/train/fixture/updater_trial.rs crates/bae-update/examples/\ncargo build --locked -p bae-update --example updater_trial\ncp target/debug/examples/updater_trial.exe ../out/update-13.exe\n"
+        },
+        {
+          "uses": "actions/checkout@v4",
+          "with": {
+            "ref": "6293902b54164057d024ef7569bd9843b9d41b78",
+            "path": "v14",
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Build only the updater harness against 0.2.14",
+          "shell": "bash",
+          "run": "set -euo pipefail\ncd v14\ntest \"$(git rev-parse HEAD)\" = \"6293902b54164057d024ef7569bd9843b9d41b78\"\nmkdir -p crates/bae-update/examples\ncp ../tools/train/fixture/updater_trial.rs crates/bae-update/examples/\ncargo build --locked -p bae-update --example updater_trial\ncp target/debug/examples/updater_trial.exe ../out/update-14.exe\n"
+        },
+        {
+          "shell": "bash",
+          "run": "cd out && find . -type f -print0 | sort -z | xargs -0 sha256sum > ../checksums && mv ../checksums . && cat checksums"
+        },
+        {
+          "uses": "actions/upload-artifact@v4",
+          "with": {
+            "name": "desktop-fixtures",
+            "if-no-files-found": "error",
+            "retention-days": 1,
+            "path": "out/"
+          }
+        }
+      ]
+    }
+  }
+}
