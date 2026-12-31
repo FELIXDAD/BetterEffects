@@ -1,0 +1,57 @@
+name: Twelve cuts in a separate full-duplex relay with original Hub and clients
+on:
+  push:
+    branches: ['tmp/gaps-relay-net-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '2'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+defaults:
+  run:
+    shell: bash
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 70
+      - run: |
+          rustup toolchain install || rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          echo "BAE_HOME=$RUNNER_TEMP/portable" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: formats-endurance-full
+          cache-on-failure: true
+      - run: |
+          set -o pipefail
+          python3 tools/collab_long/linux.py
+          python3 tools/collab_long/patch.py
+          cargo test --locked -p bae-shell --lib --no-run 2>&1 |tee build.log
+          git diff --exit-code -- crates/bae-sync services/bae-hub
+          LONG=1 HUB=1 timeout 4350 cargo test --locked -p bae-shell --lib document::endurance::hour_and_return -- --exact --nocapture >hub.log 2>&1 &
+          job=$!
+          while kill -0 "$job" 2>/dev/null && ! grep -q '^RATIO ' hub.log; do sleep 5; done
+          cp hub.log two.log
+          tail -10 two.log
+          echo "JOB_PID=$job" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relay-two
+          path: two.log
+      - run: |
+          while kill -0 "$JOB_PID" 2>/dev/null && ! grep -q 'test result:' hub.log; do sleep 10; done
+          tail -15 hub.log
+          grep -q '1 passed' hub.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relay-all
+          path: '*.log'
