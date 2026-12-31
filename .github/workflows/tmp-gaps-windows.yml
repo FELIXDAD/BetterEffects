@@ -1,0 +1,67 @@
+name: tmp gaps windows
+on:
+  push:
+    branches: ['tmp/gaps-windows-*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  RUST_BACKTRACE: '1'
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 85
+          persist-credentials: false
+      - run: |
+          mkdir -p out/gaps-work/home out/gaps-work/bae
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Check folder permissions and recovery
+        run: |
+          set -o pipefail
+          failures=0
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          export HOME="$PWD/out/gaps-work/home" BAE_HOME="$PWD/out/gaps-work/bae"
+          test_log() {
+            local name="$1"
+            shift
+            cargo test --locked "$@" --nocapture --test-threads=1 2>&1 |tee "out/$name.log"|tail -32
+          }
+          git switch --detach 20e868e3a8e
+          if test_log red -p bae-shell --lib -- the_toolbar_notes_follow_the_state the_folder_write_warning_lasts_until_the_edit_arrives; then failures=1; fi
+          grep -q 'test result: FAILED' out/red.log || failures=1
+          git switch --detach "$GITHUB_SHA"
+          test_log green -p bae-shell --lib -- the_toolbar_notes_follow_the_state the_folder_write_warning_lasts_until_the_edit_arrives sharing_an_empty_mount_point_makes_nothing_there a_read_only_project_says_so_and_greys_undo || failures=1
+          grep -q 'the_folder_write_warning_lasts_until_the_edit_arrives .* ok' out/green.log || failures=1
+          exit "$failures"
+      - name: Check the real toolbar
+        if: always()
+        run: |
+          set -o pipefail
+          export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
+          export HOME="$PWD/out/gaps-work/home" BAE_HOME="$PWD/out/gaps-work/bae"
+          pip install pillow comtypes
+          cargo build --locked -p bae 2>&1 |tee out/build.log|tail -20
+          python -u tools/windows/folder_warn.py target/debug/bae.exe out/check 2>&1 | tee out/window.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: folder-warning
+          path: |
+            out/*.log
+            out/*.json
+            out/check/*/*.png
+            out/check/*.png
+            out/check/*/bae.txt
+          retention-days: 3
