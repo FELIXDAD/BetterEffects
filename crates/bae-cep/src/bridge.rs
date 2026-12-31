@@ -143,6 +143,8 @@ pub enum Message {
     /// `evalScript(script, callback)`: run `script` in ExtendScript, answer
     /// [`reply`] `id` (0: no callback).
     Eval { id: u64, script: String },
+    /// A diagnostic reply reached the page. No page text or script result.
+    Callback { id: u64, found: bool, threw: bool },
     /// `dispatchEvent(event)`: to every panel listening for its type.
     Event { event: Event },
     /// `requestOpenExtension(id, params)`.
@@ -230,6 +232,11 @@ pub fn reply(id: u64, result: &str) -> String {
     format!("window.__bae_cep.reply({id}, {});", json!(result))
 }
 
+/// As [`reply`], asking the bridge to report the callback outcome.
+pub fn traced_reply(id: u64, result: &str) -> String {
+    format!("window.__bae_cep.reply({id}, {}, true);", json!(result))
+}
+
 /// Script delivering `event` to the page's listeners.
 pub fn dispatch(event: &Event) -> String {
     format!("window.__bae_cep.dispatch({});", json!(event))
@@ -306,6 +313,14 @@ mod tests {
 
     #[test]
     fn messages_from_the_page() {
+        assert_eq!(
+            Message::parse(r#"{"op":"callback","id":13,"found":true,"threw":false}"#).unwrap(),
+            Message::Callback {
+                id: 13,
+                found: true,
+                threw: false
+            }
+        );
         assert_eq!(
             Message::parse(r#"{"op":"eval","id":3,"script":"1+1"}"#).unwrap(),
             Message::Eval {
@@ -406,6 +421,10 @@ mod tests {
         assert_eq!(
             reply(7, "a\"b\n"),
             r#"window.__bae_cep.reply(7, "a\"b\n");"#
+        );
+        assert_eq!(
+            traced_reply(7, "a\"b\n"),
+            r#"window.__bae_cep.reply(7, "a\"b\n", true);"#
         );
         assert!(set_environment("{}", "com.a.panel").contains(THEME_COLOR_CHANGED));
         assert_eq!(
