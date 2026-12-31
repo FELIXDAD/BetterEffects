@@ -1,0 +1,27 @@
+# limit 2400
+l | -p bae-model
+l | -p bae-anim
+l | -p bae-motion
+l | -p bae-script
+l | -p bae-extendscript
+l | -p bae-interop-ae
+l | -p bae-cep
+l | -p bae-catalog
+l | -p bae-update -p bae-delta
+l | -p bae-host
+l | -p bae-agent
+l | -p bae-package
+l | -p bae-prefs -p bae-i18n -p bae-actions -p bae-app
+l | -p bae-plugin
+l b | -p bae-ui-motion --lib -- flyout_tracks_each_row_before_release flyout_drag_out_cancels flyout_stationary_release_allows_a_later_click
+l b | -p bae-ui-motion --lib -- one_stalled_disk_read_does_not_force_the_rest_of_the_loop_to_render real_time_frames_ignore_one_outlier_and_probe_after_a_slow_spell slow_frames_are_kept_even_when_reads_are_slower
+b | -p bae --test without_a_window -- export_aep_loads_installed_effects_for_native_projects
+b | -p bae-interop-ae --test import -- conformed_sequence_keeps_all_pictures a_movie_below_one_fps_keeps_its_duration
+b | -p bae-interop-ae --test write_aep -- a_color_depth_that_is_not_set_is_the_default
+l b | -p bae-interop-psd --test decoder -- aep_empty_fills_use_descriptors_and_raster_gradients_keep_their_pixels aep_solid_fill_covers_the_document_with_or_without_a_vector_mask
+b | -p bae-aex-runner --lib -- the_comp_is_there_when_it_is_set_up
+b | build -p bae-aex-runner --example scripts_at_start
+b | -p bae-aex-runner --test stays -- a_general_plugin_can_run_scripts_before_its_first_idle
+l b | -p bae-aex --lib -- startup_scripts_stop_waiting_when_the_ui_is_absent_or_closes
+b | -p bae-aex-runner --lib -- a_plugin_gets_the_exception_in_the_error_handle
+b | -p bae-script --lib -- plugin_scripts_distinguish_null_and_exceptions_in_a_shared_session

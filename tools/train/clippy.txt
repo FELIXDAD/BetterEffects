@@ -1,0 +1,1 @@
+-p bae -p bae-ui-motion -p bae-shell -p bae-host -p bae-interop-ae -p bae-interop-psd -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-script
