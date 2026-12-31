@@ -5,7 +5,38 @@ use bae_render::AssetFiles;
 use bae_ui::{dialog, tr};
 use std::sync::mpsc;
 
-pub(crate) struct Check(Arc<Core>, bool);
+pub(crate) struct Check(Arc<Core>, bool, Option<fn(usize)>);
+
+/// Windowed MCP follows this session's choice, including one-time consent.
+#[derive(Clone, Default)]
+pub struct ActiveMount(Arc<Mutex<std::sync::Weak<Core>>>);
+
+impl ActiveMount {
+    pub fn follow(&self, mounted: &Mounted) {
+        *self.0.lock() = Arc::downgrade(&mounted.0);
+    }
+
+    pub fn prepare(&self, stage: &Stage, range: RenderSpan, files: &mut AssetFiles) {
+        let Some(core) = self.0.lock().upgrade() else {
+            return;
+        };
+        if files.location() != Some(core.project.as_path()) || core.closed.load(Ordering::Acquire) {
+            return;
+        }
+        {
+            let state = core.state.lock();
+            if state.choice.role != Role::Export || !state.policy.remote() {
+                return;
+            }
+        }
+        let _ = Check(core, false, None).prepare(
+            Arc::new(PreviewSnapshot::take(stage)),
+            &[range],
+            files,
+            || false,
+        );
+    }
+}
 #[derive(Debug, PartialEq)]
 enum Answer {
     Copy,
@@ -22,7 +53,13 @@ pub(super) struct Question {
 
 impl Mounted {
     /// A windowless render can only use explicit, persisted consent on this network.
-    pub fn prepare_saved(&self, stage: &Stage, range: RenderSpan, files: &mut AssetFiles) {
+    pub fn prepare_saved(
+        &self,
+        stage: &Stage,
+        range: RenderSpan,
+        files: &mut AssetFiles,
+        progress: Option<fn(usize)>,
+    ) {
         if !self.0.settings.is_dir() {
             return;
         }
@@ -41,7 +78,7 @@ impl Mounted {
             s.policy = policy;
             s.choice.role = policy.role;
         }
-        let _ = self.check(false).prepare(
+        let _ = Check(self.0.clone(), false, progress).prepare(
             Arc::new(PreviewSnapshot::take(stage)),
             &[range],
             files,
@@ -50,7 +87,7 @@ impl Mounted {
     }
 
     pub(crate) fn check(&self, interactive: bool) -> Check {
-        Check(self.0.clone(), interactive)
+        Check(self.0.clone(), interactive, None)
     }
     pub(crate) fn remaining(&self) -> usize {
         self.0.state.lock().remaining
@@ -226,7 +263,29 @@ impl Check {
                 s.preparing = true;
                 s.remaining = count;
             }
-            let result = core.copy(&plan, &profile, true, &cancelled);
+            let copy = || core.copy(&plan, &profile, true, &cancelled);
+            let result = if let Some(report) = self.2 {
+                report(count);
+                std::thread::scope(|scope| {
+                    let (done, wait) = mpsc::channel::<()>();
+                    let state = &core.state;
+                    scope.spawn(move || {
+                        while let Err(mpsc::RecvTimeoutError::Timeout) =
+                            wait.recv_timeout(Duration::from_secs(10))
+                        {
+                            let n = state.lock().remaining;
+                            if n > 0 {
+                                report(n)
+                            }
+                        }
+                    });
+                    let result = copy();
+                    drop(done);
+                    result
+                })
+            } else {
+                copy()
+            };
             {
                 let mut s = core.state.lock();
                 s.preparing = false;
@@ -242,6 +301,7 @@ impl Check {
         }
         if let Ok(lease) = space::lease(&core.cache)
             && let Some(mut paths) = plan.available(&core.cache)
+            && (!paths.is_empty() || !offline.is_empty())
             && offline.values().all(|file| file.is_file())
         {
             files.hold_originals(lease);
@@ -367,7 +427,15 @@ fn check_original(case: &str) {
             )
             .unwrap();
             let mut files = AssetFiles::new(None);
-            mount.prepare_saved(&stage, span.clone(), &mut files);
+            use std::sync::atomic::AtomicUsize;
+            static LEFT: AtomicUsize = AtomicUsize::new(0);
+            mount.prepare_saved(
+                &stage,
+                span.clone(),
+                &mut files,
+                Some(|n| LEFT.store(n, Ordering::Relaxed)),
+            );
+            assert_eq!(LEFT.swap(0, Ordering::Relaxed), usize::from(expected));
             assert_eq!(
                 files
                     .file(&item)

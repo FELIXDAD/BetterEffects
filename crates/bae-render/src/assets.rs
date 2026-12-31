@@ -115,6 +115,11 @@ impl AssetFiles {
         self.resolve_file(&reference)
     }
 
+    /// Whether this render is reading from the local originals cache.
+    pub fn has_originals(&self) -> bool {
+        self.originals_lease.is_some()
+    }
+
     /// Keep a shared disk lease through every clone of this render's resolver.
     pub fn hold_originals(&mut self, lease: impl std::fmt::Debug + Send + Sync + 'static) {
         self.originals_lease = Some(Arc::new(lease));

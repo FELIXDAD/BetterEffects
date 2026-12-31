@@ -37,6 +37,7 @@ pub struct GpuFrames {
     effects: Arc<Registry<dyn Effect>>,
     media: Option<Arc<bae_media::MediaLibrary>>,
     assets: Mutex<Option<bae_render::AssetFiles>>,
+    originals: Option<bae_render::PrepareOriginals>,
     /// The desktop app: where the open project is, whose footage may be found beside it
     /// or in it only.
     place: Option<bae_ui::files::ProjectFile>,
@@ -115,6 +116,7 @@ impl GpuFrames {
                 .unwrap_or_else(|| Arc::new(Registry::default())),
             media: app.resource::<Arc<bae_media::MediaLibrary>>().cloned(),
             assets: Mutex::default(),
+            originals: app.resource::<bae_render::PrepareOriginals>().cloned(),
             place: None,
             prefs,
             cached: Mutex::new(None),
@@ -157,8 +159,12 @@ impl GpuFrames {
         }
     }
 
-    fn frame_assets(&self, _stage: &Stage, _req: &FrameRequest) -> Option<bae_render::AssetFiles> {
-        None
+    fn frame_assets(&self, stage: &Stage, req: &FrameRequest) -> Option<bae_render::AssetFiles> {
+        let resolve = self.originals.as_ref()?;
+        let mut files = lock(&self.assets).clone()?;
+        let end = req.time.saturating_add(Time::from_flicks(1));
+        (resolve.0)(stage, (req.comp.clone(), req.time, end), &mut files);
+        files.has_originals().then_some(files)
     }
 
     fn evaluator(&self) -> AnimEvaluator {
@@ -242,6 +248,12 @@ impl GpuFrames {
             evaluator,
             ..
         } = self.cached(&mut slot, gpu, stage.revision());
+        // The resolver and its disk lease live only to the end of this frame.
+        // Ordinary contact sheets still reuse the cached evaluator.
+        let mut local = self
+            .frame_assets(stage, req)
+            .map(|files| AnimEvaluator::new(None).with_assets(files));
+        let evaluator = local.as_mut().unwrap_or(evaluator);
         renderer.sync_effects(&self.effects);
         // The smallest AE resolution at least as large as the asked size; the
         // rest is scaled on the CPU.

@@ -334,6 +334,12 @@ fn args(cmd: clap::Command) -> clap::Command {
             ),
     )
     .arg(
+        Arg::new("quiet")
+            .long("quiet")
+            .action(ArgAction::SetTrue)
+            .help("Do not report original file copy progress on stderr"),
+    )
+    .arg(
         Arg::new("json")
             .long("json")
             .action(ArgAction::SetTrue)
@@ -1094,6 +1100,20 @@ mod tests {
         assert_eq!(parse_bitrate("0.1"), Ok(100_000));
         for bad in ["0", "801", "-5", "70M", ""] {
             assert!(parse_bitrate(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn quiet_can_suppress_original_copy_progress() {
+        for quiet in [true, false] {
+            let mut line = vec!["render", "p.bae", "--comp", "main", "-o", "out.png"];
+            if quiet {
+                line.push("--quiet");
+            }
+            let parsed = args(clap::Command::new("render"))
+                .try_get_matches_from(line)
+                .unwrap();
+            assert_eq!(parsed.get_flag("quiet"), quiet);
         }
     }
 

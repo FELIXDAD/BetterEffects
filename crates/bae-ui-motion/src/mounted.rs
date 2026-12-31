@@ -10,6 +10,7 @@ use bae_model::{
 };
 use bae_package::FootagePlan;
 pub(crate) use choice::ZH;
+pub use output::ActiveMount;
 pub(crate) use output::ZH as OUTPUT_ZH;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
