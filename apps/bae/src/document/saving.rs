@@ -66,6 +66,7 @@ enum Snapshot {
 
 /// A save, ready to run on any thread.
 pub(super) struct Job {
+    queue: Option<super::queues::Copy>,
     contents: ProjectContents,
     target: PathBuf,
     /// The target is where the project is already.
@@ -252,6 +253,14 @@ impl Job {
         self.contents = found.into_contents(self.contents);
         self.progress.phase.store(2, Ordering::Release);
         let folder = self.target.is_dir();
+        if let Some(queue) = &self.queue {
+            let base = if folder && self.in_place && !self.upgrade {
+                self.target.as_path()
+            } else {
+                self.target.parent().unwrap_or(Path::new(""))
+            };
+            queue.apply(&mut self.contents, base)?;
+        }
         if folder && !self.in_place {
             // Another project's folder, or an empty one: the user chose to
             // replace it.
@@ -381,6 +390,7 @@ pub(super) struct Running {
 
 /// The document when a save began, to tell what it saved.
 pub(super) struct Begun {
+    queue: Option<super::queues::Copy>,
     kind: Kind,
     target: PathBuf,
     in_place: bool,
@@ -805,6 +815,17 @@ impl Document {
         if let Kind::Versions { .. } = kind {
             return self.begin_versions(target, kind);
         }
+        if !kind.ae()
+            && let Some(queues) = &mut self.queues
+        {
+            queues.poll();
+            let independent = self.project.location() != Some(target);
+            anyhow::ensure!(
+                !queues.pending_edits(independent),
+                "{}",
+                super::tr("The render queue is still loading. Please save again when it opens.")
+            );
+        }
         let (job, begun) = self.prepare_save(target, kind);
         self.run_save(job, begun)
     }
@@ -962,6 +983,7 @@ impl Document {
             .lines
             .side_docs(history, &versions.line, &self.project.stage);
         let begun = Begun {
+            queue: None,
             kind,
             target: target.to_owned(),
             in_place: true,
@@ -1019,6 +1041,11 @@ impl Document {
         let unsent_offline = self.unsent_offline();
         let points = self.save_points();
         let begun = Begun {
+            queue: if kind.ae() {
+                None
+            } else {
+                self.queue_copy(!in_place)
+            },
             kind,
             target: target.to_owned(),
             in_place,
@@ -1051,6 +1078,7 @@ impl Document {
             && self.unread.first().is_none()
             && self.alone();
         let job = Job {
+            queue: begun.queue.clone(),
             contents: self.contents(),
             target: target.to_owned(),
             in_place,
@@ -1137,6 +1165,9 @@ impl Document {
             false => p.saved(&written.saved),
         });
         self.take_in_side_docs(&written.saved);
+        if let (Some(queues), Some(copy)) = (&mut self.queues, &begun.queue) {
+            queues.saved(copy, !begun.in_place);
+        }
         if begun.in_place && written.saved.path != begun.target {
             self.follow_to(written.saved.path.clone());
         }

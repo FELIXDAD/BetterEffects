@@ -641,6 +641,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             let _ = proxy.lock().unwrap().send_event(UserEvent::Sync);
         });
         document.set_restore_wake(wake.clone());
+        if let (Some(queue), Some(dirs)) =
+            (app.resource::<bae_ui_motion::SharedRenderQueue>(), &dirs)
+        {
+            document.bind_queue(queue.clone(), &dirs.state, wake.clone());
+        }
         // Saving goes on while the user does ([`Shell::poll_save`]).
         if global.smoke_test.is_none() {
             document.save_on_worker(wake.clone());
