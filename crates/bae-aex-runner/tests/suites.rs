@@ -673,13 +673,15 @@ fn examiner_reads_exr_channels_like_ae_26_2_1() {
         step: 1,
         scale: 24,
     };
+    // PF input rows have world padding, unlike the packed channel plane.
+    let odd_input = vec![0; frame.input_len()];
     runner
         .render(
             1,
             at,
             &values,
             frame,
-            &[0; 9 * 3 * 4],
+            &odd_input,
             &[],
             &CompList::new(vec![odd], 0.125),
             &FrameContext::default(),
