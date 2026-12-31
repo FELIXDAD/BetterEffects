@@ -12,7 +12,7 @@ use bae_ui::Invocation;
 
 use super::{Document, Outcome};
 
-fn create(doc: &mut Document, path: &str) {
+pub(super) fn create(doc: &mut Document, path: &str) {
     let inv = Invocation::with_params(
         "prim.create",
         serde_json::json!({ "path": path, "prim_type": "Comp" }),
@@ -20,22 +20,22 @@ fn create(doc: &mut Document, path: &str) {
     assert!(matches!(doc.run(&inv), Outcome::Changed), "{path}");
 }
 
-fn has(doc: &Document, path: &str) -> bool {
+pub(super) fn has(doc: &Document, path: &str) -> bool {
     doc.stage().prim(&path.parse().unwrap()).is_some()
 }
 
-fn opened(path: &Path) -> Document {
+pub(super) fn opened(path: &Path) -> Document {
     let mut doc = Document::new(None);
     doc.open(path).unwrap();
     doc
 }
 
-fn link(doc: &mut Document, who: &str) {
+pub(super) fn link(doc: &mut Document, who: &str) {
     doc.share(ClientId::new(who).unwrap(), Arc::new(|| {}))
         .unwrap();
 }
 
-fn until(what: &str, mut done: impl FnMut() -> bool) {
+pub(super) fn until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
@@ -56,7 +56,7 @@ fn go_online(doc: &mut Document) {
 }
 
 /// The project is closed: its edits go into the file.
-fn close(mut doc: Document) {
+pub(super) fn close(mut doc: Document) {
     doc.new_project();
     until("closed", || {
         doc.poll_closing_links();
@@ -830,7 +830,7 @@ fn an_agent_and_the_app_save_into_the_same_file() {
 // ---- projects that carry their footage (`.baez`) ----
 
 /// Imports `file` as a footage item.
-fn footage(doc: &mut Document, path: &str, file: &Path) {
+pub(super) fn footage(doc: &mut Document, path: &str, file: &Path) {
     let run = |doc: &mut Document, id: &str, params: serde_json::Value| {
         let outcome = doc.run(&Invocation::with_params(id, params));
         assert!(matches!(outcome, Outcome::Changed), "{id} {path}");

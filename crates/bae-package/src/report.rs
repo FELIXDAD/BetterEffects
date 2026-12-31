@@ -19,6 +19,8 @@ pub enum ReportKind {
     Baez,
     /// A project folder was written ("collect files").
     Folder,
+    /// A .bae copy without edit history.
+    Alone,
 }
 
 /// What happened to one asset.
@@ -167,7 +169,26 @@ pub struct PackageReport {
     /// as-is or maps them by `code`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<Warning>,
+    /// Texts, expressions and plug-ins' data that name a folder of a computer. They are packed
+    /// as they are: another expression could give another picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub says_folders: Vec<SaysFolder>,
+    /// Footage that stays where it is, too far from the project for it to say how to get there
+    /// from itself: it says the whole path.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub far_footage: usize,
     pub stats: PackageStats,
+}
+
+fn is_none(n: &usize) -> bool {
+    *n == 0
+}
+
+/// One of [`PackageReport::says_folders`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SaysFolder {
+    pub path: PrimPath,
+    pub attr: String,
 }
 
 impl PackageReport {

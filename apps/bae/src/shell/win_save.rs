@@ -25,12 +25,12 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FDE_OVERWRITE_RESPONSE, FDE_SHAREVIOLATION_RESPONSE, FDEOR_ACCEPT, FDEOR_DEFAULT,
-    FDESVR_DEFAULT, FOS_FORCEFILESYSTEM, FOS_NOTESTFILECREATE, FileSaveDialog, IFileDialog,
-    IFileDialogEvents, IFileDialogEvents_Impl, IFileSaveDialog, IShellItem,
-    SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    CDCS_ENABLEDVISIBLE, CDCS_VISIBLE, FDE_OVERWRITE_RESPONSE, FDE_SHAREVIOLATION_RESPONSE,
+    FDEOR_ACCEPT, FDEOR_DEFAULT, FDESVR_DEFAULT, FOS_FORCEFILESYSTEM, FOS_NOTESTFILECREATE,
+    FileSaveDialog, IFileDialog, IFileDialogCustomize, IFileDialogEvents, IFileDialogEvents_Impl,
+    IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
-use windows::core::{HRESULT, HSTRING, PCWSTR, PWSTR, Ref, implement};
+use windows::core::{HRESULT, HSTRING, Interface as _, PCWSTR, PWSTR, Ref, implement};
 
 use super::save_guard::{SaveGuard, typed_path};
 
@@ -44,10 +44,16 @@ pub struct SaveRequest<'a> {
     /// File types: label and extension (no dot); the first is the default.
     pub types: &'a [(&'a str, &'a str)],
     pub parent: Option<HWND>,
+    /// A check box in the dialog (not for After Effects projects).
+    pub check: Option<&'a str>,
 }
 
-/// The chosen path and 1-based file type. Two AE versions share an extension.
-pub fn pick(request: &SaveRequest<'_>) -> Option<(PathBuf, u32)> {
+/// The check box's number in the dialog.
+const CHECK: u32 = 1;
+
+/// Show the dialog; `None` = cancelled (or the dialog could not be shown). Also returns the 1-based type
+/// index (two AE versions share an extension) and whether a copy was requested.
+pub fn pick(request: &SaveRequest<'_>) -> Option<(PathBuf, u32, bool)> {
     let _com = Com::init();
     match show(request) {
         Ok(path) => path,
@@ -66,7 +72,7 @@ struct Events {
     extensions: Vec<String>,
 }
 
-fn show(request: &SaveRequest<'_>) -> windows::core::Result<Option<(PathBuf, u32)>> {
+fn show(request: &SaveRequest<'_>) -> windows::core::Result<Option<(PathBuf, u32, bool)>> {
     // SAFETY: COM is initialized on this thread (`pick`); the class and interface
     // are the documented FileSaveDialog / IFileSaveDialog pair.
     let dialog: IFileSaveDialog =
@@ -90,10 +96,18 @@ fn show(request: &SaveRequest<'_>) -> windows::core::Result<Option<(PathBuf, u32
             Err(_) => None, // cancelled, or closed by OnFolderChanging
         };
         let selected = dialog.GetFileTypeIndex().unwrap_or_default();
-        Ok(guard
-            .borrow_mut()
-            .picked(result)
-            .map(|path| (path, selected)))
+        let picked = guard.borrow_mut().picked(result);
+        let checked = request.check.is_some()
+            && picked.is_some()
+            && !matches!(
+                request.types.get(selected.wrapping_sub(1) as usize),
+                Some((_, "aep"))
+            )
+            && dialog
+                .cast::<IFileDialogCustomize>()?
+                .GetCheckButtonState(CHECK)?
+                .as_bool();
+        Ok(picked.map(|path| (path, selected, checked)))
     }
 }
 
@@ -140,6 +154,13 @@ fn configure(dialog: &IFileSaveDialog, request: &SaveRequest<'_>) -> windows::co
             dialog.SetFolder(&folder)?;
         }
         dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_NOTESTFILECREATE)?;
+        if let Some(check) = request.check {
+            let customize: IFileDialogCustomize = dialog.cast()?;
+            customize.AddCheckButton(CHECK, &HSTRING::from(check), false)?;
+            if matches!(request.types.get(selected), Some((_, "aep"))) {
+                customize.SetControlState(CHECK, CDCS_VISIBLE)?;
+            }
+        }
     }
     Ok(())
 }
@@ -220,7 +241,26 @@ impl IFileDialogEvents_Impl for Events_Impl {
         Ok(FDESVR_DEFAULT)
     }
 
-    fn OnTypeChange(&self, _pfd: Ref<'_, IFileDialog>) -> windows::core::Result<()> {
+    fn OnTypeChange(&self, pfd: Ref<'_, IFileDialog>) -> windows::core::Result<()> {
+        let Some(dialog) = pfd.as_ref() else {
+            return Ok(());
+        };
+        // SAFETY: `dialog` is the live dialog calling back; one without the box refuses its
+        // number, which changes nothing.
+        unsafe {
+            let at = dialog.GetFileTypeIndex()? as usize;
+            let ours = self
+                .extensions
+                .get(at.wrapping_sub(1))
+                .is_none_or(|e| e != "aep");
+            let state = match ours {
+                true => CDCS_ENABLEDVISIBLE,
+                false => CDCS_VISIBLE,
+            };
+            let _ = dialog
+                .cast::<IFileDialogCustomize>()?
+                .SetControlState(CHECK, state);
+        }
         Ok(())
     }
 
@@ -395,6 +435,7 @@ mod tests {
             dir: Some(dir.path()),
             types: &[("BAE Project", "bae"), ("BAE Package", "baez")],
             parent: None,
+            check: None,
         };
         configure(&dialog, &request).unwrap();
         // SAFETY: live COM objects on this thread.
@@ -414,6 +455,43 @@ mod tests {
         }
         let picked = guard.borrow_mut().picked(None).unwrap();
         assert!(crate::document::same_path(&picked, &proj), "{picked:?}");
+    }
+
+    /// The box is there, not checked, and not for After Effects projects.
+    #[test]
+    fn a_box_for_our_own_projects() {
+        let com = Com::init();
+        // SAFETY: COM was just initialized on this thread.
+        let dialog: IFileSaveDialog =
+            unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER) }.unwrap();
+        let types = [("A", "bae"), ("B", "baez"), ("C", "aep")];
+        let events: IFileDialogEvents = Events {
+            guard: Default::default(),
+            extensions: types.iter().map(|(_, e)| (*e).to_owned()).collect(),
+        }
+        .into();
+        let request = SaveRequest {
+            title: "Save As",
+            name: "Film.baez",
+            dir: None,
+            types: &types,
+            parent: None,
+            check: Some("Without Edit History"),
+        };
+        configure(&dialog, &request).unwrap();
+        let customize: IFileDialogCustomize = dialog.cast().unwrap();
+        // SAFETY: live COM objects on this thread; the events are called the way the dialog
+        // would call them.
+        unsafe {
+            assert!(!customize.GetCheckButtonState(CHECK).unwrap().as_bool());
+            for (at, state) in [(3, CDCS_VISIBLE), (1, CDCS_ENABLEDVISIBLE)] {
+                dialog.SetFileTypeIndex(at).unwrap();
+                events.OnTypeChange(&dialog).unwrap();
+                assert_eq!(customize.GetControlState(CHECK).unwrap(), state);
+            }
+        }
+        drop((customize, events, dialog));
+        drop(com);
     }
 
     #[test]
