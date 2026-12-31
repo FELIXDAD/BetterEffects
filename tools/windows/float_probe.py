@@ -126,7 +126,9 @@ try:
     # native close, display moves, minimization, restore and re-docking.
     for i in range(30):
         e=detach(fx,(.34,.25))
-        p=detach(project,(.57,.14))
+        p=next((h for h in windows() if h!=e),None)
+        if not p:
+            p=detach(project,(.57,.14))
         if i in (0,29): app.shot("two-"+str(i))
         move(e)
         close(p)
@@ -134,10 +136,9 @@ try:
         time.sleep(.2)
         press("Ctrl+0")
         time.sleep(1)
-        if not tab(project):
-            other=next((h for h in windows() if h!=e),None)
-            if other: dock(other,app.at((.08,.38)))
+        wait(lambda:tab(project) or len(windows())==2,"no Project")
         place=wait(lambda:tab(project),"Project was not reopened")
+        print("target",place,windows())
         dock(e,(place[0]+6,place[1]))
         wait(lambda:tab(fx),"effect controls not docked")
         print("iteration",i+1,counts)

@@ -122,8 +122,10 @@ def probe(kind):
                 time.sleep(1)
                 shot("overwrite")
                 print("overwrite",focus(),flush=True)
-                send("Esc")
-                time.sleep(.8)
+                if focus()[1]:
+                    import ctypes
+                    ctypes.windll.user32.PostMessageW(focus()[0],0x111,7,0)
+                time.sleep(1.5)
             send("Esc" if name in ['file','save','prompt'] else 'Enter')
             time.sleep(1)
             send('A')

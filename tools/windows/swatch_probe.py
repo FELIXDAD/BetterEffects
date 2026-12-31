@@ -47,14 +47,16 @@ def check(section, what, value):
         mouse.settle()
     mouse.hand.click(mouse.middle("^Hex Color$"))
     press("Ctrl+A")
+    time.sleep(.45)
     write(value)
+    time.sleep(.55)
     press("Tab")
     time.sleep(.5)
     mouse.hand.click(mouse.middle("^OK$"))
     mouse.hand.go((225,240))
     mouse.settle()
     assert not mouse.rects("^Hex Color$")
-    time.sleep(.9)
+    time.sleep(3.2)
     app.shot(name)
     pic=ImageGrab.grab().convert("RGB")
     area=pic.crop((600,210,1330,618))
@@ -76,12 +78,18 @@ try:
             if p: mouse.hand.click((p[0][0]+60,p[0][1]+12))
             else: mouse.menu("Window","Properties")
             mouse.settle()
+        if section=="properties":
+            mouse.hand.click((1705,354))
+            mouse.settle()
+            time.sleep(2)
+            print("property controls", [x for x in mouse.panels.read() if x[1]>1610 and x[2]<740][:55])
         if section=="character":
             print(mouse.script(text_scene)[:160])
             mouse.settle()
             if not controls(section,"Fill"):
                 press("Ctrl+6")
                 mouse.settle()
+        time.sleep(2)
         app.shot(section)
         for what in ["Fill","Stroke"]:
             for color in ["000000","ffffff"]:

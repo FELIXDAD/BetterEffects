@@ -1,7 +1,7 @@
-name: Focused checks for tmp/feedback-b-check-016
+name: Check unpatched Windows and the multi-panel exercise
 on:
   push:
-    branches: [tmp/feedback-b-check-016]
+    branches: [tmp/feedback-b-shell-second]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
@@ -11,45 +11,7 @@ env:
   BAE_GPU_VALIDATION: '0'
   BAE_REQUIRE_GPU: '1'
 jobs:
-  focused:
-    runs-on: ubuntu-latest
-    env:
-      XDG_RUNTIME_DIR: /tmp
-    timeout-minutes: 95
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 20
-          persist-credentials: false
-      - run: |
-          rustup show
-          sudo apt-get update -q
-          sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
-          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
-      - uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: feedback-c
-          cache-on-failure: true
-          cache-all-crates: true
-      - name: Focused cases
-        run: |
-          set -eo pipefail
-          failed=0
-          for job in "bae-package --test pack renamed_psd_relinks_only_its_missing_layers_in_one_step" "bae-ui --lib a_native_split_window_paints_the_gap_between_its_panels" "bae-ui-motion --lib swatch_colors_survive_the_light_theme" "bae-ui-motion --lib switch_tips_wait_for_the_pointer_on_the_header_only" "bae-ui-motion --lib matte_cells_are_blank_until_a_source_is_assigned" "bae-ui-motion --lib sweep_effect_switches_in_" "bae-ui-motion --lib the_fx_switch_of_an_effects_row_switches_all_selected_ones" "bae-ui-motion --lib twirl_and_fx_switch_apply_to_every_selected_effect" "bae-ui-motion --lib replacing_one_missing_layer_finds_the_renamed_psd_for_both_canvas_sizes" "bae-ui-motion --lib selected_layers_share_each_switch_in_one_undo" "bae-ui-motion --lib alt_drag_from_a_point_marker_sets_a_duration" "bae-ui-motion --lib comp_and_layer_marker_comments_have_an_opaque_caption" "bae-anim --lib square_mesh_probe" "bae-effects --lib puppet_mesh_matches_the_measured_counts" "bae-script --test scripts scriptui_custom_controls_work" "bae-script --test scripts scriptui_clamps_huge_minimum_size_and_preserves_tab_sizes" "bae-motion --test commands scene_edits_number_shots_and_remove_old_markers_only_on_split" "bae-script --test scripts puppet_pins_are_properties" "bae-interop-ae --test import puppet_effects_go_back_to_ae" "bae-interop-ae --test import the_legacy_puppet_engine_deforms_as_in_ae"; do
-            log=check-${job##* }.txt
-            echo "$job"
-            cargo test --locked -q -p $job -- --test-threads=1 --nocapture 2>&1 | tee "$log" | tail -c 2500 || failed=1
-            grep -q '^test result: .* [1-9][0-9]* passed' "$log" || failed=1
-          done
-          exit "$failed"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: focused
-          path: "check-*.txt"
-          retention-days: 2
   compare:
-    needs: focused
     if: always() && !cancelled()
     strategy:
       max-parallel: 1
@@ -64,7 +26,28 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Windows'
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - shell: bash
+      - if: always() && !cancelled()
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-b-016
+          cache-on-failure: true
+          cache-all-crates: true
+      - name: Test CEP, templates and feedback
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -eo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+          cargo test --locked -q -p bae-shell --lib -- modal_dialog_extensions_open_as_modal_dialogs an_ae_template_starts_an_untitled_project_without_overwriting_the_source help_lists_the_feedback_command_once camera_tools_require_a_3d_layer_in_the_active_comp --test-threads=1 --nocapture 2>&1 | tee check-shell.txt | tail -c 2600
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shell
+          path: check-shell.txt
+          retention-days: 2
+
+      - if: always() && !cancelled()
+        shell: bash
         run: |
           set -eo pipefail
           mkdir results
@@ -101,23 +84,4 @@ jobs:
             results/colors.txt
             results/*/*.txt
             results/*/*.png
-          retention-days: 2
-      - if: always() && !cancelled()
-        uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: feedback-b-016
-          cache-on-failure: true
-          cache-all-crates: true
-      - name: Test CEP, templates and feedback
-        if: always() && !cancelled()
-        shell: bash
-        run: |
-          set -eo pipefail
-          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
-          cargo test --locked -q -p bae-shell --lib -- modal_dialog_extensions_open_as_modal_dialogs an_ae_template_starts_an_untitled_project_without_overwriting_the_source help_lists_the_feedback_command_once camera_tools_require_a_3d_layer_in_the_active_comp --test-threads=1 --nocapture 2>&1 | tee check-shell.txt | tail -c 2600
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: shell
-          path: check-shell.txt
           retention-days: 2
