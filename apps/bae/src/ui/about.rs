@@ -397,12 +397,12 @@ impl About {
             let version = badge(
                 ui,
                 tr("Version"),
-                bae_platform::VERSION,
+                crate::i18n::trial_version(),
                 &all,
                 Sense::click(),
             );
             if (version.on_hover_text(format!("{all}\n{}", tr("Click to copy")))).clicked() {
-                self.copy(ui, "version", bae_platform::version_line());
+                self.copy(ui, "version", all);
             }
             let label = tr("License: {license}").replace("{license}", "Apache-2.0");
             let license = badge(ui, tr("License"), "Apache-2.0", &label, Sense::click());

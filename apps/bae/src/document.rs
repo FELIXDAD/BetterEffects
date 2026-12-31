@@ -1146,7 +1146,7 @@ impl Document {
         format!(
             "{} {} - {name}{mark}{branch}{viewing}",
             bae_platform::APP_NAME,
-            bae_platform::VERSION
+            crate::i18n::trial_version()
         )
     }
 
@@ -6134,7 +6134,7 @@ mod tests {
     fn dirty_follows_the_model_versions() {
         let dir = tempfile::tempdir().unwrap();
         let mut doc = Document::new(None);
-        let version = bae_platform::VERSION;
+        let version = crate::i18n::trial_version();
         assert_eq!(
             doc.title(),
             format!("BAE {version} - {}", doc.display_name())
