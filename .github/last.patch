@@ -1,0 +1,803 @@
+diff --git b/crates/bae-aex-host/src/ipc.rs a/crates/bae-aex-host/src/ipc.rs
+index 07134697b9c..f40c9214325 100644
+--- b/crates/bae-aex-host/src/ipc.rs
++++ a/crates/bae-aex-host/src/ipc.rs
+@@ -1562,6 +1562,9 @@ pub type ParamControls = std::collections::BTreeMap<u32, ParamUi>;
+ pub struct Dialog {
+     /// Action at the current layer time.
+     pub action: DialogAction,
++    /// The switch of this instance when the user interacted with it.
++    #[serde(default)]
++    pub disabled: bool,
+     /// Which use of the effect it is: what the plug-in keeps for a control from
+     /// one [`DialogAction::Event`] to the next.
+     pub instance: u64,
+@@ -3770,6 +3773,7 @@ mod tests {
+             };
+             let dialog = Dialog {
+                 action,
++                disabled: false,
+                 instance: 1,
+                 owner: 0,
+                 at,
+diff --git b/crates/bae-aex-runner/examples/examiner/library.rs a/crates/bae-aex-runner/examples/examiner/library.rs
+index e1ebd35fd48..f8363be99dc 100644
+--- b/crates/bae-aex-runner/examples/examiner/library.rs
++++ a/crates/bae-aex-runner/examples/examiner/library.rs
+@@ -631,6 +631,31 @@ unsafe fn frames(a: &Ask) {
+             a.note("AEGP Render Suite", &about, e, said);
+             call!(r, AEGP_CheckinFrame(receipt));
+         }
++        // Optional isolated comparison: a comp with a guide covering one side
++        // and a rotated opaque square on the other distinguishes both flags.
++        if std::env::var_os("BAE_EXAMINER_RENDER_OPTIONS").is_some() {
++            call!(o, AEGP_SetWorldType(h, 1));
++            call!(o, AEGP_SetDownsampleFactor(h, 1, 1));
++            for (quality, guides) in [(0, 1), (1, 0)] {
++                let q = call!(o, AEGP_SetRenderQuality(h, quality));
++                let g = call!(o, AEGP_SetRenderGuideLayers(h, guides));
++                let mut receipt = std::ptr::null_mut();
++                let e = call!(
++                    r,
++                    AEGP_RenderAndCheckoutFrame(h, None, std::ptr::null_mut(), &mut receipt)
++                );
++                let about = format!("quality {quality} guides {guides}");
++                a.note(
++                    S,
++                    &about,
++                    e,
++                    format!("{q} {g} {}", picture(r, w, receipt, 1)),
++                );
++                if !receipt.is_null() {
++                    call!(r, AEGP_CheckinFrame(receipt));
++                }
++            }
++        }
+         // A part of it, at times nothing was asked at (AE gives all of a frame it has; one that
+         // reaches beyond the frame is the end of it).
+         call!(o, AEGP_SetWorldType(h, 1));
+diff --git b/crates/bae-aex-runner/src/aegp/adv_app.rs a/crates/bae-aex-runner/src/aegp/adv_app.rs
+index 6f11a70895d..8fa967532bb 100644
+--- b/crates/bae-aex-runner/src/aegp/adv_app.rs
++++ a/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -28,23 +28,8 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
+     }
+ }
+ 
+-/// PF_SaveBackgroundState, PF_ForceForeground, PF_RestoreBackgroundState:
+-/// for a plug-in about to show a window while AE is in the background. The
+-/// runner does not bring its windows to the front yet.
+-unsafe extern "C" fn save_background() -> ae::PF_Err {
+-    crate::gaps::not_yet("PF_SaveBackgroundState");
+-    none()
+-}
+-
+-unsafe extern "C" fn foreground() -> ae::PF_Err {
+-    crate::gaps::not_yet("PF_ForceForeground");
+-    none()
+-}
+-
+-unsafe extern "C" fn restore_background() -> ae::PF_Err {
+-    crate::gaps::not_yet("PF_RestoreBackgroundState");
+-    none()
+-}
++mod focus;
++use focus::{foreground, restore_background, save_background};
+ 
+ /// PF_RefreshAllWindows: BAE redraws its views after every command.
+ unsafe extern "C" fn refresh_all_windows() -> ae::PF_Err {
+@@ -131,3 +116,61 @@ pub(super) static ADV_APP_SUITE2: ae::PF_AdvAppSuite2 = ae::PF_AdvAppSuite2 {
+     PF_InfoDrawText3Plus: Some(info_text3_plus),
+     PF_AppendInfoText: Some(append_info_text),
+ };
++
++/// Two real windows in a disposable Windows desktop. Both versions operate on
++/// the same stack. A third window taking focus cancels the pending restore.
++#[cfg(all(test, windows))]
++#[test]
++fn foreground_returns_only_to_the_saved_window() {
++    use crate::host::dialog::OWNER;
++    use std::sync::atomic::Ordering;
++    use windows_sys::Win32::UI::WindowsAndMessaging as ui;
++    let _one = crate::host::ONE_CALL
++        .lock()
++        .unwrap_or_else(|e| e.into_inner());
++    // SAFETY: all windows belong to the test thread, and the suite calls have no arguments.
++    unsafe {
++        let [host, previous, other] = [0, 1, 2].map(|i| {
++            let w = ui::CreateWindowExW(
++                0,
++                windows_sys::core::w!("STATIC"),
++                windows_sys::core::w!("BAE test"),
++                ui::WS_POPUP | ui::WS_VISIBLE,
++                10 + i * 32,
++                10,
++                30,
++                30,
++                std::ptr::null_mut(),
++                std::ptr::null_mut(),
++                std::ptr::null_mut(),
++                std::ptr::null(),
++            );
++            assert!(!w.is_null());
++            w
++        });
++        let old = OWNER.swap(host as usize, Ordering::Relaxed);
++        let save = ADV_APP_SUITE1.PF_SaveBackgroundState.unwrap();
++        let show = ADV_APP_SUITE2.PF_ForceForeground.unwrap();
++        let restore = ADV_APP_SUITE1.PF_RestoreBackgroundState.unwrap();
++        ui::SetForegroundWindow(previous);
++        assert_eq!(ui::GetForegroundWindow(), previous);
++        assert_eq!(save(), none());
++        assert_eq!(show(), none());
++        assert_eq!(ui::GetForegroundWindow(), host);
++        assert_eq!(save(), none());
++        assert_eq!(show(), none());
++        assert_eq!(restore(), none());
++        assert_eq!(ui::GetForegroundWindow(), host);
++        assert_eq!(restore(), none());
++        assert_eq!(ui::GetForegroundWindow(), previous);
++        assert_eq!(save(), none());
++        assert_eq!(show(), none());
++        ui::SetForegroundWindow(other);
++        assert_eq!(restore(), none());
++        assert_eq!(ui::GetForegroundWindow(), other);
++        OWNER.store(old, Ordering::Relaxed);
++        for w in [host, previous, other] {
++            ui::DestroyWindow(w);
++        }
++    }
++}
+diff --git b/crates/bae-aex-runner/src/aegp/adv_app/focus.rs a/crates/bae-aex-runner/src/aegp/adv_app/focus.rs
+new file mode 100644
+index 00000000000..ae6f55f248b
+--- /dev/null
++++ a/crates/bae-aex-runner/src/aegp/adv_app/focus.rs
+@@ -0,0 +1,180 @@
++//! Save and restore the foreground window around a plug-in dialog. An optional
++//! call made without a visible host must not disturb another application's UI.
++use super::{ae, none};
++use desktop::Window;
++
++struct Saved {
++    previous: Option<Window>,
++    activated: Option<Window>,
++}
++
++thread_local! {
++    static SAVED: std::cell::RefCell<Vec<Saved>> = const { std::cell::RefCell::new(Vec::new()) };
++}
++
++fn no_host(name: &'static str) -> ae::PF_Err {
++    crate::gaps::once(crate::gaps::Key::Text(name.into()), || {
++        format!("{name}: no visible host")
++    });
++    none()
++}
++
++pub(super) unsafe extern "C" fn save_background() -> ae::PF_Err {
++    if desktop::host().is_none() {
++        return no_host("PF_SaveBackgroundState");
++    }
++    let previous = desktop::current();
++    SAVED.with_borrow_mut(|stack| {
++        if stack.len() == 32 {
++            return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
++        }
++        stack.push(Saved {
++            previous,
++            activated: None,
++        });
++        none()
++    })
++}
++
++pub(super) unsafe extern "C" fn foreground() -> ae::PF_Err {
++    let Some(host) = desktop::host() else {
++        return no_host("PF_ForceForeground");
++    };
++    if desktop::current().as_ref() == Some(&host) {
++        return none();
++    }
++    // Activating a window can call into a plug-in. Never borrow the stack
++    // across a call to the window system.
++    if desktop::activate(&host) {
++        SAVED.with_borrow_mut(|stack| {
++            if let Some(saved) = stack.last_mut() {
++                saved.activated = Some(host);
++            }
++        });
++    } else {
++        crate::gaps::once(crate::gaps::Key::Text("foreground denied".into()), || {
++            "PF_ForceForeground: activation declined by the desktop".to_owned()
++        });
++    }
++    none()
++}
++
++pub(super) unsafe extern "C" fn restore_background() -> ae::PF_Err {
++    let Some(saved) = SAVED.with_borrow_mut(Vec::pop) else {
++        return if desktop::host().is_none() {
++            no_host("PF_RestoreBackgroundState")
++        } else {
++            none()
++        };
++    };
++    // Do not undo a user's switch to another application.
++    if let (Some(previous), Some(activated)) = (saved.previous, saved.activated)
++        && desktop::current() == Some(activated)
++    {
++        desktop::activate(&previous);
++    }
++    none()
++}
++
++#[cfg(windows)]
++mod desktop {
++    use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging as ui};
++
++    #[derive(PartialEq)]
++    pub(super) struct Window(HWND, u32, u32);
++
++    fn visible(hwnd: HWND) -> Option<Window> {
++        // SAFETY: user32 validates handles, even if a window was just closed.
++        unsafe {
++            if hwnd.is_null() || ui::IsWindowVisible(hwnd) == 0 {
++                return None;
++            }
++            let mut pid = 0;
++            let tid = ui::GetWindowThreadProcessId(hwnd, &mut pid);
++            (tid != 0).then_some(Window(hwnd, pid, tid))
++        }
++    }
++
++    pub(super) fn host() -> Option<Window> {
++        visible(crate::host::dialog::owner()?)
++    }
++
++    pub(super) fn current() -> Option<Window> {
++        // SAFETY: no parameters or ownership transfer.
++        visible(unsafe { ui::GetForegroundWindow() })
++    }
++
++    pub(super) fn activate(w: &Window) -> bool {
++        // SAFETY: validate again, including thread and PID in case the HWND was reused.
++        visible(w.0).as_ref() == Some(w) && unsafe { ui::SetForegroundWindow(w.0) != 0 }
++    }
++}
++
++#[cfg(target_os = "macos")]
++mod desktop {
++    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject, sel};
++
++    pub(super) struct Window(Retained<AnyObject>);
++
++    impl PartialEq for Window {
++        fn eq(&self, other: &Self) -> bool {
++            // SAFETY: two NSRunningApplication instances.
++            unsafe { msg_send![&*self.0, isEqual: &*other.0] }
++        }
++    }
++
++    pub(super) fn host() -> Option<Window> {
++        let pid = *crate::host::dialog::HOST_APP.get()?;
++        // SAFETY: NSRunningApplication returns nil if the host is gone.
++        unsafe {
++            if pid <= 1 || pid != libc::getppid() {
++                return None;
++            }
++            let app: Option<Retained<AnyObject>> = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
++            app.map(Window)
++        }
++    }
++
++    pub(super) fn current() -> Option<Window> {
++        // SAFETY: AppKit getters with retained results, no Cocoa pointers cross IPC.
++        unsafe {
++            let ws: Option<Retained<AnyObject>> = msg_send![class!(NSWorkspace), sharedWorkspace];
++            let app: Option<Retained<AnyObject>> = msg_send![&*ws?, frontmostApplication];
++            app.map(Window)
++        }
++    }
++
++    pub(super) fn activate(w: &Window) -> bool {
++        // SAFETY: same hand-off as a resident plug-in returning to BAE.
++        unsafe {
++            let app = &*w.0;
++            let closed: bool = msg_send![app, isTerminated];
++            if closed {
++                return false;
++            }
++            let from = sel!(activateFromApplication:options:);
++            let gives: bool = msg_send![app, respondsToSelector: from];
++            if gives {
++                let own: *mut AnyObject =
++                    msg_send![class!(NSRunningApplication), currentApplication];
++                msg_send![app, activateFromApplication: own, options: 0usize]
++            } else {
++                msg_send![app, activateWithOptions: 0usize]
++            }
++        }
++    }
++}
++
++#[cfg(not(any(windows, target_os = "macos")))]
++mod desktop {
++    pub(super) type Window = ();
++    pub(super) fn host() -> Option<Window> {
++        None
++    }
++    pub(super) fn current() -> Option<Window> {
++        None
++    }
++    pub(super) fn activate(_: &Window) -> bool {
++        false
++    }
++}
+diff --git b/crates/bae-aex-runner/src/aegp/pictures.rs a/crates/bae-aex-runner/src/aegp/pictures.rs
+index a24433499dc..12d6e80854f 100644
+--- b/crates/bae-aex-runner/src/aegp/pictures.rs
++++ a/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -206,6 +206,12 @@ pub(super) struct Drawn {
+     bytes: Vec<u8>,
+ }
+ 
++/// Frame options belong to items. A layer request specifies its effect limit instead.
++pub(super) enum Settings {
++    Layer(Option<u32>),
++    Item { draft: bool, guides: bool },
++}
++
+ /// Has BAE draw `of` (an ExtendScript expression of a comp, of footage, or of a layer, which
+ /// is drawn in its own space with its masks and its first `effects` effects) at `time`: every
+ /// `every`th pixel, for a world of `format`.
+@@ -214,7 +220,7 @@ pub(super) fn drawn(
+     time: f64,
+     every: ae::A_short,
+     format: u32,
+-    effects: Option<u32>,
++    settings: Settings,
+ ) -> Result<Drawn, E> {
+     static NUMBER: AtomicU32 = AtomicU32::new(0);
+     let refused = || crate::gaps::refused(ae::A_Err_GENERIC as E);
+@@ -224,10 +230,15 @@ pub(super) fn drawn(
+         std::process::id(),
+         NUMBER.fetch_add(1, Ordering::Relaxed)
+     ));
+-    let effects = effects.map_or(String::new(), |n| format!(", {n}"));
++    let options = match settings {
++        Settings::Layer(effects) => effects.map_or(String::new(), |n| format!(", {n}")),
++        Settings::Item { draft, guides } => {
++            format!(", undefined, {{draft:{draft},guides:{guides}}}")
++        }
++    };
+     let source = format!(
+         "(function () {{ var o = {of}; if (!o || !o.__frame) return ''; \
+-         return o.__frame({time}, {}, {bits}, {}{effects}).join(' '); }})()",
++         return o.__frame({time}, {}, {bits}, {}{options}).join(' '); }})()",
+         every.max(1),
+         idle::quoted(&file.to_string_lossy())
+     );
+@@ -384,7 +395,11 @@ pub(super) unsafe extern "C" fn render(
+             bytes,
+         }
+     } else {
+-        match drawn(&idle::comp_expr(asked.item), time, every, format, None) {
++        let settings = Settings::Item {
++            draft: asked.quality == ae::AEGP_ItemQuality_DRAFT as ae::AEGP_ItemQuality,
++            guides: asked.guides != 0,
++        };
++        match drawn(&idle::comp_expr(asked.item), time, every, format, settings) {
+             Ok(picture) => picture,
+             Err(e) => return e,
+         }
+@@ -655,6 +670,49 @@ pub(super) fn options_suite(version: i32) -> Option<*const std::ffi::c_void> {
+ mod tests {
+     use super::*;
+ 
++    /// Act as an idle plug-in. Stop at the boundary with the script host instead
++    /// of requiring a GPU and a project. No file is written, so no receipt is due.
++    #[test]
++    fn requested_item_switches_reach_the_draw() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut draws = Vec::new();
++        let mut host = |source: &str| {
++            if source.contains("o.__frame(") {
++                draws.push(source.to_string());
++            }
++            Ok(String::new())
++        };
++        script::with_idle(None, 56, &mut host, || {
++            let mut h = std::ptr::null_mut();
++            let mut out = std::ptr::null_mut();
++            // SAFETY: this test plug-in uses the handle before returning it and
++            // supplies writable, properly typed slots for every out parameter.
++            unsafe {
++                assert_eq!(new_from_item(0, script::item_handle(919), &mut h), ok());
++                for (quality, guides) in [(0, 1), (1, 0)] {
++                    assert_eq!(set_quality(h, quality), ok());
++                    assert_eq!(set_guides(h, guides), ok());
++                    assert_ne!(render(h, None, std::ptr::null_mut(), &mut out), ok());
++                    assert!(out.is_null());
++                }
++                assert_eq!(dispose(h), ok());
++            }
++        });
++        assert_eq!(draws.len(), 2);
++        assert!(
++            draws[0].contains("{draft:true,guides:true}"),
++            "{}",
++            draws[0]
++        );
++        assert!(
++            draws[1].contains("{draft:false,guides:false}"),
++            "{}",
++            draws[1]
++        );
++    }
++
+     /// A part of a frame is as large as it is, and begins where it does (AE 26.2.1); one that
+     /// ends beyond the frame ends with it.
+     #[test]
+diff --git b/crates/bae-aex-runner/src/aegp/render.rs a/crates/bae-aex-runner/src/aegp/render.rs
+index 3c8b684e790..d39060f9d60 100644
+--- b/crates/bae-aex-runner/src/aegp/render.rs
++++ a/crates/bae-aex-runner/src/aegp/render.rs
+@@ -438,7 +438,13 @@ pub(super) unsafe extern "C" fn render_layer(
+         let time = f64::from(o.time.value) / f64::from(o.time.scale.max(1));
+         let every = o.downsample[0].max(o.downsample[1]);
+         let effects = (o.effects != ALL).then_some(o.effects);
+-        return match super::pictures::drawn(&of, time, every, format, effects) {
++        return match super::pictures::drawn(
++            &of,
++            time,
++            every,
++            format,
++            super::pictures::Settings::Layer(effects),
++        ) {
+             Ok(picture) => {
+                 let straight = o.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
+                 *out = picture.receipt(format, every, straight, false);
+diff --git b/crates/bae-aex-runner/src/host.rs a/crates/bae-aex-runner/src/host.rs
+index e47d09e75be..60486e9ef52 100644
+--- b/crates/bae-aex-runner/src/host.rs
++++ a/crates/bae-aex-runner/src/host.rs
+@@ -833,15 +833,21 @@ unsafe extern "C" fn force_rerender(
+     ae::PF_Err_NONE as ae::PF_Err
+ }
+ 
+-/// PF_EffectIsActiveOrEnabled: an effect the runner renders is on.
++/// Only the live event context sees its own switch. Keep the historical
++/// enabled fallback for render calls and never dereference foreign handles.
+ unsafe extern "C" fn effect_is_active(
+-    _: ae::PF_ContextH,
++    context: ae::PF_ContextH,
+     enabled: *mut ae::PF_Boolean,
+ ) -> ae::PF_Err {
+-    // SAFETY: the plug-in's out value.
++    // SAFETY: the plug-in's out value and the enclosing command, if any.
+     match unsafe { enabled.as_mut() } {
+         Some(out) => {
+-            *out = 1;
++            // SAFETY: this callback runs within the current plug-in command.
++            let disabled = !context.is_null()
++                && unsafe { running() }
++                    .and_then(|call| call.dialog.as_deref())
++                    .is_some_and(|s| s.context == context as usize && s.disabled);
++            *out = (!disabled).into();
+             ae::PF_Err_NONE as ae::PF_Err
+         }
+         None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+diff --git b/crates/bae-aex-runner/src/host/dialog.rs a/crates/bae-aex-runner/src/host/dialog.rs
+index 87d6086f111..775f218c344 100644
+--- b/crates/bae-aex-runner/src/host/dialog.rs
++++ a/crates/bae-aex-runner/src/host/dialog.rs
+@@ -31,6 +31,8 @@ impl Asks {
+ /// Native editors may request frames on worker threads. Each checkout owns
+ /// its pixels until check-in, even when multiple images are held at once.
+ pub(crate) struct Session {
++    pub(super) disabled: bool,
++    pub(super) context: usize,
+     controls: bae_aex_host::ipc::ParamControls,
+     /// Actual, possibly interpolated data before an editor takes control.
+     original: std::collections::BTreeMap<usize, Vec<u8>>,
+@@ -46,6 +48,8 @@ pub(crate) struct Session {
+ impl Session {
+     pub(crate) fn new(asks: Asks) -> Self {
+         Self {
++            disabled: false,
++            context: 0,
+             controls: Default::default(),
+             original: Default::default(),
+             streamed: Default::default(),
+@@ -127,6 +131,11 @@ pub(crate) unsafe extern "C" fn main_hwnd(out: *mut c_void) -> ae::A_Err {
+     unsafe { get_platform_data(std::ptr::null_mut(), ae::PF_PlatData_MAIN_WND as _, out) }
+ }
+ 
++/// Only UI runners have a host application to activate. Remember the original
++/// parent before loading a plug-in, not whoever adopts an orphaned process.
++#[cfg(target_os = "macos")]
++pub(crate) static HOST_APP: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
++
+ /// An application that can show windows, without an icon in the Dock.
+ #[cfg(target_os = "macos")]
+ pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
+@@ -136,6 +145,7 @@ pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
+     // SAFETY: serve() runs on the process main thread. AppKit owns the
+     // shared application.
+     unsafe {
++        HOST_APP.get_or_init(|| libc::getppid());
+         let app = msg_send![class!(NSApplication), sharedApplication];
+         let _: bool = msg_send![app, setActivationPolicy: 1isize];
+         app
+@@ -428,6 +438,7 @@ impl Module {
+         frame.input.data = std::ptr::null_mut();
+         frame.output.data = std::ptr::null_mut();
+         let mut session = Session::new(asks);
++        session.disabled = dialog.disabled;
+         for (i, def) in frame.defs.iter_mut().enumerate() {
+             // The same union holds the disk id during PARAMS_SETUP only.
+             def.uu.change_flags = 0;
+@@ -746,6 +757,7 @@ pub(super) mod tests {
+     /// `action` on a small layer, with the parameters at `values`.
+     pub(in crate::host) fn dialog(action: DialogAction, values: Vec<ParamValue>) -> Dialog {
+         Dialog {
++            disabled: false,
+             action,
+             instance: 1,
+             owner: 0,
+diff --git b/crates/bae-aex-runner/src/host/events.rs a/crates/bae-aex-runner/src/host/events.rs
+index 53c7b98bdf7..004585ec312 100644
+--- b/crates/bae-aex-runner/src/host/events.rs
++++ a/crates/bae-aex-runner/src/host/events.rs
+@@ -294,6 +294,9 @@ impl Module {
+         flat: &mut bool,
+         finish: impl FnOnce(),
+     ) -> Result<DialogResult, Error> {
++        if let Some(session) = call.dialog.as_mut() {
++            session.context = (&raw mut editor.context.pointer) as usize;
++        }
+         let mut data = self.frame_in_data(call, when);
+         let frame = call.frame.as_mut().unwrap();
+         let control = |d: &&ae::PF_ParamDef| d.ui_flags & OWN_CONTROL != 0;
+@@ -863,6 +866,53 @@ pub(super) mod tests {
+     /// How many contexts are open.
+     static OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+ 
++    #[test]
++    fn disabled_effect_answers_only_for_its_live_context() {
++        static ANSWERS: std::sync::Mutex<Vec<[i32; 4]>> = std::sync::Mutex::new(Vec::new());
++        unsafe extern "C" fn probe(
++            cmd: ae::PF_Cmd,
++            input: *mut ae::PF_InData,
++            out: *mut ae::PF_OutData,
++            params: ae::PF_ParamList,
++            output: *mut ae::PF_LayerDef,
++            extra: *mut c_void,
++        ) -> ae::PF_Err {
++            // SAFETY: the command gives the event and the suite, out values are locals.
++            unsafe {
++                if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
++                    let event = &*extra.cast::<ae::PF_EventExtra>();
++                    if event.e_type as i64 == ae::PF_Event_DO_CLICK as i64 {
++                        let adv: &ae::PF_AdvItemSuite1 = suite(&*input, ae::kPFAdvItemSuite, 1);
++                        let enabled = adv.PF_EffectIsActiveOrEnabled.unwrap();
++                        let (mut current, mut other) = (7, 7);
++                        let a = enabled(event.contextH, &mut current);
++                        let mut foreign = std::ptr::null_mut();
++                        let b = enabled(&mut foreign, &mut other);
++                        ANSWERS
++                            .lock()
++                            .unwrap()
++                            .push([a, current.into(), b, other.into()]);
++                    }
++                }
++                bar(cmd, input, out, params, output, extra)
++            }
++        }
++        let _canvas = canvas();
++        let module = set_up("State", probe);
++        let mut editors = Editors::default();
++        for disabled in [false, true, false] {
++            let event = event(UiEventKind::Click, 2, 1);
++            let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
++            question.disabled = disabled;
++            module
++                .event(&mut editors, question, event, Asks::none())
++                .unwrap();
++        }
++        module.close_all(editors);
++        let got = std::mem::take(&mut *ANSWERS.lock().unwrap());
++        assert_eq!(got, [[0, 1, 0, 1], [0, 0, 0, 1], [0, 1, 0, 1]]);
++    }
++
+     /// An effect with a bar it draws itself: as wide as its value, which a
+     /// click and the drag after it set; a double-click asks for a colour, and
+     /// its red is the value.
+diff --git b/crates/bae-aex-runner/src/using.rs a/crates/bae-aex-runner/src/using.rs
+index a8e3955d532..2e0c43a1cc2 100644
+--- b/crates/bae-aex-runner/src/using.rs
++++ a/crates/bae-aex-runner/src/using.rs
+@@ -508,6 +508,7 @@ impl Use {
+ 
+     fn dialog(&self, action: DialogAction, state: &State) -> Dialog {
+         Dialog {
++            disabled: false,
+             action,
+             instance: 1,
+             owner: 0,
+diff --git b/crates/bae-aex-runner/tests/unseen.rs a/crates/bae-aex-runner/tests/unseen.rs
+index 8d103ad3e17..a1853e583f9 100644
+--- b/crates/bae-aex-runner/tests/unseen.rs
++++ a/crates/bae-aex-runner/tests/unseen.rs
+@@ -226,6 +226,7 @@ fn ask(
+     owner: usize,
+ ) -> Result<DialogResult, RunnerError> {
+     let dialog = Dialog {
++        disabled: false,
+         action,
+         instance: 1,
+         owner: match runner.is_unseen() {
+diff --git b/crates/bae-aex/src/effect/dialog.rs a/crates/bae-aex/src/effect/dialog.rs
+index b186533885c..f7751453c1a 100644
+--- b/crates/bae-aex/src/effect/dialog.rs
++++ a/crates/bae-aex/src/effect/dialog.rs
+@@ -708,6 +708,7 @@ pub fn try_new_state(name: &str) -> Result<Option<Vec<u8>>, RunnerError> {
+     params.layer_bounds = IRect::from_size(1920, 1080);
+     let dialog = Dialog {
+         action: DialogAction::New,
++        disabled: false,
+         instance: 0,
+         owner: 0,
+         at: AexEffect::at(&params),
+@@ -881,6 +882,7 @@ fn run_with<'r>(
+     let mut layer = AexEffect::layer(&params);
+     layer.to_world = Some(layers[index].world.to_cols_array_2d());
+     let previous = controls(stage, &effect);
++    let disabled = !instance.enabled;
+     let instance = {
+         use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+         // AE has a context for each panel the effect is shown in.
+@@ -893,6 +895,7 @@ fn run_with<'r>(
+     }
+     let dialog = Dialog {
+         action,
++        disabled,
+         instance,
+         owner,
+         layer,
+diff --git b/crates/bae-render/src/anim.rs a/crates/bae-render/src/anim.rs
+index a482eeabca0..6a490941d7e 100644
+--- b/crates/bae-render/src/anim.rs
++++ a/crates/bae-render/src/anim.rs
+@@ -320,10 +320,20 @@ impl AnimEvaluator {
+ 
+     /// Render Settings ▸ Quality, Effects, Solo Switches and Guide Layers.
+     pub fn set_layer_switches(&mut self, layers: LayerSwitchUse) {
+-        self.layers = Some(layers);
++        self.replace_layer_switches(Some(layers));
++    }
++
++    /// Install a temporary override for a frame and return the previous override.
++    /// Restoring `None` lets the render purpose choose its defaults again.
++    pub fn replace_layer_switches(
++        &mut self,
++        layers: Option<LayerSwitchUse>,
++    ) -> Option<LayerSwitchUse> {
++        let old = std::mem::replace(&mut self.layers, layers);
+         if self.only_seen {
+             self.leave_out();
+         }
++        old
+     }
+ 
+     /// For frames that are looked at: pre-comps nobody sees in them, and nothing uses, are left
+diff --git b/crates/bae-script/src/project_services.js a/crates/bae-script/src/project_services.js
+index 16ef03b6885..87204add457 100644
+--- b/crates/bae-script/src/project_services.js
++++ a/crates/bae-script/src/project_services.js
+@@ -801,10 +801,11 @@
+   // every `every`th pixel, to a file. Its width and height, and where a layer's begins: a
+   // layer is drawn in its own space, with its masks and its first `effects` effects.
+   function frame(of) {
+-    return function (time, every, bits, path, effects) {
++    return function (time, every, bits, path, effects, switches) {
+       var args = of(this);
+       args.time = time; args.every = every; args.bits = bits; args.path = path;
+       if (effects !== undefined) args.effects = effects;
++      if (switches !== undefined) args.switches = switches;
+       return host("framePixels", args);
+     };
+   }
+diff --git b/crates/bae-ui-motion/src/script_services.rs a/crates/bae-ui-motion/src/script_services.rs
+index f91cc38f49d..e80c07758d9 100644
+--- b/crates/bae-ui-motion/src/script_services.rs
++++ a/crates/bae-ui-motion/src/script_services.rs
+@@ -472,7 +472,7 @@ impl Desktop {
+             bae_render::CompEvaluator::evaluate(anim, stage, comp, time)
+         };
+         let resolution = bae_render::Resolution::Custom(factor);
+-        self.drawn(stage, look, resolution, |engine, frame| {
++        self.drawn(stage, look, resolution, None, |engine, frame| {
+             engine.renderer.set_display_transform(view.as_ref());
+             let straight = bae_render::OutputAlpha::Straight;
+             let image = engine.renderer.read_rgba8(frame, straight);
+@@ -494,6 +494,18 @@ impl Desktop {
+         };
+         let (comp, layer) = (path_of("comp")?, path_of("layer")?);
+         let item = path_of("item")?;
++        let switches = args["switches"].as_object().map(|options| {
++            use bae_render::anim::LayerSwitchUse;
++            let draft = options.get("draft").and_then(Value::as_bool) == Some(true);
++            LayerSwitchUse {
++                guides: options.get("guides").and_then(Value::as_bool) == Some(true),
++                ..if draft {
++                    LayerSwitchUse::DRAFT
++                } else {
++                    LayerSwitchUse::BEST
++                }
++            }
++        });
+         let effects = args["effects"].as_u64().map_or(usize::MAX, |n| n as usize);
+         let time = bae_model::Time::from_seconds(number("time")?);
+         // (Where the layer's picture begins.)
+@@ -519,7 +531,7 @@ impl Desktop {
+         let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
+         let eight = crate::project::render_depth(stage) == bae_render::BitDepth::Bpc8;
+         let (size, bytes) = if number("bits")? as u32 == 8 {
+-            let image = self.drawn(stage, look, resolution, |engine, frame| {
++            let image = self.drawn(stage, look, resolution, switches, |engine, frame| {
+                 let straight = bae_render::OutputAlpha::Straight;
+                 engine.renderer.read_rgba8(frame, straight)
+             })?;
+@@ -529,7 +541,7 @@ impl Desktop {
+             });
+             ([image.width, image.height], rows.copied().collect())
+         } else {
+-            self.drawn(stage, look, resolution, |engine, frame| {
++            self.drawn(stage, look, resolution, switches, |engine, frame| {
+                 let gpu = engine.renderer.gpu().clone();
+                 let pixels = bae_render::testing::read_pixels(&gpu, &frame.image)?;
+                 let mut bytes = Vec::with_capacity(16 * pixels.len());
+@@ -615,7 +627,7 @@ impl Desktop {
+         let look = |anim: &mut bae_render::anim::AnimEvaluator| {
+             bae_render::CompEvaluator::evaluate(anim, stage, comp, time)
+         };
+-        self.drawn(stage, look, full, |engine, frame| {
++        self.drawn(stage, look, full, None, |engine, frame| {
+             let straight = bae_render::OutputAlpha::Straight;
+             engine.renderer.read_rgba8(frame, straight)
+         })
+@@ -629,6 +641,7 @@ impl Desktop {
+             &mut bae_render::anim::AnimEvaluator,
+         ) -> std::result::Result<bae_render::RenderComp, bae_render::RenderError>,
+         resolution: bae_render::Resolution,
++        switches: Option<bae_render::anim::LayerSwitchUse>,
+         read: impl Fn(
+             &mut crate::gpu_preview::RenderEngine,
+             &bae_render::RenderedFrame,
+@@ -639,6 +652,7 @@ impl Desktop {
+         self.with_engine(stage, None, |engine| {
+             use bae_render::CompEvaluator;
+             engine.anim.set_image_samples(Some(samples.clone()));
++            let saved = switches.map(|s| engine.anim.replace_layer_switches(Some(s)));
+             let image = bae_gpu::drawn_whole(|| {
+                 samples.clear();
+                 let mut rc = look(&mut engine.anim)?;
+@@ -664,8 +678,12 @@ impl Desktop {
+                     .renderer
+                     .render_frame_with(&rc, &request, Some(&mut frames))?;
+                 read(engine, &frame)
+-            })?;
+-            drawn = Some(image);
++            });
++            // The sampler is shared with normal script draws, including after errors.
++            if let Some(previous) = saved {
++                engine.anim.replace_layer_switches(previous);
++            }
++            drawn = Some(image?);
+             Ok(())
+         })?;
+         drawn.ok_or_else(|| "nothing was drawn".to_owned())

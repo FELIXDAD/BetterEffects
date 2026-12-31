@@ -1,0 +1,235 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 76d52552c9c..d935953d780 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -614,6 +614,9 @@ pub struct SoundAsk {
+ }
+ 
+ impl SoundAsk {
++    /// AEGP asks for the enclosing item's mix. No layer parameter has this index.
++    pub const COMP: u32 = u32::MAX;
++
+     /// How many samples that is (AE cuts a part of one).
+     pub fn samples(&self) -> i64 {
+         let all = self.duration.max(0) as u128 * u128::from(self.rate);
+diff --git a/crates/bae-aex-runner/src/aegp/item_sound.rs b/crates/bae-aex-runner/src/aegp/item_sound.rs
+index f0480f70e5d..ab2e7171cb9 100644
+--- a/crates/bae-aex-runner/src/aegp/item_sound.rs
++++ b/crates/bae-aex-runner/src/aegp/item_sound.rs
+@@ -44,13 +44,37 @@ unsafe fn rendered(
+     let Some((id, _)) = script::item_of(item) else {
+         return bad();
+     };
+-    if draws() {
+-        // (AE has it there too. BAE would have to mix it while a frame is drawn.)
+-        return locked();
+-    }
+     let (start, duration) = (seconds(start), seconds(duration).clamp(0.0, LONGEST));
+     let rate = format.sample_rateF.round().clamp(1.0, 384_000.0) as u32;
+     let count = (duration * f64::from(rate) + 1e-6).floor() as usize;
++    if draws() {
++        use bae_aex_host::ipc::SoundAsk;
++        // SAFETY: this is the synchronous, command-local frame.
++        let Some(frame) = (unsafe { super::frame_now() }) else {
++            return locked();
++        };
++        if frame.comp_info.as_ref().is_none_or(|c| c.id != id) {
++            return locked();
++        }
++        if !format.sample_rateF.is_finite() || count > 1 << 25 {
++            return bad();
++        }
++        let ask = SoundAsk {
++            param: SoundAsk::COMP,
++            start: (start * f64::from(rate)).round() as i64,
++            duration: count as i64,
++            scale: rate,
++            rate,
++        };
++        if let Some(index) = frame.sounds.iter().position(|s| s.ask == ask) {
++            frame.heard[index] = true;
++            return sounds::give(format, &frame.sounds[index].pcm.0, out);
++        }
++        if !frame.sounds_wanted.contains(&ask) {
++            frame.sounds_wanted.push(ask);
++        }
++        return sounds::give(format, &[], out);
++    }
+     let file = std::env::temp_dir().join(format!(
+         "bae-sound-{}-{}",
+         std::process::id(),
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index 663d44b8d0e..cba400e1ebd 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -1923,6 +1923,7 @@ pub struct AexEffect {
+     listening: Mutex<crate::sound::Listening>,
+     /// It asked for one ([`Effect::listens`]).
+     listens: std::sync::atomic::AtomicBool,
++    mix: std::sync::atomic::AtomicBool,
+     /// The frames that were planned again for what a comp sounds like.
+     asked_comps: Mutex<std::collections::HashSet<(PrimPath, Time)>>,
+     /// It was tried for them once ([`Self::try_values`]).
+@@ -2039,6 +2040,7 @@ impl AexEffect {
+             said: Default::default(),
+             listening: Default::default(),
+             listens: Default::default(),
++            mix: Default::default(),
+             asked_comps: Default::default(),
+             values_tried: Default::default(),
+         }
+@@ -3803,8 +3805,14 @@ impl AexEffect {
+                 let RunnerError::NeedsSounds(asks) = &e else {
+                     return Err(e);
+                 };
+-                self.listens
+-                    .store(true, std::sync::atomic::Ordering::Relaxed);
++                for ask in asks {
++                    let flag = if ask.param == SoundAsk::COMP {
++                        &self.mix
++                    } else {
++                        &self.listens
++                    };
++                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
++                }
+                 rounds += 1;
+                 if rounds > crate::sound::MOST_ROUNDS {
+                     let why = "the plug-in asks for ever more sounds";
+@@ -4766,6 +4774,10 @@ impl Effect for AexEffect {
+         }
+     }
+ 
++    fn listens_to_mix(&self) -> bool {
++        self.mix.load(std::sync::atomic::Ordering::Relaxed)
++    }
++
+     fn listens(&self) -> bool {
+         self.listens.load(std::sync::atomic::Ordering::Relaxed)
+     }
+diff --git a/crates/bae-aex/src/sound.rs b/crates/bae-aex/src/sound.rs
+index ea7ade49a42..afc45727f28 100644
+--- a/crates/bae-aex/src/sound.rs
++++ b/crates/bae-aex/src/sound.rs
+@@ -132,6 +132,30 @@ pub(crate) fn listen(
+     let own_layer = own.as_ref().and_then(find);
+     let mut out = Vec::new();
+     for ask in asks {
++        if ask.param == SoundAsk::COMP {
++            let Some(mix) = params.comp.and_then(|comp| comp.mix.as_ref()) else {
++                if again() {
++                    return Err(RunnerError::NeedsSounds(Vec::new()));
++                }
++                return Err(RunnerError::Failed(
++                    "the enclosing comp has no audio provider".into(),
++                ));
++            };
++            let samples = ask.samples();
++            if !(0..=MOST_SAMPLES).contains(&samples) {
++                return Err(RunnerError::Failed("item sound request too large".into()));
++            }
++            let start = ask.start as f64 / f64::from(ask.scale.max(1));
++            let pcm = mix
++                .read(start, samples as usize, ask.rate)
++                .map_err(RunnerError::Failed)?;
++            out.push(Sound {
++                ask: *ask,
++                samples,
++                pcm: Pcm(pcm),
++            });
++            continue;
++        }
+         let path = match ask.param {
+             0 => own.clone(),
+             index => layer_of(index),
+diff --git a/crates/bae-render/src/effect.rs b/crates/bae-render/src/effect.rs
+index 42b770d8efb..3a336c95e6b 100644
+--- a/crates/bae-render/src/effect.rs
++++ b/crates/bae-render/src/effect.rs
+@@ -636,6 +636,8 @@ impl ParameterKeys {
+ /// ([`Effect::uses_comp_layers`]).
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct CompFacts {
++    /// The enclosing comp's mix, only for effects that requested it.
++    pub mix: Option<Arc<CompSound>>,
+     /// The comp prim.
+     pub path: PrimPath,
+     /// Its AE item id (`Item.id`, AEGP's).
+@@ -692,7 +694,13 @@ impl CompFacts {
+     pub(crate) fn hash_into(&self, h: &mut impl std::hash::Hasher) {
+         use std::hash::Hash;
+         // (Frames stay when the project is saved somewhere else.)
++        // An audio-driven effect must miss even when only the soundtrack changed.
++        // Keep this independent of how CompSound is formatted for diagnostics.
++        if let Some(sound) = &self.mix {
++            sound.content.hash(h);
++        }
+         let facts = CompFacts {
++            mix: None,
+             project: None,
+             ..self.clone()
+         };
+@@ -1320,6 +1328,11 @@ pub trait Effect: Send + Sync {
+         Vec::new()
+     }
+ 
++    /// Reads audio at composition time, independent of the effect layer's stretch.
++    fn listens_to_mix(&self) -> bool {
++        false
++    }
++
+     /// Reads what layers sound like ([`SceneLayer::comp_sound`]).
+     fn listens(&self) -> bool {
+         false
+diff --git a/crates/bae-render/src/eval.rs b/crates/bae-render/src/eval.rs
+index f27f3278261..9acc95d5c9b 100644
+--- a/crates/bae-render/src/eval.rs
++++ b/crates/bae-render/src/eval.rs
+@@ -132,7 +132,12 @@ impl crate::graph::CompFrames for EvaluatorFrames<'_> {
+         {
+             return Some(known.clone());
+         }
+-        let source = self.stage.prim(layer)?.value("source")?.as_prim_ref()?;
++        let item = self.stage.prim(layer)?;
++        let source = if item.is_a(&PrimType::COMP) {
++            layer
++        } else {
++            item.value("source")?.as_prim_ref()?
++        };
+         let place = |item: &PrimView<'_>| self.evaluator.footage_file(item);
+         let sound = crate::effect::CompSound::of(self.stage, source, &place);
+         Some(std::sync::Arc::new(sound))
+@@ -1103,6 +1108,7 @@ pub fn comp_facts(stage: &Stage, path: &PrimPath) -> Option<crate::effect::CompF
+         int(&view, attr, t).map_or(default, |v| v.clamp(0, i64::from(u32::MAX)) as u32)
+     };
+     Some(crate::effect::CompFacts {
++        mix: None,
+         path: path.clone(),
+         ae_id: u32::try_from(stage.persistent_id(path)).unwrap_or(0),
+         name: string(&view, "name", t).unwrap_or_default(),
+diff --git a/crates/bae-render/src/graph.rs b/crates/bae-render/src/graph.rs
+index 7a459f80a7a..25f952dda14 100644
+--- a/crates/bae-render/src/graph.rs
++++ b/crates/bae-render/src/graph.rs
+@@ -7972,12 +7972,16 @@ impl Builder<'_, '_> {
+         if !effect.uses_comp_layers() {
+             return None;
+         }
+-        if let Some(facts) = self.comps.get(comp) {
+-            return facts.clone();
+-        }
+-        let facts = self.frames.as_ref()?.comp_facts(comp).map(Arc::new);
+-        self.comps.insert(comp.clone(), facts.clone());
+-        facts
++        let frames = self.frames.as_deref()?;
++        let facts = self
++            .comps
++            .entry(comp.clone())
++            .or_insert_with(|| frames.comp_facts(comp).map(Arc::new));
++        let facts = facts.as_mut()?;
++        if effect.listens_to_mix() && facts.mix.is_none() {
++            Arc::make_mut(facts).mix = comp_sound(frames, comp);
++        }
++        Some(facts.clone())
+     }
+ 
+     fn plan_effects(&mut self, layer: &RenderLayer) -> Vec<(Arc<dyn Effect>, RenderEffect)> {
