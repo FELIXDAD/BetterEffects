@@ -367,6 +367,8 @@ enum Expr {
     Undefined,
     Time,
     Value,
+    OwnVelocity,
+    OwnSpeed,
     ThisLayer,
     ThisComp,
     ThisProperty,
@@ -377,6 +379,7 @@ enum Expr {
     Arr(Vec<Expr>),
     Neg(Box<Expr>),
     Not(Box<Expr>),
+    BitNot(Box<Expr>),
     Bin(Op, Box<Expr>, Box<Expr>),
     Cmp(Cmp, Box<Expr>, Box<Expr>),
     /// `&&` (true) or `||`.
@@ -405,6 +408,12 @@ enum Op {
     Mul,
     Div,
     Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    Ushr,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -490,6 +499,8 @@ enum Member {
     OutPoint,
     StartTime,
     NumKeys,
+    Velocity,
+    Speed,
     /// A keyframe's time.
     Time,
     PixelAspect,
@@ -523,6 +534,8 @@ enum Method {
     Effect,
     Layer,
     ValueAtTime,
+    VelocityAtTime,
+    SpeedAtTime,
     Key,
     Content,
     Wiggle,
@@ -1030,6 +1043,9 @@ pub(crate) trait Env {
     /// A property's value (after its expression) at comp time `t`, and
     /// whether it is the same at every time; `None` when JS would throw.
     fn prop(&self, p: &PropRef, t: f64) -> Option<(Nums, bool)>;
+    /// A property's velocity (after its expression) at comp time `t`, and
+    /// whether it is the same at every time; `None` when JS would throw.
+    fn prop_velocity(&self, p: &PropRef, t: f64) -> Option<(Nums, bool)>;
     /// The expression's own property has keyframes.
     fn own_animated(&self) -> bool;
     /// The own property's text before its expression at `t`, when it is
@@ -1291,9 +1307,10 @@ struct Token {
 }
 
 const PUNCT: &[&str] = &[
-    "===", "!==", "==", "!=", "<=", ">=", "=>", "&&", "||", "++", "--", "+=", "-=", "*=", "/=",
-    "%=", "(", ")", "[", "]", "{", "}", ",", ";", "...", ".", "+", "-", "*", "/", "%", "<", ">",
-    "!", "?", ":", "=",
+    ">>>=", "===", "!==", ">>>", "<<=", ">>=", "==", "!=", "<=", ">=", "=>", "&&", "||", "++",
+    "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>", "...", "(", ")", "[", "]",
+    "{", "}", ",", ";", ".", "+", "-", "*", "/", "%", "<", ">", "!", "~", "&", "|", "^", "?", ":",
+    "=",
 ];
 
 fn lex(src: &str) -> Option<Vec<Token>> {
@@ -1327,28 +1344,55 @@ fn lex(src: &str) -> Option<Vec<Token>> {
         let tok = if c.is_ascii_digit()
             || (c == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit))
         {
-            let start = i;
-            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
-                i += 1;
-            }
-            if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
-                i += 1;
-                if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+            if c == b'0' && matches!(b.get(i + 1), Some(b'x' | b'X')) {
+                i += 2;
+                let start = i;
+                while i < b.len() && b[i].is_ascii_hexdigit() {
                     i += 1;
                 }
-                while i < b.len() && b[i].is_ascii_digit() {
+                // `0x` alone, `0x1g`, `0x1_0`, `0x1n` …
+                if i == start
+                    || (i < b.len()
+                        && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$'))
+                {
+                    return None;
+                }
+                let trimmed = src[start..i].trim_start_matches('0');
+                let n = if trimmed.is_empty() {
+                    0.0
+                } else {
+                    let v = u64::from_str_radix(trimmed, 16).ok()?;
+                    // Above 2^53, let QuickJS round the integer identically.
+                    if v > (1u64 << 53) {
+                        return None;
+                    }
+                    v as f64
+                };
+                Tok::Num(n)
+            } else {
+                let start = i;
+                while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
                     i += 1;
                 }
+                if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+                    i += 1;
+                    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+                        i += 1;
+                    }
+                    while i < b.len() && b[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+                // `010` is eight, `09` nine: JavaScript's rules for old scripts.
+                if c == b'0' && b.get(start + 1).is_some_and(u8::is_ascii_digit) {
+                    return None;
+                }
+                // `0b10`, `5px` …
+                if i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$') {
+                    return None;
+                }
+                Tok::Num(src[start..i].parse().ok()?)
             }
-            // `010` is eight, `09` nine: JavaScript's rules for old scripts.
-            if c == b'0' && b.get(start + 1).is_some_and(u8::is_ascii_digit) {
-                return None;
-            }
-            // `0x10`, `5px` …
-            if i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$') {
-                return None;
-            }
-            Tok::Num(src[start..i].parse().ok()?)
         } else if c.is_ascii_alphabetic() || c == b'_' || c == b'$' {
             let start = i;
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$') {
@@ -1471,6 +1515,7 @@ enum E {
     Arr(Vec<E>),
     Neg(Box<E>),
     Not(Box<E>),
+    BitNot(Box<E>),
     Bin(Op, Box<E>, Box<E>),
     Cmp(Cmp, Box<E>, Box<E>),
     Logic(bool, Box<E>, Box<E>),
@@ -2133,9 +2178,17 @@ impl Parser<'_> {
         Some(out)
     }
 
-    /// An expression without the comma operator.
+    /// An expression (with the comma operator: `a, b, c`).
     fn expr(&mut self) -> Option<E> {
-        self.assign()
+        let first = self.assign()?;
+        if !self.is(",") {
+            return Some(first);
+        }
+        let mut items = vec![first];
+        while self.eat(",") {
+            items.push(self.assign()?);
+        }
+        Some(E::Seq(items))
     }
 
     fn assign(&mut self) -> Option<E> {
@@ -2177,6 +2230,12 @@ impl Parser<'_> {
             Some(Tok::P("*=")) => Some(Op::Mul),
             Some(Tok::P("/=")) => Some(Op::Div),
             Some(Tok::P("%=")) => Some(Op::Rem),
+            Some(Tok::P("&=")) => Some(Op::BitAnd),
+            Some(Tok::P("|=")) => Some(Op::BitOr),
+            Some(Tok::P("^=")) => Some(Op::BitXor),
+            Some(Tok::P("<<=")) => Some(Op::Shl),
+            Some(Tok::P(">>=")) => Some(Op::Shr),
+            Some(Tok::P(">>>=")) => Some(Op::Ushr),
             _ => return Some(lhs),
         };
         self.i += 1;
@@ -2215,9 +2274,33 @@ impl Parser<'_> {
     }
 
     fn and(&mut self) -> Option<E> {
-        let mut lhs = self.equality()?;
+        let mut lhs = self.bit_or()?;
         while self.eat("&&") {
-            lhs = E::Logic(true, Box::new(lhs), Box::new(self.equality()?));
+            lhs = E::Logic(true, Box::new(lhs), Box::new(self.bit_or()?));
+        }
+        Some(lhs)
+    }
+
+    fn bit_or(&mut self) -> Option<E> {
+        let mut lhs = self.bit_xor()?;
+        while self.eat("|") {
+            lhs = E::Bin(Op::BitOr, Box::new(lhs), Box::new(self.bit_xor()?));
+        }
+        Some(lhs)
+    }
+
+    fn bit_xor(&mut self) -> Option<E> {
+        let mut lhs = self.bit_and()?;
+        while self.eat("^") {
+            lhs = E::Bin(Op::BitXor, Box::new(lhs), Box::new(self.bit_and()?));
+        }
+        Some(lhs)
+    }
+
+    fn bit_and(&mut self) -> Option<E> {
+        let mut lhs = self.equality()?;
+        while self.eat("&") {
+            lhs = E::Bin(Op::BitAnd, Box::new(lhs), Box::new(self.equality()?));
         }
         Some(lhs)
     }
@@ -2238,7 +2321,7 @@ impl Parser<'_> {
     }
 
     fn relational(&mut self) -> Option<E> {
-        let mut lhs = self.additive()?;
+        let mut lhs = self.shift()?;
         loop {
             let op = match self.peek() {
                 Some(Tok::P("<")) => Cmp::Lt,
@@ -2248,7 +2331,21 @@ impl Parser<'_> {
                 _ => return Some(lhs),
             };
             self.i += 1;
-            lhs = E::Cmp(op, Box::new(lhs), Box::new(self.additive()?));
+            lhs = E::Cmp(op, Box::new(lhs), Box::new(self.shift()?));
+        }
+    }
+
+    fn shift(&mut self) -> Option<E> {
+        let mut lhs = self.additive()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::P("<<")) => Op::Shl,
+                Some(Tok::P(">>")) => Op::Shr,
+                Some(Tok::P(">>>")) => Op::Ushr,
+                _ => return Some(lhs),
+            };
+            self.i += 1;
+            lhs = E::Bin(op, Box::new(lhs), Box::new(self.additive()?));
         }
     }
 
@@ -2295,6 +2392,9 @@ impl Parser<'_> {
         }
         if self.eat("!") {
             return Some(E::Not(Box::new(self.unary()?)));
+        }
+        if self.eat("~") {
+            return Some(E::BitNot(Box::new(self.unary()?)));
         }
         for (p, by) in [("++", 1.0), ("--", -1.0)] {
             if self.eat(p) {
@@ -2527,6 +2627,7 @@ impl ArrayVars {
             | E::Spread(a)
             | E::Neg(a)
             | E::Not(a)
+            | E::BitNot(a)
             | E::Member(a, _)
             | E::UpdateField(a, ..) => self.expr(a),
             E::IfUndef(a, b)
@@ -2995,7 +3096,7 @@ impl Resolver<'_> {
                 self.declare_expr(a);
                 self.declare_expr(b);
             }
-            E::Neg(a) | E::Not(a) | E::Member(a, _) => self.declare_expr(a),
+            E::Neg(a) | E::Not(a) | E::BitNot(a) | E::Member(a, _) => self.declare_expr(a),
             E::Bin(_, a, b) | E::Cmp(_, a, b) | E::Logic(_, a, b) | E::Index(a, b) => {
                 self.declare_expr(a);
                 self.declare_expr(b);
@@ -3310,6 +3411,7 @@ impl Resolver<'_> {
             E::Arr(items) => Expr::Arr(self.exprs(items)?),
             E::Neg(a) => Expr::Neg(self.boxed(*a)?),
             E::Not(a) => Expr::Not(self.boxed(*a)?),
+            E::BitNot(a) => Expr::BitNot(self.boxed(*a)?),
             E::Bin(op, a, b) => Expr::Bin(op, self.boxed(*a)?, self.boxed(*b)?),
             E::Cmp(op, a, b) => Expr::Cmp(op, self.boxed(*a)?, self.boxed(*b)?),
             E::Logic(and, a, b) => Expr::Logic(and, self.boxed(*a)?, self.boxed(*b)?),
@@ -3340,6 +3442,10 @@ impl Resolver<'_> {
                             Expr::Method(Box::new(Expr::ThisLayer), Method::Effect, args)
                         } else if name == "valueAtTime" {
                             Expr::Method(Box::new(Expr::ThisProperty), Method::ValueAtTime, args)
+                        } else if name == "velocityAtTime" {
+                            Expr::Method(Box::new(Expr::ThisProperty), Method::VelocityAtTime, args)
+                        } else if name == "speedAtTime" {
+                            Expr::Method(Box::new(Expr::ThisProperty), Method::SpeedAtTime, args)
                         } else if name == "key" {
                             Expr::Method(Box::new(Expr::ThisProperty), Method::Key, args)
                         } else if name == "nearestKey" {
@@ -3374,6 +3480,8 @@ impl Resolver<'_> {
                             "effect" => Some(Method::Effect),
                             "layer" => Some(Method::Layer),
                             "valueAtTime" => Some(Method::ValueAtTime),
+                            "velocityAtTime" => Some(Method::VelocityAtTime),
+                            "speedAtTime" => Some(Method::SpeedAtTime),
                             "key" => Some(Method::Key),
                             "nearestKey" => Some(Method::NearestKey),
                             "content" => Some(Method::Content),
@@ -3447,6 +3555,8 @@ impl Resolver<'_> {
             }
             "index" => Expr::Member(Box::new(Expr::ThisLayer), Member::Index),
             "numKeys" => Expr::Member(Box::new(Expr::ThisProperty), Member::NumKeys),
+            "velocity" => Expr::OwnVelocity,
+            "speed" => Expr::OwnSpeed,
             "marker" => Expr::Member(Box::new(Expr::ThisLayer), Member::Marker),
             "inPoint" | "outPoint" | "startTime" | "width" | "height" => {
                 self.reads_others = true;
@@ -3476,6 +3586,8 @@ fn member(name: &str) -> Option<Member> {
         "outPoint" => Member::OutPoint,
         "startTime" => Member::StartTime,
         "numKeys" => Member::NumKeys,
+        "velocity" => Member::Velocity,
+        "speed" => Member::Speed,
         "time" => Member::Time,
         "pixelAspect" => Member::PixelAspect,
         "text" => Member::Text,
@@ -3952,6 +4064,18 @@ impl Run<'_> {
                     _ => self.own(*t),
                 }
             }
+            (Method::VelocityAtTime, p @ (V::Prop(_) | V::Own)) => {
+                let [t] = &self.nums(args)?[..] else {
+                    return None;
+                };
+                self.velocity(&p, *t)?
+            }
+            (Method::SpeedAtTime, p @ (V::Prop(_) | V::Own)) => {
+                let [t] = &self.nums(args)?[..] else {
+                    return None;
+                };
+                self.speed(&p, *t)?
+            }
             _ => return None,
         })
     }
@@ -4356,6 +4480,38 @@ impl Run<'_> {
         }
     }
 
+    /// A property's velocity at `t` (AE's forward difference).
+    fn velocity(&self, obj: &V, t: f64) -> Option<V> {
+        if !t.is_finite() {
+            return None;
+        }
+        match obj {
+            V::Own => {
+                if self.env.own_animated() {
+                    self.unsteady();
+                }
+                Some(unwrap(self.env.pre_velocity(t)))
+            }
+            V::Prop(p) => {
+                let (v, steady) = self.env.prop_velocity(p, t)?;
+                if !steady {
+                    self.unsteady();
+                }
+                Some(unwrap(v))
+            }
+            _ => None,
+        }
+    }
+
+    /// A property's speed at `t`: signed scalar velocity, else vector length (AE 26.2.1).
+    fn speed(&self, obj: &V, t: f64) -> Option<V> {
+        match self.velocity(obj, t)? {
+            v @ V::N(_) => Some(v),
+            V::A(a) => Some(V::N(a.iter().map(|x| x * x).sum::<f64>().sqrt())),
+            _ => None,
+        }
+    }
+
     /// `__uniform`: the next LCG state over `u32::MAX`.
     fn uniform(&mut self) -> f64 {
         // Seeded by the time unless `seedRandom(…, true)`.
@@ -4527,6 +4683,10 @@ impl Run<'_> {
                 V::N(self.now)
             }
             Expr::Value => self.own(self.now),
+            // Bare `velocity` and `speed` are bound in the JS wrapper prologue
+            // at the entry time (before any `posterizeTime` call).
+            Expr::OwnVelocity => self.velocity(&V::Own, env.now())?,
+            Expr::OwnSpeed => self.speed(&V::Own, env.now())?,
             Expr::ThisLayer => {
                 let (c, l) = env.here();
                 V::Layer(c, l)
@@ -4723,6 +4883,13 @@ impl Run<'_> {
                 }
             }
             Expr::Not(a) => V::B(!truthy(&self.eval(a)?)),
+            Expr::BitNot(a) => {
+                let v = self.eval(a)?;
+                let V::N(n) = self.operand(v)? else {
+                    return None;
+                };
+                V::N(f64::from(!(to_uint32(n) as i32)))
+            }
             Expr::Bin(_, a, _) if matches!(**a, Expr::Bin(..)) => {
                 let mut rest: SmallVec<[(Op, &Expr); 8]> = SmallVec::new();
                 let mut first = e;
@@ -5179,6 +5346,8 @@ impl Run<'_> {
                 })
             }
             (V::Own, Member::NumKeys) => V::N(env.key_count() as f64),
+            (p @ (V::Prop(_) | V::Own), Member::Velocity) => self.velocity(&p, self.now)?,
+            (p @ (V::Prop(_) | V::Own), Member::Speed) => self.speed(&p, self.now)?,
             (V::Key(t, _, _), Member::Time) => V::N(t),
             (V::Key(_, value, _), Member::Value) => unwrap(value),
             (V::Key(_, _, i), Member::Index) => V::N(i as f64),
@@ -5310,6 +5479,16 @@ fn bin(op: Op, a: V, b: V) -> Option<V> {
         (Op::Mul, N(x), N(y)) => N(x * y),
         (Op::Div, N(x), N(y)) => N(x / y),
         (Op::Rem, N(x), N(y)) => N(x % y),
+        (Op::BitAnd, N(x), N(y)) => N(f64::from((to_uint32(x) as i32) & (to_uint32(y) as i32))),
+        (Op::BitOr, N(x), N(y)) => N(f64::from((to_uint32(x) as i32) | (to_uint32(y) as i32))),
+        (Op::BitXor, N(x), N(y)) => N(f64::from((to_uint32(x) as i32) ^ (to_uint32(y) as i32))),
+        (Op::Shl, N(x), N(y)) => N(f64::from(
+            (to_uint32(x) as i32).wrapping_shl(to_uint32(y) & 31),
+        )),
+        (Op::Shr, N(x), N(y)) => N(f64::from(
+            (to_uint32(x) as i32).wrapping_shr(to_uint32(y) & 31),
+        )),
+        (Op::Ushr, N(x), N(y)) => N(f64::from(to_uint32(x).wrapping_shr(to_uint32(y) & 31))),
         // $bm_sum / $bm_sub: a number goes to the first component.
         (Op::Add, A(mut a), N(y)) => {
             *a.first_mut()? += y;
