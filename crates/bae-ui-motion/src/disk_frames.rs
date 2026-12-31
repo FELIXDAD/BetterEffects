@@ -1278,9 +1278,9 @@ mod tests {
                 });
                 assert!(cache.save(
                     key,
-                    SaveImage::Pixels(image),
+                    SaveImage::Pixels(image, 8 << 30),
                     IRect::from_size(w, h),
-                    SLOW,
+                    Arc::new(OnceLock::from(SLOW)),
                     FRAME,
                     None
                 ));
