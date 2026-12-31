@@ -1030,3 +1030,71 @@ fn gaps_visible_label_groups_ignore_closed_rows() {
         assert_eq!(keys.contains(&other), count > 1);
     }
 }
+
+/// A key over another panel is a preset source. Moving it within the graph
+/// is covered by first_drag_frame_moves_the_mark_and_previews_interleaved_properties.
+#[test]
+fn preset_drag_of_keys_leaves_the_original_times_alone() {
+    use crate::presets::save;
+    let mut h = H::new();
+    h.keys(
+        ROT,
+        &[(1.0, float(10.0)), (2.0, float(12.0)), (3.0, float(20.0))],
+    );
+    let mut tl = h.bars();
+    let first = bar_key(&tl, &h.key(ROT, 1.0));
+    let last = bar_key(&tl, &h.key(ROT, 3.0));
+    h.click(&mut tl, first, Modifiers::NONE);
+    h.click(&mut tl, last, Modifiers::SHIFT);
+    let outside = pos2(first.x + 120.0, -20.0);
+    h.frame(&mut tl, vec![Event::PointerMoved(first)], Modifiers::NONE);
+    h.frame(
+        &mut tl,
+        vec![button(first, true, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    h.frame(&mut tl, vec![Event::PointerMoved(outside)], Modifiers::NONE);
+    let parts = save::dragged(&h.ctx).expect("keyframes can leave the timeline");
+    let source = save::dropped(&h.stage, &h.session(), &parts).unwrap();
+    let bae_motion::preset_save::What::Property { keys, .. } = &source.selected[0].what else {
+        panic!()
+    };
+    assert_eq!(keys, &[Time(SEC), Time(3 * SEC)]);
+    let r = h.frame(
+        &mut tl,
+        vec![button(outside, false, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    assert!(r.invocations.is_empty());
+    assert_eq!(h.times(ROT), [SEC, 2 * SEC, 3 * SEC]);
+}
+
+#[test]
+fn preset_drag_from_the_transform_heading_has_a_named_group() {
+    let mut h = H::new();
+    let mut tl = TimelinePanel::default();
+    tl.expanded.insert(h.layer.to_string());
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let (_, _, pos) = tl
+        .last_groups
+        .iter()
+        .find(|(id, ..)| id.ends_with("#transform"))
+        .unwrap()
+        .clone();
+    h.frame(&mut tl, vec![Event::PointerMoved(pos)], Modifiers::NONE);
+    h.frame(
+        &mut tl,
+        vec![button(pos, true, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    h.frame(
+        &mut tl,
+        vec![Event::PointerMoved(pos + vec2(60.0, 10.0))],
+        Modifiers::NONE,
+    );
+    let parts = crate::presets::save::dragged(&h.ctx).expect("group drag");
+    let what = crate::presets::save::dropped(&h.stage, &h.session(), &parts).unwrap();
+    assert_eq!(what.selected[0].name, "Transform");
+    let write = bae_motion::preset_save::to_write(&h.stage, &what.layer, &what.selected).unwrap();
+    assert_eq!(write.parts[0].path[0].0, "ADBE Transform Group");
+}
