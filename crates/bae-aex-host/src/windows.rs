@@ -271,9 +271,12 @@ pub fn work() -> Option<Work> {
 
 /// A stale click must never cancel the next job.
 pub fn cancel(id: u64) {
-    if let Some(top) = lock(&WORK).last_mut().filter(|w| w.id == id) {
-        top.cancelled = true;
-    }
+    let mut list = lock(&WORK);
+    let Some(top) = list.last_mut().filter(|w| w.id == id && !w.cancelled) else {
+        return;
+    };
+    top.cancelled = true;
+    drop(list);
     changed();
 }
 
@@ -334,6 +337,10 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
     };
     let tick = |pid| update(pid, Progress::Tick(1, 5, 10));
     assert_eq!(begin(41), Answer::Noted);
+    assert_eq!(update(41, Progress::Tick(1, 11, 10)), Answer::Noted);
+    assert_eq!(work().unwrap().percent, Some(100));
+    assert_eq!(update(41, Progress::Tick(1, 0, 0)), Answer::Noted);
+    assert_eq!(work().unwrap().percent, None);
     assert_eq!(tick(41), Answer::Noted);
     let first = work().unwrap();
     assert_eq!(first.percent, Some(50));
@@ -350,6 +357,12 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
     cancel(top.id);
     assert_eq!(tick(42), Answer::Noted);
     finished(42);
+    assert_eq!(work().unwrap().id, first.id);
+    update(41, Progress::Begin(2, "Scan".into(), "Stop".into(), true));
+    assert_eq!(update(41, Progress::Tick(2, 1, 2)), Answer::Noted);
+    assert_eq!(work().unwrap().percent, None);
+    assert_eq!(work().unwrap().cancel, "Stop");
+    update(41, Progress::End(2));
     assert_eq!(work().unwrap().id, first.id);
     update(41, Progress::End(1));
     assert!(work().is_none());
