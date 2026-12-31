@@ -1,0 +1,44 @@
+name: Effect menu at 125 and 150 percent
+on:
+  push:
+    branches: ['tmp/feedback-menu-dpi-*']
+permissions: { contents: read, actions: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - uses: actions/download-artifact@v4
+        with:
+          name: menu-retry-exe
+          run-id: 53017699279
+          github-token: ${{ github.token }}
+          path: tested
+      - name: Set up a disposable desktop
+        run: |
+          New-Item -ItemType Directory -Force results/size
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow
+      - name: Check both columns and hit-test all rows in the tested build
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python -u menu_window.py tested/bae.exe results/checked |& tee results/check.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menu-window
+          path: |
+            results/size
+            results/*.txt
+            results/*/*/*.png
+            results/*/*/bae.txt
+          retention-days: 3
