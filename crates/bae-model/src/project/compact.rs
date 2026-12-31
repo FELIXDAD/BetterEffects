@@ -64,7 +64,16 @@ impl HistoryRewrite {
         }
     }
 
-    pub fn replace(&self, mut edits: BTreeMap<String, Vec<u8>>) -> Result<bool, ProjectError> {
+    #[cfg(test)]
+    fn replace(&self, edits: BTreeMap<String, Vec<u8>>) -> Result<bool, ProjectError> {
+        self.publish(edits, &Default::default(), false)
+    }
+    pub fn publish(
+        &self,
+        mut edits: BTreeMap<String, Vec<u8>>,
+        live: &std::collections::BTreeSet<String>,
+        preserve: bool,
+    ) -> Result<bool, ProjectError> {
         let path = &self.path;
         if edits.is_empty() || self.seen != container::stamp(path) {
             return Ok(false);
@@ -76,7 +85,8 @@ impl HistoryRewrite {
             return Ok(false);
         }
         let backup = self.backup();
-        let first = ProjectDocs::open(path)?.read(MARKER)?.is_none();
+        let first = ProjectDocs::open(path)?.read(MARKER)?.is_none()
+            || (preserve && !backup.try_exists().map_err(io_err(&backup))?);
         let mut original = None;
         if package.torn
             || path
@@ -114,7 +124,17 @@ impl HistoryRewrite {
         let result = (|| {
             let entries = Entries {
                 source: Some((path, package)),
-                drop: &|n| std::str::from_utf8(n).is_ok_and(|s| edits.contains_key(s)),
+                drop: &|n| {
+                    std::str::from_utf8(n).is_ok_and(|s| {
+                        let managed = s
+                            .strip_prefix("checkpoints/nodes/")
+                            .or_else(|| s.strip_prefix("checkpoints/data/"))
+                            .is_some_and(|k| {
+                                k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit())
+                            });
+                        edits.contains_key(s) || (managed && !live.contains(s))
+                    })
+                },
                 assets: &[],
                 id: &self.id,
                 progress: None,

@@ -1065,15 +1065,17 @@ impl Document {
             && self.folder
             && self.unread.first().is_none()
             && self.alone();
-        let job = Job {
-            compact: self
+        // Drop the versions guard before contents() locks it for side docs.
+        let compact = self.unread.first().is_none()
+            && self
                 .versions
                 .lock()
                 .history
                 .retention()
                 .and_then(|r| r.seconds())
-                .is_some()
-                && self.unread.first().is_none(),
+                .is_some();
+        let job = Job {
+            compact,
             contents: self.contents(),
             target: target.to_owned(),
             in_place,

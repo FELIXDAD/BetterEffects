@@ -171,7 +171,13 @@ pub fn compact_file(path: &Path, now_seconds: i64) -> Result<bool, SyncError> {
             edits.insert(name, lean.export(ExportMode::Snapshot)?);
         }
     }
+    if edits.is_empty() {
+        return Ok(false);
+    }
+    let live = archive::live_entries(&history, &mut docs, &edits)?;
     drop(docs);
-    let done = rewrite.replace(edits).map_err(file_error)?;
+    let done = rewrite
+        .publish(edits, &live, history.keep_original())
+        .map_err(file_error)?;
     Ok(done)
 }
