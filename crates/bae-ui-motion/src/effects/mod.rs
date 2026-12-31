@@ -518,8 +518,8 @@ pub(crate) enum EffectDrag {
     Effect(String),
     Preset(crate::presets::PresetSource, crate::presets::Parts),
     /// Effect instances, in stack order: reordered within their layer, copied
-    /// onto another (AE).
-    Existing(std::sync::Arc<[PrimPath]>),
+    /// onto another (AE). The row grabbed names a new preset.
+    Existing(std::sync::Arc<[PrimPath]>, PrimPath),
 }
 
 impl EffectDrag {
@@ -531,7 +531,7 @@ impl EffectDrag {
             EffectDrag::Preset(source, parts) => {
                 crate::presets::apply_to_selection(cx, layers, source, parts)
             }
-            EffectDrag::Existing(effects) => {
+            EffectDrag::Existing(effects, _) => {
                 let own: Vec<PrimPath> = effects
                     .iter()
                     .filter_map(bae_motion::effect::layer_of_effect)
@@ -587,13 +587,13 @@ impl EffectDrag {
             }
             _ => vec![effect.clone()],
         };
-        EffectDrag::Existing(effects.into())
+        EffectDrag::Existing(effects.into(), effect.clone())
     }
 
     /// Effects of `layer` it reorders when dropped there.
     pub(crate) fn moved_within(&self, layer: &PrimPath) -> Option<&[PrimPath]> {
         match self {
-            EffectDrag::Existing(effects)
+            EffectDrag::Existing(effects, _)
                 if effects
                     .iter()
                     .all(|e| bae_motion::effect::layer_of_effect(e).as_ref() == Some(layer)) =>

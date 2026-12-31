@@ -4197,7 +4197,7 @@ fn effect_controls_reorder_drag_collapses_temporarily_previews_gap_and_auto_scro
     // Start dragging `blur`: all effects collapse temporarily (far fewer shapes)
     // while preserving `is_open` state, and dropping below `fill` reorders it to
     // the bottom in one step.
-    let drag = EffectDrag::Existing(std::sync::Arc::from([blur.clone()]));
+    let drag = EffectDrag::Existing(std::sync::Arc::from([blur.clone()]), blur.clone());
     egui::DragAndDrop::set_payload(&fx.ctx, drag);
     // Layer header is ~20pt, 3 collapsed effect headers are 17pt each (~20..71pt).
     let below_fill = egui::pos2(120.0, 95.0);
@@ -4247,7 +4247,7 @@ fn effect_controls_reorder_drag_collapses_temporarily_previews_gap_and_auto_scro
     for _ in 0..10 {
         fx.apply(&layer, "ADBE Invert");
     }
-    let drag = EffectDrag::Existing(std::sync::Arc::from([tint.clone()]));
+    let drag = EffectDrag::Existing(std::sync::Arc::from([tint.clone()]), tint.clone());
     egui::DragAndDrop::set_payload(&fx.ctx, drag);
     let near_bottom = egui::pos2(120.0, 128.0);
     run_sized(
