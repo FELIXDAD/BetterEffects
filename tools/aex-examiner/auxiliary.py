@@ -38,6 +38,8 @@ if __name__ == "__main__":
     folder = Path(sys.argv[1])
     with (folder / "channels.exr").open("xb") as file:
         file.write(exr())
+    with (folder / "channels-odd.exr").open("xb") as file:
+        file.write(exr(17, 5))
     with (folder / "sound.wav").open("xb") as file, wave.open(file, "wb") as w:
         w.setparams((2, 2, 48000, 0, "NONE", ""))
         w.writeframes(struct.pack("<hh", 8192, -4096) * 4800)
