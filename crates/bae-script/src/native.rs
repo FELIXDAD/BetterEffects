@@ -267,6 +267,9 @@ fn ui_wait(vm: &mut Vm, c: &NativeCall) -> Result<Value, Value> {
     if stopped && let Some(tree) = tree.as_object_mut() {
         tree.remove("error");
     }
+    // ScriptUI catches callback failures and keeps the window open. The
+    // next event clears the VM's access log, so report it with this tree.
+    let access = tree["error"].as_str().and_then(|_| vm.access_errors());
     let Bridge::Channel {
         requests,
         runs,
@@ -303,6 +306,12 @@ fn ui_wait(vm: &mut Vm, c: &NativeCall) -> Result<Value, Value> {
             ErrorKind::Error,
             "ScriptUI needs an interactive script host",
         );
+    }
+    if *runs != 0
+        && let Some(at) = access
+    {
+        tracing::info!("script panel event: {at}");
+        let _ = requests.send(Request::Location(at));
     }
     let event = if requests.send(Request::Display(tree)).is_ok() {
         events.recv().ok()
@@ -519,6 +528,7 @@ pub(crate) fn interactive(
     }
     e.vm.begin(limit.map(|limit| Instant::now() + limit));
     refresh_locale(&mut e.vm)?;
+    e.vm.track_access_errors();
     let began = Instant::now();
     let (r, dock, name) = match source {
         InteractiveSource::Panel(program) => {
