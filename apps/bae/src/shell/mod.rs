@@ -23,6 +23,8 @@ mod caps_lock;
 mod cep_cut;
 #[cfg(any(target_os = "macos", windows))]
 mod cep_views;
+#[cfg(any(target_os = "macos", windows))]
+mod dialog_area;
 mod dialogs;
 mod floating;
 #[cfg(any(target_os = "macos", windows))]
@@ -1439,6 +1441,17 @@ impl Shell {
         }
 
         let egui_ctx = egui::Context::default();
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            let weak = Arc::downgrade(&window);
+            bae_ui::dialog::set_work_area(&egui_ctx, move || {
+                let window = weak.upgrade()?;
+                if window.fullscreen().is_some() {
+                    return None;
+                }
+                dialog_area::work_area(&window)
+            });
+        }
         bae_ui::theme::apply(&egui_ctx);
         // Double-clicks follow the system setting, as in AE (egui's 0.3 s,
         // measured between frames, missed ordinary double-clicks, #735).

@@ -1,0 +1,42 @@
+name: Check real dialog buttons (Windows)
+on:
+  push:
+    branches: [tmp/icons-dialog-win]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pillow comtypes
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo build --locked --release -p bae
+      - name: Read work area and click both buttons
+        run: |
+          Set-DisplayResolution -Width 1024 -Height 768 -Force
+          python -u tools/windows/dialog_probe.py target/release/bae.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dialogs-win
+          path: results/*.png
+          retention-days: 1
