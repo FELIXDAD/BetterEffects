@@ -212,7 +212,11 @@ impl Check {
                 return Ok(());
             }
         }
-        if let Some(mut paths) = plan.available(&core.cache) {
+        if let Ok(lease) = space::lease(&core.cache)
+            && let Some(mut paths) = plan.available(&core.cache)
+            && offline.values().all(|file| file.is_file())
+        {
+            files.hold_originals(lease);
             paths.extend(offline);
             files.use_originals(paths);
         }

@@ -82,6 +82,46 @@ pub(super) fn mark(dir: &Path) -> std::io::Result<()> {
         .set_modified(SystemTime::now())
 }
 
+const CLEAR: &str = ".clear-after-render";
+
+#[derive(Debug)]
+pub(super) struct Lease(PathBuf, Option<fs::File>);
+
+pub(super) fn lease(dir: &Path) -> std::io::Result<Lease> {
+    let file = marker(dir)?;
+    file.try_lock_shared()?;
+    Ok(Lease(dir.to_owned(), Some(file)))
+}
+
+fn marker(dir: &Path) -> std::io::Result<fs::File> {
+    let path = dir.join(MARK);
+    if !dir.symlink_metadata()?.is_dir() || !path.symlink_metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    fs::File::options().read(true).write(true).open(path)
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        drop(self.1.take());
+        if self.0.join(CLEAR).is_file() {
+            remove(&self.0, false);
+        }
+    }
+}
+
+fn remove(dir: &Path, defer: bool) {
+    let Ok(file) = marker(dir) else { return };
+    // Record the request before trying the exclusive lock so the last
+    // reader cannot miss a concurrent purge between unlock and exit.
+    if defer {
+        let _ = fs::File::create_new(dir.join(CLEAR));
+    }
+    if file.try_lock().is_ok() {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
 pub(super) fn clean(root: &Path, all: bool) {
     if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
         return;
@@ -107,8 +147,8 @@ pub(super) fn clean(root: &Path, all: bool) {
             .ok()
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age >= EXPIRES);
-        if marker.is_file() && (all || expired) {
-            let _ = fs::remove_dir_all(dir);
+        if marker.is_file() && (all || expired || dir.join(CLEAR).is_file()) {
+            remove(&dir, all);
         }
     }
 }

@@ -258,6 +258,7 @@ impl Core {
             return Err(std::io::ErrorKind::StorageFull.into());
         }
         space::mark(&self.cache)?;
+        let _lease = space::lease(&self.cache)?;
         let mut done = 0;
         for file in plan.files.values() {
             let dir = FootagePlan::directory(&self.cache, &file.source);

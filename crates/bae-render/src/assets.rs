@@ -31,6 +31,7 @@ pub struct AssetFiles {
     cache_dir: PathBuf,
     preview: Option<Arc<HashMap<PrimPath, PathBuf>>>,
     partial: bool,
+    originals_lease: Option<Arc<dyn std::fmt::Debug + Send + Sync>>,
 }
 
 impl AssetFiles {
@@ -86,6 +87,7 @@ impl AssetFiles {
             cache_dir,
             preview: None,
             partial: false,
+            originals_lease: None,
         }
     }
 
@@ -111,6 +113,11 @@ impl AssetFiles {
             return Ok(None);
         };
         self.resolve_file(&reference)
+    }
+
+    /// Keep a shared disk lease through every clone of this render's resolver.
+    pub fn hold_originals(&mut self, lease: impl std::fmt::Debug + Send + Sync + 'static) {
+        self.originals_lease = Some(Arc::new(lease));
     }
 
     /// Only the queued original sources. Other inputs (e.g. package
