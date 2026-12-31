@@ -1,0 +1,79 @@
+name: ScriptUI desktop and single release build
+on:
+  push:
+    branches: [tmp/feedback-colors-016-stack]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_BUILD_JOBS: '4'
+  PYTHONUTF8: '1'
+  PYTHONUNBUFFERED: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the two released applications
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          try { Set-DisplayResolution -Width 2560 -Height 1440 -Force -ErrorAction Stop } catch { Write-Host "Using default HD desktop" }
+          New-Item -Type Directory -Force work/home, work/bae, results/sizes
+          "HOME=$pwd\work\home" >> $env:GITHUB_ENV
+          "BAE_HOME=$pwd\work\bae" >> $env:GITHUB_ENV
+          "CARGO_HOME=$env:USERPROFILE\.cargo" >> $env:GITHUB_ENV
+          "RUSTUP_HOME=$env:USERPROFILE\.rustup" >> $env:GITHUB_ENV
+          python -m pip install --quiet comtypes pillow psutil
+          $digests = @{
+            "14" = "0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385"
+            "15" = "aa0fb05327463a9da999d5c0ff12b813dabbc70ccab96f4fde5c4425c0bf656e"
+          }
+          foreach ($n in "14", "15") {
+            $url = "https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.$n/BAE-0.2.$n-x86_64-windows.zip"
+            curl.exe --retry 2 -fsSL $url -o "$n.zip"
+            if ((Get-FileHash "$n.zip").Hash -ne $digests[$n]) { throw "hash mismatch $n" }
+            Expand-Archive "$n.zip" -DestinationPath "dist/$n"
+          }
+      - name: Capture actual script invocation on both releases
+        timeout-minutes: 6
+        continue-on-error: true
+        run: python tools/windows/colors_pair.py script-draw
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: pair-draw
+          path: results/
+          retention-days: 1
+      - name: Single combined release build
+        if: "!cancelled()"
+        shell: bash
+        run: |
+          cargo xtask size --no-breakdown --json results/sizes/combined.json
+          mkdir -p dist/fixed
+          cp target/release/bae.exe dist/fixed/
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled() && hashFiles('dist/fixed/bae.exe') != ''"
+        with:
+          name: stack-exe
+          path: dist/fixed/bae.exe
+          retention-days: 1
+      - name: Press and release the custom control and dismiss a constructor failure
+        if: "!cancelled() && hashFiles('dist/fixed/bae.exe') != ''"
+        timeout-minutes: 7
+        run: python tools/windows/colors_pair.py script-fixed-button script-fixed-draw
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: stack-desktop
+          path: results/
+          retention-days: 1
+      - name: Relevant script regressions
+        if: "!cancelled()"
+        shell: bash
+        run: |
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-script --lib -- a_failed_panel_releases_progress_before_drawing an_already_shown_palette_can_close_before_its_first_draw_after_an_error a_script_with_an_error_keeps_its_tasks_and_window a_drawn_custom_button_paints_and_acts_once custom_surfaces_deliver_click_before_mouseup_without_invoking_on_click --test-threads=1

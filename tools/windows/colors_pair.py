@@ -100,6 +100,8 @@ item.onDraw=function(){ $.sleep(30000); };"""
             source = source.replace("customButton", "unregisteredProbe")
         if "button" in name:
             source = """var b = this.add('customButton',[8,8,168,60]), clicked = 0;
+            b.preferredSize=[160,52];
+            this.alignChildren=['left','top'];
             b.onClick=function(){clicked++;};
             b.addEventListener('click',function(){clicked+=10;});
             b.onDraw=function(state) {
@@ -144,12 +146,12 @@ def session(base, version, name, row, forced=False):
         os.environ["WEBVIEW2_USER_DATA_FOLDER"] = str(base / "shared")
     try:
         app = Bae(str(exe), str(shots), {"appearance.language": "en",
-                  "startup_repair.enable_home_screen": name.startswith("script")}, home=str(home))
+                  "startup_repair.enable_home_screen": False}, home=str(home))
     finally:
         os.environ.pop("WEBVIEW2_USER_DATA_FOLDER", None)
     try:
         assert wait(app.endpoint, 25), "no endpoint"
-        app.prepared(1)
+        app.prepared(50 if name.startswith("script") else 1)
         app.front()
         mouse = Market(app, "")
         # Don't call the scripting endpoint during a modal script or blocked browser creation.
@@ -174,25 +176,73 @@ def session(base, version, name, row, forced=False):
 def script(app, mouse, row):
     mouse.hand.click(mouse.middle("^Window$", (0, 20, 700, 50)))
     assert wait(mouse.menus, 4), "Window menu missing"
-    press("End")
-    time.sleep(.45)
-    app.shot("end-of-menu")
-    matches = [item for h in mouse.menus() for item in mouse.inside(h) if item[0].startswith("ZZProbe.jsx")]
-    assert matches, "fixture missing from Window"
-    _, l, t, r, b = matches[-1]
-    row["menuItem"] = [l,t,r,b]
-    if 20 <= t < b <= 1065:
+    from bae_window import C, U, W
+    menu_window = mouse.menus()[0]
+    handle = U.SendMessageW(menu_window, 0x01E1, 0, 0)  # MN_GETHMENU
+    bounds = W.RECT()
+    U.GetWindowRect(menu_window, C.byref(bounds))
+    index = None
+    for i in range(U.GetMenuItemCount(handle)):
+        buf = C.create_unicode_buffer(256)
+        U.GetMenuStringW(handle, i, buf, len(buf), 0x400)
+        if buf.value.replace("&","").startswith("ZZProbe.jsx"):
+            index = i
+            break
+    def locate():
+        if index is not None:
+            pos = W.RECT()
+            if U.GetMenuItemRect(None, handle, index, C.byref(pos)):
+                return [pos.left, pos.top, pos.right, pos.bottom]
+        items = [item[1:] for h in mouse.menus() for item in mouse.inside(h) if item[0].startswith("ZZProbe.jsx")]
+        return list(items[-1]) if items else None
+    command = U.GetMenuItemID(handle, index) if index is not None else -1
+    row["command"] = command
+    row["menuItem"] = locate()
+    assert row["menuItem"], "fixture missing from Window"
+    l, t, r, b = row["menuItem"]
+    if b > bounds.bottom - 20:
+        # The native menu has scroll arrows. Hover over the lower one and
+        # measure the row again instead of using the inaccessible UIA rectangle.
+        mouse.hand.put(bounds.left+23, bounds.bottom-10)
+        time.sleep(1.3)
+        l, t, r, b = locate()
+    row["afterScroll"] = [l,t,r,b]
+    app.shot("reached-menu")
+    if bounds.top < t < b and (t+b)/2 < bounds.bottom-18:
         mouse.hand.put((l+r)//2, (t+b)//2)
+        time.sleep(.25)
         mouse.hand.click(((l+r)//2, (t+b)//2))
+        row["activation"] = "mouse"
     else:
-        assert matches[-1][0] == [i[0] for h in mouse.menus() for i in mouse.inside(h) if i[0].endswith(".jsx")][-1]
-        press("Enter")
-    assert wait(lambda: "script ZZProbe.jsx:" in text(Path(app.log.name)), 12), "script did not start"
+        press("Z")
+        row["activation"] = "keyboard"
+    started = lambda: "script ZZProbe.jsx: parsed in" in text(Path(app.log.name))
+    if not wait(started, 5) and 0 < command <= 65535:
+        if mouse.menus():
+            press("Esc")
+        time.sleep(.5)
+        U.PostMessageW(app.window, 0x0111, command, None)
+        row["activation"] = "native menu command"
+    assert wait(started, 12), "script did not start"
+    row["started"] = True
     start = time.monotonic()
     if "button" in row["name"]:
         def spot(color):
-            box, n = where(ImageGrab.grab(), color)
-            return box if box and 800 <= n <= 2000 and max(box[2]-box[0],box[3]-box[1]) <= 55 else None
+            # Other parts of the desktop can use the same primary colour.
+            from PIL import ImageChops, Image
+            pic = ImageGrab.grab().convert("RGB")
+            diff = ImageChops.difference(pic, Image.new("RGB",pic.size,color))
+            a,b,c = diff.split()
+            mask = ImageChops.lighter(ImageChops.lighter(a,b),c).point(lambda v: 255 if v < 8 else 0)
+            for y in range(10, pic.height-10, 10):
+                for x in range(10, pic.width-10, 10):
+                    if not mask.getpixel((x,y)):
+                        continue
+                    tile = mask.crop((x-46,y-46,x+46,y+46))
+                    box = tile.getbbox()
+                    if box and 920 <= tile.histogram()[255] <= 1500 and all(36 <= z <= 42 for z in [box[2]-box[0],box[3]-box[1]]):
+                        return (box[0]+x-46,box[1]+y-46,box[2]+x-46,box[3]+y-46)
+            return None
         box = wait(lambda: spot((0,0,255)), 8)
         assert box, "no blue ellipse"
         x, y = (box[0]+box[2])//2, (box[1]+box[3])//2
@@ -213,10 +263,12 @@ def script(app, mouse, row):
     row["samples"] = []
     for i, delay in enumerate([1.3, 2.4]):
         time.sleep(delay)
+        app.shot(f"script-{i}")
+        if i == 1:
+            row["dialog"] = sorted(mouse.names("(?i)ZZProbe|unregistered|ScriptUI|Running Script|unknown control|unable to execute|Cancel|^OK$"))
         names = [s[0] for s in mouse.panels.read() if any(part in s[0] for part in
                  ("Running Script", "Cancel", "First child", "unknown ScriptUI", "Unable to execute", "OK"))]
         row["samples"].append([round(time.monotonic()-start, 2), names, "ended with an error" in text(Path(app.log.name))])
-        app.shot(f"script-{i}")
     press("Esc")
     time.sleep(.9)
     app.shot("escape")
@@ -227,9 +279,12 @@ def script(app, mouse, row):
         return
     mouse.menu("Help", "About BAE")
     time.sleep(.8)
-    row["afterHelp"] = list(mouse.names("^(About|Preferences|Running Script|Cancel|OK)"))
+    row["afterHelp"] = list(mouse.names("^(About|Preferences|Running Script|Cancel|OK|BetterEffects|BAE)"))
     app.shot("help")
     press("Esc")
+    assert not any("Running Script" in s for s in row["dialog"]), "modal still present"
+    assert any("unregisteredprobe" in s.lower() for s in row["dialog"]), row["dialog"]
+    assert any("About" in s or "BetterEffects" in s or s == "OK" for s in row["afterHelp"]), row["afterHelp"]
 
 
 def open_page(app, mouse, base, name, kind, row):
@@ -314,7 +369,7 @@ def resume(process):
 
 
 def run(key):
-    for version in ("14", "15"):
+    for version in (("fixed",) if "fixed" in key else ("14", "15")):
         if key == "upgrade" and version == "14":
             continue
         name = f"{key}-{version}"
@@ -356,3 +411,7 @@ if __name__ == "__main__":
             server.shutdown()
     finally:
         unsigned(previous)
+    if "script-fixed-button" in sys.argv:
+        rows = [json.loads(line) for line in (OUT / "rows.jsonl").read_text().splitlines()]
+        fixed = [row for row in rows if row["version"] == "fixed"]
+        assert len(fixed) == 2 and not any("error" in row for row in fixed), fixed
