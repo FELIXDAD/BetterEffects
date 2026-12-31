@@ -50,6 +50,61 @@ impl History {
             _ => HistoryRetention::All,
         })
     }
+    /// Legacy authors predate the durable client IDs in the history. Use
+    /// the author itself (a colon cannot occur in a ClientId) until its
+    /// first receipt, independent of display names.
+    pub fn set_retention_for(
+        &mut self,
+        author: &AuthorId,
+        value: HistoryRetention,
+        stage: &bae_model::Stage,
+        now_seconds: i64,
+    ) -> Result<(), SyncError> {
+        const SEEDED: &str = "seeded";
+        let settings = self.doc().get_map(SETTINGS);
+        if value != HistoryRetention::All && settings.get(SEEDED).is_none() {
+            let mut authors = std::collections::BTreeSet::new();
+            for layer in stage.sublayers() {
+                let doc = layer.doc();
+                let floor = doc.shallow_since_vv().to_vv();
+                for s in floor.get_missing_span(&doc.oplog_vv()) {
+                    let mut end = s.counter.end;
+                    while end > s.counter.start {
+                        let Some(c) =
+                            doc.try_get_change(bae_model::loro::ID::new(s.peer, end - 1))?
+                        else {
+                            return Err(SyncError::Crdt(
+                                "could not identify earlier editors".into(),
+                            ));
+                        };
+                        if c.timestamp > 0 && c.timestamp < now_seconds.saturating_sub(30 * 86400) {
+                            break;
+                        }
+                        if let Some(person) = crate::ops::parse_message(c.message.as_deref()).0
+                            && person.is_user()
+                            && &person != author
+                        {
+                            authors.insert(person);
+                        }
+                        end = c.id.counter;
+                    }
+                }
+            }
+            let readers = self.doc().get_map(READERS);
+            let seen = self.doc().get_map("edit-authors");
+            for person in authors {
+                let id = person.as_str();
+                if seen.get(id).is_none() {
+                    let label = self
+                        .name_of(&person)
+                        .unwrap_or_else(|| id.trim_start_matches("user:").to_owned());
+                    readers.insert(id, label)?;
+                }
+            }
+            settings.insert(SEEDED, true)?;
+        }
+        self.set_retention(author, value)
+    }
     pub fn set_retention(
         &mut self,
         author: &AuthorId,
@@ -125,6 +180,19 @@ impl History {
         let ack = self.doc().get_map(RECEIPTS);
         let release = self.doc().get_map(RELEASED);
         let readers = self.doc().get_map(READERS);
+        if author.is_user() {
+            let known = self.doc().get_map("edit-authors");
+            if known.get(author.as_str()).is_none() {
+                known.insert(author.as_str(), true)?;
+            }
+            if readers.get(author.as_str()).is_some() {
+                readers.delete(author.as_str())?;
+                if let Some(ValueOrContainer::Value(v)) = release.get(author.as_str()) {
+                    release.insert(key, v)?;
+                    release.delete(author.as_str())?;
+                }
+            }
+        }
         if !matches!(readers.get(key),Some(ValueOrContainer::Value(LoroValue::String(s))) if s.as_str()==name)
         {
             readers.insert(key, name)?;

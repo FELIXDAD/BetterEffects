@@ -324,3 +324,82 @@ mod tests {
         assert!(failed.is_err());
     }
 }
+
+/// Publish a synced sibling without ever overwriting an existing file.
+/// SMB and exFAT cannot be assumed to support hard links. An exclusive
+/// rename also avoids a check-then-replace race between concurrent savers.
+pub fn publish_new(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let old = CString::new(from.as_os_str().as_bytes())?;
+        let new = CString::new(to.as_os_str().as_bytes())?;
+        // SAFETY: both null-terminated native paths outlive the syscall.
+        #[cfg(target_os = "linux")]
+        let rc = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                old.as_ptr(),
+                libc::AT_FDCWD,
+                new.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        // SAFETY: identical path lifetimes on Darwin.
+        #[cfg(target_os = "macos")]
+        let rc = unsafe { libc::renamex_np(old.as_ptr(), new.as_ptr(), libc::RENAME_EXCL) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Unsupported
+            && !matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EINVAL))
+        {
+            return Err(error);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn MoveFileW(old: *const u16, new: *const u16) -> i32;
+        }
+        let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+        let old = wide(from);
+        let new = wide(to);
+        if old[..old.len() - 1].contains(&0) || new[..new.len() - 1].contains(&0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        // SAFETY: both paths are NUL-terminated UTF-16. MoveFileW does not
+        // accept a replacement flag, unlike std::fs::rename on Windows.
+        if unsafe { MoveFileW(old.as_ptr(), new.as_ptr()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::hard_link(from, to)?;
+        let _ = std::fs::remove_file(from);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn exclusive_publish_needs_no_link_and_never_replaces_a_namesake() {
+    let dir = tempfile::tempdir().unwrap();
+    let from = dir.path().join("work");
+    let to = dir.path().join("result");
+    std::fs::write(&from, b"first").unwrap();
+    publish_new(&from, &to).unwrap();
+    assert!(!from.exists());
+    std::fs::write(&from, b"second").unwrap();
+    assert_eq!(
+        publish_new(&from, &to).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(&to).unwrap(), b"first");
+    assert_eq!(std::fs::read(&from).unwrap(), b"second");
+}
