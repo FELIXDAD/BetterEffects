@@ -509,6 +509,8 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面�
 
 [交互回调文档](https://ae-plugins.docsforadobe.dev/effect-details/interaction-callback-functions/)明确说明登记自绘界面时不采用 `PF_UIAlignment`。合成和图层窗口继续按画面在面板中的实际位置绘制和命中。登记宽高对 AE 的影响待测，不能据此调整插件的坐标或裁剪区域。
 
+[自绘事件](https://ae-plugins.docsforadobe.dev/effect-ui-events/PF_EventUnion/)的点击和拖动传 `PF_DoClickEventInfo`，包含时间、位置、连击数、修饰键和拖动状态。Mac 的 Control 和 Command 分开上报。现用 Mac 和 Windows 绑定中 `PF_EventUnion` 均无 `PF_PointerEventInfo` 成员，数位笔结构只出现在这个未接入的结构中。总表的“不用”仅指这两份绑定的事件入口，不表示 AE 或设备不支持数位笔。
+
 ### 3.15 第三方插件的实际依赖与兼容分级
 
 | 级别 | 插件特征 | 宿主需要 | 例子（类型） |

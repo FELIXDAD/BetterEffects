@@ -322,6 +322,16 @@ fn icon(cursor: i32) -> Option<CursorIcon> {
     })
 }
 
+fn plugin_modifiers(keys: egui::Modifiers) -> Modifiers {
+    Modifiers {
+        shift: keys.shift,
+        command: keys.command,
+        option: keys.alt,
+        // On macOS command mirrors mac_cmd. Elsewhere it mirrors ctrl.
+        control: keys.ctrl && (!keys.command || keys.mac_cmd),
+    }
+}
+
 impl Own {
     /// The plug-in draws no handles, whatever the values are.
     pub(crate) fn is_never(&self) -> bool {
@@ -407,12 +417,7 @@ impl Own {
             interface: look.interface,
             point: [at.x - asked.rect.left(), at.y - asked.rect.top()].map(|v| v.round() as i32),
             clicks,
-            modifiers: ui.input(|i| Modifiers {
-                shift: i.modifiers.shift,
-                command: i.modifiers.command,
-                option: i.modifiers.alt,
-                control: i.modifiers.mac_cmd && i.modifiers.ctrl,
-            }),
+            modifiers: ui.input(|i| plugin_modifiers(i.modifiers)),
         };
         if asked.enabled {
             self.pointer(ui, takes, event);
@@ -734,12 +739,7 @@ impl Own {
         let at = self.hovered.map(|(at, _)| at);
         let mut event = event(UiEventKind::Key(code), Pos2::ZERO, 0);
         event.point = at.unwrap_or_default();
-        event.modifiers = Modifiers {
-            shift: key.modifiers.shift,
-            command: key.modifiers.command,
-            option: key.modifiers.alt,
-            control: key.modifiers.mac_cmd && key.modifiers.ctrl,
-        };
+        event.modifiers = plugin_modifiers(key.modifiers);
         self.key = Some((key, now));
         Some(event)
     }
