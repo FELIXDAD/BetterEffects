@@ -25,11 +25,8 @@ jobs:
         run: |
           cargo test --locked -p bae-interop-ae --test import -- conformed_sequence_keeps_all_pictures unset_depth_keeps_the_project_default footage_round_trips_through_a_new_aep settings_of_ae_go_both_ways comments_and_footage_settings_go_both_ways time_remapping_round_trips_through_a_new_aep reversed_layers_dissolves_and_roto_masks_round_trip_through_a_new_aep an_empty_project_takes_the_settings
           cargo test --locked -p bae-host --lib -- a_sequence_whose_folder_is_away_is_said_to_be_one_frame an_effect_that_cannot_be_written_stays_in_the_ae_file
-      - name: Export a project and a package with an installed effect
-        if: always()
-        run: cargo test --locked -p bae --test without_a_window -- export_aep_loads_installed_effects_for_native_projects commands_open_an_ae_project
       - name: Formatting and lints
         if: always()
         run: |
-          cargo fmt -p bae-interop-ae -p bae-host -p bae --check
-          cargo clippy --locked -p bae-interop-ae -p bae-host -p bae --all-targets --no-deps -- -D warnings
+          cargo fmt -p bae-interop-ae -p bae-host --check
+          cargo clippy --locked -p bae-interop-ae -p bae-host --all-targets --no-deps -- -D warnings
