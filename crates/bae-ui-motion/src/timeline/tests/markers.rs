@@ -400,10 +400,19 @@ fn alt_drag_from_a_point_marker_sets_a_duration() {
         let start = marker_pos(&tl, m);
         let step = vec2(x_of(&tl, 1.) - x_of(&tl, 0.), 0.);
         let left = h.drag(&mut tl, start, start - step * 0.5, Modifiers::ALT);
-        assert!(
-            left.invocations.is_empty(),
-            "a point cannot end before it starts"
+        assert_eq!(left.invocations.len(), 1);
+        assert_eq!(left.invocations[0].id, "marker.edit");
+        h.apply(&left);
+        assert_eq!(markers(&h, &comp)[0].1, SEC);
+        assert_eq!(markers(&h, &layer)[0].1, SEC);
+        assert_eq!(
+            query::static_value(&h.stage.prim(m).unwrap(), "duration")
+                .and_then(|v| v.as_time())
+                .unwrap_or_default(),
+            Time::ZERO
         );
+        h.undo();
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
         let done = h.drag(&mut tl, start, start + step, Modifiers::ALT);
         assert_eq!(done.invocations.len(), 1);
         assert_eq!(done.invocations[0].id, "marker.edit");
@@ -454,7 +463,6 @@ fn comp_and_layer_marker_comments_have_an_opaque_caption() {
             tl.ui(ui, &mut cx);
         },
     );
-    let mut fills = Vec::new();
     for name in ["Comp note", "Layer note"] {
         let (i, text) = out
             .shapes
@@ -480,7 +488,11 @@ fn comp_and_layer_marker_comments_have_an_opaque_caption() {
                 _ => None,
             })
             .expect("a caption behind just the comment");
-        fills.push(fill);
+        let ink = text.override_text_color.unwrap_or(text.fallback_color);
+        assert!(bae_ui::skin::contrast(fill, ink) >= 4.5, "{name}");
+        assert!(
+            fill.r() >= 140 && fill.g() >= 140 && fill.b() >= 140,
+            "{name}"
+        );
     }
-    assert_eq!(fills[0], fills[1]);
 }
