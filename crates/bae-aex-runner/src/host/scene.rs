@@ -59,7 +59,7 @@ impl FrameCall {
             asked_values: std::sync::Mutex::default(),
             masks_move: false,
             moments: Vec::new(),
-            moments_wanted: Vec::new(),
+            moments_wanted: Default::default(),
             arbitrary: Vec::new(),
             comp,
             default_camera: None,
@@ -230,12 +230,12 @@ impl FrameCall {
         if self.moments.len() == MOST {
             self.moments.remove(0);
         }
-        self.moments.push(Moment {
+        self.moments.push(Arc::new(Moment {
             time: t,
             of: Some(layer),
             comp,
             masks: Vec::new(),
-        });
+        }));
         Some(())
     }
 }

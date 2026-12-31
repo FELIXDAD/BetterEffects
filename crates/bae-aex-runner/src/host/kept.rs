@@ -112,6 +112,7 @@ impl Module {
             pre_renders: Vec::new(),
             asked_values: Vec::new(),
             asked_moments: Vec::new(),
+            approximate: 0,
             unheard: Vec::new(),
             handed: Vec::new(),
             times: Default::default(),

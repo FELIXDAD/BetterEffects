@@ -781,6 +781,7 @@ struct State {
     shm: Option<Mapping>,
     /// Those of the comp the request is about.
     layers: Option<std::sync::Arc<[CompLayer]>>,
+    history: bae_aex_host::history::History,
 }
 
 /// What the plug-in keeps of each instance, which BAE sends once.
@@ -946,13 +947,13 @@ impl State {
                                 instance.take_moments(),
                             ))
                         }) {
-                        Ok((asked, unheard, moments))
+                        Ok((asked, unheard, (moments, 0)))
                             if asked.is_empty() && unheard.is_empty() && moments.is_empty() =>
                         {
                             Reply::Rendered
                         }
-                        Ok((asked, unheard, moments)) => {
-                            Reply::RenderedAsking(asked, unheard, moments)
+                        Ok((asked, unheard, (moments, approximate))) => {
+                            Reply::RenderedAsking(asked, unheard, moments, approximate)
                         }
                         Err(e) => failure(e),
                     };
@@ -1147,8 +1148,22 @@ fn serve() -> u8 {
             }
         };
         match &mut request {
-            Request::Render { comp, .. } | Request::Bounds { comp, .. } => {
+            Request::Render {
+                instance,
+                comp,
+                context,
+                ..
+            }
+            | Request::Bounds {
+                instance,
+                comp,
+                context,
+                ..
+            } => {
                 state.layers = bae_aex_runner::host::receive_list(comp);
+                if !state.history.receive(*instance, context) {
+                    state.layers = None;
+                }
             }
             Request::Dialog { dialog, .. } => {
                 bae_aex_runner::host::receive_keys(&mut dialog.comp);
