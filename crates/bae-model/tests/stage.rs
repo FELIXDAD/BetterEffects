@@ -181,9 +181,20 @@ fn undo_is_per_author() {
         json!({"path": title, "attr": "scale", "value": {"type": "vec2", "value": [50.0, 50.0]}}),
     );
     assert_eq!(stage.undo_label(&author("user:alice")), Some("Set Value"));
+    let before = stage.history_labels(&author("user:alice"), true).len();
 
     let ev = stage.undo(&author("user:alice")).unwrap();
     assert_eq!(ev.origin, EventOrigin::Undo);
+    assert_eq!(
+        stage.history_labels(&author("user:alice"), true).len(),
+        before - 1
+    );
+    assert!(
+        stage
+            .history_labels(&author("user:alice"), false)
+            .eq(["Set Value"])
+    );
+    assert_eq!(stage.history_labels(&author("user:bob"), false).len(), 0);
     assert_eq!(float(&stage, title, "opacity"), Some(100.0));
     // Bob's change survives Alice's undo.
     assert_eq!(
