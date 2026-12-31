@@ -2246,6 +2246,42 @@ mod alert_tests {
         assert_eq!(run(Vec::new(), &a), None);
     }
 
+    #[test]
+    fn arrows_move_the_save_question_ring_and_enter_follows_it() {
+        use egui::Key::{ArrowLeft, ArrowRight, Enter, Escape};
+        let ctx = crate::testing::ctx_with_fonts();
+        let a = save_alert();
+        let frame = |k: Option<egui::Key>| {
+            let input = egui::RawInput {
+                events: k
+                    .map(|k| key(k, egui::Modifiers::NONE))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            };
+            let mut answer = None;
+            let _ = ctx.run_ui(input, |ui| {
+                answer = answer.or(super::alert(ui.ctx(), Id::new("save-test"), &a));
+            });
+            answer
+        };
+        let (next, back) = if cfg!(target_os = "macos") {
+            (ArrowLeft, ArrowRight)
+        } else {
+            (ArrowRight, ArrowLeft)
+        };
+        assert_eq!(frame(None), None);
+        assert_eq!(frame(Some(next)), None);
+        assert_eq!(frame(None), None);
+        assert_eq!(frame(Some(Enter)), Some(1));
+        assert_eq!(frame(Some(Enter)), Some(0));
+        assert_eq!(frame(Some(next)), None);
+        assert_eq!(frame(Some(back)), None);
+        assert_eq!(frame(Some(Enter)), Some(0));
+        assert_eq!(frame(Some(next)), None);
+        assert_eq!(frame(Some(Escape)), Some(2));
+    }
+
     /// macOS: Cancel, Don't Save, Save left to right; Windows the other way.
     #[test]
     fn button_order_follows_the_platform() {

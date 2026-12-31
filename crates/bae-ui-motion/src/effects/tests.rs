@@ -798,6 +798,46 @@ fn a_row_too_wide_leaves_the_columns_where_they_are() {
 }
 
 #[test]
+fn long_effect_header_wraps_above_its_controls() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effect = fx.apply(&layer, "ADBE Fill");
+    fx.resources
+        .get::<SharedSession>()
+        .unwrap()
+        .lock()
+        .selected_effects = vec![effect.clone()];
+    let name = "Long Effect Name ".repeat(10) + "End";
+    fx.run(
+        "attr.set",
+        json!({"path":effect,"attr":"name","value": Value::String(name.clone())}),
+    );
+    let mut panel = crate::EffectControlsPanel::default();
+    fx.frame("effect_controls", &mut panel);
+    let (_, out) = fx.frame_with_input("effect_controls", &mut panel, vec![]);
+    let title = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == name => Some(t),
+            _ => None,
+        })
+        .expect("effect name");
+    assert!(
+        title.galley.rows.len() > 1 && !title.galley.elided,
+        "effect title was truncated"
+    );
+    let rect = Rect::from_min_size(title.pos, title.galley.size());
+    assert!(
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect.contains_rect(rect) && r.fill == bae_ui::theme::color::ROW_SELECTED)),
+        "effect name outside selection"
+    );
+}
+
+#[test]
 fn effect_controls_show_definition_controls() {
     let mut fx = Fx::new();
     let layer = fx.comp_with_layer();
