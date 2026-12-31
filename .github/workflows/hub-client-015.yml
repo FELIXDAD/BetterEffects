@@ -27,14 +27,27 @@ jobs:
           echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
           echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/sync-build" >> "$GITHUB_ENV"
-      - name: Build current release probe
+      - name: Verify the bound, directory repair and reload
         run: |
+          git switch --detach 74d90582428
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-hub --lib -- hub_skips_large_automatic_snapshots
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-hub --test hub -- clients_converge_and_the_hub_keeps_the_project idle_projects_are_unloaded_and_reloaded
+      - name: Check both affected crates
+        if: "!cancelled()"
+        run: |
+          git switch --detach 74d90582428
+          cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-sync -p bae-hub --all-targets --features bae-sync/hub -- -D warnings
+      - name: Build current release probe
+        if: "!cancelled()"
+        run: |
+          git switch --detach "$GITHUB_SHA"
           free -mh
           df -h .
           cat /sys/fs/cgroup/memory.max || true
           cargo build --release --locked -p bae-hub --example stage_clock --message-format=json > clock.json || { tail -8 clock.json; exit 1; }
           cp "$(jq -r 'select(.executable != null and .target.name == "stage_clock") | .executable' clock.json)" "$RUNNER_TEMP/current"
       - name: Run stock v0.2.15 Hub with current clients
+        if: "!cancelled()"
         run: |
           cp services/bae-hub/examples/oldhub.rs "$RUNNER_TEMP/"
           git fetch --no-tags --depth=1 origin refs/tags/v0.2.15:refs/tags/v0.2.15
