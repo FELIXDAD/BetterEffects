@@ -1,0 +1,86 @@
+name: Interface size, preferences and keyboard
+on:
+  push:
+    branches: ['tmp/icons-names-size-ui']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: |
+          python3 crates/bae-prefs/gen/pages.py
+          git diff --exit-code -- crates/bae-prefs/src/pages.rs
+          cargo fmt -p bae-ui -p bae-shell -p bae-prefs --check
+      - run: cargo test --locked -p bae-prefs -p bae-ui --lib -- keys_unique_and_defaults_valid ae_defaults every_string_translated interface_size every_icon_paints_at_every_scale every_page_has_its_controls_with_defaults ok_returns_the_edits_cancel_drops_them --test-threads=1
+      - run: cargo clippy --locked -p bae-ui -p bae-prefs --all-targets --no-deps -- -D warnings
+        if: '!cancelled()'
+      - shell: bash
+        if: '!cancelled()'
+        run: |
+          cat >> crates/bae-ui/src/settings/tests.rs <<'RUST'
+          #[test]
+          fn measure_scaled_preferences() {
+              for level in ["auto","100","150"] {
+                  let ctx=egui::Context::default();
+                  crate::theme::apply(&ctx);
+                  let mut prefs=Preferences::default();
+                  prefs.set(keys::INTERFACE_SIZE, level);
+                  let size=vec2(2560.,1440.);
+                  let mut dialog=SettingsDialog::default();
+                  dialog.open(Some("appearance"),&prefs);
+                  let _ = apply_interface_size(&ctx,&prefs,size);
+                  let mut run=|| {
+                      let raw=egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size/ctx.zoom_factor())), ..Default::default()};
+                      let mut out=ctx.run_ui(raw,|ui| {let _ = dialog.show(ui.ctx());});
+                      out.textures_delta.clear();
+                      std::hint::black_box(ctx.tessellate(out.shapes,out.pixels_per_point));
+                  };
+                  for _ in 0..40 {run();}
+                  let start=std::time::Instant::now();
+                  for _ in 0..300 {run();}
+                  eprintln!("PREFPERF {level} {}ms/frame",start.elapsed().as_secs_f64()*1000./300.);
+              }
+          }
+          RUST
+          cargo test --locked -p bae-ui --lib measure_scaled_preferences -- --nocapture
+      - shell: bash
+        if: '!cancelled()'
+        run: |
+          cat >> crates/bae-ui-motion/src/viewer/tests/navigation.rs <<'RUST'
+          #[test]
+          fn native_magnification_starts_on_a_pixel_at_fractional_display_scales() {
+              let mut h = H::new();
+              h.viewer.zoom = Some(1.0);
+              h.viewer.pan = vec2(0.25, -0.5);
+              for ppp in [1.25, 1.25 * 1.1, 1.5, 1.75] {
+                  h.ctx.set_pixels_per_point(ppp);
+                  h.frame(Vec::new(), Modifiers::NONE);
+                  let view = h.viewer.last_view.unwrap();
+                  let origin = view.origin * ppp;
+                  assert!((view.scale * ppp - 1.0).abs() < 1e-5);
+                  for px in [origin.x, origin.y] {
+                      assert!((px - px.round()).abs() < 0.001, "origin {px} at {ppp}x");
+                  }
+              }
+          }
+          RUST
+          if cargo test --locked -p bae-ui-motion --lib native_magnification_starts_on_a_pixel > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -20 "$RUNNER_TEMP/red"
+          grep 'origin .* at 1.25x' "$RUNNER_TEMP/red"
