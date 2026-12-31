@@ -1,0 +1,145 @@
+name: C4 retained history, official compatibility and three peers
+on:
+  push:
+    branches: ['tmp/gaps-endurance-c4-*']
+permissions: { contents: read, actions: read }
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  focused:
+    env:
+      CARGO_PROFILE_DEV_OPT_LEVEL: '2'
+      CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 16
+      - run: |
+          python3 tools/collab_long/linux.py
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+          echo "BAE_HOME=$RUNNER_TEMP/portable" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: formats-endurance-full
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: old-seeds
+          path: seeds
+          run-id: 53017669541
+          github-token: ${{ github.token }}
+      - name: Time the detached cut and verify every checkpoint
+        id: nodes
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p evidence "$RUNNER_TEMP/nodes"
+          sed -i '/fn read(path: .Path, own: .Origin, ours: .ProjectContents)/a eprintln!("REREAD {:?}", path);' crates/bae-model/src/project/contents.rs
+          grep REREAD crates/bae-model/src/project/contents.rs
+          (
+            cargo build --locked -p bae-sync --example probe_cut
+            exe="$PWD/target/debug/examples/probe_cut"
+            cd "$RUNNER_TEMP/nodes"
+            "$exe" make
+            cp Film.bae ../Film.bae
+            "$exe" full
+            cp ../Film.bae Film.bae
+            /usr/bin/time -v "$exe" cut
+          ) 2>&1 | tee evidence/speed.log
+          if grep REREAD evidence/speed.log; then exit 1; fi
+      - name: Current writer, old transport clients
+        id: readers
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -eo pipefail
+          git restore -- crates/bae-model/src/project/contents.rs
+          mkdir -p probe
+          GENERATE=1 PROBE="$PWD/probe" cargo test --locked -p bae-sync --test shallow_probe -- --nocapture 2>&1 | tee evidence/probe.log
+          bash tools/collab_long/build-old.sh 2>&1 | tee evidence/compare.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compatibility
+          path: |
+            evidence/*log
+            probe/full.bae
+            probe/full.baez
+            probe/slim.bae
+            probe/slim.baez
+      - name: Close, resume, exchange and reconnect
+        run: |
+          python3 tools/collab_long/patch.py
+          cat tools/collab_long/exit.rs >> apps/bae/src/document/links.rs
+          FULL=1 bash tools/collab_long/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: endurance
+          path: evidence
+      - if: steps.nodes.outcome != 'success' || steps.readers.outcome != 'success'
+        run: exit 1
+  released:
+    needs: focused
+    if: always() && needs.focused.result != 'skipped' && !cancelled()
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: compatibility
+      - uses: actions/download-artifact@v4
+        with:
+          name: endurance
+          path: evidence
+      - shell: bash
+        run: |
+          set -eo pipefail
+          test -s probe/slim.bae
+          export HOME="$RUNNER_TEMP/gaps-work/home" BAE_HOME="$RUNNER_TEMP/gaps-work/bae"
+          mkdir -p "$HOME" "$BAE_HOME"
+          {
+          for n in 13 14 15 16; do
+            name=BAE-0.2.$n-aarch64-macos.dmg
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/v0.2.$n"
+            if ! curl -fsSL --retry 2 "$url/$name" -o "$name"; then
+              test "$n" = 16 && echo "0.2.16 not released" && continue
+              exit 1
+            fi
+            curl -fsSL "$url/SHA256SUMS.txt" | grep " $name$" | shasum -a 256 -c -
+            m=$(mktemp -d)
+            hdiutil attach -readonly -nobrowse -mountpoint "$m" "$name"
+            exe=$(find "$m" -type f -ipath "*/Contents/MacOS/bae" -print -quit)
+            test -x "$exe"
+            "$exe" --version
+            for ext in bae baez; do
+              for f in full slim; do
+                rm -f "$f.json"
+                "$exe" --safe-mode export-json "probe/$f.$ext" -o "$f.json"
+                for prim in Before Boundary After; do grep -q "$prim" "$f.json"; done
+              done
+              diff -u <(jq -S . full.json) <(jq -S . slim.json)
+              echo "PASS 0.2.$n $ext"
+            done
+            if [[ "$n" = 14 || "$n" = 15 ]]; then python3 tools/collab_long/official.py "$exe" "$n" read; fi
+            hdiutil detach "$m"
+          done
+          } 2>&1 | tee released.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-readers
+          path: |
+            released.log
+            *.json
