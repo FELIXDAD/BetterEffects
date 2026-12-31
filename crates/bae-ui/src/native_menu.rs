@@ -251,9 +251,21 @@ pub fn show_popup(popup: egui::Popup<'_>, add: &mut dyn FnMut(&mut Ui)) {
     popup.show(|ui| scroll_within_window(ui, add));
 }
 
+/// The same widget can be right-clicked again with its menu still open.
+/// egui moves it, then treats that same click as a dismissal because the
+/// popup existed last frame. Only ignore clicks on the opening pass.
+pub(crate) fn context_popup(response: &Response) -> egui::Popup<'_> {
+    let popup = egui::Popup::context_menu(response);
+    if response.secondary_clicked() {
+        popup.close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
+    } else {
+        popup
+    }
+}
+
 /// A scrollable context menu at the pointer.
 pub fn context_menu(resp: &Response, add: &mut dyn FnMut(&mut Ui)) {
-    show_popup(egui::Popup::context_menu(resp), add);
+    show_popup(context_popup(resp), add);
 }
 
 /// About how big `items` are drawn as an egui menu in `ui`'s style.
@@ -415,7 +427,7 @@ pub fn below(button: &Response, id: Id, items: impl FnOnce() -> Vec<Item>) -> Op
 
 /// [`menu`] at the pointer, for the right button on `response`.
 pub fn context(response: &Response, items: impl FnOnce() -> Vec<Item>) -> Option<Vec<usize>> {
-    let popup = egui::Popup::context_menu(response).show(|ui| {
+    let popup = context_popup(response).show(|ui| {
         let pointer = ui.input(|i| i.pointer.interact_pos());
         menu(ui, pointer.unwrap_or(ui.min_rect().min), items())
     });
