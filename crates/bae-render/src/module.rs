@@ -322,6 +322,12 @@ fn args(cmd: clap::Command) -> clap::Command {
             .help("Render only this region (comp pixels)"),
     )
     .arg(
+        Arg::new("no-auto-tile")
+            .long("no-auto-tile")
+            .action(ArgAction::SetTrue)
+            .help("Disable automatic VRAM-based tiled rendering for large frames"),
+    )
+    .arg(
         Arg::new("motion-blur")
             .long("motion-blur")
             .value_name("MODE")
@@ -711,6 +717,7 @@ fn run(
             Some("background") => ExportAlpha::Background,
             _ => ExportAlpha::Straight,
         },
+        auto_tile_by_vram: !m.get_flag("no-auto-tile"),
         ..ExportSettings::new(format, &out_pattern)
     };
     // Reject bad output options before any GPU work.

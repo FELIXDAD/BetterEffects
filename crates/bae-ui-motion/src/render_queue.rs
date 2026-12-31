@@ -1177,6 +1177,9 @@ pub struct RenderQueue {
     /// Export ▸ Enable Hardware Accelerated Encoding for ProRes, when the
     /// batch started.
     hardware_prores: bool,
+    /// Memory & CPU ▸ Auto-Tile Large Exports by GPU Memory, when the batch
+    /// started.
+    auto_tile_by_vram: bool,
     /// Preferences ▸ Output ▸ Segment Video-Only Movies At (bytes), when the
     /// batch started.
     movie_segment_bytes: Option<u64>,
@@ -1687,6 +1690,7 @@ impl RenderQueue {
             }),
             render_threads: self.render_threads,
             hardware_prores: self.hardware_prores,
+            auto_tile_by_vram: self.auto_tile_by_vram,
             movie_segment_bytes: self.movie_segment_bytes,
             preview_output: self.preview_output,
             start: item.start,
@@ -1910,6 +1914,7 @@ pub(crate) struct Job {
     audio_block: Option<Time>,
     render_threads: Option<usize>,
     hardware_prores: bool,
+    auto_tile_by_vram: bool,
     movie_segment_bytes: Option<u64>,
     preview_output: bool,
     start: i64,
@@ -2207,6 +2212,7 @@ pub(crate) fn render_job(
                 export_settings(o, path.clone(), job.render_threads, job.audio_block);
             settings.grid = grid;
             settings.hardware_prores = job.hardware_prores;
+            settings.auto_tile_by_vram = job.auto_tile_by_vram;
             settings.segment_bytes = job.movie_segment_bytes;
             settings.validate(frames.rate, &request)?;
             Ok((path, settings))
@@ -2871,6 +2877,7 @@ pub fn start(
             .then(|| prefs.int("export.segment_sequences_files").clamp(1, 99999) as usize);
         queue.sound_when_done = prefs.bool("export.play_sound_when_render_finishes");
         queue.hardware_prores = prefs.bool("export.enable_prores_hardware_encoding");
+        queue.auto_tile_by_vram = prefs.bool(bae_prefs::keys::AUTO_TILE_BY_VRAM);
         queue.movie_segment_bytes =
             prefs
                 .bool("export.segment_video_only_movies_enabled")
@@ -5251,6 +5258,19 @@ mod tests {
             q.hardware_prores = on;
             assert!(q.begin());
             assert_eq!(q.take_next(&|_| Some(30)).unwrap().hardware_prores, on);
+        }
+    }
+
+    /// Memory & CPU ▸ Auto-Tile Large Exports by GPU Memory reaches the jobs of
+    /// the batch (and from them the export settings).
+    #[test]
+    fn the_auto_tile_by_vram_preference_reaches_the_job() {
+        for on in [true, false] {
+            let mut q = RenderQueue::default();
+            q.add(&comp_info("/comps/a", "A"), Path::new("/renders"));
+            q.auto_tile_by_vram = on;
+            assert!(q.begin());
+            assert_eq!(q.take_next(&|_| Some(30)).unwrap().auto_tile_by_vram, on);
         }
     }
 
