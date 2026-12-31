@@ -99,7 +99,7 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
             _ => {
                 let done = writer.finish().unwrap();
                 assert_eq!(done.frames, 3);
-                assert_eq!(done.files, [path.clone()]);
+                assert_eq!(done.files, std::slice::from_ref(&path));
             }
         }
         let actual = fs::read(&path).unwrap();
@@ -117,6 +117,12 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
             .collect();
         let count = |name| callbacks.iter().filter(|&&n| n == name).count();
         assert_eq!(count("EndAdding"), 1, "{callbacks:?}");
+        assert_eq!(
+            count("WriteLabels"),
+            usize::from(case != "failed"),
+            "{callbacks:?}"
+        );
+        assert_eq!(count("DisposeOutputOptions"), 2, "{callbacks:?}");
         assert_eq!(
             count("Flush"),
             usize::from(case != "omitted"),
@@ -137,7 +143,6 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
                     "StartAdding",
                     "StartAdding",
                     "Sequence",
-                    "GetOutputSuffix",
                     "GetSizes",
                     "GetDepths",
                     "AddFrame",
@@ -155,13 +160,12 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
                     "AddFrame",
                     "GetSizes",
                     "GetOutputInfo",
-                    "GetOutputSuffix",
                     "GetSizes",
                     "GetOutputInfo",
                     "GetSizes",
                     "EndAdding",
-                    "GetOutputSuffix",
                     "Flush",
+                    "WriteLabels",
                     "DisposeOutputOptions",
                     "DisposeOutputOptions"
                 ]

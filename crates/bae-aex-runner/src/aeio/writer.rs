@@ -138,10 +138,14 @@ impl Formats {
             let _doing = crate::crash::doing("AEIO_StartAdding");
             // SAFETY: the output and options stay live through EndAdding.
             let err = unsafe { start(&mut module.basic(), movie.spec.handle(), 0) };
-            checked("AEIO_StartAdding", err)?;
+            if let Err(first) = checked("AEIO_StartAdding", err) {
+                let _ = movie.flush();
+                return Err(first);
+            }
         }
         movie.started = true;
-        movie.suffix()?;
+        // AE also polls the suffix while displaying the queue. Those
+        // variable UI queries are not part of the frame/finish protocol.
         Ok(movie)
     }
 }
@@ -185,9 +189,15 @@ impl Movie {
         Ok(())
     }
 
-    fn suffix(&self) -> Result<(), String> {
-        let mut suffix = [0; 1024];
-        query!(self, AEIO_GetOutputSuffix, buf = suffix.as_mut_ptr());
+    fn close(&mut self) -> Result<(), String> {
+        // AE 26.2.1 calls Flush directly after EndAdding, including on
+        // interruption. A failing Flush suppresses WriteLabels.
+        let end = self.end();
+        let flush = self.flush();
+        end?;
+        flush?;
+        let mut written = 0;
+        query!(self, AEIO_WriteLabels, labels = &mut written);
         Ok(())
     }
 
@@ -286,25 +296,22 @@ impl Movie {
         if self.frame <= 0 {
             return Err("no complete AEIO movie".into());
         }
-        self.suffix()?;
         self.sizes()?;
         self.info()?;
         self.sizes()?;
-        self.end()?;
-        self.suffix()?;
-        self.flush()
+        self.close()
     }
 }
 
 impl Drop for Movie {
     fn drop(&mut self) {
+        // Unstarted settings specs only receive DisposeOutputOptions.
         if self.started {
-            let _ = self.end();
-        }
-        // Also clean up interrupted exports and partially initialized specs.
-        // Preserve the first failure if this was the error path.
-        if let Err(e) = self.flush() {
-            crate::eprintln!("bae-aex-runner: {e} during cleanup");
+            let _ = self.info();
+            let _ = self.sizes();
+            if let Err(e) = self.close() {
+                crate::eprintln!("bae-aex-runner: {e} during cleanup");
+            }
         }
         if let Some(dispose) = self.module.calls.AEIO_DisposeOutputOptions {
             for spec in std::iter::once(&self.spec).chain(self.settings.as_ref()) {
