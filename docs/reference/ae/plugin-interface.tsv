@@ -566,8 +566,8 @@
 接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:95		
 接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
 接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:111		
-接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/dynamic.rs:26		
-接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/render.rs:505	有	
+接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	声明异步自绘时首轮返回空凭据，取图后重绘一次。其余即时返回，不跨事件缓存	aegp/later.rs:116	有	
+接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	声明异步自绘时首轮返回空凭据，取图后重绘一次。其余即时返回，不跨事件缓存	aegp/later.rs:141	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_NewFromItem	做了		aegp/dynamic.rs:26	有	量过
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_Duplicate	做了		aegp/render.rs:505	有	量过
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_Dispose	做了		aegp/render.rs:519	有	量过
@@ -763,7 +763,7 @@
 接口函数	PF AE App Suite	1 6 7	PF_GetMouse	做了		aegp.rs:3605		
 接口函数	PF AE App Suite	1 6 7	PF_InvalidateRect	做了		aegp.rs:3594		
 接口函数	PF AE App Suite	1 6 7	PF_ConvertLocalToGlobal	做了		aegp.rs:3614		
-接口函数	PF AE App Suite	1 6 7	PF_GetColorAtGlobalPoint	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
+接口函数	PF AE App Suite	1 6 7	PF_GetColorAtGlobalPoint	一半	自绘事件中取所在 BAE 窗口一个像素，窗口外、多点或无结果返回 515	aegp.rs:3664	有	量过
 接口函数	PF AE App Suite	1	PF_CreateNewAppProgressDialog	假装成功	进度窗口不出现，插件照样往下做（日志说一次 BAE 还没有）	aegp/dialogs.rs:66	有	量过
 接口函数	PF AE App Suite	1	PF_AppProgressDialogUpdate	假装成功	进度窗口不出现，永远答“没有取消”	aegp/dialogs.rs:88	有	量过
 接口函数	PF AE App Suite	1	PF_DisposeAppProgressDialog	做了		aegp/dialogs.rs:97	有	量过
@@ -1083,7 +1083,7 @@
 命令	PF_Cmd		PF_Cmd_SMART_PRE_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_SMART_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	做了			有	量过
-命令	PF_Cmd		PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	做了	手册写明停用			
+命令	PF_Cmd		PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	不用	Premiere 源设置效果与导入器之间的命令，AE 效果宿主不发			
 命令	PF_Cmd		PF_Cmd_SMART_RENDER_GPU	一半	Metal、CUDA 有；DirectX 12、OpenCL 没有，那样的插件走处理器			
 命令	PF_Cmd		PF_Cmd_GPU_DEVICE_SETUP	做了				
 命令	PF_Cmd		PF_Cmd_GPU_DEVICE_SETDOWN	做了				
@@ -1095,7 +1095,7 @@
 参数类型	PF_Param		PF_Param_COLOR	做了			有	
 参数类型	PF_Param		PF_Param_POINT	做了			有	
 参数类型	PF_Param		PF_Param_POPUP	做了			有	
-参数类型	PF_Param		PF_Param_CUSTOM	没做	停用的			
+参数类型	PF_Param		PF_Param_CUSTOM	不用	已停用的类型，现有自绘和自定义数据不走此类型			
 参数类型	PF_Param		PF_Param_NO_DATA	做了			有	
 参数类型	PF_Param		PF_Param_FLOAT_SLIDER	做了			有	
 参数类型	PF_Param		PF_Param_ARBITRARY_DATA	做了			有	
@@ -1177,7 +1177,7 @@
 输出标志	PF_OutFlag2		PF_OutFlag2_I_MIX_GUID_DEPENDENCIES	做了			有	
 输出标志	PF_OutFlag2		PF_OutFlag2_AE13_5_THREADSAFE	做了	停用的，或者只给 Premiere			
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_GET_FLATTENED_SEQUENCE_DATA	做了			有	
-输出标志	PF_OutFlag2		PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	没做				
+输出标志	PF_OutFlag2		PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	一半	自绘回调结束再取图，请求同一控件重绘，未接跨事件缓存和并行渲染		有	
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_GPU_RENDER_F32	做了				
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_THREADED_RENDERING	做了				
 输出标志	PF_OutFlag2		PF_OutFlag2_MUTABLE_RENDER_SEQUENCE_DATA_SLOWER	做了				
@@ -1257,9 +1257,9 @@
 平台数据	PF_PlatData		PF_PlatData_MAIN_WND	做了			有	
 平台数据	PF_PlatData		PF_PlatData_EXE_FILE_PATH_DEPRECATED	做了			有	
 平台数据	PF_PlatData		PF_PlatData_RES_FILE_PATH_DEPRECATED	做了			有	
-平台数据	PF_PlatData		PF_PlatData_RES_REFNUM	没做	报“没有”；老 Mac 才用			
+平台数据	PF_PlatData		PF_PlatData_RES_REFNUM	不用	Mac 上 AE 26.2.1 查询 3 返回 516，未给资源编号，BAE 同样拒绝			
 平台数据	PF_PlatData		PF_PlatData_RES_DLLINSTANCE	做了			有	
-平台数据	PF_PlatData		PF_PlatData_SP_PLUG_REF	没做	报“没有”；老 Mac 才用			
+平台数据	PF_PlatData		PF_PlatData_SP_PLUG_REF	不用	Mac 上 AE 26.2.1 查询 5 返回 516，未给插件引用，BAE 同样拒绝			
 平台数据	PF_PlatData		PF_PlatData_BUNDLE_REF	做了				
 平台数据	PF_PlatData		PF_PlatData_EXE_FILE_PATH_W	做了			有	
 平台数据	PF_PlatData		PF_PlatData_RES_FILE_PATH_W	做了				
@@ -1302,7 +1302,7 @@
 回调	in_data->utils		host_unlock_handle	做了		host.rs:441		
 回调	in_data->utils		host_dispose_handle	做了		host.rs:443	有	
 回调	in_data->utils		get_callback_addr	做了			有	量过
-回调	in_data->utils		app	没做	报错并写日志			
+回调	in_data->utils		app	没做	旧可变参数回调，保留明确报错和日志，未核实签名和用途			
 回调	in_data->utils		ansi	做了			有	
 回调	in_data->utils		colorCB	做了				
 回调	in_data->utils		get_platform_data	做了			有	量过
@@ -1373,7 +1373,7 @@
 结构字段	PF_InData		appl_id	做了				
 结构字段	PF_InData		num_params	做了			有	
 结构字段	PF_InData		what_cpu	做了			有	
-结构字段	PF_InData		what_fpu	没做	不填、不读			
+结构字段	PF_InData		what_fpu	没做	Windows 未定义，Mac 手册仍列旧硬件查询值，现代 Mac 缺实测			
 结构字段	PF_InData		current_time	做了			有	量过
 结构字段	PF_InData		time_step	做了			有	量过
 结构字段	PF_InData		total_time	做了			有	量过
@@ -1406,7 +1406,7 @@
 结构字段	PF_OutData		global_data	做了			有	量过
 结构字段	PF_OutData		num_params	做了			有	
 结构字段	PF_OutData		sequence_data	做了			有	量过
-结构字段	PF_OutData		flat_sdata_size	没做	不填、不读			
+结构字段	PF_OutData		flat_sdata_size	不用	AE 用自身分配器记录的句柄大小，手册注明不使用该字段			
 结构字段	PF_OutData		frame_data	做了			有	
 结构字段	PF_OutData		width	做了			有	
 结构字段	PF_OutData		height	做了			有	
@@ -1437,16 +1437,16 @@
 结构字段	PF_ParamDef		flags	做了			有	
 结构字段	PF_ParamDef		u	做了			有	
 结构字段	PF_SliderDef		value	做了			有	
-结构字段	PF_SliderDef		value_str	没做	不填、不读			
-结构字段	PF_SliderDef		value_desc	没做	不填、不读			
+结构字段	PF_SliderDef		value_str	没做	插件登记的文字会原样回传，AE 26.2.1 的更新、绘制回调也保留。面板显示未验证			
+结构字段	PF_SliderDef		value_desc	没做	插件登记的文字会原样回传，AE 26.2.1 的更新、绘制回调也保留。面板显示未验证			
 结构字段	PF_SliderDef		valid_min	做了			有	
 结构字段	PF_SliderDef		valid_max	做了			有	
 结构字段	PF_SliderDef		slider_min	做了			有	
 结构字段	PF_SliderDef		slider_max	做了			有	
 结构字段	PF_SliderDef		dephault	做了			有	
 结构字段	PF_FixedSliderDef		value	做了			有	
-结构字段	PF_FixedSliderDef		value_str	没做	不填、不读			
-结构字段	PF_FixedSliderDef		value_desc	没做	不填、不读			
+结构字段	PF_FixedSliderDef		value_str	没做	插件登记的文字会原样回传，AE 26.2.1 的更新、绘制回调也保留。面板显示未验证			
+结构字段	PF_FixedSliderDef		value_desc	没做	插件登记的文字会原样回传，AE 26.2.1 的更新、绘制回调也保留。面板显示未验证			
 结构字段	PF_FixedSliderDef		valid_min	做了			有	
 结构字段	PF_FixedSliderDef		valid_max	做了			有	
 结构字段	PF_FixedSliderDef		slider_min	做了			有	
@@ -1456,7 +1456,7 @@
 结构字段	PF_FixedSliderDef		display_flags	做了				
 结构字段	PF_FloatSliderDef		value	做了			有	
 结构字段	PF_FloatSliderDef		phase	做了			有	
-结构字段	PF_FloatSliderDef		value_desc	没做	不填、不读			
+结构字段	PF_FloatSliderDef		value_desc	没做	插件登记的文字会原样回传，AE 26.2.1 的更新、绘制回调也保留。面板显示未验证			
 结构字段	PF_FloatSliderDef		valid_min	做了			有	
 结构字段	PF_FloatSliderDef		valid_max	做了			有	
 结构字段	PF_FloatSliderDef		slider_min	做了			有	
@@ -1466,8 +1466,8 @@
 结构字段	PF_FloatSliderDef		display_flags	做了				
 结构字段	PF_FloatSliderDef		fs_flags	做了				
 结构字段	PF_FloatSliderDef		curve_tolerance	做了				
-结构字段	PF_FloatSliderDef		useExponent	没做	不填、不读			
-结构字段	PF_FloatSliderDef		exponent	没做	不填、不读			
+结构字段	PF_FloatSliderDef		useExponent	没做	登记值会回传。Premiere 文档说明指数滑块，未确认 AE 是否按指数拖动			
+结构字段	PF_FloatSliderDef		exponent	没做	登记值会回传。Premiere 文档说明指数滑块，未确认 AE 是否按指数拖动			
 结构字段	PF_AngleDef		value	做了			有	
 结构字段	PF_AngleDef		dephault	做了			有	
 结构字段	PF_AngleDef		valid_min	做了			有	
@@ -1587,16 +1587,16 @@
 结构字段	PF_GPUDeviceSetdownInput		device_index	做了				
 结构字段	PF_GPUDeviceInfo		device_framework	做了				
 结构字段	PF_GPUDeviceInfo		compatibleB	做了				
-结构字段	PF_GPUDeviceInfo		platformPV	没做	不填、不读			
+结构字段	PF_GPUDeviceInfo		platformPV	没做	现有 Metal、CUDA 和 DirectX 设备未提供平台指针，保持为空			
 结构字段	PF_GPUDeviceInfo		devicePV	做了				
 结构字段	PF_GPUDeviceInfo		contextPV	做了				
 结构字段	PF_GPUDeviceInfo		command_queuePV	做了				
-结构字段	PF_GPUDeviceInfo		offscreen_opengl_contextPV	没做	不填、不读			
-结构字段	PF_GPUDeviceInfo		offscreen_opengl_devicePV	没做	不填、不读			
+结构字段	PF_GPUDeviceInfo		offscreen_opengl_contextPV	没做	现有 GPU 后端未提供离屏 OpenGL 对象，保持为空			
+结构字段	PF_GPUDeviceInfo		offscreen_opengl_devicePV	没做	现有 GPU 后端未提供离屏 OpenGL 对象，保持为空			
 结构字段	PF_ExtDependenciesExtra		check_type	做了			有	
 结构字段	PF_ExtDependenciesExtra		dependencies_strH	做了			有	
-结构字段	PF_TranslateParamsToPrefsExtra		prefsPC	没做	不填、不读			
-结构字段	PF_TranslateParamsToPrefsExtra		prefs_sizeLu	没做	不填、不读			
+结构字段	PF_TranslateParamsToPrefsExtra		prefsPC	不用	只随 Premiere 源设置参数转换命令传递，AE 效果宿主不发			
+结构字段	PF_TranslateParamsToPrefsExtra		prefs_sizeLu	不用	只随 Premiere 源设置参数转换命令传递，AE 效果宿主不发			
 结构字段	PF_SoundWorld		fi	做了			有	
 结构字段	PF_SoundWorld		num_samples	做了			有	
 结构字段	PF_SoundWorld		dataP	做了			有	
@@ -1633,9 +1633,9 @@
 结构字段	PF_SampPB		allow_asynch	没做	不填、不读			
 结构字段	PF_SampPB		motion_blur	做了			有	
 结构字段	PF_SampPB		comp_mode	做了				
-结构字段	PF_SampPB		mask0	没做	不填、不读			
-结构字段	PF_SampPB		fcm_table	没做	不填、不读			
-结构字段	PF_SampPB		fcd_table	没做	不填、不读			
+结构字段	PF_SampPB		mask0	没做	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照			
+结构字段	PF_SampPB		fcm_table	没做	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照			
+结构字段	PF_SampPB		fcd_table	没做	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照			
 结构字段	PF_CustomUIInfo		events	做了			有	
 结构字段	PF_CustomUIInfo		comp_ui_width	没做	登记宽 37 时实际端口宽 1272，未发现需用登记宽度改变绘制范围的证据		有	
 结构字段	PF_CustomUIInfo		comp_ui_height	没做	登记高 19 时实际端口高 480，尚未核对其他用途		有	
@@ -1643,8 +1643,8 @@
 结构字段	PF_CustomUIInfo		layer_ui_width	没做	按实际图层窗口给绘制范围，缺少 AE 图层事件对照		有	
 结构字段	PF_CustomUIInfo		layer_ui_height	没做	按实际图层窗口给绘制范围，缺少 AE 图层事件对照		有	
 结构字段	PF_CustomUIInfo		layer_ui_alignment	没做	不填、不读			
-结构字段	PF_CustomUIInfo		preview_ui_width	没做	不填、不读			
-结构字段	PF_CustomUIInfo		preview_ui_height	没做	不填、不读			
+结构字段	PF_CustomUIInfo		preview_ui_width	没做	未收到独立预览自绘事件，不把合成或图层区域当预览区域			
+结构字段	PF_CustomUIInfo		preview_ui_height	没做	未收到独立预览自绘事件，不把合成或图层区域当预览区域			
 结构字段	PF_CustomUIInfo		preview_ui_alignment	没做	不填、不读			
 结构字段	PF_PathVertex		x	做了			有	
 结构字段	PF_PathVertex		y	做了			有	
@@ -1688,8 +1688,8 @@
 入口	通用插件（AEGP）		入口函数	一半	只在效果要它的接口时启动	general.rs	有	
 GPU	框架		Metal	做了		gpu.rs	有	
 GPU	框架		CUDA	做了		gpu.rs	有	
-GPU	框架		DirectX 12	没做	告诉插件没有，它走处理器：画面对，慢	gpu.rs		
-GPU	框架		OpenCL	没做	告诉插件没有，它走处理器：画面对，慢	gpu.rs		
+GPU	框架		DirectX 12	一半	Windows 已接声明支持的效果，未接受设备或本帧不支持时回退处理器，未逐个测真插件	gpu.rs		
+GPU	框架		OpenCL	没做	没有 OpenCL 后端，未提供此设备。插件有处理器实现时才能回退	gpu.rs		
 画面	位深		8 位、16 位、32 位浮点	做了		host.rs	有	量过
 画面	多帧渲染		同时画几帧，每个线程一份自己的数据	做了		host/kept.rs	有	量过
 自绘界面	控件		效果控件里的，合成、图层面板里的手柄	做了		host/events.rs	有	量过
