@@ -1,0 +1,45 @@
+name: train 393 track matte screenshot
+on:
+  push:
+    branches: [tmp/train-393matte]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  matte:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: '1'
+      BAE_GPU_VALIDATION: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: bae-x86_64-pc-windows-msvc
+          github-token: ${{ github.token }}
+          run-id: 52960959906
+          path: package
+      - shell: pwsh
+        run: |
+          $zip = @(Get-ChildItem package -Recurse -Filter 'BAE-0.2.16-x86_64-windows.zip')
+          if ($zip.Count -ne 1) { throw 'Expected one archived 393 package' }
+          Get-FileHash $zip[0].FullName | Format-List
+          Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath program
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          $exe = @(Get-ChildItem program -Recurse -Filter bae.exe -File)
+          if ($exe.Count -ne 1) { throw 'Expected one program' }
+          python -u tools/windows/confirm_matte.py $exe[0].FullName $exe[0].FullName shots 2>&1 | Tee-Object -FilePath check.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matte-393
+          path: |
+            check.txt
+            shots/*.txt
+            shots/*.png
+          retention-days: 7
