@@ -561,7 +561,7 @@
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
-接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版按次序保留同签名格式和回调，独立进程可核验文件。AE 未调用只报扩展名的考官，BAE 仍收。第 7、8 版及无效计数只返回成功并记日志，不列为可用格式。尚未接通读写帧	aegp/register.rs:80	有	量过
+接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。	aegp/register.rs:80	有	量过
 接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑	aegp/script.rs:191	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:98		
 接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
