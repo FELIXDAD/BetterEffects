@@ -30,6 +30,9 @@ NOT_YET = {
 
 def asked(line):
     """(what, its row in the table or none) of a line that says something was not there."""
+    if m := re.search(r"refused a call from the plug-in .*?error 515: (AEGP_\w+):", line):
+        name = m.group(1)
+        return name, next(iter(by_name.get(name, [])), None)
     if m := re.search(r"callback not provided: (.+?) #\d+(?: \((\w+)[^)]*\))?", line):
         suite, name = m.groups()
         return f"{suite}: {name or 'a function that is written down nowhere'}", next((r for r in by_name.get(name, []) if r[1] == suite), None)

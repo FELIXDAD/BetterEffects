@@ -242,13 +242,15 @@ unsafe extern "C" fn write_log(
     ok()
 }
 
-/// AEGP_ShowHideAllFloaters, AEGP_UpdateFontList: BAE's panels stay, and it sees new fonts
-/// by itself.
+/// BAE has no group of floating palettes to show or hide.
 unsafe extern "C" fn floaters(_: ae::A_Boolean) -> ae::A_Err {
-    crate::gaps::not_yet("AEGP_ShowHideAllFloaters");
-    ok()
+    crate::gaps::refused_for(
+        ae::PF_Err_INVALID_CALLBACK as ae::A_Err,
+        "AEGP_ShowHideAllFloaters: unsupported floating palettes",
+    )
 }
 
+/// AEGP_UpdateFontList: BAE sees new fonts automatically.
 unsafe extern "C" fn fonts() -> ae::A_Err {
     ok()
 }
