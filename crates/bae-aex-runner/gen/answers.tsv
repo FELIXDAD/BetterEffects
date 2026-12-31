@@ -124,3 +124,9 @@ AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完了就画，画好叫它；不是另外同时画
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	当场画好再给，不是先给旧的
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	当场画好再给，不是先给旧的
+field	comp_ui_width	none	登记宽 37 时实际端口宽 1272，未发现需用登记宽度改变绘制范围的证据
+field	comp_ui_height	none	登记高 19 时实际端口高 480，尚未核对其他用途
+field	layer_ui_width	none	按实际图层窗口给绘制范围，缺少 AE 图层事件对照
+field	layer_ui_height	none	按实际图层窗口给绘制范围，缺少 AE 图层事件对照
+field	evt_in_flags	part	实测新建、激活、绘制、调整光标均为零，未接禁止绘制标志
+field	horiz_offset	part	效果控件新建上下文时为零，未核对实际标题区偏移

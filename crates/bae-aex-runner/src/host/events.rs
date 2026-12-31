@@ -356,8 +356,10 @@ impl Module {
 
         if !editor.begun {
             editor.begun = true;
-            // (One that knows no such event may say so.)
-            let new = at(extra(ae::PF_Event_NEW_CONTEXT as _, editor));
+            // AE opens the context with an empty port, even when a draw
+            // follows immediately. Coordinate callbacks still need the panel.
+            let mut new = extra(ae::PF_Event_NEW_CONTEXT as _, editor);
+            new.cbs.refcon = refcon;
             let _ = self.send(&mut data, &mut list, new, editor);
         }
         let mut result = DialogResult::default();

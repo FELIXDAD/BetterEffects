@@ -1537,7 +1537,7 @@
 结构字段	PF_EventExtra		u	做了			有	
 结构字段	PF_EventExtra		effect_win	做了			有	
 结构字段	PF_EventExtra		cbs	做了			有	
-结构字段	PF_EventExtra		evt_in_flags	没做	不填、不读			
+结构字段	PF_EventExtra		evt_in_flags	一半	实测新建、激活、绘制、调整光标均为零，未接禁止绘制标志		有	
 结构字段	PF_EventExtra		evt_out_flags	做了			有	
 结构字段	PF_DoClickEventInfo		when	做了			有	
 结构字段	PF_DoClickEventInfo		screen_point	做了			有	
@@ -1573,7 +1573,7 @@
 结构字段	PF_EffectWindowInfo		area	做了			有	
 结构字段	PF_EffectWindowInfo		current_frame	做了			有	
 结构字段	PF_EffectWindowInfo		param_title_frame	做了				
-结构字段	PF_EffectWindowInfo		horiz_offset	没做	不填、不读			
+结构字段	PF_EffectWindowInfo		horiz_offset	一半	效果控件新建上下文时为零，未核对实际标题区偏移		有	
 结构字段	PF_ItemWindowInfo		port_rect	做了			有	
 结构字段	PF_UserChangedParamExtra		param_index	做了			有	
 结构字段	PF_ArbParamsExtra		which_function	做了			有	
@@ -1637,11 +1637,11 @@
 结构字段	PF_SampPB		fcm_table	没做	不填、不读			
 结构字段	PF_SampPB		fcd_table	没做	不填、不读			
 结构字段	PF_CustomUIInfo		events	做了			有	
-结构字段	PF_CustomUIInfo		comp_ui_width	没做	不填、不读			
-结构字段	PF_CustomUIInfo		comp_ui_height	没做	不填、不读			
+结构字段	PF_CustomUIInfo		comp_ui_width	没做	登记宽 37 时实际端口宽 1272，未发现需用登记宽度改变绘制范围的证据		有	
+结构字段	PF_CustomUIInfo		comp_ui_height	没做	登记高 19 时实际端口高 480，尚未核对其他用途		有	
 结构字段	PF_CustomUIInfo		comp_ui_alignment	没做	不填、不读			
-结构字段	PF_CustomUIInfo		layer_ui_width	没做	不填、不读			
-结构字段	PF_CustomUIInfo		layer_ui_height	没做	不填、不读			
+结构字段	PF_CustomUIInfo		layer_ui_width	没做	按实际图层窗口给绘制范围，缺少 AE 图层事件对照		有	
+结构字段	PF_CustomUIInfo		layer_ui_height	没做	按实际图层窗口给绘制范围，缺少 AE 图层事件对照		有	
 结构字段	PF_CustomUIInfo		layer_ui_alignment	没做	不填、不读			
 结构字段	PF_CustomUIInfo		preview_ui_width	没做	不填、不读			
 结构字段	PF_CustomUIInfo		preview_ui_height	没做	不填、不读			
