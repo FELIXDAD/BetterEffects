@@ -697,15 +697,20 @@ fn divide(
             (false, true) => back.push(poly),
             (true, true) => {
                 // (Where the planes meet beside one of the layers, nothing is seen of it.)
-                let of_poly = plane(poly.item);
-                let of = |sign: f64| {
-                    let mut root = node.on[0].points.iter();
-                    root.any(|p| sign * off(of_poly, p) > 1e-9)
+                let seam = if view.advanced || poly.item == root_item {
+                    None
+                } else {
+                    let of_poly = plane(poly.item);
+                    let of = |sign: f64| {
+                        node.on[0]
+                            .points
+                            .iter()
+                            .any(|p| sign * off(of_poly, p) > 1e-9)
+                    };
+                    (of(1.0) && of(-1.0))
+                        .then(|| view.seam(of_poly, of_root, poly.item > root_item))
+                        .flatten()
                 };
-                let seam = (of(1.0) && of(-1.0))
-                    .then(|| view.seam(of_poly, of_root, poly.item > root_item))
-                    .flatten()
-                    .filter(|_| poly.item != root_item);
                 let (normal, offset) = seam.unwrap_or(of_root);
                 if let Some(seam) = seam {
                     d.clear();
@@ -793,7 +798,6 @@ fn split(
     }
     let piece = |points: Vec<DVec3>, sign: f64| {
         (points.len() >= 3).then(|| {
-            let mut clips = poly.clips.clone();
             let first = sign * towards_eye < 0.0;
             let cut = (line * sign)
                 .extend(if first { 1.0 } else { 0.0 })
@@ -801,8 +805,11 @@ fn split(
             // Repeated cuts by parallel planes leave only one edge on each
             // side of a strip. Keeping the looser edges exhausts MAX_CLIPS
             // and lets stack order decide which layer covers the rest.
-            if view_advanced {
-                clips.retain(|c| c[..2] != cut[..2] || c[2] <= cut[2] || c[3] < cut[3]);
+            let mut clips = Vec::with_capacity(poly.clips.len() + 1);
+            for &c in &poly.clips {
+                if !view_advanced || c[..2] != cut[..2] || c[2] <= cut[2] || c[3] < cut[3] {
+                    clips.push(c);
+                }
             }
             clips.push(cut);
             Poly {

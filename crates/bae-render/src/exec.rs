@@ -2122,6 +2122,7 @@ impl ExecCtx<'_> {
         let mut planned: Vec<Planned> = Vec::with_capacity(ops.len());
         let mut samples: Vec<SampleData> = Vec::new();
         let mut lighting: Vec<[f32; 4]> = Vec::new();
+        let mut piece_lights = FxHashMap::default();
         let mut pyramids = area::Pyramids::default();
         let mut drawn_any = below == Below::Layers;
         for op in ops {
@@ -2145,6 +2146,7 @@ impl ExecCtx<'_> {
                 tsize,
                 &mut samples,
                 &mut lighting,
+                &mut piece_lights,
                 atlas,
                 &self.skipped_maps,
             )?
@@ -2812,6 +2814,7 @@ fn plan_op(
     target_size: [u32; 2],
     samples: &mut Vec<SampleData>,
     lighting: &mut Vec<[f32; 4]>,
+    piece_lights: &mut FxHashMap<(*const crate::light::Lighting, Option<NodeId>), u32>,
     atlas: Option<&ShadowAtlas>,
     skipped_maps: &rustc_hash::FxHashSet<NodeId>,
 ) -> Result<Option<DrawData>, RenderError> {
@@ -2948,7 +2951,21 @@ fn plan_op(
             data.mode[1] |= flags::LIT_SAMPLES;
         } else {
             let use_map = l.shadow_map.is_some_and(|id| !skipped_maps.contains(&id));
-            data.extra[3] = l.pack(&from_texel, node.pixel_scale, &map, use_map, lighting);
+            // All pieces of the same plane share one lighting record. The
+            // ops keep each Arc alive for this composite, and the input ID
+            // fixes the texel transform (identity for all solid colours).
+            let mut pack = || l.pack(&from_texel, node.pixel_scale, &map, use_map, lighting);
+            data.extra[3] = if op.clips.is_empty() || !l.material.advanced {
+                pack()
+            } else {
+                let input = match op.input {
+                    OpInput::Solid { .. } => None,
+                    OpInput::Image(id) => Some(id),
+                };
+                *piece_lights
+                    .entry((Arc::as_ptr(l), input))
+                    .or_insert_with(pack)
+            };
         }
         data.mode[1] |= flags::LIT;
     }
