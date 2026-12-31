@@ -21,6 +21,13 @@ RESIZE = "__adobe_cep__.resizeContent({side}, {side});"
 FIELD = """<!doctype html><meta charset="utf-8"><style>html, body {{ margin: 0; height: 100%; background: rgb{color}; }}
 input {{ position: absolute; left: 20px; top: 20px; width: 120px; height: 24px; border: 0; outline: 0; background: #fff; caret-color: transparent; }}</style>
 <input id="i" spellcheck="false" autocomplete="off"><script>var n = 0, i = document.getElementById("i"), file = {file};
+let events = "";
+addEventListener("keydown", function(e) {{
+    if (["Escape", "KeyA", "KeyQ"].includes(e.code)) {{
+        events += e.code + ":" + String(document.activeElement === i) + " ";
+        cep.fs.writeFile(file + ".events", events);
+    }}
+}}, true);
 function say() {{ cep.fs.writeFile(file, n + "|" + i.value); }} say(); i.addEventListener("input", say);
 addEventListener("mousedown", function () {{ n++; say(); }}); """ + RESIZE + "</script>"
 

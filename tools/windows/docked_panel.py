@@ -50,6 +50,36 @@ class Pages:
         return left + x * self.scale, top + y * self.scale
 
 
+class Focus(C.Structure):
+    _fields_ = [("size", W.DWORD), ("flags", W.DWORD)] + [
+        (name, W.HWND) for name in ("active", "focus", "capture", "owner", "move", "caret")] + [("bounds", W.RECT)]
+
+
+def record_keys(bae, pages, stage, side, title):
+    U.GetGUIThreadInfo.argtypes = [W.DWORD, C.POINTER(Focus)]
+    U.GetClassNameW.argtypes = [W.HWND, W.LPWSTR, C.c_int]
+    state = Focus()
+    state.size = C.sizeof(state)
+    def describe(window):
+        if not window:
+            return "-"
+        buf = C.create_unicode_buffer(256)
+        U.GetClassNameW(window, buf, len(buf))
+        return f"{window} ({buf.value})"
+    ok = U.GetGUIThreadInfo(0, C.byref(state))
+    keys = "none"
+    where = os.path.join(pages.folder, "green.txt.events")
+    if os.path.isfile(where):
+        with open(where, encoding="utf-8") as stream:
+            keys = stream.read()[-300:]
+    record = (f"FOCUS {time.time():.3f} {side} {title} {stage} ok={ok} main={bae.window} "
+              f"active={describe(state.active)} focus={describe(state.focus)} "
+              f"capture={describe(state.capture)} page={keys}")
+    print(record, flush=True)
+    with open(os.path.join(bae.out,"keys.log"),"a",encoding="utf-8") as log:
+        print(record,file=log)
+
+
 def grab():
     from PIL import ImageGrab
 
@@ -175,6 +205,7 @@ def one(results, mouse, bae, pages, side, window, table):
     click(*pages.inside("green", 60, 32))
     # (Without a graphics card BAE's picture still shows for seconds which panel was the active one before that click.)
     before = still(0.5)
+    record_keys(bae,pages,"page selected",side,name)
     row = {"side": side, "window": name}
     try:
         opens()
@@ -200,8 +231,11 @@ def one(results, mouse, bae, pages, side, window, table):
         is_whole = count == 0 or count >= hole * 0.9 and (count < whole * 0.98 or reaches_past(before, now, pages.at[page]))
         good &= is_whole
         row[page] = "untouched" if count == 0 else f"{100 * count / whole:.0f} % covered" + ("" if is_whole else ", MORE than what is over it")
+    record_keys(bae,pages,"before Esc",side,name)
     closes()
+    record_keys(bae,pages,"sent Esc",side,name)
     still()
+    record_keys(bae,pages,"after Esc",side,name)
     # (The keys may still be the page's, which was clicked last: then nothing closes it. Without a graphics card
     # BAE's picture can be behind: it gets ten seconds.)
     if not until(lambda: gone(before, now, grab()), 10, None):
@@ -236,6 +270,7 @@ def one(results, mouse, bae, pages, side, window, table):
         answered = until(lambda p=page, w=was: pages.said(p)[0] == w[0] + 1 and len(pages.said(p)[1]) == len(w[1]) + 1, 8, None)
         row[page + " takes"] = "yes" if answered else f"NO: {was} then {pages.said(page)}"
         good &= bool(answered)
+    record_keys(bae,pages,"after Q and A",side,name)
     table.append(row)
     results.add(good, f"{side}, {name}: " + ", ".join(f"{k} {v}" for k, v in row.items() if k not in ("side", "window")))
 
