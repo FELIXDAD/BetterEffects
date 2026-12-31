@@ -30,7 +30,7 @@ mod keys;
 pub(crate) mod program;
 
 /// Between two calls of the idle hooks: AE's come 20 to 50 times a second.
-const EVERY: Duration = Duration::from_millis(33);
+pub const EVERY: Duration = Duration::from_millis(33);
 
 /// How long neither BAE nor the plug-in is in front before the hooks rest: the front changes
 /// hands in between.
@@ -96,9 +96,59 @@ fn bae_rests() -> bool {
     now.as_ref().is_some_and(|now| now.rests)
 }
 
-/// A worker thread can ask for an idle call while the timer is asleep.
+enum Idle {
+    First,
+    Running,
+    Started(Instant),
+}
+
+impl Idle {
+    fn due(&self, now: Instant) -> bool {
+        match self {
+            Self::First => true,
+            Self::Running => false,
+            Self::Started(at) => now.duration_since(*at) >= EVERY,
+        }
+    }
+}
+
+static IDLE: Mutex<Idle> = Mutex::new(Idle::First);
+
+/// A worker can wake a sleeping timer. A hook asking for its own next
+/// turn leaves the request pending for the normal timer instead.
 pub(crate) fn wake_for_idle() {
-    app::wake();
+    let due = IDLE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .due(Instant::now());
+    if due {
+        app::wake();
+    }
+}
+
+/// Keep the timer alive for at least one interval after calling a hook.
+fn idle(front: bool) -> bool {
+    let requested = aegp::idle_pending();
+    if !front && !requested {
+        return false;
+    }
+    let mut last = IDLE.lock().unwrap_or_else(PoisonError::into_inner);
+    // Let ordinary foreground ticks keep their platform timer cadence.
+    if requested && !last.due(Instant::now()) {
+        return true;
+    }
+    // Consume a request in front too, so it cannot fire again on blur.
+    aegp::wants_idle_time();
+    // The effect's own runner already services its idle hooks.
+    if EFFECT.with(|module| module.borrow().is_some()) {
+        return false;
+    }
+    *last = Idle::Running;
+    drop(last);
+    let started = Instant::now();
+    aegp::hooks();
+    *IDLE.lock().unwrap_or_else(PoisonError::into_inner) = Idle::Started(started);
+    true
 }
 
 thread_local! {
@@ -256,8 +306,9 @@ fn tick() -> Next {
     if FRONT.swap(front, Ordering::Relaxed) != front {
         aegp::float(front);
     }
+    let active = idle(front);
     let mut quiet = QUIET.lock().unwrap_or_else(PoisonError::into_inner);
-    let next = match (front, *quiet) {
+    let next = match (front || active, *quiet) {
         (true, _) => {
             *quiet = None;
             Next::Again
@@ -273,16 +324,19 @@ fn tick() -> Next {
         }
     };
     drop(quiet);
-    // A command can defer work until idle even when a CEP view has focus.
-    // Consume the request in front too, so it cannot fire again on blur.
-    let requested = aegp::wants_idle_time();
-    // The effect's own runner already services its idle hooks.
-    if (front || requested) && EFFECT.with(|module| module.borrow().is_none()) {
-        aegp::hooks();
-    }
     if front {
         app::hand_over();
     }
     RUNS.store(false, Ordering::Relaxed);
     next
+}
+
+#[test]
+fn repeated_idle_requests_wait_for_the_normal_timer() {
+    let at = Instant::now();
+    assert!(Idle::First.due(at));
+    assert!(!Idle::Running.due(at + EVERY));
+    let last = Idle::Started(at);
+    assert!(!last.due(at + EVERY - Duration::from_nanos(1)));
+    assert!(last.due(at + EVERY));
 }

@@ -361,7 +361,7 @@ extern "C" fn fires(timer: *mut c_void, _: *mut c_void) {
         // SAFETY: the timer that fires.
         unsafe { CFRunLoopTimerSetNextFireDate(timer, CFAbsoluteTimeGetCurrent() + NEVER) };
         // (What BAE said since `tick` looked would wait else.)
-        if super::NEW.load(std::sync::atomic::Ordering::Relaxed) {
+        if super::NEW.load(std::sync::atomic::Ordering::Relaxed) || crate::aegp::idle_pending() {
             wake();
         }
     }
