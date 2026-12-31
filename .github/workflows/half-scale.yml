@@ -1,0 +1,49 @@
+name: SmartFX cache after an abandoned frame in v0.2.15
+on: { push: { branches: ['tmp/effects-half-scale-linux*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_GPU_VALIDATION: '0'
+  BAE_AEX_RUNNERS: '1'
+  BAE_AEX_ONLY_PLUGIN_PATH: '1'
+  BAE_AEX_STAGED: '1'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+      - name: Software preview with an isolated plug-in process
+        run: |
+          set -eo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          export BAE_HOME="$RUNNER_TEMP/home" BAE_AEX_TEST_PLUGINS="$RUNNER_TEMP/plugins"
+          export BAE_AEX_PLUGIN_PATH="$BAE_AEX_TEST_PLUGINS" BAE_AEX_RUNNER="$PWD/target/debug/bae-aex-runner"
+          lib="$BAE_AEX_TEST_PLUGINS/TakesMemory.plugin/Contents/MacOS"
+          mkdir -p "$BAE_HOME" "$lib"
+          mkdir output
+          git rev-parse HEAD^1 HEAD^2 | tee output/commits.txt
+          python3 .github/linux-shim.py
+          python3 .github/adapt.py
+          python3 .github/smart.py
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+          cargo build --locked -p bae-aex-runner --example takes_memory --bin bae-aex-runner 2>&1 | tee output/build.log
+          cp target/debug/examples/libtakes_memory.so "$lib/TakesMemory"
+          OLD_CONTROL=1 CANCEL_ONE=1 cargo test --locked -p bae-aex --features bae-gpu/vulkan --test samples -- thin_core_half_resolution --nocapture --test-threads=1 2>&1 | tee output/cancel.log
+          grep -q '^INJECT Abandoned' output/cancel.log
+          grep -q '^CACHE Half 60 true' output/cancel.log
+          grep -q '^SUMMARY incomplete_attempts=0 missing=\[60, 60\]' output/cancel.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: half-scale
+          path: output/
+          retention-days: 3
