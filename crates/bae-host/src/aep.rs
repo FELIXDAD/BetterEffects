@@ -1129,6 +1129,29 @@ fn missing_text(missing: &aep::Missing) -> String {
         "" => String::new(),
         place => format!("{place}: "),
     };
+    if is < should && !missing.names.is_empty() {
+        let line = match (missing.what, should - is) {
+            ("layers", 1) => tr("One layer could not be saved: {names}"),
+            ("layers", _) => tr("{n} layers could not be saved: {names}"),
+            ("shapes", 1) => tr("One shape item could not be saved: {names}"),
+            ("shapes", _) => tr("{n} shape items could not be saved: {names}"),
+            _ => return format!("{place}{what} {is} / {should}"),
+        };
+        let mut names = missing
+            .names
+            .iter()
+            .take(10)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        if missing.names.len() > 10 {
+            names.push('…');
+        }
+        return place
+            + &line
+                .replace("{n}", &(should - is).to_string())
+                .replace("{names}", &names);
+    }
     format!("{place}{what} {is} / {should}")
 }
 
@@ -2111,9 +2134,10 @@ mod tests {
             let mut set: Attrs = Vec::new();
             for p in &def.params {
                 // BAE's own menus of a layer parameter (Source, Masks …) and
-                // switches have no place in AE; Puppet's Expansion and Density
-                // are each mesh's.
-                if p.id >= 1000 || def.match_name == "ADBE FreePin3" && matches!(p.id, 4 | 5) {
+                // switches have no place in AE. Puppet stores Expansion, Density
+                // and Triangles on each mesh. This fixture has no pins or meshes.
+                // The mesh round trip is covered by puppet_effects_go_back_to_ae.
+                if p.id >= 1000 || def.match_name == "ADBE FreePin3" && matches!(p.id, 4 | 5 | 8) {
                     continue;
                 }
                 let default = p.default.as_ref().and_then(number).unwrap_or(0.0);

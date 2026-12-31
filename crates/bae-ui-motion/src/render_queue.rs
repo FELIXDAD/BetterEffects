@@ -3914,10 +3914,15 @@ fn item_ui(
                 );
                 bae_ui::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
                     for i in 0..bae_ui::theme::LABELS.len() {
-                        if ui
-                            .selectable_value(&mut item.label, i, bae_ui::theme::label_name(i))
-                            .clicked()
+                        if bae_ui::widgets::label_choice(
+                            ui,
+                            i,
+                            Some(item.label),
+                            &bae_ui::theme::label_name(i),
+                        )
+                        .clicked()
                         {
+                            item.label = i;
                             ui.close();
                         }
                     }

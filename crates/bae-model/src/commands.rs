@@ -123,8 +123,7 @@ impl Command for CreatePrim {
     type Output = PathOutput;
     const ID: &'static str = "prim.create";
     const TITLE: &'static str = "Create Prim";
-    const DESCRIPTION: &'static str =
-        "Create a prim (comp, layer, shape item, folder …) under an existing parent.";
+    const DESCRIPTION: &'static str = "Create a prim under an existing parent. For shapes prefer shape.add_item. Each shape layer and ShapeGroup has its own Folder named contents, e.g. layer/contents/group/contents/path.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<PathOutput, CommandError> {
         let parent = p.path.parent().ok_or(ModelError::RootNotEditable)?;

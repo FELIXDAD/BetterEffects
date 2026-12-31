@@ -361,6 +361,17 @@ pub fn set_along(
     let Some(match_name) = effect.value("match_name").and_then(Value::as_str) else {
         return Vec::new();
     };
+    // The first deliberate change to an older Puppet's density opts it in
+    // to the measured mesh. Include the marker in this edit and its undo.
+    if match_name == crate::puppet::PUPPET
+        && id == 5
+        && effect.value("param:0008").is_none()
+        && !crate::puppet::is_legacy(stage, path)
+        && let Some(density) = value.as_f64()
+        && density != effect.value(attr).and_then(Value::as_f64).unwrap_or(10.)
+    {
+        return vec![(param_attr(8), Value::Float(50.))];
+    }
     if let ("Keylight 906", SCREEN_COLOUR, Value::Color([r, g, b, _])) = (match_name, id, value) {
         let balance = if b > r && b > g { 95. } else { 50. };
         return vec![(param_attr(SCREEN_BALANCE), Value::Float(balance))];

@@ -513,9 +513,10 @@
 2	Mesh Rotation Refinement	网格旋转调整	slider 1.0 20.0 1.0 20.0 0 false 	float 20.0	ADBE FreePin3 Auto Rotate Pins	-
 3	On Transparent	在透明背景上	checkbox	bool false	ADBE FreePin3 On Transparent	{"cannot_animate":true,"cannot_time_vary":true}
 4	Expansion	扩展	slider 0.0 100.0 0.0 100.0 0 false pixels	float 3.0	+	{"hidden":true,"cannot_animate":true,"cannot_time_vary":true}
-5	Density	密度	slider 1.0 100.0 1.0 100.0 0 false 	float 10.0	+	{"hidden":true,"cannot_animate":true,"cannot_time_vary":true}
+5	Density	密度	slider 0.0 12.0 0.0 12.0 0 false 	float 10.0	+	{"hidden":true,"cannot_animate":true,"cannot_time_vary":true}
 6	Auto-traced Shapes	自动追踪形状	arbitrary_data	float_list	ADBE FreePin3 Outlines	{"hidden":true,"cannot_animate":true,"cannot_time_vary":true}
 7	Mesh	网格	arbitrary_data	bytes	ADBE FreePin3 Mesh	{"hidden":true,"cannot_animate":true,"cannot_time_vary":true}
+8	Triangles	三角形	slider 2.0 1500.0 2.0 1500.0 0 false 	float 50.0	+	{"hidden":true,"cannot_animate":true,"cannot_time_vary":true}
 @ADBE GROW BOUNDS	Grow Bounds	Utility
 1	Pixels	像素	slider 0.0 10000.0 0.0 10000.0 2 false none	float 10.0	+	-
 @ADBE Geometry2	Transform	Distort

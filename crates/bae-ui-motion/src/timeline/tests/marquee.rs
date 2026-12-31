@@ -446,3 +446,57 @@ fn layer_marquee_scrolls_in_both_directions_and_keeps_offscreen_rows() {
         assert_eq!(tl.rows_offset, offset);
     }
 }
+
+#[test]
+fn interrupted_marquee_restores_the_original_selection() {
+    let mut h = H::new();
+    let (mut tl, layers) = four_layers(&mut h);
+    let from = below_rows(&tl, 3.0);
+    let to = pos2(x_of(&tl, 1.0), row_y(&tl, &layers[0]));
+    let m = Modifiers::NONE;
+    h.session().lock().selected_layers = vec![layers[1].clone()];
+    press_and_move(&mut h, &mut tl, from, to, m);
+    assert!(layers_sel(&h).len() > 1);
+    let r = h.frame(&mut tl, vec![Event::WindowFocused(false)], m);
+    assert!(r.invocations.is_empty());
+    assert_eq!(layers_sel(&h), [layers[1].clone()]);
+    assert!(tl.drag.is_none());
+}
+
+#[test]
+fn interrupted_timeline_drag_does_not_commit_on_return() {
+    for kind in ["whip", "bar", "key"] {
+        let mut h = H::new();
+        h.keys(ROT, &[(0.0, float(0.0)), (1.0, float(90.0))]);
+        h.keys(
+            POS,
+            &[(0.0, json!({"type":"vec3","value":[10.0,10.0,0.0]}))],
+        );
+        let mut tl = h.bars();
+        let link = |name| tl.last_links.iter().find(|e| e.1 == name).unwrap().2;
+        let a = match kind {
+            "whip" => link(POS),
+            "bar" => bar_rect(&tl, &h.layer).center(),
+            _ => bar_key(&tl, &h.key(ROT, 1.0)),
+        };
+        let b = if kind == "whip" {
+            link(ROT) - vec2(80., 0.)
+        } else {
+            a + vec2(50., 0.)
+        };
+        let m = Modifiers::NONE;
+        press_and_move(&mut h, &mut tl, a, b, m);
+        assert!(tl.drag.is_some(), "{kind}");
+        let r = h.frame(&mut tl, vec![Event::WindowFocused(false)], m);
+        assert!(r.invocations.is_empty());
+        assert!(tl.drag.is_none(), "{kind}");
+        assert!(!egui::DragAndDrop::has_any_payload(&h.ctx));
+        assert!(h.session().lock().key_preview.is_none());
+        let r = h.frame(
+            &mut tl,
+            vec![Event::WindowFocused(true), button(b, false, m)],
+            m,
+        );
+        assert!(r.invocations.is_empty(), "{kind}");
+    }
+}
