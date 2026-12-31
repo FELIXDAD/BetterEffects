@@ -2,7 +2,7 @@
   "$schema": "../../schema/dictionary.v1.schema.json",
   "schemaVersion": 1,
   "locale": "zh-CN",
-  "revision": 2,
+  "revision": 3,
   "vendor": {
     "id": "boris-fx",
     "name": "Boris FX"
@@ -329,7 +329,7 @@
           "type": "Checkbox",
           "label": {
             "source": "Show Glow Width",
-            "value": "显示发光宽度控件",
+            "value": "显示发光宽度手柄",
             "note": "控制是否在画面上显示用于调整光晕宽度的手柄。"
           }
         },
@@ -540,6 +540,7354 @@
               "value": "高",
               "note": "优先保留蒙版轮廓的细节。"
             }
+          }
+        }
+      }
+    },
+    "S_Shake": {
+      "version": "unverified",
+      "paramCount": 86,
+      "name": {
+        "source": "S_Shake",
+        "value": "S_抖动",
+        "note": "让画面沿水平、垂直、缩放和旋转方向抖动，可叠加规则和随机运动。"
+      },
+      "params": {
+        "1": {
+          "type": "Popup",
+          "label": {
+            "source": "Style",
+            "value": "抖动方式",
+            "note": "选择持续抖动、间歇抖动或突然跳动。"
+          },
+          "options": {
+            "1": {
+              "source": "Normal",
+              "value": "普通",
+              "note": "连续抖动。"
+            },
+            "2": {
+              "source": "Twitchy",
+              "value": "间歇抖动",
+              "note": "静止一段时间后快速抖动。"
+            },
+            "3": {
+              "source": "Jumpy",
+              "value": "跳动",
+              "note": "突然跳到另一位置，跳动之间缓慢漂移。"
+            }
+          }
+        },
+        "2": {
+          "type": "Layer",
+          "label": {
+            "source": "Mask from Layer",
+            "value": "蒙版图层",
+            "note": "用指定图层的亮度或 Alpha 限制效果范围。"
+          }
+        },
+        "50": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Amplitude",
+            "value": "振幅",
+            "note": "统一调整所有方向的抖动幅度。"
+          }
+        },
+        "51": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Frequency",
+            "value": "频率",
+            "note": "值越大，抖动越快。"
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Phase",
+            "value": "相位",
+            "note": "让整段抖动在时间上提前或推迟。"
+          }
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Z Dist",
+            "value": "Z 轴距离",
+            "note": "大于 1 时画面缩小，小于 1 时画面放大。"
+          }
+        },
+        "54": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Motion Blur",
+            "value": "运动模糊",
+            "note": "给抖动产生的运动添加拖影。"
+          }
+        },
+        "55": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mo Blur Length",
+            "value": "运动模糊长度",
+            "note": "开启运动模糊后，调整抖动拖影的长度。"
+          }
+        },
+        "56": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Seed",
+            "value": "随机植入",
+            "note": "改变随机抖动的轨迹，相同的值能重现同一条轨迹。"
+          }
+        },
+        "57": {
+          "type": "Popup",
+          "label": {
+            "source": "Wrap X",
+            "value": "水平边界处理",
+            "note": "选择水平移动后画面左右两侧如何填补。"
+          },
+          "options": {
+            "1": {
+              "source": "No",
+              "value": "无",
+              "note": "不重复边缘外的图像。"
+            },
+            "2": {
+              "source": "Tile",
+              "value": "平铺",
+              "note": "在边界外重复原画面。"
+            },
+            "3": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在边界外镜像重复原画面。"
+            }
+          }
+        },
+        "58": {
+          "type": "Popup",
+          "label": {
+            "source": "Wrap Y",
+            "value": "垂直边界处理",
+            "note": "选择垂直移动后画面上下两侧如何填补。"
+          },
+          "options": {
+            "1": {
+              "source": "No",
+              "value": "无",
+              "note": "不重复边缘外的图像。"
+            },
+            "2": {
+              "source": "Tile",
+              "value": "平铺",
+              "note": "在边界外重复原画面。"
+            },
+            "3": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在边界外镜像重复原画面。"
+            }
+          }
+        },
+        "59": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "X Rand Amp",
+            "value": "水平随机振幅",
+            "note": "调整水平方向随机抖动的幅度。"
+          }
+        },
+        "60": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "X Rand Freq",
+            "value": "水平随机频率",
+            "note": "调整水平方向随机抖动的快慢。"
+          }
+        },
+        "61": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "X Wave Amp",
+            "value": "水平周期振幅",
+            "note": "调整水平方向周期抖动的幅度。"
+          }
+        },
+        "62": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "X Wave Freq",
+            "value": "水平周期频率",
+            "note": "调整水平方向周期抖动的快慢。"
+          }
+        },
+        "63": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "X Phase",
+            "value": "水平相位",
+            "note": "让水平抖动在时间上提前或推迟。"
+          }
+        },
+        "64": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Y Rand Amp",
+            "value": "垂直随机振幅",
+            "note": "调整垂直方向随机抖动的幅度。"
+          }
+        },
+        "65": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Y Rand Freq",
+            "value": "垂直随机频率",
+            "note": "调整垂直方向随机抖动的快慢。"
+          }
+        },
+        "66": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Y Wave Amp",
+            "value": "垂直周期振幅",
+            "note": "调整垂直方向周期抖动的幅度。"
+          }
+        },
+        "67": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Y Wave Freq",
+            "value": "垂直周期频率",
+            "note": "调整垂直方向周期抖动的快慢。"
+          }
+        },
+        "68": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Y Phase",
+            "value": "垂直相位",
+            "note": "让垂直抖动在时间上提前或推迟。"
+          }
+        },
+        "69": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Z Rand Amp",
+            "value": "缩放随机振幅",
+            "note": "调整缩放方向随机抖动的幅度。"
+          }
+        },
+        "70": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Z Rand Freq",
+            "value": "缩放随机频率",
+            "note": "调整缩放方向随机抖动的快慢。"
+          }
+        },
+        "71": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Z Wave Amp",
+            "value": "缩放周期振幅",
+            "note": "调整缩放方向周期抖动的幅度。"
+          }
+        },
+        "72": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Z Wave Freq",
+            "value": "缩放周期频率",
+            "note": "调整缩放方向周期抖动的快慢。"
+          }
+        },
+        "73": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Z Phase",
+            "value": "缩放相位",
+            "note": "让缩放抖动在时间上提前或推迟。"
+          }
+        },
+        "74": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Tilt Rand Amp",
+            "value": "旋转随机振幅",
+            "note": "调整旋转方向随机抖动的幅度。"
+          }
+        },
+        "75": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Tilt Rand Freq",
+            "value": "旋转随机频率",
+            "note": "调整旋转方向随机抖动的快慢。"
+          }
+        },
+        "76": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Tilt Wave Amp",
+            "value": "旋转周期振幅",
+            "note": "调整旋转方向周期抖动的幅度。"
+          }
+        },
+        "77": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Tilt Wave Freq",
+            "value": "旋转周期频率",
+            "note": "调整旋转方向周期抖动的快慢。"
+          }
+        },
+        "78": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Tilt Phase",
+            "value": "旋转相位",
+            "note": "让旋转抖动在时间上提前或推迟。"
+          }
+        },
+        "79": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "100": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Red Amplitude",
+            "value": "红通道振幅",
+            "note": "单独调整红通道的抖动幅度。"
+          }
+        },
+        "101": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Green Amplitude",
+            "value": "绿通道振幅",
+            "note": "单独调整绿通道的抖动幅度。"
+          }
+        },
+        "102": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blue Amplitude",
+            "value": "蓝通道振幅",
+            "note": "单独调整蓝通道的抖动幅度。"
+          }
+        },
+        "103": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Red Phase",
+            "value": "红通道相位",
+            "note": "让红通道的抖动提前或推迟。"
+          }
+        },
+        "104": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Green Phase",
+            "value": "绿通道相位",
+            "note": "让绿通道的抖动提前或推迟。"
+          }
+        },
+        "105": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blue Phase",
+            "value": "蓝通道相位",
+            "note": "让蓝通道的抖动提前或推迟。"
+          }
+        },
+        "106": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "RGB Randomness",
+            "value": "RGB 随机程度",
+            "note": "让三个颜色通道沿不同的随机轨迹移动。"
+          }
+        },
+        "107": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "RGB Frequency",
+            "value": "RGB 随机抖动频率",
+            "note": "调整三个通道各自随机抖动的快慢。"
+          }
+        },
+        "111": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Twitch Frequency",
+            "value": "间歇频率",
+            "note": "值越高，每次抖动越短，出现得越频繁。"
+          }
+        },
+        "113": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Drift",
+            "value": "漂移速度",
+            "note": "调整两次跳动之间画面缓慢移动的速度。"
+          }
+        },
+        "114": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Center Bias",
+            "value": "回到中心的概率",
+            "note": "设为 1 时每次跳动都回到原位，设为 0 时每次位置随机。"
+          }
+        },
+        "235": {
+          "type": "Path",
+          "label": {
+            "source": "Mask from Path",
+            "value": "蒙版路径",
+            "note": "选择用来限定效果范围的蒙版路径。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "252": {
+          "type": "GroupStart",
+          "label": {
+            "source": "X Shake",
+            "value": "水平抖动",
+            "note": "单独调整水平方向的抖动。"
+          }
+        },
+        "254": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Y Shake",
+            "value": "垂直抖动",
+            "note": "单独调整垂直方向的抖动。"
+          }
+        },
+        "256": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Z Shake",
+            "value": "缩放抖动",
+            "note": "单独调整缩放方向的抖动。"
+          }
+        },
+        "258": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Tilt Shake",
+            "value": "旋转抖动",
+            "note": "单独调整旋转方向的抖动。"
+          }
+        },
+        "260": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Channels",
+            "value": "通道",
+            "note": "分别调整红、绿、蓝通道的抖动。"
+          }
+        },
+        "262": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Crop Input",
+            "value": "裁剪输入",
+            "note": "先裁掉源图像的坏边，再按新的边界填补画面。"
+          }
+        },
+        "502": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Left",
+            "value": "裁剪左边",
+            "note": "从输入画面的左边向内裁剪。"
+          }
+        },
+        "503": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Right",
+            "value": "裁剪右边",
+            "note": "从输入画面的右边向内裁剪。"
+          }
+        },
+        "504": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Top",
+            "value": "裁剪上边",
+            "note": "从输入画面的上边向内裁剪。"
+          }
+        },
+        "505": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Bottom",
+            "value": "裁剪下边",
+            "note": "从输入画面的下边向内裁剪。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "540": {
+          "type": "Popup",
+          "label": {
+            "source": "Mask Use",
+            "value": "蒙版通道",
+            "note": "指定从输入图层的亮度或 Alpha 通道生成蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "541": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mask",
+            "value": "蒙版模糊量",
+            "note": "柔化蒙版边缘，让效果区和原画面平滑过渡。"
+          }
+        },
+        "542": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mask",
+            "value": "反转蒙版",
+            "note": "互换蒙版中应用效果和保留原图的区域。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        },
+        "545": {
+          "type": "Popup",
+          "label": {
+            "source": "Apply Mask",
+            "value": "应用蒙版的时机",
+            "note": "决定在处理前限制源图像，还是在处理后限制效果。"
+          },
+          "options": {
+            "1": {
+              "source": "Post-effect",
+              "value": "效果后",
+              "note": "渲染完成后用蒙版限制结果。"
+            },
+            "2": {
+              "source": "Pre-effect",
+              "value": "效果前",
+              "note": "先用蒙版限制源图像再处理。"
+            }
+          }
+        }
+      }
+    },
+    "S_Hotspots": {
+      "version": "unverified",
+      "paramCount": 31,
+      "name": {
+        "source": "S_Hotspots",
+        "value": "S_提取高光",
+        "note": "保留超过阈值的亮部，亮点保留原来的颜色。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Mask from Layer",
+            "value": "蒙版图层",
+            "note": "用指定图层的亮度或 Alpha 限制效果范围。"
+          }
+        },
+        "50": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Input",
+            "value": "输入模糊量",
+            "note": "提取亮部前先模糊源图像，减少细小亮点。"
+          }
+        },
+        "51": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Threshold",
+            "value": "高光阈值",
+            "note": "仅保留比这个值更亮的区域。"
+          }
+        },
+        "52": {
+          "type": "Color",
+          "label": {
+            "source": "Threshold Add Color",
+            "value": "阈值附加颜色",
+            "note": "提高所选颜色通道的阈值，让这类颜色更难成为高光。"
+          }
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Saturation",
+            "value": "饱和度",
+            "note": "控制结果的色彩浓度，设为零时只保留灰度。"
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Brightness",
+            "value": "亮度",
+            "note": "调节处理结果的亮度。"
+          }
+        },
+        "55": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "235": {
+          "type": "Path",
+          "label": {
+            "source": "Mask from Path",
+            "value": "蒙版路径",
+            "note": "选择用来限定效果范围的蒙版路径。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "540": {
+          "type": "Popup",
+          "label": {
+            "source": "Mask Use",
+            "value": "蒙版通道",
+            "note": "指定从输入图层的亮度或 Alpha 通道生成蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "541": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mask",
+            "value": "蒙版模糊量",
+            "note": "柔化蒙版边缘，让效果区和原画面平滑过渡。"
+          }
+        },
+        "542": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mask",
+            "value": "反转蒙版",
+            "note": "互换蒙版中应用效果和保留原图的区域。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        }
+      }
+    },
+    "S_Blur": {
+      "version": "unverified",
+      "paramCount": 37,
+      "name": {
+        "source": "S_Blur",
+        "value": "S_模糊",
+        "note": "按选定的滤镜和水平、垂直宽度模糊画面。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Matte from Layer",
+            "value": "遮罩图层",
+            "note": "只有遮罩的亮部参与模糊运算，范围外的像素不会被混入。"
+          }
+        },
+        "2": {
+          "type": "Popup",
+          "label": {
+            "source": "Effect",
+            "value": "模糊方式",
+            "note": "选择按彩色通道模糊，还是先转成灰度。"
+          },
+          "options": {
+            "1": {
+              "source": "Blur Color",
+              "value": "彩色模糊",
+              "note": "分别模糊各颜色通道。"
+            },
+            "2": {
+              "source": "Blur Mono",
+              "value": "单色模糊",
+              "note": "先把图像转成灰度再模糊。"
+            }
+          }
+        },
+        "50": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Amount",
+            "value": "模糊量",
+            "note": "控制模糊覆盖的宽度。"
+          }
+        },
+        "51": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Rel X",
+            "value": "水平模糊比例",
+            "note": "设为 0 时只沿垂直方向模糊。"
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Rel Y",
+            "value": "垂直模糊比例",
+            "note": "设为 0 时只沿水平方向模糊。"
+          }
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Brightness",
+            "value": "亮度",
+            "note": "调节处理结果的亮度。"
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Offset Darks",
+            "value": "暗部偏移",
+            "note": "给暗部增加灰度，负值可压暗暗部并增强对比度。"
+          }
+        },
+        "55": {
+          "type": "Popup",
+          "label": {
+            "source": "Filter",
+            "value": "自适应滤波",
+            "note": "在图像重采样时根据缩放程度进行滤波，改善局部缩小后的画质。"
+          },
+          "options": {
+            "1": {
+              "source": "Box",
+              "value": "方框",
+              "note": "范围内各像素的权重相同。"
+            },
+            "2": {
+              "source": "Triangle",
+              "value": "三角形",
+              "note": "从中心向外线性降低权重。"
+            },
+            "3": {
+              "source": "Gauss",
+              "value": "高斯",
+              "note": "按高斯分布平滑降低权重。"
+            }
+          }
+        },
+        "56": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Subpixel",
+            "value": "子像素",
+            "note": "按不足一个像素的精度计算模糊，让细微变化更平滑。"
+          }
+        },
+        "57": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Matte",
+            "value": "反转遮罩",
+            "note": "改为模糊遮罩的暗部，保留亮部。"
+          }
+        },
+        "58": {
+          "type": "Popup",
+          "label": {
+            "source": "Matte Use",
+            "value": "遮罩通道",
+            "note": "选择用亮度或 Alpha 确定哪些像素参与模糊。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "59": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Soft Borders",
+            "value": "柔化边界",
+            "note": "在输入画面四周补透明像素，让模糊自然延伸到边界外。"
+          }
+        },
+        "60": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "100": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Scale Opacity",
+            "value": "不透明度倍数",
+            "note": "按比例调整模糊结果的 Alpha 通道。"
+          }
+        },
+        "101": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mix With Source",
+            "value": "与原始图像混合",
+            "note": "值越高，结果中保留的原图越多。"
+          }
+        },
+        "200": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Blur Amount",
+            "value": "显示模糊量手柄",
+            "note": "在画面上显示调节模糊宽度的控件。"
+          }
+        },
+        "235": {
+          "type": "Path",
+          "label": {
+            "source": "Matte from Path",
+            "value": "遮罩路径",
+            "note": "用当前图层的蒙版路径限定参与模糊的范围。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        }
+      }
+    },
+    "S_BlurMoCurves": {
+      "version": "unverified",
+      "paramCount": 49,
+      "name": {
+        "source": "S_BlurMoCurves",
+        "value": "S_曲线运动模糊",
+        "note": "用距离、旋转和位移的动画曲线计算运动模糊。静止不变的曲线不会产生拖影。"
+      },
+      "params": {
+        "1": {
+          "type": "Popup",
+          "label": {
+            "source": "Effect",
+            "value": "变换方式",
+            "note": "选择让画面跟着曲线运动，还是只在原位产生拖影。"
+          },
+          "options": {
+            "1": {
+              "source": "Transform and Blur",
+              "value": "变换并模糊",
+              "note": "曲线同时改变画面位置、大小或角度，并产生拖影。"
+            },
+            "2": {
+              "source": "Blur Only",
+              "value": "仅模糊",
+              "note": "保留原来位置，仅用曲线计算拖影。"
+            }
+          }
+        },
+        "2": {
+          "type": "Layer",
+          "label": {
+            "source": "Mask from Layer",
+            "value": "蒙版图层",
+            "note": "用指定图层的亮度或 Alpha 限制效果范围。"
+          }
+        },
+        "50": {
+          "type": "Point",
+          "label": {
+            "source": "Center XY",
+            "value": "中心点",
+            "note": "设置画面旋转和缩放所围绕的位置。"
+          }
+        },
+        "51": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Z Dist",
+            "value": "Z 轴距离",
+            "note": "大于 1 时画面缩小，小于 1 时画面放大。"
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Rotate",
+            "value": "旋转",
+            "note": "围绕中心点旋转画面，角度变化越快，拖影越明显。"
+          }
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift X",
+            "value": "水平位移",
+            "note": "沿水平方向移动画面，位移曲线决定水平拖影。"
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Y",
+            "value": "垂直位移",
+            "note": "沿垂直方向移动画面，位移曲线决定垂直拖影。"
+          }
+        },
+        "55": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shutter Duration",
+            "value": "快门持续时间",
+            "note": "以帧为单位调整曝光时长，时间越长，拖影越长。"
+          }
+        },
+        "56": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shutter Shift",
+            "value": "快门偏移",
+            "note": "以帧为单位前移或后移曝光时间段。"
+          }
+        },
+        "57": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Exposure Bias",
+            "value": "曝光偏向",
+            "note": "0 时拖影起点更亮，1 时终点更亮，0.5 时沿途均匀。"
+          }
+        },
+        "58": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Brightness",
+            "value": "亮度",
+            "note": "调节处理结果的亮度。"
+          }
+        },
+        "59": {
+          "type": "Popup",
+          "label": {
+            "source": "Wrap X",
+            "value": "水平边界处理",
+            "note": "选择水平移动后画面左右两侧如何填补。"
+          },
+          "options": {
+            "1": {
+              "source": "No",
+              "value": "无",
+              "note": "不重复边缘外的图像。"
+            },
+            "2": {
+              "source": "Tile",
+              "value": "平铺",
+              "note": "在边界外重复原画面。"
+            },
+            "3": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在边界外镜像重复原画面。"
+            }
+          }
+        },
+        "60": {
+          "type": "Popup",
+          "label": {
+            "source": "Wrap Y",
+            "value": "垂直边界处理",
+            "note": "选择垂直移动后画面上下两侧如何填补。"
+          },
+          "options": {
+            "1": {
+              "source": "No",
+              "value": "无",
+              "note": "不重复边缘外的图像。"
+            },
+            "2": {
+              "source": "Tile",
+              "value": "平铺",
+              "note": "在边界外重复原画面。"
+            },
+            "3": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在边界外镜像重复原画面。"
+            }
+          }
+        },
+        "61": {
+          "type": "Popup",
+          "label": {
+            "source": "Blur Res",
+            "value": "模糊分辨率",
+            "note": "降低运动模糊的计算分辨率可加快处理。"
+          },
+          "options": {
+            "1": {
+              "source": "Full",
+              "value": "完整",
+              "note": "按原分辨率计算。"
+            },
+            "2": {
+              "source": "Half",
+              "value": "二分之一",
+              "note": "宽高各减半后计算。"
+            },
+            "3": {
+              "source": "Quarter",
+              "value": "四分之一",
+              "note": "宽高各缩小到四分之一后计算。"
+            }
+          }
+        },
+        "62": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Subpixel",
+            "value": "子像素",
+            "note": "按不足一个像素的精度计算模糊，让细微变化更平滑。"
+          }
+        },
+        "63": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "200": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Center",
+            "value": "显示中心点手柄",
+            "note": "在画面上调整变换中心。"
+          }
+        },
+        "201": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Transform",
+            "value": "显示变换手柄",
+            "note": "在画面上显示调节距离和旋转的控件。"
+          }
+        },
+        "235": {
+          "type": "Path",
+          "label": {
+            "source": "Mask from Path",
+            "value": "蒙版路径",
+            "note": "选择用来限定效果范围的蒙版路径。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "252": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Crop Input",
+            "value": "裁剪输入",
+            "note": "先裁掉源图像的坏边，再按新的边界填补画面。"
+          }
+        },
+        "502": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Left",
+            "value": "裁剪左边",
+            "note": "从输入画面的左边向内裁剪。"
+          }
+        },
+        "503": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Right",
+            "value": "裁剪右边",
+            "note": "从输入画面的右边向内裁剪。"
+          }
+        },
+        "504": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Top",
+            "value": "裁剪上边",
+            "note": "从输入画面的上边向内裁剪。"
+          }
+        },
+        "505": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Bottom",
+            "value": "裁剪下边",
+            "note": "从输入画面的下边向内裁剪。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "540": {
+          "type": "Popup",
+          "label": {
+            "source": "Mask Use",
+            "value": "蒙版通道",
+            "note": "指定从输入图层的亮度或 Alpha 通道生成蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "541": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mask",
+            "value": "蒙版模糊量",
+            "note": "柔化蒙版边缘，让效果区和原画面平滑过渡。"
+          }
+        },
+        "542": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mask",
+            "value": "反转蒙版",
+            "note": "互换蒙版中应用效果和保留原图的区域。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        }
+      }
+    },
+    "S_EdgeBlur": {
+      "version": "unverified",
+      "paramCount": 29,
+      "name": {
+        "source": "S_EdgeBlur",
+        "value": "S_边缘模糊",
+        "note": "只模糊检测到的轮廓，可另选一层来找边缘。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Edge_Source",
+            "value": "边缘源图层",
+            "note": "用该图层找出需要模糊的轮廓，未指定时从原图查找。"
+          }
+        },
+        "50": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Width",
+            "value": "模糊宽度",
+            "note": "调整边缘处的模糊范围，通常不宜远大于边缘宽度。"
+          }
+        },
+        "51": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Edge Width",
+            "value": "边缘宽度",
+            "note": "控制轮廓附近允许模糊的区域有多宽。"
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Edge Strength",
+            "value": "边缘强度",
+            "note": "控制模糊图像替换原轮廓的程度。"
+          }
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Edge Threshold",
+            "value": "边缘阈值",
+            "note": "提高阈值可跳过微弱的边缘和细碎斑点。"
+          }
+        },
+        "54": {
+          "type": "Popup",
+          "label": {
+            "source": "Show",
+            "value": "显示",
+            "note": "查看处理结果或检测出的边缘。"
+          },
+          "options": {
+            "1": {
+              "source": "Result",
+              "value": "结果",
+              "note": "查看处理后的画面。"
+            },
+            "2": {
+              "source": "Edges",
+              "value": "边缘",
+              "note": "只查看检测到的轮廓。"
+            }
+          }
+        },
+        "55": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Subpixel",
+            "value": "子像素",
+            "note": "按不足一个像素的精度计算模糊，让细微变化更平滑。"
+          }
+        },
+        "56": {
+          "type": "Popup",
+          "label": {
+            "source": "Matte Use",
+            "value": "遮罩通道",
+            "note": "选择从亮度或 Alpha 通道读取遮罩。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "57": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "200": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Blur Width",
+            "value": "显示模糊宽度手柄",
+            "note": "在画面上调整模糊宽度。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        },
+        "1528": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        }
+      }
+    },
+    "S_SoftFocus": {
+      "version": "unverified",
+      "paramCount": 35,
+      "name": {
+        "source": "S_SoftFocus",
+        "value": "S_柔焦",
+        "note": "把柔化后的画面与原图混合，保留部分清晰细节。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Mask from Layer",
+            "value": "蒙版图层",
+            "note": "用指定图层的亮度或 Alpha 限制效果范围。"
+          }
+        },
+        "50": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Soft Width",
+            "value": "柔焦宽度",
+            "note": "控制柔焦向四周扩散的距离。"
+          }
+        },
+        "51": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Width Rel X",
+            "value": "相对水平宽度",
+            "note": "单独调整柔焦的水平范围，设为 0 时只沿垂直方向柔化。"
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Width Rel Y",
+            "value": "相对垂直宽度",
+            "note": "单独调整柔焦的垂直范围，设为 0 时只沿水平方向柔化。"
+          }
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mix With Blurred",
+            "value": "混入模糊图像",
+            "note": "提高模糊画面在结果中的比重。"
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mix With Source",
+            "value": "与原始图像混合",
+            "note": "值越高，结果中保留的原图越多。"
+          }
+        },
+        "55": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Brightness",
+            "value": "亮度",
+            "note": "调节处理结果的亮度。"
+          }
+        },
+        "56": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Offset Darks",
+            "value": "暗部偏移",
+            "note": "给暗部增加灰度，负值可压暗暗部并增强对比度。"
+          }
+        },
+        "57": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Subpixel",
+            "value": "子像素",
+            "note": "按不足一个像素的精度计算模糊，让细微变化更平滑。"
+          }
+        },
+        "58": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "200": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Soft Width",
+            "value": "显示柔焦宽度手柄",
+            "note": "在画面上调整柔焦的宽度。"
+          }
+        },
+        "235": {
+          "type": "Path",
+          "label": {
+            "source": "Mask from Path",
+            "value": "蒙版路径",
+            "note": "选择用来限定效果范围的蒙版路径。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "540": {
+          "type": "Popup",
+          "label": {
+            "source": "Mask Use",
+            "value": "蒙版通道",
+            "note": "指定从输入图层的亮度或 Alpha 通道生成蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "541": {
+          "label": {
+            "source": "Blur Mask",
+            "value": "蒙版模糊量",
+            "note": "柔化蒙版边缘，让效果区和原画面平滑过渡。"
+          },
+          "type": "FixedSlider"
+        },
+        "542": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mask",
+            "value": "反转蒙版",
+            "note": "互换蒙版中应用效果和保留原图的区域。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        }
+      }
+    },
+    "S_Sharpen": {
+      "version": "unverified",
+      "paramCount": 43,
+      "name": {
+        "source": "S_Sharpen",
+        "value": "S_锐化",
+        "note": "按细节大小调整锐化强度，控制边缘和各通道的增强程度。"
+      },
+      "params": {
+        "1": {
+          "type": "Popup",
+          "label": {
+            "source": "Quality",
+            "value": "品质",
+            "note": "选择较少产生伪影的新算法或较快的传统算法。"
+          },
+          "options": {
+            "1": {
+              "source": "Best",
+              "value": "最佳",
+              "note": "用较新的算法减少锐化伪影。"
+            },
+            "2": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "用传统算法提高处理速度。"
+            }
+          }
+        },
+        "2": {
+          "label": {
+            "source": "Matte from Layer",
+            "value": "遮罩图层",
+            "note": "根据指定图层的遮罩限定效果范围。"
+          },
+          "type": "Layer"
+        },
+        "50": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Sharpen Amp",
+            "value": "锐化量",
+            "note": "整体调节锐化效果的强弱。"
+          }
+        },
+        "51": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Sharpen Width",
+            "value": "锐化宽度",
+            "note": "增大后，较柔和的边缘也会受到锐化。"
+          }
+        },
+        "52": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "100": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Sharpen Luma",
+            "value": "亮度锐化量",
+            "note": "控制明暗细节的锐化程度。"
+          }
+        },
+        "101": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Sharpen Chroma",
+            "value": "色度锐化量",
+            "note": "控制颜色细节的锐化程度。"
+          }
+        },
+        "102": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Sharpen Red",
+            "value": "红通道锐化量",
+            "note": "单独控制红通道的锐化程度。"
+          }
+        },
+        "103": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Sharpen Green",
+            "value": "绿通道锐化量",
+            "note": "单独控制绿通道的锐化程度。"
+          }
+        },
+        "104": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Sharpen Blue",
+            "value": "蓝通道锐化量",
+            "note": "单独控制蓝通道的锐化程度。"
+          }
+        },
+        "105": {
+          "label": {
+            "source": "Edge Threshold",
+            "value": "边缘阈值",
+            "note": "强于阈值的边缘不再锐化，避免原本清晰的轮廓过度增强。"
+          },
+          "type": "FixedSlider"
+        },
+        "106": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Small Detail Size",
+            "value": "小细节尺寸",
+            "note": "按像素设定小细节的尺度，其他等级以此为基准。"
+          }
+        },
+        "107": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Scale Tiny Details",
+            "value": "极小细节增益",
+            "note": "针对尺寸约为小细节一半的纹理，低于 1 时减弱，高于 1 时增强。"
+          }
+        },
+        "108": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Scale Small Details",
+            "value": "小细节增益",
+            "note": "低于 1 时减弱小细节，高于 1 时增强。"
+          }
+        },
+        "109": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Scale Medium Details",
+            "value": "中等细节增益",
+            "note": "控制尺寸约为小细节两倍的纹理强弱。"
+          }
+        },
+        "110": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Scale Large Details",
+            "value": "大细节增益",
+            "note": "控制尺寸约为小细节四倍的纹理强弱。"
+          }
+        },
+        "200": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Small Detail Size",
+            "value": "显示小细节尺寸手柄",
+            "note": "在画面上调整小细节的基准尺寸。"
+          }
+        },
+        "235": {
+          "label": {
+            "source": "Matte from Path",
+            "value": "遮罩路径",
+            "note": "使用图层上的蒙版路径限定效果范围。"
+          },
+          "type": "Path"
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "252": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Detail Levels",
+            "value": "细节层级",
+            "note": "按纹理的大小分别控制增强程度。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "540": {
+          "type": "Popup",
+          "label": {
+            "source": "Mask Use",
+            "value": "蒙版通道",
+            "note": "指定从输入图层的亮度或 Alpha 通道生成蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "541": {
+          "label": {
+            "source": "Blur Mask",
+            "value": "蒙版模糊量",
+            "note": "柔化蒙版边缘，让效果区和原画面平滑过渡。"
+          },
+          "type": "FixedSlider"
+        },
+        "542": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mask",
+            "value": "反转蒙版",
+            "note": "互换蒙版中应用效果和保留原图的区域。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        }
+      }
+    },
+    "S_WipeDots": {
+      "version": "unverified",
+      "paramCount": 37,
+      "name": {
+        "source": "S_WipeDots",
+        "value": "S_圆点擦除",
+        "note": "用逐渐缩小或扩大的圆点在两幅画面间过渡。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Background",
+            "value": "背景",
+            "note": "选取与当前图层进行过渡的另一幅画面。"
+          }
+        },
+        "50": {
+          "type": "Popup",
+          "label": {
+            "source": "Transition Dir",
+            "value": "过渡方向",
+            "note": "决定从当前图层转到背景，还是从背景转回当前图层。"
+          },
+          "options": {
+            "1": {
+              "source": "Wipe Off to Bg",
+              "value": "擦除到背景",
+              "note": "擦掉当前图层，露出背景。"
+            },
+            "2": {
+              "source": "Wipe On from Bg",
+              "value": "从背景擦入",
+              "note": "从背景开始，逐渐显示当前图层。"
+            }
+          }
+        },
+        "51": {
+          "type": "Popup",
+          "label": {
+            "source": "Auto Trans",
+            "value": "自动过渡",
+            "note": "开启时自动从图层首帧过渡到末帧，关闭后用百分比控制进度。"
+          },
+          "options": {
+            "1": {
+              "source": "No: use Wipe%",
+              "value": "关，使用擦除百分比",
+              "note": "手动设定擦除进度。"
+            },
+            "2": {
+              "source": "Yes: ignore Wipe%",
+              "value": "开，忽略擦除百分比",
+              "note": "按图层时长自动擦除。"
+            }
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Wipe Percent",
+            "value": "擦除百分比",
+            "note": "关闭自动过渡后，用关键帧控制擦除的进度。"
+          }
+        },
+        "53": {
+          "type": "Popup",
+          "label": {
+            "source": "Dots",
+            "value": "圆点变化",
+            "note": "选择圆点向内收缩或向外扩大。"
+          },
+          "options": {
+            "1": {
+              "source": "Shrink",
+              "value": "收缩",
+              "note": "圆点从大变小。"
+            },
+            "2": {
+              "source": "Grow",
+              "value": "扩大",
+              "note": "圆点从小变大。"
+            }
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Edge Softness",
+            "value": "边缘柔和度",
+            "note": "增大后圆点轮廓的过渡更柔和。"
+          }
+        },
+        "55": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Angle",
+            "value": "角度",
+            "note": "旋转整个圆点图案。"
+          }
+        },
+        "56": {
+          "label": {
+            "source": "Frequency",
+            "value": "圆点密度",
+            "note": "提高后圆点数量增多，单个圆点变小。"
+          },
+          "type": "FixedSlider"
+        },
+        "57": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Rel Width",
+            "value": "相对宽度",
+            "note": "调整圆点在水平方向上的宽度。"
+          }
+        },
+        "58": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Rel Wid Pre Rot",
+            "value": "旋转前相对宽度",
+            "note": "沿图案旋转后的局部横轴拉伸圆点。角度为零时与相对宽度相同。"
+          }
+        },
+        "59": {
+          "type": "Point",
+          "label": {
+            "source": "Shift XY",
+            "value": "图案位移",
+            "note": "移动整组圆点的位置。"
+          }
+        },
+        "60": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Grad Add",
+            "value": "渐变强度",
+            "note": "让各处的圆点错开时间变化，使擦除沿一个方向推进。"
+          }
+        },
+        "61": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Grad Angle",
+            "value": "渐变角度",
+            "note": "渐变强度大于零时，控制擦除推进的方向。"
+          }
+        },
+        "62": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Border Width",
+            "value": "边框宽度",
+            "note": "大于零时沿擦除边缘绘制边框。"
+          }
+        },
+        "63": {
+          "type": "Color",
+          "label": {
+            "source": "Border Color",
+            "value": "边框颜色",
+            "note": "指定擦除交界线的颜色。"
+          }
+        },
+        "64": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Border Opacity",
+            "value": "边框不透明度",
+            "note": "控制边框遮挡底图的程度。"
+          }
+        },
+        "65": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Border Softness",
+            "value": "边框柔和度",
+            "note": "柔化边框两侧的边缘。"
+          }
+        },
+        "66": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Border Shift",
+            "value": "边框偏移",
+            "note": "让边框超前于或落后于擦除边缘。"
+          }
+        },
+        "67": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "150": {
+          "label": {
+            "source": "Border Glow",
+            "value": "边框发光亮度",
+            "note": "控制擦除边缘发光的明亮程度。"
+          },
+          "type": "FixedSlider"
+        },
+        "151": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Glow Width",
+            "value": "发光宽度",
+            "note": "调整边框光晕向外扩散的距离。"
+          }
+        },
+        "152": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Width Red",
+            "value": "红色通道宽度",
+            "note": "调整红光扩散的距离，改变光晕边缘的颜色。"
+          }
+        },
+        "153": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Width Green",
+            "value": "绿色通道宽度",
+            "note": "调整绿光扩散的距离，改变光晕边缘的颜色。"
+          }
+        },
+        "154": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Width Blue",
+            "value": "蓝色通道宽度",
+            "note": "调整蓝光扩散的距离，改变光晕边缘的颜色。"
+          }
+        },
+        "155": {
+          "type": "Color",
+          "label": {
+            "source": "Glow Color",
+            "value": "发光颜色",
+            "note": "设置边框光晕的颜色。"
+          }
+        },
+        "156": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Noise Amp",
+            "value": "杂色强度",
+            "note": "控制边框光晕中杂色的强弱。"
+          }
+        },
+        "157": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Noise Freq",
+            "value": "杂色频率",
+            "note": "决定杂色纹理在空间上有多密。"
+          }
+        },
+        "158": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Noise Speed",
+            "value": "杂色变化速度",
+            "note": "控制光晕中杂色纹理随时间变化的快慢。"
+          }
+        },
+        "200": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Wipe",
+            "value": "显示擦除手柄",
+            "note": "在画面上调节渐变强度、渐变角度和擦除进度。"
+          }
+        },
+        "201": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Glow Width",
+            "value": "显示发光宽度手柄",
+            "note": "在画面上调整边框光晕宽度。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Border",
+            "value": "边框",
+            "note": "调整擦除交界线的外观。"
+          }
+        },
+        "252": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Border Glow",
+            "value": "边框发光",
+            "note": "调整擦除边缘的光晕。"
+          }
+        }
+      }
+    },
+    "S_DissolveShake": {
+      "version": "unverified",
+      "paramCount": 55,
+      "name": {
+        "source": "S_DissolveShake",
+        "value": "S_抖动溶解",
+        "note": "让两幅画面在抖动中交替显现。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Background",
+            "value": "背景",
+            "note": "选取与当前图层进行过渡的另一幅画面。"
+          }
+        },
+        "50": {
+          "type": "Popup",
+          "label": {
+            "source": "Transition Dir",
+            "value": "过渡方向",
+            "note": "决定从当前图层转到背景，还是从背景转回当前图层。"
+          },
+          "options": {
+            "1": {
+              "source": "Dissolve Off to Bg",
+              "value": "溶解到背景",
+              "note": "当前图层逐渐消失，背景逐渐显现。"
+            },
+            "2": {
+              "source": "Dissolve On from Bg",
+              "value": "从背景溶入",
+              "note": "从背景逐渐过渡到当前图层。"
+            }
+          }
+        },
+        "51": {
+          "type": "Popup",
+          "label": {
+            "source": "Auto Trans",
+            "value": "自动过渡",
+            "note": "开启时自动从图层首帧过渡到末帧，关闭后用百分比控制进度。"
+          },
+          "options": {
+            "1": {
+              "source": "No: use Dissolve%",
+              "value": "关，使用溶解百分比",
+              "note": "手动设定溶解进度。"
+            },
+            "2": {
+              "source": "Yes: ignore Dissolve%",
+              "value": "开，忽略溶解百分比",
+              "note": "按图层时长自动溶解。"
+            }
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dissolve Percent",
+            "value": "溶解百分比",
+            "note": "关闭自动过渡后，控制两幅画面的溶解进度。"
+          }
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dissolve Speed",
+            "value": "溶解速度",
+            "note": "设为 1 时全程溶解，调高后两幅画面交替的时间缩短。"
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Amplitude",
+            "value": "振幅",
+            "note": "统一调整所有方向的抖动幅度。"
+          }
+        },
+        "55": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Frequency",
+            "value": "频率",
+            "note": "值越大，抖动越快。"
+          }
+        },
+        "56": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Motion Blur",
+            "value": "运动模糊",
+            "note": "给抖动产生的运动添加拖影。"
+          }
+        },
+        "57": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mo Blur Length",
+            "value": "运动模糊长度",
+            "note": "开启运动模糊后，调整抖动拖影的长度。"
+          }
+        },
+        "58": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Seed",
+            "value": "随机植入",
+            "note": "改变随机抖动的轨迹，相同的值能重现同一条轨迹。"
+          }
+        },
+        "59": {
+          "type": "Popup",
+          "label": {
+            "source": "Wrap X",
+            "value": "水平边界处理",
+            "note": "选择水平移动后画面左右两侧如何填补。"
+          },
+          "options": {
+            "1": {
+              "source": "No",
+              "value": "无",
+              "note": "不重复边缘外的图像。"
+            },
+            "2": {
+              "source": "Tile",
+              "value": "平铺",
+              "note": "在边界外重复原画面。"
+            },
+            "3": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在边界外镜像重复原画面。"
+            }
+          }
+        },
+        "60": {
+          "type": "Popup",
+          "label": {
+            "source": "Wrap Y",
+            "value": "垂直边界处理",
+            "note": "选择垂直移动后画面上下两侧如何填补。"
+          },
+          "options": {
+            "1": {
+              "source": "No",
+              "value": "无",
+              "note": "不重复边缘外的图像。"
+            },
+            "2": {
+              "source": "Tile",
+              "value": "平铺",
+              "note": "在边界外重复原画面。"
+            },
+            "3": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在边界外镜像重复原画面。"
+            }
+          }
+        },
+        "61": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "X Rand Amp",
+            "value": "水平随机振幅",
+            "note": "调整水平方向随机抖动的幅度。"
+          }
+        },
+        "62": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "X Rand Freq",
+            "value": "水平随机频率",
+            "note": "调整水平方向随机抖动的快慢。"
+          }
+        },
+        "63": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "X Wave Amp",
+            "value": "水平周期振幅",
+            "note": "调整水平方向周期抖动的幅度。"
+          }
+        },
+        "64": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "X Wave Freq",
+            "value": "水平周期频率",
+            "note": "调整水平方向周期抖动的快慢。"
+          }
+        },
+        "65": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "X Phase",
+            "value": "水平相位",
+            "note": "让水平抖动在时间上提前或推迟。"
+          }
+        },
+        "66": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Y Rand Amp",
+            "value": "垂直随机振幅",
+            "note": "调整垂直方向随机抖动的幅度。"
+          }
+        },
+        "67": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Y Rand Freq",
+            "value": "垂直随机频率",
+            "note": "调整垂直方向随机抖动的快慢。"
+          }
+        },
+        "68": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Y Wave Amp",
+            "value": "垂直周期振幅",
+            "note": "调整垂直方向周期抖动的幅度。"
+          }
+        },
+        "69": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Y Wave Freq",
+            "value": "垂直周期频率",
+            "note": "调整垂直方向周期抖动的快慢。"
+          }
+        },
+        "70": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Y Phase",
+            "value": "垂直相位",
+            "note": "让垂直抖动在时间上提前或推迟。"
+          }
+        },
+        "71": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Z Rand Amp",
+            "value": "缩放随机振幅",
+            "note": "调整缩放方向随机抖动的幅度。"
+          }
+        },
+        "72": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Z Rand Freq",
+            "value": "缩放随机频率",
+            "note": "调整缩放方向随机抖动的快慢。"
+          }
+        },
+        "73": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Z Wave Amp",
+            "value": "缩放周期振幅",
+            "note": "调整缩放方向周期抖动的幅度。"
+          }
+        },
+        "74": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Z Wave Freq",
+            "value": "缩放周期频率",
+            "note": "调整缩放方向周期抖动的快慢。"
+          }
+        },
+        "75": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Z Phase",
+            "value": "缩放相位",
+            "note": "让缩放抖动在时间上提前或推迟。"
+          }
+        },
+        "76": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Tilt Rand Amp",
+            "value": "旋转随机振幅",
+            "note": "调整旋转方向随机抖动的幅度。"
+          }
+        },
+        "77": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Tilt Rand Freq",
+            "value": "旋转随机频率",
+            "note": "调整旋转方向随机抖动的快慢。"
+          }
+        },
+        "78": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Tilt Wave Amp",
+            "value": "旋转周期振幅",
+            "note": "调整旋转方向周期抖动的幅度。"
+          }
+        },
+        "79": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Tilt Wave Freq",
+            "value": "旋转周期频率",
+            "note": "调整旋转方向周期抖动的快慢。"
+          }
+        },
+        "80": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Tilt Phase",
+            "value": "旋转相位",
+            "note": "让旋转抖动在时间上提前或推迟。"
+          }
+        },
+        "81": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "100": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Red Amplitude",
+            "value": "红通道振幅",
+            "note": "单独调整红通道的抖动幅度。"
+          }
+        },
+        "101": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Green Amplitude",
+            "value": "绿通道振幅",
+            "note": "单独调整绿通道的抖动幅度。"
+          }
+        },
+        "102": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blue Amplitude",
+            "value": "蓝通道振幅",
+            "note": "单独调整蓝通道的抖动幅度。"
+          }
+        },
+        "103": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Red Phase",
+            "value": "红通道相位",
+            "note": "让红通道的抖动提前或推迟。"
+          }
+        },
+        "104": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Green Phase",
+            "value": "绿通道相位",
+            "note": "让绿通道的抖动提前或推迟。"
+          }
+        },
+        "105": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blue Phase",
+            "value": "蓝通道相位",
+            "note": "让蓝通道的抖动提前或推迟。"
+          }
+        },
+        "106": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "RGB Randomness",
+            "value": "RGB 随机程度",
+            "note": "让三个颜色通道沿不同的随机轨迹移动。"
+          }
+        },
+        "107": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "RGB Frequency",
+            "value": "RGB 随机抖动频率",
+            "note": "调整三个通道各自随机抖动的快慢。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "X Shake",
+            "value": "水平抖动",
+            "note": "单独调整水平方向的抖动。"
+          }
+        },
+        "252": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Y Shake",
+            "value": "垂直抖动",
+            "note": "单独调整垂直方向的抖动。"
+          }
+        },
+        "254": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Z Shake",
+            "value": "缩放抖动",
+            "note": "单独调整缩放方向的抖动。"
+          }
+        },
+        "256": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Tilt Shake",
+            "value": "旋转抖动",
+            "note": "单独调整旋转方向的抖动。"
+          }
+        },
+        "258": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Channels",
+            "value": "通道",
+            "note": "分别调整红、绿、蓝通道的抖动。"
+          }
+        }
+      }
+    },
+    "S_WarpChroma": {
+      "version": "unverified",
+      "paramCount": 57,
+      "name": {
+        "source": "S_WarpChroma",
+        "value": "S_色散变形",
+        "note": "在起点和终点变换之间分布不同颜色的图像，形成彩色拖影。"
+      },
+      "params": {
+        "1": {
+          "label": {
+            "source": "Matte from Layer",
+            "value": "遮罩图层",
+            "note": "根据指定图层的遮罩限定效果范围。"
+          },
+          "type": "Layer"
+        },
+        "50": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Steps",
+            "value": "光谱采样数",
+            "note": "参与合成的颜色样本越多，色彩过渡越平滑，计算也越慢。"
+          }
+        },
+        "51": {
+          "type": "Point",
+          "label": {
+            "source": "Center XY",
+            "value": "中心点",
+            "note": "设置画面旋转和缩放所围绕的位置。"
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "From Z Dist",
+            "value": "起点距离",
+            "note": "光谱起点的变换。距离越大图像越小。"
+          }
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "From Rotate",
+            "value": "起点旋转",
+            "note": "光谱起点的变换。设置绕中心旋转的角度。"
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "From Shift X",
+            "value": "起点水平位移",
+            "note": "光谱起点的变换。调整画面的水平位置。"
+          }
+        },
+        "55": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "From Shift Y",
+            "value": "起点垂直位移",
+            "note": "光谱起点的变换。调整画面的垂直位置。"
+          }
+        },
+        "56": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "To Z Dist",
+            "value": "终点距离",
+            "note": "光谱终点的变换。距离越大图像越小。"
+          }
+        },
+        "57": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "To Rotate",
+            "value": "终点旋转",
+            "note": "光谱终点的变换。设置绕中心旋转的角度。"
+          }
+        },
+        "58": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "To Shift X",
+            "value": "终点水平位移",
+            "note": "光谱终点的变换。调整画面的水平位置。"
+          }
+        },
+        "59": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "To Shift Y",
+            "value": "终点垂直位移",
+            "note": "光谱终点的变换。调整画面的垂直位置。"
+          }
+        },
+        "60": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Brightness",
+            "value": "亮度",
+            "note": "调节处理结果的亮度。"
+          }
+        },
+        "61": {
+          "type": "Color",
+          "label": {
+            "source": "Color1",
+            "value": "起点颜色",
+            "note": "指定光谱起点的颜色，默认为红端。"
+          }
+        },
+        "62": {
+          "type": "Color",
+          "label": {
+            "source": "Color2",
+            "value": "中间颜色",
+            "note": "指定光谱中点的颜色。"
+          }
+        },
+        "63": {
+          "type": "Color",
+          "label": {
+            "source": "Color3",
+            "value": "终点颜色",
+            "note": "指定光谱终点的颜色，默认为蓝端。"
+          }
+        },
+        "64": {
+          "type": "Checkbox",
+          "label": {
+            "source": "White Balance",
+            "value": "白平衡",
+            "note": "让三种颜色叠加后得到白色，避免未变形的区域偏色。"
+          }
+        },
+        "65": {
+          "type": "Popup",
+          "label": {
+            "source": "Wrap X",
+            "value": "水平边界处理",
+            "note": "选择水平移动后画面左右两侧如何填补。"
+          },
+          "options": {
+            "1": {
+              "source": "No",
+              "value": "无",
+              "note": "不重复边缘外的图像。"
+            },
+            "2": {
+              "source": "Tile",
+              "value": "平铺",
+              "note": "在边界外重复原画面。"
+            },
+            "3": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在边界外镜像重复原画面。"
+            }
+          }
+        },
+        "66": {
+          "type": "Popup",
+          "label": {
+            "source": "Wrap Y",
+            "value": "垂直边界处理",
+            "note": "选择垂直移动后画面上下两侧如何填补。"
+          },
+          "options": {
+            "1": {
+              "source": "No",
+              "value": "无",
+              "note": "不重复边缘外的图像。"
+            },
+            "2": {
+              "source": "Tile",
+              "value": "平铺",
+              "note": "在边界外重复原画面。"
+            },
+            "3": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在边界外镜像重复原画面。"
+            }
+          }
+        },
+        "67": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Filter",
+            "value": "自适应滤波",
+            "note": "在图像重采样时根据缩放程度进行滤波，改善局部缩小后的画质。"
+          }
+        },
+        "68": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Matte",
+            "value": "遮罩模糊量",
+            "note": "柔化遮罩边缘，让变形区域平滑过渡。"
+          }
+        },
+        "69": {
+          "label": {
+            "source": "Invert Matte",
+            "value": "反转遮罩",
+            "note": "交换应用效果的区域和保留原画面的区域。"
+          },
+          "type": "Checkbox"
+        },
+        "70": {
+          "type": "Popup",
+          "label": {
+            "source": "Matte Use",
+            "value": "遮罩通道",
+            "note": "选择从亮度或 Alpha 通道读取遮罩。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "71": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "100": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Warp Amount",
+            "value": "变形量",
+            "note": "整体缩放起点和终点的变换幅度，设为 0 时取消变形。"
+          }
+        },
+        "200": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Center",
+            "value": "显示中心点手柄",
+            "note": "在画面上调整变换中心。"
+          }
+        },
+        "201": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show From Transfm",
+            "value": "显示起点变换手柄",
+            "note": "在画面上调整起点的距离和旋转角度。"
+          }
+        },
+        "202": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show To Transform",
+            "value": "显示终点变换手柄",
+            "note": "在画面上调整终点的距离和旋转角度。"
+          }
+        },
+        "235": {
+          "label": {
+            "source": "Matte from Path",
+            "value": "遮罩路径",
+            "note": "使用图层上的蒙版路径限定效果范围。"
+          },
+          "type": "Path"
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "252": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Crop Input",
+            "value": "裁剪输入",
+            "note": "先裁掉源图像的坏边，再按新的边界填补画面。"
+          }
+        },
+        "502": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Left",
+            "value": "裁剪左边",
+            "note": "从输入画面的左边向内裁剪。"
+          }
+        },
+        "503": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Right",
+            "value": "裁剪右边",
+            "note": "从输入画面的右边向内裁剪。"
+          }
+        },
+        "504": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Top",
+            "value": "裁剪上边",
+            "note": "从输入画面的上边向内裁剪。"
+          }
+        },
+        "505": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Bottom",
+            "value": "裁剪下边",
+            "note": "从输入画面的下边向内裁剪。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        },
+        "545": {
+          "type": "Popup",
+          "label": {
+            "source": "Apply Mask",
+            "value": "应用蒙版的时机",
+            "note": "决定在处理前限制源图像，还是在处理后限制效果。"
+          },
+          "options": {
+            "1": {
+              "source": "Post-effect",
+              "value": "效果后",
+              "note": "渲染完成后用蒙版限制结果。"
+            },
+            "2": {
+              "source": "Pre-effect",
+              "value": "效果前",
+              "note": "先用蒙版限制源图像再处理。"
+            }
+          }
+        }
+      }
+    },
+    "S_WarpPolar": {
+      "version": "unverified",
+      "paramCount": 50,
+      "name": {
+        "source": "S_WarpPolar",
+        "value": "S_极坐标变形",
+        "note": "将源图像沿圆周展开，把上下边缘分别映射到外圈和内圈。"
+      },
+      "params": {
+        "1": {
+          "label": {
+            "source": "Matte from Layer",
+            "value": "遮罩图层",
+            "note": "根据指定图层的遮罩限定效果范围。"
+          },
+          "type": "Layer"
+        },
+        "50": {
+          "label": {
+            "source": "Angle",
+            "value": "角度",
+            "note": "绕中心旋转整张圆盘图像。"
+          },
+          "type": "FixedSlider"
+        },
+        "51": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Angle Repeats",
+            "value": "圆周重复次数",
+            "note": "控制源图像沿圆周重复几次，整数可避免首尾出现接缝。"
+          }
+        },
+        "52": {
+          "label": {
+            "source": "Center XY",
+            "value": "中心点",
+            "note": "调整圆盘在画面中的位置。"
+          },
+          "type": "Point"
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Stretch X",
+            "value": "水平拉伸",
+            "note": "调整圆盘的水平尺寸。"
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Stretch Y",
+            "value": "垂直拉伸",
+            "note": "调整圆盘的垂直尺寸。"
+          }
+        },
+        "55": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Inner Radius",
+            "value": "内半径",
+            "note": "源图像下边缘到圆心的距离。"
+          }
+        },
+        "56": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Outer Radius",
+            "value": "外半径",
+            "note": "源图像上边缘到圆心的距离。"
+          }
+        },
+        "57": {
+          "type": "Popup",
+          "label": {
+            "source": "Wrap X",
+            "value": "水平边界处理",
+            "note": "选择水平移动后画面左右两侧如何填补。"
+          },
+          "options": {
+            "1": {
+              "source": "No",
+              "value": "无",
+              "note": "不重复边缘外的图像。"
+            },
+            "2": {
+              "source": "Tile",
+              "value": "平铺",
+              "note": "在边界外重复原画面。"
+            },
+            "3": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在边界外镜像重复原画面。"
+            }
+          }
+        },
+        "58": {
+          "type": "Popup",
+          "label": {
+            "source": "Wrap Y",
+            "value": "垂直边界处理",
+            "note": "选择垂直移动后画面上下两侧如何填补。"
+          },
+          "options": {
+            "1": {
+              "source": "No",
+              "value": "无",
+              "note": "不重复边缘外的图像。"
+            },
+            "2": {
+              "source": "Tile",
+              "value": "平铺",
+              "note": "在边界外重复原画面。"
+            },
+            "3": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在边界外镜像重复原画面。"
+            }
+          }
+        },
+        "59": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Filter",
+            "value": "自适应滤波",
+            "note": "在图像重采样时根据缩放程度进行滤波，改善局部缩小后的画质。"
+          }
+        },
+        "60": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Matte",
+            "value": "遮罩模糊量",
+            "note": "柔化遮罩边缘，让变形区域平滑过渡。"
+          }
+        },
+        "61": {
+          "label": {
+            "source": "Invert Matte",
+            "value": "反转遮罩",
+            "note": "交换应用效果的区域和保留原画面的区域。"
+          },
+          "type": "Checkbox"
+        },
+        "62": {
+          "type": "Popup",
+          "label": {
+            "source": "Matte Use",
+            "value": "遮罩通道",
+            "note": "选择从亮度或 Alpha 通道读取遮罩。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "63": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "200": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Angle",
+            "value": "显示角度手柄",
+            "note": "在画面上调整圆盘的旋转角度。"
+          }
+        },
+        "235": {
+          "label": {
+            "source": "Matte from Path",
+            "value": "遮罩路径",
+            "note": "使用图层上的蒙版路径限定效果范围。"
+          },
+          "type": "Path"
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "252": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Crop Input",
+            "value": "裁剪输入",
+            "note": "先裁掉源图像的坏边，再按新的边界填补画面。"
+          }
+        },
+        "502": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Left",
+            "value": "裁剪左边",
+            "note": "从输入画面的左边向内裁剪。"
+          }
+        },
+        "503": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Right",
+            "value": "裁剪右边",
+            "note": "从输入画面的右边向内裁剪。"
+          }
+        },
+        "504": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Top",
+            "value": "裁剪上边",
+            "note": "从输入画面的上边向内裁剪。"
+          }
+        },
+        "505": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Bottom",
+            "value": "裁剪下边",
+            "note": "从输入画面的下边向内裁剪。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        },
+        "545": {
+          "type": "Popup",
+          "label": {
+            "source": "Apply Mask",
+            "value": "应用蒙版的时机",
+            "note": "决定在处理前限制源图像，还是在处理后限制效果。"
+          },
+          "options": {
+            "1": {
+              "source": "Post-effect",
+              "value": "效果后",
+              "note": "渲染完成后用蒙版限制结果。"
+            },
+            "2": {
+              "source": "Pre-effect",
+              "value": "效果前",
+              "note": "先用蒙版限制源图像再处理。"
+            }
+          }
+        }
+      }
+    },
+    "S_DistortChroma": {
+      "version": "unverified",
+      "paramCount": 48,
+      "name": {
+        "source": "S_DistortChroma",
+        "value": "S_色散扭曲",
+        "note": "用透镜图层控制不同颜色的扭曲方向和幅度。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Lens",
+            "value": "透镜图层",
+            "note": "使用指定图层的明暗变化控制扭曲。"
+          }
+        },
+        "2": {
+          "label": {
+            "source": "Matte from Layer",
+            "value": "遮罩图层",
+            "note": "根据指定图层的遮罩限定效果范围。"
+          },
+          "type": "Layer"
+        },
+        "50": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Amount",
+            "value": "扭曲量",
+            "note": "调节透镜扭曲的强弱，负值可使扭曲反向。"
+          }
+        },
+        "51": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Lens",
+            "value": "透镜模糊量",
+            "note": "先柔化透镜图层的边缘，再计算扭曲。"
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Rotate Warp Dir",
+            "value": "扭曲方向角度",
+            "note": "将扭曲方向旋转指定的角度。"
+          }
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Warp Red",
+            "value": "红端扭曲量",
+            "note": "调整光谱红端的扭曲幅度，负值使其反向。"
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Warp Blue",
+            "value": "蓝端扭曲量",
+            "note": "调整光谱蓝端的扭曲幅度，负值使其反向。"
+          }
+        },
+        "55": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Steps",
+            "value": "光谱采样数",
+            "note": "参与合成的颜色样本越多，色彩过渡越平滑，计算也越慢。"
+          }
+        },
+        "56": {
+          "type": "Color",
+          "label": {
+            "source": "Color1",
+            "value": "起点颜色",
+            "note": "指定光谱起点的颜色，默认为红端。"
+          }
+        },
+        "57": {
+          "type": "Color",
+          "label": {
+            "source": "Color2",
+            "value": "中间颜色",
+            "note": "指定光谱中点的颜色。"
+          }
+        },
+        "58": {
+          "type": "Color",
+          "label": {
+            "source": "Color3",
+            "value": "终点颜色",
+            "note": "指定光谱终点的颜色，默认为蓝端。"
+          }
+        },
+        "59": {
+          "type": "Checkbox",
+          "label": {
+            "source": "White Balance",
+            "value": "白平衡",
+            "note": "让三种颜色叠加后得到白色，避免未变形的区域偏色。"
+          }
+        },
+        "60": {
+          "type": "Popup",
+          "label": {
+            "source": "Wrap X",
+            "value": "水平边界处理",
+            "note": "选择水平移动后画面左右两侧如何填补。"
+          },
+          "options": {
+            "1": {
+              "source": "No",
+              "value": "无",
+              "note": "不重复边缘外的图像。"
+            },
+            "2": {
+              "source": "Tile",
+              "value": "平铺",
+              "note": "在边界外重复原画面。"
+            },
+            "3": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在边界外镜像重复原画面。"
+            }
+          }
+        },
+        "61": {
+          "type": "Popup",
+          "label": {
+            "source": "Wrap Y",
+            "value": "垂直边界处理",
+            "note": "选择垂直移动后画面上下两侧如何填补。"
+          },
+          "options": {
+            "1": {
+              "source": "No",
+              "value": "无",
+              "note": "不重复边缘外的图像。"
+            },
+            "2": {
+              "source": "Tile",
+              "value": "平铺",
+              "note": "在边界外重复原画面。"
+            },
+            "3": {
+              "source": "Reflect",
+              "value": "镜像",
+              "note": "在边界外镜像重复原画面。"
+            }
+          }
+        },
+        "62": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Filter",
+            "value": "自适应滤波",
+            "note": "在图像重采样时根据缩放程度进行滤波，改善局部缩小后的画质。"
+          }
+        },
+        "63": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Matte",
+            "value": "遮罩模糊量",
+            "note": "柔化遮罩边缘，让变形区域平滑过渡。"
+          }
+        },
+        "64": {
+          "label": {
+            "source": "Invert Matte",
+            "value": "反转遮罩",
+            "note": "交换应用效果的区域和保留原画面的区域。"
+          },
+          "type": "Checkbox"
+        },
+        "65": {
+          "type": "Popup",
+          "label": {
+            "source": "Matte Use",
+            "value": "遮罩通道",
+            "note": "选择从亮度或 Alpha 通道读取遮罩。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "66": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "100": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Amount Rel X",
+            "value": "水平扭曲比例",
+            "note": "单独调整水平方向的扭曲量。"
+          }
+        },
+        "101": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Amount Rel Y",
+            "value": "垂直扭曲比例",
+            "note": "单独调整垂直方向的扭曲量。"
+          }
+        },
+        "235": {
+          "label": {
+            "source": "Matte from Path",
+            "value": "遮罩路径",
+            "note": "使用图层上的蒙版路径限定效果范围。"
+          },
+          "type": "Path"
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "252": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Crop Input",
+            "value": "裁剪输入",
+            "note": "先裁掉源图像的坏边，再按新的边界填补画面。"
+          }
+        },
+        "502": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Left",
+            "value": "裁剪左边",
+            "note": "从输入画面的左边向内裁剪。"
+          }
+        },
+        "503": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Right",
+            "value": "裁剪右边",
+            "note": "从输入画面的右边向内裁剪。"
+          }
+        },
+        "504": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Top",
+            "value": "裁剪上边",
+            "note": "从输入画面的上边向内裁剪。"
+          }
+        },
+        "505": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Crop Bottom",
+            "value": "裁剪下边",
+            "note": "从输入画面的下边向内裁剪。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        }
+      }
+    },
+    "S_Monochrome": {
+      "version": "unverified",
+      "paramCount": 30,
+      "name": {
+        "source": "S_Monochrome",
+        "value": "S_单色",
+        "note": "按红、绿、蓝三个通道的权重把彩色图像转成灰度图。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Mask from Layer",
+            "value": "蒙版图层",
+            "note": "用指定图层的亮度或 Alpha 限制效果范围。"
+          }
+        },
+        "50": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Weight Red",
+            "value": "红通道权重",
+            "note": "控制红通道对灰度结果的贡献。"
+          }
+        },
+        "51": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Weight Green",
+            "value": "绿通道权重",
+            "note": "控制绿通道对灰度结果的贡献。"
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Weight Blue",
+            "value": "蓝通道权重",
+            "note": "控制蓝通道对灰度结果的贡献。"
+          }
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Brightness",
+            "value": "亮度",
+            "note": "调节处理结果的亮度。"
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mix With Source",
+            "value": "与原始图像混合",
+            "note": "值越高，结果中保留的原图越多。"
+          }
+        },
+        "235": {
+          "type": "Path",
+          "label": {
+            "source": "Mask from Path",
+            "value": "蒙版路径",
+            "note": "选择用来限定效果范围的蒙版路径。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "540": {
+          "type": "Popup",
+          "label": {
+            "source": "Mask Use",
+            "value": "蒙版通道",
+            "note": "指定从输入图层的亮度或 Alpha 通道生成蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "541": {
+          "label": {
+            "source": "Blur Mask",
+            "value": "蒙版模糊量",
+            "note": "柔化蒙版边缘，让效果区和原画面平滑过渡。"
+          },
+          "type": "FixedSlider"
+        },
+        "542": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mask",
+            "value": "反转蒙版",
+            "note": "互换蒙版中应用效果和保留原图的区域。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        }
+      }
+    },
+    "S_TriTone": {
+      "version": "unverified",
+      "paramCount": 35,
+      "name": {
+        "source": "S_TriTone",
+        "value": "S_三色调",
+        "note": "按亮度把暗部、中间调和亮部分别映射到三种颜色。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Mask from Layer",
+            "value": "蒙版图层",
+            "note": "用指定图层的亮度或 Alpha 限制效果范围。"
+          }
+        },
+        "50": {
+          "label": {
+            "source": "Color2",
+            "value": "亮部颜色",
+            "note": "指定源图像亮部对应的颜色。"
+          },
+          "type": "Color"
+        },
+        "51": {
+          "label": {
+            "source": "Color1",
+            "value": "中间调颜色",
+            "note": "指定源图像中间调对应的颜色。"
+          },
+          "type": "Color"
+        },
+        "52": {
+          "label": {
+            "source": "Color0",
+            "value": "暗部颜色",
+            "note": "指定源图像暗部对应的颜色。"
+          },
+          "type": "Color"
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Softness",
+            "value": "柔和度",
+            "note": "调节三种颜色之间的过渡，值越小，分界越明显。"
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Softness 12",
+            "value": "中间调与亮部柔和度",
+            "note": "调节中间调到亮部的过渡。"
+          }
+        },
+        "55": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Softness 01",
+            "value": "暗部与中间调柔和度",
+            "note": "调节暗部到中间调的过渡。"
+          }
+        },
+        "56": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Color2 At Bright",
+            "value": "亮部对应亮度",
+            "note": "将原图中这一亮度映射到选定的亮部颜色。"
+          }
+        },
+        "57": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Color1 At Bright",
+            "value": "中间调对应亮度",
+            "note": "将原图中这一亮度映射到选定的中间调颜色。"
+          }
+        },
+        "58": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Color0 At Bright",
+            "value": "暗部对应亮度",
+            "note": "将原图中这一亮度映射到选定的暗部颜色。"
+          }
+        },
+        "59": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mix With Source",
+            "value": "与原始图像混合",
+            "note": "值越高，结果中保留的原图越多。"
+          }
+        },
+        "235": {
+          "type": "Path",
+          "label": {
+            "source": "Mask from Path",
+            "value": "蒙版路径",
+            "note": "选择用来限定效果范围的蒙版路径。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "540": {
+          "type": "Popup",
+          "label": {
+            "source": "Mask Use",
+            "value": "蒙版通道",
+            "note": "指定从输入图层的亮度或 Alpha 通道生成蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "541": {
+          "label": {
+            "source": "Blur Mask",
+            "value": "蒙版模糊量",
+            "note": "柔化蒙版边缘，让效果区和原画面平滑过渡。"
+          },
+          "type": "FixedSlider"
+        },
+        "542": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mask",
+            "value": "反转蒙版",
+            "note": "互换蒙版中应用效果和保留原图的区域。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        }
+      }
+    },
+    "S_Posterize": {
+      "version": "unverified",
+      "paramCount": 39,
+      "name": {
+        "source": "S_Posterize",
+        "value": "S_色调分离",
+        "note": "减少颜色层次，把渐变和细碎纹理变成较大的色块。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Mask from Layer",
+            "value": "蒙版图层",
+            "note": "用指定图层的亮度或 Alpha 限制效果范围。"
+          }
+        },
+        "50": {
+          "label": {
+            "source": "Amount",
+            "value": "色调分离量",
+            "note": "提高后颜色种类减少，连续色块变大。"
+          },
+          "type": "FixedSlider"
+        },
+        "51": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Preserve Chroma",
+            "value": "保留色度",
+            "note": "设为 1 时只处理亮度，设为 0 时分别处理红、绿、蓝通道。"
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Smooth Edges",
+            "value": "平滑边缘",
+            "note": "柔化色块之间的边界，减少锯齿。"
+          }
+        },
+        "53": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Smooth Source",
+            "value": "平滑源图像",
+            "note": "分色前先模糊原图，减少杂色和碎边。"
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Color Phase",
+            "value": "颜色相位",
+            "note": "移动颜色分级的分界线，微调色块位置。"
+          }
+        },
+        "55": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Phase Red",
+            "value": "红通道相位",
+            "note": "单独移动红通道的色阶边界，完全保留色度时无效。"
+          }
+        },
+        "56": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Phase Green",
+            "value": "绿通道相位",
+            "note": "单独移动绿通道的色阶边界，完全保留色度时无效。"
+          }
+        },
+        "57": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Phase Blue",
+            "value": "蓝通道相位",
+            "note": "单独移动蓝通道的色阶边界，完全保留色度时无效。"
+          }
+        },
+        "58": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Scale Lights",
+            "value": "亮度增益",
+            "note": "按比例调整处理结果的亮度。"
+          }
+        },
+        "59": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Offset Darks",
+            "value": "暗部偏移",
+            "note": "给暗部增加灰度，负值可压暗暗部并增强对比度。"
+          }
+        },
+        "60": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Saturation",
+            "value": "饱和度",
+            "note": "控制结果的色彩浓度，设为零时只保留灰度。"
+          }
+        },
+        "61": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "235": {
+          "type": "Path",
+          "label": {
+            "source": "Mask from Path",
+            "value": "蒙版路径",
+            "note": "选择用来限定效果范围的蒙版路径。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "252": {
+          "type": "GroupStart",
+          "label": {
+            "source": " Phase RGB",
+            "value": "RGB 相位",
+            "note": "分别调整三个通道的色阶分界。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "540": {
+          "type": "Popup",
+          "label": {
+            "source": "Mask Use",
+            "value": "蒙版通道",
+            "note": "指定从输入图层的亮度或 Alpha 通道生成蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "541": {
+          "label": {
+            "source": "Blur Mask",
+            "value": "蒙版模糊量",
+            "note": "柔化蒙版边缘，让效果区和原画面平滑过渡。"
+          },
+          "type": "FixedSlider"
+        },
+        "542": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mask",
+            "value": "反转蒙版",
+            "note": "互换蒙版中应用效果和保留原图的区域。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        }
+      }
+    },
+    "S_ChannelSwitcher": {
+      "version": "unverified",
+      "paramCount": 39,
+      "name": {
+        "source": "S_ChannelSwitcher",
+        "value": "S_通道重映射",
+        "note": "分别指定输出的红、绿、蓝和 Alpha 各取自哪个输入通道。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Mask from Layer",
+            "value": "蒙版图层",
+            "note": "用指定图层的亮度或 Alpha 限制效果范围。"
+          }
+        },
+        "50": {
+          "type": "Popup",
+          "label": {
+            "source": "Red <-",
+            "value": "红通道来源",
+            "note": "选择输出红通道从哪里取值。"
+          },
+          "options": {
+            "1": {
+              "source": "Red",
+              "value": "红通道",
+              "note": "从输入的红通道读取数值。"
+            },
+            "2": {
+              "source": "Green",
+              "value": "绿通道",
+              "note": "从输入的绿通道读取数值。"
+            },
+            "3": {
+              "source": "Blue",
+              "value": "蓝通道",
+              "note": "从输入的蓝通道读取数值。"
+            },
+            "4": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            },
+            "5": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "6": {
+              "source": "1",
+              "value": "1",
+              "note": "将输出通道固定为 1。"
+            },
+            "7": {
+              "source": "0",
+              "value": "0",
+              "note": "将输出通道固定为 0。"
+            }
+          }
+        },
+        "51": {
+          "type": "Popup",
+          "label": {
+            "source": "Green <-",
+            "value": "绿通道来源",
+            "note": "选择输出绿通道从哪里取值。"
+          },
+          "options": {
+            "1": {
+              "source": "Red",
+              "value": "红通道",
+              "note": "从输入的红通道读取数值。"
+            },
+            "2": {
+              "source": "Green",
+              "value": "绿通道",
+              "note": "从输入的绿通道读取数值。"
+            },
+            "3": {
+              "source": "Blue",
+              "value": "蓝通道",
+              "note": "从输入的蓝通道读取数值。"
+            },
+            "4": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            },
+            "5": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "6": {
+              "source": "1",
+              "value": "1",
+              "note": "将输出通道固定为 1。"
+            },
+            "7": {
+              "source": "0",
+              "value": "0",
+              "note": "将输出通道固定为 0。"
+            }
+          }
+        },
+        "52": {
+          "type": "Popup",
+          "label": {
+            "source": "Blue <-",
+            "value": "蓝通道来源",
+            "note": "选择输出蓝通道从哪里取值。"
+          },
+          "options": {
+            "1": {
+              "source": "Red",
+              "value": "红通道",
+              "note": "从输入的红通道读取数值。"
+            },
+            "2": {
+              "source": "Green",
+              "value": "绿通道",
+              "note": "从输入的绿通道读取数值。"
+            },
+            "3": {
+              "source": "Blue",
+              "value": "蓝通道",
+              "note": "从输入的蓝通道读取数值。"
+            },
+            "4": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            },
+            "5": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "6": {
+              "source": "1",
+              "value": "1",
+              "note": "将输出通道固定为 1。"
+            },
+            "7": {
+              "source": "0",
+              "value": "0",
+              "note": "将输出通道固定为 0。"
+            }
+          }
+        },
+        "53": {
+          "type": "Popup",
+          "label": {
+            "source": "Alpha <-",
+            "value": "Alpha通道来源",
+            "note": "选择输出Alpha通道从哪里取值。"
+          },
+          "options": {
+            "1": {
+              "source": "Red",
+              "value": "红通道",
+              "note": "从输入的红通道读取数值。"
+            },
+            "2": {
+              "source": "Green",
+              "value": "绿通道",
+              "note": "从输入的绿通道读取数值。"
+            },
+            "3": {
+              "source": "Blue",
+              "value": "蓝通道",
+              "note": "从输入的蓝通道读取数值。"
+            },
+            "4": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            },
+            "5": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "6": {
+              "source": "1",
+              "value": "1",
+              "note": "将输出通道固定为 1。"
+            },
+            "7": {
+              "source": "0",
+              "value": "0",
+              "note": "将输出通道固定为 0。"
+            }
+          }
+        },
+        "54": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Scale Lights Red",
+            "value": "红通道增益",
+            "note": "按比例调整输出红通道的数值。"
+          }
+        },
+        "55": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Scale Lights Green",
+            "value": "绿通道增益",
+            "note": "按比例调整输出绿通道的数值。"
+          }
+        },
+        "56": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Scale Lights Blue",
+            "value": "蓝通道增益",
+            "note": "按比例调整输出蓝通道的数值。"
+          }
+        },
+        "57": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Scale Lights Alpha",
+            "value": "Alpha通道增益",
+            "note": "按比例调整输出Alpha通道的数值。"
+          }
+        },
+        "58": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Offset Darks Red",
+            "value": "红通道暗部偏移",
+            "note": "在输出红通道的暗部加上该值，负值可提高对比度。"
+          }
+        },
+        "59": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Offset Darks Green",
+            "value": "绿通道暗部偏移",
+            "note": "在输出绿通道的暗部加上该值，负值可提高对比度。"
+          }
+        },
+        "60": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Offset Darks Blue",
+            "value": "蓝通道暗部偏移",
+            "note": "在输出蓝通道的暗部加上该值，负值可提高对比度。"
+          }
+        },
+        "61": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Offset Darks Alpha",
+            "value": "Alpha通道暗部偏移",
+            "note": "在输出Alpha通道的暗部加上该值，负值可提高对比度。"
+          }
+        },
+        "62": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Output Premult",
+            "value": "预乘输出",
+            "note": "将输出 RGB 乘以输出 Alpha，完全透明处的颜色值归零。"
+          }
+        },
+        "63": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mix With Source",
+            "value": "与原始图像混合",
+            "note": "值越高，结果中保留的原图越多。"
+          }
+        },
+        "235": {
+          "type": "Path",
+          "label": {
+            "source": "Mask from Path",
+            "value": "蒙版路径",
+            "note": "选择用来限定效果范围的蒙版路径。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "241": {
+          "type": "Button",
+          "label": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          },
+          "caption": {
+            "source": "Edit Mocha",
+            "value": "编辑 Mocha",
+            "note": "打开 Mocha，绘制或跟踪限制效果范围的蒙版。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        },
+        "250": {
+          "type": "GroupStart",
+          "label": {
+            "source": "Mocha",
+            "value": "Mocha",
+            "note": "展开后可调整 Mocha 蒙版及其与输入蒙版的组合方式。"
+          }
+        },
+        "521": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Blur Mocha",
+            "value": "Mocha 模糊量",
+            "note": "柔化 Mocha 蒙版的边缘，减小明暗交界处的突变。"
+          }
+        },
+        "522": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Mocha Opacity",
+            "value": "Mocha 不透明度",
+            "note": "调整 Mocha 蒙版的强度。"
+          }
+        },
+        "523": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mocha",
+            "value": "反转 Mocha 蒙版",
+            "note": "对调 Mocha 蒙版选中和排除的区域。"
+          }
+        },
+        "524": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Mocha",
+            "value": "Mocha 缩放",
+            "note": "整体放大或缩小 Mocha 蒙版。"
+          }
+        },
+        "525": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel X",
+            "value": "水平相对缩放",
+            "note": "在整体缩放的基础上调整蒙版宽度。"
+          }
+        },
+        "526": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Resize Rel Y",
+            "value": "垂直相对缩放",
+            "note": "在整体缩放的基础上调整蒙版高度。"
+          }
+        },
+        "527": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha X",
+            "value": "Mocha 水平偏移",
+            "note": "沿水平方向移动 Mocha 蒙版。"
+          }
+        },
+        "528": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Shift Mocha Y",
+            "value": "Mocha 垂直偏移",
+            "note": "沿垂直方向移动 Mocha 蒙版。"
+          }
+        },
+        "529": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Mocha Only",
+            "value": "仅显示 Mocha 蒙版",
+            "note": "单独查看蒙版，便于检查边缘和跟踪位置。"
+          }
+        },
+        "530": {
+          "type": "Popup",
+          "label": {
+            "source": "Combine Masks",
+            "value": "组合蒙版",
+            "note": "选择合并两块区域、只保留重叠区域或只采用 Mocha 蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Union",
+              "value": "并集",
+              "note": "保留任意一个蒙版覆盖的区域。"
+            },
+            "2": {
+              "source": "Intersect",
+              "value": "交集",
+              "note": "只保留两个蒙版重合的区域。"
+            },
+            "3": {
+              "source": "Mocha Only",
+              "value": "仅 Mocha",
+              "note": "忽略输入蒙版，只使用 Mocha 蒙版。"
+            }
+          }
+        },
+        "531": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Bypass Mocha",
+            "value": "忽略 Mocha 蒙版",
+            "note": "临时取消 Mocha 蒙版对效果范围的限制。"
+          }
+        },
+        "540": {
+          "type": "Popup",
+          "label": {
+            "source": "Mask Use",
+            "value": "蒙版通道",
+            "note": "指定从输入图层的亮度或 Alpha 通道生成蒙版。"
+          },
+          "options": {
+            "1": {
+              "source": "Luma",
+              "value": "亮度",
+              "note": "从 RGB 的亮度生成灰度图。"
+            },
+            "2": {
+              "source": "Alpha",
+              "value": "Alpha通道",
+              "note": "从输入的Alpha通道读取数值。"
+            }
+          }
+        },
+        "541": {
+          "label": {
+            "source": "Blur Mask",
+            "value": "蒙版模糊量",
+            "note": "柔化蒙版边缘，让效果区和原画面平滑过渡。"
+          },
+          "type": "FixedSlider"
+        },
+        "542": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Mask",
+            "value": "反转蒙版",
+            "note": "互换蒙版中应用效果和保留原图的区域。"
+          }
+        },
+        "543": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dilate Mocha",
+            "value": "Mocha 蒙版扩张",
+            "note": "正值向外扩展蒙版，负值向内收缩。"
+          }
+        },
+        "544": {
+          "type": "Popup",
+          "label": {
+            "source": "Dilation Quality",
+            "value": "扩张质量",
+            "note": "在处理速度与蒙版轮廓的精细程度之间取舍。"
+          },
+          "options": {
+            "1": {
+              "source": "Fast",
+              "value": "快速",
+              "note": "优先提高蒙版扩张时的处理速度。"
+            },
+            "2": {
+              "source": "High",
+              "value": "高",
+              "note": "优先保留蒙版轮廓的细节。"
+            }
+          }
+        }
+      }
+    },
+    "S_DissolveLuma": {
+      "version": "unverified",
+      "paramCount": 12,
+      "name": {
+        "source": "S_DissolveLuma",
+        "value": "S_亮度溶解",
+        "note": "根据两幅画面的亮度决定各处开始过渡的先后顺序。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Background",
+            "value": "背景",
+            "note": "选取与当前图层进行过渡的另一幅画面。"
+          }
+        },
+        "50": {
+          "type": "Popup",
+          "label": {
+            "source": "Transition Dir",
+            "value": "过渡方向",
+            "note": "决定从当前图层转到背景，还是从背景转回当前图层。"
+          },
+          "options": {
+            "1": {
+              "source": "Dissolve Off to Bg",
+              "value": "溶解到背景",
+              "note": "当前图层逐渐消失，背景逐渐显现。"
+            },
+            "2": {
+              "source": "Dissolve On from Bg",
+              "value": "从背景溶入",
+              "note": "从背景逐渐过渡到当前图层。"
+            }
+          }
+        },
+        "51": {
+          "type": "Popup",
+          "label": {
+            "source": "Auto Trans",
+            "value": "自动过渡",
+            "note": "开启时自动从图层首帧过渡到末帧，关闭后用百分比控制进度。"
+          },
+          "options": {
+            "1": {
+              "source": "No: use Dissolve%",
+              "value": "关，使用溶解百分比",
+              "note": "手动设定溶解进度。"
+            },
+            "2": {
+              "source": "Yes: ignore Dissolve%",
+              "value": "开，忽略溶解百分比",
+              "note": "按图层时长自动溶解。"
+            }
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Dissolve Percent",
+            "value": "溶解百分比",
+            "note": "关闭自动过渡后，控制两幅画面的溶解进度。"
+          }
+        },
+        "53": {
+          "label": {
+            "source": "Softness",
+            "value": "柔和度",
+            "note": "增大后，画面各处的过渡更柔和、更缓慢。"
+          },
+          "type": "FixedSlider"
+        },
+        "54": {
+          "type": "Popup",
+          "label": {
+            "source": "Use Luma Of",
+            "value": "亮度来源",
+            "note": "选择从哪幅画面或哪种混合结果取亮度，以决定过渡顺序。"
+          },
+          "options": {
+            "1": {
+              "source": "Difference",
+              "value": "差值",
+              "note": "两幅画面亮度接近的区域先过渡。"
+            },
+            "2": {
+              "source": "Subtract",
+              "value": "相减",
+              "note": "第一幅比第二幅更亮的区域先过渡。"
+            },
+            "3": {
+              "source": "Mult",
+              "value": "相乘",
+              "note": "两幅画面都亮的区域先过渡。"
+            },
+            "4": {
+              "source": "Screen",
+              "value": "屏幕",
+              "note": "任一画面较亮的区域先过渡。"
+            },
+            "5": {
+              "source": "Foreground",
+              "value": "前景",
+              "note": "前景的暗部先消失。"
+            },
+            "6": {
+              "source": "Background",
+              "value": "背景",
+              "note": "背景的亮部先显现。"
+            }
+          }
+        },
+        "55": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Invert Pattern",
+            "value": "反转过渡顺序",
+            "note": "颠倒各区域出现的时间顺序。"
+          }
+        },
+        "56": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Smooth Pattern",
+            "value": "平滑过渡图案",
+            "note": "模糊决定过渡顺序的图案，减少杂色。"
+          }
+        },
+        "57": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        }
+      }
+    },
+    "S_RepairFrames": {
+      "version": "unverified",
+      "paramCount": 6,
+      "name": {
+        "source": "S_RepairFrames",
+        "value": "S_修复坏帧",
+        "note": "用前后正常帧推算出的画面替换连续的坏帧。"
+      },
+      "params": {
+        "50": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "First Bad Frame",
+            "value": "首个坏帧",
+            "note": "指定从哪一帧开始修复。"
+          }
+        },
+        "51": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Bad Frame Count",
+            "value": "坏帧数量",
+            "note": "指定从首个坏帧起连续替换多少帧。"
+          }
+        },
+        "52": {
+          "label": {
+            "source": "Show",
+            "value": "显示",
+            "note": "在修复结果和首个坏帧之间切换。"
+          },
+          "type": "Popup",
+          "options": {
+            "1": {
+              "source": "Result",
+              "value": "结果",
+              "note": "查看处理后的画面。"
+            },
+            "2": {
+              "source": "Bad Frame",
+              "value": "坏帧",
+              "note": "无论时间指示器在哪一帧，都显示第一个坏帧。"
+            }
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          }
+        }
+      }
+    },
+    "S_FlickerMatch": {
+      "version": "unverified",
+      "paramCount": 10,
+      "name": {
+        "source": "S_FlickerMatch",
+        "value": "S_匹配闪烁",
+        "note": "让源图像跟随参考图层指定区域的明暗变化。"
+      },
+      "params": {
+        "1": {
+          "type": "Layer",
+          "label": {
+            "source": "Match",
+            "value": "参考图层",
+            "note": "从该图层的指定区域读取明暗变化。"
+          }
+        },
+        "50": {
+          "type": "Point",
+          "label": {
+            "source": "Rect Corner1",
+            "value": "取样框左上角",
+            "note": "定位测量闪烁的矩形区域的左上角。"
+          }
+        },
+        "51": {
+          "type": "Point",
+          "label": {
+            "source": "Rect Corner2",
+            "value": "取样框右下角",
+            "note": "定位测量闪烁的矩形区域的右下角。"
+          }
+        },
+        "52": {
+          "type": "FixedSlider",
+          "label": {
+            "source": "Match Level",
+            "value": "基准亮度",
+            "note": "当参考区域的平均亮度等于该值时，保留源图像原本的亮度。"
+          }
+        },
+        "53": {
+          "type": "Button",
+          "label": {
+            "source": "Set Match Level",
+            "value": "设置基准亮度",
+            "note": "把当前帧参考区域的平均亮度设为基准。"
+          },
+          "caption": {
+            "source": "Set Match Level",
+            "value": "设置基准亮度",
+            "note": "把当前帧参考区域的平均亮度设为基准。"
+          }
+        },
+        "54": {
+          "type": "Popup",
+          "label": {
+            "source": "Opacity",
+            "value": "不透明度处理",
+            "note": "选择按完全不透明、普通透明度或预乘颜色来处理输入。"
+          },
+          "options": {
+            "1": {
+              "source": "All Opaque",
+              "value": "完全不透明",
+              "note": "将输入按没有透明区域的图像处理。"
+            },
+            "2": {
+              "source": "Normal",
+              "value": "正常",
+              "note": "按输入图像的不透明度处理。"
+            },
+            "3": {
+              "source": "As Premult",
+              "value": "按预乘处理",
+              "note": "将输入颜色视为已乘以不透明度的数值。"
+            }
+          }
+        },
+        "200": {
+          "type": "Checkbox",
+          "label": {
+            "source": "Show Rect",
+            "value": "显示取样框手柄",
+            "note": "在画面中调整测量闪烁的矩形区域。"
+          }
+        },
+        "238": {
+          "type": "Button",
+          "label": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          },
+          "caption": {
+            "source": "Save Preset",
+            "value": "保存预设",
+            "note": "保存当前设置，方便在其他素材上复用。"
+          }
+        },
+        "239": {
+          "type": "Button",
+          "label": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          },
+          "caption": {
+            "source": "Load Preset",
+            "value": "加载预设",
+            "note": "打开预设浏览器，选取这个效果的预设。"
+          }
+        },
+        "249": {
+          "type": "Button",
+          "label": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
+          },
+          "caption": {
+            "source": "Help",
+            "value": "帮助",
+            "note": "打开此效果的使用说明。"
           }
         }
       }
