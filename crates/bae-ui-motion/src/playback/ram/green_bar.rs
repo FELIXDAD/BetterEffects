@@ -209,7 +209,7 @@ fn parked_bar_cost() {
             }
             let mut out = ctx.run_ui(Default::default(), |ui| {
                 let now = Instant::now();
-                p.publish_at(&session, RATE, None);
+                p.publish_at(&session, RATE, Some([1; 2]));
                 let s = session.lock();
                 let (path, _, _) = s.cached_preview.as_ref().unwrap();
                 for r in s.preview_marks(path) {
