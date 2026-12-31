@@ -1,0 +1,87 @@
+name: Candidate 4 pointer comparison and reverse Mac startup
+on:
+  push:
+    branches: [tmp/train-rc016-4-pointer]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  BAE_BUILD_SHA: 005f09183741dae5101b424ae3b878a91c495d67
+  PYTHONUTF8: '1'
+jobs:
+  pointer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            target: aarch64-apple-darwin
+            lane: mac
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            lane: win
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v4
+        with:
+          name: bae-${{ matrix.target }}
+          run-id: 53019345107
+          github-token: ${{ github.token }}
+          path: package
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+          test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+          if [ "$RUNNER_OS" = macOS ]; then
+            echo '9d9fb8ee7c0acdfa372de5c2dd1d4bc3519f5ceae6b0fe57ae35a51e7f1e09b5  package/target/dist/BAE-0.2.16-aarch64-macos.dmg' | shasum -a 256 -c -
+          else
+            echo '42cd8d6b54365643fd9c3b3532e6cef4396d990b363e8c9be1573c63ccf7b298  package/target/dist/BAE-0.2.16-x86_64-windows.zip' | sha256sum -c -
+          fi
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install -q comtypes
+      - if: runner.os == 'macOS'
+        name: Reverse the order of the ten pairs
+        run: python -u tools/windows/first_frame.py package first-reverse
+      - if: runner.os == 'macOS'
+        run: |
+          swiftc tools/windows/seal_mac.swift -o "$RUNNER_TEMP/ax"
+          echo "SEAL_AX=$RUNNER_TEMP/ax" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/ax" resolution normal
+      - name: Observe the pointer and the resulting frame
+        env:
+          BAE_GPU_VALIDATION: "${{ runner.os == 'Windows' && '0' || '' }}"
+        run: |
+          set -euo pipefail
+          python -m pip install -q pillow mss==10.1.0 numpy
+          if [ "$RUNNER_OS" = macOS ]; then
+            python -u tools/windows/rc_drag_mac.py 2>&1 | tee scrub.log
+          else
+            rc=0
+            python -u tools/windows/rc_mouse.py 2>&1 | tee scrub.log || rc=1
+            BAE_BUILD_SHA=476c34c25f81a618b5366fd034d227c3fc5a1646 python -u tools/windows/previous.py 2>&1 | tee prior.log || rc=1
+            exit "$rc"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pointer-${{ matrix.lane }}
+          path: |
+            results/
+            before/
+            first-reverse/
+            scrub.log
+            prior.log
+          retention-days: 3
