@@ -1,0 +1,90 @@
+//! Actual meshes and labels painted under the ruler.
+
+use super::*;
+use egui::Color32;
+
+fn grid(h: &mut H, tl: &mut TimelinePanel) -> Vec<(Rect, Color32)> {
+    h.painted_meshes = Some(Vec::new());
+    h.painted_text = Some(Vec::new());
+    h.frame(tl, vec![], Modifiers::NONE);
+    let mut meshes = h
+        .painted_meshes
+        .take()
+        .unwrap()
+        .into_iter()
+        .filter(|(_, m)| m.calc_bounds().height() > 400.);
+    let Some((_, mesh)) = meshes.next() else {
+        return vec![];
+    };
+    assert!(meshes.next().is_none(), "one mesh for the visible span");
+    mesh.vertices
+        .chunks_exact(4)
+        .map(|v| (Rect::from_two_pos(v[0].pos, v[3].pos), v[0].color))
+        .collect()
+}
+
+#[test]
+fn the_current_frame_and_its_neighbors_use_comp_boundaries() {
+    for fps in [23.976, 60.] {
+        let mut h = H::new();
+        h.width = 1700.;
+        let rate = bae_model::FrameRate::from_fps(fps);
+        let at = |n| rate.frame_to_time(n);
+        h.run(
+            "comp.set_settings",
+            json!({"comp":h.comp,"fps":fps,"start_timecode":at(3)}),
+        );
+        h.run(
+            "comp.set_work_area",
+            json!({"comp":h.comp,"start":at(11),"end":at(66)}),
+        );
+        h.run(
+            "layer.trim",
+            json!({"layers":[h.layer],"in_point":at(28)+Time(at(1).0/2)}),
+        );
+        h.keys(ROT, &[(at(30).as_seconds(), float(5.))]);
+        let info = query::comp_info(&h.stage, &h.comp).unwrap();
+        h.session().lock().set_time(&info, at(30));
+        let mut tl = h.bars();
+        tl.zoom = 1.;
+        tl.scroll = at(25) + Time(at(1).0 / 3);
+        let cells = grid(&mut h, &mut tl);
+        assert!((10..=13).contains(&cells.len()), "{cells:?}");
+        let axis = tl.last_axis.unwrap();
+        let cell = |i| {
+            cells
+                .iter()
+                .find(|(r, _)| (r.left() - axis.x(at(i))).abs() < 0.1)
+                .unwrap()
+        };
+        let (here, color) = cell(30);
+        assert!((here.right() - axis.x(at(31))).abs() < 0.1);
+        assert_eq!(*color, Color32::from_gray(77));
+        assert_ne!(cell(31).1, cell(32).1);
+        assert_eq!(cell(29).1, cell(31).1);
+        assert!((bar_key(&tl, &h.key(ROT, at(30).as_seconds())).x - here.left()).abs() < 0.1);
+        let frame = 33 % fps.round() as i64;
+        let expected = format!("{frame:02}f");
+        assert!(
+            h.painted_text
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|(s, r)| s == &expected && (r.center().x - here.left()).abs() < 1.)
+        );
+    }
+}
+
+#[test]
+fn overview_has_no_cells_and_graph_has_only_rules() {
+    let mut h = H::new();
+    let mut tl = h.bars();
+    assert!(grid(&mut h, &mut tl).is_empty());
+    h.session().lock().graph_editor = true;
+    tl.zoom = 1.;
+    let rules = grid(&mut h, &mut tl);
+    assert!(
+        rules.len() >= 10 && rules.iter().all(|(r, _)| r.width() <= 1.1),
+        "{rules:?}"
+    );
+}
