@@ -1,0 +1,89 @@
+name: Measure deduplicated collaboration code on Windows
+on:
+  push:
+    branches: ['tmp/history-lean-win-1']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  BAE_BUILD_SHA: 5ced58923d5a9f9da2891c5cc1782e94a8d6543a
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+  BAE_HOME: ${{ github.workspace }}/.history-home
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 12
+      - run: |
+          rustup toolchain install || rustup show
+          mkdir -p "$BAE_HOME" proof
+          cp tools/collab-size/* "$RUNNER_TEMP/"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Measure the release executable first
+        run: |
+          set -euo pipefail
+          export BAE_BUILD_SHA=5ced58923d5a9f9da2891c5cc1782e94a8d6543a
+          git switch --detach "$BAE_BUILD_SHA"
+          git rev-parse HEAD > proof/revision.txt
+          cargo xtask size --no-breakdown --json proof/size.json || test -s proof/size.json
+          bin=$(cygpath -u "$(jq -r .binary proof/size.json)")
+          grep -aFq "$BAE_BUILD_SHA" "$bin"
+          sha256sum "$bin" > proof/exe.sha256
+          test "$(wc -c < "$bin" | tr -d ' ')" = "$(jq -r .bytes proof/size.json)"
+          jq '{target, bytes, headroom_bytes, within_budget}' proof/size.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collab-win-latest
+          path: |
+            proof/size.json
+            proof/exe.sha256
+            proof/revision.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Time the same project and edits on this runner
+        run: |
+          set -euo pipefail
+          base=7623d141d53b90f88837e991daa88c9844c06c81
+          mkdir -p timings
+          case "$(uname -s)" in
+            Darwin) ext='';;
+            *) ext='.exe';;
+          esac
+          for variant in before after; do
+            ref="$base"
+            if [ "$variant" = 'after' ]; then ref="$BAE_BUILD_SHA"; fi
+            git switch --detach "$ref"
+            mkdir -p crates/bae-sync/examples
+            cp "$RUNNER_TEMP/perf.rs" crates/bae-sync/examples/history_probe.rs
+            cargo rustc --release --locked -p bae-sync --example history_probe -- -C opt-level=2
+            cp "target/release/examples/history_probe$ext" "timings/$variant$ext"
+          done
+          "timings/before$ext" timings/example.bae
+          for round in 1 2 3; do
+            order="before after"
+            if [ "$round" = 2 ]; then order="after before"; fi
+            for variant in $order; do
+              "timings/$variant$ext" timings/example.bae "timings/$variant-$round.json" | tee "timings/$variant-$round.log"
+            done
+            cmp "timings/before-$round.json" "timings/after-$round.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cold-timings
+          path: |
+            timings/*.log
+            timings/*.json
+          retention-days: 7
