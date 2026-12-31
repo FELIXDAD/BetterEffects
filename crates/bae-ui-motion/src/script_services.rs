@@ -472,7 +472,7 @@ impl Desktop {
             bae_render::CompEvaluator::evaluate(anim, stage, comp, time)
         };
         let resolution = bae_render::Resolution::Custom(factor);
-        self.drawn(stage, look, resolution, |engine, frame| {
+        self.drawn(stage, look, resolution, None, |engine, frame| {
             engine.renderer.set_display_transform(view.as_ref());
             let straight = bae_render::OutputAlpha::Straight;
             let image = engine.renderer.read_rgba8(frame, straight);
@@ -494,6 +494,18 @@ impl Desktop {
         };
         let (comp, layer) = (path_of("comp")?, path_of("layer")?);
         let item = path_of("item")?;
+        let switches = args["switches"].as_object().map(|options| {
+            use bae_render::anim::LayerSwitchUse;
+            let draft = options.get("draft").and_then(Value::as_bool) == Some(true);
+            LayerSwitchUse {
+                guides: options.get("guides").and_then(Value::as_bool) == Some(true),
+                ..if draft {
+                    LayerSwitchUse::DRAFT
+                } else {
+                    LayerSwitchUse::BEST
+                }
+            }
+        });
         let effects = args["effects"].as_u64().map_or(usize::MAX, |n| n as usize);
         let time = bae_model::Time::from_seconds(number("time")?);
         // (Where the layer's picture begins.)
@@ -519,7 +531,7 @@ impl Desktop {
         let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
         let eight = crate::project::render_depth(stage) == bae_render::BitDepth::Bpc8;
         let (size, bytes) = if number("bits")? as u32 == 8 {
-            let image = self.drawn(stage, look, resolution, |engine, frame| {
+            let image = self.drawn(stage, look, resolution, switches, |engine, frame| {
                 let straight = bae_render::OutputAlpha::Straight;
                 engine.renderer.read_rgba8(frame, straight)
             })?;
@@ -529,7 +541,7 @@ impl Desktop {
             });
             ([image.width, image.height], rows.copied().collect())
         } else {
-            self.drawn(stage, look, resolution, |engine, frame| {
+            self.drawn(stage, look, resolution, switches, |engine, frame| {
                 let gpu = engine.renderer.gpu().clone();
                 let pixels = bae_render::testing::read_pixels(&gpu, &frame.image)?;
                 let mut bytes = Vec::with_capacity(16 * pixels.len());
@@ -615,7 +627,7 @@ impl Desktop {
         let look = |anim: &mut bae_render::anim::AnimEvaluator| {
             bae_render::CompEvaluator::evaluate(anim, stage, comp, time)
         };
-        self.drawn(stage, look, full, |engine, frame| {
+        self.drawn(stage, look, full, None, |engine, frame| {
             let straight = bae_render::OutputAlpha::Straight;
             engine.renderer.read_rgba8(frame, straight)
         })
@@ -629,6 +641,7 @@ impl Desktop {
             &mut bae_render::anim::AnimEvaluator,
         ) -> std::result::Result<bae_render::RenderComp, bae_render::RenderError>,
         resolution: bae_render::Resolution,
+        switches: Option<bae_render::anim::LayerSwitchUse>,
         read: impl Fn(
             &mut crate::gpu_preview::RenderEngine,
             &bae_render::RenderedFrame,
@@ -639,6 +652,7 @@ impl Desktop {
         self.with_engine(stage, None, |engine| {
             use bae_render::CompEvaluator;
             engine.anim.set_image_samples(Some(samples.clone()));
+            let saved = switches.map(|s| engine.anim.replace_layer_switches(Some(s)));
             let image = bae_gpu::drawn_whole(|| {
                 samples.clear();
                 let mut rc = look(&mut engine.anim)?;
@@ -664,8 +678,12 @@ impl Desktop {
                     .renderer
                     .render_frame_with(&rc, &request, Some(&mut frames))?;
                 read(engine, &frame)
-            })?;
-            drawn = Some(image);
+            });
+            // The sampler is shared with normal script draws, including after errors.
+            if let Some(previous) = saved {
+                engine.anim.replace_layer_switches(previous);
+            }
+            drawn = Some(image?);
             Ok(())
         })?;
         drawn.ok_or_else(|| "nothing was drawn".to_owned())

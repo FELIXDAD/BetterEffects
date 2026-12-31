@@ -28,23 +28,8 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
     }
 }
 
-/// PF_SaveBackgroundState, PF_ForceForeground, PF_RestoreBackgroundState:
-/// for a plug-in about to show a window while AE is in the background. The
-/// runner does not bring its windows to the front yet.
-unsafe extern "C" fn save_background() -> ae::PF_Err {
-    crate::gaps::not_yet("PF_SaveBackgroundState");
-    none()
-}
-
-unsafe extern "C" fn foreground() -> ae::PF_Err {
-    crate::gaps::not_yet("PF_ForceForeground");
-    none()
-}
-
-unsafe extern "C" fn restore_background() -> ae::PF_Err {
-    crate::gaps::not_yet("PF_RestoreBackgroundState");
-    none()
-}
+mod focus;
+use focus::{foreground, restore_background, save_background};
 
 /// PF_RefreshAllWindows: BAE redraws its views after every command.
 unsafe extern "C" fn refresh_all_windows() -> ae::PF_Err {

@@ -302,7 +302,7 @@
 接口函数	AEGP Item Suite	3 4 5	AEGP_GetItemSolidColor	做了		aegp/footage.rs:504	有	量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_CreateNewFolder	做了		aegp/library.rs:168	有	量过
 接口函数	AEGP Item Suite	3 4 5 6 7 10 11 13 14	AEGP_SetItemCurrentTime	做了		aegp/library.rs:210	有	量过
-接口函数	AEGP Item Suite	3 4	AEGP_RenderNewItemSoundData	一半	画帧时不给	aegp/item_sound.rs:92		
+接口函数	AEGP Item Suite	3 4	AEGP_RenderNewItemSoundData	一半	画帧时可取所在合成的混音，其他项目只在交互和空闲时可取	aegp/item_sound.rs:116	有	
 接口函数	AEGP Item Suite	4 5	AEGP_SetSolidColor	做了		aegp/footage.rs:510	有	量过
 接口函数	AEGP Item Suite	4 5	AEGP_SetSolidDimensions	做了		aegp/footage.rs:516	有	量过
 接口函数	AEGP Item Suite	6 7 10 11 13	AEGP_GetItemCommentLength	做了		aegp/items.rs:195	有	量过
@@ -587,10 +587,10 @@
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetMatteMode	做了		aegp/pictures.rs		
 接口函数	AEGP Render Options Suite	2 3 4	AEGP_SetChannelOrder	做了		aegp/pictures.rs		
 接口函数	AEGP Render Options Suite	2 3 4	AEGP_GetChannelOrder	做了		aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	3 4	AEGP_GetRenderGuideLayers	一半	记得住，画的时候不看	aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	3 4	AEGP_SetRenderGuideLayers	一半	记得住，画的时候不看	aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	4	AEGP_GetRenderQuality	一半	记得住，画的时候不看	aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	4	AEGP_SetRenderQuality	一半	记得住，画的时候不看	aegp/layers.rs:1028		
+接口函数	AEGP Render Options Suite	3 4	AEGP_GetRenderGuideLayers	一半	绘制合成按草稿或最佳质量和参考图层开关取帧。编辑器向自己的合成要帧时只能取已有输入	aegp/pictures.rs		
+接口函数	AEGP Render Options Suite	3 4	AEGP_SetRenderGuideLayers	一半	绘制合成按草稿或最佳质量和参考图层开关取帧。编辑器向自己的合成要帧时只能取已有输入	aegp/pictures.rs	有	
+接口函数	AEGP Render Options Suite	4	AEGP_GetRenderQuality	一半	绘制合成按草稿或最佳质量和参考图层开关取帧。编辑器向自己的合成要帧时只能取已有输入	aegp/pictures.rs		
+接口函数	AEGP Render Options Suite	4	AEGP_SetRenderQuality	一半	绘制合成按草稿或最佳质量和参考图层开关取帧。编辑器向自己的合成要帧时只能取已有输入	aegp/layers.rs:1030	有	
 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNumRQItems	做了		aegp/queue.rs:181		
 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetRQItemByIndex	做了		aegp/queue.rs:195	有	量过
 接口函数	AEGP Render Queue Item Suite	1 3 4 5	AEGP_GetNextRQItem	做了		aegp/queue.rs:209		
@@ -614,7 +614,7 @@
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetReceiptWorld	做了		aegp/render.rs:583	有	
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_GetRenderedRegion	做了		aegp/render.rs	有	
 接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_IsRenderedFrameSufficient	做了		aegp/item_sound.rs:103	有	量过
-接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderNewItemSoundData	一半	画帧时不给	aegp/script.rs:562	有	
+接口函数	AEGP Render Suite	1 2 3 5 8	AEGP_RenderNewItemSoundData	一半	画帧时可取所在合成的混音，其他项目只在交互和空闲时可取	aegp/script.rs:586	有	
 接口函数	AEGP Render Suite	2 3 5 8	AEGP_GetCurrentTimestamp	做了		aegp/pictures.rs:385	有	量过
 接口函数	AEGP Render Suite	2 3 5 8	AEGP_HasItemChangedSinceTimestamp	做了		aegp/pictures.rs:369	有	量过
 接口函数	AEGP Render Suite	2 3 5 8	AEGP_IsItemWorthwhileToRender	做了		aegp/render.rs:903	有	量过
@@ -733,9 +733,9 @@
 接口函数	AEGP World Suite	3	AEGP_GetBaseAddr32	做了				
 接口函数	PF AE Adv App Suite	1 2	PF_SetProjectDirty	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:18		
 接口函数	PF AE Adv App Suite	1 2	PF_SaveProject	一半	报错；AE 存盘	aegp/adv_app.rs:23		
-接口函数	PF AE Adv App Suite	1 2	PF_SaveBackgroundState	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34		
-接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34		
-接口函数	PF AE Adv App Suite	1 2	PF_RestoreBackgroundState	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34		
+接口函数	PF AE Adv App Suite	1 2	PF_SaveBackgroundState	一半	交互时按线程保存前台窗口，支持嵌套。没有可见宿主时保留兼容答复并记名	aegp/adv_app/focus.rs:22	有	
+接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	一半	请求系统激活 BAE。系统拒绝或没有可见宿主时保留兼容答复并记名	aegp/adv_app/focus.rs:39	有	
+接口函数	PF AE Adv App Suite	1 2	PF_RestoreBackgroundState	一半	只在本次请求激活的宿主仍在前台时交还焦点，用户已切换或窗口已关闭时不动	aegp/adv_app/focus.rs:62	有	
 接口函数	PF AE Adv App Suite	1 2	PF_RefreshAllWindows	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:40		
 接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:47		
 接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawColor	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:51		
@@ -746,7 +746,7 @@
 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStepActiveItem	做了		host.rs:693		
 接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	做了		host.rs:714		
 接口函数	PF AE Adv Item Suite	1	PF_ForceRerender	做了		host.rs:718		
-接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	和 AE 不同	永远答“开着”	host.rs:727	有	
+接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	一半	自绘事件按当前效果实例的开关回答。没有事件或上下文不符时沿用启用	host.rs:832	有	
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimeActiveItem	做了		aegp/times.rs:117	有	量过
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTime	做了		aegp/times.rs:134	有	量过
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimePlus	做了		aegp/times.rs:147	有	量过

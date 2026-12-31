@@ -206,6 +206,12 @@ pub(super) struct Drawn {
     bytes: Vec<u8>,
 }
 
+/// Frame options belong to items. A layer request specifies its effect limit instead.
+pub(super) enum Settings {
+    Layer(Option<u32>),
+    Item { draft: bool, guides: bool },
+}
+
 /// Has BAE draw `of` (an ExtendScript expression of a comp, of footage, or of a layer, which
 /// is drawn in its own space with its masks and its first `effects` effects) at `time`: every
 /// `every`th pixel, for a world of `format`.
@@ -214,7 +220,7 @@ pub(super) fn drawn(
     time: f64,
     every: ae::A_short,
     format: u32,
-    effects: Option<u32>,
+    settings: Settings,
 ) -> Result<Drawn, E> {
     static NUMBER: AtomicU32 = AtomicU32::new(0);
     let refused = || crate::gaps::refused(ae::A_Err_GENERIC as E);
@@ -224,10 +230,15 @@ pub(super) fn drawn(
         std::process::id(),
         NUMBER.fetch_add(1, Ordering::Relaxed)
     ));
-    let effects = effects.map_or(String::new(), |n| format!(", {n}"));
+    let options = match settings {
+        Settings::Layer(effects) => effects.map_or(String::new(), |n| format!(", {n}")),
+        Settings::Item { draft, guides } => {
+            format!(", undefined, {{draft:{draft},guides:{guides}}}")
+        }
+    };
     let source = format!(
         "(function () {{ var o = {of}; if (!o || !o.__frame) return ''; \
-         return o.__frame({time}, {}, {bits}, {}{effects}).join(' '); }})()",
+         return o.__frame({time}, {}, {bits}, {}{options}).join(' '); }})()",
         every.max(1),
         idle::quoted(&file.to_string_lossy())
     );
@@ -384,7 +395,11 @@ pub(super) unsafe extern "C" fn render(
             bytes,
         }
     } else {
-        match drawn(&idle::comp_expr(asked.item), time, every, format, None) {
+        let settings = Settings::Item {
+            draft: asked.quality == ae::AEGP_ItemQuality_DRAFT as ae::AEGP_ItemQuality,
+            guides: asked.guides != 0,
+        };
+        match drawn(&idle::comp_expr(asked.item), time, every, format, settings) {
             Ok(picture) => picture,
             Err(e) => return e,
         }

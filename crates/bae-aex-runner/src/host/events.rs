@@ -294,6 +294,9 @@ impl Module {
         flat: &mut bool,
         finish: impl FnOnce(),
     ) -> Result<DialogResult, Error> {
+        if let Some(session) = call.dialog.as_mut() {
+            session.context = (&raw mut editor.context.pointer) as usize;
+        }
         let mut data = self.frame_in_data(call, when);
         let frame = call.frame.as_mut().unwrap();
         let control = |d: &&ae::PF_ParamDef| d.ui_flags & OWN_CONTROL != 0;

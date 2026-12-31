@@ -801,10 +801,11 @@
   // every `every`th pixel, to a file. Its width and height, and where a layer's begins: a
   // layer is drawn in its own space, with its masks and its first `effects` effects.
   function frame(of) {
-    return function (time, every, bits, path, effects) {
+    return function (time, every, bits, path, effects, switches) {
       var args = of(this);
       args.time = time; args.every = every; args.bits = bits; args.path = path;
       if (effects !== undefined) args.effects = effects;
+      if (switches !== undefined) args.switches = switches;
       return host("framePixels", args);
     };
   }

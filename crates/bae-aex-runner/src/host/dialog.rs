@@ -31,6 +31,8 @@ impl Asks {
 /// Native editors may request frames on worker threads. Each checkout owns
 /// its pixels until check-in, even when multiple images are held at once.
 pub(crate) struct Session {
+    pub(super) disabled: bool,
+    pub(super) context: usize,
     controls: bae_aex_host::ipc::ParamControls,
     /// Actual, possibly interpolated data before an editor takes control.
     original: std::collections::BTreeMap<usize, Vec<u8>>,
@@ -46,6 +48,8 @@ pub(crate) struct Session {
 impl Session {
     pub(crate) fn new(asks: Asks) -> Self {
         Self {
+            disabled: false,
+            context: 0,
             controls: Default::default(),
             original: Default::default(),
             streamed: Default::default(),
@@ -127,6 +131,11 @@ pub(crate) unsafe extern "C" fn main_hwnd(out: *mut c_void) -> ae::A_Err {
     unsafe { get_platform_data(std::ptr::null_mut(), ae::PF_PlatData_MAIN_WND as _, out) }
 }
 
+/// Only UI runners have a host application to activate. Remember the original
+/// parent before loading a plug-in, not whoever adopts an orphaned process.
+#[cfg(target_os = "macos")]
+pub(crate) static HOST_APP: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+
 /// An application that can show windows, without an icon in the Dock.
 #[cfg(target_os = "macos")]
 pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
@@ -136,6 +145,7 @@ pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
     // SAFETY: serve() runs on the process main thread. AppKit owns the
     // shared application.
     unsafe {
+        HOST_APP.get_or_init(|| libc::getppid());
         let app = msg_send![class!(NSApplication), sharedApplication];
         let _: bool = msg_send![app, setActivationPolicy: 1isize];
         app
@@ -428,6 +438,7 @@ impl Module {
         frame.input.data = std::ptr::null_mut();
         frame.output.data = std::ptr::null_mut();
         let mut session = Session::new(asks);
+        session.disabled = dialog.disabled;
         for (i, def) in frame.defs.iter_mut().enumerate() {
             // The same union holds the disk id during PARAMS_SETUP only.
             def.uu.change_flags = 0;
