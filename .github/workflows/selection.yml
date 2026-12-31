@@ -1,0 +1,52 @@
+name: Timeline marker drag and position reset
+on:
+  push:
+    branches: [tmp/marker-reset-0101-*]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev fonts-liberation
+          rustup show
+          cargo fmt -p bae-ui-motion --check
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+      - name: Time the unchanged timeline
+        run: |
+          set -euxo pipefail
+          m=crates/bae-ui-motion/src
+          git restore --source=13583afe38f -- "$m"
+          cat bench.rs >> "$m/timeline/tests/markers.rs"
+          cargo test --locked -p bae-ui-motion --lib -- marker_timeline_frame_cost --nocapture --test-threads=1 2>&1 |tee old.txt
+      - name: Validate menu edits and held mouse moves
+        run: |
+          set -euxo pipefail
+          m=crates/bae-ui-motion/src
+          git restore --source=HEAD -- "$m"
+          cat bench.rs >> "$m/timeline/tests/markers.rs"
+          cargo test --locked -p bae-ui-motion --lib -- reset_position_on_an_animated reset_one_transform layer_transform_commands_give_aes_values property_name_menu_matches_ae value_and_parent_column_right_click_menus marker_timeline_frame_cost marker_head_caption_and_tail dragging_a_marker_moves the_end_of_a_marker_is_dragged layer_marker_text_clears dragging_the_pale_source_bar live_update_tracks_bar_moves --test-threads=1 --nocapture 2>&1 |tee after.txt
+      - name: Lint the changed crate
+        if: always()
+        run: |
+          git restore --source=HEAD -- crates/bae-ui-motion/src
+          cargo clippy -p bae-ui-motion --all-targets --locked -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: green
+          path: |
+            old.txt
+            after.txt
+          retention-days: 3
