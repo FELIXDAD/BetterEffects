@@ -1,0 +1,69 @@
+name: Check keyboard zoom at the workbench
+on:
+  push:
+    branches: ['tmp/icons-names-size-keys']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("crates/bae-ui/src/workbench.rs")
+          s=p.read_text()
+          test="""
+              #[test]
+              fn probe_size_shortcuts() {
+                  let (kinds,presets,keymaps,actions)=registries();
+                  let mut wb=Workbench::with_registries(kinds,presets,keymaps,actions,WorkbenchState::default());
+                  let ctx=Context::default();
+                  crate::theme::apply(&ctx);
+                  let mods=Modifiers::CTRL | Modifiers::COMMAND;
+                  frame_in(&ctx,&mut wb,vec![]);
+                  for k in [Key::Plus,Key::Equals,Key::Minus,Key::Num0] {
+                      let z=ctx.zoom_factor();
+                      let sent=frame_mods(&ctx,&mut wb,mods,vec![key(k,mods)]);
+                      frame_in(&ctx,&mut wb,vec![]);
+                      eprintln!("PROBE Ctrl+{k:?} before={z} after={} sent={sent:?}",ctx.zoom_factor());
+                  }
+              }
+          """
+          pos=s.index('    #[test]\n    fn shortcuts_switch_workspaces_and_keymaps()')
+          p.write_text(s[:pos]+test+s[pos:])
+          PY
+          cat >> crates/bae-ui/src/settings/tests.rs <<'RUST'
+          #[test]
+          fn probe_size_bounds() {
+              for (w, height) in [(640.,400.),(853.,480.),(932.,600.),(1280.,720.),(1706.,920.)] {
+                  let ctx=crate::testing::ctx_with_fonts();
+                  let mut dialog=SettingsDialog::default();
+                  dialog.open(Some("appearance"),&Preferences::default());
+                  for _ in 0..4 {
+                      let mut out=ctx.run_ui(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,vec2(w,height))),..Default::default()},|ui| {dialog.show(ui.ctx());});
+                      out.textures_delta.clear();
+                      let ok=out.shapes.iter().find_map(|s| match &s.shape {egui::Shape::Rect(r) if r.fill==dialog::OK_FILL=>Some((r.rect,s.clip_rect.contains(r.rect.center()))),_=>None});
+                      eprintln!("PROBE window={w}x{height} OK={ok:?}");
+                  }
+              }
+          }
+          RUST
+          cargo test --locked -p bae-ui --lib probe_size_ -- --nocapture --test-threads=1
