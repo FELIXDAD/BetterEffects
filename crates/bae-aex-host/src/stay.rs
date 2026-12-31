@@ -112,8 +112,30 @@ impl Stays {
     }
 }
 
+/// A batch snapshot. The listener must not see the next project's settings.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct QueueTask {
+    /// Queue item ID.
+    pub id: u64,
+    /// Render settings as displayed in the queue.
+    pub settings: Vec<(String, String)>,
+    /// Enabled output modules, in render order.
+    pub outputs: Vec<QueueModule>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// Settings and warnings for one destination of a queued render.
+pub struct QueueModule {
+    /// Output settings as displayed in the queue.
+    pub settings: Vec<(String, String)>,
+    /// Path and file name templates at batch start.
+    pub properties: Vec<(String, String)>,
+    /// Warnings recorded so far.
+    pub warnings: Vec<String>,
+}
+
 /// Queue progress in order, as seen by a resident plug-in. Never sends frame pixels.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum QueueEvent {
     /// The snapshot taken at the beginning of a batch.
     Begin {
@@ -122,10 +144,19 @@ pub enum QueueEvent {
         /// Name of the project file when the user chose Render.
         project: String,
         /// Queued items in render order.
-        items: Vec<u64>,
+        items: Vec<QueueTask>,
     },
     /// A job in this batch began rendering.
     Started(u64),
+    /// A warning produced by one output module.
+    Warning {
+        /// Queue item ID.
+        item: u64,
+        /// Zero-based index among the job's enabled outputs.
+        module: usize,
+        /// Renderer message.
+        text: String,
+    },
     /// An update from the renderer. Progress updates can be coalesced.
     Frame {
         /// Queue item ID.
@@ -147,7 +178,7 @@ pub enum QueueEvent {
 }
 
 /// Final state of one queue item.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum End {
     /// Rendered successfully.
     Done,

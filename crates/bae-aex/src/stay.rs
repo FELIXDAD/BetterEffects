@@ -19,7 +19,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
-pub use bae_aex_host::stay::{End, Listener, QueueEvent};
+pub use bae_aex_host::stay::{End, Listener, QueueEvent, QueueModule, QueueTask};
 pub use bae_aex_host::stay::{Keys, MenuCommand};
 use bae_aex_host::stay::{Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};

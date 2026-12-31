@@ -2272,6 +2272,7 @@ fn write_failure(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn render_job(
     renderer: &mut Renderer,
     evaluator: &mut AnimEvaluator,
@@ -2279,6 +2280,26 @@ pub(crate) fn render_job(
     job: &Job,
     progress: &mut dyn FnMut(usize, usize),
     preview: Option<&bae_render::export::ExportPreview<'_>>,
+) -> Result<ItemStatus, RenderError> {
+    render_watched(
+        renderer,
+        evaluator,
+        stage,
+        job,
+        progress,
+        preview,
+        &|_, _| {},
+    )
+}
+
+fn render_watched(
+    renderer: &mut Renderer,
+    evaluator: &mut AnimEvaluator,
+    stage: &Stage,
+    job: &Job,
+    progress: &mut dyn FnMut(usize, usize),
+    preview: Option<&bae_render::export::ExportPreview<'_>>,
+    warning: &dyn Fn(usize, &str),
 ) -> Result<ItemStatus, RenderError> {
     let started = Instant::now();
     evaluator.set_proxy_use(job.proxy_use);
@@ -2362,7 +2383,11 @@ pub(crate) fn render_job(
     let gpu_failed = AtomicBool::new(false);
     progress(0, total);
     let per_output = times.len();
-    for (path, mut settings) in destinations {
+    let common = warnings.len();
+    for (module, (path, mut settings)) in destinations.into_iter().enumerate() {
+        for text in &warnings[..common] {
+            warning(module, text);
+        }
         // Preferences > Output: sequences split into folders of N files.
         let segment = job
             .sequence_files_per_folder
@@ -2471,6 +2496,7 @@ pub(crate) fn render_job(
                 done += report.frames.len();
                 files += report.stats.files;
                 for w in report_warnings(stage, &report) {
+                    warning(module, &w);
                     if !warnings.contains(&w) {
                         warnings.push(w);
                     }
@@ -3104,10 +3130,46 @@ pub(crate) fn run_worker(
     if !listeners.is_empty() {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let q = queue.lock();
+        let batch: std::collections::HashSet<_> = q.batch.iter().copied().collect();
         notify(QueueEvent::Begin {
             session: NEXT.fetch_add(1, Ordering::Relaxed),
             project: q.monitor_project.clone(),
-            items: q.batch.clone(),
+            items: q
+                .items
+                .iter()
+                .filter(|item| batch.contains(&item.id))
+                .map(|item| {
+                    let settings = |rows: Vec<(&str, String)>| {
+                        rows.into_iter()
+                            .map(|(key, value)| (key.trim_end_matches(':').to_owned(), value))
+                            .collect::<Vec<_>>()
+                    };
+                    stay::QueueTask {
+                        id: item.id,
+                        settings: settings(render_summary(item)),
+                        outputs: item
+                            .outputs
+                            .iter()
+                            .filter(|output| output.available())
+                            .map(|output| stay::QueueModule {
+                                settings: settings(output_summary(output)),
+                                properties: vec![
+                                    ("Full Flat Path".into(), output.output.clone()),
+                                    (
+                                        "File Name".into(),
+                                        Path::new(&output.output)
+                                            .file_name()
+                                            .unwrap_or_default()
+                                            .to_string_lossy()
+                                            .into_owned(),
+                                    ),
+                                ],
+                                warnings: Vec::new(),
+                            })
+                            .collect(),
+                    }
+                })
+                .collect(),
         });
     }
     report(RenderEvent::Progress(0));
@@ -3221,13 +3283,18 @@ pub(crate) fn run_worker(
                         tr("Another item of this render just wrote “{file}”. Choose another file name.")
                             .replace("{file}", &taken.path.display().to_string()),
                     )),
-                    None => render_job(
+                    None => render_watched(
                         &mut renderer,
                         &mut evaluator,
                         stage,
                         &job,
                         &mut progress,
                         preview,
+                        &|module, text| {
+                            if !listeners.is_empty() {
+                                notify(QueueEvent::Warning {item: job.id,module,text: text.to_owned()});
+                            }
+                        },
                     ),
                 };
                 if result.is_ok() {

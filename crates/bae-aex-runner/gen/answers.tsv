@@ -123,9 +123,21 @@ AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完了就画，画好叫它；不是另外同时画
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	当场画好再给，不是先给旧的
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	当场画好再给，不是先给旧的
-AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	常驻通用插件启动时登记。队列按批次发开始、任务、进度、完成和结束通知，未接日志
+AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	常驻通用插件启动时登记。按批次发开始、任务、输出进度、告警、完成和结束通知
 AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按插件和用户数据撤销，不影响其他监听器
 AEGP RenderQueue Monitor Suite	AEGP_GetProjectName	part	本批次启动时的工程文件名，未保存时是空串
 AEGP RenderQueue Monitor Suite	AEGP_GetAppVersion	part	提供实际宿主版本
 AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItems	part	本批次排队的任务数，后加入的留到下一批
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemID	part	以本批次原始顺序查队列任务号
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemRenderSettings	part	当前批次保留的渲染摘要条数
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemRenderSetting	part	读取本批次渲染设置摘要，键和值各给独立的 UTF-16 句柄
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModules	part	当前任务实际输出模块数
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleSettings	part	指定输出模块的设置摘要条数
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleSetting	part	当前批次中的输出模块设置摘要
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleWarnings	part	指定输出模块已经报告的不同告警数
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleWarning	part	只读指定输出模块的告警，其他模块独立
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemFrameProperties	part	进度通知中可查当前进度和总帧数
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameProperty	part	当前进度和总帧数来自输出队列，跳过已有输出时可跳号
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleProperties	part	指定模块的文件属性条数
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleProperty	part	本批次输出模板的完整路径和文件名
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameThumbnail	none	未证实 AE 返回的图像格式及实际插件需求，调用报错并清空输出
