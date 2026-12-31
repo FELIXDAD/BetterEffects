@@ -148,7 +148,18 @@ fn draw_list(
     context: &FrameContext,
 ) -> Result<Vec<u8>, RunnerError> {
     let (width, height) = (16, 4);
-    let frame = Frame {
+    let frame = sample_frame(width, height);
+    let at = FrameTime {
+        time: 0,
+        step: 1,
+        scale: 30,
+    };
+    let drawn = runner.render(1, at, values, frame, input, &[], layers, context)?;
+    Ok(drawn.to_vec())
+}
+
+fn sample_frame(width: u32, height: u32) -> Frame {
+    Frame {
         width,
         height,
         origin: [0, 0],
@@ -174,14 +185,7 @@ fn draw_list(
             id: 1,
         },
         linear: false,
-    };
-    let at = FrameTime {
-        time: 0,
-        step: 1,
-        scale: 30,
-    };
-    let drawn = runner.render(1, at, values, frame, input, &[], layers, context)?;
-    Ok(drawn.to_vec())
+    }
 }
 
 /// A plug-in polling abort can stop a stale preview without losing its process.
@@ -581,7 +585,7 @@ fn what_suites_nobody_has_cost() {
 /// PF_GetLayerChannelTypedRefAndDesc followed by PF_CheckoutLayerChannel and
 /// PF_CheckinLayerChannel. Verify both PF_ChannelDesc and all PF_ChannelChunk fields.
 #[test]
-fn examiner_reads_exr_channels() {
+fn examiner_reads_exr_channels_like_ae_26_2_1() {
     use bae_aex_host::ipc::{Footage, LayerFacts, SourceItem};
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -652,29 +656,49 @@ fn examiner_reads_exr_channels() {
         &FrameContext::default(),
     )
     .unwrap();
-    let log = std::fs::read_to_string(dir.join("answers.tsv")).unwrap();
-    let got = |name: &str, value: &str| {
-        assert!(
-            log.contains(&format!("\t{name}\tSMART_RENDER 81 0.000\t0\t{value}\n")),
-            "{name}: {log}"
-        );
+    // The second AE trace used a 17 x 5 source at half resolution, three
+    // frames into a 24 fps comp. Distinguish frame rounding from truncation.
+    let mut odd = layer.clone();
+    let item = odd.facts.as_mut().unwrap().source.as_mut().unwrap();
+    item.size = [17, 5];
+    let footage = item.footage.as_mut().unwrap();
+    let file = dir.join("channels-odd.exr");
+    footage.file = file.to_string_lossy().into_owned();
+    footage.exr.as_mut().unwrap().file = file;
+    let mut frame = sample_frame(9, 3);
+    frame.scale = 0.5;
+    frame.layer.bounds = [0., 0., 17., 5.];
+    let at = FrameTime {
+        time: 3,
+        step: 1,
+        scale: 24,
     };
-    got("type DPTH", "1 1");
-    got("type NRML", "1 3");
-    got("type MTVR", "1 2");
-    got("type OBID", "1 1");
-    got("type BAE?", "0 0");
-    got("checkout Z", "16 4 1 64 true [1110048768]");
-    got("checkout ObjectID", "16 4 1 64 true [16777217]");
-    got(
-        "checkout Normal",
-        "16 4 3 192 true [1056964608, 3204448256, 0]",
-    );
-    got(
-        "checkout Motion",
-        "16 4 2 128 true [1073741824, 3212836864]",
-    );
-    got("checkin Z", "");
+    runner
+        .render(
+            1,
+            at,
+            &values,
+            frame,
+            &[0; 9 * 3 * 4],
+            &[],
+            &CompList::new(vec![odd], 0.125),
+            &FrameContext::default(),
+        )
+        .unwrap();
+
+    // Blank out values on check-in have no trailing tab in the text fixture.
+    // Escape the unset fourcc fields for the one-past-end index.
+    let log = std::fs::read_to_string(dir.join("answers.tsv")).unwrap();
+    let ae = include_str!("examiner/exr-26.2.1.tsv");
+    let got: Vec<_> = log
+        .lines()
+        .filter(|s| s.starts_with("PF AE Channel Suite\t"))
+        .map(|s| s.trim_end().replace('\0', r"\0"))
+        .collect();
+    assert_eq!(got.len(), ae.lines().count(), "{log}");
+    for (row, want) in got.iter().zip(ae.lines()) {
+        assert_eq!(row, want);
+    }
     // A remapped sequence for which the renderer supplied no resolved frame.
     // Handing out its first member here silently pairs a different depth with RGB.
     std::fs::write(dir.join("answers.tsv"), []).unwrap();
