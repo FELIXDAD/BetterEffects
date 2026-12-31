@@ -78,8 +78,11 @@ unsafe fn inspect(m: &ae::AEGP_MemorySuite1, h: Mem, text: bool) -> String {
                 );
                 if text {
                     let utf: Vec<_> = b
-                        .chunks_exact(2)
-                        .map(|p| u16::from_ne_bytes([p[0], p[1]]))
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .copied()
+                        .map(u16::from_ne_bytes)
                         .take_while(|v| *v != 0)
                         .collect();
                     let value = String::from_utf16_lossy(&utf);
@@ -100,7 +103,7 @@ macro_rules! ask {
     ($r:ident, $name:ident, $when:expr, ($($v:expr),*), $result:expr) => {{
         log::at(stringify!($name));
         let code = $r.$name.unwrap()($($v),*);
-        log::note(stringify!($name), "queue", $when, code, &$result);
+        log::note(stringify!($name), "queue", $when, code, ($result).as_ref());
         code
     }};
 }
@@ -290,18 +293,12 @@ pub unsafe extern "C" fn GeneralMain(
                 AEGP_RegisterListener,
                 "start",
                 (id, token(), &EVENTS),
-                String::new()
+                ""
             );
             if e != 0 {
                 return e;
             }
-            let e = ask!(
-                r,
-                AEGP_DeregisterListener,
-                "start",
-                (id, token()),
-                String::new()
-            );
+            let e = ask!(r, AEGP_DeregisterListener, "start", (id, token()), "");
             if e != 0 {
                 return e;
             }
@@ -310,7 +307,7 @@ pub unsafe extern "C" fn GeneralMain(
                 AEGP_RegisterListener,
                 "again",
                 (id, token(), &EVENTS),
-                String::new()
+                ""
             )
         })
     }
