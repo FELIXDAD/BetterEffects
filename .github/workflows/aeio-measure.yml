@@ -1,0 +1,59 @@
+name: AEIO measured output windows
+on: { push: { branches: ['tmp/aeio-measured-windows-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  windows:
+    runs-on: windows-latest
+    env: { WGPU_BACKEND: dx12, WGPU_DX12_COMPILER: fxc }
+    timeout-minutes: 120
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - name: Verify the native plug-in and renderer
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+
+          export BAE_REQUIRE_GPU=1
+          mkdir -p "$RUNNER_TEMP/kit" "$RUNNER_TEMP/writer"
+          export BAE_AEX_RUNNER="$(cygpath -aw target/debug/bae-aex-runner.exe)" BAE_AEX_TEST_WRITER="$(cygpath -aw "$RUNNER_TEMP/writer/aeio_reader.aex")" BAE_EXAMINER="$(cygpath -aw "$RUNNER_TEMP/kit")"
+          printf '%s\n' 'mod install;' '#[test]' 'fn install_writer_reader() {' '    let path = std::path::PathBuf::from(std::env::var_os("BAE_AEX_TEST_WRITER").unwrap());' '    assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some("WriterMain")),path);' '}' > crates/bae-aex-runner/tests/aeio_writer_fixture.rs
+          prod=(crates/bae-aex-host/src/ipc.rs crates/bae-aex-runner/src/aegp/output.rs crates/bae-aex-runner/src/aeio/writer.rs crates/bae-aex-runner/src/main.rs crates/bae-aex/src/writer.rs crates/bae-media/src/movie_file.rs crates/bae-media/src/pcm.rs crates/bae-render/src/export.rs crates/bae-render/src/export/audio_blocks.rs crates/bae-ui-motion/src/render_queue.rs)
+          
+          function run_fixture() {
+            local where="$RUNNER_TEMP/kit/$1"
+            mkdir -p "$where"
+            export BAE_EXAMINER=$(cygpath -aw "$where")
+            cargo test --locked -p bae-aex --lib "$2" -- --ignored --nocapture --test-threads=1
+          }
+          function expect_old_failure() {
+            local logfile="$RUNNER_TEMP/kit/$1.log"
+            if run_fixture "$1" "$2" > "$logfile" 2>&1; then echo Unexpected old success; exit 1; fi
+            tail -20 "$logfile"
+            grep -q 'panicked at .*writer.tests.rs' "$logfile"
+            grep -q "$3" "$logfile"
+          }
+          git restore --source HEAD^2 --worktree -- "${prod[@]}"
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner
+          cargo test --locked -p bae-aex-runner --test aeio_writer_fixture -- --nocapture
+          expect_old_failure before-sound b3ow_accepts_the_layout 'changed the PCM layout'
+          expect_old_failure before-alpha b3ow_measured_rgb 'Opaque'
+          git restore --source HEAD --worktree -- "${prod[@]}"
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner
+          run_fixture sound b3ow_accepts_the_layout 2>&1 | tee "$RUNNER_TEMP/kit/sound.log"
+          run_fixture alpha b3ow_measured_rgb 2>&1 | tee "$RUNNER_TEMP/kit/alpha.log"
+          grep -q '1 passed; 0 failed' "$RUNNER_TEMP/kit/sound.log"
+          grep -q '1 passed; 0 failed' "$RUNNER_TEMP/kit/alpha.log"
+          cargo test --locked -p bae-media --lib negotiated_integer_bytes_cover_signed_and_unsigned_extremes
+          cargo test --locked -p bae-render --features media --lib movie_audio_matches_the_observed_one_second_blocks
+          cargo clippy --locked -p bae-aex -p bae-aex-host -p bae-media -p bae-render -p bae-ui-motion  --lib --tests --keep-going --no-deps -- -D warnings
+          cargo clippy --locked -p bae-aex-runner --all-targets --no-deps -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: measured-windows
+          path: ${{ runner.temp }}/kit/*
+          retention-days: 7
