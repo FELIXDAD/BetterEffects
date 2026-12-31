@@ -9,7 +9,7 @@ use super::{
 use crate::{Error, Interchange};
 use std::collections::HashSet;
 
-pub(crate) const ATTR: &str = "ae:renderQueue";
+pub(crate) const ATTR: &str = bae_model::project::AE_RENDER_QUEUE;
 
 pub(super) fn in_body(bytes: &[u8]) -> Option<&[u8]> {
     Raw(bytes)

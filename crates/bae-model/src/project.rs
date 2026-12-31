@@ -52,8 +52,6 @@ pub fn audio_rate(stage: &Stage) -> u32 {
 
 mod container;
 mod contents;
-mod private_queue;
-pub(crate) use private_queue::{LocalQueue, new as local_queue};
 mod tail;
 
 pub use container::{CopyProgress, ProjectDocs, file_id, project_zip, tidy};
@@ -172,6 +170,9 @@ fn io_err(path: &Path) -> impl FnOnce(io::Error) -> ProjectError + '_ {
         source,
     }
 }
+
+/// Opaque render queue from an AE file, outside the shared documents.
+pub const AE_RENDER_QUEUE: &str = "ae:renderQueue";
 
 /// `project.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -348,7 +349,7 @@ impl Project {
         manifest.layer_stack = stage.layer_stack().to_vec();
         ProjectContents {
             manifest,
-            ae_queue: stage.ae_queue.clone(),
+            ae_queue: stage.ae_queue().cloned(),
             layers: stage
                 .sublayers()
                 .map(|l| (l.id().clone(), l.doc().clone()))
@@ -748,7 +749,14 @@ fn open_inner(
         skipped,
         unfinished,
     };
-    project.stage.ae_queue = private_queue::read(&project.manifest);
+    // Avoid copying the encoded string on each UI snapshot. Unrecognized
+    // fields, including a future encoding, stay in the manifest untouched.
+    if let Some(Json::String(encoded)) = project.manifest.extra.get(AE_RENDER_QUEUE)
+        && let Ok(bytes) = crate::base64_bytes::decode(encoded)
+    {
+        project.stage.attach_ae_queue(Some(bytes.into()));
+        project.manifest.extra.remove(AE_RENDER_QUEUE);
+    }
     restore_white_mattes(&mut project.stage);
     if options.load_references && chain.len() < MAX_PROJECT_DEPTH {
         chain.push(fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));

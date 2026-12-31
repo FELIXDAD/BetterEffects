@@ -164,6 +164,67 @@ fn queue_paths_never_enter_a_snapshot_or_an_update() {
 }
 
 #[test]
+fn original_queue_travels_in_the_manifest_and_old_shared_queues_migrate_on_save() {
+    use bae_model::{AuthorId, Op, PrimPath, PrimType, Specifier, project::AE_RENDER_QUEUE};
+
+    let (file, queue) = fixture(&[25, 13]);
+    let doc = aep::read_aep(&file, "queue.aep").unwrap();
+    for legacy in [false, true] {
+        let mut project = Project::new();
+        open_document_into(&doc, Path::new("queue.aep"), &mut project.stage, &NONE).unwrap();
+        let path = PrimPath::new("/project").unwrap();
+        if legacy {
+            project.stage.attach_ae_queue(None);
+            project
+                .stage
+                .transact(&AuthorId::system(), "Old project", |tx| {
+                    if tx.stage().prim(&path).is_none() {
+                        tx.apply(Op::CreatePrim {
+                            path: path.clone(),
+                            specifier: Specifier::Def,
+                            prim_type: Some(PrimType::PROJECT),
+                            index: None,
+                        })?;
+                    }
+                    tx.apply(Op::SetValue {
+                        path: path.clone(),
+                        attr: AE_RENDER_QUEUE.into(),
+                        value: Some(Value::Bytes(queue.clone().into())),
+                    })
+                })
+                .unwrap();
+        }
+        let here = tempfile::tempdir().unwrap();
+        let there = tempfile::tempdir().unwrap();
+        let single = here.path().join("queue.bae");
+        let folder = here.path().join("folder.bae");
+        let copy = there.path().join("copy.bae");
+        project.save_as(&single).unwrap();
+        project.save_as_folder(&folder).unwrap();
+        drop(project);
+        std::fs::copy(single, &copy).unwrap();
+        let file = std::fs::File::open(&copy).unwrap();
+        let mut zip = bae_model::project::project_zip(&file, &copy).unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_reader(zip.by_name("project.json").unwrap()).unwrap();
+        assert_eq!(
+            raw[AE_RENDER_QUEUE],
+            bae_model::base64_bytes::encode(&queue)
+        );
+        for path_on_disk in [&copy, &folder] {
+            let reopened = Project::open(path_on_disk).unwrap();
+            let shared = reopened
+                .stage
+                .prim(&path)
+                .is_some_and(|p| p.value(AE_RENDER_QUEUE).is_some());
+            assert_eq!(shared, legacy);
+            let restored = export::export(&reopened.stage, &Default::default());
+            assert_kept(&aep::encode(&restored, &NONE).unwrap(), &queue);
+        }
+    }
+}
+
+#[test]
 fn importing_items_does_not_replace_the_project_queue() {
     let (file, _) = fixture(&[25]);
     let doc = aep::read_aep(&file, "import.aep").unwrap();

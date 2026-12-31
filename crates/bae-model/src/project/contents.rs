@@ -137,7 +137,7 @@ impl Saved {
 #[derive(Clone, Debug)]
 pub struct ProjectContents {
     pub(super) manifest: ProjectManifest,
-    pub(super) ae_queue: Option<super::LocalQueue>,
+    pub(super) ae_queue: Option<crate::Bytes>,
     pub(super) layers: Vec<(SublayerId, LoroDoc)>,
     pub(super) skipped: Vec<SublayerId>,
     pub(super) origin: Option<Origin>,
@@ -152,6 +152,17 @@ pub struct ProjectContents {
 }
 
 impl ProjectContents {
+    // Encode only on the writer. The .bae container deflates project.json
+    // together with the other project data. No separate cache or sidecar.
+    fn include_queue(&self, manifest: &mut ProjectManifest) {
+        if let Some(queue) = &self.ae_queue {
+            manifest
+                .extra
+                .entry(super::AE_RENDER_QUEUE)
+                .or_insert_with(|| crate::base64_bytes::encode(queue).into());
+        }
+    }
+
     /// Write these too. Without it the ones in the project's file stay as
     /// they are (they could not be read, or the writer does not know them).
     #[must_use]
@@ -428,7 +439,7 @@ impl ProjectContents {
         job: WriteJob<'_>,
     ) -> Result<WrittenContainer, ProjectError> {
         let mut manifest = self.manifest.clone();
-        super::private_queue::save(&mut manifest, self.ae_queue.as_ref())?;
+        self.include_queue(&mut manifest);
         manifest.layer_stack = theirs.stack(&manifest.layer_stack);
         let written: Vec<&SublayerId> = self.layers.iter().map(|(id, _)| id).collect();
         // A skipped sublayer's snapshot is an entry of its own: kept as it is
@@ -571,7 +582,7 @@ impl ProjectContents {
         fault_point()?;
         let json = if self.ae_queue.is_some() {
             let mut manifest = self.manifest.clone();
-            super::private_queue::save(&mut manifest, self.ae_queue.as_ref())?;
+            self.include_queue(&mut manifest);
             serde_json::to_vec_pretty(&manifest)
         } else {
             serde_json::to_vec_pretty(&self.manifest)

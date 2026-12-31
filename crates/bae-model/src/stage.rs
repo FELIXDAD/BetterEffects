@@ -103,9 +103,9 @@ const JOURNAL_CHANGES: usize = 4096;
 /// strongest sublayer with an opinion wins. A prim exists on the stage when at least
 /// one sublayer has a `def` spec for it and its parent exists.
 pub struct Stage {
-    // Opaque local source data. Never make this an op, not even followed
+    // Opaque file data. Never make this an op, not even followed
     // by a deletion: the original op would remain in the shared history.
-    pub(crate) ae_queue: Option<crate::project::LocalQueue>,
+    ae_queue: Option<crate::Bytes>,
     instance_id: u64,
     revision: u64,
     changes: OnceLock<VecDeque<(u64, StageEvent)>>,
@@ -202,14 +202,22 @@ impl Stage {
         self.reader(false)
     }
 
-    /// Original AE output modules, including paths private to this computer.
+    /// Original AE output modules, including paths private to the file.
     pub fn ae_queue(&self) -> Option<&crate::Bytes> {
-        self.ae_queue.as_ref().map(|queue| &queue.bytes)
+        self.ae_queue.as_ref().or_else(|| {
+            // 0.2.14 kept the queue on the project prim. Carry it into the
+            // manifest on the next save, without rewriting shared history.
+            let project = self.prim(&PrimPath::new("/project").ok()?)?;
+            match project.value(crate::project::AE_RENDER_QUEUE)? {
+                Value::Bytes(bytes) => Some(bytes),
+                _ => None,
+            }
+        })
     }
 
     /// Attach local file data on open, outside the shared sublayer stack.
     pub fn attach_ae_queue(&mut self, data: Option<crate::Bytes>) {
-        self.ae_queue = data.map(crate::project::local_queue);
+        self.ae_queue = data;
     }
 
     fn reader(&self, aside: bool) -> Box<dyn FnOnce() -> Result<Self> + Send> {
