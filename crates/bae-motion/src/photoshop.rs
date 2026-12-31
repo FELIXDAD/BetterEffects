@@ -48,6 +48,8 @@ pub struct Params {
     pub ignore_styles: bool,
     pub fps: f64,
     pub duration: Option<Time>,
+    /// Length of the document and group compositions, independent of still footage.
+    pub comp_duration: Option<Time>,
     pub label: Option<i64>,
     pub folder_label: Option<i64>,
 }
@@ -113,6 +115,7 @@ impl Command for ImportPhotoshop {
                 .run(
                     tx,
                     CreateFolderParams {
+                        items: Vec::new(),
                         name: Some(format!("{stem} {}", crate::names::localized("Layers"))),
                         parent: Some(parent),
                         label: p.folder_label,
@@ -216,6 +219,7 @@ impl Command for ReloadPhotoshop {
             ignore_styles: false,
             fps: 0.0,
             duration: None,
+            comp_duration: None,
             label: None,
             folder_label: None,
         };
@@ -262,7 +266,7 @@ fn comp(
     [w, h]: [u32; 2],
 ) -> Result<PrimPath, CommandError> {
     let args = serde_json::from_value(
-        json!({"name":name,"width":w,"height":h,"parent":parent,"fps":p.fps,"duration":p.duration}),
+        json!({"name":name,"width":w,"height":h,"parent":parent,"fps":p.fps,"duration":p.comp_duration.or(p.duration)}),
     )
     .map_err(|e| fail(e.to_string()))?;
     Ok(CreateComp.run(tx, args)?.path)

@@ -41,8 +41,8 @@ pub fn installed() -> bool {
 }
 
 const MOVIES: &[&str] = &[
-    "mp4", "mov", "m4v", "qt", "3gp", "mkv", "avi", "webm", "wmv", "mxf", "mts", "m2ts", "ts",
-    "mpg", "mpeg", "vob", "m1v", "m2v", "flv", "dv", "dif", "h263", "263", "ogv",
+    "mp4", "mov", "m4v", "qt", "3gp", "mkv", "avi", "webm", "wmv", "mxf", "mts", "m2ts", "m2t",
+    "ts", "mpg", "mpeg", "vob", "m1v", "m2v", "flv", "dv", "dif", "h263", "263", "ogv",
 ];
 pub(crate) fn supports(path: &Path) -> bool {
     crate::audio::is_audio_file(path)

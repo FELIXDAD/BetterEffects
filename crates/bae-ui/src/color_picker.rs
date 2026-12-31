@@ -532,16 +532,10 @@ fn picker_body(ui: &mut Ui, id: Id, st: &mut PickerState, channel: &mut Channel)
         ui.add_space(10.0);
         // OK / Cancel stacked at the top right (Adobe picker layout).
         ui.vertical(|ui| {
-            let ok = egui::Button::new(egui::RichText::new(tr("OK")).color(color::TEXT_STRONG))
-                .fill(color::ACCENT_DIM)
-                .min_size(vec2(72.0, 22.0));
-            if ui.add(ok).clicked() {
+            if crate::dialog::pill_width(ui, tr("OK"), true, true, 72.0).clicked() {
                 out = Outcome::Ok;
             }
-            let cancel =
-                egui::Button::new(egui::RichText::new(tr("Cancel")).color(color::TEXT_STRONG))
-                    .min_size(vec2(72.0, 22.0));
-            if ui.add(cancel).clicked() {
+            if crate::dialog::pill_width(ui, tr("Cancel"), false, true, 72.0).clicked() {
                 out = Outcome::Cancel;
             }
         });

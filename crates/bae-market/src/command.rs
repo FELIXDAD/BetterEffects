@@ -12,12 +12,12 @@ use bae_i18n::tr;
 use bae_platform::AppDirs;
 use bae_platform::cli::{CliSubcommand, SubcommandContext};
 use bae_plugin::PluginManifest;
-use bae_plugin::locale::Locale;
+use bae_plugin::locale::{Locale, ZH};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use serde_json::{Map, Value};
 
-use crate::catalog::{Catalog, Listing};
+use crate::catalog::{Catalog, Listing, Shelf};
 use crate::github::Address;
 use crate::{Ask, Done, Installed, Level, Market, Origin, Problem, Source, Staged, Store};
 
@@ -164,6 +164,11 @@ const COMMANDS: &[(&str, &str, &[Argument])] = &[
                 "no-follow",
                 Takes::Flag,
                 "Do not have the market take later releases of that repository by itself",
+            ),
+            (
+                "shelf",
+                Takes::Text("KIND/CATEGORY,..."),
+                "Where it is listed, up to 4, the main place first (docs/plugins/market-kinds.md)",
             ),
         ],
     ),
@@ -801,11 +806,20 @@ fn release_entry(store: &Store, matches: &ArgMatches) -> Result<Answer, Problem>
     let market = matches.get_one::<PathBuf>("market").expect("has a default");
     let url = matches.get_one::<String>("url").map(String::as_str);
     let follow = !matches.get_flag("no-follow");
+    let shelves = matches.get_one::<String>("shelf");
+    let shelves = shelves.into_iter().flat_map(|all| all.split(','));
+    let shelves: Vec<Shelf> = shelves
+        .map(|shelf| match shelf.trim().split_once('/') {
+            Some((kind, category)) => Shelf::new(kind, Some(category)),
+            None => Shelf::new(shelf.trim(), None),
+        })
+        .collect();
     let entry = crate::enter(
         &staged,
         package,
         url,
         follow,
+        &shelves,
         market,
         &bae_platform::today(),
     )?;
@@ -828,17 +842,16 @@ fn release_entry(store: &Store, matches: &ArgMatches) -> Result<Answer, Problem>
 
 /// The name in the user's language.
 fn name(manifest: &PluginManifest, locale: &Locale) -> String {
-    let zh = (bae_i18n::lang() == bae_i18n::Lang::Zh).then(|| locale.get(&["plugin", "name"]));
-    zh.flatten().unwrap_or(&manifest.plugin.name).to_owned()
+    let theirs = locale.get(&["plugin", "name"]);
+    theirs.unwrap_or(&manifest.plugin.name).to_owned()
 }
 
 /// `Vignette 1.0.0, com.example.vignette`, what it is and by whom.
 fn summary(manifest: &PluginManifest, locale: &Locale) -> String {
     let p = &manifest.plugin;
     let mut text = format!("{} {} ({})", name(manifest, locale), p.version, p.id);
-    let zh =
-        (bae_i18n::lang() == bae_i18n::Lang::Zh).then(|| locale.get(&["plugin", "description"]));
-    let description = zh.flatten().unwrap_or(&p.description);
+    let theirs = locale.get(&["plugin", "description"]);
+    let description = theirs.unwrap_or(&p.description);
     if !description.is_empty() {
         text += &format!("\n{description}");
     }
@@ -891,9 +904,9 @@ fn describe(manifest: &PluginManifest, locale: &Locale) -> (String, Fields) {
         .with("id", p.id.as_str())
         .with("version", p.version.to_string())
         .with("name", p.name.as_str())
-        .with("name_zh", locale.get(&["plugin", "name"]))
+        .with("name_zh", locale.of(ZH, &["plugin", "name"]))
         .with("description", p.description.as_str())
-        .with("description_zh", locale.get(&["plugin", "description"]))
+        .with("description_zh", locale.of(ZH, &["plugin", "description"]))
         .with("authors", p.authors.clone())
         .with("license", p.license.clone())
         .with("homepage", p.homepage.clone())

@@ -226,7 +226,7 @@ fn registered(library: PathBuf) -> Result<PluginFile, Error> {
     let code = std::mem::ManuallyDrop::new(unsafe { open_library(&library) }?);
     let mut effects: Vec<PluginDescriptor> = Vec::new();
     let to = (&raw mut effects).cast();
-    let suites = (&raw const BASIC_SUITE).cast_mut();
+    let suites = suites();
     let (host, version) = (c"After Effects".as_ptr(), c"26.2".as_ptr());
     let [third, second, first] = binary::REGISTRATIONS;
     // SAFETY: the SDK's signatures of the functions (what the third says more comes last and
@@ -385,6 +385,25 @@ unsafe fn free_data(data: *mut c_void, size: usize) {
     }
 }
 
+/// The addresses of the master pointers, never the bytes they point to. A plug-in
+/// can pass a non-null value that was never a handle, even while rendering.
+fn live_handles(
+    h: ae::PF_Handle,
+) -> std::sync::MutexGuard<'static, std::collections::BTreeSet<usize>> {
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+    // Independent render threads need not take the same lock or write the
+    // same cache line. Mix in page bits for blocks with the same alignment.
+    #[repr(align(64))]
+    struct Group(Mutex<BTreeSet<usize>>);
+    static LIVE: [Group; 16] = [const { Group(Mutex::new(BTreeSet::new())) }; 16];
+    let address = h as usize;
+    LIVE[((address >> 4) ^ (address >> 12)) % LIVE.len()]
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Null when there is no room for it.
 fn new_handle(size: usize) -> ae::PF_Handle {
     let Some(data) = zeroed(size) else {
@@ -394,7 +413,9 @@ fn new_handle(size: usize) -> ae::PF_Handle {
         data: into_data(data),
         size,
     });
-    Box::into_raw(block).cast()
+    let h = Box::into_raw(block).cast();
+    live_handles(h).insert(h as usize);
+    h
 }
 
 /// # Safety
@@ -416,9 +437,9 @@ pub(crate) fn handle_with(bytes: &[u8]) -> ae::PF_Handle {
 }
 
 /// # Safety
-/// `h` is null or came from [`new_handle`] and is not used afterwards.
+/// If `h` is live, the caller has finished using it.
 pub(crate) unsafe fn dispose_handle(h: ae::PF_Handle) {
-    if h.is_null() {
+    if h.is_null() || !live_handles(h).remove(&(h as usize)) {
         return;
     }
     // SAFETY: `h` is a block from `new_handle`; its data is a boxed slice of
@@ -433,38 +454,121 @@ unsafe extern "C" fn host_new_handle(size: u64) -> ae::PF_Handle {
     new_handle(size as usize)
 }
 
+/// Keep the block live through the lookup and access. No plug-in code runs under the lock.
+fn with_handle<T>(h: ae::PF_Handle, use_block: impl FnOnce(&mut HandleBlock) -> T) -> Option<T> {
+    let live = live_handles(h);
+    if !live.contains(&(h as usize)) {
+        return None;
+    }
+    // SAFETY: the block belongs to this runner and cannot be disposed of or resized
+    // by another callback until this one returns.
+    unsafe { block(h) }.map(use_block)
+}
+
 unsafe extern "C" fn host_lock_handle(h: ae::PF_Handle) -> *mut c_void {
-    // SAFETY: plug-ins only pass handles we gave them.
-    unsafe { block(h) }.map_or(std::ptr::null_mut(), |b| b.data)
+    if h.is_null() {
+        return std::ptr::null_mut();
+    }
+    with_handle(h, |b| b.data).unwrap_or_else(|| plugin_pointer(h))
+}
+
+/// Some plug-ins supply their own pointer slot. Ask the OS to copy exactly
+/// one pointer without dereferencing an untrusted address in the runner.
+/// The plug-in owns the result and may change the slot between calls.
+#[cold]
+fn plugin_pointer(h: ae::PF_Handle) -> *mut c_void {
+    let mut data = std::ptr::null_mut::<c_void>();
+    let readable = read_pointer(h, &mut data);
+    crate::gaps::once(crate::gaps::Key::Handle(h as usize), || {
+        let state = if readable { "readable" } else { "unreadable" };
+        format!("plug-in handle {h:p} is {state}")
+    });
+    if readable { data } else { std::ptr::null_mut() }
+}
+
+#[cfg(windows)]
+fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
+    use windows_sys::Win32::System::{
+        Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess,
+    };
+    let size = std::mem::size_of_val(out);
+    let mut read = 0;
+    // SAFETY: the OS checks the source in this process. The destination
+    // holds exactly one pointer, and the byte count is writable.
+    let ok = unsafe {
+        ReadProcessMemory(
+            GetCurrentProcess(),
+            h.cast(),
+            std::ptr::from_mut(out).cast(),
+            size,
+            &mut read,
+        )
+    };
+    ok != 0 && read == size
+}
+
+#[cfg(target_os = "macos")]
+fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
+    unsafe extern "C" {
+        static mach_task_self_: u32;
+        fn mach_vm_read_overwrite(
+            task: u32,
+            address: u64,
+            size: u64,
+            dest: u64,
+            read: *mut u64,
+        ) -> i32;
+    }
+    let size = std::mem::size_of_val(out) as u64;
+    let mut read = 0;
+    // SAFETY: the kernel checks the source in our own task and copies at
+    // most one pointer into the live output slot.
+    let status = unsafe {
+        mach_vm_read_overwrite(
+            mach_task_self_,
+            h as u64,
+            size,
+            std::ptr::from_mut(out) as u64,
+            &mut read,
+        )
+    };
+    status == 0 && read == size
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn read_pointer(_: ae::PF_Handle, _: &mut *mut c_void) -> bool {
+    false
 }
 
 unsafe extern "C" fn host_unlock_handle(_: ae::PF_Handle) {}
 
 unsafe extern "C" fn host_dispose_handle(h: ae::PF_Handle) {
-    // SAFETY: plug-ins only pass handles we gave them, once.
+    // SAFETY: the plug-in has finished with the handle.
     unsafe { dispose_handle(h) }
 }
 
 unsafe extern "C" fn host_get_handle_size(h: ae::PF_Handle) -> u64 {
-    // SAFETY: plug-ins only pass handles we gave them.
-    unsafe { block(h) }.map_or(0, |b| b.size as u64)
+    with_handle(h, |b| b.size as u64).unwrap_or_default()
 }
 
 unsafe extern "C" fn host_resize_handle(size: u64, h: *mut ae::PF_Handle) -> ae::PF_Err {
-    // SAFETY: `h` points to a handle we gave the plug-in.
-    let Some(b) = (unsafe { h.as_ref() }).and_then(|h| unsafe { block(*h) }) else {
+    // SAFETY: the caller passes a handle slot or null. Check the value in that slot.
+    let Some(&h) = (unsafe { h.as_ref() }) else {
         return ae::PF_Err_INVALID_CALLBACK as ae::PF_Err;
     };
-    let Some(mut bytes) = zeroed(size as usize) else {
-        return ae::PF_Err_OUT_OF_MEMORY as ae::PF_Err;
-    };
-    let keep = b.size.min(bytes.len());
-    bytes[..keep].copy_from_slice(&b.bytes()[..keep]);
-    // SAFETY: its own data, which is replaced below.
-    unsafe { free_data(b.data, b.size) };
-    b.data = into_data(bytes);
-    b.size = size as usize;
-    ae::PF_Err_NONE as ae::PF_Err
+    with_handle(h, |b| {
+        let Some(mut bytes) = zeroed(size as usize) else {
+            return ae::PF_Err_OUT_OF_MEMORY as ae::PF_Err;
+        };
+        let keep = b.size.min(bytes.len());
+        bytes[..keep].copy_from_slice(&b.bytes()[..keep]);
+        // SAFETY: its own data, which is replaced below.
+        unsafe { free_data(b.data, b.size) };
+        b.data = into_data(bytes);
+        b.size = size as usize;
+        ae::PF_Err_NONE as ae::PF_Err
+    })
+    .unwrap_or(ae::PF_Err_INVALID_CALLBACK as ae::PF_Err)
 }
 
 static HANDLE_SUITE: ae::PF_HandleSuite1 = ae::PF_HandleSuite1 {
@@ -788,101 +892,101 @@ pub(crate) fn given(name: &[u8], version: i32) -> Option<*const c_void> {
         return None;
     }
     let found: Option<*const c_void> = match name {
-        n if n == ae::kSPBasicSuite => Some((&raw const BASIC_SUITE).cast()),
-        b"SP Suites Suite\0" => Some((&raw const crate::general::SUITES_SUITE).cast()),
-        n if n == ae::kPFHandleSuite => Some((&raw const HANDLE_SUITE).cast()),
+        n if n == ae::kSPBasicSuite => Some(suites().cast_const().cast()),
+        b"SP Suites Suite\0" => Some(padded_suite!(name, crate::general::SUITES_SUITE)),
+        n if n == ae::kPFHandleSuite => Some(padded_suite!(name, HANDLE_SUITE)),
         n if n == ae::kPFWorldSuite && version == ae::kPFWorldSuiteVersion1 as i32 => {
-            Some((&raw const WORLD_SUITE1).cast())
+            Some(padded_suite!(name, WORLD_SUITE1))
         }
         n if n == ae::kPFWorldSuite && version == ae::kPFWorldSuiteVersion2 as i32 => {
-            Some((&raw const WORLD_SUITE).cast())
+            Some(padded_suite!(name, WORLD_SUITE))
         }
         n if n == ae::kPFColorCallbacksSuite
             && version == ae::kPFColorCallbacksSuiteVersion1 as i32 =>
         {
-            Some((&raw const crate::color::COLOR_SUITE8).cast())
+            Some(padded_suite!(name, crate::color::COLOR_SUITE8))
         }
         n if n == ae::kPFColorCallbacks16Suite
             && version == ae::kPFColorCallbacks16SuiteVersion1 as i32 =>
         {
-            Some((&raw const crate::color::COLOR_SUITE16).cast())
+            Some(padded_suite!(name, crate::color::COLOR_SUITE16))
         }
         n if n == ae::kPFColorCallbacksFloatSuite
             && version == ae::kPFColorCallbacksFloatSuiteVersion1 as i32 =>
         {
-            Some((&raw const crate::color::COLOR_SUITE_FLOAT).cast())
+            Some(padded_suite!(name, crate::color::COLOR_SUITE_FLOAT))
         }
         n if n == ae::kPFPointParamSuite && version == ae::kPFPointParamSuiteVersion1 as i32 => {
-            Some((&raw const crate::param_utils::POINT_PARAM_SUITE1).cast())
+            Some(padded_suite!(name, crate::param_utils::POINT_PARAM_SUITE1))
         }
         n if n == ae::kPFAngleParamSuite && version == ae::kPFAngleParamSuiteVersion1 as i32 => {
-            Some((&raw const crate::param_utils::ANGLE_PARAM_SUITE1).cast())
+            Some(padded_suite!(name, crate::param_utils::ANGLE_PARAM_SUITE1))
         }
         n if n == ae::kPFAdvItemSuite && version == ae::kPFAdvItemSuiteVersion1 as i32 => {
-            Some((&raw const ADV_ITEM_SUITE1).cast())
+            Some(padded_suite!(name, ADV_ITEM_SUITE1))
         }
-        n if n == ae::kPFEffectUISuite => Some((&raw const EFFECT_UI_SUITE).cast()),
+        n if n == ae::kPFEffectUISuite => Some(padded_suite!(name, EFFECT_UI_SUITE)),
         n if n == ae::kPFPixelDataSuite && version == ae::kPFPixelDataSuiteVersion1 as i32 => {
-            Some((&raw const PIXEL_DATA_SUITE1).cast())
+            Some(padded_suite!(name, PIXEL_DATA_SUITE1))
         }
         n if n == ae::kPFPixelDataSuite && version == ae::kPFPixelDataSuiteVersion2 as i32 => {
-            Some((&raw const *PIXEL_DATA_SUITE2).cast())
+            Some(padded_suite!(name, *PIXEL_DATA_SUITE2))
         }
-        n if n == ae::kPFSampling8Suite => Some((&raw const SAMPLING8_SUITE).cast()),
-        n if n == ae::kPFSampling16Suite => Some((&raw const SAMPLING16_SUITE).cast()),
-        n if n == ae::kPFSamplingFloatSuite => Some((&raw const SAMPLING_FLOAT_SUITE).cast()),
-        n if n == ae::kPFWorldTransformSuite => Some((&raw const *WORLD_TRANSFORM_SUITE).cast()),
-        n if n == ae::kPFFillMatteSuite => Some((&raw const *FILL_MATTE_SUITE).cast()),
-        n if n == ae::kPFIterate8Suite => Some((&raw const *ITERATE8_SUITE).cast()),
-        n if n == ae::kPFIterate16Suite => Some((&raw const *ITERATE16_SUITE).cast()),
-        n if n == ae::kPFIterateFloatSuite => Some((&raw const *ITERATE_FLOAT_SUITE).cast()),
-        n if n == ae::kPFEffectSequenceDataSuite => Some((&raw const SEQUENCE_DATA_SUITE).cast()),
-        n if n == ae::kPFChannelSuite1 => Some((&raw const *CHANNEL_SUITE).cast()),
+        n if n == ae::kPFSampling8Suite => Some(padded_suite!(name, SAMPLING8_SUITE)),
+        n if n == ae::kPFSampling16Suite => Some(padded_suite!(name, SAMPLING16_SUITE)),
+        n if n == ae::kPFSamplingFloatSuite => Some(padded_suite!(name, SAMPLING_FLOAT_SUITE)),
+        n if n == ae::kPFWorldTransformSuite => Some(padded_suite!(name, *WORLD_TRANSFORM_SUITE)),
+        n if n == ae::kPFFillMatteSuite => Some(padded_suite!(name, *FILL_MATTE_SUITE)),
+        n if n == ae::kPFIterate8Suite => Some(padded_suite!(name, *ITERATE8_SUITE)),
+        n if n == ae::kPFIterate16Suite => Some(padded_suite!(name, *ITERATE16_SUITE)),
+        n if n == ae::kPFIterateFloatSuite => Some(padded_suite!(name, *ITERATE_FLOAT_SUITE)),
+        n if n == ae::kPFEffectSequenceDataSuite => Some(padded_suite!(name, SEQUENCE_DATA_SUITE)),
+        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, *CHANNEL_SUITE)),
         n if n == ae::kPFGPUDeviceSuite && version == ae::kPFGPUDeviceSuiteVersion1 as i32 => {
-            Some((&raw const crate::gpu::GPU_DEVICE_SUITE).cast())
+            Some(padded_suite!(name, crate::gpu::GPU_DEVICE_SUITE))
         }
         n if n == ae::kPFANSISuite && version == ae::kPFANSISuiteVersion1 as i32 => {
-            Some((&raw const ANSI_SUITE).cast())
+            Some(padded_suite!(name, ANSI_SUITE))
         }
-        n if n == ae::kPFANSISuite && version == 2 => Some((&raw const *ANSI_SUITE2).cast()),
+        n if n == ae::kPFANSISuite && version == 2 => Some(padded_suite!(name, *ANSI_SUITE2)),
         n if n == ae::kPFPathQuerySuite && version == ae::kPFPathQuerySuiteVersion1 as i32 => {
-            Some((&raw const crate::paths::PATH_QUERY_SUITE).cast())
+            Some(padded_suite!(name, crate::paths::PATH_QUERY_SUITE))
         }
         n if n == ae::kPFPathDataSuite && version == ae::kPFPathDataSuiteVersion1 as i32 => {
-            Some((&raw const crate::paths::PATH_DATA_SUITE).cast())
+            Some(padded_suite!(name, crate::paths::PATH_DATA_SUITE))
         }
         n if n == ae::kPF_MaskSuite && version == ae::kPF_MaskSuiteVersion1 as i32 => {
-            Some((&raw const crate::masking::MASK_SUITE).cast())
+            Some(padded_suite!(name, crate::masking::MASK_SUITE))
         }
         n if n == ae::kPFBatchSamplingSuite
             && version == ae::kPFBatchSamplingSuiteVersion1 as i32 =>
         {
-            Some((&raw const crate::paths::BATCH_SAMPLING_SUITE).cast())
+            Some(padded_suite!(name, crate::paths::BATCH_SAMPLING_SUITE))
         }
-        n if n == ae::kPFEffectCustomUISuite => Some((&raw const events::CUSTOM_UI_SUITE).cast()),
-        n if n == ae::kPFHelperSuite => Some((&raw const events::HELPER_SUITE).cast()),
-        n if n == ae::kPFHelperSuite2 => Some((&raw const events::HELPER_SUITE2).cast()),
+        n if n == ae::kPFEffectCustomUISuite => Some(padded_suite!(name, events::CUSTOM_UI_SUITE)),
+        n if n == ae::kPFHelperSuite => Some(padded_suite!(name, events::HELPER_SUITE)),
+        n if n == ae::kPFHelperSuite2 => Some(padded_suite!(name, events::HELPER_SUITE2)),
         n if n == ae::kPFEffectCustomUIOverlayThemeSuite => {
-            Some((&raw const crate::drawbot::OVERLAY_THEME_SUITE).cast())
+            Some(padded_suite!(name, crate::drawbot::OVERLAY_THEME_SUITE))
         }
-        n if n == ae::kDRAWBOT_DrawSuite => Some((&raw const crate::drawbot::DRAW_SUITE).cast()),
+        n if n == ae::kDRAWBOT_DrawSuite => Some(padded_suite!(name, crate::drawbot::DRAW_SUITE)),
         n if n == ae::kDRAWBOT_SupplierSuite => {
-            Some((&raw const crate::drawbot::SUPPLIER_SUITE).cast())
+            Some(padded_suite!(name, crate::drawbot::SUPPLIER_SUITE))
         }
         n if n == ae::kDRAWBOT_SurfaceSuite => {
-            Some((&raw const crate::drawbot::SURFACE_SUITE).cast())
+            Some(padded_suite!(name, crate::drawbot::SURFACE_SUITE))
         }
-        n if n == ae::kDRAWBOT_PathSuite => Some((&raw const crate::drawbot::PATH_SUITE).cast()),
-        n if n == ae::kDRAWBOT_PenSuite => Some((&raw const crate::drawbot::PEN_SUITE).cast()),
-        n if n == ae::kDRAWBOT_ImageSuite => Some((&raw const crate::drawbot::IMAGE_SUITE).cast()),
+        n if n == ae::kDRAWBOT_PathSuite => Some(padded_suite!(name, crate::drawbot::PATH_SUITE)),
+        n if n == ae::kDRAWBOT_PenSuite => Some(padded_suite!(name, crate::drawbot::PEN_SUITE)),
+        n if n == ae::kDRAWBOT_ImageSuite => Some(padded_suite!(name, crate::drawbot::IMAGE_SUITE)),
         n if n == ae::kPFParamUtilsSuite && version == ae::kPFParamUtilsSuiteVersion1 as i32 => {
-            Some((&raw const crate::param_utils::PARAM_UTILS_SUITE1).cast())
+            Some(padded_suite!(name, crate::param_utils::PARAM_UTILS_SUITE1))
         }
         n if n == ae::kPFParamUtilsSuite && version == ae::kPFParamUtilsSuiteVersion3 as i32 => {
-            Some((&raw const crate::param_utils::PARAM_UTILS_SUITE3).cast())
+            Some(padded_suite!(name, crate::param_utils::PARAM_UTILS_SUITE3))
         }
         n if n == ae::kPFColorParamSuite && version == ae::kPFColorParamSuiteVersion1 as i32 => {
-            Some((&raw const crate::param_utils::COLOR_PARAM_SUITE1).cast())
+            Some(padded_suite!(name, crate::param_utils::COLOR_PARAM_SUITE1))
         }
         _ => None,
     };
@@ -979,7 +1083,9 @@ unsafe extern "C" {
 
 /// The basic suite, as plug-ins are handed it.
 pub(crate) fn suites() -> *mut ae::SPBasicSuite {
-    (&raw const BASIC_SUITE).cast_mut()
+    padded_suite!(ae::kSPBasicSuite, BASIC_SUITE)
+        .cast_mut()
+        .cast()
 }
 
 static BASIC_SUITE: ae::SPBasicSuite = ae::SPBasicSuite {
@@ -1109,7 +1215,7 @@ fn layer_in_data(in_data: &mut ae::PF_InData, when: &When, smart: bool, input: [
         false => ae::PF_Quality_HI as _,
     };
     if when.layer.draft && !crate::spy::on() {
-        in_data.utils = draft_callbacks();
+        in_data.utils = std::ptr::from_ref(draft_callbacks()).cast_mut().cast();
     }
     in_data.pixel_aspect_ratio = aspect_ratio(when.layer.pixel_aspect);
     in_data.time_step = at.step;
@@ -1373,6 +1479,8 @@ pub(crate) struct FrameCall {
     pub(crate) layers_wanted: Option<LayerDetail>,
     /// The comp's layers are as in an earlier frame ([`FrameContext::ahead`]).
     pub(crate) ahead: bool,
+    /// The render queue's state, independent of which frame command is running.
+    pub(crate) queue_rendering: bool,
     /// The plug-in was told what changes from frame to frame of them all the same.
     pub(crate) told_old: bool,
     /// The frame is rendered, not only asked about (SMART_PRE_RENDER for
@@ -2226,9 +2334,9 @@ pub(crate) struct Handed {
     extra: ExtraRoom,
     pre_input: std::mem::MaybeUninit<ae::PF_PreRenderInput>,
     pre_output: std::mem::MaybeUninit<ae::PF_PreRenderOutput>,
-    pre_cb: std::mem::MaybeUninit<ae::PF_PreRenderCallbacks>,
+    pre_cb: crate::padding::Padded<std::mem::MaybeUninit<ae::PF_PreRenderCallbacks>>,
     smart_input: std::mem::MaybeUninit<ae::PF_SmartRenderInput>,
-    smart_cb: std::mem::MaybeUninit<ae::PF_SmartRenderCallbacks>,
+    smart_cb: crate::padding::Padded<std::mem::MaybeUninit<ae::PF_SmartRenderCallbacks>>,
 }
 
 /// Room for either extra.
@@ -2252,9 +2360,9 @@ impl Handed {
             extra: ExtraRoom([0; 64]),
             pre_input: std::mem::MaybeUninit::uninit(),
             pre_output: std::mem::MaybeUninit::uninit(),
-            pre_cb: std::mem::MaybeUninit::uninit(),
+            pre_cb: pad!(b"PF_PreRenderExtra.cb", std::mem::MaybeUninit::uninit()),
             smart_input: std::mem::MaybeUninit::uninit(),
-            smart_cb: std::mem::MaybeUninit::uninit(),
+            smart_cb: pad!(b"PF_SmartRenderExtra.cb", std::mem::MaybeUninit::uninit()),
         })
     }
 }
@@ -5128,7 +5236,9 @@ pub(crate) fn module_of(path: &Path) -> *mut c_void {
 fn main_window() -> Option<*mut c_void> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, HWND_MESSAGE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, HWND_MESSAGE, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_POPUP,
+    };
 
     thread_local! {
         static WINDOW: HWND = {
@@ -5136,7 +5246,10 @@ fn main_window() -> Option<*mut c_void> {
             // visible UI, and the window retains no pointers into the runner.
             unsafe {
                 CreateWindowExW(
-                    0, windows_sys::core::w!("STATIC"), null(), 0, 0, 0, 0, 0,
+                    0, windows_sys::core::w!("STATIC"), null(),
+                    // No caption or frame taking up the client area. A plug-in can
+                    // set a pixel format and use its own GL context on this DC.
+                    WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 1, 1,
                     HWND_MESSAGE, null_mut(), null_mut(), null(),
                 )
             }
@@ -5358,8 +5471,8 @@ static ANSI_SUITE2: std::sync::LazyLock<[usize; 17]> = std::sync::LazyLock::new(
 });
 
 /// The utility callbacks on a draft layer: they take the nearest pixel (AE 26.2.1).
-fn draft_callbacks() -> *mut ae::_PF_UtilCallbacks {
-    struct Table(ae::_PF_UtilCallbacks);
+fn draft_callbacks() -> &'static crate::padding::Padded<ae::_PF_UtilCallbacks> {
+    struct Table(crate::padding::Padded<ae::_PF_UtilCallbacks>);
     // SAFETY: functions, and nothing that changes.
     unsafe impl Send for Table {}
     // SAFETY: as above.
@@ -5371,9 +5484,31 @@ fn draft_callbacks() -> *mut ae::_PF_UtilCallbacks {
         u.subpixel_sample16 = Some(nn_sample16);
         u.area_sample16 = Some(nn_sample16);
         u.copy = Some(copy);
-        Table(u)
+        Table(pad!(b"in_data.utils", u))
     });
-    (&raw const DRAFT.0).cast_mut()
+    &DRAFT.0
+}
+
+fn normal_callbacks() -> crate::padding::Padded<ae::_PF_UtilCallbacks> {
+    let mut u = util_callbacks();
+    if crate::spy::on() {
+        // The last field is a reserved 32-bit value followed by alignment
+        // padding. Never read that pair as a function pointer.
+        const N: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, reserved) / size_of::<usize>();
+        let prefix = (&raw mut u).cast::<[usize; N]>();
+        // SAFETY: the prefix before reserved contains only callback slots.
+        unsafe { *prefix = crate::spy::callbacks("in_data.utils", &*prefix, UTILS) };
+    }
+    pad!(b"in_data.utils", u)
+}
+
+#[cfg(test)]
+pub(crate) fn check_direct_callbacks() {
+    let handed = Handed::new();
+    normal_callbacks().check_tail();
+    draft_callbacks().check_tail();
+    handed.pre_cb.check_tail();
+    handed.smart_cb.check_tail();
 }
 
 fn util_callbacks() -> ae::_PF_UtilCallbacks {
@@ -5594,7 +5729,7 @@ type EntryPoint = unsafe extern "C" fn(
 pub struct Module {
     entry: EntryPoint,
     pub descriptor: PluginDescriptor,
-    utils: Box<ae::_PF_UtilCallbacks>,
+    utils: Box<crate::padding::Padded<ae::_PF_UtilCallbacks>>,
     global: ae::PF_Handle,
     pub out_flags: u32,
     pub out_flags2: u32,
@@ -5667,7 +5802,7 @@ impl Module {
         let mut module = Module {
             entry,
             descriptor,
-            utils: Box::new(util_callbacks()),
+            utils: Box::new(normal_callbacks()),
             global: std::ptr::null_mut(),
             out_flags: 0,
             out_flags2: 0,
@@ -5954,14 +6089,10 @@ impl Module {
         d.inter.checkout_layer_audio = Some(sound::checkout);
         d.inter.checkin_layer_audio = Some(sound::checkin);
         d.inter.get_audio_data = Some(sound::data);
-        d.utils = (&raw const *self.utils).cast_mut();
+        d.utils = (&raw const *self.utils).cast_mut().cast();
         if crate::spy::on() {
-            // SAFETY: both are pointers only (and a reserved zero).
-            unsafe {
-                d.inter = crate::spy::callbacks("in_data.inter", &d.inter, INTER);
-                let utils = crate::spy::callbacks("in_data.utils", &*self.utils, UTILS);
-                d.utils = Box::leak(Box::new(utils));
-            }
+            // SAFETY: the inline table has only pointers and a reserved zero.
+            d.inter = unsafe { crate::spy::callbacks("in_data.inter", &d.inter, INTER) };
         }
         d.effect_ref = call.cast();
         // SAFETY: the caller's `Call` outlives the command.
@@ -5982,7 +6113,7 @@ impl Module {
         d.downsample_x = ae::PF_RationalScale { num: 1, den: 1 };
         d.downsample_y = ae::PF_RationalScale { num: 1, den: 1 };
         d.global_data = self.global;
-        d.pica_basicP = (&raw const BASIC_SUITE).cast_mut();
+        d.pica_basicP = suites();
         d
     }
 
@@ -6155,6 +6286,23 @@ impl Module {
         unsafe {
             let h = &mut *slot;
             if h.busy {
+                // Nested calls cannot borrow the instance's callback tables.
+                // Only these calls need a fresh tail on the stack.
+                let (mut pre_cb, mut smart_cb);
+                let (mut p, mut s);
+                let extra = if pre {
+                    p = *extra.cast::<ae::PF_PreRenderExtra>();
+                    pre_cb = pad!(b"PF_PreRenderExtra.cb", *p.cb);
+                    p.cb = (&raw mut pre_cb).cast();
+                    (&raw mut p).cast()
+                } else if smart {
+                    s = *extra.cast::<ae::PF_SmartRenderExtra>();
+                    smart_cb = pad!(b"PF_SmartRenderExtra.cb", *s.cb);
+                    s.cb = (&raw mut smart_cb).cast();
+                    (&raw mut s).cast()
+                } else {
+                    extra
+                };
                 return (self.entry)(cmd as ae::PF_Cmd, in_data, out, params, output, extra);
             }
             h.busy = true;
@@ -6169,22 +6317,22 @@ impl Module {
                 let e = &*extra.cast::<ae::PF_PreRenderExtra>();
                 h.pre_input.write(*e.input);
                 h.pre_output.write(*e.output);
-                h.pre_cb.write(*e.cb);
+                h.pre_cb.real.write(*e.cb);
                 let x = (&raw mut h.extra).cast::<ae::PF_PreRenderExtra>();
                 x.write(ae::PF_PreRenderExtra {
                     input: h.pre_input.as_mut_ptr(),
                     output: h.pre_output.as_mut_ptr(),
-                    cb: h.pre_cb.as_mut_ptr(),
+                    cb: (&raw mut h.pre_cb).cast(),
                 });
                 x.cast()
             } else if smart {
                 let e = &*extra.cast::<ae::PF_SmartRenderExtra>();
                 h.smart_input.write(*e.input);
-                h.smart_cb.write(*e.cb);
+                h.smart_cb.real.write(*e.cb);
                 let x = (&raw mut h.extra).cast::<ae::PF_SmartRenderExtra>();
                 x.write(ae::PF_SmartRenderExtra {
                     input: h.smart_input.as_mut_ptr(),
-                    cb: h.smart_cb.as_mut_ptr(),
+                    cb: (&raw mut h.smart_cb).cast(),
                 });
                 x.cast()
             } else {
@@ -6388,6 +6536,7 @@ impl Module {
                 sounds_wanted: Vec::new(),
                 layers_wanted: None,
                 ahead: context.ahead,
+                queue_rendering: context.queue_rendering,
                 told_old: false,
                 rendering: false,
                 read: Vec::new(),
@@ -6708,6 +6857,7 @@ impl Module {
             // AE's GPU worlds are 32-bit float: only float frames.
             let gpu = (input.depth == Depth::Float).then(|| self.gpu()).flatten();
             match self.smart_render(&mut in_data, frame, input.depth, gpu, kept) {
+                Err(Error::NeedsTimes) => Err(Error::NeedsTimes),
                 Err(e) if gpu.is_some() => {
                     eprintln!("bae-aex-runner: the GPU render failed ({e}); rendering on the CPU");
                     // SAFETY: `frame` is the live call's frame.
@@ -6753,9 +6903,21 @@ impl Module {
             let read = read.iter().map(|r| ((r.layer, r.effects), r.time));
             (read.collect(), !(*frame).renders_wanted.is_empty())
         };
-        let again = instance.times.drawn(when.at, read, late)
+        let missing = matches!(rendered, Err(Error::NeedsTimes));
+        let again = instance.times.drawn(when.at, read, late || missing)
             | instance.renders.drawn(when.at, renders, unsent);
         let rendered = match rendered {
+            // Exhausted the same retry budget as PF_CHECKOUT_PARAM. No
+            // SmartFX output was drawn, so do not pass it off as complete.
+            Err(Error::NeedsTimes) if !again => Err(Error::Plugin {
+                command: "SMART_RENDER",
+                // SAFETY: the commands are over; `call` is live.
+                code: unsupported(
+                    unsafe { &mut *call },
+                    "the layer at a time it was not rendered",
+                ),
+                message: String::new(),
+            }),
             // It drew without the layer, once more.
             Ok(()) if unsent && !again => Err(Error::Plugin {
                 command: "SMART_RENDER",
@@ -7131,6 +7293,19 @@ impl Module {
         depth: Depth,
         gpu: Option<&GpuSetup>,
     ) -> Result<(), Error> {
+        // The pre-render for the actual output region can request other
+        // times than the bounds query. Collect them all before entering
+        // the plug-in, while we can still replan without failing a checkout.
+        // SAFETY: pre-render has returned and the call owns the frame.
+        let f = unsafe { &mut *frame };
+        if !f.wanted.is_empty() && f.checkouts.iter().any(|c| c.1 == Checkout::Missing) {
+            for t in f.wanted.drain(..) {
+                if !f.read.contains(&t) {
+                    f.read.push(t);
+                }
+            }
+            return Err(Error::NeedsTimes);
+        }
         let mut smart_input = ae::PF_SmartRenderInput {
             output_request: request(wanted),
             bitdepth: bitdepth(depth),
@@ -8478,7 +8653,7 @@ pub(crate) mod tests {
         cmd: ae::PF_Cmd,
         in_data: *mut ae::PF_InData,
         out_data: *mut ae::PF_OutData,
-        _: ae::PF_ParamList,
+        params: ae::PF_ParamList,
         _: *mut ae::PF_LayerDef,
         extra: *mut c_void,
     ) -> ae::PF_Err {
@@ -8492,7 +8667,44 @@ pub(crate) mod tests {
             let of = |h: ae::PF_ArbitraryH| *h.cast::<f64>();
             match cmd as u32 {
                 c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                    o.out_flags = ae::PF_OutFlag_I_DO_DIALOG as _;
                     o.out_flags2 = ae::PF_OutFlag2_SUPPORTS_SMART_RENDER as _;
+                }
+                c if c == ae::PF_Cmd_DO_DIALOG as u32 => {
+                    // An editor can change its own data in place and ask for a
+                    // rerender without marking any parameter as changed.
+                    let direct = &mut *(**params.add(1)).u.arb_d.value.cast::<f64>();
+                    if *direct >= 6.0 {
+                        *direct = 7.0;
+                        o.out_flags = ae::PF_OutFlag_FORCE_RERENDER as _;
+                        return 0;
+                    }
+                    // Read, edit and optionally commit, then reuse the scratch
+                    // value. Neither cancellation nor reuse may edit the frame.
+                    let suite =
+                        acquired(ae::kAEGPStreamSuite, ae::kAEGPStreamSuiteVersion2).unwrap();
+                    let suite = &*suite.cast::<ae::AEGP_StreamSuite2>();
+                    let mut h = std::ptr::null_mut();
+                    let get = suite.AEGP_GetNewEffectStreamByIndex.unwrap();
+                    assert_eq!(get(0, i.effect_ref.cast(), 1, &mut h), 0);
+                    let mut v: ae::AEGP_StreamValue = std::mem::zeroed();
+                    let now = ae::A_Time {
+                        value: 0,
+                        scale: 30,
+                    };
+                    let mode = ae::AEGP_LTimeMode_LayerTime as ae::AEGP_LTimeMode;
+                    let read = suite.AEGP_GetNewStreamValue.unwrap();
+                    assert_eq!(read(0, h, mode, &now, 0, &mut v), 0);
+                    let scratch = v.val.arbH.cast::<f64>();
+                    assert!(!scratch.is_null());
+                    let commit = *scratch == 5.0;
+                    *scratch = 42.0;
+                    if commit {
+                        assert_eq!(suite.AEGP_SetStreamValue.unwrap()(0, h, &mut v), 0);
+                    }
+                    *scratch = 99.0;
+                    assert_eq!(suite.AEGP_DisposeStreamValue.unwrap()(&mut v), 0);
+                    assert_eq!(suite.AEGP_DisposeStream.unwrap()(h), 0);
                 }
                 c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
                     let mut def: ae::PF_ParamDef = std::mem::zeroed();
@@ -8643,6 +8855,20 @@ pub(crate) mod tests {
             let got = *STREAMED.lock().unwrap();
             assert!(near(got, want), "the stream at {time}: {got:?}");
         }
+        let edit = |v| {
+            let request = super::dialog::tests::dialog(
+                bae_aex_host::ipc::DialogAction::Options,
+                vec![ParamValue::Arbitrary(flat(v))],
+            );
+            module
+                .answer(request, super::dialog::Asks::none())
+                .unwrap()
+                .values
+        };
+        assert!(edit(4.0).is_empty());
+        assert_eq!(edit(5.0), [(1, Value::Bytes(flat(42.0).into()))]);
+        assert_eq!(edit(6.0), [(1, Value::Bytes(flat(7.0).into()))]);
+        assert!(edit(7.0).is_empty());
         let [made, back] = DATA.lock().unwrap().1;
         assert_eq!(made - back, 1, "all but the default, of {made}");
         module.forget(instance);
@@ -10476,6 +10702,68 @@ pub(crate) mod tests {
         assert_eq!(corners, [[-1, 1]; 2]);
     }
 
+    /// The render's pre-render can ask for more than the bounds call did.
+    /// No time can be silently replaced by the current frame.
+    #[test]
+    fn smart_render_replans_missing_times_before_drawing() {
+        let module = super::dialog::tests::set_up("Steps", steps);
+        let mut when = still_frame();
+        when.at.time = 9;
+        let values = [ParamValue::Layer(when.layer.id)];
+        let context = FrameContext::default();
+        let mut instance = module
+            .instance(1, &when, [4, 2], &Default::default())
+            .unwrap();
+        fn world(pixels: &mut [u8]) -> World<'_> {
+            World {
+                width: 4,
+                height: 2,
+                depth: Depth::Eight,
+                origin: [0, 0],
+                pixels,
+            }
+        }
+        let mut now = [255, 1, 0, 0].repeat(8);
+        let mut out = [0; 32];
+        let first = module.render(
+            &mut instance,
+            &when,
+            &values,
+            &mut world(&mut now),
+            &mut [],
+            &mut [],
+            &[],
+            &context,
+            &mut world(&mut out),
+        );
+        assert!(matches!(first, Err(Error::NeedsTimes)), "{first:?}");
+        let at = |time| LayerTime { time, scale: 30 };
+        let earlier = [(0, at(8)), (0, at(7)), (0, at(6))];
+        assert_eq!(instance.times.of(when.at), earlier);
+        let mut a = [255, 2, 0, 0].repeat(8);
+        let mut b = [255, 3, 0, 0].repeat(8);
+        let mut c = [255, 1, 0, 0].repeat(8);
+        module
+            .render(
+                &mut instance,
+                &when,
+                &values,
+                &mut world(&mut now),
+                &mut [
+                    (0, at(8), world(&mut a)),
+                    (0, at(7), world(&mut b)),
+                    (0, at(6), world(&mut c)),
+                ],
+                &mut [],
+                &[],
+                &context,
+                &mut world(&mut out),
+            )
+            .unwrap();
+        assert_eq!(out[1], 1 + (2 << 2) + (3 << 4) + (1 << 6));
+        module.forget(instance);
+    }
+
     /// A simulation reads the layer of a layer parameter at every step up to
     /// the frame: it says so before it renders and gets each, one image where
     /// the layer did not change; a step it did not get fails the frame.
@@ -10562,6 +10850,9 @@ pub(crate) mod tests {
             render(vec![(0, 1, at(8))]).unwrap(),
             1 + (1 << 2) + (2 << 4)
         );
+        for _ in 0..4 {
+            assert!(matches!(render(Vec::new()), Err(Error::NeedsTimes)));
+        }
         let why = render(Vec::new()).unwrap_err().to_string();
         assert!(why.contains("not rendered"), "{why}");
         module.forget(instance);
@@ -11172,6 +11463,55 @@ pub(crate) mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn fallback_main_window_can_host_a_plugins_own_gl_context() {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
+        use windows_sys::Win32::Graphics::OpenGL::*;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, IsWindowVisible};
+
+        let window = main_window().unwrap();
+        let mut area = RECT::default();
+        let format = PIXELFORMATDESCRIPTOR {
+            nSize: size_of::<PIXELFORMATDESCRIPTOR>() as u16,
+            nVersion: 1,
+            dwFlags: PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL,
+            iPixelType: PFD_TYPE_RGBA,
+            cColorBits: 24,
+            ..Default::default()
+        };
+        // SAFETY: this test thread owns the fallback and the DC and context used here.
+        unsafe {
+            assert_eq!(IsWindowVisible(window), 0);
+            assert_ne!(GetClientRect(window, &mut area), 0);
+            eprintln!(
+                "client {}x{}, current {:?}",
+                area.right,
+                area.bottom,
+                wglGetCurrentContext()
+            );
+            let dc = GetDC(window);
+            assert!(!dc.is_null());
+            let index = ChoosePixelFormat(dc, &format);
+            assert_ne!(index, 0);
+            assert_ne!(SetPixelFormat(dc, index, &format), 0);
+            let gl = wglCreateContext(dc);
+            assert!(!gl.is_null());
+            assert_ne!(wglMakeCurrent(dc, gl), 0);
+            let version = glGetString(GL_VERSION);
+            assert!(!version.is_null());
+            eprintln!("OpenGL {:?}", std::ffi::CStr::from_ptr(version.cast()));
+            assert_ne!(
+                wglMakeCurrent(std::ptr::null_mut(), std::ptr::null_mut()),
+                0
+            );
+            assert_ne!(wglDeleteContext(gl), 0);
+            ReleaseDC(window, dc);
+        }
+        assert!(area.right > 0 && area.bottom > 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn resource_instance_is_the_loaded_dll() {
         use libloading::os::windows::Library;
 
@@ -11346,6 +11686,55 @@ pub(crate) mod tests {
         assert_eq!(chinese_pages()[1], SIMPLIFIED);
         let own = chinese_pages()[0];
         assert_eq!(to_platform_text(&names[1]), encoded(&names[1], own));
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn host_locks_a_readable_plugin_pointer_without_owning_it() {
+        let mut bytes = [17u8, 41];
+        let mut foreign = bytes.as_mut_ptr();
+        let mut h: ae::PF_Handle = (&raw mut foreign).cast();
+        // SAFETY: the plug-in supplies a pointer-sized slot, not a HandleBlock.
+        unsafe {
+            assert_eq!(host_lock_handle(h), bytes.as_mut_ptr().cast());
+            host_unlock_handle(h);
+            assert_eq!(host_get_handle_size(h), 0);
+            assert_ne!(host_resize_handle(8, &mut h), 0);
+            host_dispose_handle(h);
+            foreign = bytes.as_mut_ptr().add(1);
+            assert_eq!(host_lock_handle(h), foreign.cast());
+            assert_eq!(bytes, [17, 41]);
+        }
+    }
+
+    #[test]
+    fn host_rejects_an_unreadable_handle() {
+        // SAFETY: the callbacks must reject invalid addresses without
+        // dereferencing them. The resize slot itself is valid.
+        unsafe {
+            for addr in [0, 0x2e72, 0xffff_fffe, usize::MAX] {
+                let mut h = addr as ae::PF_Handle;
+                assert!(host_lock_handle(h).is_null());
+                assert!(host_lock_handle(h).is_null());
+                assert_eq!(host_get_handle_size(h), 0);
+                assert_ne!(host_resize_handle(1, &mut h), 0);
+                host_dispose_handle(h);
+            }
+        }
+    }
+
+    #[test]
+    fn host_handles_ignore_a_second_disposal() {
+        let mut own = new_handle(1);
+        // SAFETY: the last three callbacks look up ownership by address only.
+        unsafe {
+            assert!(!host_lock_handle(own).is_null());
+            host_unlock_handle(own);
+            host_dispose_handle(own);
+            assert_eq!(host_get_handle_size(own), 0);
+            assert_ne!(host_resize_handle(1, &mut own), 0);
+            host_dispose_handle(own);
+        }
     }
 
     /// A handle of nothing has no address, and grows and goes like others.

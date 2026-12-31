@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::Path;
+use std::sync::Arc;
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -308,6 +309,21 @@ impl FrameCache {
         frame
     }
 
+    /// Inspect metadata without touching the LRU or counting speculative lookups.
+    pub(crate) fn channels(&self, key: &FrameKey) -> Option<Arc<bae_gpu::channels::ChannelInfo>> {
+        let inner = self.inner.lock();
+        Some(
+            inner
+                .entries
+                .get(key)?
+                .frame
+                .channels
+                .as_ref()?
+                .info
+                .clone(),
+        )
+    }
+
     /// Where the picture of `key` has anything ([`GpuFrame::ink`]), and its size in texels.
     /// `None`: it was not here yet. It stays known when the frame itself is dropped.
     pub fn ink(&self, key: &FrameKey) -> Option<(Option<[u32; 4]>, [u32; 2])> {
@@ -514,6 +530,30 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.variant, c.variant);
         assert_ne!(a, c);
+    }
+
+    #[test]
+    fn native_windows_do_not_share_a_cache_key() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let cache = FrameCache::new(8 * SIZE);
+        let key = |y| {
+            FrameKey::new(
+                7,
+                &FrameRequest {
+                    region: Some([0, y, 32, y + 32]),
+                    ..FrameRequest::new(0)
+                },
+            )
+        };
+        let a = picture(&gpu);
+        let b = picture(&gpu);
+        cache.insert(key(0), a.clone(), false);
+        assert!(cache.get(&key(100)).is_none());
+        cache.insert(key(100), b.clone(), false);
+        assert_eq!(cache.get(&key(0)).unwrap().texture, a.texture);
+        assert_eq!(cache.get(&key(100)).unwrap().texture, b.texture);
     }
 
     /// A frame of 8 KiB.

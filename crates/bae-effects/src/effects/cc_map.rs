@@ -54,7 +54,12 @@ pub(crate) fn cc_map(
 ) -> Result<GpuImage, RenderError> {
     let grid = image_grid::grid_scale(p, input);
     let rect = layer_rect(p, input);
-    let map = crate::common::premultiplied(target, map)?;
+    // A surface may use the RGB of an entirely transparent texel for its height.
+    let map = if property.surface {
+        map.clone()
+    } else {
+        crate::common::premultiplied(target, map)?
+    };
     let [width, height] = rect.size();
     let target = &mut InFormat(target, FORMAT);
     let mut out = target.allocate(IRect::from_size(width, height), 1.)?;

@@ -136,6 +136,8 @@ fn time(view: &PrimView<'_>, attr: &str) -> Option<Time> {
     static_value(view, attr).and_then(|v| v.as_time())
 }
 
+pub use crate::source_size::users as source_users;
+
 /// Display name: the `name` attribute, else the prim name.
 pub fn display_name(view: &PrimView<'_>) -> String {
     match view.value("name") {

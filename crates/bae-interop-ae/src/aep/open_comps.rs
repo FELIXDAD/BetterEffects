@@ -148,14 +148,14 @@ pub fn with_open_comps(file: &[u8], open: &OpenComps) -> Option<Vec<u8>> {
 }
 
 /// A chunk with the bytes it takes in the file.
-struct RawChunk<'a> {
-    tag: &'a [u8],
-    data: &'a [u8],
-    whole: &'a [u8],
+pub(super) struct RawChunk<'a> {
+    pub(super) tag: &'a [u8],
+    pub(super) data: &'a [u8],
+    pub(super) whole: &'a [u8],
 }
 
 /// The chunks of a list.
-struct Raw<'a>(&'a [u8]);
+pub(super) struct Raw<'a>(pub(super) &'a [u8]);
 
 impl<'a> Iterator for Raw<'a> {
     type Item = RawChunk<'a>;

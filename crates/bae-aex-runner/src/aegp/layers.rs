@@ -976,10 +976,12 @@ unsafe extern "C" fn transfer_mode(
                 Ok(l) => l,
                 Err(e) => return e,
             };
-            // TrackMatteType.NO_TRACK_MATTE … LUMA_INVERTED (BAE's
-            // BlendingMode values are its tokens).
+            // The transfer table uses model tokens, the script API uses numbers.
             let body = format!(
-                "{} return j([String(l.blendingMode), !!l.preserveTransparency, \
+                "{} var mode = l.blendingMode, blend = ''; \
+                 for (var k in BlendingMode) if (BlendingMode[k] === mode && k !== 'SILHOUETE_ALPHA') \
+                 {{ blend = k.toLowerCase(); break; }} \
+                 return j([blend, !!l.preserveTransparency, \
                  l.trackMatteType || 5012]);",
                 idle::TO_JSON
             );
@@ -1115,7 +1117,7 @@ unsafe extern "C" fn set_transfer_mode(
     change(
         layer,
         &format!(
-            "l.blendingMode = '{name}'; l.preserveTransparency = {kept}; \
+            "l.blendingMode = BlendingMode['{name}'.toUpperCase()]; l.preserveTransparency = {kept}; \
              if (l.trackMatteType !== {matte}) l.trackMatteType = {matte};"
         ),
     )

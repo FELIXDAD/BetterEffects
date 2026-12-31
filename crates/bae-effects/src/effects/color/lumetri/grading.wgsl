@@ -287,9 +287,20 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
     }
     if (u.flags&2u)!=0u {
         c/=u.wheel_white;
-        c+=.5*u.lift.rgb*(1.-c);
-        c=sign(c)*pow(abs(c),max(vec3f(.01),1.-u.midtone));
-        c=u.wheel_white*gain(c,1.+.5*u.gain);
+        // The negative lift on AE's grey ramp meets the straight line at
+        // output 0.1. Match its slope there and keep black at zero.
+        let lift=.5*u.lift.rgb;
+        let lifted=c+lift*(1.-c);
+        let toe=(lift<vec3f(0.))&(c>=vec3f(0.))&(lifted<vec3f(.1));
+        if any(toe) {
+            let depth=max(-lift,vec3f(0.));
+            let x=clamp(c*(1.+depth)/(.1+depth),vec3f(0.),vec3f(1.));
+            c=select(lifted,.1*pow(x,1.+10.*depth),toe);
+        } else {
+            c=lifted;
+        }
+        c=gain(c,1.+.5*u.gain);
+        c=u.wheel_white*sign(c)*pow(abs(c),max(vec3f(.01),1.-u.midtone));
     }
     if (u.flags&4u)!=0u {
         var weight=key_weight(c);

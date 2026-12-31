@@ -19,6 +19,9 @@
   "license": "Apache-2.0",
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/crosshatch",
   "category": "stylize",
+  "shelves": [
+    "effect/stylize"
+  ],
   "tags": [
     "drawing",
     "sketch",

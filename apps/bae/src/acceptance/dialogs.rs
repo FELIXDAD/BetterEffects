@@ -356,9 +356,15 @@ fn solid_color_names_the_new_solid() {
 fn layer_settings_edits_the_selected_solid_in_one_undo_step() {
     let mut h = gui();
     comp_with(&mut h, &["motion.layer.new.null"]);
-    // A null has no Solid Settings: the item is greyed, the shortcut idle.
-    assert!(!h.state().menu_item("motion.layer.layer_settings").enabled);
+    // Layer Settings edits the null's solid source too.
+    let source = solid_of(&h, &h.state().layers()[0]);
+    assert!(h.state().menu_item("motion.layer.layer_settings").enabled);
     key(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Y);
+    assert_eq!(
+        solid_dialog(&h),
+        Some((source.name, source.width, source.height))
+    );
+    key(&mut h, Modifiers::NONE, Key::Escape);
     assert!(!dialog_open(&h));
     new_solid(&mut h);
     let layer = h.state().layers()[0].clone();

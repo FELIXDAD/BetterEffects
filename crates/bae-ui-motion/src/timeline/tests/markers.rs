@@ -314,3 +314,74 @@ fn lock_markers_and_responsive_design_markers() {
         Some(Value::Time(info.duration - Time::from_seconds(2.0)))
     );
 }
+
+/// Check the actual shapes, including the last fill behind each comment.
+#[test]
+fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
+    use bae_ui::theme::{self, Appearance};
+    let mut h = H::new();
+    h.run(
+        "marker.add",
+        json!({
+            "owner": h.layer, "time": SEC, "duration": 3 * SEC, "comment": "Review"
+        }),
+    );
+    let mut tl = h.bars();
+    // Exercise both the muted and the selected version of every label.
+    for label in 1..=16 {
+        h.run(
+            "attr.set",
+            json!({"path": h.layer, "attr": "label", "value": {"type": "int", "value": label}}),
+        );
+        for selected in [true, false] {
+            h.session().lock().selected_layers = if selected {
+                vec![h.layer.clone()]
+            } else {
+                vec![]
+            };
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(h.width, 800.))),
+                ..Default::default()
+            };
+            let id = PanelId::new("timeline");
+            let out = h.ctx.run_ui(raw, |ui| {
+                let mut requests = PanelRequests::default();
+                let mut cx = PanelContext::new(
+                    &id,
+                    "timeline",
+                    &h.stage,
+                    &h.author,
+                    &h.resources,
+                    &mut requests,
+                );
+                tl.ui(ui, &mut cx);
+            });
+            let text = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Review" => Some(t),
+                    _ => None,
+                })
+                .expect("visible layer marker");
+            let ink = text.override_text_color.unwrap_or(text.fallback_color);
+            let back = theme::layer_bar_color(label, selected);
+            for appearance in [Appearance::Darkest, Appearance::Dark, Appearance::Light] {
+                let ratio = bae_ui::skin::contrast(
+                    theme::adjust_text(ink, appearance, false),
+                    theme::adjust(back, appearance),
+                );
+                assert!(
+                    ratio >= 4.5,
+                    "label {label}, selected {selected}, {appearance:?}: {ratio}"
+                );
+            }
+            let at = text.pos + 0.5 * text.galley.size();
+            let behind = out.shapes.iter().rev().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.contains(at) && r.fill.a() > 0 => Some(r.fill),
+                _ => None,
+            });
+            assert_eq!(behind, Some(back), "duration line runs through the letters");
+        }
+    }
+}

@@ -81,28 +81,25 @@ mod tool_window {
     }
 }
 
-/// Floating panels are OS windows, as in AE, unless Preferences ▸ Appearance
-/// says otherwise: then they are drawn inside the main window, as they are on
-/// Windows with one screen (`screens`: how many there are).
-/// `BAE_NATIVE_FLOATING=0` or `=1` goes before all that.
-pub(super) fn enabled(prefs: &bae_prefs::Preferences, screens: usize) -> bool {
+/// A floating panel can leave the main window even on a single display.
+/// `BAE_NATIVE_FLOATING=0` or `=1` takes precedence over Preferences ▸ Appearance.
+pub(super) fn enabled(prefs: &bae_prefs::Preferences) -> bool {
     let asked = std::env::var_os("BAE_NATIVE_FLOATING").map(|v| v != "0");
-    asked.unwrap_or_else(|| as_preferred(prefs, screens, cfg!(windows)))
+    as_preferred(prefs, asked)
 }
 
-fn as_preferred(prefs: &bae_prefs::Preferences, screens: usize, windows: bool) -> bool {
-    prefs.bool(bae_prefs::keys::FLOATING_WINDOWS) && (screens > 1 || !windows)
+fn as_preferred(prefs: &bae_prefs::Preferences, asked: Option<bool>) -> bool {
+    asked.unwrap_or_else(|| prefs.bool(bae_prefs::keys::FLOATING_WINDOWS))
 }
 
 #[test]
-fn on_windows_panels_have_windows_of_their_own_with_two_screens() {
+fn floating_windows_follow_the_preference_and_recovery_override_on_any_display() {
     let mut prefs = bae_prefs::Preferences::default();
-    assert!(as_preferred(&prefs, 2, true));
-    assert!(!as_preferred(&prefs, 1, true));
-    assert!(as_preferred(&prefs, 1, false));
+    assert!(as_preferred(&prefs, None));
+    assert!(!as_preferred(&prefs, Some(false)));
     prefs.set(bae_prefs::keys::FLOATING_WINDOWS, false);
-    assert!(!as_preferred(&prefs, 2, true));
-    assert!(!as_preferred(&prefs, 1, false));
+    assert!(!as_preferred(&prefs, None));
+    assert!(as_preferred(&prefs, Some(true)));
 }
 
 /// How many pixels a unit of the desktop is, in which the dock has the places of windows and

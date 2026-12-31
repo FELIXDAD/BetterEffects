@@ -1,14 +1,105 @@
 //! An effect for tests (`tests/hears.rs`, `tools/windows/plugin_asks.py`) that needs its options
 //! dialog when it is added, has a control of its own that takes the A key, and halves the sound
 //! of its layer (or makes one, where there is none). In the dialog it asks a question in a message
-//! box (Windows only; elsewhere it is as if it was answered with OK). No code of Adobe's.
+//! box (Windows only; elsewhere it is as if it was answered with OK). Its control opens another
+//! such box when the button is let go, as some open their editor, if there is a file
+//! `BAE_TEST_ASKS`.editor; what happens with it is written into the file `BAE_TEST_ASKS`. No code
+//! of Adobe's.
 
 // (The bindings' constants are signed on Windows.)
 #![allow(clippy::unnecessary_cast)]
 
 use std::ffi::{c_char, c_void};
+use std::io::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use after_effects_sys as ae;
+
+mod preset {
+    use super::ae;
+    use std::ffi::CStr;
+    use std::ptr::{null, null_mut};
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    static ID: AtomicI32 = AtomicI32::new(0);
+
+    /// Ask for an ID at setup, then run scripts from the control's click.
+    /// A reported JS exception must leave the next script usable.
+    pub(super) unsafe fn ask(input: &ae::PF_InData, setup: bool) -> ae::PF_Err {
+        let Some(path) = std::env::var_os("BAE_TEST_PRESET_LOG") else {
+            return 0;
+        };
+        // SAFETY: the two suites live until release. Read the script replies
+        // only while locked, then release both of the host's handles.
+        unsafe {
+            let basic = &*input.pica_basicP;
+            let acquire = basic.AcquireSuite.unwrap();
+            let release = basic.ReleaseSuite.unwrap();
+            let utility = ae::kAEGPUtilitySuite.as_ptr().cast();
+            let memory = ae::kAEGPMemorySuite.as_ptr().cast();
+            let (mut u, mut m) = (null(), null());
+            if acquire(utility, 13, &mut u) != 0 {
+                return 1;
+            }
+            let table = &*u.cast::<ae::AEGP_UtilitySuite6>();
+            if setup {
+                let mut id = 0;
+                let code = table.AEGP_RegisterWithAEGP.unwrap()(
+                    null_mut(),
+                    c"Preset control".as_ptr(),
+                    &mut id,
+                );
+                ID.store(id, Ordering::Relaxed);
+                release(utility, 13);
+                return code;
+            }
+            if acquire(memory, 1, &mut m) != 0 {
+                release(utility, 13);
+                return 1;
+            }
+            let mem = &*m.cast::<ae::AEGP_MemorySuite1>();
+            let check = |handle: ae::AEGP_MemHandle, expected: &[u8]| {
+                if handle.is_null() {
+                    return false;
+                }
+                let mut ptr = null_mut();
+                let locked = mem.AEGP_LockMemHandle.unwrap()(handle, &mut ptr) == 0;
+                let valid =
+                    locked && !ptr.is_null() && CStr::from_ptr(ptr.cast()).to_bytes() == expected;
+                if locked {
+                    mem.AEGP_UnlockMemHandle.unwrap()(handle);
+                }
+                mem.AEGP_FreeMemHandle.unwrap()(handle);
+                valid
+            };
+            let mut rows = String::new();
+            for (name, source, answer, err) in [
+                (
+                    "throw",
+                    c"throw new Error('test 42')",
+                    "",
+                    "Uncaught JavaScript exception: test 42",
+                ),
+                ("next", c"'ok'", "ok", ""),
+            ] {
+                let (mut value, mut error) = (null_mut(), null_mut());
+                let code = table.AEGP_ExecuteScript.unwrap()(
+                    ID.load(Ordering::Relaxed),
+                    source.as_ptr(),
+                    0,
+                    &mut value,
+                    &mut error,
+                );
+                let good = check(value, answer.as_bytes());
+                let reported = check(error, err.as_bytes());
+                rows.push_str(&format!("{name} {code} {good} {reported}\n"));
+            }
+            release(memory, 1);
+            release(utility, 13);
+            i32::from(std::fs::write(path, rows).is_err())
+        }
+    }
+}
 
 /// # Safety
 /// Called by an AE host.
@@ -37,6 +128,39 @@ pub unsafe extern "C" fn PluginDataEntryFunction2(
         )
     };
     err as ae::PF_Err
+}
+
+/// Whether the press the button was let go of began in this process.
+static PRESSED: AtomicBool = AtomicBool::new(false);
+
+/// Writes `what` down, with the process it was in.
+fn say(what: &str) {
+    if let Some(log) = std::env::var_os("BAE_TEST_ASKS") {
+        let log = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(log);
+        let _ = log.map(|mut log| writeln!(log, "{} {what}", std::process::id()));
+    }
+}
+
+/// The button was let go over the control: whether the user says OK in the editor it opens.
+fn edits() -> bool {
+    let opens = std::env::var_os("BAE_TEST_ASKS").is_some_and(|log| {
+        let opens = std::path::PathBuf::from(log).with_extension("editor");
+        opens.exists()
+    });
+    if !opens {
+        return false;
+    }
+    if !PRESSED.swap(false, Ordering::Relaxed) {
+        say("let go of nothing");
+        return false;
+    }
+    say("opens");
+    let ok = asks();
+    say(if ok { "OK" } else { "Cancel" });
+    ok
 }
 
 /// Whether the user says yes.
@@ -125,6 +249,10 @@ pub unsafe extern "C" fn EffectMain(
         match cmd as u32 {
             c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
                 o.my_version = 1 << 19;
+                let code = preset::ask(i, true);
+                if code != 0 {
+                    return code;
+                }
                 o.out_flags = (ae::PF_OutFlag_I_DO_DIALOG as u32
                     | ae::PF_OutFlag_CUSTOM_UI as u32
                     | ae::PF_OutFlag_AUDIO_EFFECT_TOO as u32
@@ -163,6 +291,23 @@ pub unsafe extern "C" fn EffectMain(
                 match e.e_type {
                     t if t == ae::PF_Event_DRAW as ae::PF_EventType => {
                         draw(i, e, (**params.add(1)).u.fs_d.value as f32);
+                    }
+                    t if t == ae::PF_Event_DO_CLICK as ae::PF_EventType => {
+                        let code = preset::ask(i, false);
+                        if code != 0 {
+                            return code;
+                        }
+                        PRESSED.store(true, Ordering::Relaxed);
+                        say("press");
+                        e.u.do_click.send_drag = 1;
+                        e.evt_out_flags |= ae::PF_EO_HANDLED_EVENT as ae::PF_EventOutFlags;
+                    }
+                    t if t == ae::PF_Event_DRAG as ae::PF_EventType => {
+                        if e.u.do_click.last_time != 0 && edits() {
+                            let bar = &mut **params.add(1);
+                            bar.u.fs_d.value += 5.0;
+                            bar.uu.change_flags |= ae::PF_ChangeFlag_CHANGED_VALUE as ae::A_long;
+                        }
                     }
                     t if t == ae::PF_Event_KEYDOWN as ae::PF_EventType => {
                         // (Its own, and no other.)

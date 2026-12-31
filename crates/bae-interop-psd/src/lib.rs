@@ -4,8 +4,10 @@ use format::{ColorMode, LayerRecord, PsdError, PsdFile, Rect, Result};
 pub use rust_motion_psd as format;
 use std::borrow::Cow;
 pub mod export;
+mod generated;
 pub mod import;
 mod styles;
+use generated::Generated;
 
 pub fn layer_key(layer: &LayerRecord, index: usize) -> LayerKey {
     layer
@@ -40,7 +42,7 @@ pub fn bounds(file: &PsdFile, selection: Option<LayerImage>) -> Result<Rect> {
                     right: end(origin[0], size[0])?,
                     bottom: end(origin[1], size[1])?,
                 })
-            } else if sel.canvas {
+            } else if sel.canvas || Generated::covers(layer, sel.mask) {
                 Ok(canvas)
             } else {
                 let (w, h) = layer.rect.size()?;
@@ -152,7 +154,11 @@ pub fn decode_shown(file: &PsdFile, selection: Option<LayerImage>) -> Result<(Pi
     let whole = bounds(file, selection)?;
     let mut part = whole;
     if let Some(selection) = selection.filter(|s| !matches!(s.mask, PixelMask::Group { .. })) {
-        let layer = resolve(file, selection.key)?.rect;
+        let record = resolve(file, selection.key)?;
+        if Generated::covers(record, selection.mask) {
+            return Ok((decode_picture(file, Some(selection), whole, true)?, [0; 2]));
+        }
+        let layer = record.rect;
         part = Rect {
             left: layer.left.saturating_sub(1).max(whole.left),
             top: layer.top.saturating_sub(1).max(whole.top),
@@ -244,7 +250,10 @@ fn decode_picture(
     let layer = selection.map(|s| resolve(file, s.key)).transpose()?;
     let mask_setting = selection.map_or(PixelMask::AsSaved, |s| s.mask);
     let only_mask = matches!(mask_setting, PixelMask::Group { .. });
-    let src = if only_mask {
+    let generated =
+        layer.and_then(|l| Generated::read(l, mask_setting, header.width, header.height));
+    let use_planes = !only_mask && generated.is_none();
+    let src = if !use_planes {
         output
     } else {
         layer.map_or(output, |l| l.rect)
@@ -259,7 +268,7 @@ fn decode_picture(
     let mut planes = Vec::new();
     let mut mask = None;
     if let Some(l) = layer {
-        if !only_mask && n != 0 && l.channel(0).is_some() {
+        if use_planes && n != 0 && l.channel(0).is_some() {
             for channel in 0..colors {
                 planes.push(Cow::Owned(l.decode_channel(
                     channel as i16,
@@ -303,7 +312,7 @@ fn decode_picture(
         height: oh as u32,
         rgba,
     };
-    if !only_mask
+    if use_planes
         && !planes.is_empty()
         && (planes.len() < colors || planes.iter().any(|p| p.len() != bytes))
     {
@@ -311,7 +320,7 @@ fn decode_picture(
     }
     let matted = layer.is_none() && header.color_mode == ColorMode::Rgb && planes.len() > colors;
     let copied = matches!(header.color_mode, ColorMode::Rgb | ColorMode::Grayscale);
-    if as_saved && depth != 32 && copied && !matted && !only_mask && mask.is_none() {
+    if as_saved && depth != 32 && copied && !matted && use_planes && mask.is_none() {
         let shown = Rect {
             left: src.left.max(output.left),
             top: src.top.max(output.top),
@@ -349,8 +358,16 @@ fn decode_picture(
         };
         return Ok(picture(rgba));
     }
+    if as_saved
+        && depth == 8
+        && mask.is_none()
+        && let Some(Generated::Flat(color)) = &generated
+    {
+        let pixel = color.map(|v| (v * 255.).round() as u8);
+        return Ok(picture(Samples::Eight(empty(count, pixel)?)));
+    }
     let mut rgba = empty(count, [0.; 4])?;
-    if only_mask || !planes.is_empty() {
+    if !use_planes || !planes.is_empty() {
         let x0 = src.left.max(output.left);
         let x1 = src.right.min(output.right);
         for y in src.top.max(output.top)..src.bottom.min(output.bottom) {
@@ -383,6 +400,11 @@ fn decode_picture(
                     a *= 1. - (1. - value) * density;
                 }
                 let dest = (y - output.top) as usize * ow + (x - output.left) as usize;
+                if let Some(source) = &generated {
+                    let [r, g, b, alpha] = source.pixel(x, y);
+                    rgba[dest] = [r, g, b, a * alpha];
+                    continue;
+                }
                 if only_mask {
                     rgba[dest] = [1., 1., 1., a];
                     continue;

@@ -129,7 +129,10 @@ fn places(s: &Scene) -> Vec<(&'static str, &'static str, f32)> {
     let label = s.x(Column::Label, 8.0);
     let number = s.x(Column::Index, 12.0);
     let switches = s.end(Column::Switches, 5.0);
-    let modes = s.x(Column::Modes, 100.0);
+    let modes = s.x(
+        Column::Modes,
+        s.tl.last_cols.as_ref().unwrap().0.mode_end() + 2.0,
+    );
     let whip = s.x(Column::Parent, 13.0);
     let parent = s.x(Column::Parent, 60.0);
     let last = s.end(Column::Parent, -8.0);

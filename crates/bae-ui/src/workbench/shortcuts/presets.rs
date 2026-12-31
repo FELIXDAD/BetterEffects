@@ -26,7 +26,7 @@ pub const UNTITLED: &str = "Untitled Custom Preset.txt";
 pub const FOLDER: &str = "Keyboard Shortcuts";
 
 /// AE's Keyboard Layout menu, in the order of the platform's AE (macOS 26.2.1,
-/// Windows 26.0). BAE draws the US layout ("en"); the others are listed greyed.
+/// Windows 26.0). The selection affects only the visual keyboard.
 pub const KEYBOARD_LAYOUTS: &[&str] = if cfg!(target_os = "macos") {
     &[
         "en", "sv", "ru", "pt", "nb", "ko", "de", "it", "es", "fr", "ja",

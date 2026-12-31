@@ -36,6 +36,7 @@ pub(super) fn written(
     linear: u8,
     icc: Option<&[u8]>,
     ocio: Option<String>,
+    preserve_rgb: bool,
 ) -> Chunks {
     let solid = code == b"Soli";
     // Not converted: a solid has the project's colors, and AE knows none of a
@@ -68,6 +69,8 @@ pub(super) fn written(
     out.leaf(b"ipws", &[u8::from(as_project)]);
     if solid {
         out.leaf(b"dcui", &[1]);
+    }
+    if solid || preserve_rgb {
         out.leaf(b"prgb", &[1]);
     }
     if let Some(own) = &own {
@@ -117,15 +120,63 @@ pub(super) fn number(id: u32) -> [u8; 16] {
     out
 }
 
+// Releases through 0.2.1 wrote the flag even for ordinary footage.
+fn legacy_number(number: &[u8]) -> bool {
+    number.len() == 16 && number[..12] == [0; 12]
+}
+
+pub(super) fn preserves_rgb(pin: &Chunk<'_>) -> bool {
+    !pin.child(b"pgui").is_some_and(|c| legacy_number(c.data))
+        && pin
+            .list_child(b"CLRS")
+            .and_then(|c| c.child(b"prgb"))
+            .is_some_and(|c| c.data == [1])
+}
+
+/// A source preserved verbatim (e.g. an alphabetical sequence). Only change
+/// its Preserve RGB field, keeping the other color records and source data.
+pub(super) fn with_preserve(data: &[u8], keep: bool) -> Option<Vec<u8>> {
+    let chunks = parse_chunks(data, 0).ok()?;
+    let colors = chunks.iter().find(|c| c.is_list(b"CLRS"))?;
+    let flag = colors.child(b"prgb");
+    let legacy = chunks
+        .iter()
+        .find(|c| c.is(b"pgui") && legacy_number(c.data));
+    if flag.is_some_and(|c| c.data == [1]) == keep && !(keep && legacy.is_some()) {
+        return None;
+    }
+    let mut body = Chunks(colors.data.to_vec());
+    if let Some(flag) = flag {
+        let start = flag.data.as_ptr() as usize - colors.data.as_ptr() as usize - 8;
+        let end = (start + 8 + flag.data.len().next_multiple_of(2)).min(body.0.len());
+        body.0.drain(start..end);
+    }
+    if keep {
+        body.leaf(b"prgb", &[1]);
+    }
+    let mut list = Chunks::default();
+    list.list(b"CLRS", body);
+    let start = colors.data.as_ptr() as usize - data.as_ptr() as usize - 12;
+    let end = (start + 12 + colors.data.len().next_multiple_of(2)).min(data.len());
+    let mut out = data.to_vec();
+    if keep && let Some(number) = legacy {
+        // This is now a deliberate choice, not the pre-0.2.2 default.
+        let at = number.data.as_ptr() as usize - data.as_ptr() as usize;
+        out[at..at + 4].copy_from_slice(b"BAE2");
+    }
+    out.splice(start..end, list.0);
+    Some(out)
+}
+
 /// The inside of a source (`Pin `) with the colors AE gives it, when BAE wrote
-/// it until 0.2.1, whoever saved it since: AE keeps the mark, and BAE has no
-/// such setting to have asked for it. In a source of AE's or of a later BAE
+/// it until 0.2.1, whoever saved it since: AE keeps the mark, and those versions
+/// had no such setting to have asked for it. In a source of AE's or of a later BAE
 /// it is what someone chose, and stays.
 pub(super) fn mended(pin: &[u8]) -> Option<Vec<u8>> {
     let chunks = parse_chunks(pin, 0).ok()?;
     let data = |id: &[u8; 4]| chunks.iter().find(|c| c.is(id)).map(|c| c.data);
     let number = data(b"pgui")?;
-    if number.len() != 16 || number[..12] != [0; 12] {
+    if !legacy_number(number) {
         return None;
     }
     let colors = chunks.iter().find(|c| c.is_list(b"CLRS"))?;
@@ -139,7 +190,7 @@ pub(super) fn mended(pin: &[u8]) -> Option<Vec<u8>> {
         let linear = colors.child(b"linl")?.data.first()?;
         let file = chunks.iter().find(|c| c.is_list(b"Als2")).and_then(file_of);
         let icc = file.and_then(|f| embedded(&f, code));
-        new.list(b"CLRS", written(code, *linear, icc.as_deref(), None));
+        new.list(b"CLRS", written(code, *linear, icc.as_deref(), None, false));
     } else {
         // AE has saved it since, with what it knows of the file.
         let mut rest = Chunks::default();
@@ -322,6 +373,17 @@ mod tests {
     use std::io::Write as _;
 
     #[test]
+    fn preserve_rgb_on_a_kept_source_only_changes_the_flag() {
+        let mut source = Chunks::default();
+        source.leaf(b"pgui", &number(5));
+        source.list(b"CLRS", written(b"TIF ", 2, None, None, false));
+        source.text("original");
+        let enabled = with_preserve(&source.0, true).unwrap();
+        assert!(with_preserve(&enabled, true).is_none());
+        assert_eq!(with_preserve(&enabled, false).unwrap(), source.0);
+    }
+
+    #[test]
     fn the_profile_in_a_picture_is_found() {
         const P3: &str = "image P3";
         let icc = made(P3).unwrap();
@@ -394,14 +456,14 @@ mod tests {
 
         // A file with a profile has it as its own, one without is sRGB.
         let has = |c: Chunks, what: &str| c.0.windows(what.len()).any(|w| w == what.as_bytes());
-        assert!(has(written(b"TIF ", 2, Some(&icc), None), P3));
-        assert!(!has(written(b"TIF ", 2, Some(&icc), None), SRGB));
-        assert!(has(written(b"oEXR", 2, None, None), SRGB));
-        assert!(!has(written(b"ZPEG", 2, None, None), "colorProfile"));
-        assert!(!has(written(b"sDPX", 2, None, None), "colorProfile"));
+        assert!(has(written(b"TIF ", 2, Some(&icc), None, false), P3));
+        assert!(!has(written(b"TIF ", 2, Some(&icc), None, false), SRGB));
+        assert!(has(written(b"oEXR", 2, None, None, false), SRGB));
+        assert!(!has(written(b"ZPEG", 2, None, None, false), "colorProfile"));
+        assert!(!has(written(b"sDPX", 2, None, None, false), "colorProfile"));
         for code in [b"oEXR", b"ZPEG", b"sDPX", &NONE] {
-            assert!(!has(written(code, 2, None, None), "prgb"));
+            assert!(!has(written(code, 2, None, None, false), "prgb"));
         }
-        assert!(has(written(b"Soli", 2, None, None), "prgb"));
+        assert!(has(written(b"Soli", 2, None, None, false), "prgb"));
     }
 }

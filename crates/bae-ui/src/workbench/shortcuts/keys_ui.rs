@@ -256,7 +256,7 @@ impl Workbench {
 
     /// AE's legend under the keyboard.
     pub(super) fn legend_ui(&self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             for (c, text) in [
                 (

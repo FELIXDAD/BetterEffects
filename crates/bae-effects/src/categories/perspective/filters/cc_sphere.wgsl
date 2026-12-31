@@ -110,7 +110,8 @@ fn sphere_face(n:vec3f,view:vec3f,rot:mat3x3f,radius:f32,inside:bool)->vec4f{
         // Seen from the side there is more of the glass.
         c*=min(1.,c.a*(2.-n.z*n.z))/c.a;
     }
-    return c;
+    // Integer projects limit each face before the back is seen through the front.
+    return fx_stored(c,u32(u.store==1u));
 }
 fn shade(p:vec2f)->vec4f{
     let radius=value(6)*u.scale;if radius<=0.{return vec4f(0);}

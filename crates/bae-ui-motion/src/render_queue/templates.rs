@@ -49,7 +49,10 @@ impl Span {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Render {
     pub span: Span,
+    #[serde(flatten, with = "resolution")]
     pub resolution: QueueResolution,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u8>,
     /// Proxy Use; templates saved before it was stored use none.
     #[serde(default, with = "proxy_use")]
     pub proxy_use: ProxyUse,
@@ -69,6 +72,40 @@ pub(crate) struct Render {
     pub frame_rate: Option<FrameRate>,
     #[serde(default)]
     pub skip_existing: bool,
+}
+
+// Older releases deserialize the entire library at once. Keep their enum
+// intact and store the independent steps in an optional sibling field.
+mod resolution {
+    use super::QueueResolution;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Saved {
+        resolution: QueueResolution,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        custom_steps: Option<[u32; 2]>,
+    }
+
+    pub fn serialize<S: Serializer>(value: &QueueResolution, s: S) -> Result<S::Ok, S::Error> {
+        let (resolution, custom_steps) = match *value {
+            QueueResolution::Custom(steps) => (QueueResolution::Full, Some(steps)),
+            other => (other, None),
+        };
+        Saved {
+            resolution,
+            custom_steps,
+        }
+        .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<QueueResolution, D::Error> {
+        let saved = Saved::deserialize(d)?;
+        Ok(saved
+            .custom_steps
+            .and_then(QueueResolution::from_steps)
+            .unwrap_or(saved.resolution))
+    }
 }
 
 fn checked() -> SwitchUse {
@@ -183,6 +220,7 @@ impl Render {
         Self {
             span: item.time_span(),
             resolution: item.resolution,
+            depth: item.depth,
             proxy_use: item.proxy_use,
             motion_blur: item.motion_blur,
             frame_blending: item.frame_blending,
@@ -195,6 +233,7 @@ impl Render {
     pub fn apply(&self, item: &mut QueueItem, comp: &CompInfo) {
         item.set_time_span(self.span.clone(), comp);
         item.resolution = self.resolution;
+        item.depth = self.depth;
         item.proxy_use = self.proxy_use;
         item.motion_blur = self.motion_blur;
         item.frame_blending = self.frame_blending;
@@ -225,6 +264,14 @@ pub(crate) struct Output {
     compression: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     color_space: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    preserve_rgb: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    embed_profile: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    output_profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    linear_light: Option<bool>,
     /// Resize and Crop.
     #[serde(default)]
     geometry: OutputGeometry,
@@ -252,6 +299,10 @@ impl Output {
             straight: module.straight,
             compression: module.compression.clone(),
             color_space: module.color_space.clone(),
+            preserve_rgb: module.preserve_rgb,
+            embed_profile: module.embed_profile,
+            output_profile: module.output_profile.clone(),
+            linear_light: module.linear_light,
             geometry: module.geometry.clone(),
             audio: Some(module.audio),
             constant_bit_rate: module.constant_bit_rate,
@@ -276,6 +327,10 @@ impl Output {
             straight: straight && channels != 0,
             compression: None,
             color_space: String::new(),
+            preserve_rgb: false,
+            embed_profile: false,
+            output_profile: String::new(),
+            linear_light: None,
             geometry: OutputGeometry::default(),
             audio: None,
             constant_bit_rate: false,
@@ -309,6 +364,10 @@ impl Output {
         module.straight = self.straight;
         module.compression = self.compression.clone();
         module.color_space.clone_from(&self.color_space);
+        module.preserve_rgb = self.preserve_rgb;
+        module.embed_profile = self.embed_profile;
+        module.output_profile.clone_from(&self.output_profile);
+        module.linear_light = self.linear_light;
         module.geometry = self.geometry.clone();
         module.audio = self
             .audio
@@ -330,6 +389,10 @@ impl Output {
             && copy.straight == module.straight
             && copy.compression == module.compression
             && copy.color_space == module.color_space
+            && copy.preserve_rgb == module.preserve_rgb
+            && copy.embed_profile == module.embed_profile
+            && copy.output_profile == module.output_profile
+            && copy.linear_light == module.linear_light
             && copy.geometry == module.geometry
             && (module.format.is_image() || copy.audio == module.audio)
     }
@@ -629,6 +692,7 @@ pub(super) fn render_name<'a>(
                     && settings.frame_rate.is_none()
                     && !settings.skip_existing
                     && *resolution == Some(settings.resolution)
+                    && settings.depth.is_none()
                     && *proxies == settings.proxy_use
                     && [settings.motion_blur, settings.frame_blending] == [*switches; 2]
                     && settings.layers == layers_of(*switches))
@@ -682,6 +746,7 @@ pub(crate) fn apply_render(
     Render {
         span: Span::WorkArea,
         resolution,
+        depth: None,
         proxy_use,
         motion_blur: switches,
         frame_blending: switches,
@@ -723,6 +788,10 @@ pub(crate) fn apply_output(
     module.straight = false;
     module.start_number = None;
     module.color_space.clear();
+    module.preserve_rgb = false;
+    module.embed_profile = false;
+    module.output_profile.clear();
+    module.linear_light = None;
     module.geometry = OutputGeometry::default();
     module.audio = QueueAudio::for_format(format);
     module.template = None;

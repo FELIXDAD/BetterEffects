@@ -171,7 +171,12 @@ impl Display {
             (48, if spec { 15 } else { 13 }),
         ] {
             if let Some(Value::Color(rgb)) = p.value(id) {
-                w.f32s(offset, &rgb.map(|v| v as f32));
+                let mut color = rgb.map(|v| v as f32);
+                // Spectrum normalizes neutral endpoints to white before interpolation.
+                if spec && color[0] > 0. && color[0] == color[1] && color[1] == color[2] {
+                    color[..3].fill(1.);
+                }
+                w.f32s(offset, &color);
             }
         }
         w.f32(64, radius)

@@ -214,6 +214,9 @@ impl Switches {
 /// Each instance owns independent streaming decoders.
 #[derive(Default)]
 pub struct AudioMix {
+    /// Set only on the outer composition. Nested mixes already run on this clock.
+    project_rate: Option<u32>,
+    converter: Option<Box<OutputRate>>,
     cache: Option<Arc<ConformedAudio>>,
     /// Files opened ahead of their time, those of the mixes in it, too.
     opened: Arc<opening::Opened>,
@@ -278,7 +281,9 @@ impl AudioMix {
         place: Place<'_>,
         switches: Switches,
     ) -> Self {
-        Self::nested(stage, comp, &[], (place, switches), &mut Vec::new())
+        let mut mix = Self::nested(stage, comp, &[], (place, switches), &mut Vec::new());
+        mix.project_rate = Some(bae_model::project::audio_rate(stage));
+        mix
     }
 
     /// [`AudioMix::with_files`] of a comp inside those of `outer`; `media`:
@@ -407,6 +412,8 @@ impl AudioMix {
         // (A soloed guide layer silences the others all the same.)
         tracks.retain(|((_, guide), _)| switches.guides || !guide);
         Self {
+            project_rate: None,
+            converter: None,
             cache: None,
             opened: Default::default(),
             live: None,
@@ -439,6 +446,8 @@ impl AudioMix {
 
     fn of_footage(file: Footage) -> Self {
         Self {
+            project_rate: None,
+            converter: None,
             cache: None,
             opened: Default::default(),
             live: None,
@@ -487,7 +496,7 @@ impl AudioMix {
     pub(crate) fn prepare(&mut self, rate: u32) {
         let live = Some(ahead::Threads::new());
         self.share(self.cache.clone(), self.opened.clone(), live);
-        self.prepare_effects(rate);
+        self.prepare_effects(self.project_rate.unwrap_or(rate));
     }
 
     fn prepare_effects(&mut self, rate: u32) {
@@ -501,6 +510,7 @@ impl AudioMix {
 
     /// It is played again, from another place: what could not be read then may be there now.
     pub(crate) fn try_again(&mut self) {
+        self.converter = None;
         for track in &mut self.tracks {
             track.failed = false;
             if let Some(nested) = track.input.nested() {
@@ -515,6 +525,7 @@ impl AudioMix {
     pub fn content(&self) -> u64 {
         use std::hash::{Hash as _, Hasher as _};
         let mut h = std::hash::DefaultHasher::new();
+        self.project_rate.hash(&mut h);
         for t in &self.tracks {
             t.input.content(&mut h);
             let remap = t.remap.as_ref().map(Remap::content);
@@ -538,6 +549,31 @@ impl AudioMix {
         rate: u32,
         out: &mut [[f32; 2]],
     ) -> Result<(), MediaError> {
+        if let Some(project) = self.project_rate
+            && project != rate
+            && rate != 0
+            && !out.is_empty()
+            && !self.tracks.is_empty()
+        {
+            let mut converter = self
+                .converter
+                .take()
+                .filter(|c| c.rate == rate)
+                .unwrap_or_else(|| Box::new(OutputRate::new(project, rate)));
+            converter.read(self, start, project, out)?;
+            self.converter = Some(converter);
+            return Ok(());
+        }
+        self.converter = None;
+        self.render_tracks(start, rate, out)
+    }
+
+    fn render_tracks(
+        &mut self,
+        start: i64,
+        rate: u32,
+        out: &mut [[f32; 2]],
+    ) -> Result<(), MediaError> {
         out.fill([0.0; 2]);
         let files = (self.cache.as_deref(), &*self.opened, self.live.as_ref());
         for track in &mut self.tracks {
@@ -551,6 +587,65 @@ impl AudioMix {
                 // The others play on. (Once: it would be tried again for every block.)
                 track.failed = true;
                 tracing::warn!(%error, "a sound of the preview cannot be read and is left out");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Mix and run effects on the project clock, then convert once to the device or
+/// file clock. Keep the overlapping filter taps so effects never run twice at a join.
+struct OutputRate {
+    rate: u32,
+    kernel: Sinc,
+    first: i64,
+    data: Vec<[f32; 2]>,
+}
+
+impl OutputRate {
+    fn new(project: u32, rate: u32) -> Self {
+        Self {
+            rate,
+            kernel: Sinc::new((f64::from(rate) / f64::from(project)).min(1.0)),
+            first: 0,
+            data: Vec::new(),
+        }
+    }
+
+    fn read(
+        &mut self,
+        mix: &mut AudioMix,
+        start: i64,
+        project: u32,
+        out: &mut [[f32; 2]],
+    ) -> Result<(), MediaError> {
+        let rate = i128::from(self.rate);
+        let at = |i: i64| i128::from(i) * i128::from(project);
+        let index = |i| at(i).div_euclid(rate) as i64;
+        let radius = self.kernel.reach() as i64;
+        // Bound scratch memory even when an encoder asks for several minutes.
+        let chunk = ((32768 * rate / i128::from(project)) as usize).max(1);
+        for (n, block) in out.chunks_mut(chunk).enumerate() {
+            let begin = start + (n * chunk) as i64;
+            let first = index(begin) - radius;
+            let last = index(begin + block.len() as i64 - 1) + radius + 1;
+            let have = self.first + self.data.len() as i64;
+            if first < self.first || first > have {
+                self.data.clear();
+            } else {
+                self.data.drain(..(first - self.first) as usize);
+            }
+            self.first = first;
+            let keep = self.data.len();
+            if first + (keep as i64) < last {
+                self.data.resize((last - first) as usize, [0.0; 2]);
+                mix.render_tracks(first + keep as i64, project, &mut self.data[keep..])?;
+            }
+            let samples = self.data.as_flattened();
+            for (i, dst) in block.iter_mut().enumerate() {
+                let t = begin + i as i64;
+                let pos = (index(t) - first) as f64 + at(t).rem_euclid(rate) as f64 / rate as f64;
+                *dst = self.kernel.sample(samples, 2, pos);
             }
         }
         Ok(())

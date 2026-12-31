@@ -125,6 +125,10 @@ impl Problem {
 
 pub(crate) const ZH: &[(&str, &str)] = &[
     (
+        "{programs} is using {file}. Close it or wait for it to finish, then try the update again.",
+        "{programs} 正在使用 {file}。请关闭它或等它用完，再试一次更新。",
+    ),
+    (
         "This copy of BAE was changed, so it was not replaced.",
         "你这份 BAE 是改过的，没有换掉。",
     ),

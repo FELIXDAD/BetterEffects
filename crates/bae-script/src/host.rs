@@ -13,11 +13,70 @@ use bae_interop_ae::mapping::Conv;
 use bae_model::effect::param_attr;
 use bae_model::layer_styles;
 use bae_model::{AttrSpec, Change, PrimPath, PrimType, PrimView, Stage, Time, Transaction, Value};
+use bae_motion::keys::KeyRef;
 use bae_motion::query;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value as Json, json};
 
 use crate::convert::{from_js, to_js, zero_of};
 use crate::{ScriptEnv, ScriptReport};
+
+type KeyTimes = FxHashMap<PrimPath, FxHashMap<String, FxHashSet<Time>>>;
+
+/// Keep the timeline order for selection lists and writeback. Property and key
+/// reads share a lazy index. Only membership is cached: the script can remove
+/// or recreate a keyframe without changing the selection.
+#[derive(Default)]
+pub(crate) struct SelectedKeys {
+    ordered: Vec<KeyRef>,
+    index: std::cell::OnceCell<KeyTimes>,
+}
+
+impl From<Vec<KeyRef>> for SelectedKeys {
+    fn from(ordered: Vec<KeyRef>) -> Self {
+        Self {
+            ordered,
+            index: Default::default(),
+        }
+    }
+}
+
+impl SelectedKeys {
+    pub fn into_ordered(self) -> Vec<KeyRef> {
+        self.ordered
+    }
+
+    fn times(&self, path: &PrimPath, attr: &str) -> Option<&FxHashSet<Time>> {
+        if self.ordered.is_empty() {
+            return None;
+        }
+        let by_path = self.index.get_or_init(|| {
+            let mut rows = KeyTimes::default();
+            for key in &self.ordered {
+                rows.entry(key.path.clone())
+                    .or_default()
+                    .entry(key.attr.clone())
+                    .or_default()
+                    .insert(key.time);
+            }
+            rows
+        });
+        by_path.get(path)?.get(attr)
+    }
+
+    fn retain(&mut self, keep: impl FnMut(&KeyRef) -> bool) {
+        let old = self.ordered.len();
+        self.ordered.retain(keep);
+        if self.ordered.len() != old {
+            self.index.take();
+        }
+    }
+
+    fn push(&mut self, key: KeyRef) {
+        self.index.take();
+        self.ordered.push(key);
+    }
+}
 
 /// State of one run, reachable from the host function.
 pub(crate) struct RunState<'a, 'e, 't> {
@@ -45,7 +104,7 @@ pub(crate) struct RunState<'a, 'e, 't> {
     pub selected_groups: Vec<PrimPath>,
     /// Items selected in the Project panel.
     pub selected_items: Vec<PrimPath>,
-    pub selected_keys: Vec<bae_motion::keys::KeyRef>,
+    pub selected_keys: SelectedKeys,
     /// The run changed the selection: the view gets it when the run ends.
     pub selection_changed: bool,
     /// The installed effects (`app.effects`), those of plug-ins still to be read included.
@@ -74,6 +133,9 @@ pub(crate) struct RunState<'a, 'e, 't> {
     pub(crate) step: Option<bae_model::UndoGroup>,
     /// The script file (`$.fileName`), when it runs from one.
     pub file: Option<String>,
+    /// Whoever runs it does the menu commands it chooses before it goes on
+    /// ([`crate::ScriptReport::waits`]).
+    pub waits: bool,
 }
 
 /// What the script keeps of the project until it changes.
@@ -119,10 +181,11 @@ impl RunState<'_, '_, '_> {
     /// The undo step of this run: what the app does for it afterwards (a menu
     /// command) joins it, as in AE, where `app.executeCommand` between
     /// `beginUndoGroup` and `endUndoGroup` is undone with the rest.
-    fn step(&mut self) -> bae_model::UndoGroup {
+    pub(crate) fn step(&mut self) -> bae_model::UndoGroup {
         let tx = &mut *self.tx;
         *self.step.get_or_insert_with(|| {
-            let step = bae_model::UndoGroup::new();
+            // (An AE plug-in's scripts of one undo group are in its step already.)
+            let step = tx.undo_group().unwrap_or_default();
             tx.join_undo_group(step);
             step
         })
@@ -187,6 +250,28 @@ fn string(args: &Json, key: &str) -> Result<String, String> {
 
 fn seconds(args: &Json, key: &str) -> Option<f64> {
     args.get(key).and_then(Json::as_f64)
+}
+
+pub(crate) fn check_command(
+    id: &str,
+    cmd: &dyn bae_model::DynCommand,
+    params: &Json,
+) -> Result<(), String> {
+    // Script file grants are scoped handles. Raw-path commands cannot exercise
+    // one, even when the manifest requests filesystem access.
+    if cmd.requires_filesystem() {
+        return Err(format!(
+            "command `{id}` requires a host-granted file handle"
+        ));
+    }
+    // Nor can a generic attribute command write an Asset's file reference
+    // (`file:original` …): that would point footage at any path.
+    if let Some(attr) = file_attr(params) {
+        return Err(format!(
+            "`{attr}` is a file reference: command `{id}` cannot set it without a host-granted file handle"
+        ));
+    }
+    Ok(())
 }
 
 /// The first attribute in the `file:` namespace (an Asset's file reference,
@@ -614,20 +699,7 @@ impl RunState<'_, '_, '_> {
             return Err("a script cannot run another script".into());
         }
         let cmd = (self.env.commands)(id).ok_or_else(|| format!("unknown command `{id}`"))?;
-        // Script file grants are scoped handles. Raw-path commands cannot exercise
-        // one, even when the manifest requests filesystem access.
-        if cmd.requires_filesystem() {
-            return Err(format!(
-                "command `{id}` requires a host-granted file handle"
-            ));
-        }
-        // Nor can a generic attribute command write an Asset's file reference
-        // (`file:original` …): that would point footage at any path.
-        if let Some(attr) = file_attr(&params) {
-            return Err(format!(
-                "`{attr}` is a file reference: command `{id}` cannot set it without a host-granted file handle"
-            ));
-        }
+        check_command(id, &*cmd, &params)?;
         self.generation += 1;
         let out = if lift_locks {
             self.tx.lift_locks(|tx| cmd.run_json(tx, params))
@@ -903,11 +975,29 @@ impl RunState<'_, '_, '_> {
                 }
                 crate::ScriptClipboard::Empty => {}
             },
+            // AE selects the copies, those of layers from the lowest up.
             "motion.duplicate" => {
+                let (id, params) = match items.is_empty() {
+                    true => ("layer.duplicate", json!({"layers": layers})),
+                    false => ("content.duplicate", json!({"prims": items})),
+                };
+                let out = self.invoke(id, params)?;
                 if items.is_empty() {
-                    self.invoke("layer.duplicate", json!({"layers": layers}))?;
+                    let copies = serde_json::from_value(out["paths"].clone());
+                    let copies: Vec<PrimPath> = copies.map_err(|e| e.to_string())?;
+                    let comp = copies
+                        .first()
+                        .and_then(|l| query::owning_comp(self.stage(), l));
+                    let mut order =
+                        comp.map_or_else(Vec::new, |c| query::comp_layers(self.stage(), &c));
+                    order.retain(|l| copies.contains(l));
+                    order.reverse();
+                    self.select_in_comp(order);
                 } else {
-                    self.invoke("content.duplicate", json!({"prims": items}))?;
+                    let copies = serde_json::from_value(out["prims"].clone());
+                    self.selected_groups = copies.map_err(|e| e.to_string())?;
+                    self.selection_changed = true;
+                    self.generation += 1;
                 }
             }
             _ => return Ok(json!(false)),
@@ -1045,9 +1135,9 @@ impl RunState<'_, '_, '_> {
             }
             of
         };
+        let times = self.selected_keys.times(path, attr);
         crate::lists::some(&all, asked, |(t, k)| {
-            let selected = (self.selected_keys.iter())
-                .any(|key| key.path == *path && key.attr == attr && key.time == **t);
+            let selected = times.is_some_and(|times| times.contains(*t));
             let f = k.flags;
             json!({
                 "selected": selected,
@@ -1081,7 +1171,12 @@ impl RunState<'_, '_, '_> {
         let selected = self
             .selected_props
             .iter()
-            .any(|(p, a)| p == path && a == attr);
+            .any(|(p, a)| p == path && a == attr)
+            || spec.is_some_and(|s| {
+                self.selected_keys
+                    .times(path, attr)
+                    .is_some_and(|times| times.iter().any(|time| s.keyframes.contains_key(time)))
+            });
         // (A place is one without a keyframe, too.)
         let place = bae_anim::schema::is_place(attr) && spec.is_none_or(|s| !s.is_animated());
         let spatial = place
@@ -1407,6 +1502,11 @@ impl RunState<'_, '_, '_> {
             "inPoint" => {
                 let to = Time(flicks(value.as_f64().ok_or("expected seconds")?).0);
                 let was = query::layer_timing(self.stage(), &path);
+                // Of a layer that goes backwards it is the later end.
+                if was.stretch < 0.0 {
+                    let params = json!({ "layers": [&path], "out_point": to });
+                    return self.invoke("layer.trim", params);
+                }
                 let long = was.out_point - was.in_point;
                 let moved = was.start_time + Time((to.0 as f64 * was.stretch / 100.0) as i64) + long;
                 // (A layer that ends before it starts, BAE has not.)
@@ -1418,7 +1518,9 @@ impl RunState<'_, '_, '_> {
             }
             "outPoint" => {
                 let t = flicks(value.as_f64().ok_or("expected seconds")?);
-                self.invoke("layer.trim", json!({ "layers": [&path], "out_point": t }))
+                let backwards = query::layer_timing(self.stage(), &path).stretch < 0.0;
+                let end = if backwards { "in_point" } else { "out_point" };
+                self.invoke("layer.trim", json!({ "layers": [&path], end: t }))
             }
             "startTime" => {
                 let old = query::layer_timing(self.stage(), &path).start_time;
@@ -1583,7 +1685,12 @@ impl RunState<'_, '_, '_> {
         self.selected_groups.iter_mut().for_each(go);
         self.selected_items.iter_mut().for_each(go);
         (self.selected_props.iter_mut()).for_each(|(p, _)| go(p));
-        (self.selected_keys.iter_mut()).for_each(|k| go(&mut k.path));
+        for key in &mut self.selected_keys.ordered {
+            if let Some(now) = key.path.reparent(from, to) {
+                key.path = now;
+                self.selected_keys.index.take();
+            }
+        }
     }
 
     /// The selected layers still there; `comp`: only its.
@@ -1597,6 +1704,40 @@ impl RunState<'_, '_, '_> {
             })
             .cloned()
             .collect()
+    }
+
+    /// The timeline and graph keep explicit rows and selected keys separately.
+    /// Only join them for a read: writing this union back after e.g. a project
+    /// item selection would leave rows selected after the last key is toggled off.
+    fn context_selection(&self) -> crate::ScriptSelection {
+        let mut rows = crate::ScriptSelection {
+            layers: self.selection(None),
+            props: self.selected_props.clone(),
+            ..Default::default()
+        };
+        if self.selected_keys.ordered.is_empty() {
+            return rows;
+        }
+        let mut layers: FxHashSet<_> = rows.layers.iter().cloned().collect();
+        let explicit: FxHashSet<_> = self.selected_props.iter().map(|(p, a)| (p, a)).collect();
+        let mut seen = FxHashSet::default();
+        for key in &self.selected_keys.ordered {
+            let prop = (&key.path, &key.attr);
+            if !seen.contains(&prop)
+                && query::attr_spec(self.stage(), &key.path, &key.attr)
+                    .is_some_and(|s| s.keyframes.contains_key(&key.time))
+                && let Some(layer) = query::owning_layer(self.stage(), &key.path)
+            {
+                seen.insert(prop);
+                if !explicit.contains(&prop) {
+                    rows.props.push((key.path.clone(), key.attr.clone()));
+                }
+                if layers.insert(layer.clone()) {
+                    rows.layers.push(layer);
+                }
+            }
+        }
+        rows
     }
 
     /// The comp `app.project.activeItem` returns.
@@ -2043,8 +2184,9 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let op = string(args, "op")?;
             match op.as_str() {
                 "folder" | "pickFile" | "saveFile" => desktop.call(&s.scope, s.stage(), &op, &args["args"]),
-                // Menu commands, Save and Render need the app's window: they
-                // run right after this run of the session.
+                // Save and Render need the app's window: they run right after this
+                // run of the session. So do menu commands for whoever does not wait
+                // for them ([`crate::RunScriptParams::waits`]).
                 "menu" | "save" | "render" => {
                     let mut asked = json!({"op": op, "args": args["args"].clone()});
                     if op == "menu" {
@@ -2110,6 +2252,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             };
             let cmd = (s.env.commands)(id).ok_or_else(|| format!("{id} unavailable"))?;
             let out = cmd.run_json(s.tx, params).map_err(|e| e.to_string())?;
+            if op == "import" {
+                // A successful import selects the new file without changing the viewer.
+                s.selected_items = vec![PrimPath::new(out["items"][0].as_str().ok_or("missing imported item")?).map_err(|e| e.to_string())?];
+                s.selection_changed = true;
+            }
             s.generation += 1;
             Ok(out["items"][0].clone())
         }
@@ -2120,17 +2267,20 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             os => os,
         })),
         "locale" => Ok(json!(s.application.map_or("en_US", |app| app.locale()))),
-        "context" => Ok(json!({
-            "activeComp": s.active_comp().map(PrimPath::as_str),
-            "selected": s.selection(None).iter().map(PrimPath::as_str).collect::<Vec<_>>(),
-            "selectedProps": s.selected_props.iter().map(|(p, a)| json!([p, a])).collect::<Vec<_>>(),
-            "selectedGroups": s.selected_groups.iter().map(PrimPath::as_str).collect::<Vec<_>>(),
-            "selectedItems": s.selected_items.iter().filter(|i| s.stage().has_prim(i)).map(PrimPath::as_str).collect::<Vec<_>>(),
-            "version": env!("CARGO_PKG_VERSION"),
-            "file": s.file,
-            "changed": !s.tx.changes().is_empty(),
-            "revision": s.stage().revision() + s.tx.changes().len() as u64,
-        })),
+        "context" => {
+            let rows = s.context_selection();
+            Ok(json!({
+                "activeComp": s.active_comp().map(PrimPath::as_str),
+                "selected": rows.layers,
+                "selectedProps": rows.props,
+                "selectedGroups": s.selected_groups.iter().map(PrimPath::as_str).collect::<Vec<_>>(),
+                "selectedItems": s.selected_items.iter().filter(|i| s.stage().has_prim(i)).map(PrimPath::as_str).collect::<Vec<_>>(),
+                "version": env!("CARGO_PKG_VERSION"),
+                "file": s.file,
+                "changed": !s.tx.changes().is_empty(),
+                "revision": s.stage().revision() + s.tx.changes().len() as u64,
+            }))
+        }
         // `$.evalFile` / `#include`: a script file's text as JavaScript
         // (JSXBIN decoded in memory).
         "scriptText" => Ok(json!(crate::engine::script_text(&string(args, "source")?)?)),
@@ -2503,8 +2653,8 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             Ok(Json::Null)
         }
         // `app.executeCommand(id)`: Edit's Copy, Cut, Paste and Duplicate and
-        // Layer Styles run here, in the run's transaction (a CEP session's too), so the script
-        // reads the result at once; `false` for every other command.
+        // Layer Styles run here, in the run's transaction (a CEP session's too); `false` for
+        // every other command: the script waits until the app has done it.
         "scriptCommand" => {
             let Some(desktop) = s.application else {
                 return Ok(json!(false));
@@ -2516,7 +2666,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if item["action"] == "motion.layer.styles" {
                 return s.layer_styles(item["params"].as_str().unwrap_or_default());
             }
-            s.edit_command(item["action"].as_str().unwrap_or_default())
+            let done = s.edit_command(item["action"].as_str().unwrap_or_default())?;
+            match s.by_agent && done == false {
+                true => Err(crate::NO_MENU_COMMANDS.into()),
+                false => Ok(done),
+            }
         }
         "selectKey" => {
             let (p, attr, time) = s.key_at(args)?;
@@ -2570,8 +2724,8 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             } else {
                 layer.world_matrix.inverse()
             };
-            let v = m.transform_point3(bae_anim::glam::DVec3::new(c(0), c(1), c(2)));
-            Ok(if point.len() > 2 { json!([v.x, v.y, v.z]) } else { json!([v.x, v.y]) })
+            let v = m.transform_point3(bae_anim::glam::DVec3::new(c(0), c(1), 0.0));
+            Ok(json!([v.x, v.y]))
         }
         // `comp.openInViewer()`.
         "openComp" => {
@@ -2584,7 +2738,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if s.active_comp() != Some(&comp) {
                 s.selected.clear();
                 s.selected_props.clear();
-                s.selected_keys.clear();
+                s.selected_keys = SelectedKeys::default();
             }
             s.generation += 1;
             s.opened = Some(comp);

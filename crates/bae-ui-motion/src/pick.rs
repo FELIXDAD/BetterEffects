@@ -71,11 +71,23 @@ impl<T: Clone + PartialEq> Picks<T> {
         down: bool,
         add: bool,
     ) -> Option<T> {
+        self.step_by(selected, shown, down, add, 1)
+    }
+
+    /// One horizontal step or one vertical step in a grid.
+    pub(crate) fn step_by(
+        &mut self,
+        selected: &mut Vec<T>,
+        shown: &[T],
+        down: bool,
+        add: bool,
+        stride: usize,
+    ) -> Option<T> {
         let last = shown.len().checked_sub(1)?;
         let ends = self.ends(selected, shown);
         let to = match (ends, down) {
-            (Some((_, at)), true) => (at + 1).min(last),
-            (Some((_, at)), false) => at.saturating_sub(1),
+            (Some((_, at)), true) => (at + stride).min(last),
+            (Some((_, at)), false) => at.saturating_sub(stride),
             (None, true) => 0,
             (None, false) => last,
         };

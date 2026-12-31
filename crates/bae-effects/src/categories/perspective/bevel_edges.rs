@@ -8,7 +8,7 @@ use crate::{
     params::Params, rust_builtin,
 };
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::EffectDef;
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 use std::sync::Arc;
 
@@ -74,42 +74,7 @@ impl TargetEffect for BevelEdges {
 }
 
 pub(super) fn builtin() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Bevel Edges", "Bevel Edges", "Perspective").slider(
-        1,
-        "Edge Thickness",
-        "边缘厚度",
-        0.099991,
-        [0.0, 0.5],
-        [0.0, 0.5],
-        2,
-        "none",
-    );
-    b.push(
-        2,
-        "Light Angle",
-        "灯光角度",
-        ParamKind::Angle,
-        Some(Value::Float(-60.0)),
-    );
-    b.push(
-        3,
-        "Light Color",
-        "灯光颜色",
-        ParamKind::Color,
-        Some(Value::Color([1.0; 4])),
-    );
-    let (def, labels) = b
-        .slider(
-            4,
-            "Light Intensity",
-            "灯光强度",
-            0.399994,
-            [0.0, 1.0],
-            [0.0, 1.0],
-            2,
-            "none",
-        )
-        .build();
+    let (def, labels) = DefBuilder::stored("ADBE Bevel Edges").build();
     rust_builtin(
         (Arc::new(BevelEdges(def)), labels),
         "bevel-edges",

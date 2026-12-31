@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::{EffectDef, Value};
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 use glam::DVec2;
 
@@ -129,94 +129,7 @@ impl Mesh {
 }
 
 pub(crate) fn liquify() -> Builtin {
-    let mut def = DefBuilder::new(MATCH_NAME, "Liquify", "Distort");
-    def.push(TOOL, "Tools", "工具", ParamKind::Button, None);
-    def.push(2, "Tool Options", "工具选项", ParamKind::GroupStart, None);
-    let mut def = def
-        .slider(
-            BRUSH_SIZE,
-            "Brush Size",
-            "画笔大小",
-            64.0,
-            [1.0, 600.0],
-            [1.0, 600.0],
-            0,
-            "pixels",
-        )
-        .slider(
-            BRUSH_PRESSURE,
-            "Brush Pressure",
-            "画笔压力",
-            50.0,
-            [1.0, 100.0],
-            [1.0, 100.0],
-            0,
-            "percent",
-        );
-    def.push(7, "Freeze Area Mask", "冻结区域蒙版", ParamKind::Path, None);
-    let mut def = def
-        .slider(
-            5,
-            "Turbulent Jitter",
-            "湍流抖动",
-            70.0,
-            [1.0, 100.0],
-            [1.0, 100.0],
-            0,
-            "percent",
-        )
-        .checkbox(17, "Clone Offset", "仿制位移", false)
-        .popup(
-            6,
-            "Reconstruction Mode",
-            "重建模式",
-            1,
-            &["Revert", "Displace", "Amplitwist", "Affine"],
-        );
-    def.push(8, "Tool Options", "工具选项", ParamKind::GroupEnd, None);
-    def.push(9, "View Options", "视图选项", ParamKind::GroupStart, None);
-    let mut def = def
-        .checkbox(10, "View Mesh", "视图网格", false)
-        .popup(
-            11,
-            "Mesh Size",
-            "网格大小",
-            2,
-            &["Small", "Medium", "Large"],
-        )
-        .popup(
-            12,
-            "Mesh Color",
-            "网格颜色",
-            7,
-            &["Red", "Yellow", "Green", "Cyan", "Blue", "Magenta", "Gray"],
-        );
-    def.push(13, "View Options", "视图选项", ParamKind::GroupEnd, None);
-    def.push(
-        MESH,
-        "Distortion Mesh",
-        "扭曲网格",
-        ParamKind::CurvePoints,
-        Some(Value::FloatList(Vec::new())),
-    );
-    def.push(
-        MESH_OFFSET,
-        "Distortion Mesh Offset",
-        "扭曲网格位移",
-        ParamKind::Point,
-        Some(Value::Vec2([0.0, 0.0])),
-    );
-    let def = def.slider(
-        PERCENT,
-        "Distortion Percentage",
-        "扭曲百分比",
-        100.0,
-        [0.0, 200.0],
-        [0.0, 200.0],
-        0,
-        "percent",
-    );
-    let (mut def, names) = def.build();
+    let (mut def, names) = DefBuilder::stored(MATCH_NAME).build();
     for p in &mut def.params {
         if !matches!(p.id, MESH | MESH_OFFSET | PERCENT) {
             p.flags.cannot_animate = true;

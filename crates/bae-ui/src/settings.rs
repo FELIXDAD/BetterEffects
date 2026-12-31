@@ -759,7 +759,8 @@ impl SettingsDialog {
     fn contents(&mut self, ui: &mut Ui) -> Outcome {
         let mut outcome = Outcome::None;
         // Lower where the app's window is.
-        let room = ui.ctx().content_rect().height() - dialog::TITLE_BAR_H - 2.0 * dialog::MARGIN;
+        let room =
+            dialog::work_area(ui.ctx()).height() - dialog::TITLE_BAR_H - 2.0 * dialog::MARGIN;
         let height = SIZE.y.min(room - 24.0).max(200.0);
         let texts = [tr("OK"), tr("Cancel"), tr("Previous"), tr("Next")];
         let button_w = texts

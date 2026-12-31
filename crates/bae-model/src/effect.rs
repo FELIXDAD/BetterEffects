@@ -25,6 +25,25 @@ use crate::compose::PrimView;
 use crate::prim::PrimType;
 use crate::value::{Value, ValueType};
 
+/// Background menu and level of a static Unmult matte. Opening an old project and
+/// switching the menu must both leave keyed and expression-driven pairs alone.
+pub fn static_unmult_matte(prim: &PrimView<'_>) -> Option<(i64, f64)> {
+    if !prim.is_a(&PrimType::EFFECT) || prim.value("match_name")?.as_str()? != "ADBE Unmult" {
+        return None;
+    }
+    let fixed = |name| {
+        let attr = prim.attr(name)?;
+        if attr.expression.is_some() || !attr.keyframes.is_empty() {
+            return None;
+        }
+        attr.value.as_ref()
+    };
+    let Value::Int(background) = fixed("param:0030")? else {
+        return None;
+    };
+    Some((*background, fixed("param:0031")?.as_f64()?))
+}
+
 /// Attribute name of parameter `id` (`param:0001`).
 pub fn param_attr(id: u32) -> String {
     format!("param:{id:04}")

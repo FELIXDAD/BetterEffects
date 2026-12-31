@@ -33,6 +33,7 @@
 #![warn(missing_docs)]
 
 pub mod advice;
+pub mod contents;
 pub mod declarative;
 pub mod diag;
 pub mod effect_def;

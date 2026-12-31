@@ -304,13 +304,11 @@ impl TimelinePanel {
                         if !selected {
                             select_layer(session, stage, layer, egui::Modifiers::NONE);
                         }
-                        // (Those selected that have a source to slip.)
-                        let mut layers = session.lock().selected_layers.clone();
-                        layers.retain(|l| source_bar(stage, l).is_some());
-                        self.drag = Some(Drag::Slip {
-                            origin: p.x,
-                            layers,
-                        });
+                        self.drag = Some(slip_drag(
+                            stage,
+                            p.x,
+                            session.lock().selected_layers.clone(),
+                        ));
                     }
                 }
             }
@@ -355,8 +353,16 @@ impl TimelinePanel {
                 0
             }
         });
+        // AE 26 (#185): Pan Behind slips the trimmed body. Alt still moves it.
+        let slip = !locked
+            && (resp.hovered() || resp.drag_started())
+            && source.is_some_and(|(start, end)| start < a || end > b)
+            && !ui.input(|i| i.modifiers.alt)
+            && crate::tools::shared(cx.resources).current() == crate::tools::Tool::PanBehind;
         if matches!(hover_edge, Some(1 | 2)) {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        } else if slip {
+            ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
         if resp.clicked() {
             select_layer(session, stage, layer, ui.input(|i| i.modifiers));
@@ -412,10 +418,16 @@ impl TimelinePanel {
                     layer,
                     layers,
                 },
+                _ if slip => slip_drag(stage, origin, layers),
                 _ => Drag::Move { origin, layers },
             });
         }
     }
+}
+
+fn slip_drag(stage: &Stage, origin: f32, mut layers: Vec<PrimPath>) -> Drag {
+    layers.retain(|l| !query::is_locked(stage, l) && source_bar(stage, l).is_some());
+    Drag::Slip { origin, layers }
 }
 
 /// The pale slip-edit bar of a time-based layer (its untrimmed source in comp

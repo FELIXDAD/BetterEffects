@@ -605,7 +605,7 @@ fn paragraph_section(
     title_with_menu(ui, cx, tr("Paragraph"), false);
     ui.add_space(4.0);
     let token = styles
-        .paragraph(|p| p.justification.clone())
+        .paragraph(|p| p.alignment().to_owned())
         .unwrap_or_default();
     let current = if token == "justify_last_full" {
         "justify_all"
@@ -800,7 +800,7 @@ fn choice_row<T: Copy + PartialEq>(
         let name = |c: &Choice<T>| if zh { c.2 } else { c.1 };
         let shown = all.iter().find(|c| c.0 == now).map_or("", name);
         let resp = character::combo(ui, shown, 120.0, tr(label));
-        egui::Popup::menu(&resp).id(id.with(label)).show(|ui| {
+        bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id.with(label)), &mut |ui| {
             for c in all {
                 if ui.selectable_label(c.0 == now, name(c)).clicked() {
                     set(c.0);

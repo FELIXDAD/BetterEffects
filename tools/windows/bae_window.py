@@ -165,6 +165,18 @@ def use_chinese(window):
     return (U.GetKeyboardLayout(thread) or 0) & 0xFFFF == 0x0804
 
 
+def has_pinyin():
+    """Whether this account has Chinese among its languages, and with it the input method. (Without it
+    [`use_chinese`] gives the window a Chinese keyboard all the same, one that types plain letters.)"""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\International\User Profile") as profile:
+            languages, _ = winreg.QueryValueEx(profile, "Languages")
+    except FileNotFoundError:
+        return False
+    return any(one.lower().startswith("zh") for one in languages)
+
+
 def use_english(window):
     U.LoadKeyboardLayoutW.restype = C.c_void_p
     U.PostMessageW(window, 0x0050, 0, C.c_void_p(U.LoadKeyboardLayoutW("00000409", 1)))

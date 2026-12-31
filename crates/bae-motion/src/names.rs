@@ -43,6 +43,7 @@ const ZH: &[(&str, &str)] = &[
     ("Text", "文本"),
     ("Solid", "纯色"),
     ("Null", "空"),
+    ("Pre-comp Transform", "预合成变换"),
     ("Camera", "摄像机"),
     // Layer > New > 3D Shape (AE 26 zh_CN EGG/LStr/2523–2528).
     ("Cube Mesh Layer", "立方体网格图层"),

@@ -96,11 +96,19 @@ impl Command for BakeExpression {
                 .cloned()
                 .unwrap_or_default();
             let source = spec.expression.as_ref().map(|e| e.source.clone());
-            spec.keyframes = item
-                .keys
-                .into_iter()
-                .map(|k| (k.time, bae_model::Keyframe::linear(k.value)))
-                .collect();
+            // Numbers go smoothly through all of them, as in AE.
+            let many = item.keys.len() > 1;
+            let key = |value: bae_model::Value| {
+                use bae_model::Value::{Color, Float, Time, Vec2, Vec3};
+                let number = matches!(value, Float(_) | Vec2(_) | Vec3(_) | Color(_) | Time(_));
+                let mut key = bae_model::Keyframe::linear(value);
+                key.flags.temporal_auto_bezier = many && number;
+                key.flags.temporal_continuous = many && number;
+                key
+            };
+            let keys = item.keys.into_iter().map(|k| (k.time, key(k.value)));
+            spec.keyframes = keys.collect();
+            crate::keys::refresh_auto(&item.attr, &mut spec);
             crate::util::write_attr(tx, &item.path, &item.attr, spec)?;
             if let Some(source) = source {
                 SetExpression.run(

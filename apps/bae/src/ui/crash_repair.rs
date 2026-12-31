@@ -59,25 +59,18 @@ impl CrashRepair {
                 Layout::right_to_left(Align::Center),
                 |ui| {
                     // Right to left: Continue (the default) is the rightmost.
-                    let button = |label: &str, default: bool| {
-                        let text =
-                            egui::RichText::new(tr(label)).color(bae_ui::theme::color::TEXT_STRONG);
-                        let b = egui::Button::new(text).min_size(vec2(72.0, 22.0));
-                        if default {
-                            b.fill(bae_ui::theme::color::ACCENT_DIM)
-                        } else {
-                            b
-                        }
+                    let button = |ui: &mut egui::Ui, label: &str, default: bool| {
+                        bae_ui::dialog::pill_width(ui, tr(label), default, true, 72.0)
                     };
-                    if ui.add(button("Continue", true)).clicked() {
+                    if button(ui, "Continue", true).clicked() {
                         choice = Some(Choice::Continue);
                     }
                     if let Some(copy) = &self.copy
-                        && ui.add(button("Open Project", false)).clicked()
+                        && button(ui, "Open Project", false).clicked()
                     {
                         choice = Some(Choice::OpenCopy(copy.clone()));
                     }
-                    if ui.add(button("Start in Safe Mode", false)).clicked() {
+                    if button(ui, "Start in Safe Mode", false).clicked() {
                         choice = Some(Choice::StartInSafeMode);
                     }
                 },

@@ -40,6 +40,7 @@ mod plugin_waits;
 mod recent;
 #[cfg(test)]
 mod save_roundtrip;
+mod script_commands;
 mod session;
 #[cfg(test)]
 mod sharing_followups;
@@ -74,6 +75,13 @@ pub fn main() -> ExitCode {
     {
         return expr_corpus::run(std::path::Path::new(directory));
     }
+    // Older versions display the install step's error text verbatim.
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(bae_update::step::ARGUMENT))
+    {
+        i18n::init_from_env();
+    }
     if let Some(done) = bae_update::step_if_asked(&this_product()) {
         return done;
     }
@@ -92,6 +100,7 @@ pub fn main() -> ExitCode {
     };
     // Where footage is on this computer, which projects do not say.
     bae_model::asset::keep_in(&dirs.state.join("footage-places"));
+    bae_aex::register_camera_luts();
     let mut builder = AppBuilder::new();
     builder.insert_resource(dirs.clone());
     startup::run(assemble_modules(builder).build(), dirs)

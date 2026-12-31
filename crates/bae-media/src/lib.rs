@@ -48,6 +48,8 @@
 pub mod apple;
 pub mod audio;
 mod audio_fx;
+#[cfg(any(windows, test))]
+mod avi;
 #[cfg(all(test, any(windows, target_vendor = "apple")))]
 mod bitrate_encoding_tests;
 mod cache;
@@ -150,11 +152,14 @@ pub fn builtin_encoders() -> Vec<Arc<dyn EncoderFormat>> {
     let mut encoders: Vec<Arc<dyn EncoderFormat>> = vec![
         Arc::new(export::ImageSequenceFormat),
         Arc::new(mov_animation::AnimationFormat),
+        Arc::new(gif::write::Format),
     ];
     #[cfg(target_vendor = "apple")]
     encoders.push(Arc::new(apple::AvWriterFormat));
     #[cfg(windows)]
     encoders.push(Arc::new(media_foundation::MfWriterFormat));
+    #[cfg(any(windows, test))]
+    encoders.push(Arc::new(avi::Avi));
     encoders
 }
 

@@ -45,7 +45,7 @@ fn is_folder(stage: &Stage, path: &PrimPath) -> bool {
 }
 
 /// `items` without those in a folder that is one of them, too: they go with it.
-fn outermost(items: &[PrimPath]) -> Vec<PrimPath> {
+pub(crate) fn outermost(items: &[PrimPath]) -> Vec<PrimPath> {
     let with_its_folder = |i: &PrimPath| i.ancestors().any(|a| a != *i && items.contains(&a));
     let mut out: Vec<PrimPath> = Vec::new();
     for i in items {

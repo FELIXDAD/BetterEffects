@@ -24,45 +24,7 @@ struct Morphology {
 }
 
 pub(crate) fn minimax() -> Builtin {
-    let (def, zh) = DefBuilder::new("ADBE Minimax", "Minimax", "Channel")
-        .popup(
-            1,
-            "Operation",
-            "操作",
-            2,
-            &[
-                "Minimum",
-                "Maximum",
-                "Minimum Then Maximum",
-                "Maximum Then Minimum",
-            ],
-        )
-        .slider(
-            2,
-            "Radius",
-            "半径",
-            0.0,
-            [0.0, 32_000.0],
-            [0.0, 100.0],
-            1,
-            "pixels",
-        )
-        .popup(
-            3,
-            "Channel",
-            "通道",
-            1,
-            &["Color", "Alpha and Color", "Red", "Green", "Blue", "Alpha"],
-        )
-        .popup(
-            4,
-            "Direction",
-            "方向",
-            1,
-            &["Horizontal & Vertical", "Just Horizontal", "Just Vertical"],
-        )
-        .checkbox(5, "Don't Shrink Edges", "不要收缩边缘", false)
-        .build();
+    let (def, zh) = DefBuilder::stored("ADBE Minimax").build();
     rust_builtin(
         (Arc::new(Morphology { def, choker: false }), zh),
         "minimax",
@@ -72,19 +34,7 @@ pub(crate) fn minimax() -> Builtin {
 }
 
 pub(crate) fn simple_choker() -> Builtin {
-    let (def, zh) = DefBuilder::new("ADBE Simple Choker", "Simple Choker", "Matte")
-        .popup(1, "View", "视图", 1, &["Final Output", "Matte"])
-        .slider(
-            2,
-            "Choke Matte",
-            "阻塞遮罩",
-            0.0,
-            [-100.0, 100.0],
-            [-10.0, 10.0],
-            2,
-            "pixels",
-        )
-        .build();
+    let (def, zh) = DefBuilder::stored("ADBE Simple Choker").build();
     rust_builtin(
         (Arc::new(Morphology { def, choker: true }), zh),
         "simple-choker",

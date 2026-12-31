@@ -188,7 +188,7 @@ fn the_newest_release_is_installed_and_updated_from_the_same_repository() {
     let (_, update) = world.market.follow(None).remove(0);
     let update = update.unwrap();
     assert_eq!(update.version.to_string(), "1.1.0");
-    assert_eq!(update.changes.en, "New in 1.1.0.");
+    assert_eq!(update.changes.of("en"), Some("New in 1.1.0."));
     // (Nobody has looked at it, but it is tried small before it is drawn.)
     assert!(update.comes_by_itself());
     let never = AtomicBool::new(false);
@@ -315,7 +315,7 @@ fn the_market_and_whoever_was_first_keep_their_ids() {
     let why = "{\"github:someone/glow\":{\"why\":{\"en\":\"It hangs.\"}}}";
     let catalog = world.catalog(why, "");
     let refused = world.fetch("someone/glow", Some(&catalog)).unwrap_err();
-    assert!(matches!(refused, Problem::Withdrawn(why) if why.en == "It hangs."));
+    assert!(matches!(refused, Problem::Withdrawn(why) if why.of("en") == Some("It hangs.")));
     assert_eq!(world.market.withdraw(&catalog).unwrap().len(), 1);
     assert!(!world.market.store.get(ID).unwrap().enabled);
 }

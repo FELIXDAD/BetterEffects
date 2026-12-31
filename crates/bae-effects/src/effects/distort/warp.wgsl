@@ -305,6 +305,16 @@ fn waveform(step: i32, mode: i32) -> f32 {
         let d = wave_noise(i + 2);
         return b + 0.5 * x * (c - a + x * (2. * a - 5. * b + 4. * c - d + x * (3. * (b - c) + d - a)));
     }
+    // Near a crest the displacement can land within a few ulps of
+    // the next sample. Evaluate the distance from the extremum with
+    // 1 - cos(a) = 2 sin²(a/2) before the integer sample selection.
+    let from_peak = (step & 1023) - 512;
+    if abs(from_peak) <= 256 {
+        let half_angle = f32(from_peak) * (TAU / 4096.);
+        let s = sin(half_angle);
+        let magnitude = 1. - 2. * s * s;
+        return select(-magnitude, magnitude, (step & 1024) != 0);
+    }
     return -sin(TAU * t);
 }
 
@@ -407,6 +417,21 @@ fn wave_color(p: vec2<f32>) -> vec4<f32> {
     let count = f32(u.wave.w);
     let height = val(2) * u.scale * count * across;
     let first = vec2<i32>(floor(p - u.layer.xy)) * u.wave.w;
+    // For an unpinned vertical displacement the two rows have identical
+    // phases. Evaluate each column once, keeping the same four sample
+    // positions and addition order. An arithmetic shift floors negative
+    // half-pixel offsets just like floor((offset + 0.5) / 2).
+    if u.wave.w == 2 && u.wave.y == 0 && across.x == 0. && val(6) == 1. {
+        let phase = u.wave.z + (first.x + 1) * u.wave.x;
+        let left = waveform(phase / 65536, i32(val(1)));
+        let right = waveform((phase + u.wave.x) / 65536, i32(val(1)));
+        let dy = vec2i(floor(height.y * vec2f(left, right) + 0.0001));
+        let base = vec2i(p - 0.5);
+        let top = dy >> vec2u(1);
+        let bottom = (dy + 1) >> vec2u(1);
+        return (texel(base + vec2i(0, top.x), false) + texel(base + vec2i(0, top.y), false)
+            + texel(base + vec2i(0, bottom.x), false) + texel(base + vec2i(0, bottom.y), false)) * 0.25;
+    }
     var c = vec4(0.);
     for (var y = 0; y < u.wave.w; y++) {
         for (var x = 0; x < u.wave.w; x++) {

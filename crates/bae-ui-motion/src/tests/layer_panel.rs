@@ -1199,3 +1199,74 @@ fn masks_are_made_and_changed_in_the_layer_panel() {
     // Nothing happened to the layer that was selected.
     assert!(h.stage.children(&shape.child("masks").unwrap()).is_empty());
 }
+
+#[test]
+fn anchor_path_drag_in_layer_view_only_changes_the_second_anchor_key() {
+    use crate::layer_panel::Show;
+    use serde_json::json;
+    let mut h = Harness::new();
+    h.resources.insert(crate::tools::SharedTools::default());
+    let (comp, solid, _) = h.comp_with_layers();
+    h.session().lock().open_comp(&comp);
+    h.session().lock().layer_panel = Some(solid.clone());
+    let attr = "transform:anchor_point";
+    let end = query::comp_info(&h.stage, &comp)
+        .unwrap()
+        .frame_rate
+        .frame_to_time(20);
+    h.run(
+        "attr.set_animated",
+        json!({"path":solid, "attr":attr, "animated":true, "time":0}),
+    );
+    for (time, value) in [(Time::ZERO, [85.0, 55.0, 0.0]), (end, [235.0, 165.0, 0.0])] {
+        h.run(
+            "attr.set_at",
+            json!({"path":solid,"attr":attr,"time":time,"value":Value::Vec3(value)}),
+        );
+    }
+    let position = |h: &Harness| {
+        h.stage
+            .prim(&solid)
+            .unwrap()
+            .value("transform:position")
+            .cloned()
+    };
+    let before = position(&h);
+    let mut panel = LayerPanel::new(None);
+    let drag = |h: &mut Harness, panel: &mut LayerPanel| {
+        let start = pos2(320.0 + 235.0, 185.0 + 165.0);
+        let finish = start + egui::vec2(30.0, 20.0);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.frame("layer", panel, vec![Event::PointerMoved(start)]);
+        h.frame("layer", panel, vec![button(start, true)]);
+        h.frame(
+            "layer",
+            panel,
+            vec![Event::PointerMoved(start.lerp(finish, 0.5))],
+        );
+        h.frame("layer", panel, vec![Event::PointerMoved(finish)]);
+        let r = h.frame("layer", panel, vec![button(finish, false)]);
+        let count = r.invocations.len();
+        h.apply(r);
+        count
+    };
+    assert_eq!(panel.show, Show::Masks);
+    assert_eq!(drag(&mut h, &mut panel), 0);
+    panel.show = Show::AnchorPath;
+    assert_eq!(drag(&mut h, &mut panel), 1);
+    let at = |h: &Harness, t: Time| {
+        query::attr_spec(&h.stage, &solid, attr).unwrap().keyframes[&t]
+            .value
+            .clone()
+    };
+    assert_eq!(at(&h, Time::ZERO), Value::Vec3([85.0, 55.0, 0.0]));
+    assert_eq!(at(&h, end), Value::Vec3([265.0, 185.0, 0.0]));
+    assert_eq!(position(&h), before);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(at(&h, end), Value::Vec3([235.0, 165.0, 0.0]));
+}

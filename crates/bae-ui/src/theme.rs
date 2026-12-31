@@ -391,20 +391,45 @@ pub fn shade_text(c: Color32) -> Color32 {
     }
 }
 
-/// Keeps egui's selection (selected list rows, text selection) on the
-/// skin's quiet accent: AE's accent with the Adobe skin. Call once per frame.
-pub fn sync_skin(ui: &mut egui::Ui) {
-    let fill = if active_skin().is_some() {
-        color::ACCENT_DIM
+/// Keep the measured blue selection background, with ink that survives
+/// the color transformation applied to both list and text selections.
+pub(crate) fn selection_colors(a: Appearance, custom: bool) -> (Color32, Color32) {
+    if custom {
+        (color::ACCENT_DIM, color::TEXT_STRONG)
     } else {
-        color::ACCENT
-    };
-    if ui.visuals().selection.bg_fill == fill {
+        (
+            color::ACCENT,
+            match a {
+                Appearance::Darkest => color::TEXT_STRONG,
+                Appearance::Dark => color::FIELD,
+                Appearance::Light => Color32::WHITE,
+            },
+        )
+    }
+}
+
+pub fn sync_skin(ui: &mut egui::Ui) {
+    let (fill, ink) = selection_colors(appearance(), active_skin().is_some());
+    let selection = ui.visuals().selection;
+    if selection.bg_fill == fill && selection.stroke.color == ink {
         return;
     }
-    ui.ctx()
-        .all_styles_mut(|style| style.visuals.selection.bg_fill = fill);
-    ui.visuals_mut().selection.bg_fill = fill;
+    let apply = |v: &mut egui::Visuals| {
+        v.selection.bg_fill = fill;
+        v.selection.stroke.color = ink;
+    };
+    ui.ctx().all_styles_mut(|style| apply(&mut style.visuals));
+    apply(ui.visuals_mut());
+}
+
+/// The default appearance skips recoloring entirely. Custom skins and
+/// other appearances must see the distinct token before mapping to ink.
+pub fn on_accent() -> Color32 {
+    if appearance() == Appearance::Darkest && active_skin().is_none() {
+        Color32::WHITE
+    } else {
+        color::ON_ACCENT
+    }
 }
 
 /// A 1×1 white texture: meshes drawn with it keep their colors whatever the
@@ -473,11 +498,31 @@ pub fn appearance() -> Appearance {
 /// `c` (premultiplied) as drawn with appearance `a`: only grays change; accent,
 /// label and image colors keep their values.
 pub fn adjust(c: Color32, a: Appearance) -> Color32 {
-    map_gray(c, |v| theme_gray(v, a))
+    adjust_text(c, a, false)
 }
 
 /// A text token as displayed in the workbench, including accessible contrast.
 pub fn adjust_text(c: Color32, a: Appearance, accessible: bool) -> Color32 {
+    // Tinted icons go through this path even when apply_appearance skips
+    // the frame. Leave their measured off-white unchanged in that case.
+    if a == Appearance::Darkest && !accessible {
+        return c;
+    }
+    // These role colors are deliberately close to gray. The built-in
+    // appearances must keep their meaning just as a custom skin does.
+    if c == color::ON_ACCENT
+        || (c.a() < 255 && c.b() == c.a() && c.r() == c.g() && c.r() < c.b() && c.b() - c.r() <= 5)
+    {
+        return Color32::from_white_alpha(c.a());
+    }
+    if a == Appearance::Light {
+        if c == color::ROW_SELECTED {
+            return Color32::from_gray(240);
+        }
+        if c == crate::dialog::OK_HOVER {
+            return Color32::from_rgb(0x0e, 0x61, 0xcb);
+        }
+    }
     map_gray(c, |g| {
         theme_gray(if accessible { contrast_text_gray(g) } else { g }, a)
     })
@@ -743,7 +788,7 @@ fn find_system_ui_fonts_uncached() -> Found {
     let mut out = Vec::new();
     for (name, id) in [
         ("ui-text", ui),
-        ("ui-cjk", cjk),
+        (CJK_TEXT, cjk),
         ("ui-ja", japanese),
         ("ui-ko", korean),
         ("ui-symbols", symbols),
@@ -838,9 +883,11 @@ fn find_system_ui_fonts_uncached() -> Found {
 }
 
 const BOLD_TEXT: &str = "ui-text-bold";
+const CJK_TEXT: &str = "ui-cjk";
 const BOLD_CJK: &str = "ui-cjk-bold";
 /// The egui family of [`bold`].
 const BOLD_FAMILY: &str = "ui-bold";
+const SMALL_TITLE_FAMILY: &str = "ui-small-dialog-title";
 
 /// The fonts of windows that are laid out with them, beside the UI's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -884,9 +931,25 @@ pub fn face(ctx: &Context, face: Face, size: f32) -> FontId {
 /// The UI font's semibold weight at `size` (AE's bold labels), when the
 /// system has one and `ctx` uses the UI fonts.
 pub fn bold(ctx: &Context, size: f32) -> Option<FontId> {
-    let family = FontFamily::Name(BOLD_FAMILY.into());
+    named_font(ctx, size, BOLD_FAMILY)
+}
+
+fn named_font(ctx: &Context, size: f32, name: &'static str) -> Option<FontId> {
+    let family = FontFamily::Name(name.into());
     ctx.fonts(|f| f.definitions().families.contains_key(&family))
         .then(|| FontId::new(size, family))
+}
+
+/// At 100% and 125% on Windows, YaHei Bold closes up dense strokes in
+/// 14.4 pt titles. Keep the Latin weight and use the regular CJK fallback.
+pub(crate) fn dialog_title_font(ctx: &Context, size: f32) -> FontId {
+    if cfg!(windows)
+        && size * ctx.pixels_per_point() < 20.0
+        && let Some(title) = named_font(ctx, size, SMALL_TITLE_FAMILY)
+    {
+        return title;
+    }
+    bold(ctx, size).unwrap_or_else(|| font(size))
 }
 
 /// Installs [`ui_font_definitions`] in `ctx`.
@@ -929,6 +992,11 @@ pub fn ui_font_definitions() -> FontDefinitions {
     }
     if bold.iter().any(|n| n == BOLD_TEXT) {
         bold.extend(names.iter().cloned());
+        if cfg!(windows) && names.iter().any(|n| n == CJK_TEXT) {
+            let title = bold.iter().filter(|n| *n != BOLD_CJK).cloned().collect();
+            defs.families
+                .insert(FontFamily::Name(SMALL_TITLE_FAMILY.into()), title);
+        }
         defs.families
             .insert(FontFamily::Name(BOLD_FAMILY.into()), bold);
     }
@@ -996,6 +1064,41 @@ pub fn apply(ctx: &Context) {
             s.corner_radius = egui::CornerRadius::same(3);
         }
     });
+}
+
+#[cfg(test)]
+#[test]
+fn small_dialog_titles_keep_latin_weight_and_follow_display_scale() {
+    let ctx = crate::testing::ctx_with_fonts();
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        let mut output = ctx.run_ui(input, |_| {
+            let title = dialog_title_font(&ctx, 14.4);
+            let usual = bold(&ctx, 14.4).unwrap_or_else(|| font(14.4));
+            assert_eq!(title.size, usual.size);
+            ctx.fonts(|f| {
+                let defs = f.definitions();
+                if cfg!(windows)
+                    && scale <= 1.25
+                    && defs.font_data.contains_key(CJK_TEXT)
+                    && defs.font_data.contains_key(BOLD_TEXT)
+                {
+                    let faces = &defs.families[&title.family];
+                    assert_eq!(faces[0], BOLD_TEXT);
+                    assert!(faces.iter().any(|n| n == CJK_TEXT));
+                    assert!(!faces.iter().any(|n| n == BOLD_CJK));
+                } else {
+                    assert_eq!(title, usual);
+                }
+            });
+        });
+        output.textures_delta.clear();
+    }
 }
 
 #[cfg(test)]

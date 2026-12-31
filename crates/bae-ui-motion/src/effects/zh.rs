@@ -3,6 +3,11 @@
 
 pub(crate) const ZH: &[(&str, &str)] = &[
     (
+        "Estimated from the current frame. Results may differ from After Effects.",
+        "按当前帧估算，和 AE 的结果可能不同。",
+    ),
+    ("Could not analyze the current frame.", "无法分析当前帧。"),
+    (
         "Click to select, Shift-click to add, Alt-click to remove",
         "单击选择，Shift 加选，Alt 移除",
     ),
@@ -46,6 +51,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Pencil.AMP", "铅笔.AMP"),
     ("File version not recognized", "文件版本未被识别"),
     // Effect Controls / Effects & Presets.
+    ("Loading control…", "正在加载控件…"),
+    ("Waiting for plug-in…", "等待插件响应…"),
+    (
+        "Click to focus the open plug-in window.",
+        "点击切换到已打开的插件窗口。",
+    ),
     ("Swap Colors", "交换颜色"),
     ("Missing effect", "缺失效果"),
     (
@@ -61,6 +72,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "无法将效果应用于灯或摄像机。",
     ),
     ("Effect", "效果"),
+    ("GPU Accelerated", "GPU 加速"),
     ("Effects & Presets", "效果和预设"),
     ("Search", "搜索"),
     ("Scanning…", "正在扫描…"),

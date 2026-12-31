@@ -9,6 +9,7 @@ mod installed;
 mod panel;
 mod place;
 mod service;
+mod shelves;
 #[cfg(test)]
 mod tests;
 mod words;

@@ -173,8 +173,8 @@ impl AudioSource for MemoryAudio {
 
 /// Standalone audio extensions shared by the importer and native picker.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
-    "wav", "wave", "aif", "aiff", "aifc", "m4a", "mp3", "flac", "aac", "ogg", "wma", "ac3", "ape",
-    "w64", "caf", "dts", "amr", "awb", "oga", "opus",
+    "wav", "wave", "bwf", "aif", "aiff", "aifc", "m4a", "mp3", "flac", "aac", "ogg", "wma", "ac3",
+    "ape", "w64", "caf", "dts", "amr", "awb", "oga", "opus",
 ];
 
 pub fn is_audio_file(path: &std::path::Path) -> bool {

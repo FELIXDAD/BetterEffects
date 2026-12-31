@@ -32,6 +32,8 @@ impl Asks {
 /// its pixels until check-in, even when multiple images are held at once.
 pub(crate) struct Session {
     controls: bae_aex_host::ipc::ParamControls,
+    /// Actual, possibly interpolated data before an editor takes control.
+    original: std::collections::BTreeMap<usize, Vec<u8>>,
     /// The parameters it set through their streams, not in the list it was given.
     streamed: std::collections::BTreeSet<u32>,
     frames: std::sync::Mutex<Frames>,
@@ -45,6 +47,7 @@ impl Session {
     pub(crate) fn new(asks: Asks) -> Self {
         Self {
             controls: Default::default(),
+            original: Default::default(),
             streamed: Default::default(),
             frames: std::sync::Mutex::new(asks.frames),
             pick: std::sync::Mutex::new(asks.pick),
@@ -197,7 +200,24 @@ pub(crate) fn control(call: &mut Call, i: usize) -> Option<&mut ParamUi> {
 /// AEGP writes target the same parameter list as USER_CHANGED_PARAM.
 pub(crate) fn set_stream(call: &mut Call, i: usize, v: &ae::AEGP_StreamVal2) -> Option<()> {
     call.dialog.as_ref()?;
-    let def = call.frame.as_mut()?.defs.get_mut(i)?;
+    let frame = call.frame.as_mut()?;
+    if frame.defs.get(i)?.param_type == ae::PF_Param_ARBITRARY_DATA {
+        // SAFETY: such a parameter's value.
+        if unsafe { v.arbH }.is_null() {
+            return None;
+        }
+        // (A copy: the plug-in may use its own again, or dispose of it.)
+        // SAFETY: such a parameter has a handle, and the module that made the frame outlives it.
+        let copy = unsafe { frame.module.as_ref()?.copy(i, v.arbH.cast())? };
+        frame.arbitrary.push((i, copy));
+        let def = &mut frame.defs[i];
+        def.u.arb_d.value = copy;
+        // SAFETY: after setup the union stores change flags.
+        unsafe { def.uu.change_flags |= ae::PF_ChangeFlag_CHANGED_VALUE as i32 };
+        call.dialog.as_mut()?.streamed.insert(i as u32);
+        return Some(());
+    }
+    let def = frame.defs.get_mut(i)?;
     // SAFETY: the stream's type selects the union member. Interactive
     // selectors use full resolution, as do AEGP points.
     let value = unsafe {
@@ -400,6 +420,7 @@ impl Module {
         // Interactive selectors carry geometry, not a render buffer.
         frame.input.data = std::ptr::null_mut();
         frame.output.data = std::ptr::null_mut();
+        let mut session = Session::new(asks);
         for (i, def) in frame.defs.iter_mut().enumerate() {
             // The same union holds the disk id during PARAMS_SETUP only.
             def.uu.change_flags = 0;
@@ -409,8 +430,19 @@ impl Module {
             if let Some(u) = dialog.controls.get(&(i as u32)) {
                 restore(def, u, &mut call.strings);
             }
+            if def.param_type == ae::PF_Param_ARBITRARY_DATA
+                && dialog.action.may_take_long()
+                && dialog.action != DialogAction::First
+            {
+                // SAFETY: the plugin owns this arbitrary handle until end_frame.
+                let handle = unsafe { def.u.arb_d.value };
+                if !handle.is_null()
+                    && let Ok(bytes) = self.flatten(i, handle)
+                {
+                    session.original.insert(i, bytes);
+                }
+            }
         }
-        let mut session = Session::new(asks);
         if let DialogAction::Event(event) = dialog.action {
             session.pointer = events::point(event.point);
         }
@@ -474,6 +506,7 @@ impl Module {
             .chain([std::ptr::null_mut()])
             .collect();
         let mut result = DialogResult::default();
+        let mut rerender = false;
         if let Some((cmd, name, mut extra)) = command {
             let extra = match cmd {
                 ae::PF_Cmd_DO_DIALOG => std::ptr::null_mut(),
@@ -513,6 +546,7 @@ impl Module {
                 }
                 result => result?,
             };
+            rerender = out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0;
             result.message = c_text(&out.return_msg);
             result.is_error = out.out_flags as u32 & ae::PF_OutFlag_DISPLAY_ERROR_MESSAGE as u32
                 != 0
@@ -523,7 +557,7 @@ impl Module {
             }
         }
         // UPDATE_PARAMS_UI may only update cosmetics. Capture authored data first.
-        result.values = self.edited(call)?;
+        result.values = self.edited(call, rerender)?;
         if action == DialogAction::First {
             let streamed = &call.dialog.as_ref().unwrap().streamed;
             result.values.retain(|(i, _)| streamed.contains(i));
@@ -569,7 +603,7 @@ impl Module {
     }
 
     /// The values the plug-in changed.
-    pub(super) fn edited(&self, call: &Call) -> Result<Vec<(u32, Value)>, Error> {
+    pub(super) fn edited(&self, call: &Call, rerender: bool) -> Result<Vec<(u32, Value)>, Error> {
         let mut values = Vec::new();
         for (i, def) in call.frame.as_ref().unwrap().defs.iter().enumerate().skip(1) {
             // SAFETY: after setup this union holds the change flags.
@@ -577,6 +611,19 @@ impl Module {
                 && let Some(value) = self.edited_value(i, def)?
             {
                 values.push((i as u32, value));
+            } else if rerender
+                && def.param_type == ae::PF_Param_ARBITRARY_DATA
+                && let Some(old) = call.dialog.as_ref().unwrap().original.get(&i)
+            {
+                // Some editors mutate the handle and only ask for a rerender.
+                // SAFETY: the type selects this member, still live here.
+                let handle = unsafe { def.u.arb_d.value };
+                if !handle.is_null()
+                    && let Ok(bytes) = self.flatten(i, handle)
+                    && bytes != *old
+                {
+                    values.push((i as u32, Value::Bytes(bytes.into())));
+                }
             }
         }
         Ok(values)

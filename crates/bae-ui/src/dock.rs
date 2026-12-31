@@ -1111,6 +1111,18 @@ impl Dock {
         self.frame(self.focused?)?.active_panel()
     }
 
+    /// No panel is in front any more; the frame that was.
+    pub(crate) fn take_focus(&mut self) -> Option<FrameId> {
+        self.focused.take()
+    }
+
+    /// `frame` is in front again, unless another is by now.
+    pub(crate) fn give_focus(&mut self, frame: FrameId) {
+        if self.focused.is_none() && self.frame(frame).is_some() {
+            self.focused = Some(frame);
+        }
+    }
+
     /// The floating window drawn in the app's own at `at`, as last drawn. (AE's are windows of the
     /// system's: what closes one of those closes this one, not the app.)
     pub fn floating_at(&self, ctx: &egui::Context, at: Pos2) -> Option<u32> {
@@ -2202,20 +2214,16 @@ impl Dock {
             color::TAB_INACTIVE
         };
         icons::paint(p, r, Icon::ChevronDoubleRight, c);
-        egui::Popup::menu(&resp).show(|ui| {
-            egui::ScrollArea::vertical()
-                .max_height(ui.available_height())
-                .show(ui, |ui| {
-                    for (i, tab) in tabs.iter().enumerate() {
-                        if ui
-                            .selectable_label(i == active_index, tab.title())
-                            .clicked()
-                        {
-                            self.select_tab(frame, tab, host);
-                            ui.close();
-                        }
-                    }
-                });
+        crate::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
+            for (i, tab) in tabs.iter().enumerate() {
+                if ui
+                    .selectable_label(i == active_index, tab.title())
+                    .clicked()
+                {
+                    self.select_tab(frame, tab, host);
+                    ui.close();
+                }
+            }
         });
     }
 
@@ -2247,7 +2255,7 @@ impl Dock {
         let panel = frame.tabs[index].clone();
         let maximized = self.maximized == Some(fid);
         let mut actions = Vec::new();
-        popup.show(|ui| {
+        crate::native_menu::show_popup(popup, &mut |ui| {
             ui.set_min_width(190.0);
             if ui.button(tr("Close Panel")).clicked() {
                 actions.push(Action::Close(panel.clone()));

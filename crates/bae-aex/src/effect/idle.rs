@@ -16,7 +16,7 @@ use super::*;
 pub(super) type Seen = (Option<u32>, u64);
 
 /// Why the user interface's thread does not get what it asks a plug-in for.
-pub(super) const BUSY: &str = "the plug-in has its idle time";
+pub(super) const BUSY: &str = "the plug-in is busy";
 
 /// How long that thread waits first: most hooks are done sooner.
 const BRIEF: Duration = Duration::from_millis(8);
@@ -181,24 +181,26 @@ impl Plugin {
         );
     }
 
-    /// The state, to ask the plug-in for something about a frame: soon, or not at all
-    /// ([`BUSY`]), on the user interface's thread while the plug-in has its idle time.
+    /// The UI may wait briefly for idle hooks, never for a background render.
     pub(super) fn state_for_a_frame(&self) -> Result<MutexGuard<'_, State>, String> {
-        let idles = &self.idles;
-        if !bae_render::is_interactive_thread() || !idles.now.load(SeqCst) {
+        if !bae_render::is_interactive_thread() {
             return Ok(self.state.lock());
         }
-        // (It has waited for this frame.)
-        let wait = match idles.unplanned.load(Relaxed) {
-            true => Duration::ZERO,
-            false => BRIEF,
+        let idles = &self.idles;
+        let idle = idles.now.load(SeqCst);
+        let wait = if idle && !idles.unplanned.load(Relaxed) {
+            BRIEF
+        } else {
+            Duration::ZERO
         };
         if let Some(state) = self.state.try_lock_for(wait) {
             return Ok(state);
         }
         idles.unplanned.store(true, Relaxed);
-        idles.awaited.store(true, SeqCst);
-        if !idles.now.load(SeqCst) {
+        if idle {
+            idles.awaited.store(true, SeqCst);
+        }
+        if !idle || !idles.now.load(SeqCst) {
             bae_gpu::warm_up::request_redraw();
         }
         Err(BUSY.into())

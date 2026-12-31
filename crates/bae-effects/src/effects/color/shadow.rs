@@ -4,7 +4,7 @@ use crate::catalog::DefBuilder;
 use crate::gpu::UniformWriter;
 use crate::params::Params;
 use crate::target::{EffectTarget, TargetEffect};
-use bae_model::{EffectDef, ParamKind};
+use bae_model::EffectDef;
 use bae_render::{
     Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderEffect, RenderError,
     effect::LayerDependency,
@@ -72,86 +72,7 @@ pub(crate) struct ShadowHighlight(EffectDef);
 
 impl ShadowHighlight {
     pub fn new() -> (Self, Vec<(u32, String)>) {
-        let mut b = DefBuilder::new(
-            "ADBE ShadowHighlight",
-            "Shadow/Highlight",
-            "Color Correction",
-        )
-        .checkbox(1, "Auto Amounts", "自动数量", true);
-        let slider = |b: DefBuilder, id, name, zh, default, min, max, unit| {
-            b.slider(id, name, zh, default, [min, max], [min, max], 2, unit)
-        };
-        b = slider(b, 2, "Shadow Amount", "阴影数量", 50., 0., 100., "percent");
-        b = slider(
-            b,
-            3,
-            "Highlight Amount",
-            "高光数量",
-            0.,
-            0.,
-            100.,
-            "percent",
-        );
-        b = slider(
-            b,
-            4,
-            "Temporal Smoothing (seconds)",
-            "瞬时平滑（秒）",
-            0.,
-            0.,
-            10.,
-            "seconds",
-        );
-        b = b.checkbox(5, "Scene Detect", "场景检测", false);
-        b.push(6, "More Options", "更多选项", ParamKind::GroupStart, None);
-        for (id, name, zh, default, min, max, unit) in [
-            (
-                7,
-                "Shadow Tonal Width",
-                "阴影色调宽度",
-                50.,
-                0.,
-                100.,
-                "percent",
-            ),
-            (8, "Shadow Radius", "阴影半径", 30., 0., 100., "pixels"),
-            (
-                9,
-                "Highlight Tonal Width",
-                "高光色调宽度",
-                50.,
-                0.,
-                100.,
-                "percent",
-            ),
-            (10, "Highlight Radius", "高光半径", 30., 0., 100., "pixels"),
-            (11, "Color Correction", "颜色校正", 20., -100., 100., "none"),
-            (
-                12,
-                "Midtone Contrast",
-                "中间调对比度",
-                0.,
-                -100.,
-                100.,
-                "none",
-            ),
-            (13, "Black Clip", "修剪黑色", 0.01, 0., 50., "percent"),
-            (14, "White Clip", "修剪白色", 0.01, 0., 50., "percent"),
-        ] {
-            b = slider(b, id, name, zh, default, min, max, unit);
-        }
-        b.push(15, "More Options", "更多选项", ParamKind::GroupEnd, None);
-        let (def, zh) = slider(
-            b,
-            16,
-            "Blend With Original",
-            "与原始图像混合",
-            0.,
-            0.,
-            100.,
-            "percent",
-        )
-        .build();
+        let (def, zh) = DefBuilder::stored("ADBE ShadowHighlight").build();
         (Self(def), zh)
     }
 }

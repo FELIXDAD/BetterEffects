@@ -13,6 +13,7 @@ fn magnify(p:vec2f)->vec4f {
     var lens=sample_at(q);
     if v(8)==2. {let h=vec2f(0.5,0)*min(mag-1.,2.);lens=0.25*(sample_at(q+h)+sample_at(q-h)+sample_at(q+h.yx)+sample_at(q-h.yx));}
     if v(12)==2. {return lens*weight+c*(1.-lens.a*weight);}
+    if v(12)==11. || v(12)==12. {return premult_dodge_burn(c,lens*weight,u32(v(12)));}
     return generated_blend(c,fx_unpremult(lens).rgb,lens.a*weight,u32(v(12)));
 }
 // The back of the page at `p` of the layer: the Back Page, stretched over the layer, or

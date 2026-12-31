@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::Value;
 
-use super::{compose, entries, here, read, read_withdrawn, same, today};
+use super::{compose, entries, here, read, read_groups, read_withdrawn, same, today};
 use crate::sign::signature::measure;
 
 /// What was pushed the last time, beside the key.
@@ -97,10 +97,11 @@ fn attempt(options: &Options) -> Result<bool> {
     );
 
     let withdrawn = read_withdrawn(&dev)?;
+    let groups = read_groups(&dev, &listed)?;
     if options.only_look {
         // (Nothing is signed: the key is not needed.)
         let listed = Value::from(listed);
-        let old = before.is_some_and(|(_, before)| same(&before, &listed, &withdrawn));
+        let old = before.is_some_and(|(_, before)| same(&before, &groups, &listed, &withdrawn));
         println!(
             "{}",
             if old {
@@ -111,7 +112,13 @@ fn attempt(options: &Options) -> Result<bool> {
         );
         return Ok(true);
     }
-    let text = compose(before.as_ref(), listed, withdrawn, options.key.as_deref())?;
+    let text = compose(
+        before.as_ref(),
+        groups,
+        listed,
+        withdrawn,
+        options.key.as_deref(),
+    )?;
     if let Some(text) = &text {
         fs::write(out.join("catalog.signed"), text)?;
         // (Written down before it is pushed: whatever ends this in between, it is known as ours.)

@@ -189,3 +189,98 @@ fn effects_get_all_of_a_picture() {
         check("behind a matte, as it is", &comp(vec![through, matte]));
     }
 }
+
+fn glass_frame(renderer: &mut Renderer, layers: Vec<RenderLayer>, width: u32) -> Vec<[u8; 4]> {
+    let mut comp = RenderComp::new(PrimPath::new("/comps/main").unwrap(), width, PICTURE[1]);
+    comp.layers = layers;
+    let request = RenderRequest {
+        purpose: RenderPurpose::Final,
+        depth: BitDepth::Bpc8,
+        ..RenderRequest::full()
+    };
+    let frame = renderer.render_frame(&comp, &request).unwrap();
+    assert!(frame.warnings.is_empty(), "{:?}", frame.warnings);
+    read_pixels(renderer.gpu(), &frame.image)
+        .unwrap()
+        .into_iter()
+        .map(|px| px.map(|v| (v * 255.).round() as u8))
+        .collect()
+}
+
+#[test]
+fn glass_map_on_its_own_layer_preserves_soft_edges() {
+    let Some(gpu) = common::context() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("soft.png");
+    write(&file, true);
+    let draw = |stage, explicit| {
+        let mut layer = picture("a", &file);
+        let mut params = vec![(bae_effects::layer_stage_id(2), Value::Int(stage))];
+        if explicit {
+            params.push((2, Value::PrimRef(layer.path.clone())));
+        }
+        layer.effects.push(instance("CC Glass", params));
+        glass_frame(&mut renderer(&gpu), vec![layer], PICTURE[0])
+    };
+    // With no masks, Masks and Source read the same pixels. Masks keeps
+    // the original premultiplied decode, including at the soft boundary.
+    let before = draw(2, true);
+    let edge = |px: &&[u8; 4]| (1..255).contains(&px[3]);
+    assert!(before.iter().filter(edge).count() > 100);
+    for explicit in [false, true] {
+        let after = draw(1, explicit);
+        let changed = before
+            .iter()
+            .zip(&after)
+            .filter(|(a, b)| edge(a) && a != b)
+            .count();
+        assert_eq!(changed, 0, "explicit self reference: {explicit}");
+        assert!(before == after);
+    }
+}
+
+#[test]
+fn glass_map_shares_one_upload_with_the_visible_picture() {
+    let Some(gpu) = common::context() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cutout.png");
+    write(&file, false);
+    let [width, height] = PICTURE;
+    let visible = picture("visible", &file);
+    let before = glass_frame(&mut renderer(&gpu), vec![visible.clone()], width);
+    let mut map = picture("map", &file);
+    map.visible = false;
+    let mut glass = RenderLayer::new(
+        PrimPath::new("/comps/main/layers/a").unwrap(),
+        LayerContent::Solid {
+            color: [0.5, 0.5, 0.5, 1.],
+            width,
+            height,
+        },
+    );
+    glass.transform = DAffine2::from_translation(DVec2::new(f64::from(width), 0.));
+    glass.effects.push(instance(
+        "CC Glass",
+        vec![(2, Value::PrimRef(map.path.clone()))],
+    ));
+    let mut render = renderer(&gpu);
+    let cache = Arc::new(bae_media::FrameCache::new(1 << 24));
+    render.set_media_library(Arc::new(bae_media::MediaLibrary::new(
+        bae_media::MediaFormats::builtin(),
+        cache.clone(),
+    )));
+    let both = glass_frame(&mut render, vec![visible, glass, map], width * 2);
+    let w = width as usize;
+    for (row, old) in both.chunks_exact(2 * w).zip(before.chunks_exact(w)) {
+        assert_eq!(&row[..w], old);
+    }
+    // A flat solid acquires relief even where the map is transparent.
+    assert!(
+        both.chunks_exact(2 * w)
+            .take(20)
+            .any(|row| row[w..].iter().any(|px| *px != row[w]))
+    );
+    let stats = cache.stats();
+    assert_eq!(stats.frames, 1);
+    assert_eq!(stats.bytes, u64::from(width) * u64::from(height) * 8);
+}

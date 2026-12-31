@@ -23,7 +23,8 @@ pub(crate) mod sound;
 mod tests;
 mod trim;
 
-pub use encode::{MfWriterFormat, cached_encoder_availability, encoder_available};
+pub(crate) use encode::AudioFile;
+pub use encode::{MfWriterFormat, audio_available, cached_encoder_availability, encoder_available};
 use platform::{Platform, frame_index, timestamp};
 pub(crate) use platform::{free_on_the_card, largest_card, on_the_card, use_adapter, video_memory};
 pub use trim::MfTrimmer;

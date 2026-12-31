@@ -24,7 +24,7 @@ use crate::{Installed, Market, Origin, Problem, Staged, Update, files};
 pub const MAY_HANG: &str = "An effect nobody has checked could hang the graphics card when it is \
                             drawn for the first time. Save your project before.";
 /// What `bae plugin pack` writes beside a package. It has the same name in every release.
-pub const NOTE: &str = "bae-plugin.json";
+pub const NOTE: &str = bae_plugin::contents::NOTE;
 const LARGEST_NOTE: u64 = 64 << 10;
 /// The number of its format.
 const FORMAT: u32 = 1;
@@ -232,11 +232,11 @@ pub struct Note {
 
 impl Note {
     pub(crate) fn new(staged: &Staged, release: Release) -> Self {
-        let zh = staged.package.locale.get(&["plugin", "name"]);
+        let others = staged.package.locale.all(&["plugin", "name"]);
         Self {
             format: FORMAT,
             id: staged.id().to_owned(),
-            name: Words::new(&staged.manifest().plugin.name, zh),
+            name: Words::new(&staged.manifest().plugin.name, others),
             release,
         }
     }

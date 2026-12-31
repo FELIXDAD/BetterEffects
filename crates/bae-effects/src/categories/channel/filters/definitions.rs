@@ -1,62 +1,8 @@
 use super::*;
 use crate::catalog::DefBuilder;
-use bae_model::ParamKind;
 
 fn arithmetic() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Arithmetic", "Arithmetic", "Channel");
-    b = b.popup(
-        1,
-        "Operator",
-        "运算符",
-        3,
-        &[
-            "And",
-            "Or",
-            "Xor",
-            "Add",
-            "Subtract",
-            "Difference",
-            "Min",
-            "Max",
-            "Block Above",
-            "Block Below",
-            "Slice",
-            "Multiply",
-            "Screen",
-        ],
-    );
-    b = b.slider(
-        2,
-        "Red Value",
-        "红色值",
-        0.0,
-        [0.0, 255.0],
-        [0.0, 255.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        3,
-        "Green Value",
-        "绿色值",
-        0.0,
-        [0.0, 255.0],
-        [0.0, 255.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        4,
-        "Blue Value",
-        "蓝色值",
-        0.0,
-        [0.0, 255.0],
-        [0.0, 255.0],
-        2,
-        "none",
-    );
-    b = b.checkbox(5, "Clipping", "剪切", true);
-    let (def, labels) = b.build();
+    let (def, labels) = DefBuilder::stored("ADBE Arithmetic").build();
     let mut effect = rust_builtin(
         (
             Arc::new(Sampled {
@@ -98,39 +44,7 @@ fn arithmetic() -> Builtin {
 }
 
 fn blend() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Blend", "Blend", "Channel");
-    b = b.layer(1, "Blend With Layer", "与图层混合").layer_stage(1);
-    b = b.popup(
-        2,
-        "Mode",
-        "模式",
-        1,
-        &[
-            "Crossfade",
-            "Color Only",
-            "Tint Only",
-            "Darken Only",
-            "Lighten Only",
-        ],
-    );
-    b = b.slider(
-        3,
-        "Blend With Original",
-        "与原始图像混合",
-        1.0,
-        [0.0, 1.0],
-        [0.0, 1.0],
-        2,
-        "percent",
-    );
-    b = b.popup(
-        4,
-        "If Layer Sizes Differ",
-        "如果图层大小不同",
-        1,
-        &["Center", "Stretch to Fit"],
-    );
-    let (def, labels) = b.build();
+    let (def, labels) = DefBuilder::stored("ADBE Blend").build();
     let mut effect = rust_builtin(
         (
             Arc::new(Sampled {
@@ -162,91 +76,7 @@ fn blend() -> Builtin {
 }
 
 fn calculations() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Calculations", "Calculations", "Channel");
-    b.push(1, "Input", "输入", ParamKind::GroupStart, None);
-    b = b.popup(
-        2,
-        "Input Channel",
-        "输入通道",
-        1,
-        &["RGBA", "Gray", "Red", "Green", "Blue", "Alpha"],
-    );
-    b = b.checkbox(3, "Invert Input", "反转输入", false);
-    b.push(4, "", "", ParamKind::GroupEnd, None);
-    b.push(5, "Second Source", "第二个源", ParamKind::GroupStart, None);
-    b = b.layer(6, "Second Layer", "第二个图层").layer_stage(6);
-    b = b.popup(
-        7,
-        "Second Layer Channel",
-        "第二个图层通道",
-        1,
-        &["RGBA", "Gray", "Red", "Green", "Blue", "Alpha"],
-    );
-    b = b.slider(
-        8,
-        "Second Layer Opacity",
-        "第二个图层不透明度",
-        0.0,
-        [0.0, 1.0],
-        [0.0, 1.0],
-        2,
-        "percent",
-    );
-    b = b.checkbox(9, "Invert Second Layer", "反转第二个图层", false);
-    b = b.checkbox(
-        10,
-        "Stretch Second Layer to Fit",
-        "伸缩第二个图层以适合",
-        true,
-    );
-    b.push(11, "", "", ParamKind::GroupEnd, None);
-    b = b.popup(
-        12,
-        "Blending Mode",
-        "混合模式",
-        1,
-        &[
-            "Normal",
-            "Copy",
-            "(-",
-            "Darken",
-            "Multiply",
-            "Color Burn",
-            "Classic Color Burn",
-            "(-",
-            "Add",
-            "Lighten",
-            "Screen",
-            "Color Dodge",
-            "Classic Color Dodge",
-            "(-",
-            "Overlay",
-            "Soft Light",
-            "Hard Light",
-            "Linear Light",
-            "Vivid Light",
-            "Pin Light",
-            "(-",
-            "Difference",
-            "Classic Difference",
-            "Exclusion",
-            "(-",
-            "Hue",
-            "Saturation",
-            "Color",
-            "Luminosity",
-            "(-",
-            "Stencil Alpha",
-            "Stencil Luma",
-            "Silhouette Alpha",
-            "Silhouette Luma",
-            "(-",
-            "Alpha Add",
-            "Luminescent Add",
-        ],
-    );
-    b = b.checkbox(13, "Preserve Transparency", "保持透明度", true);
-    let (def, labels) = b.build();
+    let (def, labels) = DefBuilder::stored("ADBE Calculations").build();
     let mut effect = rust_builtin(
         (
             Arc::new(Sampled {
@@ -324,66 +154,7 @@ fn calculations() -> Builtin {
 }
 
 fn channel_combiner() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Channel Combiner", "Channel Combiner", "Channel");
-    b.push(1, "Source Options", "源选项", ParamKind::GroupStart, None);
-    b = b.checkbox(2, "Use 2nd Layer", "使用第二个图层", false);
-    b = b.layer(3, "Source Layer", "源图层").layer_stage(3);
-    b.push(4, "Source Layer", "源图层", ParamKind::GroupEnd, None);
-    b = b.popup(
-        5,
-        "From",
-        "自",
-        1,
-        &[
-            "RGB to HLS",
-            "HLS to RGB",
-            "RGB to YUV",
-            "YUV to RGB",
-            "Straight to Premultiplied",
-            "(-",
-            "Red",
-            "Green",
-            "Blue",
-            "Alpha",
-            "(-",
-            "Hue",
-            "Lightness",
-            "Luminance",
-            "Saturation",
-            "Saturation Multiplied",
-            "(-",
-            "Min RGB",
-            "Max RGB",
-        ],
-    );
-    b = b.popup(
-        6,
-        "To",
-        "至",
-        7,
-        &[
-            "Red",
-            "Green",
-            "Blue",
-            "Alpha",
-            "(-",
-            "Hue",
-            "Lightness",
-            "Saturation",
-            "(-",
-            "Red only",
-            "Green only",
-            "Blue only",
-            "Alpha only",
-            "(-",
-            "Hue only",
-            "Lightness only",
-            "Saturation only",
-        ],
-    );
-    b = b.checkbox(7, "Invert", "反转", false);
-    b = b.checkbox(8, "Solid Alpha", "纯色 Alpha", false);
-    let (def, labels) = b.build();
+    let (def, labels) = DefBuilder::stored("ADBE Channel Combiner").build();
     let mut effect = rust_builtin(
         (
             Arc::new(Sampled {
@@ -455,64 +226,7 @@ fn channel_combiner() -> Builtin {
 }
 
 fn compound_arithmetic() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Compound Arithmetic", "Compound Arithmetic", "Channel");
-    b = b
-        .layer(1, "Second Source Layer", "第二个源图层")
-        .layer_stage(1);
-    b = b.popup(
-        2,
-        "Operator",
-        "运算符",
-        1,
-        &[
-            "Copy",
-            "Add",
-            "Subtract",
-            "Multiply",
-            "Difference",
-            "And",
-            "Or",
-            "Xor",
-            "Lighter",
-            "Darker",
-            "Minimum",
-            "Maximum",
-            "Screen",
-            "Overlay",
-            "Hard Light",
-        ],
-    );
-    b = b.popup(
-        3,
-        "Operate on Channels",
-        "在通道上运算",
-        1,
-        &["RGB", "ARGB", "Alpha"],
-    );
-    b = b.popup(
-        4,
-        "Overflow Behavior",
-        "溢出特性",
-        1,
-        &["Clip", "Wrap", "Scale"],
-    );
-    b = b.checkbox(
-        5,
-        "Stretch Second Source to Fit",
-        "伸缩第二个源以适合",
-        true,
-    );
-    b = b.slider(
-        6,
-        "Blend With Original",
-        "与原始图像混合",
-        0.0,
-        [0.0, 100.0],
-        [0.0, 100.0],
-        2,
-        "percent",
-    );
-    let (def, labels) = b.build();
+    let (def, labels) = DefBuilder::stored("ADBE Compound Arithmetic").build();
     let mut effect = rust_builtin(
         (
             Arc::new(Sampled {
@@ -564,85 +278,7 @@ fn compound_arithmetic() -> Builtin {
 }
 
 fn set_channels() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Set Channels", "Set Channels", "Channel");
-    b = b.layer(1, "Source Layer 1", "源图层 1").layer_stage(1);
-    b = b.popup(
-        2,
-        "Set Red To Source 1’s",
-        "将源 1 设置为红色",
-        1,
-        &[
-            "Red",
-            "Green",
-            "Blue",
-            "Alpha",
-            "Luminance",
-            "Hue",
-            "Lightness",
-            "Saturation",
-            "Full",
-            "Off",
-        ],
-    );
-    b = b.layer(3, "Source Layer 2", "源图层 2").layer_stage(3);
-    b = b.popup(
-        4,
-        "Set Green To Source 2’s",
-        "将 2 设置为绿色",
-        2,
-        &[
-            "Red",
-            "Green",
-            "Blue",
-            "Alpha",
-            "Luminance",
-            "Hue",
-            "Lightness",
-            "Saturation",
-            "Full",
-            "Off",
-        ],
-    );
-    b = b.layer(5, "Source Layer 3", "源图层 3").layer_stage(5);
-    b = b.popup(
-        6,
-        "Set Blue To Source 3’s",
-        "将源 3 设置为蓝色",
-        3,
-        &[
-            "Red",
-            "Green",
-            "Blue",
-            "Alpha",
-            "Luminance",
-            "Hue",
-            "Lightness",
-            "Saturation",
-            "Full",
-            "Off",
-        ],
-    );
-    b = b.layer(7, "Source Layer 4", "源图层 4").layer_stage(7);
-    b = b.popup(
-        8,
-        "Set Alpha To Source 4’s",
-        "将源 4 设置为 Alpha",
-        4,
-        &[
-            "Red",
-            "Green",
-            "Blue",
-            "Alpha",
-            "Luminance",
-            "Hue",
-            "Lightness",
-            "Saturation",
-            "Full",
-            "Off",
-        ],
-    );
-    b = b.checkbox(9, "If Layer Sizes Differ", "如果图层大小不同", true);
-    let (def, labels) = b.build();
+    let (def, labels) = DefBuilder::stored("ADBE Set Channels").build();
     let mut effect = rust_builtin(
         (
             Arc::new(Sampled {
@@ -732,69 +368,7 @@ fn set_channels() -> Builtin {
 }
 
 fn cc_composite() -> Builtin {
-    let mut b = DefBuilder::new("CS Composite", "CC Composite", "Channel");
-    b = b.layer(4, "Top Layer", "Top Layer").layer_stage(4);
-    b = b.slider(
-        1,
-        "Opacity",
-        "Opacity",
-        100.0,
-        [0.0, 100.0],
-        [0.0, 100.0],
-        2,
-        "percent",
-    );
-    b = b.popup(
-        2,
-        "Transfer Mode",
-        "Transfer Mode",
-        3,
-        &[
-            "Copy",
-            "Behind",
-            "In front",
-            "(-",
-            "Darken",
-            "Multiply",
-            "Linear Burn",
-            "Color Burn",
-            "Classic Color Burn",
-            "(-",
-            "Add",
-            "Lighten",
-            "Screen",
-            "Linear Dodge",
-            "Color Dodge",
-            "Classic Color Dodge",
-            "(-",
-            "Overlay",
-            "Soft Light",
-            "Hard Light",
-            "Linear Light",
-            "Vivid Light",
-            "Pin Light",
-            "Hard Mix",
-            "(-",
-            "Difference",
-            "Classic Difference",
-            "Exclusion",
-            "(-",
-            "Hue",
-            "Saturation",
-            "Color",
-            "Luminosity",
-            "(-",
-            "Stencil Alpha",
-            "Stencil Luma",
-            "Silhouette Alpha",
-            "Silhouette Luma",
-            "(-",
-            "Add Alpha",
-            "Luminescent Premul",
-        ],
-    );
-    b = b.checkbox(3, "RGB Only", "RGB Only", true);
-    let (def, labels) = b.build();
+    let (def, labels) = DefBuilder::stored("CS Composite").build();
     let mut effect = rust_builtin(
         (
             Arc::new(Sampled {

@@ -158,7 +158,9 @@ impl TargetEffect for PaintBucket {
             Ok::<_, RenderError>(())
         };
         run("classify", 0, &from, &to, size)?;
-        run("connect", 0, &from, &to, size)?;
+        if !v.b(7) {
+            run("connect", 0, &from, &to, size)?;
+        }
         if distance {
             run("boundary", 0, &to, &from, size)?;
             let mut step = (radius.ceil() as u32 + 1).next_power_of_two();

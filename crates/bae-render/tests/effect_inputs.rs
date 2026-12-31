@@ -598,6 +598,27 @@ impl CompFrames for Waits {
     }
 }
 
+/// AE 26.2.1: an effect can see the backdrop past the adjustment layer's
+/// out point. The backdrop itself still changes with the requested time.
+#[test]
+fn an_adjustment_reads_the_backdrop_past_its_out_point() {
+    struct Trimmed;
+    impl CompFrames for Trimmed {
+        fn comp_at(&mut self, _: &PrimPath, time: Time) -> Result<Option<RenderComp>, RenderError> {
+            let mut comp = waits(1, time);
+            comp.layers[0].out_point = Time::from_seconds(0.5);
+            Ok(Some(comp))
+        }
+    }
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut comp = waits(1, Time::ZERO);
+    comp.layers[0].out_point = Time::from_seconds(0.5);
+    for shown in pixel(&mut r, &comp, Some(&mut Trimmed)) {
+        assert!(shown[0].abs_diff(8) <= 1 && shown[3] == 255, "{shown:?}");
+    }
+}
+
 /// What is below an adjustment layer at another time is planned once, however many above it
 /// come by it: else each layer more would double the work, and 24 never end.
 #[test]

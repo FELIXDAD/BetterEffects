@@ -7,7 +7,7 @@ use crate::{
     rust_builtin,
 };
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::EffectDef;
 use bae_render::{
     Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError, RenderPurpose,
 };
@@ -22,24 +22,7 @@ static SHADER: Shader = Shader {
 };
 
 pub(super) fn register(r: &mut Registry) {
-    let mut b = DefBuilder::new("ADBE Basic 3D", "Basic 3D", "Obsolete");
-    for (id, en, zh) in [(1, "Swivel", "旋转"), (2, "Tilt", "倾斜")] {
-        b.push(id, en, zh, ParamKind::Angle, Some(Value::Float(0.)));
-    }
-    let (def, names) = b
-        .slider(
-            3,
-            "Distance to Image",
-            "与图像的距离",
-            0.,
-            [-30000., 30000.],
-            [-100., 100.],
-            1,
-            "percent",
-        )
-        .checkbox(4, "Specular Highlight", "镜面高光", false)
-        .checkbox(5, "Preview", "预览", false)
-        .build();
+    let (def, names) = DefBuilder::stored("ADBE Basic 3D").build();
     r.native(
         prewarm,
         [rust_builtin(

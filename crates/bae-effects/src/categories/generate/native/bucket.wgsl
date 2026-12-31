@@ -36,17 +36,20 @@ fn join(a:u32,b:u32){
 fn selected(q:vec2i)->bool{
     let seed=vec2i(floor(u.selection.xy))-u.rect.xy;
     if !inside(q) || !inside(seed){return false;}
+    // View Threshold shows every matching pixel, even across a barrier.
+    if (u.flags&2u)!=0u {return atomicLoad(&parent[index(q)])!=EMPTY;}
     let component=root(index(q));return component!=EMPTY && component==root(index(seed));
 }
 @compute @workgroup_size(8,8)
 fn classify(@builtin(global_invocation_id) id:vec3u){
     let q=vec2i(id.xy);if !inside(q){return;}
-    let c=fx_sample(image,u.src,vec2f(q+u.rect.xy)+0.5,true);
-    let seed=fx_sample(image,u.src,floor(u.selection.xy)+0.5,true);
+    // Color & Alpha compares RGB after multiplication by alpha.
+    let straight=u.selector==2u;
+    let c=fx_sample(image,u.src,vec2f(q+u.rect.xy)+0.5,straight);
+    let seed=fx_sample(image,u.src,floor(u.selection.xy)+0.5,straight);
     let diff=abs(c-seed);
-    var error=max(max(diff.r,diff.g),max(diff.b,diff.a));
+    var error=max(diff.r,max(diff.g,diff.b));
     switch u.selector {
-        case 2u:{error=max(diff.r,max(diff.g,diff.b));}
         case 4u:{error=c.a;}
         case 5u:{error=1.0-c.a;}
         case 6u:{error=diff.a;}

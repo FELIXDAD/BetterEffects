@@ -103,6 +103,7 @@ const JOURNAL_CHANGES: usize = 4096;
 /// strongest sublayer with an opinion wins. A prim exists on the stage when at least
 /// one sublayer has a `def` spec for it and its parent exists.
 pub struct Stage {
+    instance_id: u64,
     revision: u64,
     changes: OnceLock<VecDeque<(u64, StageEvent)>>,
     pub(crate) sublayers: FxHashMap<SublayerId, Sublayer>,
@@ -161,6 +162,12 @@ impl Default for Stage {
 static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
 
 impl Stage {
+    /// Identifies this open stage across edits, including undo and redo.
+    /// Even a fresh copy at the same revision has its own identity.
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
     /// Identifies this exact composed document state, including after project replacement. Two
     /// stages have the same only when one is a copy of the other as it is ([`Self::reading_copy`]).
     pub fn revision(&self) -> u64 {
@@ -278,9 +285,11 @@ impl Stage {
             }
             map.insert(id, s);
         }
+        let instance_id = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
         Ok(Stage {
             changes: OnceLock::new(),
-            revision: NEXT_REVISION.fetch_add(1, Ordering::Relaxed),
+            instance_id,
+            revision: instance_id,
             sublayers: map,
             stack,
             edit_target,
@@ -1416,6 +1425,11 @@ impl Transaction<'_> {
     /// both are one undo step ([`UndoGroup`]).
     pub fn join_undo_group(&mut self, group: UndoGroup) {
         self.undo_group = Some(group);
+    }
+
+    /// The group it is part of ([`Transaction::join_undo_group`]).
+    pub fn undo_group(&self) -> Option<UndoGroup> {
+        self.undo_group
     }
 
     /// Name the undo step (instead of the label the transaction started

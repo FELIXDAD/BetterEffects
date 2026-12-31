@@ -96,6 +96,23 @@ fn cycles_through_versions_next_to_the_project() {
 }
 
 #[test]
+fn a_due_auto_save_does_not_start_while_the_project_is_being_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefs = Preferences::default();
+    let (mut doc, _) = dirty_project(dir.path(), "Spot.bae");
+    doc.save_on_worker(std::sync::Arc::new(|| {}));
+    doc.save().unwrap();
+    let mut auto = AutoSave::default();
+    let due = auto.deadline(&prefs).unwrap();
+    assert!(auto.tick(due, &prefs, &doc, None).is_none());
+    assert!(doc.wait_save().unwrap().result.is_ok());
+    edit(&mut doc, "/Later");
+    let copy = auto.tick(due, &prefs, &doc, None).unwrap().unwrap();
+    assert!(copy.is_file());
+    assert!(doc.is_dirty());
+}
+
+#[test]
 fn tick_waits_for_the_interval_and_for_changes() {
     let prefs = Preferences::default();
     let doc = crate::document::Document::new(None);

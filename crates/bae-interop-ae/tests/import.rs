@@ -119,6 +119,91 @@ impl Run {
 }
 
 #[test]
+fn prepared_import_is_consumed_once_on_the_original_stage() {
+    let source = golden("ae26-fixture.bae-interchange.json");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("input.bae-interchange.json");
+    std::fs::copy(source, &file).unwrap();
+    let mut reg = CommandRegistry::with_builtins();
+    let command = bae_interop_ae::ImportAe::new(Arc::new(effects));
+    reg.register(command.clone()).unwrap();
+    let mut stage = Stage::new();
+    let author = AuthorId::new("user:test").unwrap();
+    let work = command.prepare(&stage, file.to_string_lossy().into_owned(), None);
+    let prepared = std::thread::spawn(work).join().unwrap().unwrap();
+    std::fs::remove_file(file).unwrap();
+    let (params, report) = command.queue(prepared);
+    let mut other = Stage::new();
+    assert!(
+        reg.execute(&mut other, &author, "ae.import", params.clone())
+            .is_err()
+    );
+    assert!(other.children(&PrimPath::root()).is_empty());
+    let result = reg
+        .execute(&mut stage, &author, "ae.import", params.clone())
+        .unwrap();
+    let report = report.try_recv().unwrap();
+    assert_eq!(report.counts.layers, 9);
+    assert_eq!(result.output, serde_json::to_value(&report).unwrap());
+    assert!(stage.has_prim(&report.folder));
+    assert!(stage.undo(&author).is_some());
+    assert!(!stage.has_prim(&report.folder));
+    assert!(
+        reg.execute(&mut stage, &author, "ae.import", params)
+            .is_err()
+    );
+}
+
+#[test]
+fn prepared_import_survives_other_authors_edits() {
+    use bae_model::{Op, PrimType, Specifier};
+    let mut reg = CommandRegistry::with_builtins();
+    let command = bae_interop_ae::ImportAe::new(Arc::new(effects));
+    reg.register(command.clone()).unwrap();
+    let mut stage = Stage::new();
+    let author = AuthorId::new("user:test").unwrap();
+    let other = AuthorId::new("user:other").unwrap();
+    let add = |stage: &mut Stage, path: &str, ty| {
+        stage
+            .transact(&other, "add", |tx| {
+                tx.apply(Op::CreatePrim {
+                    path: PrimPath::new(path).unwrap(),
+                    specifier: Specifier::Def,
+                    prim_type: Some(ty),
+                    index: None,
+                })
+            })
+            .unwrap();
+    };
+    add(&mut stage, "/existing", PrimType::COMP);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("input.bae-interchange.json");
+    let requested = PrimPath::new("/input").unwrap();
+    for (path, ty) in [
+        ("/existing/layer", PrimType::LAYER),
+        ("/input", PrimType::FOLDER),
+    ] {
+        std::fs::copy(golden("ae26-fixture.bae-interchange.json"), &file).unwrap();
+        let work = command.prepare(&stage, file.to_string_lossy().into_owned(), None);
+        let worker = std::thread::spawn(work);
+        add(&mut stage, path, ty);
+        let prepared = worker.join().unwrap().unwrap();
+        std::fs::remove_file(&file).unwrap();
+        let (params, report) = command.queue(prepared);
+        reg.execute(&mut stage, &author, "ae.import", params)
+            .unwrap();
+        let report = report.try_recv().unwrap();
+        assert_eq!(report.counts.layers, 9);
+        assert_eq!(report.folder == requested, path != "/input");
+        assert!(stage.has_prim(&report.folder));
+        assert!(stage.undo(&author).is_some());
+        assert!(!stage.has_prim(&report.folder));
+        assert!(stage.has_prim(&PrimPath::new("/existing/layer").unwrap()));
+        assert_eq!(stage.has_prim(&requested), path == "/input");
+    }
+}
+
+#[test]
 fn real_ae_export_imports_into_one_folder_as_one_step() {
     let mut r = Run::new();
     let report = r.import(&golden("ae26-fixture.bae-interchange.json"));
@@ -2366,6 +2451,111 @@ fn what_ae_saves_of_new_aep_files_reads_back_the_same() {
     }
     std::fs::remove_dir_all(&ours).ok();
     assert!(failed.is_empty(), "differ: {failed:?}");
+}
+
+#[test]
+fn a_movie_below_one_fps_keeps_its_duration() {
+    use bae_interop_ae::aep;
+    let mut doc = aep::read_aep(&fixture_bytes("t3"), "t3.aep").unwrap();
+    let assets = doc.prims.iter_mut().find(|t| t.name == "assets").unwrap();
+    let movie = assets
+        .children
+        .iter_mut()
+        .find(|t| t.spec.attrs.contains_key("frame_rate"))
+        .unwrap();
+    for (attr, value) in [
+        ("file:frame_rate", Value::FrameRate(FrameRate::new(1, 2))),
+        ("frame_rate", Value::FrameRate(FrameRate::FPS_25)),
+        ("duration", Value::Time(Time::from_seconds(4.))),
+    ] {
+        movie
+            .spec
+            .attrs
+            .insert(attr.into(), bae_model::AttrSpec::with_value(value));
+    }
+    let bytes = aep::encode(&doc, &ae_defs(&fixture_bytes("t3"))).unwrap();
+    let read = aep::read_aep(&bytes, "test.aep").unwrap();
+    let movie = read
+        .root("assets")
+        .unwrap()
+        .children
+        .iter()
+        .find(|t| t.spec.attrs.contains_key("frame_rate"))
+        .unwrap();
+    assert_eq!(
+        movie.spec.attrs["duration"].value,
+        Some(Value::Time(Time::from_seconds(4.)))
+    );
+}
+
+#[test]
+fn conformed_sequence_keeps_all_pictures() {
+    use bae_interop_ae::{aep, export};
+    let mut r = Run::new();
+    let path = import_aep(&mut r, "sequence_range").assets[0].clone();
+    let duration = FrameRate::FPS_30.frame_to_time(48);
+    for rate in [
+        FrameRate::FPS_25,
+        FrameRate::FPS_24,
+        FrameRate::FPS_60,
+        FrameRate::FPS_29_97,
+    ] {
+        let end = rate.frame_to_time(65);
+        let values = [
+            ("file:frame_rate", Value::FrameRate(FrameRate::FPS_30)),
+            ("frame_rate", Value::FrameRate(rate)),
+            ("duration", Value::Time(duration)),
+            ("loop", Value::Int(2)),
+            ("footage:out", Value::Time(end)),
+        ];
+        r.stage
+            .transact(&r.author, "Interpret", |tx| {
+                values.into_iter().try_for_each(|(attr, value)| {
+                    tx.apply(bae_model::Op::SetValue {
+                        path: path.clone(),
+                        attr: attr.into(),
+                        value: Some(value),
+                    })
+                })
+            })
+            .unwrap();
+        let doc = aep::with_ids(export::export(&r.stage, &Default::default()), None);
+        let bytes = aep::encode(&doc, &effects).unwrap();
+        let read = aep::read_aep(&bytes, "test.aep").unwrap();
+        let sequence = |doc: &bae_interop_ae::Interchange| {
+            doc.root("assets")
+                .unwrap()
+                .children
+                .iter()
+                .find(|t| t.spec.attrs.contains_key("loop"))
+                .unwrap()
+                .spec
+                .attrs
+                .clone()
+        };
+        let raw = sequence(&read);
+        let seconds = raw["duration"]
+            .value
+            .as_ref()
+            .unwrap()
+            .as_time()
+            .unwrap()
+            .as_seconds();
+        assert_eq!((seconds * rate.as_f64()).round(), 48., "{rate:?}");
+        assert_eq!(raw["frame_rate"].value, Some(Value::FrameRate(rate)));
+        assert_eq!(raw["loop"].value, Some(Value::Int(2)));
+        assert_eq!(raw["footage:out"].value, Some(Value::Time(end)));
+        let saved = aep::ReadBack::of(&bytes)
+            .unwrap()
+            .with_path_names(&doc, bytes);
+        let ours = sequence(&aep::read_aep(&saved, "test.aep").unwrap());
+        assert_eq!(
+            ours.get("file:frame_rate").and_then(|a| a.value.as_ref()),
+            Some(&Value::FrameRate(FrameRate::FPS_30)),
+            "{rate:?}"
+        );
+        assert_eq!(ours["duration"].value, Some(Value::Time(duration)));
+    }
 }
 
 /// build_t23.jsx: sequences (PNG, TIFF, EXR; a missing frame, conformed
@@ -6630,6 +6820,12 @@ fn unchanged_photoshop_and_tiff_files_are_not_found_changed() {
 fn psd_layers_are_read_and_round_trip_through_a_new_aep() {
     let mut r = Run::new();
     let report = import_aep(&mut r, "t29");
+    for path in &report.assets {
+        let asset = r.stage.prim(path).unwrap();
+        if let Some(sel) = bae_model::psd::LayerImage::from_asset(&asset) {
+            assert_eq!(sel.mask, bae_model::psd::PixelMask::AfterEffects);
+        }
+    }
     let mut seen: Vec<(Option<Value>, Option<Value>, Option<Value>)> = report
         .assets
         .iter()
@@ -8435,6 +8631,7 @@ fn settings_of_ae_go_both_ways() {
                     "ae:parentFolder",
                     "ae:comment",
                     "ae:eventCuePoint",
+                    "ae:renderQueue",
                     bae_model::FONT_KINDS,
                 ];
                 if !(a.starts_with("ae:") || own.contains(&a))
@@ -8485,6 +8682,7 @@ fn settings_of_ae_go_both_ways() {
         "project: ae:compensateForSceneReferredProfiles false, ae:feetFramesFilmType mm16, \
          ae:footageTimecodeDisplayStartType start_0, ae:framesCountType start_1, \
          ae:framesUseFeetFrames true, ae:gpuAccelType software, \
+         ae:solidsFolder 纯色, ae:solidsFolderName 纯色, \
          ae:transparencyGridThumbnails true, ae:workingGamma 2.2",
         "sequence_for_the_light: environment_layer true",
         "text_autoOrient_characters: ae:autoOrient characters_toward_camera",

@@ -54,6 +54,12 @@ fn remove_main(
     let view=u32(value(view_id()));
     let reach=i32(ceil(f32(nlm_halfwidth()+1)*nlm_step()))+1;
     tiled=reach<=TILE_REACH && value(1)>0. && view!=2u && view!=mask_view();
+    // No thread outside the preview rectangle will use the shared patch.
+    if view==1u {
+        let middle=vec2f(u.roi.xy+vec2i(wg.xy*8u))+4.;
+        let size=u.scale*vec2f(value(width_id()),value(height_id()));
+        tiled=tiled && grain_edge(middle,u.values[center_id()].xy,size)<=4.;
+    }
     if tiled {
         tile_width=8+2*reach;
         tile_origin=vec2f(u.roi.xy+vec2i(wg.xy*8u)-reach)+0.5;

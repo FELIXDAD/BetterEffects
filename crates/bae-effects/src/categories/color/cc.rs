@@ -32,78 +32,7 @@ fn prewarm(rt: &gpu::Runtime, format: wgpu::TextureFormat) -> Result<(), RenderE
 }
 
 fn color_link() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Color Link", "Color Link", "Color Correction");
-    b = b.layer(1, "Source Layer", "源图层").layer_stage(1);
-    b = b.popup(
-        2,
-        "Sample",
-        "示例",
-        1,
-        &[
-            "Average",
-            "Median",
-            "Brightest",
-            "Darkest",
-            "Max RGB",
-            "Min RGB",
-            "(-",
-            "Average Alpha",
-            "Median Alpha",
-            "Max Alpha",
-            "Min Alpha",
-        ],
-    );
-    b = b.slider(
-        6,
-        "Clip (%)",
-        "剪切 (%)",
-        5.0,
-        [0.0, 50.0],
-        [0.0, 50.0],
-        2,
-        "none",
-    );
-    b = b.checkbox(3, "Stencil Original Alpha", "模板原始 Alpha", false);
-    b = b.slider(
-        4,
-        "Opacity",
-        "不透明度",
-        100.0,
-        [0.0, 100.0],
-        [0.0, 100.0],
-        2,
-        "percent",
-    );
-    b = b.popup(
-        5,
-        "Blending Mode",
-        "混合模式",
-        1,
-        &[
-            "Normal",
-            "(-",
-            "Add",
-            "Multiply",
-            "Screen",
-            "Overlay",
-            "Soft Light",
-            "Hard Light",
-            "(-",
-            "Color Dodge",
-            "Color Burn",
-            "(-",
-            "Darken",
-            "Lighten",
-            "Difference",
-            "Exclusion",
-            "(-",
-            "Hue",
-            "Saturation",
-            "Color",
-            "Luminosity",
-        ],
-    );
-    let (def, labels) = b.reference_points().build();
+    let (def, labels) = DefBuilder::stored("ADBE Color Link").build();
     let mut builtin = rust_builtin(
         (Arc::new(ColorLink(def)), labels),
         "color-link",
@@ -197,7 +126,20 @@ impl TargetEffect for ColorLink {
         let Some(map) = map else {
             return Ok(input.clone());
         };
-        let color = auto::linked_color(target, &map, v.popup(2) as u32, (v.f(6) * 0.01) as f32)?;
+        let sample = v.popup(2) as u32;
+        // A half-float sum can put a uniform colour just below its own
+        // integer level. Keep the two small tail-reduction textures in f32.
+        let format = if matches!(sample, 3 | 4) {
+            wgpu::TextureFormat::Rgba32Float
+        } else {
+            target.format()
+        };
+        let color = auto::linked_color(
+            &mut crate::target::InFormat(target, format),
+            &map,
+            sample,
+            (v.f(6) * 0.01) as f32,
+        )?;
         SHADER.dispatch_last(target, v, roi, input, [Some(&color)], [0, 0])
     }
 }

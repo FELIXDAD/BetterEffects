@@ -135,6 +135,16 @@ impl TargetEffect for ChannelEffect {
         // Without its pass Cryptomatte leaves the picture as it is, whatever its output
         // (AE 26.2.1).
         if self.method == Method::Crypto && !ids::has_pass(channels, params) {
+            // A click can start a new selection on the first available pass.
+            // Read only its dominant ID plane, without changing the picture.
+            if let Some(first) = channels.info.crypto.first()
+                && first.dominant.get().is_none()
+                && let Some(rank) = first.ranks.first()
+                && let Ok(index) = usize::try_from(rank[0])
+                && index < channels.info.channels.len()
+            {
+                let _ = channels.planes(&[index]);
+            }
             return Ok(input.clone());
         }
         let ramp = (self.method == Method::Fog)

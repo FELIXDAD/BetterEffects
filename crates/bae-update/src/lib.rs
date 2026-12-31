@@ -35,6 +35,8 @@ pub mod step;
 pub mod unpack;
 mod updater;
 mod version;
+#[cfg(windows)]
+mod windows;
 
 pub use command::UpdateCliModule;
 pub use go::Go;

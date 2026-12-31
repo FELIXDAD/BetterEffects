@@ -1,7 +1,7 @@
-//! Generate the typed control tables for the shipped simulation effects, and pack the
+//! Generate the packed control tables for the shipped simulation effects, and pack the
 //! effect packages and the shaders (`src/packed.rs`).
 use serde_json::Value;
-use std::{collections::HashMap, env, fmt::Write as _, fs, path::PathBuf};
+use std::{collections::HashMap, fmt::Write as _, fs};
 
 fn checkbox(effect: &str, id: u32) -> bool {
     matches!(
@@ -53,24 +53,25 @@ fn control(
     p: &Value,
     english: &HashMap<&str, &str>,
     english_options: &[String],
-) -> String {
+) -> (String, String, String) {
     let v = &p["defaultValue"];
     let n = v.as_f64().unwrap_or_default();
-    match p["propertyValueType"].as_str().unwrap() {
-        "NO_VALUE" if p["name"] == "" => "GroupEnd".into(),
-        "NO_VALUE" => "GroupStart".into(),
-        "MASK_INDEX" => "Mask".into(),
-        "LAYER_INDEX" => "Layer".into(),
-        "COLOR" => format!(
-            "Color({:?})",
-            serde_json::from_value::<[f64; 4]>(v.clone()).unwrap()
-        ),
-        "TwoD_SPATIAL" => format!(
-            "Point({:?})",
-            serde_json::from_value::<[f64; 2]>(v.clone()).unwrap()
-        ),
+    let mut localized = String::new();
+    let (kind, default) = match p["propertyValueType"].as_str().unwrap() {
+        "NO_VALUE" if p["name"] == "" => ("group_end".into(), "-".into()),
+        "NO_VALUE" => ("group_start".into(), "-".into()),
+        "MASK_INDEX" => ("path".into(), "-".into()),
+        "LAYER_INDEX" => ("layer".into(), "-".into()),
+        "COLOR" => {
+            let [r, g, b, a] = serde_json::from_value::<[f64; 4]>(v.clone()).unwrap();
+            ("color".into(), format!("color {r} {g} {b} {a}"))
+        }
+        "TwoD_SPATIAL" => {
+            let [x, y] = serde_json::from_value::<[f64; 2]>(v.clone()).unwrap();
+            ("point".into(), format!("vec2 {x} {y}"))
+        }
         _ if p["dropdownOptions"].is_array() => {
-            let options = p["dropdownOptions"]
+            let (options, labels): (Vec<_>, Vec<_>) = p["dropdownOptions"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -82,13 +83,20 @@ fn control(
                         .map(String::as_str)
                         .or_else(|| english.get(zh).copied())
                         .unwrap_or(zh);
+                    assert!(!en.contains('|') && !zh.contains('|'));
                     (en, zh)
                 })
-                .collect::<Vec<_>>();
-            format!("Popup({}, &{options:?})", n as i64)
+                .unzip();
+            localized = labels.join("|");
+            (
+                format!("popup {}", options.join("|")),
+                format!("int {}", n as i64),
+            )
         }
-        _ if checkbox(effect, id) => format!("Checkbox({})", n != 0.),
-        _ if p["unitsText"] == "度" && p["minValue"].is_null() => format!("Angle({n:?})"),
+        _ if checkbox(effect, id) => ("checkbox".into(), format!("bool {}", n != 0.)),
+        _ if p["unitsText"] == "度" && p["minValue"].is_null() => {
+            ("angle".into(), format!("float {n}"))
+        }
         _ => {
             let min = p["minValue"].as_f64().unwrap_or(-1_000_000.);
             let max = p["maxValue"].as_f64().unwrap_or(1_000_000.);
@@ -100,9 +108,13 @@ fn control(
                 }
                 _ => "none",
             };
-            format!("Slider({n:?}, {min:?}, {max:?}, {unit:?})")
+            (
+                format!("slider {min} {max} {min} {max} 3 false {unit}"),
+                format!("float {n}"),
+            )
         }
-    }
+    };
+    (kind, default, localized)
 }
 
 #[allow(dead_code, unused_macros)]
@@ -110,7 +122,7 @@ fn control(
 mod build_pack;
 
 /// `src/packed.rs` reads it.
-fn pack() {
+fn main() {
     let mut shaders = build_pack::Files::default();
     shaders.add_texts("src", build_pack::is_wgsl);
     shaders.write("shaders.deflate");
@@ -125,12 +137,32 @@ fn pack() {
         println!("cargo:rerun-if-changed={path}");
         all.add(table, &fs::read(path).unwrap());
     }
+    // Rust effects share the first-use inflation of the declarative packages.
+    // Store each section by match name, in the same order as the editable table.
+    println!("cargo:rerun-if-changed=definitions.tsv");
+    let text = fs::read_to_string("definitions.tsv")
+        .unwrap()
+        .replace('\r', "");
+    let mut names = std::collections::HashSet::new();
+    for section in text.split("\n@").skip(1) {
+        let (name, body) = section.split_once('\t').expect("effect name");
+        assert!(names.insert(name), "duplicate effect {name}");
+        let mut lines = body.lines();
+        assert_eq!(lines.next().unwrap().split('\t').count(), 2, "{name}");
+        let mut ids = std::collections::HashSet::new();
+        for line in lines {
+            assert_eq!(line.split('\t').count(), 7, "{name}: {line}");
+            let id: u32 = line.split_once('\t').unwrap().0.parse().unwrap();
+            assert!(ids.insert(id), "duplicate parameter {name}-{id}");
+        }
+        all.add(name, body.as_bytes());
+    }
+    assert!(!names.is_empty());
+    simulation(&mut all);
     all.write("packages.deflate");
 }
 
-fn main() {
-    let directory = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    pack();
+fn simulation(all: &mut build_pack::Files) {
     let paths = [
         "../../docs/reference/ae/effects/simulation.json",
         "../../docs/reference/ae/effects/obsolete-hidden.json",
@@ -185,7 +217,7 @@ fn main() {
         ) {
             continue;
         }
-        let mut rows = String::from("&[\n");
+        let mut rows = String::new();
         for p in effect["properties"].as_array().unwrap() {
             let Some(id) = p["matchName"]
                 .as_str()
@@ -201,11 +233,23 @@ fn main() {
                 .map(|(en, _)| en.as_str())
                 .or_else(|| control_names.get(zh).copied())
                 .unwrap_or(zh);
-            let kind = control(name, id, p, &option_names, ae.map_or(&[], |(_, o)| o));
-            let varies = p["canVaryOverTime"].as_bool().unwrap();
-            writeln!(rows, "Control {{ id: {id}, en: {en:?}, zh: {zh:?}, kind: ControlKind::{kind}, varies: {varies} }},").unwrap();
+            let (kind, value, options) =
+                control(name, id, p, &option_names, ae.map_or(&[], |(_, o)| o));
+            let flags = if p["canVaryOverTime"].as_bool().unwrap() {
+                "-"
+            } else {
+                r#"{"cannot_animate":true,"cannot_time_vary":true}"#
+            };
+            for field in [en, zh, &kind, &options] {
+                assert!(!field.contains(['\t', '\n', '\r']), "{name}-{id}");
+            }
+            // Same seven columns as definitions.tsv, then the translated popup labels.
+            writeln!(
+                rows,
+                "{id}\t{en}\t{zh}\t{kind}\t{value}\t+\t{flags}\t{options}"
+            )
+            .unwrap();
         }
-        rows.push_str("]\n");
-        fs::write(directory.join(format!("{name}.rs")), rows).unwrap();
+        all.add(name, rows.as_bytes());
     }
 }

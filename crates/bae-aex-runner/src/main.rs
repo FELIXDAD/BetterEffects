@@ -1163,6 +1163,11 @@ fn serve() -> u8 {
                 effect,
                 mut dialog,
             } if dialog.action.is_quiet() => {
+                #[cfg(windows)]
+                let interactive = matches!(dialog.action, DialogAction::Event(e)
+                    if e.over.is_none() && e.kind.is_press() && dialog.action.may_take_long());
+                #[cfg(windows)]
+                let comp = interactive.then(|| dialog.context.comp.clone()).flatten();
                 let instance = dialog.instance;
                 let sent = std::mem::take(&mut dialog.context.kept);
                 dialog.context.kept = kept.of(instance, sent).clone();
@@ -1188,6 +1193,11 @@ fn serve() -> u8 {
                     }
                 }
                 let (_, module) = quiet.last().expect("loaded above");
+                if dialog.action == DialogAction::New
+                    && send(&mut output, &Reply::StateReady).is_err()
+                {
+                    return 0;
+                }
                 let (Ok(pipe), Ok(answers)) = (output.try_clone(), input.try_clone()) else {
                     return 1;
                 };
@@ -1196,8 +1206,23 @@ fn serve() -> u8 {
                 let answer = bae_aex_runner::with_scripts(&mut script, || match dialog.action {
                     DialogAction::Event(event) => {
                         let pick = pick_through(line.clone());
-                        let frames = frames_through(line, pictures.clone());
-                        module.event(&mut editors, *dialog, event, Asks { frames, pick })
+                        let frames = frames_through(line.clone(), pictures.clone());
+                        module.event_with_editor(
+                            &mut editors,
+                            *dialog,
+                            event,
+                            Asks { frames, pick },
+                            || {
+                                #[cfg(windows)]
+                                if interactive
+                                    && (bae_aex_host::windows::editor_open()
+                                        || (bae_aex_runner::has_idle_hooks()
+                                            && bae_aex_runner::wants_idle_time()))
+                                {
+                                    serve_editor(comp, &mut scripts_through(line));
+                                }
+                            },
+                        )
                     }
                     DialogAction::Sound(block) => {
                         let mut before = sound_through(line);
@@ -1237,7 +1262,7 @@ fn serve() -> u8 {
                 let line = Arc::new(Mutex::new((pipe, input)));
                 let pick = pick_through(line.clone());
                 let mut script = scripts_through(line.clone());
-                let frames = frames_through(line, Pictures::default());
+                let frames = frames_through(line, pictures.clone());
                 let asks = Asks { frames, pick };
                 let module = match Module::for_dialog(&plugin, effect as usize, dialog.owner) {
                     Ok(module) => module,
@@ -1276,6 +1301,53 @@ fn serve() -> u8 {
         if send(&mut output, &reply).is_err() {
             return 0;
         }
+    }
+}
+
+/// Some plug-ins open their editor from an idle hook after the click, and do not wait in it: they
+/// have their idle time and their windows' messages here until it is closed, as BAE runs their
+/// scripts only while it waits for an answer. One that opens nothing is done soon.
+#[cfg(windows)]
+fn serve_editor(comp: Option<CompInfo>, script: &mut bae_aex_runner::Script<'_>) {
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_QUIT,
+    };
+    const OPENS_WITHIN: Duration = Duration::from_secs(2);
+    const LOOKS: Duration = Duration::from_millis(250);
+    let mut started = Instant::now();
+    let mut opened = false;
+    loop {
+        // SAFETY: read and dispatch only the calling thread's own messages.
+        unsafe {
+            let mut message: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if message.message == WM_QUIT {
+                    return;
+                }
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        bae_aex_runner::idle(comp.clone(), 1, script);
+        if bae_aex_host::windows::editor_open() {
+            opened = true;
+        } else {
+            let wants = bae_aex_runner::wants_idle_time();
+            if opened {
+                if !bae_aex_runner::has_idle_hooks() || !wants {
+                    return;
+                }
+                // A window can request idle time as it closes.
+                started = Instant::now();
+                opened = false;
+            }
+            let within = if wants { OPENS_WITHIN } else { LOOKS };
+            if started.elapsed() >= within {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(16));
     }
 }
 

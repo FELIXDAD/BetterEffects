@@ -75,7 +75,7 @@ pub(crate) fn release(staged: &Staged, package: Remote, published: &str) -> Rele
         permissions: (staged.ask().into_iter().flat_map(|ask| ask.grants))
             .map(|grant| grant.key)
             .collect(),
-        changes: Words::new(changes, locale.get(&["market", "changes"])),
+        changes: Words::new(changes, locale.all(&["market", "changes"])),
         review: None,
     }
 }

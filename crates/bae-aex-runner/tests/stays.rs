@@ -98,6 +98,7 @@ impl Trial {
     }
 
     /// BAE keeps the combinations of keys `kept` for itself.
+    #[cfg(windows)]
     fn front_with(&self, front: bool, kept: Vec<Keys>) {
         self.is(front, kept, false);
     }
@@ -147,6 +148,32 @@ fn until(what: &str, done: impl Fn() -> bool) {
 fn alone() -> std::sync::MutexGuard<'static, ()> {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The entry point can read the application before registering its hooks. A
+/// script exception has its own handle, and does not break the next request.
+#[test]
+fn a_general_plugin_can_run_scripts_before_its_first_idle() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = install(folder.path(), "scripts_at_start", true);
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let mut asked = Vec::new();
+    let stays = runner
+        .stay_with_scripts(&path, 0, |script| {
+            asked.push(script.source.clone());
+            assert!(!script.can_wait);
+            let result = match script.source.as_str() {
+                "app.version" => Ok("26.2.1".into()),
+                "throw 'error'" => Err("error".into()),
+                "String(6 * 7)" => Ok("42".into()),
+                _ => panic!("unexpected script"),
+            };
+            (result, 8)
+        })
+        .unwrap();
+    assert_eq!(asked, ["app.version", "throw 'error'", "String(6 * 7)"]);
+    assert!(!stays.idle);
+    assert!(stays.commands.is_empty());
 }
 
 /// It is told that the program is AE. Called over and over while BAE is in front, and not else;
@@ -358,6 +385,21 @@ fn its_window_gets_the_keys() {
     let tell = || trial.front(front() as usize == main);
     tell();
     until("the first calls", || trial.calls() > 3);
+    let lines = trial.lines();
+    let popups: Vec<_> = lines
+        .iter()
+        .filter_map(|s| s.strip_prefix("hidden "))
+        .collect();
+    let [popup] = popups.as_slice() else {
+        panic!("{lines:?}")
+    };
+    let hidden = popup.parse::<usize>().unwrap() as HWND;
+    // SAFETY: the popup reported by our plug-in and its owner.
+    let check_hidden = || unsafe {
+        assert_eq!(ui::GetWindow(hidden, ui::GW_OWNER) as usize, main);
+        assert_eq!(ui::IsWindowVisible(hidden), 0);
+    };
+    check_hidden();
     // SAFETY: a message without data, to the window above.
     let ask = |what| unsafe { ui::PostMessageW(main as HWND, what, 0, 0) };
     ask(DOWN);
@@ -407,6 +449,8 @@ fn its_window_gets_the_keys() {
         process == trial.resident.process()
     });
     tell();
+    check_hidden();
+    assert_ne!(front(), hidden);
     // (Longer than it takes to rest where nobody is in front.)
     std::thread::sleep(Duration::from_millis(1500));
     let calls = trial.calls();
@@ -421,4 +465,5 @@ fn its_window_gets_the_keys() {
         tell();
         front() as usize == main
     });
+    check_hidden();
 }

@@ -20,6 +20,24 @@ pub fn forget(webview: &wry::WebView) {
     platform::forget(webview);
 }
 
+/// Wry 0.57 reparents a child WebView's HWND but focus_parent still targets
+/// the window it was created in. After docking that float can be gone.
+#[cfg(windows)]
+pub fn focus_parent(webview: &wry::WebView) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    use windows::Win32::UI::WindowsAndMessaging::{GA_PARENT, GetAncestor};
+    use wry::WebViewExtWindows as _;
+
+    // SAFETY: the live child and its current parent belong to this UI thread.
+    unsafe {
+        let parent = GetAncestor(HWND(webview.hwnd().0), GA_PARENT);
+        if !parent.is_invalid() {
+            let _ = SetFocus(Some(parent));
+        }
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use windows::Win32::Foundation::HWND;
@@ -56,7 +74,7 @@ mod platform {
                 let _ = EnableWindow(window, !inert);
                 // What is typed now is the dialog's, if that is in this window.
                 if inert && GetForegroundWindow() == GetAncestor(window, GA_ROOT) {
-                    let _ = webview.focus_parent();
+                    super::focus_parent(webview);
                 }
             }
         }

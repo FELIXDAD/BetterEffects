@@ -26,6 +26,20 @@ impl Orientation {
         ))
     }
 
+    #[cfg(any(target_vendor = "apple", test))]
+    pub(crate) fn exif(tag: u32) -> Self {
+        Self(match tag {
+            2 => Self::FLIP_X,
+            3 => Self::FLIP_X | Self::FLIP_Y,
+            4 => Self::FLIP_Y,
+            5 => Self::SWAP,
+            6 => Self::SWAP | Self::FLIP_X,
+            7 => Self::SWAP | Self::FLIP_X | Self::FLIP_Y,
+            8 => Self::SWAP | Self::FLIP_Y,
+            _ => 0,
+        })
+    }
+
     #[cfg(windows)]
     pub(crate) fn clockwise(degrees: u32) -> Self {
         match degrees {
@@ -55,7 +69,19 @@ impl Orientation {
         }
         let (w, h) = self.size(frame.width, frame.height);
         let stride = frame.format.bytes_per_pixel() as usize;
-        let mut data = vec![0; frame.data.len()];
+        frame.data = self.pixels(frame.data, frame.width, frame.height, stride);
+        frame.width = w;
+        frame.height = h;
+        frame.pixel_aspect = self.aspect(frame.pixel_aspect);
+        frame
+    }
+
+    pub(crate) fn pixels(self, input: Vec<u8>, width: u32, height: u32, stride: usize) -> Vec<u8> {
+        if self.0 == 0 {
+            return input;
+        }
+        let (w, h) = self.size(width, height);
+        let mut data = vec![0; input.len()];
         for (i, pixel) in data.chunks_exact_mut(stride).enumerate() {
             let mut x = i as u32 % w;
             let mut y = i as u32 / w;
@@ -66,14 +92,10 @@ impl Orientation {
                 y = h - 1 - y
             }
             let (sx, sy) = self.size(x, y);
-            let at = (sy as usize * frame.width as usize + sx as usize) * stride;
-            pixel.copy_from_slice(&frame.data[at..at + stride]);
+            let at = (sy as usize * width as usize + sx as usize) * stride;
+            pixel.copy_from_slice(&input[at..at + stride]);
         }
-        frame.data = data;
-        frame.width = w;
-        frame.height = h;
-        frame.pixel_aspect = self.aspect(frame.pixel_aspect);
-        frame
+        data
     }
 }
 
@@ -110,6 +132,23 @@ impl Display {
 mod tests {
     use super::*;
     use crate::{AlphaMode, ColorInfo, PixelFormat};
+
+    #[test]
+    fn exif_moves_pixels_without_changing_samples() {
+        for (i, expected) in [
+            "abcdef", "cbafed", "fedcba", "defabc", "adbecf", "daebfc", "fcebda", "cfbead",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let orientation = Orientation::exif(i as u32 + 1);
+            let input = b"abcdef".iter().flat_map(|&v| [v; 4]).collect();
+            let output = orientation.pixels(input, 3, 2, 4);
+            let bytes: Vec<_> = expected.bytes().flat_map(|v| [v; 4]).collect();
+            assert_eq!(output, bytes);
+            assert_eq!(orientation.size(3, 2), if i < 4 { (3, 2) } else { (2, 3) });
+        }
+    }
 
     #[test]
     fn orientation_handles_all_rotations_and_reflections() {

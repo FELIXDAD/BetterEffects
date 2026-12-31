@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::{EffectDef, Value};
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 
 use crate::blur;
@@ -30,21 +30,7 @@ pub(super) fn builtins() -> [Builtin; 2] {
 }
 
 fn color() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Color Key", "Color Key", "Obsolete");
-    let blue = Some(Value::Color([0., 0., 1., 1.]));
-    b.push(1, "Key Color", "主色", ParamKind::Color, blue);
-    let range = [0., 255.];
-    let b = b.slider(
-        2,
-        "Color Tolerance",
-        "颜色容差",
-        0.,
-        range,
-        range,
-        2,
-        "none",
-    );
-    let (def, names) = edges(b, 3).build();
+    let (def, names) = DefBuilder::stored("ADBE Color Key").build();
     let key = Key {
         def,
         luma: false,
@@ -59,18 +45,7 @@ fn color() -> Builtin {
 }
 
 fn luma() -> Builtin {
-    let types = [
-        "Key Out Brighter",
-        "Key Out Darker",
-        "Key Out Similar",
-        "Key Out Dissimilar",
-    ];
-    let range = [0., 255.];
-    let b = DefBuilder::new("ADBE Luma Key", "Luma Key", "Obsolete")
-        .popup(1, "Key Type", "键控类型", 2, &types)
-        .slider(2, "Threshold", "阈值", 0., range, range, 2, "none")
-        .slider(3, "Tolerance", "容差", 0., range, range, 2, "none");
-    let (def, names) = edges(b, 4).build();
+    let (def, names) = DefBuilder::stored("ADBE Luma Key").build();
     let key = Key {
         def,
         luma: true,
@@ -90,22 +65,6 @@ fn luma() -> Builtin {
     ];
     fx.info.param_options_zh = vec![(1, types.map(String::from).to_vec())];
     fx
-}
-
-/// Edge Thin and Edge Feather, the parameters `id` and the next.
-fn edges(b: DefBuilder, id: u32) -> DefBuilder {
-    let (thin, feather) = ([-5., 5.], [0., 100.]);
-    b.slider(id, "Edge Thin", "薄化边缘", 0., thin, thin, 2, "none")
-        .slider(
-            id + 1,
-            "Edge Feather",
-            "羽化边缘",
-            0.,
-            feather,
-            feather,
-            2,
-            "none",
-        )
 }
 
 struct Key {

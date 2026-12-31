@@ -30,6 +30,22 @@ fn commands() -> CommandRegistry {
     bae_agent::agent_registry(all)
 }
 
+#[test]
+fn classify_every_registered_command_for_panels() {
+    let registry = commands();
+    for info in registry.infos() {
+        let id = &info.id;
+        match bae_script::panel::classify(id) {
+            Some(Ok(())) => {
+                assert!(info.owner.is_none(), "{id}");
+                assert!(!registry.get(id).unwrap().requires_filesystem(), "{id}");
+            }
+            Some(Err(reason)) => assert!(!reason.is_empty(), "{id}"),
+            None => panic!("classify {id} before exposing it to web panels"),
+        }
+    }
+}
+
 /// What the file has to say of these.
 #[cfg(debug_assertions)]
 fn written(schemas: &BTreeMap<String, Value>) -> String {

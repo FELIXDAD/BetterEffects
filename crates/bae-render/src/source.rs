@@ -672,6 +672,12 @@ pub trait LayerSource: Send + Sync {
         false
     }
 
+    /// A still larger than the device limit can supply a native window.
+    /// Other placements need the reduced whole picture.
+    fn large_still_limit(&self) -> Option<u32> {
+        None
+    }
+
     /// The size of that texture, if it is of the whole source whatever part is asked for.
     fn whole_texture(&self, request: &SourceRequest) -> Option<[u32; 2]> {
         let _ = request;

@@ -1,3 +1,4 @@
+mod auto;
 mod definition;
 mod key;
 mod menus;
@@ -6,6 +7,7 @@ mod secondary_curve;
 
 pub use secondary_curve::LumetriCurve;
 
+pub use auto::lumetri_auto_tone;
 pub use key::lumetri_key_edits;
 
 use crate::blur::{self, Edge, Shape};
@@ -43,6 +45,25 @@ pub enum LumetriLut {
 }
 
 impl LumetriLut {
+    /// Install a lazy reader for the fixed camera menu, after its four
+    /// entries for None, Custom, Browse and the separator.
+    pub fn register_camera_luts(read: fn(&str) -> Option<Vec<u8>>) {
+        bae_color::lutfile::register_camera_luts(&menus::INPUT[4..], read);
+    }
+
+    fn camera_input(self, choice: i64) -> Option<&'static str> {
+        if self != Self::Input || choice <= 4 {
+            return None;
+        }
+        menus::INPUT.get(usize::try_from(choice).ok()? - 1).copied()
+    }
+
+    /// Keep Browse available when a selected local preset is missing.
+    pub fn missing_preset(self, choice: i64) -> bool {
+        self.camera_input(choice)
+            .is_none_or(bae_color::lutfile::camera_lut_missing)
+    }
+
     /// Primary menu, duplicate AE menu, embedded file.
     pub fn parameters(self) -> [u32; 3] {
         match self {
@@ -92,8 +113,11 @@ impl LumetriLut {
 
     fn bytes<'a>(self, p: &'a EffectParams<'_>) -> Option<&'a [u8]> {
         let [a, b, id] = self.parameters();
-        if self.choice(p.value(a), p.value(b), p.value(id)) != 2 {
-            return None;
+        let choice = self.choice(p.value(a), p.value(b), p.value(id));
+        if choice != 2 {
+            return self
+                .camera_input(choice)
+                .and_then(bae_color::lutfile::camera_lut);
         }
         match p.value(id) {
             Some(Value::Bytes(data)) if Self::filename(p.value(id)).is_some() => Some(data),

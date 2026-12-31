@@ -517,28 +517,33 @@ impl FrameBuffers {
         }
     }
 
-    /// Once the GPU finished the recorded copy: `range` into the memory.
+    /// Deliver the recorded, ordered regions in one mapping. Untouched
+    /// pixels between them already live in the runner's frame memory.
     pub fn deliver(
         &self,
         gpu: &GpuContext,
         memory: FrameMemory,
-        range: Range<usize>,
+        ranges: impl DoubleEndedIterator<Item = Range<usize>> + Clone,
     ) -> Result<(), String> {
         let FrameBuffers::Staged { readback, .. } = self else {
             return Ok(());
         };
-        if range.is_empty() {
+        let Some(first) = ranges.clone().next() else {
             return Ok(());
-        }
-        let slice = readback.slice(range.start as u64..range.end as u64);
+        };
+        let end = ranges.clone().next_back().unwrap().end;
+        let slice = readback.slice(first.start as u64..end as u64);
         map(gpu, &slice, wgpu::MapMode::Read)?;
         {
             let bytes = slice
                 .get_mapped_range()
                 .map_err(|e| format!("reading the frame back: {e}"))?;
-            // SAFETY: `range` is inside the memory (as long as the buffers),
-            // which is BAE's until the next request.
-            unsafe { copy_parallel(memory.ptr.add(range.start), &bytes) };
+            for range in ranges {
+                let src = &bytes[range.start - first.start..range.end - first.start];
+                // SAFETY: each range is inside the memory (as long as the
+                // buffers), which is BAE's until the next request.
+                unsafe { copy_parallel(memory.ptr.add(range.start), src) };
+            }
         }
         readback.unmap();
         Ok(())

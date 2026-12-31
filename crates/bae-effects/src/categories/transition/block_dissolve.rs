@@ -26,50 +26,7 @@ const UNIFORM_SIZE: usize = 96;
 const MOST: u32 = 4094;
 
 pub(super) fn builtin() -> Builtin {
-    let block = [1.0, 127.0];
-    let (def, names) = DefBuilder::new("ADBE Block Dissolve", "Block Dissolve", "Transition")
-        .slider(
-            1,
-            "Transition Completion",
-            "过渡完成",
-            0.0,
-            [0.0, 100.0],
-            [0.0, 100.0],
-            0,
-            "percent",
-        )
-        .slider(
-            2,
-            "Block Width",
-            "块宽度",
-            1.0,
-            [1.0, 32000.0],
-            block,
-            1,
-            "none",
-        )
-        .slider(
-            3,
-            "Block Height",
-            "块高度",
-            1.0,
-            [1.0, 32000.0],
-            block,
-            1,
-            "none",
-        )
-        .slider(
-            4,
-            "Feather",
-            "羽化",
-            0.0,
-            [0.0, 32000.0],
-            [0.0, 100.0],
-            1,
-            "none",
-        )
-        .checkbox(5, "Soft Edges (Best Quality)", "柔化边缘（最佳品质）", true)
-        .build();
+    let (def, names) = DefBuilder::stored("ADBE Block Dissolve").build();
     rust_builtin(
         (Arc::new(BlockDissolve { def }), names),
         "block-dissolve",

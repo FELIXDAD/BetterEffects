@@ -66,7 +66,7 @@ fn our_own_plug_ins_are_complete() {
         ] {
             assert!(!text.is_empty(), "{shown}: {path:?}");
             assert!(
-                zh.get(&path).is_some_and(|zh| zh != text),
+                zh.of("zh-CN", &path).is_some_and(|zh| zh != text),
                 "{shown}: {path:?} in Chinese"
             );
         }
@@ -92,7 +92,7 @@ fn our_own_plug_ins_are_complete() {
         }
         for command in &manifest.commands {
             assert!(
-                zh.get(&["command", &command.id, "name"]).is_some(),
+                zh.of("zh-CN", &["command", &command.id, "name"]).is_some(),
                 "{shown}: {}",
                 command.id
             );

@@ -7,6 +7,18 @@ fn dodge(b: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
     return 1.0 - burn(1.0 - b, 1.0 - s);
 }
 
+// Some generators apply Dodge and Burn directly to premultiplied channels.
+// Burn works on the complement within each image's own alpha.
+fn premult_dodge_burn(base: vec4f, layer: vec4f, mode: u32) -> vec4f {
+    let cover = base.a + layer.a * (1.0 - base.a);
+    if mode == 11u {
+        return vec4f(min(vec3f(cover), dodge(base.rgb, layer.rgb)), cover);
+    }
+    let top = 1.0 - layer.a + layer.rgb;
+    let burnt = select(burn(1.0 - base.a + base.rgb, top), vec3f(0), top <= vec3f(0));
+    return vec4f(max(vec3f(0), burnt - 1.0 + cover), cover);
+}
+
 fn hard_light(b: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
     return select(1.0 - 2.0 * (1.0 - b) * (1.0 - s), 2.0 * b * s, s <= vec3<f32>(0.5));
 }

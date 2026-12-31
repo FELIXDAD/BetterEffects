@@ -67,6 +67,32 @@
   // among the others.
   function listOf(effect, kind) { return kind === "overlap" ? 1 : kind === "starch" && told(effect).legacy ? 2 : 0; }
 
+  // AE 26.2.1: tool selections include the mesh even for a single pin.
+  // A script selecting several positions gets the mesh and the earlier
+  // positions' pin groups too. Preserve tree order in both cases.
+  __lib.selectedMesh = function (mesh, out, start, groups, props) {
+    var pins = new Set(), positions = new Set();
+    for (var i = start; i < out.length; i++) {
+      var p = out[i], pin = p instanceof Property ? p._parent : p;
+      if (!pin || !pin._parent || pin._parent._parent !== mesh) continue;
+      pins.add(pin._path);
+      if (p._m === "ADBE FreePin3 PosPin Position") positions.add(pin._path);
+    }
+    if (!pins.size || (pins.size === 1 && groups.has(mesh.propertyGroup(3)._path))) return;
+    if (positions.size > 1) {
+      var last;
+      props.forEach(function (pair) {
+        if (pair[1] === "position" && positions.has(pair[0])) last = pair[0];
+      });
+      for (var j = out.length - 1; j >= start; j--) {
+        var item = out[j];
+        if (item._m === "ADBE FreePin3 PosPin Position" && item._p !== last && !groups.has(item._p))
+          out.splice(j, 0, item._parent);
+      }
+    }
+    out.splice(start, 0, mesh);
+  };
+
   function pinGroup(effect, list, pin, parent) {
     var path = pin.path;
     function kind() { return told(effect).pins.filter(function (p) { return p.path === path; })[0].kind; }

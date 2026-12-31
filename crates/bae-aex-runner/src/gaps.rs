@@ -118,6 +118,8 @@ pub(crate) fn take_last() -> Option<i32> {
 /// What a line is said once for.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Key {
+    /// A master pointer supplied by the plug-in.
+    Handle(usize),
     /// A text: a suite and version, a callback.
     Text(String),
     /// A place in the runner's code (file, line, column).

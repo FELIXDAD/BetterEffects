@@ -38,6 +38,7 @@ mod interactive;
 pub mod jsxbin;
 mod lists;
 mod native;
+pub mod panel;
 mod panel_program;
 mod script_file;
 mod sessions;
@@ -64,6 +65,11 @@ use serde::{Deserialize, Serialize};
 /// Id of [`RunScript`].
 pub const RUN_SCRIPT: &str = "script.run";
 
+/// The error of a menu command (`app.executeCommand`) in a script an AI runs. Such a command is
+/// the user's: it works on what they have selected and may open a dialog before them, and what it
+/// changes would not be the AI's step. Not done later instead: the script would go on without it.
+pub const NO_MENU_COMMANDS: &str = "app.executeCommand runs only Copy, Cut, Paste, Duplicate and the layer styles in a script an AI runs: use bae.commands.invoke(id, params) for the rest";
+
 /// What a script run produced.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ScriptReport {
@@ -79,7 +85,7 @@ pub struct ScriptReport {
     /// …`). Changes made before it are kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Where that was: the file's name, the line and what is in it, for BAE's log. (`error` is
+    /// Where that was, or up to two invalid property accesses in a session. (`error` is
     /// what After Effects says; "undefined is not an object" alone helps nobody find it.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_at: Option<String>,
@@ -95,6 +101,40 @@ pub struct ScriptReport {
     /// The name passed to the first `app.beginUndoGroup`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo_group: Option<String>,
+    /// The script is not at its end: it waits for this ([`RunScriptParams::waits`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub waits: Option<Waits>,
+}
+
+/// The menu command a script chose (`app.executeCommand`), as AE does it: at once, with the
+/// selection, the time and the comp the script has just set. Whoever runs the script does it and
+/// has it go on ([`Waits::goes_on`]): the script sees what the command did.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Waits {
+    /// Its number (`app.findMenuCommandId`).
+    pub menu: u64,
+    /// The interactive run that waits; else it is a session's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
+    /// The undo step it is part of.
+    pub step: bae_model::UndoGroup,
+}
+
+impl Waits {
+    /// Turns the `script.run` parameters that ran the script into those with which it goes on.
+    pub fn goes_on(&self, params: &mut serde_json::Value) {
+        match self.window {
+            Some(id) => {
+                let done = serde_json::json!({ "value": null });
+                *params = serde_json::json!({ "window": id, "event": done, "waits": true });
+            }
+            None => {
+                params["source"] = "".into();
+                params["goes_on"] = true.into();
+            }
+        }
+    }
 }
 
 /// Looks up a command by id.
@@ -359,7 +399,7 @@ fn new_state<'a, 'e, 't>(
         selected: env.selected_layers.clone(),
         selected_props: Vec::new(),
         selected_groups: Vec::new(),
-        selected_keys: Vec::new(),
+        selected_keys: Default::default(),
         selected_items: Vec::new(),
         selection_changed: false,
         installed: None,
@@ -379,6 +419,7 @@ fn new_state<'a, 'e, 't>(
         undo: host::UndoRun::default(),
         step: None,
         file: None,
+        waits: false,
     }
 }
 
@@ -547,6 +588,10 @@ pub struct RunScriptParams {
     /// "main"; see [`target_engine`].
     #[serde(default)]
     pub session: Option<String>,
+    /// An AE plug-in needs null and undefined as distinct script results.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub for_plugin: bool,
     /// Script name for messages, e.g. the file name.
     #[serde(default)]
     pub name: Option<String>,
@@ -578,6 +623,16 @@ pub struct RunScriptParams {
     #[serde(default)]
     #[schemars(skip)]
     pub by_agent: bool,
+    /// Whoever runs this does what the script waits for before anything else
+    /// ([`ScriptReport::waits`]). Else a menu command a session chooses is done after the run,
+    /// and an interactive run waits for it in [`ScriptWindows::windows`].
+    #[serde(default)]
+    #[schemars(skip)]
+    pub waits: bool,
+    /// What the session waited for is done: its script goes on (`source` is not read).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub goes_on: bool,
 }
 
 /// What to tell somebody who writes the standard's JavaScript about `source`:
@@ -696,7 +751,7 @@ impl bae_model::Command for RunScript {
     type Output = ScriptReport;
     const ID: &'static str = RUN_SCRIPT;
     const TITLE: &'static str = "Run Script";
-    const DESCRIPTION: &'static str = "Run a JavaScript using the After Effects scripting object model (app.project.activeItem, comp.layers, layer.property(\"Position\").setValue / setValueAtTime, layers.addSolid / addText / addNull, bae.commands.invoke(id, params) …) as one undo step. Every change goes through BAE commands. Returns the log, alert texts, the error with its line (changes made before an error are kept), warnings and the script's last expression value. Conditions are read as After Effects reads them, from left to right: put parentheses around nested ones, `a ? b : (c ? d : e)`, and where && and || meet, `a || (b && c)`; `warnings` names the lines without them.";
+    const DESCRIPTION: &'static str = "Run a JavaScript using the After Effects scripting object model (app.project.activeItem, comp.layers, layer.property(\"Position\").setValue / setValueAtTime, layers.addSolid / addText / addNull, bae.commands.invoke(id, params) …) as one undo step. Every change goes through BAE commands. Blend modes are numeric. Compare layer.blendingMode === BlendingMode.ADD and assign the enum value. Returns the log, alert texts, the error with its line (changes made before an error are kept), warnings and the script's last expression value. Conditions are read as After Effects reads them, from left to right: put parentheses around nested ones, `a ? b : (c ? d : e)`, and where && and || meet, `a || (b && c)`; `warnings` names the lines without them.";
 
     fn run(
         &self,
@@ -747,7 +802,7 @@ impl bae_model::Command for RunScript {
         if same_comp {
             state.selected_props = selection.props;
             state.selected_groups = selection.groups;
-            state.selected_keys = selection.keys;
+            state.selected_keys = selection.keys.into();
         }
         state.selected_items = selection.items;
         state.application = self.application.as_deref();
@@ -758,8 +813,14 @@ impl bae_model::Command for RunScript {
         state.file = p.file;
         state.by_user = p.by_user;
         state.by_agent = p.by_agent;
+        state.waits = p.waits;
         let result = if let Some(session) = &p.session {
-            self.sessions.run(&mut state, session, p.source)
+            match p.goes_on {
+                true => self.sessions.go_on(&mut state, session),
+                false => self
+                    .sessions
+                    .run(&mut state, session, p.source, p.for_plugin),
+            }
         } else if let Some(windows) = self
             .windows
             .as_ref()
@@ -784,7 +845,9 @@ impl bae_model::Command for RunScript {
             Ok(v) => state.report.result = v,
             Err(e) => {
                 state.report.error = Some(e);
-                state.report.error_at = native::last_place();
+                if state.report.error_at.is_none() && p.session.is_none() {
+                    state.report.error_at = native::last_place();
+                }
             }
         }
         host::note_moves(&mut state);
@@ -799,14 +862,17 @@ impl bae_model::Command for RunScript {
                 comp: known.unwrap_or(comp),
                 props: state.selected_props,
                 groups: state.selected_groups,
-                keys: state.selected_keys,
+                keys: state.selected_keys.into_ordered(),
                 items: state.selected_items,
                 time: env.time,
             });
         }
         state.report.warnings = warnings;
         let report = state.report;
-        self.console.put(report.clone());
+        // (One that waits is told at its end, all of it.)
+        if report.waits.is_none() {
+            self.console.put(report.clone());
+        }
         Ok(report)
     }
 }
@@ -1409,6 +1475,35 @@ mod tests {
         assert_eq!(run(names).result, serde_json::json!(all));
     }
 
+    /// What an AE general plug-in got in its entry point in AE 26.2.1.
+    #[test]
+    fn plugin_scripts_distinguish_null_and_exceptions_in_a_shared_session() {
+        let defs = Arc::new(Registry::<EffectDef>::new());
+        let mut reg = standard_commands(defs.clone());
+        reg.register(RunScript::standalone(defs)).unwrap();
+        let mut stage = Stage::new();
+        let author = AuthorId::new("user:test").unwrap();
+        let mut run = |source: &str, for_plugin: bool| -> ScriptReport {
+            let params = serde_json::json!({
+                "source": source, "session": "main", "for_plugin": for_plugin
+            });
+            let out = reg
+                .execute(&mut stage, &author, RUN_SCRIPT, params)
+                .unwrap();
+            serde_json::from_value(out.output).unwrap()
+        };
+        assert_eq!(run("var a = null; a", true).result, "null");
+        assert_eq!(run("void 0", true).result, "undefined");
+        assert!(run("a", false).result.is_null());
+        let failed = run("throw new Error('test 42')", true);
+        assert_eq!(
+            failed.error.as_deref(),
+            Some("Uncaught JavaScript exception: test 42")
+        );
+        assert_eq!(run("'ok'", true).result, "ok");
+        assert_ne!(run("throw new Error('test 42')", false).error, failed.error);
+    }
+
     #[test]
     fn scriptui_callbacks_survive_errors_and_edits_commit_on_change() {
         let defs = Arc::new(Registry::<EffectDef>::new());
@@ -1559,5 +1654,126 @@ mod tests {
         stage.undo(&author).unwrap();
         stage.undo(&author).unwrap();
         assert!(comps(&stage).is_empty(), "{:?}", comps(&stage));
+    }
+
+    /// ScriptUI icons accept ExtendScript URI paths (`File.fullName`, e.g. `/d/...%20...`)
+    /// and read PNG bytes eagerly when assigned or wrapped in `ScriptUI.newImage`, so
+    /// scripts that delete a temporary icon file right after setting `.image` still show it.
+    #[test]
+    fn scriptui_images_decode_uri_paths_and_capture_temp_files() {
+        struct Files(Mutex<std::collections::HashMap<String, String>>);
+        impl ScriptApplication for Files {
+            fn locale(&self) -> &'static str {
+                "en_US"
+            }
+            fn render_samples(
+                &self,
+                _: &Stage,
+                _: RunChanges<'_>,
+                _: &PrimPath,
+                _: Time,
+                _: &Arc<bae_anim::ImageSamples>,
+            ) -> Result<(), String> {
+                Err("no pictures here".into())
+            }
+            fn call(
+                &self,
+                _: &RunScope,
+                _: &Stage,
+                op: &str,
+                args: &serde_json::Value,
+            ) -> Result<serde_json::Value, String> {
+                let path = args["path"].as_str().unwrap_or("");
+                match op {
+                    "open" if args["mode"] == "r" => Ok(self
+                        .0
+                        .lock()
+                        .unwrap()
+                        .get(path)
+                        .map(|s| serde_json::json!({"text": s, "encoding": "BINARY", "bom": 0}))
+                        .unwrap_or(serde_json::Value::Null)),
+                    "exists" => Ok(serde_json::json!(self.0.lock().unwrap().contains_key(path))),
+                    "remove" => Ok(serde_json::json!(
+                        self.0.lock().unwrap().remove(path).is_some()
+                    )),
+                    "fileEncoding" => Ok(serde_json::json!("UTF-8")),
+                    "knownFolder" => Ok(serde_json::Value::Null),
+                    _ => Err(format!("unexpected {op}")),
+                }
+            }
+        }
+
+        let png = "\u{0089}PNG\r\n\x1a\nfake";
+        let png2 = format!("{png}2");
+        let (uri_path, expected_fs, temp_a, temp_b) = if cfg!(windows) {
+            (
+                "/d/ScriptUI%20Panels/BK_icon/btn.png",
+                r"D:\ScriptUI Panels\BK_icon\btn.png",
+                r"D:\temp\icon_a.png",
+                r"D:\temp\icon_b.png",
+            )
+        } else {
+            (
+                "/tmp/ScriptUI%20Panels/BK_icon/btn.png",
+                "/tmp/ScriptUI Panels/BK_icon/btn.png",
+                "/tmp/icon_a.png",
+                "/tmp/icon_b.png",
+            )
+        };
+        let mut map = std::collections::HashMap::new();
+        map.insert(temp_a.into(), png.into());
+        map.insert(temp_b.into(), png2.clone());
+        let files = Arc::new(Files(Mutex::new(map)));
+
+        let defs = Arc::new(Registry::<EffectDef>::new());
+        let windows = ScriptWindows::default();
+        let mut reg = standard_commands(defs.clone());
+        reg.register(RunScript {
+            application: Some(files),
+            windows: Some(windows.clone()),
+            ..RunScript::standalone(defs)
+        })
+        .unwrap();
+        let mut stage = Stage::new();
+        let author = AuthorId::new("user:test").unwrap();
+        let source = format!(
+            r#"var w = new Window("palette", "Icons");
+            w.add("iconbutton", [0, 0, 27, 28], {uri});
+            var fa = new File({ta});
+            var ba = w.add("iconbutton", undefined, fa);
+            fa.remove();
+            var fb = new File({tb});
+            var img = ScriptUI.newImage(fb);
+            fb.remove();
+            w.add("iconbutton", undefined, img);
+            if (ba.image !== fa) throw new Error("image property mutated");
+            w.show();"#,
+            uri = serde_json::json!(uri_path),
+            ta = serde_json::json!(temp_a),
+            tb = serde_json::json!(temp_b),
+        );
+        let out = reg
+            .execute(
+                &mut stage,
+                &author,
+                RUN_SCRIPT,
+                serde_json::json!({"source": source, "interactive": true}),
+            )
+            .unwrap();
+        let report: ScriptReport = serde_json::from_value(out.output).unwrap();
+        assert_eq!(report.error, None);
+        let window = windows.windows().remove(0);
+        assert_eq!(
+            window.images.get(&0).and_then(|v| v["path"].as_str()),
+            Some(expected_fs)
+        );
+        assert_eq!(
+            window.images.get(&1).and_then(|v| v["data"].as_str()),
+            Some(png)
+        );
+        assert_eq!(
+            window.images.get(&2).and_then(|v| v["data"].as_str()),
+            Some(png2.as_str())
+        );
     }
 }

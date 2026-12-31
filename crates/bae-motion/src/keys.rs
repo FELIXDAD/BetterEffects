@@ -882,6 +882,31 @@ impl Command for ReverseKeys {
 
 // ---------------------------------------------------------------------------
 
+/// Where Exponential Scale puts keyframes between those at `t0` and `t1` of the layer at `path`:
+/// every half frame of the comp from the first one on (AE 26.2.1, whether that is on a frame or
+/// not).
+pub fn exponential_times(
+    stage: &bae_model::Stage,
+    path: &PrimPath,
+    t0: Time,
+    t1: Time,
+) -> Vec<Time> {
+    let timing = query::key_timing(stage, path);
+    let rate = query::owning_comp(stage, path)
+        .and_then(|c| query::comp_info(stage, &c))
+        .map_or(bae_model::FrameRate::FPS_30, |c| c.frame_rate);
+    let half = |n: i64| {
+        let frame = rate.frame_to_time(n / 2);
+        frame + Time((rate.frame_to_time(n / 2 + n % 2) - frame).0 / 2)
+    };
+    // (Keys live in layer time.)
+    let slower = 100.0 / timing.stretch.abs().max(1e-6);
+    (1..)
+        .map(|n| t0 + Time((half(n).0 as f64 * slower).round() as i64))
+        .take_while(|t| *t < t1)
+        .collect()
+}
+
 pub struct ExponentialScale;
 
 #[derive(Deserialize, JsonSchema)]
@@ -914,7 +939,7 @@ impl Command for ExponentialScale {
     type Output = KeysOutput;
     const ID: &'static str = "key.exponential_scale";
     const TITLE: &'static str = "Exponential Scale";
-    const DESCRIPTION: &'static str = "Keyframe assistant: replace the change between two Scale keyframes with a keyframe on every comp frame so the scale grows at a constant zoom rate (AE: Animation > Keyframe Assistant > Exponential Scale). Returns the new keyframes.";
+    const DESCRIPTION: &'static str = "Keyframe assistant: replace the change between two Scale keyframes with a keyframe on every half comp frame so the scale grows at a constant zoom rate (AE: Animation > Keyframe Assistant > Exponential Scale). Returns the new keyframes.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<KeysOutput, CommandError> {
         ensure_unlocked(tx.stage(), p.keys.iter().map(|k| &k.path))?;
@@ -948,16 +973,7 @@ impl Command for ExponentialScale {
                 _ => Value::Float(parts[0]),
             }
         };
-        // One key per comp frame between the two (keys live in layer time).
-        let timing = query::key_timing(tx.stage(), path);
-        let frame = query::owning_comp(tx.stage(), path)
-            .and_then(|c| query::comp_info(tx.stage(), &c))
-            .map_or(bae_model::FrameRate::FPS_30, |c| c.frame_rate);
-        let (c0, c1) = (timing.comp_time(t0), timing.comp_time(t1));
-        let (first, last) = (
-            frame.time_to_frame(c0.min(c1)),
-            frame.time_to_frame(c0.max(c1)),
-        );
+        let between = exponential_times(tx.stage(), path, t0, t1);
         let mut out = KeysOutput::default();
         if let Some(k) = spec.keyframes.get_mut(&t0) {
             k.interp_out = Interpolation::Linear;
@@ -966,11 +982,7 @@ impl Command for ExponentialScale {
             k.interp_in = Interpolation::Linear;
         }
         out.keys.push(KeyRef::new(path.clone(), attr.clone(), t0));
-        for f in first + 1..last {
-            let t = timing.layer_time(frame.frame_to_time(f));
-            if t <= t0 || t >= t1 {
-                continue;
-            }
+        for t in between {
             let u = (t - t0).0 as f64 / (t1 - t0).0 as f64;
             spec.keyframes.insert(t, Keyframe::linear(value_at(u)));
             out.keys.push(KeyRef::new(path.clone(), attr.clone(), t));

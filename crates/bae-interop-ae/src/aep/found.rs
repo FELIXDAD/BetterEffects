@@ -43,13 +43,23 @@ impl FoundFootage {
         let inside = body(aep).ok()?;
         let mut out = Chunks(aep[..12].to_vec());
         let mut any = false;
-        self.write(
-            &parse_chunks(inside, 0).ok()?,
-            None,
-            project,
-            &mut out,
-            &mut any,
-        );
+        let mut raw = super::open_comps::Raw(inside);
+        for chunk in &parse_chunks(inside, 0).ok()? {
+            let whole = raw.next()?.whole;
+            // The queue is opaque. Rebuilding it from the deliberately empty
+            // child list would discard its records when a file is relinked.
+            if chunk.is_list(b"LRdr") {
+                out.0.extend_from_slice(whole);
+            } else {
+                self.write(
+                    std::slice::from_ref(chunk),
+                    None,
+                    project,
+                    &mut out,
+                    &mut any,
+                );
+            }
+        }
         let len = u32::try_from(out.0.len() - 8).ok()?;
         out.0[4..8].copy_from_slice(&len.to_be_bytes());
         out.0.extend_from_slice(&aep[12 + inside.len()..]);

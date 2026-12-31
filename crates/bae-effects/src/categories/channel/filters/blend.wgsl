@@ -29,17 +29,24 @@ fn arithmetic(b:vec3f,s:vec3f,op:u32)->vec3f {
         case 2u:{return vec3f(bi|si)/255.;}
         case 3u:{return vec3f(bi^si)/255.;}
         case 5u:{return b-s;}
-        case 9u:{return select(vec3f(0),b,b>=s);}
-        case 10u:{return select(vec3f(1),b,b<=s);}
-        case 11u:{return clamp(b,min(s,1.-s),max(s,1.-s));}
+        // Min and Max set a floor and a ceiling on the input.
+        case 7u:{return max(b,s);}
+        case 8u:{return min(b,s);}
+        case 9u:{return select(b,vec3f(0),b>s);}
+        case 10u:{return select(b,vec3f(0),b<s);}
+        case 11u:{return select(vec3f(0),vec3f(1),b>s);}
         default:{
-            let modes=array<u32,16>(2,2,2,2,4,2,16,14,15,2,2,2,5,6,7,9);
+            let modes=array<u32,16>(2,2,2,2,4,2,16,2,2,2,2,2,5,6,7,9);
             return overlap(b,s,modes[min(op,15u)]);
         }
     }
 }
 fn compound_value(b:vec3f,s:vec3f,op:u32,overflow:u32)->vec3f{
-    let ops=array<u32,15>(0,4,5,12,6,1,2,3,8,7,7,8,13,14,15);
+    // Lighter/Darker pick a whole colour by luminance. Minimum/Maximum
+    // compare components. Overlay branches on the second source here.
+    if op==9u {return select(s,b,lum(b)>lum(s));}
+    if op==10u {return select(b,s,lum(b)>lum(s));}
+    let ops=array<u32,15>(0,4,5,12,6,1,2,3,0,0,8,7,13,15,14);
     var r=arithmetic(b,s,ops[clamp(op,1u,15u)-1u]);
     switch overflow{
         case 1u:{r=saturate(r);}
@@ -67,8 +74,16 @@ fn shade(p:vec2f)->vec4f {
             let selected_source=selection(b,u32(value(2)),value(3)!=0.);
             let top=selection(from_layer(p,value(10)!=0.),u32(value(7)),value(9)!=0.);
             let modes=array<u32,37>(2,1,2,14,5,12,12,2,4,15,6,11,11,2,7,8,9,25,26,27,2,16,16,17,2,19,20,21,22,2,33,34,35,36,2,37,38);
-            let out=composite(selected_source,top,value(8),modes[clamp(u32(value(12)),1u,37u)-1u]);
-            if value(13)!=0.{return vec4f(fx_unpremult(out).rgb*b.a,b.a);}return out;
+            // Preserve Transparency masks the incoming layer, including
+            // Copy and Stencil, before the two images are composited.
+            let opacity=value(8)*select(1.,b.a,enabled(13u));
+            let mode=modes[clamp(u32(value(12)),1u,37u)-1u];
+            if mode==38u {
+                // Luminescent Add uses straight light but normal coverage.
+                let a=top.a*opacity;
+                return selected_source*(1.-a)+vec4f(fx_unpremult(top).rgb*opacity,a);
+            }
+            return composite(selected_source,top,opacity,mode);
         }
         case 4u:{ // Compound Arithmetic
             let t=fx_unpremult(from_layer(p,value(5)!=0.));let op=u32(value(2));let overflow=u32(value(4));let ch=u32(value(3));
@@ -80,7 +95,19 @@ fn shade(p:vec2f)->vec4f {
         default:{ // CC Composite
             let t=from_layer(p,false);let opacity=value(1)*.01;let choice=u32(value(2));
             let modes=array<u32,41>(1,2,2,2,14,5,23,12,12,2,4,15,6,24,11,11,2,7,8,9,25,26,27,28,2,16,16,17,2,19,20,21,22,2,33,34,35,36,2,37,38);
-            var out=composite(b,t,opacity,modes[clamp(choice,1u,41u)-1u]);
+            // The stencil, silhouette and alpha modes set coverage even with RGB Only.
+            let mode=modes[clamp(choice,1u,41u)-1u];
+            if mode==37u {
+                let a=t.a*opacity;
+                return vec4f(t.rgb*opacity+bs.rgb*min(b.a,1.-a),min(1.,b.a+a));
+            }
+            if mode==38u {
+                let a=t.a*opacity;
+                let rgb=fx_unpremult(t).rgb*opacity+b.rgb*(1.-a);
+                return fx_stored(vec4f(rgb,a+b.a*(1.-a)),u32(u.store==1u));
+            }
+            var out=composite(b,t,opacity,mode);
+            if mode>=33u {return out;}
             if choice==2u{out=b+(1.-b.a)*t*opacity;}
             if value(3)!=0.{return vec4f(fx_unpremult(out).rgb*b.a,b.a);}return out;
         }

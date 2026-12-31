@@ -121,6 +121,22 @@ pub const ZH: &[(&str, &str)] = &[
         "这个文件存的时候没有带 PDF 内容，所以只能看到 Illustrator 的提示文字。请在 Illustrator 里勾上“创建 PDF 兼容文件”，再存一次。",
     ),
     // Of sequences and 3D models.
+    (
+        "Cannot read HEIC or HEIF. Check the file and install HEIF Image Extensions and HEVC Video Extensions from Microsoft Store.",
+        "读不了 HEIC 或 HEIF。请检查文件，并在 Microsoft Store 安装“HEIF 图像扩展”和“HEVC 视频扩展”。",
+    ),
+    (
+        "Cannot read AVIF. Check the file and install HEIF Image Extensions and AV1 Video Extension from Microsoft Store.",
+        "读不了 AVIF。请检查文件，并在 Microsoft Store 安装“HEIF 图像扩展”和“AV1 视频扩展”。",
+    ),
+    (
+        "Cannot read HEIC or HEIF. Check the file or convert the image to PNG.",
+        "读不了 HEIC 或 HEIF。请检查文件，或将照片转为 PNG。",
+    ),
+    (
+        "Cannot read AVIF. Check the file or convert the image to PNG.",
+        "读不了 AVIF。请检查文件，或将照片转为 PNG。",
+    ),
     ("Unsupported camera codec", "暂不支持这种相机编码"),
     ("Missing frames", "缺少帧"),
     ("{n} camera(s)", "{n} 台摄像机"),

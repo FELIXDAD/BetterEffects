@@ -80,6 +80,7 @@ const NO_ANSWER: Duration = Duration::from_secs(20);
 /// A copy being written on another thread, the state it holds, and where its
 /// project is.
 struct Running {
+    started: Instant,
     rx: mpsc::Receiver<anyhow::Result<Written>>,
     of: Of,
 }
@@ -208,6 +209,12 @@ impl AutoSave {
         self.failures
     }
 
+    /// Only a copy of the current project belongs in its status bar.
+    pub fn running_since(&self, doc: &Document) -> Option<Instant> {
+        let running = self.running.as_ref()?;
+        (running.of.generation == doc.generation()).then_some(running.started)
+    }
+
     /// The last copy is on this computer: why the project's folder could not be
     /// written.
     pub fn why_away(&self) -> Option<&str> {
@@ -312,6 +319,11 @@ impl AutoSave {
             let running = self.running.take().expect("just looked at");
             return Some(self.done(result, running.of));
         }
+        // A manual save resets the interval on success. Keep a due copy
+        // pending until then, so a failed manual save still gets its copy.
+        if doc.is_saving() {
+            return None;
+        }
         let started = queue.is_some_and(|q| q.lock().take_render_start());
         let on_render = started && prefs.bool("project.auto_save_on_render_queue");
         if !on_render && self.deadline(prefs).is_none_or(|d| now < d) {
@@ -370,7 +382,11 @@ impl AutoSave {
             });
         match spawned {
             Ok(_) => {
-                self.running = Some(Running { rx, of });
+                self.running = Some(Running {
+                    rx,
+                    of,
+                    started: now,
+                });
                 None
             }
             Err(error) => Some(self.done(Err(error.into()), of)),

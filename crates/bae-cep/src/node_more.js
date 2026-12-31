@@ -855,7 +855,7 @@
   const METHODS = named("ACL BIND CHECKOUT CONNECT COPY DELETE GET HEAD LINK LOCK M-SEARCH MERGE MKACTIVITY MKCALENDAR MKCOL MOVE " +
     "NOTIFY OPTIONS PATCH POST PROPFIND PROPPATCH PURGE PUT REBIND REPORT SEARCH SOURCE SUBSCRIBE TRACE UNBIND UNLINK UNLOCK UNSUBSCRIBE");
   function validateHeaderName(name) {
-    if (typeof name !== "string" || !/^[\^_`a-zA-Z\-0-9!#$%&'*+.|~]+$/.test(name)) {
+    if (typeof name !== "string" || !/^[\^_\x60a-zA-Z\-0-9!#$%&'*+.|~]+$/.test(name)) {
       throw coded(new TypeError('Header name must be a valid HTTP token ["' + name + '"]'), "ERR_INVALID_HTTP_TOKEN");
     }
   }

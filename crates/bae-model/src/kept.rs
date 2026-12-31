@@ -188,6 +188,11 @@ impl Prims {
                 others = true;
                 self.within.retain(|p| !was.is_prefix_of(p));
             }
+            // A move only relocates one sublayer's opinion. Other sublayers
+            // can still define a subtree at the old path.
+            if was != change.path() && stage.has_prim(was) {
+                others |= self.add(stage, was);
+            }
             others |= self.add(stage, change.path());
         }
         if others {
@@ -317,6 +322,14 @@ impl Ids {
                 }
                 // (One removed may still be there from another sublayer.)
                 other => {
+                    if let Change::PrimMoved { from, to } = other
+                        && from != to
+                        && stage.has_prim(from)
+                    {
+                        for path in stage.subtree(from) {
+                            self.add(stage, path);
+                        }
+                    }
                     for path in stage.subtree(other.path()) {
                         self.add(stage, path);
                     }
@@ -445,6 +458,39 @@ mod tests {
             })
             .unwrap();
         stage
+    }
+
+    #[test]
+    fn moving_one_sublayers_folder_keeps_the_other_sublayers_comps() {
+        let mut stage = project();
+        let other = SublayerId::new("other").unwrap();
+        stage.create_sublayer(other.clone(), 0).unwrap();
+        stage.set_edit_target(&other).unwrap();
+        let author = AuthorId::new("user:b").unwrap();
+        stage
+            .transact(&author, "another folder", |tx| {
+                tx.apply(create("/comps", &PrimType::FOLDER))?;
+                tx.apply(create("/comps/b", &PrimType::COMP))
+            })
+            .unwrap();
+        check(&stage);
+        stage
+            .transact(&author, "move one folder", |tx| {
+                tx.apply(Op::MovePrim {
+                    from: p("/comps"),
+                    to: p("/moved"),
+                    index: None,
+                })
+            })
+            .unwrap();
+        assert_eq!(
+            stage.prims_of(&PrimType::COMP).len(),
+            2,
+            "both comps must remain visible"
+        );
+        check(&stage);
+        stage.undo(&author).unwrap();
+        check(&stage);
     }
 
     /// Kinds of [`step`]; the last two are undo and redo.

@@ -20,6 +20,7 @@ pub(crate) mod interpret_footage;
 mod layer_time;
 mod light_settings;
 mod live;
+pub mod logs;
 mod mask_value;
 pub mod memory;
 pub(crate) mod missing_footage;
@@ -119,6 +120,7 @@ pub enum Dialog {
     AeImportReport(Box<bae_interop_ae::ImportReport>),
     /// An alert: a message and OK (import errors …).
     Alert {
+        diagnostics: bool,
         title: String,
         message: String,
     },
@@ -157,6 +159,8 @@ pub enum Dialog {
     StylesLacking(styles_lacking::StylesLacking),
     /// Delete's question for project items in use (Project panel, Flowchart).
     DeleteItems(Box<delete_items::DeleteItems>),
+    /// Visual changes and external children whose parent will become a null.
+    Unprecompose(crate::unprecompose::Confirmation),
     /// AE's warning after a paint or Roto Brush drag in the Composition panel
     /// (`never`: Show Warning: Never Again is chosen; `layer`: the one under
     /// the pointer).
@@ -200,8 +204,9 @@ pub struct Dialogs {
     pub light: LightSettingsMemory,
     /// Pre-compose options.
     pub precompose: PrecomposeMemory,
-    /// File ▸ Import ▸ AE Project: the report being worked out.
-    pub(crate) ae_report: Option<ae_import::Pending>,
+    /// File ▸ Open Project: the report displayed after any missing-font warnings.
+    pub(crate) ae_report: Option<Box<bae_interop_ae::ImportReport>>,
+    pub(crate) ae_import: Option<ae_import::Batch>,
     /// The paint tools' warning was shown this session (AE: Once Per Session).
     pub(crate) layer_panel_tools_warned: bool,
     /// Its Never Again (remembered across runs).
@@ -220,6 +225,9 @@ impl Dialogs {
         }
     }
 }
+
+/// Describe project read failures the same way as File > Open in the desktop app.
+pub struct AeImportError(pub fn(&std::path::Path, &str) -> String);
 
 /// The dialogs as an app resource (inserted by [`crate::MotionUiModule`]).
 #[derive(Clone, Debug, Default)]
@@ -243,6 +251,7 @@ impl SharedDialogs {
     pub fn is_open(&self) -> bool {
         let d = self.lock();
         d.open.is_some()
+            || d.ae_import.is_some()
             || !d.waiting.is_empty()
             || !d.decoder_queue.is_empty()
             || !d.photoshop_queue.is_empty()
@@ -407,17 +416,27 @@ pub(crate) fn no_history_note(ui: &mut egui::Ui) {
     );
 }
 
-/// Show an alert (AE's error dialogs): `message` and OK. Waits for the open
+/// Show an alert with a message and OK. Waits for the open
 /// dialog to close first when one is open.
 pub(crate) fn alert(cx: &PanelContext<'_>, title: &str, message: String) {
+    enqueue_alert(cx, title, message, false);
+}
+
+/// File diagnostics also offer a log snapshot without dismissing the alert.
+pub(crate) fn file_error(cx: &PanelContext<'_>, title: &str, message: String) {
+    enqueue_alert(cx, title, message, true);
+}
+
+fn enqueue_alert(cx: &PanelContext<'_>, title: &str, message: String, diagnostics: bool) {
     let dialogs = shared(cx.resources);
     let mut d = dialogs.lock();
     // (The same thing several times is said once.)
-    let said = |d: &Dialog| matches!(d, Dialog::Alert { title: t, message: m } if t == title && *m == message);
+    let said = |d: &Dialog| matches!(d, Dialog::Alert { title: t, message: m, .. } if t == title && *m == message);
     if d.open.iter().chain(&d.waiting).any(said) {
         return;
     }
     let alert = Dialog::Alert {
+        diagnostics,
         title: title.to_owned(),
         message,
     };
@@ -429,14 +448,21 @@ pub(crate) fn alert(cx: &PanelContext<'_>, title: &str, message: String) {
 }
 
 /// Draw an alert; returns whether it stays open.
-fn alert_ui(ctx: &egui::Context, title: &str, message: &str) -> bool {
+fn alert_ui(ctx: &egui::Context, title: &str, message: &str, logs: Option<&Resources>) -> bool {
     use bae_ui::dialog::{self, Outcome};
     let id = egui::Id::new("bae-ui-motion.alert");
     let shown = dialog::window(ctx, id, title, |ui| {
         ui.set_max_width(420.0);
+        let reserved = if logs.is_some() { 190.0 } else { 120.0 };
         egui::ScrollArea::vertical()
-            .max_height((ctx.content_rect().height() - 120.0).clamp(70.0, 400.0))
+            .max_height((ctx.content_rect().height() - reserved).clamp(70.0, 400.0))
             .show(ui, |ui| ui.label(message));
+        if let Some(resources) = logs {
+            ui.add_space(8.0);
+            if let Some(request) = logs::buttons(ui, message, None) {
+                request.run(ctx, resources);
+            }
+        }
         ui.add_space(8.0);
         let mut ok = false;
         ui.allocate_ui_with_layout(
@@ -848,7 +874,7 @@ impl bae_ui::DialogHost for MotionDialogs {
     }
 
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
-        if crate::import::locate::poll(ctx, cx) {
+        if ae_import::poll(ctx, cx) || crate::import::locate::poll(ctx, cx) {
             return;
         }
         crate::timeline::navigation::show(ctx, &crate::common::session(cx.resources));
@@ -879,7 +905,7 @@ impl bae_ui::DialogHost for MotionDialogs {
                 .or_else(|| d.frame_checks.next_notice())
                 .or_else(|| project_fonts::warning(&mut d.pending_fonts))
                 .or_else(|| missing_footage::warning(&mut d.pending_footage, ctx, cx))
-                .or_else(|| ae_import::ready(&mut d.ae_report))
+                .or_else(|| d.ae_report.take().map(Dialog::AeImportReport))
                 .or_else(|| {
                     d.decoder_queue
                         .pop_front()
@@ -926,9 +952,15 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::OutputModule(d) => d.ui(ctx, cx, &session),
             Dialog::RenderTemplates(d) => d.ui(ctx, cx, &session),
             Dialog::CompFromSelection(d) => d.ui(ctx, cx, &session),
-            Dialog::Alert { title, message } => alert_ui(ctx, title, message),
-            Dialog::AeImportReport(r) => ae_import::ui(ctx, r),
-            Dialog::MissingFonts(message) => alert_ui(ctx, bae_ui::tr("Resolve Fonts"), message),
+            Dialog::Alert {
+                title,
+                message,
+                diagnostics,
+            } => alert_ui(ctx, title, message, diagnostics.then_some(cx.resources)),
+            Dialog::AeImportReport(r) => ae_import::ui(ctx, r, cx.resources),
+            Dialog::MissingFonts(message) => {
+                alert_ui(ctx, bae_ui::tr("Resolve Fonts"), message, None)
+            }
             Dialog::ViewOptions(v) => crate::viewer::view_options::view_options_ui(ctx, cx, v),
             Dialog::BackgroundColor(c) => {
                 crate::viewer::view_options::background_color_ui(ctx, cx, *c)
@@ -946,6 +978,7 @@ impl bae_ui::DialogHost for MotionDialogs {
             Dialog::PackageProject(d) => d.ui(ctx, cx),
             Dialog::PhotoshopLayers(d) => d.ui(ctx, cx),
             Dialog::DeleteItems(d) => d.ui(ctx, cx),
+            Dialog::Unprecompose(confirmation) => confirmation.show(ctx, cx, &session),
             Dialog::ReplaceFiles(d) => d.ui(ctx, cx),
             Dialog::StylesLacking(d) => d.ui(ctx, cx),
             Dialog::LayerPanelTools { never, layer } => {
@@ -989,6 +1022,7 @@ mod tests {
     #[test]
     fn a_dialog_that_raises_an_alert_goes_on_after_it() {
         let alert = |message: &str| Dialog::Alert {
+            diagnostics: false,
             title: "Effect".into(),
             message: message.into(),
         };

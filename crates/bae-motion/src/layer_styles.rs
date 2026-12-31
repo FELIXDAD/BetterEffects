@@ -4,7 +4,7 @@ use crate::{
 };
 use bae_model::{
     Command, CommandError, Op, PrimPath, PrimType, Transaction, Value,
-    effect::param_attr,
+    effect::{param_attr, param_id},
     layer_styles::{self as styles, Group},
 };
 use schemars::JsonSchema;
@@ -17,6 +17,7 @@ pub struct EditStyles;
 #[serde(rename_all = "snake_case", tag = "operation")]
 pub enum Operation {
     Add { style: String },
+    Remove { styles: Vec<String> },
     ShowAll,
     RemoveAll,
     Convert,
@@ -94,6 +95,34 @@ impl Command for EditStyles {
             }
             let path = child(layer, styles::PRIM)?;
             match &p.operation {
+                Operation::Remove { styles: tokens } => {
+                    if !tx.stage().has_prim(&path)
+                        && let Some(source) = styles::effective_styles(tx.stage(), layer)
+                    {
+                        copy_source(tx, layer, &path, &source)?;
+                    }
+                    // Styles share a prim. Each owns one block of 100 parameter
+                    // IDs, including imported values not shown in the timeline.
+                    for token in tokens {
+                        let group = styles::group(token)
+                            .filter(|g| g.enabled != 0)
+                            .ok_or_else(|| fail(format!("not a removable layer style: {token}")))?;
+                        let Some(view) = tx.stage().prim(&path) else {
+                            continue;
+                        };
+                        let attrs: Vec<_> = view
+                            .attr_names()
+                            .into_iter()
+                            .filter(|name| {
+                                param_id(name).is_some_and(|id| id / 100 == group.enabled / 100)
+                            })
+                            .map(str::to_owned)
+                            .collect();
+                        for attr in attrs {
+                            tx.clear_attr(&path, &attr)?;
+                        }
+                    }
+                }
                 Operation::RemoveAll => {
                     if styles::source_styles(tx.stage(), layer).is_some() {
                         set(tx, layer, styles::USE_SOURCE, Value::Bool(false))?;

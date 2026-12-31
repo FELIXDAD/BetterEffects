@@ -19,6 +19,9 @@
   "license": "Apache-2.0",
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/flowing-gradient",
   "category": "generate",
+  "shelves": [
+    "effect/generate"
+  ],
   "tags": [
     "gradient",
     "background",

@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 pub use bae_anim::puppet::{Mask, grid, mesh_of, reach, traced};
 use bae_anim::puppet::{Rig, TRACE_CELLS, legacy_mesh_of_ae, made_for, rig_of_ae};
 use bae_gpu::{BufferInit as _, wgpu};
-use bae_model::{EffectDef, ParamKind, PrimPath, Value};
+use bae_model::{EffectDef, PrimPath, Value};
 use bae_render::puppet::{self, Pin, PinKind};
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 use glam::DVec2;
@@ -60,79 +60,7 @@ const UNIFORM_SIZE: u32 = 64;
 const TILE: u32 = 16;
 
 pub(crate) fn puppet_effect() -> Builtin {
-    let def = DefBuilder::new(MATCH_NAME, "Puppet", "Distort")
-        .popup(
-            ENGINE,
-            "Puppet Engine",
-            "人偶引擎",
-            2,
-            &["Legacy", "Advanced"],
-        )
-        .ae_match_name("ADBE FreePin3 Puppet Engine")
-        .static_param()
-        .slider(
-            REFINEMENT,
-            "Mesh Rotation Refinement",
-            "网格旋转调整",
-            20.0,
-            [1.0, 20.0],
-            [1.0, 20.0],
-            0,
-            "",
-        )
-        .ae_match_name("ADBE FreePin3 Auto Rotate Pins")
-        .checkbox(ON_TRANSPARENT, "On Transparent", "在透明背景上", false)
-        .ae_match_name("ADBE FreePin3 On Transparent")
-        .static_param()
-        .slider(
-            EXPANSION,
-            "Expansion",
-            "扩展",
-            3.0,
-            [0.0, 100.0],
-            [0.0, 100.0],
-            0,
-            "pixels",
-        )
-        .static_param();
-    // AE has these two in the mesh, not among the effect's controls: the
-    // Timeline and the tools show them.
-    let mut def = def;
-    def.hide_last();
-    let def = def
-        .slider(
-            DENSITY,
-            "Density",
-            "密度",
-            10.0,
-            [1.0, 100.0],
-            [1.0, 100.0],
-            0,
-            "",
-        )
-        .static_param();
-    let mut def = def;
-    def.hide_last();
-    def.push(
-        OUTLINES,
-        "Auto-traced Shapes",
-        "自动追踪形状",
-        // BAE's numbers, or the bytes a project from AE has.
-        ParamKind::ArbitraryData,
-        Some(Value::FloatList(Vec::new())),
-    );
-    let mut def = def.ae_match_name("ADBE FreePin3 Outlines").static_param();
-    def.hide_last();
-    def.push(
-        MESHES,
-        "Mesh",
-        "网格",
-        ParamKind::ArbitraryData,
-        Some(Value::Bytes(Vec::new().into())),
-    );
-    let mut def = def.ae_match_name("ADBE FreePin3 Mesh").static_param();
-    def.hide_last();
-    let (def, names) = def.build();
+    let (def, names) = DefBuilder::stored(MATCH_NAME).build();
     crate::rust_builtin(
         (
             Arc::new(Puppet {

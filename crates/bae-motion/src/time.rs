@@ -260,8 +260,10 @@ impl Command for TimeReverse {
         for l in &p.layers {
             let t = query::layer_timing(tx.stage(), l);
             // Frame for frame (AE): the first frame shows what the last one did,
-            // not a time one frame past the source's end (#764).
-            let frame = comp_frame(tx, l);
+            // not a time one frame past the source's end (#764). A layer without a source
+            // that plays only turns its keyframes around.
+            let plays = query::remap_duration(tx.stage(), l).is_some();
+            let frame = if plays { comp_frame(tx, l) } else { Time::ZERO };
             set(tx, l, "stretch", Value::Float(-t.stretch))?;
             set(
                 tx,

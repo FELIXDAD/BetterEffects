@@ -176,6 +176,7 @@ pub(super) struct Session {
     just_opened: bool,
     /// The keyboard's keys, the modifier caps clicked, the key clicked and the
     /// Key table row selected; what the keys show (cached).
+    layout_code: &'static str,
     caps: Vec<keyboard::KeyCap>,
     latched: text::Mods,
     key: Option<Key>,
@@ -540,7 +541,8 @@ impl Workbench {
                 visible: None,
                 generation: 0,
                 just_opened: true,
-                caps: keyboard::layout(),
+                layout_code: "en",
+                caps: keyboard::layout("en"),
                 latched: text::Mods::NONE,
                 key: None,
                 key_row: None,
@@ -649,7 +651,7 @@ impl Workbench {
         // dialog's (Cancel / OK) otherwise.
         let mut outcome = self.shortcut_keys(ctx, s);
         block_background(ctx, id);
-        let screen = ctx.content_rect();
+        let screen = crate::dialog::work_area(ctx);
         let size = vec2(
             AE_SIZE.x.min(screen.width() - 24.0),
             AE_SIZE.y.min(screen.height() - 24.0),
@@ -672,6 +674,7 @@ impl Workbench {
             .fade_in(false)
             .fade_out(false)
             .resizable(true)
+            .constrain_to(screen)
             .default_size(size)
             .min_size([560.0, 360.0])
             .pivot(Align2::CENTER_CENTER)
@@ -987,12 +990,21 @@ impl Workbench {
                 s.copied_at = Some(ui.input(|i| i.time));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // AE lists its keyboard layouts; BAE draws the US one.
-                combo(ui, "layout", tr("Keyboard Layout:"), "en", 70.0, |ui| {
-                    for code in presets::KEYBOARD_LAYOUTS {
-                        check_item(ui, code, *code == "en", *code == "en");
-                    }
-                });
+                combo(
+                    ui,
+                    "layout",
+                    tr("Keyboard Layout:"),
+                    s.layout_code,
+                    70.0,
+                    |ui| {
+                        for &code in presets::KEYBOARD_LAYOUTS {
+                            if check_item(ui, code, code == s.layout_code, true).clicked() {
+                                s.layout_code = code;
+                                s.caps = keyboard::layout(code);
+                            }
+                        }
+                    },
+                );
                 ui.label(egui::RichText::new(tr("Keyboard Layout:")).color(color::TEXT));
             });
         });
@@ -1115,12 +1127,7 @@ impl Workbench {
                 let order: [bool; 2] = if mac { [true, false] } else { [false, true] };
                 for is_ok in order {
                     if is_ok {
-                        let b = egui::Button::new(
-                            egui::RichText::new(tr("OK")).color(color::TEXT_STRONG),
-                        )
-                        .fill(color::ACCENT_DIM)
-                        .min_size(vec2(64.0, 22.0));
-                        if ui.add(b).clicked() {
+                        if crate::dialog::pill_width(ui, tr("OK"), true, true, 64.0).clicked() {
                             outcome = Some(Outcome::Ok);
                         }
                     } else if ui
@@ -1454,7 +1461,7 @@ fn combo(
     egui::Popup::menu(&resp)
         .id(ui.id().with(id_salt))
         .width(width)
-        .show(items);
+        .show(|ui| crate::native_menu::scroll_within_window(ui, items));
     resp
 }
 
@@ -1470,18 +1477,23 @@ fn check_item(ui: &mut Ui, text: &str, checked: bool, enabled: bool) -> egui::Re
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 20.0), sense);
     let resp = resp.labeled_toggle(egui::WidgetType::SelectableLabel, text, checked);
     let p = ui.painter();
-    if enabled && resp.hovered() {
-        p.rect_filled(rect, 2.0, color::ACCENT_DIM);
-    }
-    if checked {
-        let r = Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(10.0, 10.0));
-        crate::widgets::paint_check(p, r, color::TEXT_STRONG);
-    }
-    let fg = if enabled {
+    let fg = if enabled && resp.hovered() {
+        let fill = if theme::active_skin().is_some() {
+            crate::dialog::OK_FILL
+        } else {
+            color::ACCENT_DIM
+        };
+        p.rect_filled(rect, 2.0, fill);
+        theme::on_accent()
+    } else if enabled {
         color::TEXT_STRONG
     } else {
         color::TEXT_DISABLED
     };
+    if checked {
+        let r = Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(10.0, 10.0));
+        crate::widgets::paint_check(p, r, fg);
+    }
     p.text(
         pos2(rect.left() + 24.0, rect.center().y),
         Align2::LEFT_CENTER,

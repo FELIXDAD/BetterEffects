@@ -4,7 +4,7 @@
 use super::*;
 use bae_aex_host::ipc::{Dialog, DialogResult, KeptData, PluginScript};
 pub use bae_aex_host::ipc::{DialogAction, ParamControls, ParamUi};
-use bae_aex_host::ui::UiAnswer;
+use bae_aex_host::ui::{UiAnswer, UiEventKind};
 use bae_model::{PrimType, Stage, effect::param_attr};
 use bae_render::{AnimEvaluator, graph::CompFrames};
 use serde_json::json;
@@ -341,6 +341,75 @@ pub(super) struct QuietRunner {
 
 static QUIET: Mutex<Vec<QuietRunner>> = Mutex::new(Vec::new());
 
+/// [`QuietRunner::number`]s of [`QUIET`]: the one whose windows nobody sees, and the one the user
+/// has an editor of the plug-in's in.
+const UNSEEN: usize = 0;
+const SEEN: usize = 1;
+
+impl QuietRunner {
+    /// Whether it stays. One that is asked something now, or that somebody waits for, counts as
+    /// asked: an editor may be open in it for hours.
+    fn stays(&mut self, now: Instant) -> bool {
+        if Arc::strong_count(&self.runner) > 1 {
+            self.asked = now;
+        }
+        now.duration_since(self.asked) < QUIET_FOR
+    }
+
+    /// The user has the plug-in there, and it waits for nothing.
+    fn is_free(plugin: &Plugin, number: usize) -> bool {
+        let all = QUIET.lock();
+        let it = all
+            .iter()
+            .find(|q| q.plugin == plugin.path && q.number == number);
+        it.and_then(|q| q.runner.try_lock())
+            .is_some_and(|runner| runner.as_ref().is_some_and(Runner::alive))
+    }
+}
+
+/// Whether the user is at a window that a plug-in opened for something quiet, or may be: BAE's
+/// own may wait for that one.
+pub fn waits_for_user() -> bool {
+    let all = QUIET.lock();
+    all.iter()
+        .any(|q| q.number == SEEN && Arc::strong_count(&q.runner) > 1)
+}
+
+/// A control that a plug-in draws itself: the plug-in's file, which effect in it, and which
+/// parameter.
+type Place = (std::path::PathBuf, u32, u32);
+
+/// The press the user is at, as it was told: some plug-ins open an editor only when the button is
+/// let go, and it comes of all of that.
+struct Press<T> {
+    at: Option<(Place, u64)>,
+    told: Vec<T>,
+}
+
+impl<T: Clone> Press<T> {
+    const fn new() -> Press<T> {
+        let told = Vec::new();
+        Press { at: None, told }
+    }
+
+    /// The next thing told of it at `place` of an effect, and what was before: the press, and
+    /// where the pointer was last.
+    fn next(&mut self, place: Place, instance: u64, begins: bool, what: T) -> Vec<T> {
+        let at = Some((place, instance));
+        if begins || self.at != at {
+            (self.at, self.told) = (at, Vec::new());
+        }
+        let before = self.told.clone();
+        self.told.truncate(1);
+        self.told.push(what);
+        before
+    }
+}
+
+static PRESS: Mutex<Press<Dialog>> = Mutex::new(Press::new());
+/// Those that opened a window: the next press there is told where the user sees it at once.
+static OPENS: Mutex<Vec<Place>> = Mutex::new(Vec::new());
+
 /// The runner `number` of `plugin` among `these`, which stays for a while after it was asked for
 /// last.
 pub(super) fn stays(
@@ -371,9 +440,15 @@ pub(super) fn stays(
                 loop {
                     std::thread::sleep(QUIET_FOR / 4);
                     let mut all = these.lock();
-                    let (stay, over) = std::mem::take(&mut *all)
-                        .into_iter()
-                        .partition(|q| q.asked.elapsed() < QUIET_FOR);
+                    let now = Instant::now();
+                    let all_there = std::mem::take(&mut *all).into_iter();
+                    let (stay, over) = all_there.map(|mut q| (q.stays(now), q)).fold(
+                        (Vec::new(), Vec::new()),
+                        |(mut stay, mut over), (stays, q)| {
+                            if stays { &mut stay } else { &mut over }.push(q);
+                            (stay, over)
+                        },
+                    );
                     *all = stay;
                     let last = all.is_empty();
                     drop(all);
@@ -392,12 +467,13 @@ pub(super) fn stays(
 /// it in the windows they open, in their own controls and when a parameter changes.
 type Input<'a> = &'a mut dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>;
 
-/// Asks `plugin` a quiet question in a runner of its own: not the one that
-/// renders, which may be busy with a frame.
+/// Asks `plugin` a quiet question in a runner of its own: not the one that renders, which may be
+/// busy with a frame. Nobody sees the windows it opens there: one it opens for something the user
+/// did, it opens once more where they see it, in a runner that stays for that.
 fn ask_quietly(
     plugin: &Plugin,
     dialog: Dialog,
-    foreground: impl FnOnce(u32),
+    foreground: impl FnOnce(&Runner),
     input: Input<'_>,
 ) -> Result<DialogResult, RunnerError> {
     use std::sync::atomic::Ordering;
@@ -405,8 +481,13 @@ fn ask_quietly(
         let why = "it took too much memory when it was asked about its controls";
         return Err(RunnerError::Failed(why.into()));
     }
-    let runner = stays(&QUIET, plugin, 0);
-    let mut runner = runner.lock();
+    let answered = |answer: Result<DialogResult, RunnerError>| {
+        if let Err(RunnerError::TooMuchMemory(bytes)) = &answer {
+            plugin.excess.controls.store(true, Ordering::Relaxed);
+            plugin.say_excess(&bae_aex_host::memory::gigabytes(*bytes));
+        }
+        answer
+    };
     let clicked = dialog.action.may_take_long();
     let mut ask = |runner: &mut Runner, mut dialog: Dialog| {
         if runner.is_unseen() {
@@ -416,48 +497,80 @@ fn ask_quietly(
         let script = &mut |asked: &PluginScript| super::scripts::run(&plugin.name, asked);
         runner.dialog(path, plugin.effect, dialog, &mut *input, pick, script)
     };
-    // One that was started for a click is no place for what the plug-in is asked without one.
-    let unclicked = matches!(dialog.action, DialogAction::Update | DialogAction::Added);
-    let elsewhere = |r: &Runner| unclicked && r.is_for_user();
-    let runner = match &mut *runner {
-        Some(runner) if runner.alive() && !elsewhere(runner) => runner,
-        gone => {
-            let runner = gone.insert(plugin.start_runner()?);
-            if clicked && runner.is_unseen() {
-                // What it opens when it starts is not for the click.
-                let first = Dialog {
-                    action: DialogAction::Update,
-                    ..dialog.clone()
-                };
-                let _ = ask(runner, first);
-            }
-            runner
+    let press = match dialog.action {
+        DialogAction::Event(event)
+            if cfg!(windows) && event.over.is_none() && event.kind.is_press() =>
+        {
+            let place = (plugin.path.clone(), plugin.effect, event.param);
+            let begins = event.kind == UiEventKind::Click;
+            let told = dialog.clone();
+            let before = (PRESS.lock()).next(place.clone(), dialog.instance, begins, told);
+            Some((place, before))
         }
+        _ => None,
+    };
+    let opens = match (&press, dialog.action) {
+        (Some((place, _)), _) => OPENS.lock().contains(place),
+        // (It asked something there before.)
+        (None, DialogAction::Changed(_)) => QuietRunner::is_free(plugin, SEEN),
+        _ => false,
     };
     let mut foreground = Some(foreground);
-    if clicked && !runner.is_unseen() {
-        foreground.take().into_iter().for_each(|f| f(runner.pid()));
-    }
-    let again = runner.is_unseen().then(|| dialog.clone());
-    runner.set_clicked(clicked);
-    let mut answer = ask(runner, dialog);
-    if matches!(answer, Err(RunnerError::Unseen))
-        && let Some(dialog) = again
-    {
-        // It opened a window (a number to type, its presets), or asks something and the user
-        // wants to see that: once more where they do.
-        *runner = match clicked {
-            true => plugin.start_runner_for_user()?,
-            false => plugin.start_runner()?,
+    if !opens {
+        let runner = stays(&QUIET, plugin, UNSEEN);
+        let mut runner = runner.lock();
+        let runner = match &mut *runner {
+            Some(runner) if runner.alive() => runner,
+            gone => {
+                let runner = gone.insert(plugin.start_runner()?);
+                if clicked && runner.is_unseen() {
+                    // What it opens when it starts is not for the click.
+                    let first = Dialog {
+                        action: DialogAction::Update,
+                        ..dialog.clone()
+                    };
+                    let _ = ask(runner, first);
+                }
+                runner
+            }
         };
-        foreground.take().into_iter().for_each(|f| f(runner.pid()));
-        answer = ask(runner, dialog);
+        if clicked && !runner.is_unseen() {
+            foreground.take().into_iter().for_each(|f| f(runner));
+        }
+        let unseen = runner.is_unseen();
+        runner.set_clicked(clicked);
+        let answer = ask(runner, dialog.clone());
+        if !unseen || !matches!(answer, Err(RunnerError::Unseen)) {
+            return answered(answer);
+        }
+        if !clicked {
+            // It asks something, and the user wants to see that: once more where they do.
+            *runner = plugin.start_runner()?;
+            foreground.take().into_iter().for_each(|f| f(runner));
+            return answered(ask(runner, dialog));
+        }
     }
-    if let Err(RunnerError::TooMuchMemory(bytes)) = &answer {
-        plugin.excess.controls.store(true, Ordering::Relaxed);
-        plugin.say_excess(&bae_aex_host::memory::gigabytes(*bytes));
+    // It opened a window (a number to type, its presets, its editor). The other one draws its
+    // controls meanwhile.
+    let runner = stays(&QUIET, plugin, SEEN);
+    let mut runner = runner.lock();
+    let (starts, runner) = match &mut *runner {
+        Some(runner) if runner.alive() => (false, runner),
+        gone => (true, gone.insert(plugin.start_runner_for_user()?)),
+    };
+    foreground.take().into_iter().for_each(|f| f(runner));
+    runner.set_clicked(clicked);
+    if let Some((place, before)) = press {
+        if starts || !opens {
+            for dialog in before {
+                let _ = ask(runner, dialog);
+            }
+        }
+        if !opens {
+            OPENS.lock().push(place);
+        }
     }
-    answer
+    answered(ask(runner, dialog))
 }
 
 pub fn controls(stage: &Stage, effect: &PrimPath) -> ParamControls {
@@ -570,9 +683,16 @@ impl AexEffect {
 /// count on it when it is opened. `None` when it keeps nothing. Waits for the
 /// plug-in, the first time.
 pub fn new_state(name: &str) -> Option<Vec<u8>> {
-    let fx = find(name)?;
+    try_new_state(name).ok().flatten()
+}
+
+/// Distinguish a failed query from an effect that keeps no private data.
+pub fn try_new_state(name: &str) -> Result<Option<Vec<u8>>, RunnerError> {
+    let Some(fx) = find(name) else {
+        return Ok(None);
+    };
     if let Some(state) = fx.new_state.get() {
-        return state.clone();
+        return Ok(state.clone());
     }
     let instance = bae_render::RenderEffect {
         path: PrimPath::root(),
@@ -609,11 +729,11 @@ pub fn new_state(name: &str) -> Option<Vec<u8>> {
     match asked {
         Ok(result) => {
             let state = result.kept.map(|KeptData(data)| data);
-            fx.new_state.get_or_init(|| state).clone()
+            Ok(fx.new_state.get_or_init(|| state).clone())
         }
         Err(e) => {
             tracing::warn!("what plug-in {name} keeps of a new effect is not known: {e}");
-            None
+            Err(e)
         }
     }
 }
@@ -850,7 +970,16 @@ fn run_with<'r>(
         Some(([width, height], pixels))
     };
     if action.is_quiet() {
-        let asked = ask_quietly(&fx.plugin, dialog, foreground, &mut input);
+        let mut editing = None;
+        let seen = |runner: &Runner| {
+            if let Some((param, panel)) = own_control {
+                let editor = runner.editor();
+                editing = Some(super::drawn::Editing::begin(&effect, param, panel, editor));
+            }
+            foreground(runner.pid());
+        };
+        let asked = ask_quietly(&fx.plugin, dialog, seen, &mut input);
+        drop(editing);
         let mut result = asked.map_err(|e| e.to_string())?;
         let ui = own_control.zip(result.ui.take());
         let changes = fx.changes(stage, effect, own, at, &previous, result, true)?;
@@ -890,6 +1019,41 @@ fn check_preview(result: DialogResult, error: Option<String>) -> Result<DialogRe
 mod tests {
     use super::*;
     use bae_model::{AuthorId, CommandRegistry};
+
+    /// A plug-in the user has an editor of open is not idle, however long that takes: the time
+    /// counts from when it is closed. (Yukk1o, #3018.)
+    #[test]
+    fn a_long_edit_is_not_idle_time() {
+        let began = Instant::now();
+        let mut quiet = QuietRunner {
+            plugin: "test.aex".into(),
+            number: SEEN,
+            runner: Arc::default(),
+            asked: began,
+        };
+        let open = quiet.runner.clone();
+        let hours = began + 100 * QUIET_FOR;
+        assert!(quiet.stays(hours));
+        drop(open);
+        assert!(quiet.stays(hours + QUIET_FOR / 2));
+        assert!(!quiet.stays(hours + QUIET_FOR));
+    }
+
+    /// An editor may open when the button is let go: all of the press is told once more where
+    /// the user sees it.
+    #[test]
+    fn a_press_is_known_from_its_beginning() {
+        let place = |param| ("test.aex".into(), 0, param);
+        let mut press = Press::new();
+        assert!(press.next(place(1), 7, true, "press").is_empty());
+        assert_eq!(press.next(place(1), 7, false, "drag"), ["press"]);
+        assert_eq!(press.next(place(1), 7, false, "on"), ["press", "drag"]);
+        assert_eq!(press.next(place(1), 7, false, "let go"), ["press", "on"]);
+        assert!(press.next(place(1), 7, true, "again").is_empty());
+        // Another control, and another effect.
+        assert!(press.next(place(2), 7, false, "drag").is_empty());
+        assert!(press.next(place(2), 8, false, "drag").is_empty());
+    }
 
     #[test]
     fn empty_reply_reports_failed_input_but_cancel_is_not_an_error() {
@@ -967,6 +1131,43 @@ mod tests {
             sound: Vec::new(),
         };
         (stage, commands, user, changes)
+    }
+
+    #[test]
+    fn editor_bytes_survive_undo_redo_and_reopening() {
+        use bae_model::project::Project;
+        let (mut stage, commands, user, mut changes) = opened();
+        let effect = changes.effect.clone();
+        let attr = param_attr(24);
+        let data = Value::Bytes(vec![0, 255, 42, 0, 9].into());
+        changes.quiet = true;
+        changes.parameters = vec![Parameter {
+            attr: attr.clone(),
+            name: "Settings".into(),
+            before: None,
+            value: data.clone(),
+        }];
+        let write = changes.prepare(&stage).unwrap();
+        commands
+            .execute(
+                &mut stage,
+                &user,
+                "attr.set_many",
+                json!({"edits":write.edits}),
+            )
+            .unwrap();
+        assert_eq!(stage.prim(&effect).unwrap().value(&attr), Some(&data));
+        stage.undo(&user).unwrap();
+        assert!(stage.prim(&effect).unwrap().value(&attr).is_none());
+        stage.redo(&user).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.bae");
+        Project::from_stage(stage).save_as(&path).unwrap();
+        let project = Project::open(&path).unwrap();
+        assert_eq!(
+            project.stage.prim(&effect).unwrap().value(&attr),
+            Some(&data)
+        );
     }
 
     #[test]

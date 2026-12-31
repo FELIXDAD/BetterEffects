@@ -40,12 +40,13 @@ fn cc_threads(c: vec4f, px: BaePixel) -> vec4f {
     let part = fract(q);
     let half_wide = 0.005 * params.coverage * pitch - abs(part - 0.5) * pitch;
     // x: the thread that goes down, y: the one that goes across.
-    let there = saturate(half_wide * scale);
+    // Each strand carries the source alpha before the two cross.
+    let there = saturate(half_wide * scale) * c.a;
     let down = thread_light(f32(phase - run) + part.y, !across_over, place.yx, 0);
     let across = thread_light(f32(phase) + part.x, across_over, place, 1);
     let over = select(vec2f(there.x, down), vec2f(there.y, across), across_over);
     let under = select(vec2f(there.y, across), vec2f(there.x, down), across_over);
     let a = over.x + under.x * (1.0 - over.x);
     let light = over.x * over.y + (1.0 - over.x) * under.x * under.y;
-    return vec4f(bae_input_straight(c).rgb * light, a) * vec4f(vec3f(c.a), c.a);
+    return vec4f(bae_input_straight(c).rgb * light, a);
 }

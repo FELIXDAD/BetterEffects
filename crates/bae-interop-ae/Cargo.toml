@@ -15,6 +15,9 @@ effectcraft-psd.workspace = true
 bae-anim.workspace = true
 # The working spaces' definitions (no GPU without its `media` feature).
 bae-color.workspace = true
+bae-i18n.workspace = true
+# Local timestamps for backup names, as in the version history.
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 bae-model.workspace = true
 bae-interop-psd.workspace = true
 glam.workspace = true

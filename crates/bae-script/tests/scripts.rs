@@ -1074,6 +1074,136 @@ fn shape_contents_text_animators_and_object_identity() {
     );
 }
 
+/// Script API in AE 26.2.1, distinct from the expression coordinate transforms.
+#[test]
+fn layer_points_require_two_coordinates_even_on_a_3d_layer() {
+    let report = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25);
+        var l = c.layers.addSolid([1,0,0],"Test",60,40,1), out = [];
+        function check(name, pair) {
+            out.push(l[name](pair).join(","));
+            try { l[name](pair.concat([37])); out.push("accepted"); }
+            catch (e) { out.push(e.message.indexOf(name) >= 0 && e.message.indexOf("parameter 1") >= 0 &&
+                                  e.message.indexOf("2 elements") >= 0); }
+        }
+        for (var i = 0; i < 2; i++) {
+            l.threeDLayer = !!i;
+            check("sourcePointToComp", [30,20]);
+            check("compPointToSource", [160,90]);
+        }
+        out
+    "#);
+    assert_eq!(
+        report,
+        json!(["160,90", true, "30,20", true, "160,90", true, "30,20", true])
+    );
+}
+
+#[test]
+fn layer_position_and_anchor_normalize_depth_per_input() {
+    let report = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25);
+        function check(p, deep) {
+            function z(v, expected) {
+                if (v.length !== 3 || v[2] !== expected) throw Error(p.matchName + " " + v);
+            }
+            var two = [11,22], three = [11,22,37], depth = deep ? 37 : 0;
+            p.setValue(three); z(p.value, depth);
+            p.setValue(two); z(p.value, 0);
+            p.setValueAtTime(0,three); z(p.keyValue(1),depth);
+            p.setValueAtTime(0,two); z(p.keyValue(1),0);
+            p.setValuesAtTimes([0,1],[three,two]);
+            z(p.keyValue(1),depth); z(p.keyValue(2),0);
+            p.setValuesAtTimes([0,1],[two,three]);
+            z(p.keyValue(1),0); z(p.keyValue(2),depth);
+            p.setValueAtKey(2,two); z(p.keyValue(2),0);
+            p.setValueAtKey(1,three); z(p.keyValue(1),depth);
+        }
+        for (var i = 0; i < 2; i++) {
+            var l = c.layers.addSolid([1,0,0],"Test",60,40,1);
+            l.threeDLayer = !!i;
+            check(l.anchorPoint, i);
+            check(l.position, i);
+            l.threeDLayer = true;
+            if (l.position.keyValue(1)[2] !== i*37 || l.anchorPoint.keyValue(1)[2] !== i*37)
+                throw Error("hidden depth");
+        }
+        "ok"
+    "#);
+    assert_eq!(report, "ok");
+}
+
+#[test]
+fn scale_ease_has_three_components_on_flat_and_deep_layers() {
+    let report = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25), out = [];
+        function ease(n) {
+            var a = [];
+            for (var i = 0; i < n; i++) a.push(new KeyframeEase(-24*(i+1),31+i));
+            return a;
+        }
+        for (var i = 0; i < 2; i++) {
+            var l = c.layers.addSolid([1,0,0],"Test",60,40,1);
+            l.threeDLayer = !!i;
+            var p = l.scale;
+            p.setValuesAtTimes([0,1,2], i ? [[11,20,12],[70,55,16],[90,78,20]] : [[11,20],[70,55],[90,78]]);
+            out.push(p.keyInTemporalEase(2).length);
+            function bad(a, b, which) {
+                try { p.setTemporalEaseAtKey(2, a, b); return false; }
+                catch (e) { return e.message.indexOf("parameter "+which) >= 0 && e.message.indexOf("3 elements") >= 0; }
+            }
+            out.push(bad(ease(2),ease(3),2), bad(ease(3),ease(2),3));
+            p.setTemporalEaseAtKey(2,ease(3));
+            out.push(p.keyInTemporalEase(2).length, p.keyOutTemporalEase(2)[2].speed);
+        }
+        out.join()
+    "#);
+    assert_eq!(report, "3,true,true,3,-72,3,true,true,3,-72");
+}
+
+#[test]
+fn spatial_speed_and_temporal_flags_follow_explicit_ease() {
+    let report = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25), out = [];
+        var l = c.layers.addSolid([1,0,0],"Test",60,40,1), p = l.position;
+        var ease = [new KeyframeEase(-24,31)], k = KeyframeInterpolationType;
+        p.setValuesAtTimes([0,1,2], [[11,20],[70,55],[90,78]]);
+        p.setTemporalEaseAtKey(2,ease);
+        out.push(p.keyInTemporalEase(2)[0].speed);
+        p.dimensionsSeparated = true;
+        var x = p.getSeparationFollower(0);
+        x.setTemporalEaseAtKey(2,ease);
+        out.push(x.keyInTemporalEase(2)[0].speed);
+        var o = l.opacity;
+        o.setValuesAtTimes([0,1,2], [10,50,80]);
+        o.setInterpolationTypeAtKey(2,k.HOLD);
+        o.setTemporalEaseAtKey(2,ease);
+        out.push(o.keyInTemporalEase(2)[0].speed, o.keyOutTemporalEase(2)[0].speed,
+                 o.keyInInterpolationType(2) === k.BEZIER, o.keyOutInterpolationType(2) === k.BEZIER);
+        o.setTemporalContinuousAtKey(2,true);
+        o.setTemporalAutoBezierAtKey(2,true);
+        out.push(o.keyTemporalAutoBezier(2));
+        o.setTemporalEaseAtKey(2,ease);
+        out.push(o.keyTemporalAutoBezier(2),o.keyTemporalContinuous(2));
+        out.join()
+    "#);
+    assert_eq!(report, "0,-24,-24,-24,true,true,true,false,true");
+}
+
+#[test]
+fn property_type_is_read_only_on_host_properties_and_groups_only() {
+    let report = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25), l = c.layers.addNull();
+        function write(v) {
+            var was = v.propertyType;
+            try { v.propertyType = 1234; return v.propertyType; }
+            catch(e) { return e.message.indexOf("readOnly") >= 0 && was === v.propertyType ? was : -1; }
+        }
+        [write({}),write(l.opacity),write(l.transform)]
+    "#);
+    assert_eq!(report, norm(json!([1234, 6212, 6213])));
+}
+
 /// CompItem.duplicate, moving items with `parentFolder`, `layer.stretch`,
 /// sourcePointToComp / compPointToSource, `app.effects` and AE's text enums.
 #[test]
@@ -1925,6 +2055,50 @@ fn commands_cannot_point_footage_at_a_file() {
             .prim(&clip)
             .is_some_and(|p| p.value("file:original").is_none())
     );
+}
+
+#[test]
+fn session_locates_caught_object_errors_without_disclosing_arguments_or_keys() {
+    if std::env::var("BAE_SCRIPT_ENGINE").is_ok_and(|v| v == "quickjs") {
+        return;
+    }
+    let mut fx = Fx::new();
+    let mut run = |source| fx.script(source, json!({"session":"extension"}));
+    let caught = run(r#"
+        function startPanel() {
+            return app.project.probeMissing.settings;
+        }
+        try { app.project.optionalFeature.present; } catch (e) {}
+        try { app.project.anotherProbe.present; } catch (e) {}
+        try { startPanel("private-value"); } catch (e) { alert("0" + e); }
+        try { app.project.afterAlert.present; } catch (e) {}
+        "caught"
+    "#);
+    assert_eq!(caught.error, None);
+    assert_eq!(caught.result, "caught");
+    assert_eq!(caught.alerts, ["0TypeError: undefined is not an object"]);
+    let at = caught.error_at.unwrap();
+    for word in [
+        "first access error",
+        "optionalFeature",
+        "last before alert",
+        "startPanel",
+        "line 3",
+        "app.project.probeMissing",
+        "undefined",
+        "settings",
+    ] {
+        assert!(at.contains(word), "{at}");
+    }
+    assert!(!at.contains("private-value"));
+    assert!(!at.contains("anotherProbe") && !at.contains("afterAlert"));
+    let failed =
+        run(r#"function writePanel(){ var q = null; q["private-key"] = 1; } writePanel()"#);
+    assert!(failed.error.unwrap().contains("null is not an object"));
+    let at = failed.error_at.unwrap();
+    assert!(at.contains("writePanel") && at.contains("null"), "{at}");
+    assert!(!at.contains("private-key"));
+    assert_eq!(run("42").error_at, None);
 }
 
 /// A session keeps what its runs define (CEP panels: the host script, then
@@ -2895,6 +3069,77 @@ fn properties_are_named_and_ordered_as_in_after_effects() {
     assert_eq!(ours.len(), theirs.len());
 }
 
+/// AE's script environment after its panels have loaded (AE 26.2.1).
+#[test]
+fn es5_panel_probes() {
+    if std::env::var("BAE_SCRIPT_ENGINE").is_ok_and(|v| v == "quickjs") {
+        return;
+    }
+    let out = Fx::new().ok(r#"
+        var o = {}, error;
+        try { Object.defineProperty(o, "x", {get: function () { return 1; }}); }
+        catch (e) { error = e.name; }
+        [typeof Object.defineProperty, typeof Object.create, typeof Object.keys,
+         typeof o.__defineGetter__, typeof o.__defineSetter__, typeof o.__lookupGetter__,
+         typeof o.watch, typeof Function.prototype.bind, typeof Array.prototype.forEach,
+         typeof Array.isArray, typeof String.prototype.trim, typeof Date.now, typeof JSON,
+         error, Array.isArray && Array.isArray([]), Array.isArray && Array.isArray({length: 0})]
+    "#);
+    assert_eq!(
+        out,
+        json!([
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "function",
+            "undefined",
+            "undefined",
+            "function",
+            "undefined",
+            "function",
+            "object",
+            "ReferenceError",
+            true,
+            false
+        ])
+    );
+}
+
+/// A panel can install a partial ES5 shim. ScriptUI still needs its own accessors on the next click.
+#[test]
+fn es5_panel_keeps_its_shim_and_the_host_keeps_its_accessors() {
+    if std::env::var("BAE_SCRIPT_ENGINE").is_ok_and(|v| v == "quickjs") {
+        return;
+    }
+    let mut fx = Fx::new();
+    let mut run = |source| fx.script(source, json!({"session": "panel"}));
+    let setup = run(r#"
+        var w = new Window("palette", "Size"), b = w.add("button", undefined, "Widen");
+        b.size = [80, 30];
+        b.onClick = function () { b.size.width += 10; };
+        Object.defineProperty = function (o, k, d) {
+            if (d.get || d.set) throw Error("No accessors in this panel");
+            o[k] = d.value;
+            return o;
+        };
+        Array.isArray = function () { return false; };
+        "ready"
+    "#);
+    assert_eq!(setup.error, None);
+    let click = run(r#"
+        b.notify("onClick");
+        var c = app.project.items.addComp("C", 100, 100, 1, 1, 25);
+        var p = c.layers.addNull().position;
+        p.setValue([12, 34]);
+        [Object.defineProperty({}, "x", {value: 7}).x, Array.isArray([]), b.size.width, p.value[1]].join('|')
+    "#);
+    assert_eq!(click.error, None);
+    assert_eq!(click.result, "7|false|90|34");
+}
+
 /// `JSON` is there as in an AE whose Libraries or Learn panel has loaded json2.js, and a script may
 /// put its own in its place: the application's objects do not read theirs.
 #[test]
@@ -3560,8 +3805,8 @@ fn puppet_pins_are_properties() {
     assert_eq!(
         out,
         norm(json!([
-            "Puppet tip 2 Puppet Pin 3",
-            "Puppet tip 2/Position Puppet Pin 3/Position",
+            "Puppet net tip 2 Puppet Pin 3",
+            "Puppet net tip 2/Position Puppet Pin 3 Puppet Pin 3/Position",
             "Transform/Position Transform/Opacity",
             true
         ]))
@@ -4069,6 +4314,94 @@ fn a_comps_new_size_leaves_its_layers() {
     assert_eq!(out, json!([[100.0, 80.0, 0.0], [300.0, 100.0, 0.0]]));
 }
 
+#[test]
+fn selected_key_times_follow_replacement_deletion_and_layer_deselection() {
+    let report = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 4, 25);
+        var l = c.layers.addNull(), a = l.opacity, b = l.rotation;
+        a.setValuesAtTimes([0,1],[10,20]);
+        b.setValuesAtTimes([0,1],[30,40]);
+        function keys() { return a.selectedKeys.join() + "/" + b.selectedKeys.join(); }
+        a.setSelectedAtKey(1, true);
+        b.setSelectedAtKey(2, true);
+        var out = [keys()];
+        a.setSelectedAtKey(1, false);
+        a.setSelectedAtKey(2, true);
+        out.push(keys());
+        b.removeKey(2);
+        out.push(keys());
+        l.selected = false;
+        out.push(keys());
+        out.join("|")
+    "#);
+    assert_eq!(report, "1/2|2/2|2/|/");
+}
+
+/// Exercise the script entry points together. The mixed-length anchor cases
+/// record the current host behavior, pending a direct AE comparison.
+#[test]
+fn layer_anchor_writes_and_separated_position_compensation() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 640, 360, 1, 4, 25);
+        var parentLayer = c.layers.addNull();
+        parentLayer.threeDLayer = true;
+        function place(deep) {
+            var l = c.layers.addSolid([1, 0, 0], "S", 80, 40, 1);
+            l.threeDLayer = deep;
+            l.setParentWithJump(parentLayer);
+            var a = l.property("ADBE Transform Group").property("ADBE Anchor Point");
+            var p = l.position, r = l.sourceRectAtTime(0, false);
+            a.setValue([10, 5, 7]);
+            p.setValue([100, 200, 30]);
+            var old = l.anchorPoint.value, result = [old];
+            p.dimensionsSeparated = true;
+            l.transform.anchorPoint.setValue([r.left + r.width / 2, r.top + r.height / 2]);
+            var center = a.value;
+            result.push(center);
+            for (var i = 0; i < (deep ? 3 : 2); ++i) {
+                var axis = p.getSeparationFollower(i);
+                axis.setValue(axis.value + center[i] - old[i]);
+                result.push(axis.value);
+            }
+            a.setValueAtTime(0, [1, 2, 3]);
+            a.setValuesAtTimes([1, 2], [[4, 5], [6, 7, 8]]);
+            result.push(a.numKeys, a.keyValue(1), a.keyValue(2), a.keyValue(3));
+            a.setValueAtKey(3, [9, 10]);
+            result.push(a.keyValue(3));
+            return result;
+        }
+        [place(false), place(true)]
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            [
+                [10, 5, 0],
+                [40, 20, 0],
+                130,
+                215,
+                3,
+                [1, 2, 0],
+                [4, 5, 0],
+                [6, 7, 0],
+                [9, 10, 0]
+            ],
+            [
+                [10, 5, 7],
+                [40, 20, 0],
+                130,
+                215,
+                23,
+                3,
+                [1, 2, 3],
+                [4, 5, 0],
+                [6, 7, 8],
+                [9, 10, 0]
+            ]
+        ]))
+    );
+}
+
 /// What scripts read and set to place anchor points: a pre-comp layer's own
 /// size, the switches that change where its pixels are, and a text's
 /// justification and box.
@@ -4390,7 +4723,7 @@ fn text_documents_take_every_setting() {
             write("fauxBold", 1), write("fauxItalic", true), write("noBreak", true), write("ligature", true)];
         var numbers = [["fontCapsOption", 11014], ["fontCapsOption", 11013], ["fontBaselineOption", 11214], ["digitSet", 12014],
             ["leadingType", 10813], ["lineOrientation", 13213], ["autoKernType", 11412], ["lineJoinType", 11813],
-            ["baselineDirection", 11614], ["justification", 7415], ["startIndent", 7], ["endIndent", 8], ["firstLineIndent", -9],
+            ["baselineDirection", 11614], ["direction", 10213], ["justification", 7416], ["direction", 10212], ["justification", 7415], ["startIndent", 7], ["endIndent", 8], ["firstLineIndent", -9],
             ["spaceBefore", 4], ["spaceAfter", 5]], other = [];
         for (var i = 0; i < numbers.length; i++) if (write(numbers[i][0], numbers[i][1]) !== numbers[i][1]) other.push(numbers[i][0]);
         write("everyLineComposer", true); write("hangingRoman", true);
@@ -4401,7 +4734,7 @@ fn text_documents_take_every_setting() {
         var reset = [d.text, d.tracking, d.fontSize, d.applyFill, d.applyStroke, d.justification === ParagraphJustification.LEFT_JUSTIFY, d.spaceAfter];
         var no = [refused("tracking", 50.5), refused("tracking", -2000), refused("fontSize", 0), refused("leading", 6000),
             refused("horizontalScale", 150), refused("fillColor", [2, 0, 0]), refused("fontCapsOption", 5), refused("fontCapsOption", 11015),
-            refused("kerning", 1001), refused("kerning", 0), refused("direction", 10213), refused("boxTextSize", [9, 9]), refused("allCaps", true),
+            refused("kerning", 1001), refused("kerning", 0), refused("boxTextSize", [9, 9]), refused("allCaps", true),
             refused("fontObject", 1)];
         [was, took, other, flags, stroke, reset, no]
     "#,
@@ -4417,7 +4750,6 @@ fn text_documents_take_every_setting() {
         "TextDocument.fontCapsOption = 11015 is not supported by BAE scripting yet",
         "After Effects error: Unable to set “kerning”. Value 1001 out of range -1000 to 1000.",
         "taken",
-        "TextDocument.direction = 10213 is not supported by BAE scripting yet",
         "After Effects error: Unable to set “boxTextSize”. The text is not box text.",
         "After Effects error: Unable to set “allCaps”. It is a readOnly attribute.",
         "After Effects error: Unable to set “fontObject”. 1 is not of the correct type.",
@@ -5980,5 +6312,158 @@ fn markers_of_stretched_layers_are_as_long_as_in_the_comp() {
             [4.0, 2.0],
             20.0
         ])
+    );
+}
+
+#[test]
+fn unprecompose_by_index_returns_the_new_layers_and_preserves_the_source() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var p=app.project, c=p.items.addComp("Film",64,64,1,2,24);
+        var source=p.items.addComp("Source",64,64,1,2,24);
+        source.layers.addSolid([1,0,0],"Red",32,32,1,2);
+        c.layers.add(source);
+        c.layers.add(source);
+        var added=c.layers.unprecompose([1]);
+        [added.length,added[0].name,c.numLayers,c.layer(2).source.name,source.numLayers]
+    "#);
+    assert_eq!(out, json!([1.0, "Red", 2.0, "Source", 1.0]));
+}
+
+#[test]
+fn expand_change_script_requires_explicit_consent() {
+    let result = Fx::new().ok(r#"
+        var p=app.project, c=p.items.addComp("Film",64,64,1,2,24);
+        var source=p.items.addComp("Source",64,64,1,2,24);
+        source.layers.addSolid([1,0,0],"Red",32,32,1,2);
+        var layer=c.layers.add(source), refused=false;
+        layer.opacity.setValue(50);
+        try { c.layers.unprecompose([1]); }
+        catch(e) { refused=String(e).indexOf("opacity") !== -1; }
+        var original=c.layer(1).source.name;
+        var added=c.layers.unprecompose([1],true);
+        [refused,original,added[0].name,source.numLayers]
+    "#);
+    assert_eq!(result, json!([true, "Source", "Red", 1.0]));
+}
+
+macro_rules! resource_case {
+    ($name:ident, $body:expr, $check:expr) => {
+        #[test]
+        fn $name() {
+            let resource = format!("palette {{ {} }}", $body);
+            let source = format!("var win = new Window({}); {}", json!(resource), $check);
+            assert_eq!(Fx::new().ok(&source), json!(true));
+        }
+    };
+}
+
+resource_case!(resource_negative, "v:-12.25", "win.v===-12.25");
+resource_case!(resource_fraction, "v:.5", "win.v===0.5");
+resource_case!(resource_exponent, "v:1e+3", "win.v===1000");
+resource_case!(resource_hex, "v:0x2a", "win.v===42");
+resource_case!(
+    resource_lists,
+    "v:[[1,2],{x:[{y:3}]}]",
+    "win.v[0][1]===2 && win.v[1].x[0].y===3"
+);
+resource_case!(
+    resource_enum,
+    "alignChildren:[fill,top]",
+    "win.alignChildren.join(',')==='fill,top'"
+);
+resource_case!(
+    resource_escapes,
+    r#"v:"a\"b\x21\u4e2d" w:'it\'s\\ok\n'"#,
+    r#"win.v==='a"b!中' && win.w==="it's\\ok\n""#
+);
+resource_case!(
+    resource_comments,
+    "v: /* value */ 2, // note\n w:3",
+    "win.v+win.w===5"
+);
+resource_case!(resource_trailing, "v:[1,2,],", "win.v.length===2");
+resource_case!(
+    resource_no_comma,
+    "v:1 w:'a' z:true",
+    "win.v===1 && win.w==='a' && win.z===true"
+);
+resource_case!(
+    resource_literals,
+    "v:[true,false,undefined,null]",
+    "win.v.length===4 && win.v[0]===true && win.v[1]===false && win.v[2]===undefined && win.v[3]===null"
+);
+resource_case!(
+    resource_concat,
+    r#"v:'a' + "b" /* text */ + 'c'"#,
+    "win.v==='abc'"
+);
+resource_case!(
+    resource_typed,
+    "bar:Group{go:Button{text:'Go'}}",
+    "win.bar.go.text==='Go' && win.bar.parent===win"
+);
+resource_case!(
+    resource_object,
+    "bar:{type:'group', go:{type:'button', 'text':'Go'}}",
+    "win.bar.go.text==='Go' && win.bar.parent===win"
+);
+resource_case!(
+    resource_panel,
+    "bar:Group{orientation:row}",
+    "win.bar.add(\"group { a: Button { text:'Save' + ' it' } }\").a.text==='Save it'"
+);
+
+#[test]
+fn resource_bad_field_is_logged_and_never_executed() {
+    let report=Fx::new().script(r#"
+        var ran = false;
+        var win = new Window("palette { bad: call({a:1, b:'},'}, ran=true), go: Button {text:'OK'} other: @unsupported next: 'end' }");
+        [ran, typeof win.bad, win.go.text, win.next]
+    "#,json!({}));
+    assert_eq!(report.error, None);
+    assert_eq!(report.result, json!([false, "undefined", "OK", "end"]));
+    assert!(
+        report
+            .log
+            .iter()
+            .any(|v| v.contains("bad") && v.contains("ScriptUI"))
+    );
+    assert!(report.log.iter().any(|v| v.contains("other")));
+}
+
+#[test]
+fn blend_mode_numbers_round_trip_without_changing_the_project_schema() {
+    let mut fx = Fx::new();
+    let result = fx.ok(r#"
+        var c=app.project.items.addComp("Modes",100,100,1,1,24);
+        var l=c.layers.addSolid([1,0,0],"Test",10,10,1), B=BlendingMode;
+        var initial=l.blendingMode, same=true, seen={}, count=0;
+        for(var key in B) {
+            var n=B[key]; l.blendingMode=n;
+            if(typeof n!=="number" || l.blendingMode!==n) same=false;
+            if (!seen[n]) count++;
+            seen[n]=1;
+        }
+        l.blendingMode=5216;
+        var numeric=l.blendingMode, refused=0;
+        l.blendingMode="add";
+        var legacy=l.blendingMode;
+        l.blendingMode=B.MULTIPLY;
+        try { l.blendingMode="unknown"; } catch(e) { refused++; }
+        try { l.blendingMode=199; } catch(e) { refused++; }
+        [initial, same, count, B.ADD, B.LINEAR_BURN, B.DARKER_COLOR, B.DIVIDE,
+          B.SILHOUETE_ALPHA===B.SILHOUETTE_ALPHA, numeric, legacy, refused, l.blendingMode]
+    "#);
+    assert_eq!(
+        result,
+        norm(json!([
+            5212, true, 38, 5220, 5217, 5247, 5249, true, 5216, 5220, 2, 5216
+        ]))
+    );
+    let layer = query::comp_layers(&fx.stage, &fx.comps()[0])[0].clone();
+    assert_eq!(
+        query::static_value(&fx.stage.prim(&layer).unwrap(), "blend_mode"),
+        Some(Value::Enum("multiply".into()))
     );
 }

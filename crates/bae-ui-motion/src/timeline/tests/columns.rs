@@ -358,3 +358,59 @@ fn the_line_is_not_in_the_way_of_an_in_point() {
         h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     }
 }
+
+#[test]
+fn mode_and_matte_share_the_divider_and_survive_reopening() {
+    use crate::timeline::{Column, SW};
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    let mut tl = h.bars();
+    h.painted_text = Some(Vec::new());
+    show_modes(&mut h, &mut tl);
+    let read = |tl: &TimelinePanel| {
+        let (cols, at) = tl.last_cols.as_ref().unwrap();
+        let start = at.x + cols.x(Column::Modes);
+        let (t, _, toggle) = modes_cell(tl, &layer);
+        let divider = t.center().x - 4.0 - SW / 2.0;
+        (
+            divider - start,
+            toggle.x - divider,
+            at.x + cols.right(Column::Modes),
+            cols.width(Column::Name),
+        )
+    };
+    let y = h
+        .painted_text
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|(s, _)| s == bae_ui::tr("Mode"))
+        .unwrap()
+        .1
+        .center()
+        .y;
+    let (a, b, x, name) = read(&tl);
+    let p = pos2(x, y);
+    h.drag(&mut tl, p, p + vec2(60., 0.), Modifiers::NONE);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let (c, d, ..) = read(&tl);
+    assert!(
+        (c - a - 30.).abs() < 1. && (d - b - 30.).abs() < 1.,
+        "shared divider {a} {b} -> {c} {d}"
+    );
+    let state = tl.save_state().unwrap();
+    let mut tl = TimelinePanel::from_state(Some(&state));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert_eq!((read(&tl).0, read(&tl).1), (c, d));
+    h.width = tl.last_axis.unwrap().left + 230.;
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert_eq!(read(&tl).3, name);
+    h.width = 560.;
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let (g, k, _, narrow) = read(&tl);
+    assert_eq!((g, k), (c, d));
+    assert_eq!(narrow, 100.);
+    h.width = 1280.;
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert_eq!(read(&tl).3, name);
+}

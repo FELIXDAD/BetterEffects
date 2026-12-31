@@ -12,9 +12,47 @@ fn slopes(diag: vec3f, off: vec3f, cov: vec3f, eps: f32) -> vec3f {
     return vec3f(cov.x / d0 - l10*g - l20*b, g, b);
 }
 
+// For each row, distances to the nearest nonempty and nonopaque pixels.
+// A uniformly translucent region belongs to the edge even at zero radius.
+fn edge_distances(p: vec2f, radius: f32) -> vec4f {
+    var d = vec2f(radius + 1.);
+    for (var x = 0.; x <= radius; x += 1.) {
+        let l = src(vec2f(max(p.x-x, f32(u.layer.x)+0.5),p.y)).a;
+        let r = src(vec2f(min(p.x+x, f32(u.layer.z)-0.5),p.y)).a;
+        d = min(d, select(d,vec2f(x),vec2<bool>(max(l,r)>0.,min(l,r)<1.)));
+        if all(d <= vec2f(radius)) { break; }
+    }
+    return vec4f(d,0.,1.);
+}
+
+fn edge_view(p: vec2f, radius: f32) -> vec4f {
+    let c = src(p);
+    var inside = vec2<bool>(c.a > 0., c.a < 1.);
+    for (var y = -floor(radius); y <= radius; y += 1.) {
+        if all(inside) { break; }
+        let row = p.y+y;
+        if row < f32(u.layer.y) || row >= f32(u.layer.w) { continue; }
+        let d = fx_sample(map_a,u.images[1],vec2f(p.x,row),false).rg;
+        inside = inside | (d*d + y*y <= vec2f(radius*radius));
+    }
+    var rgb = c.rgb;
+    if all(inside) {
+        rgb = 0.5*(vec3f(1.,1.,0.) + c.rrb);
+        if u.store==2u {
+            rgb=floor(0.5*(vec3f(255.,255.,0.)+round(c.rrb*255.)))/255.;
+        }
+    }
+    return vec4f(rgb,1.);
+}
+
 fn evaluate(p: vec2f) -> vec4f {
     let soft = u.stage == 1u;
     let cleaner = u.stage == 0u;
+    if u.index >= 8u {
+        let radius = select(0., value(25u)*u.scale, enabled(24u));
+        if u.index == 8u { return edge_distances(p,radius); }
+        return edge_view(p,radius);
+    }
     if u.index < 4u {
         let c = src(p);
         switch u.index {
@@ -61,9 +99,30 @@ fn evaluate(p: vec2f) -> vec4f {
         if enabled(8u) { temporal += saturate(value(10u)/360.)*value(9u)/(value(9u)+select(8.,4.,enabled(14u))); }
     }
     if has(0u) { a = mix(a,clamp(aux_a(p).a,a-edge,a+edge),saturate(temporal)*edge); }
-    a = saturate((a-0.5+shift*edge)/max(1.-contrast,0.01)+0.5);
-    if cleaner { return output(c.rgb,mix(c.a,a,value(1u)*0.01)); }
-    if (soft && enabled(26u)) || enabled(20u) { return gray(edge); }
+    if cleaner {
+        let curve = u.values[16].yz;
+        if curve.x > 0. {
+            if u.store==2u { a=round(a*255.)/255.; }
+            a=0.5+curve.y*tanh(curve.x*(2.*a-1.));
+        }
+        return output(c.rgb,mix(c.a,a,value(1u)*0.01));
+    }
+    if soft {
+        if (contrast > 0. || shift != 0.) && a > 0. && a < 1. {
+            if u.store==2u { a=round(a*255.)/255.; }
+            let curve = u.values[30].yz;
+            let weight = pow(a, curve.x) * curve.y;
+            a = weight / ((1. - a) + weight);
+        }
+    } else {
+        a = saturate((a-0.5+shift*edge)/max(1.-contrast,0.01)+0.5);
+    }
+    if soft && enabled(20u) {
+        // Decontamination map: excluded background, source, replacement.
+        if a <= 0. { return gray(0.); }
+        return gray(select(1.,100./255.,a>=235./255.));
+    }
+    if enabled(20u) { return gray(edge); }
     var rgb = c.rgb;
     if enabled(11u) {
         rgb = mix(rgb,foreground,value(22u)*0.01*edge*select(1.-a,1.,enabled(12u)));

@@ -140,7 +140,7 @@ pub(crate) fn read(
 fn on(d: &Descriptor, k: &str) -> bool {
     !matches!(d.get(k), Some(D::Boolean(false)))
 }
-fn obj(v: &D) -> Option<&Descriptor> {
+pub(super) fn obj(v: &D) -> Option<&Descriptor> {
     match v {
         D::Descriptor(d) | D::GlobalObject(d) => Some(d),
         _ => None,
@@ -153,10 +153,10 @@ fn num(v: &D) -> Option<f64> {
         _ => None,
     }
 }
-fn number(d: &Descriptor, k: &str) -> Option<f64> {
+pub(super) fn number(d: &Descriptor, k: &str) -> Option<f64> {
     num(d.get(k)?)
 }
-fn rgb(d: &Descriptor) -> Option<[f64; 4]> {
+pub(super) fn rgb(d: &Descriptor) -> Option<[f64; 4]> {
     Some([
         number(d, "Rd  ")? / 255.,
         number(d, "Grn ")? / 255.,
@@ -374,6 +374,10 @@ fn stroke_gradient(d: &Descriptor) -> Option<Vec<f64>> {
     Some(out)
 }
 fn gradient(d: &Descriptor) -> Option<Vec<f64>> {
+    Some(gradient_colors(d)?.to_style())
+}
+
+pub(super) fn gradient_colors(d: &Descriptor) -> Option<GradientColors> {
     let stops = |key| match d.get(key) {
         Some(D::List(v)) => Some(v.iter().filter_map(obj)),
         _ => None,
@@ -405,5 +409,5 @@ fn gradient(d: &Descriptor) -> Option<Vec<f64>> {
         colors: colors.into_iter().map(|(at, c)| (at.0, c)).collect(),
         alphas: alphas.into_iter().map(|(at, a)| (at.0, a)).collect(),
     };
-    Some(colors.to_style())
+    Some(colors)
 }

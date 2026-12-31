@@ -206,6 +206,26 @@ fn time_reverse_keeps_in_and_out() {
     assert_eq!(fx.source_at(&comp, &layer, s(2.5)), s(2.5));
 }
 
+/// A layer without a source that plays turns its keyframes around exactly (AE 26.2.1: start 0.4,
+/// in 0.8, out 2 gives start 2.4).
+#[test]
+fn time_reverse_turns_the_keyframes_of_a_solid_around() {
+    let (mut fx, comp, _) = Fx::new();
+    let out = fx.run(
+        "layer.create",
+        json!({"comp": comp, "kind": "solid", "name": "S"}),
+    );
+    let solid: PrimPath = serde_json::from_value(out["path"].clone()).unwrap();
+    fx.run(
+        "layer.trim",
+        json!({"layers": [solid], "in_point": SEC, "out_point": 3 * SEC}),
+    );
+    fx.run("layer.time_reverse", json!({"layers": [solid]}));
+    let t = query::layer_timing(&fx.stage, &solid);
+    assert_eq!((t.stretch, t.start_time), (-100.0, s(4.0)));
+    assert_eq!((t.in_point, t.out_point), (s(1.0), s(3.0)));
+}
+
 #[test]
 fn freeze_frame_holds_the_current_frame() {
     let (mut fx, comp, layer) = Fx::new();

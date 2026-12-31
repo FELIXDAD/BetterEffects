@@ -992,7 +992,7 @@ fn choose_effect(ui: &mut egui::Ui, cx: &PanelContext<'_>) -> Option<String> {
     let plugins = defs.as_deref().map(of_plugins).unwrap_or_default();
     let may = !bae_ui::read_only::ProjectReadOnly::of(cx.resources);
     for category in menu_categories(&plugins) {
-        common::long_submenu(ui, bae_ui::tr(&category), &mut |ui| {
+        common::submenu(ui, bae_ui::tr(&category), &mut |ui| {
             let [own, more] = menu_effects(&category, &plugins, defs.as_deref());
             let line = !own.is_empty() && !more.is_empty();
             for (i, effect) in own.iter().chain(&more).enumerate() {

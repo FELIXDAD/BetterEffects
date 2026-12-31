@@ -511,7 +511,9 @@ pub(super) fn field_menu(
         ink,
     );
     arrow(p, pos2(rect.right() - 13.0, rect.center().y), true, ink);
-    egui::Popup::menu(&resp).width(width).show(menu);
+    egui::Popup::menu(&resp)
+        .width(width)
+        .show(|ui| bae_ui::native_menu::scroll_within_window(ui, menu));
     resp
 }
 

@@ -2,7 +2,7 @@ use super::curve_settings::{CHANNELS, CurveSettings};
 use crate::catalog::DefBuilder;
 use crate::gpu::UniformWriter;
 use crate::target::{EffectTarget, TargetEffect};
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::EffectDef;
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderEffect, RenderError};
 
 pub(super) const UNIFORM_BYTES: usize = SAMPLES + 5 * 2048;
@@ -14,21 +14,7 @@ pub(crate) struct Curves(pub EffectDef);
 
 impl Curves {
     pub fn new() -> (Self, Vec<(u32, String)>) {
-        let mut b = DefBuilder::new("ADBE CurvesCustom", "Curves", "Color Correction").popup(
-            2,
-            "Channel:",
-            "通道:",
-            1,
-            &["RGB", "Red", "Green", "Blue", "Alpha"],
-        );
-        b.push(
-            1,
-            "Curves",
-            "曲线",
-            ParamKind::CurvePoints,
-            Some(Value::FloatList(vec![])),
-        );
-        let (def, zh) = b.build();
+        let (def, zh) = DefBuilder::stored("ADBE CurvesCustom").build();
         (Self(def), zh)
     }
 }

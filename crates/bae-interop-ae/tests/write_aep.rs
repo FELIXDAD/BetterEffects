@@ -5,6 +5,9 @@ use bae_model::{
     Time, Value,
 };
 
+#[path = "aep/render_queue.rs"]
+mod render_queue;
+
 /// The definitions of the effects these projects use (expression controls),
 /// as the app's registry gives them.
 fn controls(m: &str) -> Option<bae_model::EffectDef> {
@@ -249,6 +252,44 @@ fn a_layer_without_its_source_shows_a_placeholder() {
     assert!(!layers.is_empty());
     for layer in layers {
         assert_eq!(value(layer, "source"), Value::PrimRef(source.clone()));
+    }
+}
+
+#[test]
+fn marker_parameter_names_cannot_break_the_project() {
+    let mut doc = example();
+    let long = format!("ae:param:{}", "x".repeat(256));
+    // The writer accepts raw interchange names, even ones the stage cannot store.
+    let marker = node(
+        "marker_1",
+        PrimType::MARKER,
+        vec![
+            ("time", Value::Time(Time::ZERO)),
+            ("ae:param:", Value::String("unnamed".into())),
+            ("ae:param:--n2", Value::String("literal".into())),
+            (&long, Value::String("too long".into())),
+        ],
+    );
+    doc.prims[1].children[0]
+        .children
+        .push(group("markers", marker));
+    let read = |doc| aep::read_aep(&aep::encode(doc, &CONTROLS).unwrap(), "markers.aep").unwrap();
+    let decoded = read(&doc);
+    let mut stage = bae_model::Stage::new();
+    let path = std::path::Path::new("markers.aep");
+    let report = bae_interop_ae::open_document_into(&decoded, path, &mut stage, &CONTROLS).unwrap();
+    assert!(report.entries.iter().any(|e| e.what == "ADBE Marker"));
+    let saved = read(&bae_interop_ae::export::export(&stage, &Default::default()));
+    let lists = &saved.root("comps").unwrap().children[0].children;
+    let markers = lists.iter().find(|t| t.name == "markers").unwrap();
+    let attrs = &markers.children[0].spec.attrs;
+    for (name, value) in [("", "unnamed"), ("-n2", "literal")] {
+        assert!(attrs.iter().any(|(key, attr)| {
+            key.strip_prefix("ae:param:")
+                .and_then(names::decode_segment)
+                .is_some_and(|s| s.match_name == name)
+                && attr.value.as_ref().and_then(Value::as_str) == Some(value)
+        }));
     }
 }
 
@@ -903,6 +944,33 @@ fn the_expression_engine_is_kept_and_old_projects_are_extendscript() {
     // As AE 26.2.1 saves a Legacy ExtendScript project.
     assert!(bytes.windows(12).any(|w| w == b"extendscript"));
     assert_eq!(engine(&bytes), Some(Value::Enum("extendscript".into())));
+}
+
+/// A project whose color depth nobody has set is written with the default, which it was
+/// shown and rendered with.
+#[test]
+fn a_color_depth_that_is_not_set_is_the_default() {
+    let default = bae_model::schema::attr_def(&PrimType::PROJECT, "bit_depth").unwrap();
+    let default = default.default.to_value();
+    assert!(default.is_some());
+    let depth = |settings: Option<Vec<(&str, Value)>>| {
+        let mut doc = example();
+        let project = settings.map(|attrs| node("project", PrimType::PROJECT, attrs));
+        doc.prims.extend(project);
+        let bytes = aep::encode(&doc, &CONTROLS).unwrap();
+        let back = aep::read_aep(&bytes, "depth.aep").unwrap();
+        let project = back.root("project").unwrap();
+        project.spec.attrs["bit_depth"].value.clone()
+    };
+    // Without settings, and with others.
+    assert_eq!(depth(None), default);
+    let frames = Value::Enum("frames".into());
+    assert_eq!(depth(Some(vec![("time_display", frames)])), default);
+    for bits in ["8", "16", "32"] {
+        let set = Value::Enum(bits.into());
+        let written = depth(Some(vec![("bit_depth", set.clone())]));
+        assert_eq!(written, Some(set));
+    }
 }
 
 /// How much of its layer a layer parameter reads (the menu beside it: Source,

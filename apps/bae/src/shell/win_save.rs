@@ -46,8 +46,8 @@ pub struct SaveRequest<'a> {
     pub parent: Option<HWND>,
 }
 
-/// Show the dialog; `None` = cancelled (or the dialog could not be shown).
-pub fn pick(request: &SaveRequest<'_>) -> Option<PathBuf> {
+/// The chosen path and 1-based file type. Two AE versions share an extension.
+pub fn pick(request: &SaveRequest<'_>) -> Option<(PathBuf, u32)> {
     let _com = Com::init();
     match show(request) {
         Ok(path) => path,
@@ -66,7 +66,7 @@ struct Events {
     extensions: Vec<String>,
 }
 
-fn show(request: &SaveRequest<'_>) -> windows::core::Result<Option<PathBuf>> {
+fn show(request: &SaveRequest<'_>) -> windows::core::Result<Option<(PathBuf, u32)>> {
     // SAFETY: COM is initialized on this thread (`pick`); the class and interface
     // are the documented FileSaveDialog / IFileSaveDialog pair.
     let dialog: IFileSaveDialog =
@@ -89,7 +89,11 @@ fn show(request: &SaveRequest<'_>) -> windows::core::Result<Option<PathBuf>> {
             Ok(()) => dialog.GetResult().ok().and_then(|item| item_path(&item)),
             Err(_) => None, // cancelled, or closed by OnFolderChanging
         };
-        Ok(guard.borrow_mut().picked(result))
+        let selected = dialog.GetFileTypeIndex().unwrap_or_default();
+        Ok(guard
+            .borrow_mut()
+            .picked(result)
+            .map(|path| (path, selected)))
     }
 }
 

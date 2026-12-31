@@ -14,9 +14,12 @@ use std::sync::Arc;
 pub(crate) mod auto_reload;
 mod decoder;
 pub(crate) mod locate;
+mod recent;
+mod svg;
 mod verify;
 pub(crate) use decoder::Decoder;
 pub use decoder::DecoderDialog;
+pub use recent::RecentFootage;
 pub(crate) use verify::FrameChecks;
 
 use crate::actions::ids;
@@ -67,6 +70,14 @@ pub(crate) fn drop_presets(ui: &egui::Ui) -> bool {
 /// import command as the Project panel, including folders;
 /// the files also become layers of the open comp (AE), in the same undo step.
 pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
+    drop_files(ui, cx, None);
+}
+
+pub(crate) fn drop_files(
+    ui: &egui::Ui,
+    cx: &mut PanelContext<'_>,
+    empty_viewer: Option<&SharedSession>,
+) {
     if drop_presets(ui) {
         return;
     }
@@ -95,6 +106,19 @@ pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
             );
         }
         if paths.is_empty() {
+            return;
+        }
+        if let Some(session) = empty_viewer {
+            import_into(
+                cx,
+                &paths,
+                None,
+                None,
+                GIVEN,
+                true,
+                bae_motion::photoshop::ImportKind::Footage,
+            );
+            open_imported_comp(cx, session);
             return;
         }
         let comp = cx
@@ -198,6 +222,10 @@ fn import_into(
     for project in projects {
         crate::dialogs::ae_import::import_path(cx, project);
     }
+    let (svgs, paths): (Vec<_>, Vec<_>) = paths
+        .into_iter()
+        .partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")));
+    svg::import(cx, svgs);
     let paths: Vec<PathBuf> = paths.into_iter().cloned().collect();
     if paths.is_empty() {
         return;
@@ -293,7 +321,7 @@ fn finish_import(cx: &mut PanelContext<'_>, job: &decoder::ImportJob, mut probed
 
 /// The extensions of what File > Import takes beside pictures, films and sounds.
 pub fn other_extensions() -> impl Iterator<Item = &'static str> {
-    bae_import::other_extensions().chain([bae_interop_ae::AEP_EXTENSION])
+    bae_import::other_extensions().chain([bae_interop_ae::AEP_EXTENSION, "svg"])
 }
 
 /// Where File > Import puts the items: the folder selected in the Project
@@ -312,6 +340,21 @@ fn import_folder(cx: &PanelContext<'_>, session: &SharedSession) -> Option<PrimP
         }
         _ => None,
     }
+}
+
+/// Choosing a recent file is the same import into the selected folder. Keep
+/// missing paths in the list (a removable volume may come back).
+pub(crate) fn import_recent(cx: &mut PanelContext<'_>, session: &SharedSession, path: &Path) {
+    if !path.is_file() {
+        crate::dialogs::alert(
+            cx,
+            tr("Import Recent Footage"),
+            format!("{}\n{}", tr("File not found."), path.display()),
+        );
+        return;
+    }
+    let folder = import_folder(cx, session);
+    import_paths(cx, &[path.to_owned()], folder);
 }
 
 /// The open panel of File > Import > File.
@@ -334,15 +377,19 @@ pub(crate) fn import_file(cx: &mut PanelContext<'_>, session: &SharedSession) {
 /// Import File panel, then a composition matching the first file, with the
 /// files as its layers, opens.
 pub(crate) fn new_comp_from_footage(cx: &mut PanelContext<'_>, session: &SharedSession) {
-    let before = query::comps(cx.stage);
     if choose_import(cx, &request(), None, true) {
-        session.lock().expect(crate::session::Pending::NewComps {
-            before,
-            queue: false,
-        });
-        cx.open_panel("timeline");
-        cx.open_panel("composition");
+        open_imported_comp(cx, session);
     }
+}
+
+// The queued import has not run yet. Only open a comp created by that request.
+fn open_imported_comp(cx: &mut PanelContext<'_>, session: &SharedSession) {
+    session.lock().expect(crate::session::Pending::NewComps {
+        before: query::comps(cx.stage),
+        queue: false,
+    });
+    cx.open_panel("timeline");
+    cx.open_panel("composition");
 }
 
 /// The open panel, then the chosen files come in; `create_comp` makes a
@@ -711,7 +758,7 @@ fn replace_individual(
         {
             let why = tr("Matching layer could not be identified.");
             let text = format!("{}\n{why}", file.path);
-            crate::dialogs::alert(cx, tr("Replace Footage File"), text);
+            crate::dialogs::file_error(cx, tr("Replace Footage File"), text);
             return;
         }
         auto_reload::invalidate(cx.resources, &file.path);
@@ -860,6 +907,16 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Import As:", "导入为："),
     ("Create Composition", "创建合成"),
     ("Render Queue Complete", "渲染队列已完成"),
+    ("Import SVG", "导入 SVG"),
+    ("Invalid or unsupported SVG.", "SVG 文件无效或不支持。"),
+    (
+        "SVG is too large or deeply nested.",
+        "SVG 文件过大或嵌套过深。",
+    ),
+    (
+        "Skipped SVG elements or attributes",
+        "已跳过的 SVG 元素或属性",
+    ),
     ("Import File", "导入文件"),
     ("After Effects Project...", "After Effects 项目..."),
     ("Import Multiple Files", "导入多个文件"),
@@ -899,6 +956,11 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
     );
 }
 
+#[test]
+fn svg_available_for_shape_import() {
+    assert!(other_extensions().any(|e| e == "svg"));
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
@@ -922,6 +984,7 @@ mod tests {
         );
         assert!(crate::render_queue::ZH.iter().any(|(en, zh)| *en == message
             && zh.contains("H.264 4:2:2 10 位")
+            && zh.contains("下载解码组件")
             && zh.contains("ProRes")));
     }
 }

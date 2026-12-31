@@ -6,6 +6,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Controls::{
     DRAWITEMSTRUCT, ODS_DISABLED, ODS_GRAYED, ODS_HOTLIGHT, ODS_NOACCEL, ODS_SELECTED,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -13,6 +14,88 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 // Only the prefix through the item's position is needed.
 const WM_UAHDRAWMENU: u32 = 0x91;
 const WM_UAHDRAWMENUITEM: u32 = 0x92;
+
+// Mark just this submenu so the opening handler needs no translated text or command IDs.
+const BLENDING: usize = u32::from_le_bytes(*b"BAEM") as usize;
+
+pub(super) fn mark_blending_menu(parent: &muda::Submenu) {
+    use muda::ContextMenu as _;
+    // SAFETY: the live parent just received this submenu. Both of muda's parent
+    // handles point at the same child. We borrow it only for this call.
+    unsafe {
+        let parent = HMENU(parent.hpopupmenu() as _);
+        let child = GetSubMenu(parent, GetMenuItemCount(Some(parent)) - 1);
+        let mut info = MENUINFO {
+            cbSize: size_of::<MENUINFO>() as u32,
+            fMask: MIM_MENUDATA,
+            ..Default::default()
+        };
+        if GetMenuInfo(child, &mut info).is_ok() && info.dwMenuData == 0 {
+            info.dwMenuData = BLENDING;
+            let _ = SetMenuInfo(child, &info);
+        }
+    }
+}
+
+fn fit_blending_menu(hwnd: HWND, menu: HMENU) {
+    // SAFETY: WM_INITMENUPOPUP supplies both handles on their owning thread.
+    unsafe {
+        let mut info = MENUINFO {
+            cbSize: size_of::<MENUINFO>() as u32,
+            fMask: MIM_MENUDATA,
+            ..Default::default()
+        };
+        if GetMenuInfo(menu, &mut info).is_err() || info.dwMenuData != BLENDING {
+            return;
+        }
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(
+            MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+            &mut monitor,
+        )
+        .as_bool()
+        {
+            return;
+        }
+        let count = GetMenuItemCount(Some(menu));
+        let row = GetSystemMetricsForDpi(SM_CYMENU, GetDpiForWindow(hwnd));
+        let mut split = None;
+        let mut height = row; // top and bottom padding
+        let mut item = MENUITEMINFOW {
+            cbSize: size_of::<MENUITEMINFOW>() as u32,
+            fMask: MIIM_FTYPE,
+            ..Default::default()
+        };
+        for i in 0..count {
+            if GetMenuItemInfoW(menu, i as u32, true, &mut item).is_err() {
+                return;
+            }
+            if item.fType.contains(MFT_SEPARATOR) {
+                height += row / 2;
+                if split.is_none_or(|at: i32| (i - count / 2).abs() < (at - count / 2).abs()) {
+                    split = Some(i);
+                }
+            } else {
+                height += row;
+            }
+        }
+        // Re-evaluate on opening: the window may have moved to a taller monitor.
+        if let Some(at) = split {
+            let index = (at + 1) as u32;
+            if GetMenuItemInfoW(menu, index, true, &mut item).is_ok() {
+                if height > monitor.rcWork.bottom - monitor.rcWork.top {
+                    item.fType |= MFT_MENUBARBREAK;
+                } else {
+                    item.fType &= !MFT_MENUBARBREAK;
+                }
+                let _ = SetMenuItemInfoW(menu, index, true, &item);
+            }
+        }
+    }
+}
 
 #[repr(C)]
 struct MenuPaint {
@@ -59,6 +142,7 @@ unsafe extern "system" fn paint_menu(
     // synchronous menu paint. The callback owns no GDI objects or Rust pointers.
     unsafe {
         match message {
+            WM_INITMENUPOPUP => fit_blending_menu(hwnd, HMENU(w.0 as _)),
             WM_NCPAINT | WM_NCACTIVATE => {
                 let result = DefSubclassProc(hwnd, message, w, l);
                 fill_below_menu(hwnd);

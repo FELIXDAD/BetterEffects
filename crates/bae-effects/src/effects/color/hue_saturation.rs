@@ -24,7 +24,7 @@ use crate::gpu::UniformWriter;
 use crate::params::Params;
 use crate::target::{EffectTarget, TargetEffect};
 use bae_anim::shown_sets::ChannelRange;
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::EffectDef;
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderEffect, RenderError};
 
 pub(super) const UNIFORM_BYTES: usize = 64 + 6 * 32;
@@ -44,81 +44,7 @@ pub(crate) struct HueSaturation(pub EffectDef);
 
 impl HueSaturation {
     pub fn new() -> (Self, Vec<(u32, String)>) {
-        let mut b = DefBuilder::new("ADBE HUE SATURATION", "Hue/Saturation", "Color Correction")
-            .popup(
-                2,
-                "Channel Control",
-                "通道控制",
-                1,
-                &[
-                    "Master", "Reds", "Yellows", "Greens", "Cyans", "Blues", "Magentas",
-                ],
-            );
-        b.push(
-            3,
-            "Channel Range",
-            "通道范围",
-            ParamKind::ArbitraryData,
-            Some(ChannelRange::default().to_value()),
-        );
-        b.push(
-            4,
-            "Master Hue",
-            "主色相",
-            ParamKind::Angle,
-            Some(Value::Float(0.0)),
-        );
-        b = b
-            .slider(
-                5,
-                "Master Saturation",
-                "主饱和度",
-                0.0,
-                [-100.0, 100.0],
-                [-100.0, 100.0],
-                0,
-                "none",
-            )
-            .slider(
-                6,
-                "Master Lightness",
-                "主亮度",
-                0.0,
-                [-100.0, 100.0],
-                [-100.0, 100.0],
-                0,
-                "none",
-            )
-            .checkbox(7, "Colorize", "彩色化", false);
-        b.push(
-            8,
-            "Colorize Hue",
-            "着色色相",
-            ParamKind::Angle,
-            Some(Value::Float(0.0)),
-        );
-        b = b
-            .slider(
-                9,
-                "Colorize Saturation",
-                "着色饱和度",
-                25.0,
-                [0.0, 100.0],
-                [0.0, 100.0],
-                0,
-                "none",
-            )
-            .slider(
-                10,
-                "Colorize Lightness",
-                "着色亮度",
-                0.0,
-                [-100.0, 100.0],
-                [-100.0, 100.0],
-                0,
-                "none",
-            );
-        let (mut def, zh) = b.build();
+        let (mut def, zh) = DefBuilder::stored("ADBE HUE SATURATION").build();
         for p in &mut def.params {
             // AE: the values live in the Channel Range data, which animates;
             // the controls do not.
@@ -230,6 +156,7 @@ impl HueSaturation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bae_model::Value;
 
     #[test]
     fn range_points_keep_their_order() {

@@ -1,9 +1,10 @@
 //! The mesh of After Effects' Mesh Warp (`ADBE MESH WARP`, parameter 4).
 //!
-//! In After Effects' file: how many vertices there are across and down (big-endian u32), 12
+//! In After Effects' file: how many vertices there are down and across (big-endian u32), 12
 //! bytes, and for each vertex, row by row, ten f32: where it is and where the tips of its
 //! handles up, right, down and left are, 0 to 1 across and down the layer. Undistorted, a
-//! handle goes a third of the way to the next vertex.
+//! handle goes a third of the way to the next vertex. BAE's own records have the counts
+//! across then down. The AE importer and exporter swap just those two words.
 //!
 //! The parameter has the grid of it that is drawn, as in every BAE since 0.2.0, so that an
 //! older one shows it too: columns and rows as bytes, then how far each place is moved,
@@ -73,7 +74,7 @@ impl Mesh {
         Self::through(cells, |at| at)
     }
 
-    /// The mesh After Effects keeps as `data`.
+    /// One mesh in BAE's [`MESHES`] representation.
     pub fn read(data: &[u8]) -> Option<Self> {
         Self::first(data).and_then(|(mesh, rest)| rest.is_empty().then_some(mesh))
     }
@@ -131,7 +132,7 @@ impl Mesh {
         new
     }
 
-    /// As After Effects keeps it.
+    /// As BAE keeps it in [`MESHES`].
     pub fn data(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEAD + self.vertices.len() * 40);
         for n in self.size {

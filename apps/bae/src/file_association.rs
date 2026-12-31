@@ -243,6 +243,9 @@ pub fn desktop_ini(exe: &Path) -> Vec<u8> {
 }
 
 #[cfg(windows)]
+pub(crate) use win::windows_build;
+
+#[cfg(windows)]
 mod win {
     use std::path::Path;
 
@@ -496,13 +499,16 @@ mod win {
     /// Windows 11 (build 22000 or later) can open Settings on an app's own
     /// default-apps page.
     fn windows_11() -> bool {
+        windows_build().is_some_and(|build| build >= 22_000)
+    }
+
+    pub(crate) fn windows_build() -> Option<u32> {
         get_in(
             HKEY_LOCAL_MACHINE,
             r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
             "CurrentBuildNumber",
         )
         .and_then(|build| build.trim().parse::<u32>().ok())
-        .is_some_and(|build| build >= 22_000)
     }
 }
 

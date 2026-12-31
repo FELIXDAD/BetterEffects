@@ -8,7 +8,7 @@ use bae_gpu::{
     GpuContext,
     wgpu::{self, util::DeviceExt},
 };
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::{EffectDef, Value};
 use bae_render::{
     Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderEffect, RenderError, Store,
 };
@@ -17,16 +17,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 pub(crate) fn builtin() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Apply Color LUT2", "Apply Color LUT", "Utility");
-    b.push(
-        1,
-        "<LUT not set>",
-        "<未设置 LUT>",
-        ParamKind::ArbitraryData,
-        Some(Value::Bytes(Vec::new().into())),
-    );
-    b.push(2, "", "", ParamKind::Button, None);
-    let (mut def, zh) = b.build();
+    let (mut def, zh) = DefBuilder::stored("ADBE Apply Color LUT2").build();
     def.params[1].flags.hidden = true;
     for param in &mut def.params {
         param.flags.cannot_animate = true;

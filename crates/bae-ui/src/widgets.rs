@@ -686,7 +686,6 @@ fn open_menu_button(
     add_contents: &mut dyn FnMut(&mut Ui),
 ) -> Response {
     use egui::containers::menu;
-    // In a small floating panel window it scrolls there (`native_menu`).
     let add_contents = |ui: &mut Ui| crate::native_menu::scroll_within_window(ui, add_contents);
     if menu::is_in_menu(ui) {
         menu::SubMenuButton::from_button(egui::Button::new(title).right_text(SUBMENU_ARROW))
@@ -1000,7 +999,27 @@ pub(crate) fn dropdown_with_source(
     source: impl Fn(usize) -> Option<&'static str>,
 ) -> Response {
     let id = |ui: &Ui| ui.id().with(&id_salt);
-    choice_dropdown(ui, &id, selected, items, width, &source)
+    choice_dropdown(ui, &id, selected, items, width, &source, false)
+}
+
+/// Like [`dropdown`], but a menu taller than the window breaks at a divider
+/// into two columns. Indexes still count the dividers.
+pub fn grouped_dropdown(
+    ui: &mut Ui,
+    id: Id,
+    selected: &mut usize,
+    items: &[&str],
+    width: f32,
+) -> Response {
+    choice_dropdown(
+        ui,
+        &|ui| ui.id().with(id),
+        selected,
+        items,
+        width,
+        &|_| None,
+        true,
+    )
 }
 
 /// What every [`dropdown`] does: one for them all.
@@ -1011,6 +1030,7 @@ fn choice_dropdown(
     items: &[&str],
     width: f32,
     source: &dyn Fn(usize) -> Option<&'static str>,
+    columns: bool,
 ) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let current = items.get(*selected).copied().unwrap_or("");
@@ -1039,19 +1059,45 @@ fn choice_dropdown(
                         return;
                     }
                 }
-                for (i, item) in items.iter().enumerate() {
-                    if item.starts_with("(-") {
-                        ui.separator();
-                        continue;
-                    }
-                    let response = ui.selectable_label(i == *selected, *item);
-                    if let Some(class) = source(i) {
-                        crate::a11y::value_source(&response, class);
-                    }
-                    if response.clicked() {
-                        picked = Some(i);
-                    }
+                let split = columns.then(|| column_break(ui, items)).flatten();
+                // The scroll area's clip is fixed when it opens. Give it both columns.
+                if split.is_some() {
+                    ui.set_width(
+                        2.0 * dropdown_fit_width(ui, items).max(DROPDOWN_MENU_WIDTH)
+                            + ui.spacing().item_spacing.x,
+                    );
                 }
+                crate::native_menu::scroll_within_window(ui, |ui| {
+                    let mut draw = |ui: &mut Ui, range: std::ops::Range<usize>| {
+                        for i in range {
+                            let item = items[i];
+                            if item.starts_with("(-") {
+                                ui.separator();
+                                continue;
+                            }
+                            let response = ui.selectable_label(i == *selected, item);
+                            if let Some(class) = source(i) {
+                                crate::a11y::value_source(&response, class);
+                            }
+                            if response.clicked() {
+                                picked = Some(i);
+                            }
+                        }
+                    };
+                    if let Some(at) = split {
+                        ui.columns(2, |cols| {
+                            draw(&mut cols[0], 0..at);
+                            draw(&mut cols[1], at + 1..items.len());
+                        });
+                        ui.painter().vline(
+                            ui.min_rect().center().x,
+                            ui.min_rect().y_range(),
+                            ui.visuals().widgets.noninteractive.bg_stroke,
+                        );
+                    } else {
+                        draw(ui, 0..items.len());
+                    }
+                });
             });
         if let Some(i) = picked
             && i != *selected
@@ -1061,6 +1107,32 @@ fn choice_dropdown(
         }
         resp
     })
+}
+
+fn column_break(ui: &Ui, items: &[&str]) -> Option<usize> {
+    let style = ui.spacing();
+    let row = style
+        .interact_size
+        .y
+        .max(ui.text_style_height(&egui::TextStyle::Button))
+        + style.item_spacing.y;
+    let mut height = style.menu_margin.sum().y;
+    let mut breaks = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        if item.starts_with("(-") {
+            breaks.push((i, height));
+            height += style.item_spacing.y * 2.0 + 1.0;
+        } else {
+            height += row;
+        }
+    }
+    if height <= ui.ctx().content_rect().height() {
+        return None;
+    }
+    breaks
+        .into_iter()
+        .min_by_key(|(_, y)| (height - 2.0 * y).abs() as u32)
+        .map(|(i, _)| i)
 }
 
 /// Narrowest open dropdown menu.
@@ -1192,9 +1264,6 @@ pub fn list_dropdown<S: AsRef<str>>(
     long_dropdown(ui, id, current, selected, items, |_| true, width, label)
 }
 
-/// More items than this scroll.
-const LONG_MENU: usize = 24;
-
 /// [`list_dropdown`] of any length (it scrolls), its items greyed where not `enabled`.
 #[allow(clippy::too_many_arguments)]
 pub fn long_dropdown<S: AsRef<str>>(
@@ -1280,7 +1349,7 @@ fn line_menu(
         outcome => return list_choice(ui, outcome),
     }
     let mut picked = None;
-    let mut lines = |ui: &mut Ui| {
+    crate::native_menu::scroll_within_window(ui, |ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         for i in 0..items.count {
             let Some(text) = (items.text)(i) else {
@@ -1295,15 +1364,7 @@ fn line_menu(
                 picked = Some(i);
             }
         }
-    };
-    match items.count > LONG_MENU {
-        true => {
-            let room = ui.ctx().content_rect().height() * 0.6;
-            let area = egui::ScrollArea::vertical().max_height(room);
-            area.show(ui, lines);
-        }
-        false => lines(ui),
-    }
+    });
     picked
 }
 
@@ -1524,7 +1585,7 @@ pub fn workspace_bar(
                 pos2(x + text_w + GAP + MENU_W, rect.top() + 32.5),
             );
             ui.painter().rect_filled(ul, 1.0, color::TAB_ACTIVE);
-            egui::Popup::menu(&resp).show(|ui| {
+            crate::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
                 ui.set_min_width(220.0);
                 if ui
                     .button(crate::i18n::tr("Reset to Saved Layout"))
@@ -1561,8 +1622,8 @@ pub fn workspace_bar(
         color::TAB_INACTIVE
     };
     icons::paint(ui.painter(), r, Icon::ChevronDoubleRight, c);
-    egui::Popup::menu(&resp).show(|ui| {
-        for i in hidden {
+    crate::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
+        for &i in &hidden {
             if ui.button(crate::i18n::tr(names[i])).clicked() {
                 event = Some(WorkspaceEvent::Switch(i));
             }

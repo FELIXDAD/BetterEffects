@@ -6,6 +6,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("All Plug-ins", "全部插件"),
     ("Installed", "已安装"),
     ("Kinds", "种类"),
+    ("Submit a Plug-in", "提交插件"),
+    (
+        "Make your own effects, presets, templates and scripts, and put them into the market. The guide opens in the browser.",
+        "把你做的效果、预设、模板、脚本放进市场。指南在浏览器里打开。",
+    ),
     ("Effects", "效果"),
     ("Script Tools", "脚本工具"),
     ("Motion", "动画"),

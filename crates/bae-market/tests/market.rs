@@ -69,7 +69,7 @@ impl World {
         write(
             "bae-plugin.toml",
             &format!(
-                "schema_version = 1\n[plugin]\nid = \"{ID}\"\nversion = \"{version}\"\napi = \"1.0\"\nname = \"Dots\"\ndescription = \"Prints dots.\"\nauthors = [\"Somebody <a@example.com>\"]\nlicense = \"MIT\"\n[market]\ncategory = \"stylize\"\ntags = [\"print\"]\ncover = \"cover.png\"\nchanges = \"New in {version}.\"\n{more}\n"
+                "schema_version = 1\n[plugin]\nid = \"{ID}\"\nversion = \"{version}\"\napi = \"1.0\"\nname = \"Dots\"\ndescription = \"Prints dots.\"\nauthors = [\"Somebody <a@example.com>\"]\nlicense = \"MIT\"\n[market]\ncategory = \"stylize\"\ntags = [\"print\"]\nrepository = \"https://github.com/somebody/dots\"\ncover = \"cover.png\"\nchanges = \"New in {version}.\"\n{more}\n"
             ),
         );
         write(
@@ -89,6 +89,7 @@ impl World {
             &packed.file,
             None,
             true,
+            &[],
             &self.folder(),
             "2026-12-28",
         )
@@ -130,8 +131,8 @@ fn a_plug_in_is_listed_found_installed_and_updated() {
     let found = catalog.search("印刷", None);
     let listing = found[0];
     assert_eq!(
-        (listing.name.en.as_str(), listing.name.zh.as_deref()),
-        ("Dots", Some("网点"))
+        (listing.name.of("en"), listing.name.of("zh-CN")),
+        (Some("Dots"), Some("网点"))
     );
     // (The author's address is not on the page.)
     assert_eq!(listing.author.name, "Somebody");
@@ -158,7 +159,7 @@ fn a_plug_in_is_listed_found_installed_and_updated() {
     let versions = &catalog.get(ID).unwrap().versions;
     assert_eq!(versions.len(), 2, "the older one stays listed");
     let updates = world.market.updates(&catalog);
-    assert_eq!(updates[0].changes.en, "New in 1.1.0.");
+    assert_eq!(updates[0].changes.of("en"), Some("New in 1.1.0."));
     assert_eq!(
         world.install(),
         Ok(Done::Instead(semver::Version::new(1, 0, 0)))
@@ -399,7 +400,7 @@ fn harmful_ones_are_stopped_where_they_are() {
     );
     let catalog = world.market.look().unwrap();
     let stopped = world.market.withdraw(&catalog).unwrap();
-    assert_eq!(stopped[0].1.why.en, "It hangs.");
+    assert_eq!(stopped[0].1.why.of("en"), Some("It hangs."));
     assert!(!world.market.store.get(ID).unwrap().enabled);
     // It is said once.
     assert!(world.market.withdraw(&catalog).unwrap().is_empty());

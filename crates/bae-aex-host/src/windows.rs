@@ -27,7 +27,7 @@ static WAITING: Mutex<Vec<(u64, Waiting)>> = Mutex::new(Vec::new());
 static SHOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static CHANGED: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
-fn lock<T>(what: &'static Mutex<T>) -> MutexGuard<'static, T> {
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -59,6 +59,12 @@ pub fn unseen_owner() -> usize {
     0
 }
 
+/// A modeless editor in the calling runner still needs Windows messages.
+#[cfg(windows)]
+pub fn editor_open() -> bool {
+    bae_platform::unseen::window_of(std::process::id(), false, &[]).is_some()
+}
+
 /// Whether the user is to see the windows of the process that starts for `plugin` now.
 pub(crate) fn take_shown(plugin: &Path) -> bool {
     let mut shown = lock(&SHOWN);
@@ -77,9 +83,37 @@ pub(crate) enum Shows {
     AtOnce,
 }
 
+/// A live view of the window belonging to one user action. The worker
+/// watches the desktop, so painting Effect Controls never has to enumerate it.
+#[derive(Clone, Default)]
+pub struct Editor(std::sync::Arc<Mutex<Option<(u32, usize)>>>);
+
+impl Editor {
+    /// The runner has a visible top-level window for the current gesture.
+    pub fn is_open(&self) -> bool {
+        lock(&self.0).is_some()
+    }
+
+    /// Reactivate the same window on an explicit click, if it still exists.
+    pub fn focus(&self) {
+        #[cfg(windows)]
+        {
+            let current = *lock(&self.0);
+            if let Some((pid, id)) = current
+                && let Some(window) = bae_platform::unseen::window_of(pid, false, &[])
+                && window.id == id
+            {
+                bae_platform::unseen::bring_forward(pid, id);
+                bae_platform::unseen::keep_above_host(pid, id);
+            }
+        }
+    }
+}
+
 /// What a runner has open while BAE waits for its answer.
 #[derive(Default)]
 pub(crate) struct Open {
+    pub(crate) editor: Editor,
     #[cfg(windows)]
     looked: Option<Instant>,
     /// Since when it has which window open.
@@ -113,6 +147,7 @@ impl Open {
 
     /// The plug-in answered.
     pub(crate) fn answered(&mut self) {
+        *lock(&self.editor.0) = None;
         self.known
             .extend(self.since.take().map(|(_, window)| window));
         (self.looked, self.waits) = (None, None);
@@ -121,22 +156,33 @@ impl Open {
     /// Looks at what the process `pid` of `plugin` has open. Whether the user is to see it
     /// and does not: they said so, or as `shows` has it.
     pub(crate) fn look(&mut self, pid: u32, plugin: &Path, unseen: bool, shows: Shows) -> bool {
-        use bae_platform::unseen::{bring_forward, window_of};
+        use bae_platform::unseen::{bring_forward, is_in_front, window_of};
         let now = Instant::now();
         let lately = |t: Instant| now.duration_since(t) < Self::EVERY;
         if CHANGED.get().is_none() || self.looked.is_some_and(lately) {
             return false;
         }
         self.looked = Some(now);
-        let Some(window) = window_of(pid, unseen, &self.known) else {
+        // A modal editor may reuse the same HWND or ask BAE for data
+        // while it is open. Neither means the window has gone away.
+        let clicked = !unseen && matches!(shows, Shows::AtOnce);
+        let skip = if clicked { &[][..] } else { &self.known[..] };
+        let Some(window) = window_of(pid, unseen, skip) else {
+            *lock(&self.editor.0) = None;
             (self.since, self.waits) = (None, None);
             return false;
         };
-        let new = self.since.is_none();
+        // A splash screen can be replaced directly by the editor.
+        let new = self.since.is_none_or(|(_, id)| id != window.id);
         let since = self.since.map_or(now, |(since, _)| since);
         self.since = Some((since, window.id));
         if !unseen {
-            if new {
+            if clicked {
+                *lock(&self.editor.0) = Some((pid, window.id));
+            }
+            // (One that is in front already is not put there: BAE could not take the front back
+            // when the plug-in hangs, to ask about it.)
+            if new && !is_in_front(window.id) {
                 bring_forward(pid, window.id);
             }
             return false;

@@ -1336,7 +1336,7 @@ fn popup_items(
     width: f32,
 ) -> Option<usize> {
     let mut picked = None;
-    egui::Popup::menu(resp).id(id).width(width).show(|ui| {
+    bae_ui::native_menu::show_popup(egui::Popup::menu(resp).id(id).width(width), &mut |ui| {
         for (i, item) in items.iter().enumerate() {
             match item {
                 Some(text) => {

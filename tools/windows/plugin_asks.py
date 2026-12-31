@@ -81,7 +81,11 @@ def main():
     shutil.copy(a.plugin, os.path.join(plugins, "asks_first.aex"))
     picture = os.path.join(out, "picture.png")
     Image.new("RGB", (120, 90), (0, 160, 160)).save(picture)
-    os.environ.update(BAE_AEX_PLUGIN_PATH=plugins, BAE_AEX_ONLY_PLUGIN_PATH="1")
+    log = os.path.join(out, "plugin.txt")
+    for old in (log, os.path.splitext(log)[0] + ".editor"):
+        if os.path.exists(old):
+            os.remove(old)
+    os.environ.update(BAE_AEX_PLUGIN_PATH=plugins, BAE_AEX_ONLY_PLUGIN_PATH="1", BAE_TEST_ASKS=log)
     results = Results()
     add = results.add
     bae = Bae(os.path.abspath(a.exe), out, {"previews.cache_frames_when_idle": False}, "info")
@@ -127,6 +131,74 @@ def main():
         if box:
             bae.shot(what)
             d.hand.click(button(box[0], "OK"))
+
+    def said():
+        """What the plug-in wrote down: the process, and what."""
+        if not os.path.exists(log):
+            return []
+        with open(log, encoding="utf-8") as file:
+            return [line.split(" ", 1) for line in file.read().splitlines()]
+
+    def editor():
+        """Its control opens an editor when the button is let go."""
+        with open(os.path.splitext(log)[0] + ".editor", "w") as file:
+            file.write("opens")
+        d.ready(picked("Blue"))
+        at = until(bar, 20, None)
+        add(at, f"editor: the control is there: {at}")
+        if not at:
+            return
+        middle = (at[0] + at[2]) / 2, (at[1] + at[3]) / 2
+        d.hand.go(middle)
+        time.sleep(2)
+        add(not windows_called(NAME), "editor: it does not come before a click")
+        before = layers()
+
+        def opened(what):
+            began, lines = time.time(), len(said())
+            d.hand.click(middle)
+            box = until(lambda: windows_called(NAME), 60, None)
+            add(box, f"{what}: it comes, after {time.time() - began:.1f} s")
+            bae.shot(what)
+            if box:
+                add(until(lambda: U.GetForegroundWindow() == box[0], 10, None), f"{what}: it is in front")
+                # (Where nobody sees it, it was tried first.)
+                pid = said()[-1][0]
+                own = [w for p, w in said()[lines:] if p == pid]
+                add(own == ["press", "opens"], f"{what}: the plug-in had the whole press: {said()[lines:]}")
+            return box and (box[0], pid)
+
+        def answers(box, name, what):
+            d.hand.click(button(box, name))
+            add(until(lambda: not windows_called(NAME), 10, None), f"{what}: {name} closes it")
+            add(until(ours, 15, None), f"{what}: BAE has the keys again")
+
+        first = opened("editor")
+        if not first:
+            return
+        d.hand.click(middle)
+        time.sleep(1)
+        there = windows_called(NAME)
+        add(len(there) == 1 and U.GetForegroundWindow() == first[0],
+            f"editor: another click on the control brings it to the front: {len(there)}")
+        answers(first[0], "Cancel", "editor")
+        now = becomes(lambda s: s != before, 3)
+        add(now == before, f"editor: Cancel leaves all as it was: {now!r}")
+        nobody_asks("editor", 2)
+        second = opened("editor again")
+        if not second:
+            return
+        add(second[1] == first[1], "editor again: the plug-in was not started another time")
+        answers(second[0], "OK", "editor again")
+        want = before.replace(f"{EFFECT} 11", f"{EFFECT} 16")
+        now = becomes(lambda s: s == want)
+        add(now == want != before, f"editor again: OK changes the layer: {now!r}")
+        press("Ctrl+Z")
+        now = becomes(lambda s: s == before)
+        add(now == before, f"editor again: one Ctrl+Z takes it back: {now!r}")
+        press("Ctrl+Shift+Z")
+        now = becomes(lambda s: s == want)
+        add(now == want, f"editor again: redo: {now!r}")
 
     print("comps:", d.open(os.path.abspath(a.project)))
     bae.front()
@@ -199,6 +271,7 @@ def main():
         press("A")
         now = becomes(lambda s: s != before, 3)
         add(now == before, f"A in the Timeline: it is BAE's: {now!r}")
+        editor()
     add(bae.process.poll() is None, "BAE is there")
     results.end(bae)
 

@@ -8,6 +8,8 @@ use bae_interop_ae::aep::{self, OpenComps};
 use bae_model::{AE_ID, PrimPath, ProjectManifest, Stage, Time, Value};
 use bae_motion::query;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// `project.json` key of the saved view.
 pub const MANIFEST_KEY: &str = "view";
@@ -21,6 +23,9 @@ pub struct ViewState {
     /// The composition shown in the viewer and the Timeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active: Option<PrimPath>,
+    /// Project panel folders. Absent in older files, empty when all are open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_folders: Option<Arc<BTreeSet<PrimPath>>>,
 }
 
 /// One open composition.
@@ -68,6 +73,7 @@ impl ViewState {
         (!shown.is_empty()).then(|| Self {
             comps: shown,
             active: open.active.and_then(path),
+            closed_folders: None,
         })
     }
 

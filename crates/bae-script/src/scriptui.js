@@ -10,14 +10,35 @@
   // A source is PNG bytes in a string (as scripts embed their icons), a path or a
   // File. Each gets a number; a tree sends the sources the host has not had yet.
   var imageIds = new Map(), imageList = [], imagesSent = 0;
+  function readPng(path) {
+    if (typeof g.File !== "function" || !path) return null;
+    try {
+      var f = new g.File(path);
+      f.encoding = "BINARY";
+      if (!f.open("r")) return null;
+      var data = f.read();
+      f.close();
+      if (data.charCodeAt(0) === 0x89 && data.substr(1, 3) === "PNG") return data;
+    } catch (e) {}
+    return null;
+  }
+  function imagePath(s) {
+    if (typeof g.File !== "function") return s;
+    try { return new g.File(s).fsName; } catch (e) { return s; }
+  }
   function imageSource(v) {
-    if (typeof v === "object" && typeof v.fsName === "string") return { path: v.fsName };
+    if (v && typeof v === "object" && typeof v.fsName === "string") {
+      var fileBytes = readPng(v.fsName);
+      return fileBytes !== null ? { data: fileBytes } : { path: v.fsName };
+    }
     var s = String(v);
     if (s.charCodeAt(0) === 0x89 && s.substr(1, 3) === "PNG") return { data: s };
-    return { path: s };
+    var path = imagePath(s);
+    var pathBytes = readPng(path);
+    return pathBytes !== null ? { data: pathBytes } : { path: path };
   }
   function imageId(v) {
-    if (v === undefined || v === null) return null;
+    if (v === undefined || v === null || v === "") return null;
     var src = imageSource(v), key = src.data !== undefined ? "d" + src.data : "p" + src.path;
     if (!imageIds.has(key)) { imageIds.set(key, imageList.length); imageList.push(src); }
     return imageIds.get(key);
@@ -27,16 +48,18 @@
     this.disabled = disabled;
     this.pressed = pressed;
     this.rollover = rollover;
+    // Capture image bytes eagerly so temporary files removed right after
+    // `ScriptUI.newImage(file)` still display.
+    this._states = { normal: imageId(normal) };
+    if (disabled !== undefined && disabled !== null) this._states.disabled = imageId(disabled);
+    if (pressed !== undefined && pressed !== null) this._states.pressed = imageId(pressed);
+    if (rollover !== undefined && rollover !== null) this._states.rollover = imageId(rollover);
   }
   // The states of an `image`/`icon` value: a ScriptUI image, or one source.
   function imageStates(v) {
     if (v === undefined || v === null || v === "") return null;
-    var image = v instanceof ScriptUIImage ? v : new ScriptUIImage(v);
-    var states = { normal: imageId(image.normal) };
-    ["disabled", "pressed", "rollover"].forEach(function (k) {
-      if (image[k] !== undefined && image[k] !== null) states[k] = imageId(image[k]);
-    });
-    return states;
+    if (v instanceof ScriptUIImage) return v._states;
+    return { normal: imageId(v) };
   }
 
   // ---- graphics: the colors of a control ---------------------------------------
@@ -100,8 +123,8 @@
     return new Dimension(Math.round(width > 0 ? Math.min(w, width) : w), Math.round(16 * size * lines(text, width > 0 ? width / size : Infinity)));
   };
   ScriptUIGraphics.prototype.drawImage = function (image, x, y, width, height) {
-    var normal = image instanceof ScriptUIImage ? image.normal : image;
-    draws(this, { image: imageId(normal), at: [Number(x) || 0, Number(y) || 0], size: width > 0 && height > 0 ? [Number(width), Number(height)] : null });
+    var id = image instanceof ScriptUIImage ? image._states.normal : imageId(image);
+    draws(this, { image: id, at: [Number(x) || 0, Number(y) || 0], size: width > 0 && height > 0 ? [Number(width), Number(height)] : null });
   };
   ScriptUIGraphics.prototype.drawOSControl = function () { draws(this, { os: true }); };
   ScriptUIGraphics.prototype.drawFocusRing = function () {};
@@ -178,6 +201,13 @@
       get: function () { return this["_" + name]; },
       set: function (v) { this["_" + name] = dimension(v); }
     });
+  });
+  Object.defineProperty(Control.prototype, "image", {
+    get: function () { return this._image; },
+    set: function (v) {
+      this._image = v;
+      this._icon = imageStates(v);
+    }
   });
   Object.defineProperty(Control.prototype, "icon", {
     get: function () { return this.image; },
@@ -344,44 +374,141 @@
   // A named child has a type before its braces: "go: Button {text:'Go'}".
   function resource(parent, source) {
     var at = 0;
-    function take(re) {
-      var m = re.exec(source.slice(at));
-      if (!m) return null;
-      at += m[0].length;
-      return m[1];
+    function scan(re) {
+      var match = re.exec(source.slice(at));
+      if (match) at += match[0].length;
+      return match && match[0];
     }
-    function need(re) {
-      var value = take(re);
-      if (value === null) throw new Error("invalid ScriptUI resource at " + at);
-      return value;
+    function space() {
+      scan(/^(?:\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)*/);
+    }
+    function take(c) {
+      space();
+      if (source[at] !== c) return false;
+      at++;
+      return true;
+    }
+    function fail() { throw new Error("invalid ScriptUI resource at " + at); }
+    function string() {
+      var end = source[at++], text = "";
+      while (at < source.length) {
+        var c = source[at++];
+        if (c === end) return text;
+        if (c !== "\\") { text += c; continue; }
+        c = source[at++];
+        if (c === "\n") continue;
+        if (c === "\r") { if (source[at] === "\n") at++; continue; }
+        if (c === "u" || c === "x") {
+          var n = c === "u" ? 4 : 2, hex = source.substr(at, n);
+          if (hex.length !== n || !/^[\da-f]+$/i.test(hex)) fail();
+          text += String.fromCharCode(parseInt(hex, 16));
+          at += n;
+        } else {
+          var k = "nrtbfv0".indexOf(c);
+          text += k < 0 ? c : "\n\r\t\b\f\v\0"[k];
+        }
+      }
+      fail();
+    }
+    function quoted() { return source[at] === "'" || source[at] === '"'; }
+    function word(asValue) {
+      var token = scan(asValue ? /^[$\w\u0080-\uffff][$.\w\u0080-\uffff-]*/ : /^[$\w\u0080-\uffff]+/);
+      if (!token) fail();
+      return token;
+    }
+    function key() {
+      space();
+      var k = quoted() ? string() : word();
+      if (!take(":")) fail();
+      return k;
+    }
+    function nextKey() {
+      var save = at;
+      try { key(); return true; }
+      catch (_) { return false; }
+      finally { at = save; }
+    }
+    function warn(name, start) {
+      __lib.host("log", {text: "ScriptUI: skipped field " + name + " at " + start});
+    }
+    // Leave the next property or closing brace to the object parser.
+    // Commas inside unsupported calls, arrays or strings are not separators.
+    function skipField(start) {
+      at = start;
+      var level = 0;
+      while (at < source.length) {
+        var before = at;
+        space();
+        var c = source[at];
+        if (!level && (c === "}" || c === "," || (at > before && nextKey()))) return;
+        if (quoted()) {
+          var quote = source[at++];
+          while (at < source.length) {
+            var ch = source[at++];
+            if (ch === quote) break;
+            if (ch === "\\") at++;
+          }
+          continue;
+        }
+        if (c === "(" || c === "[" || c === "{") level++;
+        if (c === ")" || c === "]" || c === "}") level = Math.max(0, level - 1);
+        at++;
+      }
+    }
+    function object(depth, kind) {
+      var fields = Object.create(null);
+      while (!take("}")) {
+        var name = key(), start = at;
+        try {
+          var v = value(depth + 1);
+          space();
+          if (source[at] !== "}" && source[at] !== "," && !nextKey()) fail();
+          fields[name] = v;
+        } catch (e) {
+          if (e instanceof RangeError) throw e;
+          warn(name, start);
+          skipField(start);
+        }
+        take(",");
+      }
+      if (!kind && typeof fields.type === "string" &&
+          (CONTROLS.test(fields.type.toLowerCase()) || (!depth && /^(dialog|palette|window)$/i.test(fields.type)))) {
+        kind = fields.type;
+        delete fields.type;
+      }
+      return kind ? {kind: kind, fields: fields} : fields;
     }
     function value(depth) {
-      if (depth > 64) throw new Error("ScriptUI resource nested too deeply");
-      var quoted = take(/^\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/);
-      if (quoted !== null) return quoted.slice(1, -1).replace(/\\(.)/g, function (_, c) {
-        return c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c;
-      });
-      if (take(/^\s*(\[)/)) {
+      if (depth > 64) throw new RangeError("ScriptUI resource nested too deeply");
+      space();
+      if (quoted()) {
+        var text = string();
+        while (take("+")) {
+          space();
+          if (!quoted()) fail();
+          text += string();
+        }
+        return text;
+      }
+      if (take("[")) {
         var list = [];
-        while (!take(/^\s*(\])/)) {
+        while (!take("]")) {
           list.push(value(depth + 1));
-          take(/^\s*(,)/);
+          take(",");
         }
         return list;
       }
-      var token = take(/^\s*([$\w.-]+)/);
-      if (!take(/^\s*(\{)/)) {
-        if (token === null) throw new Error("expected a ScriptUI value at " + at);
-        if (token === "true" || token === "false") return token === "true";
-        return isNaN(Number(token)) ? token : Number(token);
+      if (take("{")) return object(depth, null);
+      var raw = scan(/^[+-]?(?:0[xX][\da-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/);
+      if (raw) {
+        return (raw[0] === "-" ? -1 : 1) * Number(raw.replace(/^[+-]/, ""));
       }
-      var fields = Object.create(null);
-      while (!take(/^\s*(\})/)) {
-        var key = need(/^\s*([$\w]+)\s*:/);
-        fields[key] = value(depth + 1);
-        take(/^\s*(,)/);
-      }
-      return token ? {kind: token, fields: fields} : fields;
+      var token = word(true);
+      if (take("{")) return object(depth, token);
+      if (token === "true" || token === "false") return token === "true";
+      if (token === "undefined") return undefined;
+      if (token === "null") return null;
+      return token;
     }
     function build(owner, spec) {
       var fields = spec.fields;
@@ -390,14 +517,20 @@
       Object.keys(fields).forEach(function (key) {
         var v = fields[key];
         if (key === "__proto__") return;
-        if (v && v.kind && v.fields) c[key] = build(c, v);
-        else if (key === "items" && Array.isArray(v)) v.forEach(function (text) { c.add("item", text); });
+        if (v && v.kind && v.fields) {
+          if (typeof v.kind !== "string" || !CONTROLS.test(v.kind.toLowerCase())) {
+            warn(key, at);
+            return;
+          }
+          c[key] = build(c, v);
+        } else if (key === "items" && Array.isArray(v)) v.forEach(function (text) { c.add("item", text); });
         else if (key !== "properties" && key !== "text" && key !== "bounds") c[key] = v;
       });
       return c;
     }
     var spec = value(0);
-    if (!spec || !spec.kind || /\S/.test(source.slice(at))) throw new Error("invalid ScriptUI resource");
+    space();
+    if (!spec || !spec.kind || at !== source.length) fail();
     return build(parent, spec);
   }
 
@@ -781,7 +914,7 @@
         : selection && items.indexOf(selection),
       multiline: !!props.multiline, readonly: !!props.readonly, password: !!props.noecho,
       translate: !!node._translate,
-      icon: imageStates(node.image), tip: String(node.helpTip || ""),
+      icon: node._icon || null, tip: String(node.helpTip || ""),
       size: box && [box[2], box[3]], at: box && [box[0] || 0, box[1] || 0],
       resizes: node.type === "panel" ? !node.parent : !!(props.resizeable || props.resizable),
       border: node.type === "panel" && !!node.parent && props.borderStyle !== "none",

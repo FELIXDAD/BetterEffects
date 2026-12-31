@@ -2,11 +2,49 @@
 //! `.spi1d` and `.spi3d` (Sony Pictures Imageworks).
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::ColorError;
 use crate::lut::{Interpolation, Lut1d, Lut3d};
 use crate::transform::{ColorOp, ColorTransform};
+
+struct CameraLut {
+    name: &'static str,
+    read: fn(&str) -> Option<Vec<u8>>,
+    data: OnceLock<Option<Vec<u8>>>,
+}
+
+static CAMERA: OnceLock<Vec<CameraLut>> = OnceLock::new();
+
+/// Only the fixed Input LUT menu is eligible for local lookup. Neither
+/// project-supplied paths nor arbitrary names can enter this cache.
+pub fn register_camera_luts(names: &'static [&'static str], read: fn(&str) -> Option<Vec<u8>>) {
+    CAMERA.get_or_init(|| {
+        names
+            .iter()
+            .map(|&name| CameraLut {
+                name,
+                read,
+                data: OnceLock::new(),
+            })
+            .collect()
+    });
+}
+
+fn camera(name: &str) -> Option<&'static CameraLut> {
+    CAMERA.get()?.iter().find(|lut| lut.name == name)
+}
+
+/// Called on import or render. The bytes stay local, outside the project.
+pub fn camera_lut(name: &str) -> Option<&'static [u8]> {
+    let lut = camera(name)?;
+    lut.data.get_or_init(|| (lut.read)(lut.name)).as_deref()
+}
+
+/// For the controls. Never read or wait for a file on the UI thread.
+pub fn camera_lut_missing(name: &str) -> bool {
+    camera(name).is_none_or(|lut| lut.data.get().is_some_and(Option::is_none))
+}
 
 fn perr(file: &str, line: usize, msg: impl Into<String>) -> ColorError {
     ColorError::Parse {

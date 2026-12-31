@@ -130,7 +130,8 @@ fn composite(@builtin(global_invocation_id) tid: vec3u) {
                 result = vec4f(fg.rgb + back.rgb, result.a);
             }
             case 4u: {
-                result.a = 1.;
+                // Black Matte keeps the normal particles' coverage on clear pixels.
+                result = vec4f(vec3f(0.), fg.a) + back * (1.-fg.a);
             }
             case 5u: {
                 result = vec4f(fg.rgb * (1.-back.a) + back.rgb * (1.-fg.a) + max(fg.rgb * back.a, back.rgb * fg.a), result.a);

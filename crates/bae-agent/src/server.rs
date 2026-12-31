@@ -1510,7 +1510,7 @@ fn attribute_evaluate(
 }
 
 /// `selection.get`: times as frames of the selected comp.
-fn selection_json(stage: &Stage, s: &crate::workspace::Selection) -> Json {
+pub fn selection_json(stage: &Stage, s: &crate::workspace::Selection) -> Json {
     let rate = s
         .comp
         .as_ref()

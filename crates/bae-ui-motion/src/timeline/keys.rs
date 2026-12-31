@@ -110,11 +110,36 @@ pub(crate) fn clicked_set(selected: &[KeyRef], clicked: &KeyRef) -> Vec<KeyRef> 
     }
 }
 
+/// Group once at mouse-down. Keep both selection order (for the command)
+/// and first occurrence order of properties (for the preview).
+#[derive(Debug)]
+pub(super) struct KeySelection {
+    all: Vec<KeyRef>,
+    groups: Vec<Vec<usize>>,
+}
+
+impl KeySelection {
+    fn new(all: Vec<KeyRef>) -> Self {
+        let mut indices = HashMap::new();
+        let mut groups = Vec::new();
+        for (i, key) in all.iter().enumerate() {
+            let group = indices
+                .entry((&key.path, key.attr.as_str()))
+                .or_insert_with(|| {
+                    groups.push(Vec::new());
+                    groups.len() - 1
+                });
+            groups[*group].push(i);
+        }
+        Self { all, groups }
+    }
+}
+
 /// Where the dragged keyframes are this frame (computed before the rows draw, so
 /// the preview and the release use the same numbers).
 #[derive(Clone, Debug)]
 pub(super) struct KeyPlan {
-    pub(super) keys: Vec<KeyRef>,
+    keys: Arc<KeySelection>,
     /// Comp-time offset of the grabbed keyframe: whole frames, or onto the snap target.
     pub(super) delta: Time,
     /// Alt-drag: every keyframe goes to `anchor + (t - anchor) * factor` (comp time).
@@ -142,22 +167,18 @@ impl KeyPlan {
     /// preview (#593).
     pub(super) fn preview(&self, stage: &Stage) -> Vec<bae_anim::AttrOverride> {
         let mut out: Vec<bae_anim::AttrOverride> = Vec::new();
-        let mut groups: Vec<(&PrimPath, &str)> = Vec::new();
-        for k in &self.keys {
-            if !groups.iter().any(|(p, a)| *p == &k.path && *a == k.attr) {
-                groups.push((&k.path, &k.attr));
-            }
-        }
-        for (path, attr) in groups {
+        for group in &self.keys.groups {
+            let first = &self.keys.all[group[0]];
+            let (path, attr) = (&first.path, first.attr.as_str());
             let Some(spec) = query::attr_spec(stage, path, attr) else {
                 continue;
             };
-            let edits: Vec<KeyEdit> = self
-                .keys
+            let timing = query::key_timing(stage, path);
+            let edits: Vec<KeyEdit> = group
                 .iter()
-                .filter(|k| k.path == *path && k.attr == attr)
-                .filter_map(|k| {
-                    let nt = self.key_time(stage, k);
+                .filter_map(|&i| {
+                    let k = &self.keys.all[i];
+                    let nt = timing.layer_time(self.map(timing.comp_time(k.time)));
                     (nt != k.time).then(|| {
                         let mut e = KeyEdit::new(k.clone());
                         e.time = Some(nt);
@@ -256,7 +277,7 @@ impl TimelinePanel {
             own.map(|k| k.time).collect()
         };
         let selected_times = own(&session.lock().selected_keys);
-        let moving = self.key_plan.as_ref().map(|p| own(&p.keys));
+        let moving = self.key_plan.as_ref().map(|p| own(&p.keys.all));
         // Keyframes of a locked layer cannot be selected or moved (AE).
         let locked = query::locked_layer_of(stage, path).is_some();
         let timing = query::key_timing(stage, path);
@@ -398,25 +419,20 @@ impl TimelinePanel {
                     session.lock().set_time(info, ct);
                 }
             }
-            // The drag starts where the button went down (egui reports it a few
-            // points later), so the keyframes stay under the pointer.
+            if !locked
+                && resp.is_pointer_button_down_on()
+                && ui.input(|i| i.pointer.primary_pressed())
+            {
+                self.pressed_key = Some((id, kr.clone(), stage.revision()));
+            }
+            // Press and motion may also arrive together, without a preceding frame.
             if resp.drag_started_by(egui::PointerButton::Primary)
+                && self.drag.is_none()
                 && let Some(pos) = ui
                     .input(|i| i.pointer.press_origin())
                     .or(resp.interact_pointer_pos())
             {
-                // AE decides at mouse-down: Alt pressed later still moves.
-                let alt = self.press_mods.alt;
-                let mut s = session.lock();
-                if !s.selected_keys.contains(&kr) {
-                    s.selected_keys = vec![kr.clone()];
-                }
-                self.drag = Some(Drag::Keys {
-                    origin: pos.x,
-                    keys: s.selected_keys.clone(),
-                    grabbed: kr.clone(),
-                    scale: alt,
-                });
+                self.begin_keys(session, kr.clone(), pos.x);
             }
             crate::common::context_menu(&resp, &mut |ui| {
                 if !session.lock().selected_keys.contains(&kr) {
@@ -425,6 +441,38 @@ impl TimelinePanel {
                 menus::key_menu(ui, cx, session, &kr);
             });
         }
+    }
+
+    pub(super) fn start_key_drag(&mut self, ui: &Ui, stage: &Stage, session: &SharedSession) {
+        if self.pressed_key.is_none() {
+            return;
+        }
+        if ui.input(|i| !i.pointer.primary_down() || i.pointer.primary_pressed()) {
+            self.pressed_key = None;
+        } else if let Some(started) = ui.ctx().drag_started_id()
+            && let Some((id, key, revision)) = self.pressed_key.take()
+            && id == started
+            && revision == stage.revision()
+            && self.drag.is_none()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        {
+            self.begin_keys(session, key, origin.x);
+        }
+    }
+
+    fn begin_keys(&mut self, session: &SharedSession, grabbed: KeyRef, origin: f32) {
+        let mut s = session.lock();
+        if !s.selected_keys.contains(&grabbed) {
+            s.selected_keys = vec![grabbed.clone()];
+        }
+        // AE decides at mouse-down: Alt pressed later still moves.
+        self.drag = Some(Drag::Keys {
+            origin,
+            keys: Arc::new(KeySelection::new(s.selected_keys.clone())),
+            grabbed,
+            scale: self.press_mods.alt,
+        });
+        self.pressed_key = None;
     }
 
     /// Where the keyframe drag puts the keyframes with the pointer at `pointer_x`
@@ -458,7 +506,7 @@ impl TimelinePanel {
         let mut delta = Time((raw.0 as f64 / frame.0 as f64).round() as i64 * frame.0);
         let mut snap_x = None;
         if shift {
-            let dragged: HashSet<&KeyRef> = keys.iter().collect();
+            let dragged: HashSet<&KeyRef> = keys.all.iter().collect();
             let mut targets = vec![
                 now,
                 Time::ZERO,
@@ -482,6 +530,7 @@ impl TimelinePanel {
         let mut factor = None;
         if *scale {
             let times: Vec<Time> = keys
+                .all
                 .iter()
                 .map(|k| query::to_comp_time(stage, &k.path, k.time))
                 .collect();
@@ -517,12 +566,13 @@ impl TimelinePanel {
         plan: &KeyPlan,
     ) {
         let stage = cx.stage;
-        let Some(first) = plan.keys.first() else {
+        let Some(first) = plan.keys.all.first() else {
             return;
         };
         let moved: Vec<KeyRef> = if plan.scale.is_some() {
             let edits: Vec<KeyEdit> = plan
                 .keys
+                .all
                 .iter()
                 .filter_map(|k| {
                     let nt = plan.key_time(stage, k);
@@ -538,6 +588,7 @@ impl TimelinePanel {
             }
             cx.invoke_with("key.edit", json!({ "edits": edits }));
             plan.keys
+                .all
                 .iter()
                 .map(|k| KeyRef::new(k.path.clone(), k.attr.clone(), plan.key_time(stage, k)))
                 .collect()
@@ -550,8 +601,9 @@ impl TimelinePanel {
             if kd == Time::ZERO {
                 return;
             }
-            cx.invoke_with("key.move", json!({"keys": plan.keys, "delta": kd}));
+            cx.invoke_with("key.move", json!({"keys": plan.keys.all, "delta": kd}));
             plan.keys
+                .all
                 .iter()
                 .map(|k| KeyRef::new(k.path.clone(), k.attr.clone(), k.time + kd))
                 .collect()

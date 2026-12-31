@@ -19,6 +19,9 @@
   "license": "Apache-2.0",
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/text-motion",
   "category": "text",
+  "shelves": [
+    "preset/text"
+  ],
   "tags": [
     "text",
     "typewriter",

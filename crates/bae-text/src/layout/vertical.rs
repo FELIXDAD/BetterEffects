@@ -150,7 +150,7 @@ pub(super) fn compose(layout: &mut TextLayout, doc: &TextDocument) {
                 }
                 far.max(y + group[k].advance - group[k].trailing)
             });
-            let alignment = Justification::from_token(&paragraph.justification);
+            let alignment = Justification::from_token(paragraph.alignment());
             let width = if end == cells.len() && alignment.simple() != Justification::Left {
                 width + ink_end.map_or(0., |k| column_kern(layout, doc, &metrics, group, k))
             } else {

@@ -1146,9 +1146,17 @@ impl FootageColor {
             };
             linear_light = bae_color::LinearLight::Off;
         }
+        let mut interpretation =
+            bae_color::Interpretation::from_footage_attr(&space).with_linear_light(linear_light);
+        if view
+            .as_ref()
+            .and_then(|v| v.value("preserve_rgb").and_then(Value::as_bool))
+            == Some(true)
+        {
+            interpretation = interpretation.preserving_rgb();
+        }
         Arc::new(FootageColor {
-            interpretation: bae_color::Interpretation::from_footage_attr(&space)
-                .with_linear_light(linear_light),
+            interpretation,
             working,
             alpha,
             invert_alpha,

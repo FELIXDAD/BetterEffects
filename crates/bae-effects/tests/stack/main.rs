@@ -690,3 +690,59 @@ fn every_builtin_applies_animates_renders_and_undoes() {
         );
     }
 }
+
+#[test]
+fn unmult_white_background_in_a_saved_project_keeps_the_picture() {
+    use bae_model::{Keyframe, Value};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let layer = fx.solid(&comp, [0.75, 0.5, 0.25], [64, 32]);
+    let white = |fx: &mut Fx, layer: &PrimPath| {
+        let path = fx.apply(layer, "ADBE Unmult");
+        fx.param(&path, 30, json!(Value::Int(2)));
+        path
+    };
+    let effect = white(&mut fx, &layer);
+    let other = fx.comp();
+    let plate = fx.solid(&other, [0.5; 3], [64, 32]);
+    let custom = white(&mut fx, &plate);
+    fx.param(&custom, 31, json!(Value::Float(0.25)));
+    let keyed = white(&mut fx, &plate);
+    fx.run(
+        "key.set",
+        json!({"path":keyed, "attr":"param:0031", "time":0, "keyframe":Keyframe::linear(0.)}),
+    );
+    let expressed = white(&mut fx, &plate);
+    fx.run(
+        "attr.set_expression",
+        json!({"path":expressed, "attr":"param:0030", "source":"2"}),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unmult.bae");
+    let mut project = Project::from_stage(std::mem::take(&mut fx.stage));
+    project.save_as(&path).unwrap();
+    for _ in 0..2 {
+        project = Project::open(&path).unwrap();
+        let level = |path| {
+            project
+                .stage
+                .prim(path)
+                .unwrap()
+                .value("param:0031")
+                .cloned()
+        };
+        assert_eq!(level(&effect), Some(Value::Float(1.)));
+        assert_eq!(level(&custom), Some(Value::Float(0.25)));
+        assert_eq!(level(&keyed), Some(Value::Float(0.)));
+        assert_eq!(level(&expressed), Some(Value::Float(0.)));
+        project.save().unwrap();
+    }
+    fx.stage = project.stage;
+    // The old white matte left a half, a quarter and zero after subtracting
+    // the common white contribution, with three quarters coverage.
+    if let Some(pixel) = fx.pixel(&comp, 32, 16) {
+        for (got, expected) in pixel.into_iter().zip([170, 85, 0, 191]) {
+            assert!(got.abs_diff(expected) <= 2, "{pixel:?}");
+        }
+    }
+}

@@ -21,7 +21,7 @@ use bae_ui::color_picker::{self, ColorEdit};
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::{self, color};
 use bae_ui::{Keymap, PanelContext, Toolbar, tr, widgets};
-use egui::{Align2, Color32, Id, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde_json::json;
 
 use super::{
@@ -67,19 +67,11 @@ fn shortcut_text(keymap: &Keymap, group: Group) -> Option<String> {
     keymap.chords_for(action).next().map(|c| c.display())
 }
 
-#[derive(Default)]
-struct ViewState {
-    /// Group whose flyout is open.
-    flyout: Option<Group>,
-    /// It was opened by pressing and holding the button: the release is not a
-    /// click that closes it.
-    by_hold: bool,
-}
-
 /// The AE toolbar. Holds the [`SharedTools`] resource it was registered with.
 pub struct AeToolbar {
     tools: SharedTools,
-    view: Mutex<ViewState>,
+    /// Button whose long press opened a menu and has not yet been released.
+    held: Mutex<Option<Group>>,
     /// What the options bar shows about the selected layers, for the stage
     /// revision and selection it was worked out for: not looked up again
     /// every frame (with hundreds of layers selected that took a
@@ -102,13 +94,9 @@ impl AeToolbar {
     pub fn new(tools: SharedTools) -> Self {
         AeToolbar {
             tools,
-            view: Mutex::new(ViewState::default()),
+            held: Mutex::new(None),
             selection: Mutex::new(None),
         }
-    }
-
-    fn view(&self) -> std::sync::MutexGuard<'_, ViewState> {
-        self.view.lock().unwrap()
     }
 
     /// The selected layers' paint and whether one is 3D, worked out again
@@ -158,12 +146,14 @@ impl Toolbar for AeToolbar {
         // AE 26: 25 pt per tool, 7 more around each separator (after Home
         // and between the groups of tools).
         ui.spacing_mut().item_spacing.x = 1.0;
-        // Home (AE's Home screen): not available yet.
-        ui.add_enabled_ui(false, |ui| {
-            icons::button(ui, Icon::Home, BUTTON, false)
-                .labeled(egui::WidgetType::Button, tr("Home"))
-                .on_disabled_hover_text(tr("Home"));
-        });
+        let home = tr("Home Screen");
+        if icons::button(ui, Icon::Home, BUTTON, false)
+            .labeled(egui::WidgetType::Button, home)
+            .on_hover_text(home)
+            .clicked()
+        {
+            cx.invoke("app.home");
+        }
         let divider = |ui: &mut Ui, gap: f32| {
             ui.add_space(gap);
             separator(ui, ui.cursor().left() - gap / 2.0 - 1.5);
@@ -259,17 +249,19 @@ impl AeToolbar {
             open_flyout = held || resp.secondary_clicked() || on_triangle;
         }
         if open_flyout {
-            let mut v = self.view();
-            v.flyout = Some(group);
-            v.by_hold = resp.is_pointer_button_down_on();
+            *self.held.lock().unwrap() = resp.is_pointer_button_down_on().then_some(group);
             egui::Popup::open_id(ui.ctx(), flyout_id);
         }
         let flyout_open = egui::Popup::is_id_open(ui.ctx(), flyout_id);
+        // A drag or a long wait can make the release cease to be a click.
+        let released_hold = flyout_open
+            && ui.input(|i| i.pointer.primary_released())
+            && self.held.lock().unwrap().take() == Some(group);
         if resp.clicked() && !open_flyout {
             if flyout_open {
                 // A click on the button closes its open flyout, except the
                 // release of the press that opened it.
-                if !std::mem::take(&mut self.view().by_hold) {
+                if !released_hold {
                     egui::Popup::close_id(ui.ctx(), flyout_id);
                 }
             } else {
@@ -301,34 +293,26 @@ impl AeToolbar {
                     ui.set_min_width(220.0);
                     let key = shortcut_text(keymap, group).unwrap_or_default();
                     for &tool in group.members() {
-                        let r = flyout_row(ui, tool, tool == shown, &key);
-                        // Click a row, or press the button, move here and release.
-                        let released_here = r.contains_pointer()
-                            && ui.input(|i| i.pointer.primary_released());
-                        if r.clicked() || released_here {
+                        if flyout_row(ui, tool, tool == shown, &key) {
                             picked = Some(tool);
                         }
                     }
                 });
             let popup_rect = shown_popup.map(|r| r.response.rect);
-            let (clicked_at, escape) = ui.input(|i| {
-                (
-                    i.pointer
-                        .any_click()
-                        .then(|| i.pointer.interact_pos())
-                        .flatten(),
-                    i.key_pressed(egui::Key::Escape),
-                )
-            });
-            let outside = clicked_at.is_some_and(|p| {
-                !resp.rect.contains(p) && !popup_rect.is_some_and(|r| r.contains(p))
+            let dismiss = ui.input(|i| {
+                let p = &i.pointer;
+                i.key_pressed(egui::Key::Escape)
+                    || (released_hold && p.is_decidedly_dragging())
+                    || (released_hold || p.any_click())
+                        && p.interact_pos().is_some_and(|at| {
+                            !resp.rect.contains(at) && !popup_rect.is_some_and(|r| r.contains(at))
+                        })
             });
             if let Some(tool) = picked {
                 self.tools.lock().set(tool);
             }
-            if picked.is_some() || outside || escape {
+            if picked.is_some() || dismiss {
                 egui::Popup::close_id(ui.ctx(), flyout_id);
-                self.view().flyout = None;
             }
         }
     }
@@ -760,12 +744,18 @@ fn small(text: &str) -> egui::RichText {
         .color(color::TEXT)
 }
 
-fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> Response {
+fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> bool {
     let w = ui.available_width().max(200.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
     let resp = resp.labeled_toggle(egui::WidgetType::RadioButton, tr(tool.name()), current);
     let p = ui.painter();
-    if resp.hovered() {
+    // The toolbar still owns the press. Hit-test this frame’s popup geometry
+    // directly, including when a move and release arrive in the same frame.
+    let (over, released) = ui.input(|i| {
+        let over = i.pointer.interact_pos().is_some_and(|at| rect.contains(at));
+        (over, i.pointer.primary_released())
+    });
+    if over {
         p.rect_filled(rect, 2.0, color::ACCENT_DIM);
     }
     if current {
@@ -795,7 +785,7 @@ fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> Response {
         theme::body(),
         color::TEXT_DIM,
     );
-    resp
+    resp.clicked() || (over && released)
 }
 
 /// A toolbar separator whose left edge is at `x`: 2 × 22 pt, centered on

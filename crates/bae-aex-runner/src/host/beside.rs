@@ -63,6 +63,7 @@ fn told(caller: &FrameCall, place: u32) -> Option<(&BesideEffect, FrameContext)>
         comp: caller.comp_info.clone(),
         kept: effect.kept.clone(),
         place: Some(place),
+        queue_rendering: caller.queue_rendering,
         beside: caller.beside.clone(),
         ..FrameContext::default()
     };

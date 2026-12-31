@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use bae_media::small::Small;
 use bae_media::{AlphaMode, MediaLibrary, OpenOptions, SampleType};
 use bae_model::{Change, PrimPath, Stage, Time, Value};
 use bae_motion::query;
@@ -56,14 +57,14 @@ impl<J, R> Default for Latest<J, R> {
 
 impl<J, R> Latest<J, R> {
     /// Wants `job` and nothing that was asked for before; its number.
-    fn ask(&self, job: J) -> u64 {
+    pub(super) fn ask(&self, job: J) -> u64 {
         let number = self.forget();
         *self.next.lock().unwrap() = Some((number, job));
         number
     }
 
     /// Wants nothing any more.
-    fn forget(&self) -> u64 {
+    pub(super) fn forget(&self) -> u64 {
         *self.next.lock().unwrap() = None;
         self.newest.fetch_add(1, Ordering::AcqRel) + 1
     }
@@ -106,6 +107,135 @@ pub(crate) struct Job {
     /// At least so many pixels.
     size: [u32; 2],
     ctx: Context,
+}
+
+impl Job {
+    /// `None`: what it is made with is not there yet.
+    pub(super) fn new(
+        ctx: &Context,
+        cx: &PanelContext<'_>,
+        item: &PrimPath,
+        files: &crate::footage_status::Snapshot,
+        size: [u32; 2],
+        drawn: bool,
+    ) -> Option<Self> {
+        Some(Self {
+            item: item.clone(),
+            stage: cx.stage.snapshot_reader(),
+            files: files.files.clone(),
+            library: crate::media_library::shared(cx.resources)?,
+            renderer: match drawn {
+                true => Some(crate::vision_bake::renderer(cx).ok()?),
+                false => None,
+            },
+            sources: cx.resources.get::<PreviewSources>().cloned(),
+            effects: cx.resources.get::<PreviewEffects>().cloned(),
+            size,
+            ctx: ctx.clone(),
+        })
+    }
+}
+
+/// The picture of a composition for the icon view: one of `store` where nothing in it is another
+/// since, else drawn. `None`: not now. What it shows comes with it.
+pub(super) fn comp(
+    job: Job,
+    stamps: &HashMap<PathBuf, crate::footage_status::Stamp>,
+    store: Option<&super::store::Store>,
+    wanted: &dyn Fn() -> bool,
+) -> Option<(Option<Small>, HashSet<PrimPath>)> {
+    if !wanted() {
+        return None;
+    }
+    let stage = (job.stage)().ok()?;
+    if !wanted() {
+        return None;
+    }
+    let of = shown_in(&stage, &job.item);
+    if of
+        .iter()
+        .filter_map(|i| job.files.get(i))
+        .any(|f| super::is_away(f))
+    {
+        return Some((None, of));
+    }
+    let key = contents(&stage, &of, &job.files, stamps);
+    if let Some(small) = store.and_then(|store| store.get(key)) {
+        return Some((Some(small), of));
+    }
+    if !wanted() {
+        return None;
+    }
+    let renderer = job.renderer?;
+    let mut renderer = renderer.try_lock().ok()?;
+    if let Some(sources) = &job.sources {
+        for source in sources.0.snapshot().iter() {
+            renderer.providers_mut().register(source.item().clone());
+        }
+    }
+    if let Some(effects) = &job.effects {
+        renderer.sync_effects(&effects.0);
+    }
+    let mut evaluator = AnimEvaluator::new(None).with_purpose(RenderPurpose::Preview);
+    evaluator.set_preview_files(job.files.clone());
+    let drawn = frame(
+        &mut renderer,
+        &mut evaluator,
+        &stage,
+        &job.item,
+        job.size,
+        wanted,
+    );
+    drop(renderer);
+    let small = match drawn {
+        Ok(image) => {
+            let small = Small {
+                size: image.size.map(|side| side as u32),
+                rgba: image.pixels.iter().flat_map(|p| p.to_array()).collect(),
+            };
+            small.inside(job.size)
+        }
+        Err(None) => return None,
+        Err(Some(error)) => {
+            tracing::debug!("no picture of {}: {error}", job.item);
+            return Some((None, of));
+        }
+    };
+    if wanted()
+        && let Some(store) = store
+    {
+        store.put(key, &small);
+    }
+    Some((Some(small), of))
+}
+
+/// A number for all that a picture of `of` can depend on: what the project has of them and its
+/// settings, the files as they are, and this version of the program.
+fn contents(
+    stage: &Stage,
+    of: &HashSet<PrimPath>,
+    files: &HashMap<PrimPath, PathBuf>,
+    stamps: &HashMap<PathBuf, crate::footage_status::Stamp>,
+) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::hash::DefaultHasher::new();
+    env!("CARGO_PKG_VERSION").hash(&mut hasher);
+    if let Some(root) = stage.prim(&PrimPath::root()) {
+        for name in root.attr_names() {
+            format!("{name} {:?}", root.attr(name)).hash(&mut hasher);
+        }
+    }
+    let mut of: Vec<&PrimPath> = of.iter().collect();
+    of.sort_unstable();
+    for item in of {
+        let all = bae_motion::items::copy_items(stage, std::slice::from_ref(item));
+        serde_json::to_vec(&all)
+            .unwrap_or_default()
+            .hash(&mut hasher);
+        let file = files.get(item);
+        (file, file.and_then(|file| stamps.get(file))).hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// What came of a [`Job`].
@@ -258,28 +388,14 @@ impl Pictures {
             // (Something is drawn again when that is over.)
             return;
         }
-        let renderer = match drawn {
-            true => crate::vision_bake::renderer(cx).map(Some),
-            false => Ok(None),
-        };
-        let library = crate::media_library::shared(cx.resources);
-        let (Ok(renderer), Some(library), Some(worker)) = (renderer, library, thumbnails.worker())
-        else {
+        let scale = ctx.pixels_per_point().clamp(1.0, 2.0);
+        let size = SIZE.map(|s| (s as f32 * scale).ceil() as u32);
+        let job = Job::new(ctx, cx, item, files, size, drawn);
+        let (Some(job), Some(worker)) = (job, thumbnails.worker()) else {
             // It is being warmed up.
             return ctx.request_repaint_after(LATER);
         };
-        let scale = ctx.pixels_per_point().clamp(1.0, 2.0);
-        let number = thumbnails.item.ask(Job {
-            item: item.clone(),
-            stage: cx.stage.snapshot_reader(),
-            files: files.files.clone(),
-            library,
-            renderer,
-            sources: cx.resources.get::<PreviewSources>().cloned(),
-            effects: cx.resources.get::<PreviewEffects>().cloned(),
-            size: SIZE.map(|s| (s as f32 * scale).ceil() as u32),
-            ctx: ctx.clone(),
-        });
+        let number = thumbnails.item.ask(job);
         // (No room: it looks for this after what it is at.)
         let _ = worker.try_send(super::Request::Wanted);
         self.asked = Some((number, asked));
@@ -554,7 +670,7 @@ fn frame(
 
 /// What the sound `file` looks like in `columns` parts. Of a long one only a bit of each part is
 /// read: an hour is there as soon as a minute.
-fn sound(file: &Path, columns: u32, wanted: &dyn Fn() -> bool) -> Option<Vec<[f32; 2]>> {
+pub(super) fn sound(file: &Path, columns: u32, wanted: &dyn Fn() -> bool) -> Option<Vec<[f32; 2]>> {
     use bae_media::AudioSource as _;
     const MOST: u64 = 4096;
     let mut source = bae_media::FileAudio::open(file).ok()?;
@@ -576,6 +692,81 @@ fn sound(file: &Path, columns: u32, wanted: &dyn Fn() -> bool) -> Option<Vec<[f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_composition_preview_uses_its_poster_and_survives_without_a_renderer() {
+        // A default Linux build has no wgpu backend. CI enables bae-gpu/vulkan.
+        if bae_gpu::wgpu::Instance::enabled_backend_features().is_empty()
+            && std::env::var_os(bae_gpu::testing::REQUIRE_GPU_ENV).is_none()
+        {
+            eprintln!("skipping poster test without a compiled GPU backend");
+            return;
+        }
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let mut registry = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut registry);
+        let mut stage = Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let mut run = |id: &str, params| {
+            registry
+                .execute(&mut stage, &author, id, params)
+                .unwrap()
+                .output
+        };
+        let item = run("comp.create", json!({"width":160,"height":96,"fps":30}))["path"].clone();
+        let layer = run(
+            "layer.create",
+            json!({"comp":item,"kind":"solid","color":[1.,0.,0.,1.]}),
+        )["path"]
+            .clone();
+        let at = Value::Time(Time(Time::FLICKS_PER_SECOND));
+        run(
+            "attr.set",
+            json!({"path":layer,"attr":"in_point","value":at}),
+        );
+        run(
+            "attr.set",
+            json!({"path":item,"attr":"poster_time","value":at}),
+        );
+        let item = PrimPath::new(item.as_str().unwrap()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::super::store::Store::in_cache(dir.path()).unwrap();
+        let job = |stage: &Stage, renderer| Job {
+            item: item.clone(),
+            stage: stage.snapshot_reader(),
+            files: Arc::default(),
+            library: bae_import::own_library(),
+            renderer,
+            sources: None,
+            effects: None,
+            size: [160, 96],
+            ctx: Context::default(),
+        };
+        let render = Arc::new(Mutex::new(Renderer::new(gpu)));
+        for renderer in [Some(render), None] {
+            let (image, deps) = comp(
+                job(&stage, renderer),
+                &HashMap::new(),
+                Some(&store),
+                &|| true,
+            )
+            .unwrap();
+            assert!(deps.contains(&item));
+            let image = image.unwrap();
+            assert!(image.rgba[0] > 245 && image.rgba[1] < 10 && image.rgba[3] == 255);
+        }
+        registry
+            .execute(
+                &mut stage,
+                &author,
+                "attr.set",
+                json!({"path":item,"attr":"poster_time","value":Value::Time(Time::ZERO)}),
+            )
+            .unwrap();
+        assert!(comp(job(&stage, None), &HashMap::new(), Some(&store), &|| true).is_none());
+    }
 
     /// What is said of a sound comes from the sound, and nobody takes it, a 3D model or a
     /// drawing for a picture that cannot be read (their rows had colour bars once they were

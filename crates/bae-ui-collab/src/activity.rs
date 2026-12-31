@@ -355,7 +355,7 @@ impl ActivityLog {
                         go = target_of(cx.stage, e);
                     }
                     let writable = !bae_ui::ProjectReadOnly::of(cx.resources);
-                    resp.context_menu(|ui| {
+                    bae_ui::native_menu::context_menu(&resp, &mut |ui| {
                         self.selected = Some(key(e));
                         if ui
                             .add_enabled(writable, egui::Button::new(tr(GO_BACK)))

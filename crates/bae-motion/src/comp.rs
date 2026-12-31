@@ -779,6 +779,9 @@ pub struct CreateFolder;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct CreateFolderParams {
+    /// Items dropped on New Folder, moved together with their descendants.
+    #[serde(default)]
+    pub items: Vec<PrimPath>,
     /// Display name (default "Untitled N").
     #[serde(default)]
     pub name: Option<String>,
@@ -810,6 +813,15 @@ impl Command for CreateFolder {
             crate::names::next_numbered(tx, &parent, crate::names::localized("Untitled"))
         });
         let path = create_project_folder(tx, &parent, name, p.label)?;
+        if !p.items.is_empty() {
+            MoveItems.run(
+                tx,
+                MoveItemsParams {
+                    items: crate::items::outermost(&p.items),
+                    folder: Some(path.clone()),
+                },
+            )?;
+        }
         Ok(PathOutput { path })
     }
 }

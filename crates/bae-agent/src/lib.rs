@@ -51,6 +51,7 @@ pub use render::{FrameRenderer, FrameRequest, PlaceholderRenderer, RenderError, 
 pub use server::{
     BaeMcpServer, Content, GUIDE_INSTRUCTIONS_EN, GUIDE_INSTRUCTIONS_ZH, InstructionsLang,
     McpOptions, SaveErrorText, ScriptHost, ServeError, Served, ToolResult, instructions, run_stdio,
+    selection_json,
 };
 pub use session::{AgentError, AgentSession, ExecOutcome, Step};
 pub use track::Analyses;

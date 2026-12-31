@@ -154,19 +154,16 @@ impl TimelinePanel {
         let p = ui.painter().clone();
         let show_both = crate::prefs::current(cx.resources)
             .bool("appearance.show_both_timecode_and_frames_in_timeline");
-        let project = PrimPath::new(bae_motion::project_settings::PROJECT).expect("project path");
-        let frames_first = cx
-            .stage
-            .prim(&project)
-            .and_then(|v| query::static_value(&v, "time_display"))
-            .is_some_and(|v| v.as_str() == Some("frames"));
-        let start_frame = info.frame_rate.time_to_frame(info.display_start);
-        let frames = widgets::TimeFormat {
-            fps: info.frame_rate.as_f64(),
-            display: widgets::TimeDisplay::Frames { start: 0 },
-            drop_frame: false,
-        }
-        .format(common::frame_of(info, now + info.display_start));
+        let style = cols.time_style;
+        let frames_first = style.frames;
+        let start = common::frame_of(info, info.display_start);
+        let start_frame = if frames_first {
+            style.origin(start)
+        } else {
+            start
+        };
+        let format = style.frame_format(info.frame_rate.as_f64(), Some(start));
+        let frames = format.format(common::frame_of(info, now));
         let tc_text = common::timecode(info, now);
         let (primary, alternate) = if frames_first {
             (frames, tc_text)
@@ -182,7 +179,11 @@ impl TimelinePanel {
             if let Some(done) = common::rename_field(ui, field, buf, ui.id().with("time_edit")) {
                 if let Some(frame) = done.and_then(|text| {
                     let current = info.frame_rate.time_to_frame(now);
-                    crate::dialogs::go_to_time::target(info, current, &text)
+                    if frames_first && !text.starts_with(['+', '-']) {
+                        format.parse(&text)
+                    } else {
+                        crate::dialogs::go_to_time::target(info, current, &text)
+                    }
                 }) {
                     let mut s = session.lock();
                     s.stop();
@@ -347,7 +348,7 @@ impl TimelinePanel {
         }
 
         self.column_titles(ui, cx, colrow, cols, axis.left);
-        let numbers = (start_frame, frames_first);
+        let numbers = (start_frame, frames_first.then_some(format));
         self.ruler(ui, cx, session, info, head, colrow, axis, now, numbers);
     }
 
@@ -452,8 +453,8 @@ impl TimelinePanel {
         if cols.visible(Column::Modes) {
             for (x, title) in [
                 (4.0, "Mode"),
-                (96.0 + 4.0 + 5.0, "T"),
-                (96.0 + SW + 8.0, "Track Matte"),
+                (cols.mode_end() + 4.0 + 5.0, "T"),
+                (cols.mode_end() + SW + 8.0, "Track Matte"),
             ] {
                 p.text(
                     pos2(l + cols.x(Column::Modes) + x, cy),
@@ -514,7 +515,7 @@ impl TimelinePanel {
         colrow: Rect,
         axis: &TimeAxis,
         now: Time,
-        (start_frame, frames_first): (i64, bool),
+        (start_frame, frame_format): (i64, Option<widgets::TimeFormat>),
     ) {
         // AE's time graph header, top to bottom: the time navigator, the ruler
         // (labels over ticks, CTI handle), and in the column-title row the work
@@ -561,6 +562,13 @@ impl TimelinePanel {
         {
             self.last_navigator = Some(nav);
         }
+        let caps = |x: f32| (x < nav.left() + 1.0, x > nav.right() - 1.0);
+        if nav_resp.hovered()
+            && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
+            && caps(pos.x) != (false, false)
+        {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
         if bae_ui::clicks::double_clicked(&nav_resp) {
             let shift = ui.input(|i| i.modifiers.shift);
             let id = if shift {
@@ -576,8 +584,7 @@ impl TimelinePanel {
                 .or(nav_resp.interact_pointer_pos())
         {
             // The ends are the caps just outside the bar.
-            let near_start = pos.x < nav.left() + 1.0;
-            let near_end = pos.x > nav.right() - 1.0;
+            let (near_start, near_end) = caps(pos.x);
             self.drag = Some(Drag::Navigator {
                 origin: pos.x,
                 from: (axis.start, axis.start + axis.span),
@@ -664,8 +671,11 @@ impl TimelinePanel {
             p.text(
                 pos2(x, head.top() + 18.5),
                 Align2::CENTER_CENTER,
-                if frames_first {
-                    (start_frame + f).to_string()
+                if let Some(format) = frame_format {
+                    match format.display {
+                        widgets::TimeDisplay::FeetFrames { .. } => format.format(f),
+                        _ => (start_frame + f).to_string(),
+                    }
                 } else {
                     ruler_label(start_frame + f, info.frame_rate, step)
                 },
@@ -771,18 +781,19 @@ impl TimelinePanel {
                 }
             }
             let mut s = session.lock();
-            if !self.display.live
-                && ruler_resp.dragged_by(egui::PointerButton::Primary)
-                && s.held_viewer_time.is_none()
-            {
+            let dragging = ruler_resp.dragged_by(egui::PointerButton::Primary);
+            s.dragging_time = self.display.live && dragging;
+            if !self.display.live && dragging && s.held_viewer_time.is_none() {
                 s.held_viewer_time = Some((info.path.clone(), s.time(&info.path)));
             }
             s.scrub_to(cx, info, t, sound);
             self.drag = Some(Drag::Cti);
         }
         if ruler_resp.drag_stopped_by(egui::PointerButton::Primary) {
-            session.lock().held_viewer_time = None;
-            session.lock().stop();
+            let mut s = session.lock();
+            s.dragging_time = false;
+            s.held_viewer_time = None;
+            s.stop();
             self.drag = None;
         }
     }

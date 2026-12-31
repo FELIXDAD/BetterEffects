@@ -124,6 +124,19 @@ impl Module {
         event: UiEvent,
         asks: Asks,
     ) -> Result<DialogResult, Error> {
+        self.event_with_editor(editors, dialog, event, asks, || {})
+    }
+
+    /// Let a modeless editor finish before reading its edits or flattening
+    /// (and possibly replacing) the sequence it is still working with.
+    pub fn event_with_editor(
+        &self,
+        editors: &mut Editors,
+        dialog: Dialog,
+        event: UiEvent,
+        asks: Asks,
+        finish: impl FnOnce(),
+    ) -> Result<DialogResult, Error> {
         #[cfg(windows)]
         dialog::OWNER.store(dialog.owner, Ordering::Relaxed);
         let hears = match event.over.map(|o| o.window) {
@@ -168,7 +181,7 @@ impl Module {
         let mut done = self
             .interactive_call(&editor.instance, when, size, &dialog, asks)
             .and_then(|mut call| {
-                let result = self.run_event(&mut call, when, event, &mut editor, flat);
+                let result = self.run_event(&mut call, when, event, &mut editor, flat, finish);
                 self.end_frame(&mut call, result)
             });
         if let Ok(DialogResult {
@@ -179,12 +192,21 @@ impl Module {
         }) = &mut done
             && event.kind.may_change()
             && !(ui.drag && self.flattens_in_place())
-            && let Some(before) = &mut editor.before
-            && let Some(now) = self.changed(&mut editor.instance, before, !values.is_empty())
         {
-            editor.instance.kept = Kept::new(now.0.clone()).id;
-            *before = Some(now.0.clone());
-            *kept = Some(now);
+            if let Some(before) = &editor.before
+                && let Some(now) = self.changed(&mut editor.instance, before, !values.is_empty())
+            {
+                let saved = Kept::new(now.0);
+                editor.instance.kept = saved.id;
+                if ui.drag {
+                    editor.before = Some(saved.data.as_ref().map(|d| d.0.clone()));
+                }
+                *kept = saved.data;
+            }
+            // Only another drag needs this baseline. It can hold a whole scene.
+            if !ui.drag {
+                editor.before = None;
+            }
         }
         all.push(editor);
         if all.len() > EDITORS {
@@ -228,7 +250,7 @@ impl Module {
         params: &mut [*mut ae::PF_ParamDef],
         mut extra: ae::PF_EventExtra,
         editor: &mut Editor,
-    ) -> Result<ae::PF_EventExtra, Error> {
+    ) -> Result<(ae::PF_EventExtra, bool), Error> {
         let kind = extra.e_type;
         let refresh = REFRESH.load(Ordering::Relaxed);
         let out = self.run(
@@ -257,7 +279,10 @@ impl Module {
             // SAFETY: the call of this event.
             unsafe { call(data.effect_ref) }.sequence = out.sequence_data;
         }
-        Ok(extra)
+        Ok((
+            extra,
+            out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0,
+        ))
     }
 
     fn run_event(
@@ -267,6 +292,7 @@ impl Module {
         event: UiEvent,
         editor: &mut Editor,
         flat: &mut bool,
+        finish: impl FnOnce(),
     ) -> Result<DialogResult, Error> {
         let mut data = self.frame_in_data(call, when);
         let frame = call.frame.as_mut().unwrap();
@@ -354,7 +380,7 @@ impl Module {
                 };
             }
             INVALID.store(false, Ordering::Relaxed);
-            let hover = self.send(&mut data, &mut list, hover, editor)?;
+            let (hover, _) = self.send(&mut data, &mut list, hover, editor)?;
             if about_pointer {
                 // SAFETY: the member that was set above.
                 let cursor = unsafe { hover.u.adjust_cursor }.set_cursor;
@@ -390,8 +416,9 @@ impl Module {
                 last_time: u8::from(last_time) as _,
             };
             let window = click.then(window::Watch::begin);
-            let press = self.send(&mut data, &mut list, press, editor)?;
+            let (press, rerender) = self.send(&mut data, &mut list, press, editor)?;
             answer.window = window.is_some_and(window::Watch::end);
+            finish();
             let says = |flag| press.evt_out_flags & flag as ae::PF_EventOutFlags != 0;
             answer.handled = says(ae::PF_EO_HANDLED_EVENT);
             answer.holds_picture = says(ae::PF_EO_NEVER_UPDATE) && !last_time;
@@ -399,7 +426,7 @@ impl Module {
             let press = unsafe { press.u.do_click };
             editor.refcon = press.continue_refcon;
             answer.drag = press.send_drag != 0 && !last_time;
-            result.values = self.edited(call)?;
+            result.values = self.edited(call, rerender)?;
             if !result.values.is_empty() {
                 self.update_params_ui(&mut data, &mut list)?;
             }
@@ -415,11 +442,11 @@ impl Module {
             };
             INVALID.store(false, Ordering::Relaxed);
             let window = window::Watch::begin();
-            let key = self.send(&mut data, &mut list, key, editor)?;
+            let (key, rerender) = self.send(&mut data, &mut list, key, editor)?;
             answer.window = window.end();
             let says = |flag| key.evt_out_flags & flag as ae::PF_EventOutFlags != 0;
             answer.handled = says(ae::PF_EO_HANDLED_EVENT);
-            result.values = self.edited(call)?;
+            result.values = self.edited(call, rerender)?;
             if !result.values.is_empty() {
                 self.update_params_ui(&mut data, &mut list)?;
             }

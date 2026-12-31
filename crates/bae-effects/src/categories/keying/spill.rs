@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::EffectDef;
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 
 use crate::effects::{
@@ -31,27 +31,7 @@ pub(super) fn prewarm(rt: &gpu::Runtime, format: wgpu::TextureFormat) -> Result<
 }
 
 pub(super) fn builtin() -> Builtin {
-    let percent = |b: DefBuilder, id, name, zh, start| {
-        let range = [0., 100.];
-        b.slider(id, name, zh, start, range, range, 1, "none")
-    };
-    let b = DefBuilder::new("ADBE Spill2", "Advanced Spill Suppressor", "Keying");
-    let b = b.popup(1, "Method", "方法", 1, &["Standard", "Ultra"]);
-    let mut b = percent(b, SUPPRESSION, "Suppression", "抑制", 100.);
-    b.push(2, "Ultra Settings", "极致设置", ParamKind::GroupStart, None);
-    let green = Some(Value::Color([0., 1., 0., 1.]));
-    b.push(3, "Key Color", "抠像颜色", ParamKind::Color, green);
-    for (id, name, zh, start) in [
-        (4, "Tolerance", "容差", 50.),
-        (5, "Desaturate", "降低饱和度", 50.),
-        (6, "Spill Range", "溢出范围", 50.),
-        (7, "Spill Color Correction", "溢出颜色校正", 50.),
-        (8, "Luma Correction", "亮度校正", 0.),
-    ] {
-        b = percent(b, id, name, zh, start);
-    }
-    b.push(9, "Ultra Settings", "极致设置", ParamKind::GroupEnd, None);
-    let (def, names) = b.build();
+    let (def, names) = DefBuilder::stored("ADBE Spill2").build();
     let mut fx = rust_builtin(
         (Arc::new(Spill { def }), names),
         "advanced-spill-suppressor",

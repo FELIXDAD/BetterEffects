@@ -462,7 +462,7 @@ impl H {
 
 /// What `read` gets from the shared fonts, which can be busy for a moment:
 /// other tests lay out text too.
-fn shared_fonts<T>(read: impl Fn() -> Option<T>) -> T {
+pub(crate) fn shared_fonts<T>(read: impl Fn() -> Option<T>) -> T {
     let start = std::time::Instant::now();
     loop {
         if let Some(it) = read() {

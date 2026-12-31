@@ -25,6 +25,11 @@ const ENTRIES: u32 = 257u;
 @compute @workgroup_size(8, 8)
 fn table(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= ENTRIES || id.y > 0u { return; }
+    // No path between coincident samples means an empty color table.
+    if all(u.a == u.b) {
+        textureStore(dst, id.xy, vec4f(0));
+        return;
+    }
     var t = fract((f32(id.x) + u.phase) / f32(ENTRIES));
     if u.color_loop >= 3u { t = 1.0 - abs(2.0 * t - 1.0); }
     if u.color_loop == 2u || u.color_loop == 4u { t = 1.0 - t; }

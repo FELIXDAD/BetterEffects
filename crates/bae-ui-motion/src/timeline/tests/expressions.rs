@@ -947,14 +947,15 @@ fn expression_and_wiggly_text_selectors() {
         &mut tl,
         Invocation::with_params(ids::ANIMATE_TEXT, json!({"property": "opacity"})),
     ));
-    // Expression and Wiggly from the Animation menu.
+    let animator = bae_motion::text_animators::animators_of(&h.stage, &text)[0].clone();
+    // Expression and Wiggly from the Animation menu: into the selected animator.
     for kind in ["expression", "wiggly"] {
+        h.session().lock().selected_groups = vec![crate::session::group_id(&animator).unwrap()];
         h.apply(&h.action(
             &mut tl,
             Invocation::with_params(ids::ADD_TEXT_SELECTOR, json!({"selector": kind})),
         ));
     }
-    let animator = bae_motion::text_animators::animators_of(&h.stage, &text)[0].clone();
     let selectors = bae_motion::text_animators::selectors_of(&h.stage, &animator);
     assert_eq!(selectors.len(), 3);
     let labels: Vec<String> = match crate::props::layer_tree(&h.stage, &text)

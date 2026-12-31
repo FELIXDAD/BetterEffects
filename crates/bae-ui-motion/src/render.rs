@@ -379,10 +379,22 @@ pub(crate) fn layer_bounds(layer: &EvaluatedLayer) -> Option<(DVec2, DVec2)> {
             (x > 0.0 && y > 0.0).then(|| (DVec2::new(-x, -y), DVec2::new(x, y)))
         }),
         LayerKind::Shape => shape_bounds(&layer.contents),
-        // On a path the characters are along it, and so is the layer's box (AE 26.2.1).
-        LayerKind::Text if layer.text_path.is_some() => {
-            let [x, y, w, h] = bae_anim::text_source_rect(layer)?;
-            (w > 0.0 && h > 0.0).then(|| (DVec2::new(x, y), DVec2::new(x + w, y + h)))
+        // Animated paragraph glyphs and text on paths are positioned after layout.
+        LayerKind::Text
+            if layer.text_path.is_some()
+                || (!layer.text_animators.is_empty()
+                    && layer.text.as_ref().is_some_and(|t| t.box_size.is_some())) =>
+        {
+            if let Some([x, y, w, h]) = bae_anim::text_source_rect(layer)
+                && w > 0.0
+                && h > 0.0
+            {
+                Some((DVec2::new(x, y), DVec2::new(x + w, y + h)))
+            } else if layer.text_path.is_none() {
+                layer.text.as_deref().and_then(text_bounds)
+            } else {
+                None
+            }
         }
         LayerKind::Text => layer.text.as_ref().and_then(|t| text_bounds(t)),
         LayerKind::Null => Some((DVec2::ZERO, DVec2::splat(100.0))),
@@ -447,37 +459,43 @@ pub(crate) fn estimates_text<R>(f: impl FnOnce() -> R) -> (R, bool) {
     (out, estimated)
 }
 
-/// A text layer's bounds in layer space: its paragraph box, else its
-/// characters as laid out (AE: the box hugs the glyphs, wide CJK ones too, and
-/// follows every edit). While the fonts are busy, an estimate.
+/// Selection follows the visible glyphs. The Type tool independently
+/// resizes the paragraph box, also used here until there is ink to select.
 fn text_bounds(t: &bae_model::TextDocument) -> Bounds {
-    if let Some(rect) = bae_text::layout::box_rect(t) {
-        return Some((DVec2::new(rect.x0, rect.y0), DVec2::new(rect.x1, rect.y1)));
-    }
+    let paragraph = bae_text::layout::box_rect(t);
     // The viewer asks every frame for every layer (hit tests, handles,
     // snapping): each document is laid out once. Documents are found by
     // their text first (a few with the same text compare whole), so a comp
     // with hundreds of text layers neither scans a long list nor lays out
     // again what fell out of a short one.
-    static KNOWN: std::sync::Mutex<Option<TextCache<Bounds>>> = std::sync::Mutex::new(None);
+    type Cache = (usize, TextCache<Bounds>);
+    static KNOWN: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
     let mut known = KNOWN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let known = known.get_or_insert_with(|| TextCache::new(4096));
+    let version = bae_text::fonts_version();
+    if known.as_ref().is_some_and(|(v, _)| *v != version) {
+        *known = None;
+    }
+    let (_, known) = known.get_or_insert_with(|| (version, TextCache::new(4096)));
     if let Some(bounds) = known.get(t) {
         return *bounds;
     }
     let vertical = t.line_orientation == bae_model::LineOrientation::Vertical;
     let Some(layout) = crate::ae_panels::character::hit_layout(t) else {
         ESTIMATED_TEXT.set(true);
-        return (!vertical).then(|| estimated_text_bounds(t));
+        return paragraph
+            .map(|r| (DVec2::new(r.x0, r.y0), DVec2::new(r.x1, r.y1)))
+            .or_else(|| (!vertical).then(|| estimated_text_bounds(t)));
     };
     let lines = layout
         .lines
         .iter()
         .map(|line| layout.line_rect(line))
         .reduce(|a, b| a.union(b));
-    let r = if vertical {
+    let r = if paragraph.is_some() {
+        layout.source_rect().or(paragraph)
+    } else if vertical {
         lines
     } else {
         // Spaces alone draw nothing: their lines; no text at all: the estimate.

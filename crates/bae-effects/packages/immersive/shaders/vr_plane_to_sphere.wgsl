@@ -14,8 +14,9 @@ fn vr_plane_to_sphere(@builtin(global_invocation_id) id: vec3u) {
     let distance = normal.z / select(local.z,1.0,abs(local.z)<0.000001);
     if abs(local.z)<0.000001 || distance <= 0.0 || params.scale_degrees <= 0.0 { bae_store(p,vec4f(0)); return; }
     let hit = local*distance - rotate_ray(vec3f(0,0,1),source,true);
-    let half_width = tan(radians(min(params.scale_degrees,179.9))*0.5);
-    let uv = 0.5+vec2f(hit.x,-hit.y*size.x/size.y)/(2.0*half_width);
+    // Scale is the vertical angle subtended by the source plane.
+    let half_height = tan(radians(min(params.scale_degrees,179.9))*0.5);
+    let uv = 0.5+vec2f(hit.x*size.y/size.x,-hit.y)/(2.0*half_height);
     let edge = min(uv,1.0-uv);
     let feather = smoothstep(0.0,max(0.000001,params.feather*0.005),min(edge.x,edge.y));
     bae_store(p,bae_depth_clamp(sample_uv(uv,frame.layer_bounds,vec2f(0))*feather));

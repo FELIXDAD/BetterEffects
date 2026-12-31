@@ -262,10 +262,28 @@ pub fn only_first_frames(file: &[u8], doc: &Interchange) -> Vec<(String, bool)> 
     };
     assets.filter_map(look).collect()
 }
-/// How many frames the numbered sequence `t` has.
-fn sequence_length(t: &PrimTree) -> i64 {
-    let (_, rate) = timing_of(t);
-    (time(t, "duration", 0.) * rate.3).round() as i64
+/// One pass, in pictures. The stored duration belongs to the original rate,
+/// even though AE records a sequence at its interpreted rate (t23).
+fn pictures(t: &PrimTree, seconds: f64, fps: f64) -> i64 {
+    let rate = match value(t, settings::FILE_RATE) {
+        Some(Value::FrameRate(r))
+            if string(t, "kind") == Some("sequence") && r.num > 0 && r.den > 0 =>
+        {
+            r.as_f64()
+        }
+        _ => fps,
+    };
+    (seconds * rate).round() as i64
+}
+
+pub(super) fn sequence_length(t: &PrimTree) -> i64 {
+    pictures(t, time(t, "duration", 0.), playback_rate(t).as_f64())
+}
+
+fn playback_rate(t: &PrimTree) -> FrameRate {
+    settings::file_rate(t)
+        .filter(|r| (1.0..=65535.).contains(&r.as_f64()))
+        .unwrap_or(FrameRate::FPS_30)
 }
 fn time(t: &PrimTree, k: &str, d: f64) -> f64 {
     value(t, k)
@@ -793,9 +811,17 @@ impl<'a> Index<'a> {
             item.leaf(b"idta", &header);
             // Footage named after its file has no name of its own in AE
             // (AE names a sequence after its frames: `frame_[0010-0019].png`).
-            let file_name = string(t, "file:original").map(|p| split_path(p).1);
+            let file = string(t, "file:original");
+            let file_name = file.map(|p| split_path(p).1);
+            let psd = file.and_then(|p| psd_layer(t, p));
             let frames = sequence_name(t);
-            let given = file_name == Some(name(t)) || frames.as_deref() == Some(name(t));
+            // Mirror footage_name: a layer rename must turn the old default into an explicit name.
+            let given = match psd.as_ref().map(|l| l.name.as_str()) {
+                Some(layer) if !layer.is_empty() && frames.is_none() => {
+                    layer.len() < 256 && name(t).rsplit_once('/') == Some(layer).zip(file_name)
+                }
+                _ => file_name == Some(name(t)) || frames.as_deref() == Some(name(t)),
+            };
             item.text(if ty == 7 && given { "" } else { name(t) });
             item.comment(t);
             match ty {
@@ -808,7 +834,7 @@ impl<'a> Index<'a> {
                 4 => self.comp(&p, t, &mut item)?,
                 _ => {
                     let one_frame = self.one_frame.contains(&id);
-                    asset(t, id, self.ocio.as_deref(), one_frame, &mut item)?;
+                    asset(t, id, self.ocio.as_deref(), one_frame, psd, &mut item)?;
                 }
             }
             // AE does not save a project whose footage items and comps
@@ -1970,11 +1996,9 @@ fn length_of(t: &PrimTree) -> f64 {
 
 /// A footage item's timing as AE keeps it: its length in frames (times the
 /// rate's denominator) and its rate — numerator and denominator (29.97 is
-/// 2997/100), 16.16 fixed point, and frames per second.
-fn timing_of(t: &PrimTree) -> (u32, (u32, u32, u32, f64)) {
-    let rate = settings::file_rate(t)
-        .filter(|r| (1.0..=65535.).contains(&r.as_f64()))
-        .unwrap_or(FrameRate::from_fps(30.));
+/// 2997/100), and 16.16 fixed point.
+fn timing_of(t: &PrimTree) -> (u32, u32, u32) {
+    let rate = playback_rate(t);
     let fps = rate.as_f64();
     let duration = length_of(t);
     // AE's decimal rates: 30000/1001 is 2997/100, 24000/1001 is 2997/125.
@@ -1990,11 +2014,21 @@ fn timing_of(t: &PrimTree) -> (u32, (u32, u32, u32, f64)) {
         }
         (n / a, 1000 / a)
     };
-    let frames = (duration * fps).round() as u32;
+    let frames = pictures(t, duration, fps).clamp(0, i64::from(u32::MAX)) as u32;
     (
         frames.saturating_mul(den),
-        (num, den, (fps * 65536.).round() as u32, fps),
+        num,
+        (fps * 65536.).round() as u32,
     )
+}
+
+fn write_timing(t: &PrimTree, fields: &mut [u8]) -> u32 {
+    let (frames, base, rate) = timing_of(t);
+    word(fields, 38, frames);
+    word(fields, 42, base);
+    word(fields, 58, rate);
+    word(fields, 152, rate);
+    base
 }
 
 /// A file path's folder and file name. Split at `/` and `\` on every
@@ -2070,6 +2104,9 @@ fn psd_layer(t: &PrimTree, path: &str) -> Option<PsdLayer> {
     let Some(Value::Int(key)) = value(t, bae_model::psd::LayerImage::KEY) else {
         return None;
     };
+    if Importer::of_asset(t, split_path(path).1).code != *b"8BPS" {
+        return None;
+    }
     let canvas = flag(t, bae_model::psd::LayerImage::CANVAS, false);
     let layers = psd_layers(path);
     let (index, id) = match u32::try_from(*key) {
@@ -2142,6 +2179,7 @@ fn asset(
     id: u32,
     ocio: Option<&bae_color::ocio::Config>,
     one_frame: bool,
+    psd: Option<PsdLayer>,
     out: &mut Chunks,
 ) -> Result<()> {
     // Sound and data files have none.
@@ -2151,6 +2189,10 @@ fn asset(
         size(t)
     };
     let file = string(t, "file:original").filter(|f| !f.is_empty());
+    let loops = match value(t, "loop") {
+        Some(Value::Int(n)) => u32::try_from(*n).unwrap_or(1).clamp(1, 9999),
+        _ => 1,
+    };
     let after = |out: &mut Chunks| {
         let mut ftgi = [0; 16];
         word(&mut ftgi, 4, 1);
@@ -2166,7 +2208,16 @@ fn asset(
         if first > 0. {
             time_pair(&mut ftgi, 0, first, base);
         }
-        if end > first && end < time(t, "duration", f64::MAX) {
+        // The panel's points are on the interpreted, looped item.
+        let span = match (value(t, settings::FILE_RATE), value(t, "frame_rate")) {
+            (Some(Value::FrameRate(file)), Some(Value::FrameRate(shown)))
+                if file.den > 0 && shown.num > 0 =>
+            {
+                file.as_f64() / shown.as_f64()
+            }
+            _ => 1.,
+        };
+        if end > first && end < time(t, "duration", f64::MAX) * span * f64::from(loops) {
             time_pair(&mut ftgi, 8, end, base);
         }
         out.leaf(b"ftgi", &ftgi);
@@ -2175,6 +2226,22 @@ fn asset(
     if let Some(Value::Bytes(kept)) = value(t, super::KEPT_SOURCE)
         && let Some(source) = super::kept_source(kept, file)
     {
+        let mut source = value(t, "preserve_rgb")
+            .and_then(Value::as_bool)
+            .and_then(|keep| footage_colors::with_preserve(&source, keep))
+            .unwrap_or(source);
+        // An alphabetical sequence keeps AE's explicit list of filenames.
+        if is_in_order(t)
+            && let Ok(parts) = super::parse_chunks(&source, 0)
+            && let Some(part) = parts.iter().find(|c| c.is(b"sspc") && c.data.len() >= 156)
+        {
+            let at = part.data.as_ptr() as usize - source.as_ptr() as usize;
+            let fields = &mut source[at..];
+            word(fields, 126, loops);
+            if value(t, settings::FILE_RATE).is_some() {
+                write_timing(t, fields);
+            }
+        }
         out.list(b"Pin ", Chunks(source));
         after(out);
         return Ok(());
@@ -2183,7 +2250,6 @@ fn asset(
     let mut s = [0; 222];
     let mut opt;
     let mut alias = None;
-    let mut psd = None;
     let mut art = None;
     if let Some(Value::Color(c)) = value(t, "solid_color") {
         put(&mut s, 22, *b"Soli");
@@ -2211,7 +2277,7 @@ fn asset(
         fixed(&mut opt[10..], name(t));
         s[73] = 3;
         // Its length in seconds (as a fraction), its rate in 16.16.
-        let (_, rate) = timing_of(t);
+        let (_, _, rate) = timing_of(t);
         let duration = length_of(t);
         let (length, base) = if duration.fract() == 0. {
             (duration as u32, 1)
@@ -2220,8 +2286,8 @@ fn asset(
         };
         word(&mut s, 38, length);
         word(&mut s, 42, base);
-        word(&mut s, 58, rate.2);
-        word(&mut s, 152, rate.2);
+        word(&mut s, 58, rate);
+        word(&mut s, 152, rate);
     } else if let Some(path) = file {
         let (folder, file_name) = split_path(path);
         let importer = Importer::of_asset(t, file_name);
@@ -2304,13 +2370,12 @@ fn asset(
         // One layer of a PSD: its index in the importer's options (AE finds
         // the layer by it and fills in the rest: the bounds, the name), and
         // Photoshop's id, which BAE has, or the file while it is there.
-        if let Some(layer) = psd_layer(t, path).filter(|_| &codec == b"8BPS") {
+        if let Some(layer) = &psd {
             put(&mut opt, 14, (layer.index as i32).to_be_bytes());
             if let Some(id) = layer.id {
                 put(&mut opt, 340, id.to_le_bytes());
             }
             fixed(&mut opt[344..600], &layer.name);
-            psd = Some(layer);
         }
         // One of an Illustrator or PDF file, as `super::footage` reads it.
         let of_file = bae_model::art_layer::ArtLayer::read(|key| value(t, key));
@@ -2350,13 +2415,9 @@ fn asset(
             put(&mut s, 100, channels.to_be_bytes());
             double(&mut s, 160, f64::from(rate));
         } else if importer.movie || sequence {
-            let (frames, rate) = timing_of(t);
-            word(&mut s, 38, frames);
-            word(&mut s, 42, rate.0);
+            let base = write_timing(t, &mut s);
             let still = sequence || &codec == b"LDOM";
-            word(&mut s, 50, if still { 600 } else { rate.0 });
-            word(&mut s, 58, rate.2);
-            word(&mut s, 152, rate.2);
+            word(&mut s, 50, if still { 600 } else { base });
             // A movie's sound (AE reads its rate and channels from the file).
             if importer.movie && flag(t, "has_audio", false) {
                 s[97] = 3;
@@ -2441,13 +2502,8 @@ fn asset(
     if word_at(&s, 50) == 0 {
         word(&mut s, 50, 600);
     }
-    let loops = match value(t, "loop") {
-        Some(Value::Int(n)) => u32::try_from(*n).unwrap_or(1).clamp(1, 9999),
-        _ => 1,
-    };
-    for (offset, n) in [(122, 12), (126, loops)] {
-        word(&mut s, offset, n);
-    }
+    word(&mut s, 122, 12);
+    word(&mut s, 126, loops);
     aspect(&mut s, 136, t);
     s[188..196].fill(255);
     // One layer of a PSD: Photoshop's id (when known) and the index, and
@@ -2488,7 +2544,13 @@ fn asset(
     });
     pin.list(
         b"CLRS",
-        footage_colors::written(&code, linear, icc.as_deref(), ocio),
+        footage_colors::written(
+            &code,
+            linear,
+            icc.as_deref(),
+            ocio,
+            flag(t, "preserve_rgb", false),
+        ),
     );
     pin.text("");
     out.list(b"Pin ", pin);
@@ -2512,10 +2574,9 @@ pub fn encode(doc: &Interchange, defs: &dyn EffectDefs) -> Result<Vec<u8>> {
     let missing = missing_footage();
     let index = Index::new(doc, &defs, &missing, &HashMap::new(), 1);
     let effects = index.effect_definitions()?;
-    super::verify::sound(essential::define_effects(
-        encode_index(doc, index)?,
-        effects,
-    )?)
+    let mut bytes = essential::define_effects(encode_index(doc, index)?, effects)?;
+    super::queue::reconcile_render_queue(None, doc, &mut bytes)?;
+    super::verify::sound(bytes)
 }
 
 /// `original`, which was opened as `before`, with the changes since: `after`.
@@ -2575,15 +2636,32 @@ pub fn encode_edits(
         &encode_index(after, new)?,
         &fill,
     )?;
-    if edited.windows(MARK.len()).any(|w| w == MARK) {
+    if super::queue::outside(&edited)
+        .into_iter()
+        .any(|range| edited[range].windows(MARK.len()).any(|w| w == MARK))
+    {
         return Err(format_error("a changed part cannot be written"));
     }
-    let edited = essential::define_effects(edited, effects)?;
+    let mut edited = essential::define_effects(edited, effects)?;
+    super::queue::reconcile_render_queue(Some(original), after, &mut edited)?;
     // Not one made worse. (A file of an old AE may be without the records.)
     if super::verify::unsound(original)?.is_some() {
         return Ok(edited);
     }
     super::verify::sound(edited)
+}
+
+pub(super) fn empty_queue() -> Vec<u8> {
+    let mut out = Chunks::default();
+    let mut queue = Chunks::default();
+    let mut rh = [0; 20];
+    word(&mut rh, 0, 65538);
+    word(&mut rh, 16, 1);
+    queue.leaf(b"Rhed", &rh);
+    queue.number(b"Rout", 0);
+    queue.records(2246, 1, &[]);
+    out.list(b"LRdr", queue);
+    out.0
 }
 
 fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
@@ -2610,8 +2688,9 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
         .and_then(|p| string(p, "bit_depth"))
     {
         Some("32") => 2,
-        Some("16") => 1,
-        _ => 0,
+        Some("8") => 0,
+        // Also where nobody has set it (`bae_motion::project_settings::bit_depth`).
+        _ => 1,
     };
     let frames = doc
         .root("project")
@@ -2633,6 +2712,15 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
     let mut gpu = Chunks::default();
     gpu.text(settings::gpu(project));
     out.list(b"gpuG", gpu);
+    if let Some(project) = project
+        && let Some(folder) = value(project, "ae:solidsFolder").and_then(Value::as_prim_ref)
+        && let Some(id) = index.ids.get(folder.as_str())
+    {
+        let mut group = Chunks::default();
+        group.text(string(project, "ae:solidsFolderName").unwrap_or(folder.name()));
+        group.leaf(b"sfid", &id.to_le_bytes());
+        out.list(b"sfnm", group);
+    }
     out.number(b"mrid", 0);
     out.leaf(b"acer", &[u8::from(settings::scene_referred(project))]);
     out.list(b"CPPl", Chunks::default());
@@ -2681,14 +2769,15 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
     out.text("Default");
     out.number(b"fcid", 0);
     out.leaf(b"oacc", &[0; 2]);
-    let mut queue = Chunks::default();
-    let mut rh = [0; 20];
-    word(&mut rh, 0, 65538);
-    word(&mut rh, 16, 1);
-    queue.leaf(b"Rhed", &rh);
-    queue.number(b"Rout", 0);
-    queue.records(2246, 1, &[]);
-    out.list(b"LRdr", queue);
+    // Both projections for patching omit the queue: it stays in the source.
+    // Do not copy all the plug-ins' output data into the two temporaries.
+    if !index.marks {
+        if let Some(original) = super::queue::saved(doc)? {
+            out.0.extend_from_slice(original);
+        } else {
+            out.0.extend(empty_queue());
+        }
+    }
     let len = u32::try_from(out.0.len() - 8).map_err(|_| format_error("RIFX exceeds 4 GiB"))?;
     word(&mut out.0, 4, len);
     Ok(out.0)

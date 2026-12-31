@@ -235,6 +235,14 @@ pub fn ae_bindings(keys: &[Key], live: &dyn Fn(&Key) -> bool) -> Vec<bae_ui::Bin
                     && o.action == b.action
                     && o.params == b.params
             }) {
+                // AE routes the three quote keys to the Composition viewer from
+                // either editing panel. Effect Controls already declares slash.
+                if k.context == "CItem" && k.command.starts_with("TitleAction") {
+                    out.push(b.clone().when("timeline"));
+                    out.push(b.clone().when("effect_controls"));
+                } else if k.context == "CPanoProjItem" && k.action == crate::viewer::ZOOM_100 {
+                    out.push(b.clone().when("timeline"));
+                }
                 out.push(b);
             }
         }

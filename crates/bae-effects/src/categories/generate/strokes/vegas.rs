@@ -2,11 +2,10 @@
 use std::sync::Arc;
 
 use bae_gpu::wgpu;
-use bae_model::{ParamKind, Value};
 use bae_render::{GpuImage, IRect, RenderError};
 
 use super::paint::{Mark, Paint};
-use super::{Generator, Path, color, percent, slider};
+use super::{Generator, Path, color};
 use crate::{
     Builtin, EffectTarget,
     catalog::DefBuilder,
@@ -21,133 +20,7 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const UNIFORM_SIZE: u32 = 80;
 
 pub(crate) fn vegas() -> Builtin {
-    let mut b = DefBuilder::new("APC Vegas", "Vegas", "Generate").popup(
-        52,
-        "Stroke",
-        "描边",
-        1,
-        &["Image Contours", "Mask/Path"],
-    );
-    b.push(
-        54,
-        "Image Contours",
-        "图像等高线",
-        ParamKind::GroupStart,
-        None,
-    );
-    b = b
-        .layer(2, "Input Layer", "输入图层")
-        .layer_stage(2)
-        .checkbox(4, "Invert Input", "反转输入", false)
-        .popup(
-            6,
-            "If Layer Sizes Differ",
-            "如果图层大小不同",
-            1,
-            &["Center", "Stretch to Fit"],
-        )
-        .popup(
-            10,
-            "Channel",
-            "通道",
-            1,
-            &[
-                "Intensity",
-                "Red",
-                "Green",
-                "Blue",
-                "Alpha",
-                "Hue",
-                "Lightness",
-                "Saturation",
-                "Value",
-            ],
-        )
-        .int(12, "Threshold", "阈值", 127, [0, 255]);
-    b = slider(b, 14, "Pre-Blur", "预模糊", 0., [0., 50.], "pixels");
-    b = slider(b, 16, "Tolerance", "容差", 0.5, [0., 5.], "pixels")
-        .popup(
-            44,
-            "Render",
-            "渲染",
-            1,
-            &["All Contours", "Selected Contour"],
-        )
-        .int(46, "Selected Contour", "选定等高线", 1, [1, 1000])
-        .popup(
-            48,
-            "Shorter Contours Have",
-            "设置较短的等高线",
-            1,
-            &["Same Number of Segments", "Fewer Segments"],
-        );
-    b.push(27, "", "", ParamKind::GroupEnd, None);
-    b.push(56, "Mask/Path", "蒙版/路径", ParamKind::GroupStart, None);
-    b.push(50, "Path", "路径", ParamKind::Path, None);
-    b = b.static_param();
-    b.push(33, "", "", ParamKind::GroupEnd, None);
-    b.push(35, "Segments", "片段", ParamKind::GroupStart, None);
-    b = b.int(28, "Segments", "片段", 32, [1, 250]);
-    b = percent(b, 24, "Length", "长度", 1., 1.).popup(
-        26,
-        "Segment Distribution",
-        "片段分布",
-        2,
-        &["Bunched", "Even"],
-    );
-    b.push(
-        30,
-        "Rotation",
-        "旋转",
-        ParamKind::Angle,
-        Some(Value::Float(0.)),
-    );
-    b = b.checkbox(32, "Random Phase", "随机相位", false).int(
-        34,
-        "Random Seed",
-        "随机植入",
-        1,
-        [1, 1000],
-    );
-    b.push(49, "", "", ParamKind::GroupEnd, None);
-    b.push(51, "Rendering", "正在渲染", ParamKind::GroupStart, None);
-    b = b.popup(
-        8,
-        "Blend Mode",
-        "混合模式",
-        2,
-        &["Transparent", "Over", "Under", "Stencil"],
-    );
-    b.push(
-        18,
-        "Color",
-        "颜色",
-        ParamKind::Color,
-        Some(Value::Color([1., 1., 0., 1.])),
-    );
-    b = slider(b, 20, "Width", "宽度", 2., [0.5, 100.], "pixels");
-    b = percent(b, 22, "Hardness", "硬度", 0., 1.);
-    b = percent(b, 36, "Start Opacity", "起始点不透明度", 1., 1.);
-    b = slider(
-        b,
-        38,
-        "Mid-point Opacity",
-        "中点不透明度",
-        0.,
-        [-1., 1.],
-        "percent",
-    );
-    b = slider(
-        b,
-        40,
-        "Mid-point Position",
-        "中点位置",
-        0.5,
-        [65. / 65536., 65470. / 65536.],
-        "percent",
-    );
-    b = percent(b, 42, "End Opacity", "结束点不透明度", 0., 1.);
-    b.push(69, "", "", ParamKind::GroupEnd, None);
+    let b = DefBuilder::stored("APC Vegas");
     Generator::Vegas.builtin(b, "vegas", "勾画")
 }
 

@@ -37,7 +37,7 @@ fn mixed(c: vec3f, shares: vec3f) -> f32 {
 // Luminance and Lightness count what is transparent as dark, the others do not; where
 // the picture is a surface (`straight`) none does.
 fn cc_property(c: vec4f) -> f32 {
-    let own = fx_unpremult(c).rgb;
+    let own = select(fx_unpremult(c).rgb, c.rgb, u.straight != 0u);
     let spread = max(own.r, max(own.g, own.b)) - min(own.r, min(own.g, own.b));
     let seen = select(c.rgb, own, u.straight != 0u);
     switch u.property {
@@ -62,7 +62,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     for (var y = first(t.y, r.y); y <= last(t.y, r.y); y++) {
         let down = share(y, t.y, r.y);
         for (var x = first(t.x, r.x); x <= last(t.x, r.x); x++) {
-            c += down * share(x, t.x, r.x) * fx_load(src, u.image, vec2i(x, y), false);
+            c += down * share(x, t.x, r.x) * fx_load(src, u.image, vec2i(x, y), u.straight != 0u);
         }
     }
     textureStore(dst, id.xy, vec4f(vec3f(saturate(cc_property(c))), 1.0));

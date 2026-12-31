@@ -134,3 +134,180 @@ fn pictures_come_as_they_were_saved() {
         assert!(kinds.contains(&kind), "none in {kind} bits: {kinds:?}");
     }
 }
+
+#[test]
+fn aep_adjustments_cover_the_canvas_without_painting_empty_layers() {
+    use bae_interop_psd::format::{LayerRecord, PsdBuilder, TaggedBlock};
+    let mut file = PsdBuilder::new(4, 3).build().unwrap();
+    let sel = LayerImage {
+        key: LayerKey::Index(0),
+        canvas: false,
+        mask: PixelMask::AfterEffects,
+    };
+    file.layers_mut().push(LayerRecord::default());
+    assert_eq!(decode(&file, Some(sel)).unwrap().rgba, [[0.; 4]]);
+    for tag in [*b"curv", *b"hue2", *b"levl", *b"grdm"] {
+        file.layers_mut()[0].blocks = vec![TaggedBlock::new(tag, vec![])];
+        let (shown, origin) = decode_shown(&file, Some(sel)).unwrap();
+        assert_eq!((shown.width, shown.height, origin), (4, 3, [0, 0]));
+        let pixels = decode(&file, Some(sel)).unwrap();
+        assert_eq!(pixels.rgba, [[0., 0., 0., 1.]; 12]);
+        let plain = LayerImage {
+            mask: PixelMask::AsSaved,
+            ..sel
+        };
+        assert_eq!(decode(&file, Some(plain)).unwrap().rgba, [[0.; 4]]);
+    }
+    let mut file = PsdFile::from_bytes(include_bytes!("fixtures/art.psd")).unwrap();
+    let layer = file
+        .layers_mut()
+        .iter_mut()
+        .find(|l| l.layer_id() == Some(2))
+        .unwrap();
+    layer.rect = Default::default();
+    layer.blocks.push(TaggedBlock::new(*b"curv", vec![]));
+    let masked = decode(
+        &file,
+        Some(LayerImage {
+            key: LayerKey::Id(2),
+            ..sel
+        }),
+    )
+    .unwrap();
+    assert_eq!(masked.rgba[masked.width as usize + 1][3], 0.);
+    assert!((masked.rgba[masked.width as usize + 2][3] - 128. / 255.).abs() < 1e-6);
+}
+
+#[test]
+fn aep_empty_fills_use_descriptors_and_raster_gradients_keep_their_pixels() {
+    use bae_interop_psd::format::{
+        Descriptor, LayerRecord, PsdBuilder, TaggedBlock, VersionedDescriptor,
+        descriptor::Value as D,
+    };
+    let mut file = PsdBuilder::new(8, 4).build().unwrap();
+    let sel = LayerImage {
+        key: LayerKey::Index(0),
+        canvas: true,
+        mask: PixelMask::AfterEffects,
+    };
+    let rgb = |r| {
+        D::Descriptor(
+            Descriptor::new("RGBC")
+                .with("Rd  ", D::Double(r))
+                .with("Grn ", D::Double(0.))
+                .with("Bl  ", D::Double(255.)),
+        )
+    };
+    let fill = |tag, desc| LayerRecord {
+        blocks: vec![TaggedBlock::new(
+            tag,
+            VersionedDescriptor::new(desc).to_bytes(),
+        )],
+        ..Default::default()
+    };
+    let solid = Descriptor::new("null").with("Clr ", rgb(255.));
+    file.layers_mut().push(fill(*b"SoCo", solid));
+    assert_eq!(
+        decode(&file, Some(sel)).unwrap().rgba,
+        [[1., 0., 1., 1.]; 32]
+    );
+    let stop = |pos, r| {
+        D::Descriptor(
+            Descriptor::new("Clrt")
+                .with("Clr ", rgb(r))
+                .with("Lctn", D::Integer(pos)),
+        )
+    };
+    let gradient = Descriptor::new("Grdn")
+        .with("Clrs", D::List(vec![stop(0, 0.), stop(4096, 255.)]))
+        .with("Intr", D::Double(4096.));
+    let desc = Descriptor::new("null")
+        .with("Angl", D::Double(90.))
+        .with("Grad", D::Descriptor(gradient));
+    file.layers_mut()[0] = fill(*b"GdFl", desc);
+    let p = decode(&file, Some(sel)).unwrap();
+    assert_eq!(p.rgba[0], [1., 0., 1., 1.]);
+    assert_eq!(p.rgba[8], [0.796875, 0., 1., 1.]);
+    assert_eq!(p.rgba[16], [0.5, 0., 1., 1.]);
+    let mut art = PsdFile::from_bytes(include_bytes!("fixtures/art.psd")).unwrap();
+    let sel = LayerImage {
+        key: LayerKey::Id(2),
+        ..sel
+    };
+    let before = decode(&art, Some(sel)).unwrap();
+    art.layers_mut()
+        .iter_mut()
+        .find(|l| l.layer_id() == Some(2))
+        .unwrap()
+        .blocks
+        .extend(file.layers()[0].blocks.clone());
+    assert_eq!(decode(&art, Some(sel)).unwrap().rgba, before.rgba);
+}
+
+#[test]
+fn aep_solid_fill_covers_the_document_with_or_without_a_vector_mask() {
+    use bae_interop_psd::format::{
+        Compression, Descriptor, LayerRecord, PsdBuilder, TaggedBlock, VersionedDescriptor,
+        descriptor::Value as D,
+        layer::{ChannelData, Rect},
+    };
+    let mut file = PsdBuilder::new(256, 128).build().unwrap();
+    let color = Descriptor::new("RGBC")
+        .with("Rd  ", D::Double(238.))
+        .with("Grn ", D::Double(75.))
+        .with("Bl  ", D::Double(127.));
+    let fill = Descriptor::new("null").with("Clr ", D::Descriptor(color));
+    let saved = LayerRecord {
+        rect: Rect::from_xywh(104, 48, 48, 32),
+        channels: [(-1, 255), (0, 0), (1, 0), (2, 0)]
+            .into_iter()
+            .map(|(id, v)| ChannelData {
+                id,
+                compression: Some(Compression::Raw),
+                data: vec![v; 48 * 32],
+            })
+            .collect(),
+        blocks: vec![TaggedBlock::new(
+            *b"SoCo",
+            VersionedDescriptor::new(fill).to_bytes(),
+        )],
+        ..Default::default()
+    };
+    file.layers_mut().push(saved);
+    let select = |mask, canvas| {
+        Some(LayerImage {
+            key: LayerKey::Index(0),
+            mask,
+            canvas,
+        })
+    };
+    let native = select(PixelMask::AsSaved, false);
+    let fallback = decode(&file, native).unwrap();
+    assert_eq!((fallback.width, fallback.height), (48, 32));
+    assert!(fallback.rgba.iter().all(|p| *p == [0., 0., 0., 1.]));
+    for key in [None, Some(*b"vmsk"), Some(*b"vsms")] {
+        file.layers_mut()[0].blocks.truncate(1);
+        if let Some(key) = key {
+            file.layers_mut()[0]
+                .blocks
+                .push(TaggedBlock::new(key, vec![0, 0, 0, 3, 0, 0, 0, 0]));
+        }
+        assert_eq!(decode(&file, native).unwrap().rgba, fallback.rgba);
+        for canvas in [true, false] {
+            let layer = select(PixelMask::AfterEffects, canvas);
+            let (shown, offset) = decode_shown(&file, layer).unwrap();
+            assert_eq!((shown.width, shown.height, offset), (256, 128, [0, 0]));
+            let Samples::Eight(pixels) = shown.rgba else {
+                panic!("expected 8-bit fill")
+            };
+            assert!(pixels.iter().all(|p| *p == [238, 75, 127, 255]));
+            let color = [238. / 255., 75. / 255., 127. / 255., 1.];
+            let full = decode(&file, layer).unwrap();
+            assert_eq!((full.width, full.height), (256, 128));
+            assert!(full.rgba.iter().all(|p| *p == color));
+        }
+    }
+    file.layers_mut()[0].blocks[0] = TaggedBlock::new(*b"SoCo", vec![]);
+    let raster = select(PixelMask::AfterEffects, false);
+    assert_eq!(decode(&file, raster).unwrap().rgba, fallback.rgba);
+}

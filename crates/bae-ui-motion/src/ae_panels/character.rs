@@ -25,6 +25,15 @@ pub(crate) mod font_menu;
 static FONTS: std::sync::OnceLock<std::sync::Mutex<bae_text::FontSystem>> =
     std::sync::OnceLock::new();
 
+#[cfg(test)]
+pub(crate) fn register_fixture_font(data: Vec<u8>) {
+    FONTS
+        .get_or_init(|| std::sync::Mutex::new(bae_text::FontSystem::new()))
+        .lock()
+        .unwrap()
+        .register_font_data(data);
+}
+
 /// Starts scanning the installed fonts on a background thread (at startup,
 /// before the Character panel first needs them). The font menu then indexes
 /// the families on the same font system.
@@ -550,9 +559,9 @@ impl Panel for CharacterPanel {
                 (_, None) => "",
             };
             let resp = combo_sized(ui, shown, vec2(RIGHT - 94.0, 19.0), tr("Stroke"));
-            egui::Popup::menu(&resp)
-                .id(id.with("stroke_order"))
-                .show(|ui| {
+            bae_ui::native_menu::show_popup(
+                egui::Popup::menu(&resp).id(id.with("stroke_order")),
+                &mut |ui| {
                     // The first two are the characters' order (the layer back
                     // to Per Character Palette), the last two the layer's.
                     for (label, over, order) in [
@@ -578,7 +587,8 @@ impl Panel for CharacterPanel {
                             change["fill_and_stroke"] = json!(order);
                         }
                     }
-                });
+                },
+            );
         });
         ui.add_space(4.0);
         divider(ui);
@@ -927,15 +937,33 @@ pub(crate) fn style_menu(
     change: &mut Json,
 ) {
     egui::Popup::menu(resp).id(id).show(|ui| {
-        for face in faces {
-            let name = style_name(face);
-            let response = ui.selectable_label(name == current, &name);
-            bae_ui::a11y::value_source(&response, bae_ui::a11y::VERBATIM_VALUE);
-            if response.clicked() {
-                change["font"] = json!(face.postscript_name);
-                crate::dialogs::project_fonts::selected(cx.resources, family);
+        // Measure only while open, with the popup's own button font and padding.
+        // Set both bounds so switching to a shorter family can shrink the same popup.
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let names: Vec<_> = faces.iter().map(style_name).collect();
+        let longest = names
+            .iter()
+            .map(|name| {
+                ui.painter()
+                    .layout_no_wrap(name.clone(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            })
+            .fold(0.0, f32::max);
+        let width = (longest + 2.0 * ui.spacing().button_padding.x).ceil();
+        let available = ui.ctx().content_rect().width() - ui.spacing().menu_margin.sum().x - 8.0;
+        bae_ui::native_menu::scroll_within_window(ui, |ui| {
+            ui.set_width(width.min(available.max(1.0)));
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            for (face, name) in faces.iter().zip(&names) {
+                let response = ui.selectable_label(name == current, name);
+                bae_ui::a11y::value_source(&response, bae_ui::a11y::VERBATIM_VALUE);
+                if response.clicked() {
+                    change["font"] = json!(face.postscript_name);
+                    crate::dialogs::project_fonts::selected(cx.resources, family);
+                }
             }
-        }
+        });
     });
 }
 
@@ -1049,7 +1077,7 @@ pub(crate) fn presets(
         bae_ui::theme::color::ICON,
     );
     let mut picked = None;
-    egui::Popup::menu(&resp).id(id).show(|ui| {
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&resp).id(id), &mut |ui| {
         if let Some(a) = auto
             && ui.button(a).clicked()
         {
@@ -1211,6 +1239,68 @@ mod tests {
         assert_eq!(trimmed(86.4, 1), "86.4");
         assert_eq!(trimmed(-0.5, 2), "-0.5");
         assert_eq!(trimmed(100.0, 0), "100");
+    }
+
+    #[test]
+    fn font_style_popup_fits_the_longest_name_and_shrinks_with_the_family() {
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        ctx.global_style_mut(|s| s.wrap_mode = Some(egui::TextWrapMode::Truncate));
+        let stage = Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let resources = bae_app::Resources::new();
+        let panel = bae_ui::PanelId::new("character");
+        let mut requests = bae_ui::PanelRequests::default();
+        let cx = PanelContext::new(
+            &panel,
+            "Character",
+            &stage,
+            &author,
+            &resources,
+            &mut requests,
+        );
+        let id = Id::new("styles");
+        let face = |style: &str| bae_text::FontFace {
+            family: "Test".into(),
+            postscript_name: format!("Test-{style}"),
+            weight: 400.0,
+            italic: false,
+            width: 1.0,
+            instance: None,
+        };
+        let faces = [
+            face("Regular"),
+            face("特粗斜体加宽样式特粗斜体加宽样式特粗斜体加宽样式"),
+            face("Bold"),
+        ];
+        let width = |faces: &[bae_text::FontFace]| {
+            let mut size = 0.0;
+            let mut needed = 0.0_f32;
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let resp = combo(ui, "Regular", 94.0, "Style");
+                    egui::Popup::open_id(ui.ctx(), id);
+                    style_menu(&resp, id, &cx, faces, "Regular", "Test", &mut json!({}));
+                    size = egui::Popup::menu(&resp)
+                        .id(id)
+                        .get_expected_size()
+                        .unwrap()
+                        .x;
+                    for face in faces {
+                        let font = egui::TextStyle::Button.resolve(ui.style());
+                        needed = needed.max(
+                            ui.painter()
+                                .layout_no_wrap(style_name(face), font, Color32::WHITE)
+                                .size()
+                                .x,
+                        );
+                    }
+                });
+                output.textures_delta.clear();
+            }
+            assert!(size >= needed, "menu {size}, text {needed}");
+            size
+        };
+        assert!(width(&faces) > width(&faces[..1]));
     }
 
     #[test]

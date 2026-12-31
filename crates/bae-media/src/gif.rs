@@ -5,6 +5,7 @@
 //! hundred divided by the mean of the times, in whole hundredths of a second. The item is
 //! as long as the times together, and its last picture stays for what is left of that.
 
+pub(crate) mod write;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::Path;

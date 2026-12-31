@@ -765,6 +765,10 @@ impl Effect for Told {
         self.effect.takes_hidden_colors()
     }
 
+    fn straight_map(&self, instance: &RenderEffect) -> Option<LayerDependency> {
+        self.effect.straight_map(instance)
+    }
+
     fn sees_colors_under(&self) -> Option<Arc<dyn Effect>> {
         let name = self.effect.def().match_name.as_str();
         let own = self.effect.sees_colors_under();

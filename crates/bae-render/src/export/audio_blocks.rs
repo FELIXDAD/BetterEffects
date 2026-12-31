@@ -62,7 +62,13 @@ impl ExportAudio {
         index: usize,
         encoder: &mut dyn bae_media::Encoder,
     ) -> Result<(), RenderError> {
-        let lead = (1.0 / self.frame_duration.as_seconds().max(1e-6)).ceil() as usize;
+        // AVI pairs exactly one frame's audio (including all mix blocks)
+        // with each DIB. Preserve the sample boundaries even across edits.
+        let lead = if encoder.settings().codec == bae_media::VideoCodec::Avi {
+            1
+        } else {
+            (1.0 / self.frame_duration.as_seconds().max(1e-6)).ceil() as usize
+        };
         let end = index.saturating_add(lead.max(1)).min(self.times.len());
         if self.next_movie_frame >= end {
             return Ok(());

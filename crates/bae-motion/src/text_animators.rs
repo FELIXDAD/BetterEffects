@@ -276,21 +276,7 @@ impl Command for AnimateText {
             None => {
                 let mut out = Vec::new();
                 for layer in &p.layers {
-                    crate::util::ensure_unlocked(tx.stage(), [layer])?;
-                    let n = animators_of(tx.stage(), layer).len() + 1;
-                    let folder = crate::util::child(layer, ANIMATORS)?;
-                    let shown = next_name(tx.stage(), layer);
-                    let name =
-                        query::unique_child_name(tx.stage(), &folder, &format!("animator_{n}"));
-                    let created = CreateTextAnimator.run(
-                        tx,
-                        CreateTextAnimatorParams {
-                            layer: layer.clone(),
-                            name,
-                        },
-                    )?;
-                    set(tx, &created.path, "name", Value::String(shown))?;
-                    out.push(created.path);
+                    out.push(new_animator(tx, layer)?);
                 }
                 out
             }
@@ -387,7 +373,12 @@ pub struct AddTextSelector;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct AddTextSelectorParams {
-    pub animator: PrimPath,
+    /// The animator that gets the selector.
+    #[serde(default)]
+    pub animator: Option<PrimPath>,
+    /// Without `animator`: each of these text layers gets a new one with only this selector.
+    #[serde(default)]
+    pub layers: Vec<PrimPath>,
     /// `range`, `wiggly` or `expression`.
     #[serde(default = "range")]
     pub selector: String,
@@ -414,50 +405,87 @@ impl Command for AddTextSelector {
     type Output = PathOutput;
     const ID: &'static str = "text.add_selector";
     const TITLE: &'static str = "Add Text Selector";
-    const DESCRIPTION: &'static str = "Add a selector to a text animator (AE Animation > Add Text Selector, the animator's Add > Selector menu).";
+    const DESCRIPTION: &'static str = "Add a selector to a text animator, or to text layers in an animator of its own (AE Animation > Add Text Selector, the animator's Add > Selector menu). Returns the (last) selector.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<Self::Output, CommandError> {
         let kind = p.selector.as_str();
         if !matches!(kind, "range" | "wiggly" | "expression") {
             return Err(fail(format!("unknown selector `{kind}`")));
         }
-        crate::util::ensure_unlocked(tx.stage(), [&p.animator])?;
-        let n = selectors_of(tx.stage(), &p.animator)
-            .iter()
-            .filter(|s| selector_kind(tx.stage(), s) == kind)
-            .count()
-            + 1;
-        let name = query::unique_child_name(tx.stage(), &p.animator, &format!("{kind}_{n}"));
-        let path = crate::util::child(&p.animator, &name)?;
-        CreatePrim.run(
+        if let Some(animator) = &p.animator {
+            return add_selector(tx, animator, kind);
+        }
+        let mut added = Err(fail("no animator and no text layer to add a selector to"));
+        for layer in &p.layers {
+            let animator = new_animator(tx, layer)?;
+            // (It comes with a range selector.)
+            for path in selectors_of(tx.stage(), &animator) {
+                bae_model::commands::DeletePrim
+                    .run(tx, bae_model::commands::DeletePrimParams { path })?;
+            }
+            added = add_selector(tx, &animator, kind);
+        }
+        added
+    }
+}
+
+/// A new animator of text `layer`, with a range selector.
+fn new_animator(tx: &mut Transaction<'_>, layer: &PrimPath) -> Result<PrimPath, CommandError> {
+    crate::util::ensure_unlocked(tx.stage(), [layer])?;
+    let n = animators_of(tx.stage(), layer).len() + 1;
+    let folder = crate::util::child(layer, ANIMATORS)?;
+    let shown = next_name(tx.stage(), layer);
+    let name = query::unique_child_name(tx.stage(), &folder, &format!("animator_{n}"));
+    let params = CreateTextAnimatorParams {
+        layer: layer.clone(),
+        name,
+    };
+    let created = CreateTextAnimator.run(tx, params)?;
+    set(tx, &created.path, "name", Value::String(shown))?;
+    Ok(created.path)
+}
+
+fn add_selector(
+    tx: &mut Transaction<'_>,
+    animator: &PrimPath,
+    kind: &str,
+) -> Result<PathOutput, CommandError> {
+    crate::util::ensure_unlocked(tx.stage(), [animator])?;
+    let n = selectors_of(tx.stage(), animator)
+        .iter()
+        .filter(|s| selector_kind(tx.stage(), s) == kind)
+        .count()
+        + 1;
+    let name = query::unique_child_name(tx.stage(), animator, &format!("{kind}_{n}"));
+    let path = crate::util::child(animator, &name)?;
+    CreatePrim.run(
+        tx,
+        CreatePrimParams {
+            path: path.clone(),
+            prim_type: PrimType::TEXT_SELECTOR,
+            index: None,
+        },
+    )?;
+    if kind != "range" {
+        set(tx, &path, "selector_type", Value::Enum(kind.into()))?;
+    }
+    // AE: Wiggly Selectors start in Intersect mode; the Expression
+    // Selector has no Mode, and its Amount has AE's default expression.
+    if kind == "wiggly" {
+        set(tx, &path, "mode", Value::Enum("intersect".into()))?;
+    }
+    if kind == "expression" {
+        bae_model::commands::SetExpression.run(
             tx,
-            CreatePrimParams {
+            bae_model::commands::SetExpressionParams {
                 path: path.clone(),
-                prim_type: PrimType::TEXT_SELECTOR,
-                index: None,
+                attr: "expression_amount".into(),
+                source: Some(EXPRESSION_SELECTOR_DEFAULT.into()),
+                enabled: true,
             },
         )?;
-        if kind != "range" {
-            set(tx, &path, "selector_type", Value::Enum(kind.into()))?;
-        }
-        // AE: Wiggly Selectors start in Intersect mode; the Expression
-        // Selector has no Mode, and its Amount has AE's default expression.
-        if kind == "wiggly" {
-            set(tx, &path, "mode", Value::Enum("intersect".into()))?;
-        }
-        if kind == "expression" {
-            bae_model::commands::SetExpression.run(
-                tx,
-                bae_model::commands::SetExpressionParams {
-                    path: path.clone(),
-                    attr: "expression_amount".into(),
-                    source: Some(EXPRESSION_SELECTOR_DEFAULT.into()),
-                    enabled: true,
-                },
-            )?;
-        }
-        Ok(PathOutput { path })
     }
+    Ok(PathOutput { path })
 }
 
 // ---------------------------------------------------------------------------

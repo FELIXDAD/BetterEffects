@@ -154,13 +154,16 @@ fn controllers_as_theirs(out: &mut [u8], files: Files<'_>) {
     if theirs.is_empty() {
         return;
     }
-    for at in 0..out.len().saturating_sub(LEN) {
-        // Every id has dashes here.
-        if out[at + 8] == b'-'
-            && out[at + 23] == b'-'
-            && let Some(id) = theirs.get(&out[at..at + LEN])
-        {
-            out[at..at + LEN].copy_from_slice(id);
+    for range in super::queue::outside(out) {
+        let out = &mut out[range];
+        for at in 0..out.len().saturating_sub(LEN - 1) {
+            // Every id has dashes here.
+            if out[at + 8] == b'-'
+                && out[at + 23] == b'-'
+                && let Some(id) = theirs.get(&out[at..at + LEN])
+            {
+                out[at..at + LEN].copy_from_slice(id);
+            }
         }
     }
 }
@@ -276,7 +279,10 @@ fn mend(raw: &[u8], out: &mut Vec<u8>, sliders: &[&[u8]], depth: usize, defines:
             mended = true;
             at = end;
             continue;
-        } else if id == b"LIST" && data.get(..4).is_some_and(|kind| kind != b"btdk") {
+        } else if id == b"LIST"
+            && !(depth == 0 && data.starts_with(b"LRdr"))
+            && data.get(..4).is_some_and(|kind| kind != b"btdk")
+        {
             let (kind, inside) = data.split_at(4);
             out.extend_from_slice(kind);
             let colors = (kind == b"Pin ").then(|| footage_colors::mended(inside));
@@ -1258,26 +1264,44 @@ fn in_use(_: &Path) -> Option<io::Error> {
     None
 }
 
+/// Save As can require a second backup, of the source file with its queue.
+pub fn back_up_aep(path: &Path, old: &[u8]) -> io::Result<PathBuf> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_micros();
+    let backup = path.with_extension(format!("BAE-Queue-{stamp}.aep"));
+    write_new(&backup, old).map(|()| backup)
+}
+
+mod backups;
+
 /// Stage in the destination directory. On overwrite, back up the exact
 /// previous bytes, refuse stale edits, then replace the destination atomically.
 /// Pass the bytes observed when opening the project for an in-place save: where that file
 /// is gone (deleted, moved, renamed), the project is written there again, as After Effects
 /// 26.2.1 does, and those bytes are the backup. The folder is left as it was if it fails.
 pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Result<Option<PathBuf>> {
+    save_at(path, bytes, expected, false)
+}
+
+/// A copy must not replace a file created while its write was queued.
+pub fn save_aep_copy(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    save_at(path, bytes, None, true).map(|_| ())
+}
+
+fn save_at(
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<&[u8]>,
+    copy: bool,
+) -> io::Result<Option<PathBuf>> {
     body(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_micros();
-    let back_up = |old: &[u8]| {
-        let mut name = path
-            .file_stem()
-            .ok_or_else(|| io::Error::other("missing file name"))?
-            .to_owned();
-        name.push(format!(" BAE 备份 {stamp}.aep"));
-        let backup = path.with_file_name(name);
-        write_new(&backup, old).map(|()| backup)
-    };
+    let back_up = |old: &[u8]| backups::Backup::write(path, old, stamp);
     let temp = path.with_file_name(format!(".bae-{}-{stamp}.tmp", std::process::id()));
     let mut file = File::create_new(&temp)?;
     let result = (|| {
@@ -1285,9 +1309,14 @@ pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Resul
         bae_model::durable::sync_file(&file)?;
         drop(file);
         match fs::symlink_metadata(path) {
+            Ok(_) if copy => Err(io::ErrorKind::AlreadyExists.into()),
             Ok(meta) => {
                 if !meta.is_file() {
                     return Err(io::Error::other("the destination is not a regular file"));
+                }
+                // On Unix a writable parent permits renaming over a read-only file.
+                if meta.permissions().readonly() {
+                    return Err(io::ErrorKind::PermissionDenied.into());
                 }
                 let old = fs::read(path)?;
                 if expected.is_some_and(|original| original != old) {
@@ -1306,11 +1335,8 @@ pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Resul
                         "the project changed during backup",
                     ));
                 }
-                fs::rename(&temp, path).map_err(|e| {
-                    let _ = fs::remove_file(&backup);
-                    in_use(path).unwrap_or(e)
-                })?;
-                Ok(Some(backup))
+                fs::rename(&temp, path).map_err(|e| in_use(path).unwrap_or(e))?;
+                Ok(Some(backup.keep(path)))
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let saved = expected.map(back_up).transpose()?;
@@ -1320,10 +1346,8 @@ pub fn save_aep(path: &Path, bytes: &[u8], expected: Option<&[u8]>) -> io::Resul
                     Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_new(path, bytes),
                     linked => linked,
                 };
-                if let (Err(_), Some(backup)) = (&written, &saved) {
-                    let _ = fs::remove_file(backup);
-                }
                 written?;
+                let saved = saved.map(|backup| backup.keep(path));
                 fs::remove_file(&temp)?;
                 Ok(saved)
             }

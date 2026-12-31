@@ -82,7 +82,7 @@ fn lists(raw: &[u8], out: &mut Vec<u8>, record: &mut FontRecords<'_>, depth: usi
     {
         let end = at + 8 + len;
         let next = (end + (len & 1)).min(raw.len());
-        if head.starts_with(b"LIST") && len >= 4 {
+        if head.starts_with(b"LIST") && len >= 4 && !(depth == 0 && data.starts_with(b"LRdr")) {
             let from = out.len();
             out.extend_from_slice(&raw[at..at + 12]);
             changed |= match data.strip_prefix(b"btdk") {

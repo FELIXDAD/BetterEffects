@@ -1174,6 +1174,74 @@ mod tests {
     }
 
     #[test]
+    fn dialog_checks_out_the_current_item_without_an_idle_script() {
+        use super::super::{pictures, script};
+        use crate::host::dialog::{Asks, Session};
+        let mut input = World {
+            width: 2,
+            height: 1,
+            depth: Depth::Eight,
+            origin: [0, 0],
+            pixels: &mut [],
+        };
+        Call::running_frame(WHEN, &mut input, &mut [], &[], false, |call| {
+            call.frame.as_mut().unwrap().comp_info = Some(bae_aex_host::ipc::CompInfo {
+                id: 731,
+                ..Default::default()
+            });
+            call.dialog = Some(Box::new(Session::new(Asks {
+                frames: Box::new(|at, scale| {
+                    (at.time == 12 && at.scale == 30 && scale == 1)
+                        .then(|| ([2, 1], vec![255, 0, 0, 0, 85, 14, 0, 0]))
+                }),
+                ..Asks::none()
+            })));
+            let suite =
+                pictures::options_suite(ae::kAEGPRenderOptionsSuiteVersion4 as i32).unwrap();
+            let mut options = std::ptr::null_mut();
+            let mut receipt = std::ptr::null_mut();
+            let mut world = std::ptr::null_mut();
+            let time = ae::A_Time {
+                value: 12,
+                scale: 30,
+            };
+            // SAFETY: the v4 suite lives through the running call. The receipt
+            // owns its pixels until check-in, independently of the options.
+            unsafe {
+                let suite = &*suite.cast::<ae::AEGP_RenderOptionsSuite4>();
+                assert_eq!(
+                    suite.AEGP_NewFromItem.unwrap()(0, script::item_handle(731), &mut options),
+                    ok()
+                );
+                assert_eq!(suite.AEGP_SetTime.unwrap()(options, time), ok());
+                // Only the second pixel, with its premultiplied red made straight.
+                let region = ae::A_LRect {
+                    left: 1,
+                    top: 0,
+                    right: 2,
+                    bottom: 1,
+                };
+                assert_eq!(
+                    suite.AEGP_SetRegionOfInterest.unwrap()(options, &region),
+                    ok()
+                );
+                assert_eq!(
+                    pictures::render(options, None, std::ptr::null_mut(), &mut receipt),
+                    ok()
+                );
+                assert_eq!(suite.AEGP_Dispose.unwrap()(options), ok());
+                assert_eq!(receipt_world(receipt, &mut world), ok());
+                let image = world_ref(world).unwrap();
+                assert_eq!((image.width, image.height), (1, 1));
+                let pixel = load_pixel(image, 0, 0);
+                assert!((pixel[0] - 85.0 / 255.0).abs() < 1e-5);
+                assert!((pixel[1] - 42.0 / 255.0).abs() < 1e-5);
+                assert_eq!(checkin(receipt), ok());
+            }
+        });
+    }
+
+    #[test]
     fn dialog_checks_out_upstream_pixels_by_comp_time_in_both_suites() {
         let mut when = WHEN;
         when.layer.start = 1.0;

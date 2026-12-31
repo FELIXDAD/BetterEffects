@@ -402,8 +402,8 @@ const EDIT: &[Node] = &[
             it(23592961, "On Selected Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"selected_layers"}"#, C, Done),
             it(23592962, "On All Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"all_layers"}"#, C, Done),
             SEP,
-            it(23592964, "Visible Keyframes on Selected Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"visible_selected_layers"}"#, C, Partial),
-            it(23592965, "Visible Keyframes on All Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"visible_all_layers"}"#, C, Partial),
+            it(23592964, "Visible Keyframes on Selected Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"visible_selected_layers"}"#, C, Done),
+            it(23592965, "Visible Keyframes on All Layers", "motion.edit.select_keyframe_label_group", r#"{"scope":"visible_all_layers"}"#, C, Done),
         ],
     ),
     SEP,
@@ -863,6 +863,7 @@ const LAYER: &[Node] = &[
     ),
     it(393250, "Auto-trace...", "motion.layer.auto_trace", "", B, Done),
     it(393251, "Pre-compose...", "motion.layer.pre_compose", "", E, Done),
+    it(super::BAE_ONLY, "Un-precompose", "motion.layer.unprecompose", "", E, Done),
     it(393252, "Scene Edit Detection...", "motion.layer.scene_edit_detection", "", B, Done),
 ];
 

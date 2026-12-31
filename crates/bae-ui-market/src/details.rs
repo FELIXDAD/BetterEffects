@@ -9,9 +9,10 @@ use bae_ui::{Accessible as _, dialog, tr, widgets};
 use egui::{Align, Layout, Rect, RichText, Sense, Ui, UiBuilder, vec2};
 
 use crate::cards::{Offer, TOO_SLOW, kind_title, offer, offer_button};
-use crate::panel::{MarketPanel, PAD, category_title};
+use crate::panel::{MarketPanel, PAD};
 use crate::place;
 use crate::service::{Service, has_code};
+use crate::shelves;
 
 const FACTS_W: f32 = 250.0;
 const SHOT: egui::Vec2 = vec2(224.0, 126.0);
@@ -193,6 +194,15 @@ impl MarketPanel {
     ) {
         let width = ui.available_width();
         let wide = width > FACTS_W + 380.0;
+        let category = {
+            let state = service.state();
+            let groups = state
+                .catalog
+                .as_ref()
+                .map(|catalog| shelves::groups(catalog));
+            let place = listing.places().into_iter().next();
+            place.and_then(|place| shelves::title(&groups.unwrap_or_default(), &place))
+        };
         let main = if wide { width - FACTS_W - 24.0 } else { width };
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 24.0;
@@ -201,13 +211,13 @@ impl MarketPanel {
                 self.about_ui(ui, service, listing, release, main);
                 if !wide {
                     ui.add_space(18.0);
-                    facts_ui(ui, listing, release);
+                    facts_ui(ui, listing, release, category.as_deref());
                 }
             });
             if wide {
                 ui.vertical(|ui| {
                     ui.set_width(FACTS_W);
-                    facts_ui(ui, listing, release);
+                    facts_ui(ui, listing, release, category.as_deref());
                 });
             }
         });
@@ -322,7 +332,7 @@ fn heading(ui: &mut Ui, text: &str) {
 }
 
 /// The version, its size, the licence, where it comes from.
-fn facts_ui(ui: &mut Ui, listing: &Listing, release: &Release) {
+fn facts_ui(ui: &mut Ui, listing: &Listing, release: &Release, category: Option<&str>) {
     egui::Frame::new()
         .fill(color::TIMELINE_BG)
         .corner_radius(6.0)
@@ -342,7 +352,9 @@ fn facts_ui(ui: &mut Ui, listing: &Listing, release: &Release) {
             fact("Version", &release.version.to_string());
             fact("Updated", &release.published);
             fact("Size", &size_text(release.package.size));
-            fact("Category", tr(category_title(&listing.category)));
+            if let Some(category) = category {
+                fact("Category", category);
+            }
             fact("License", &listing.license);
             if let Some(needs) = &release.bae {
                 fact("Needs BAE", &needs.to_string());

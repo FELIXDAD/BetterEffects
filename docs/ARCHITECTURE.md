@@ -270,7 +270,7 @@ Stage ──► bae-anim 在时间 t 求值 ──► EvaluatedComp（这一帧�
 
 - release 配置：`lto = "fat"`、`codegen-units = 1`、`strip = true`；性能热点 crate 用 `opt-level = 3`，界面等冷 crate 可以单独设成 `opt-level = "s"`。
 - 不打包：Chromium/CEF、Node.js、Qt、FFmpeg、OpenColorIO、OpenUSD、中文字体。
-- **2026-12-02 用户决定支持 AE 的 CEP 扩展面板**（“CEP 也要支持吧……让 bae 能用上很多 ae 用户常用的 ae 插件和脚本”）。CEP 面板用操作系统自带的 WebView：macOS 用 WKWebView，Windows 用 WebView2（Win10/11 自带的 Evergreen 运行时）。可以用 `wry` 这一层封装，但不打包任何浏览器内核。WebView 只在用户打开 CEP 面板时创建，启动和不用 CEP 的用户不受影响。视口、时间轴等主体界面仍然是 egui。
+- **2026-12-02 用户决定支持 AE 的 CEP 扩展面板**（“CEP 也要支持吧……让 bae 能用上很多 ae 用户常用的 ae 插件和脚本”）。CEP 面板和 BAE 扩展面板用操作系统自带的 WebView：macOS 用 WKWebView，Windows 用 WebView2（Win10/11 自带的 Evergreen 运行时）。可以用 `wry` 这一层封装，但不打包任何浏览器内核。WebView 只在打开这些面板时创建。BAE 扩展使用独立的网页环境，权限由宿主检查，不开放 CEP 的文件和脚本入口。视口、时间轴等主体界面仍然是 egui。
   - `evalScript` 走 `bae-script` 的 ExtendScript 引擎。
   - 面板常用的 Node 内置模块（fs、path、os、child_process、events、buffer、stream、zlib 等）由一层小的兼容脚本提供，文件和进程操作经 IPC 交给 Rust，不带 Node.js 运行时。
   - 体积增量照上面 0.3 MiB 的规矩写明。

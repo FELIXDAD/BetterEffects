@@ -526,13 +526,20 @@ impl AnimationEncoder {
             e.extend_from_slice(&text);
             put16(e, if s.has_alpha() { 32 } else { 24 });
             put16(e, 0xFFFF);
-            if let Some(movie) = &movie {
+            let codes = movie.as_ref().map(|m| m.color).or_else(|| {
+                s.color
+                    .coded
+                    .then(|| [s.color.primaries.to_cicp(), s.color.transfer.to_cicp(), 0])
+            });
+            if let Some(codes) = codes {
                 atom(e, b"colr", |c| {
                     c.extend_from_slice(b"nclc");
-                    for code in movie.color {
+                    for code in codes {
                         put16(c, code.into());
                     }
                 });
+            }
+            if movie.is_some() {
                 // One field: progressive.
                 atom(e, b"fiel", |f| f.extend_from_slice(&[1, 0]));
             }
@@ -964,12 +971,12 @@ impl AnimationSource {
             (e, a) => e.or(a).ok_or_else(|| bad("no frame rate"))?,
         };
         // Pixel aspect ('pasp' after the 86-byte image description).
-        let pixel_aspect = entry
-            .get(
-                86..usize::try_from(be32(entry, 0).unwrap_or(0))
-                    .unwrap_or(0)
-                    .min(entry.len()),
-            )
+        let extensions = entry.get(
+            86..usize::try_from(be32(entry, 0).unwrap_or(0))
+                .unwrap_or(0)
+                .min(entry.len()),
+        );
+        let pixel_aspect = extensions
             .and_then(|ext| mp4::find(ext, b"pasp"))
             .and_then(|p| Some(PixelAspect::new(be32(p, 0)?, be32(p, 4)?)))
             .unwrap_or(PixelAspect::SQUARE);
@@ -977,7 +984,15 @@ impl AnimationSource {
         // whether there is alpha (and ProRes the colour).
         let mut color = ColorInfo::srgb();
         let (has_alpha, bits) = match codec {
-            Codec::Rle => (depth == 32, 8),
+            Codec::Rle => {
+                if let Some([0, p, 0, t, 0, 0]) = extensions
+                    .and_then(|ext| mp4::find(ext, b"colr"))
+                    .and_then(|v| v.strip_prefix(b"nclc"))
+                {
+                    color = ColorInfo::from_cicp(*p, *t, 0, true);
+                }
+                (depth == 32, 8)
+            }
             Codec::Png | Codec::ProRes => {
                 let &(at, size) = samples.first().ok_or_else(|| bad("no frames"))?;
                 // (A frame can have 20 MB, and a project a hundred movies on a server.)
@@ -1576,6 +1591,51 @@ mod tests {
         let tiny = [[1, 2, 3, 255], [4, 5, 6, 255]];
         let sample = encode_rle(&s, &frame(1, 2, &tiny, AlphaMode::Opaque));
         assert_eq!(decode(&sample, 1, 2, 24), tiny);
+    }
+
+    #[test]
+    fn tagged_mov_has_matching_container_and_frame_colors() {
+        let dir = tempfile::tempdir().unwrap();
+        for codec in [
+            VideoCodec::Animation,
+            VideoCodec::ProRes(crate::ProResProfile::Standard),
+        ] {
+            let path = dir.path().join("color.mov");
+            let mut s = EncodeSettings::new(&path, codec, 64, 64, FrameRate::FPS_24);
+            let write = |s: &EncodeSettings| {
+                let mut encoder = AnimationFormat.create(s).unwrap();
+                encoder
+                    .push_frame(&frame(
+                        64,
+                        64,
+                        &[[190, 110, 40, 255]; 4096],
+                        AlphaMode::Opaque,
+                    ))
+                    .unwrap();
+                encoder.finish().unwrap();
+                std::fs::read(&path).unwrap()
+            };
+            let old = write(&s);
+            let rgb = codec == VideoCodec::Animation;
+            s.color = ColorInfo::from_cicp(9, 16, if rgb { 0 } else { 9 }, rgb);
+            let data = write(&s);
+            let at = data.windows(8).position(|w| w == b"colrnclc").unwrap() + 8;
+            assert_eq!(
+                &data[at..at + 6],
+                &[0, 9, 0, 16, 0, if rgb { 0 } else { 9 }]
+            );
+            let sample = mp4::find(&data, b"mdat").unwrap();
+            if rgb {
+                assert!(!old.windows(4).any(|w| w == b"colr"));
+                assert_eq!(sample, mp4::find(&old, b"mdat").unwrap());
+                let source = AnimationSource::open(&path).unwrap();
+                assert_eq!(source.info().video.as_ref().unwrap().color, s.color);
+            } else {
+                let header = crate::prores::header(sample).unwrap();
+                assert_eq!([header.primaries, header.transfer], [9, 16]);
+                assert_eq!(header.matrix, crate::MatrixCoefficients::Bt2020Ncl);
+            }
+        }
     }
 
     #[test]

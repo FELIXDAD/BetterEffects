@@ -19,6 +19,10 @@
   "license": "Apache-2.0",
   "repository": "https://github.com/FELIXDAD/BetterEffects/tree/dev/plugins/market/entrances",
   "category": "motion",
+  "shelves": [
+    "preset/in",
+    "preset/out"
+  ],
   "tags": [
     "animation",
     "in",

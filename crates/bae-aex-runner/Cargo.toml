@@ -40,6 +40,7 @@ windows-sys = { workspace = true, features = [
     "Win32_Graphics_GdiPlus",
     "Win32_Security",
     "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Environment",
     "Win32_System_JobObjects",
@@ -77,12 +78,17 @@ bae-render.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Graphics_OpenGL"] }
 bae-platform.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true
 
 # Plug-ins for the tests.
+[[example]]
+name = "asks_for_more"
+crate-type = ["cdylib"]
+
 [[example]]
 name = "takes_memory"
 crate-type = ["cdylib"]
@@ -97,6 +103,10 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "sleeps"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "wants_scene"
 crate-type = ["cdylib"]
 
 [[example]]
@@ -127,6 +137,10 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "stays"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "scripts_at_start"
 crate-type = ["cdylib"]
 
 [lints]

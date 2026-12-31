@@ -30,6 +30,14 @@ impl Lang {
         }
     }
 
+    /// Its BCP 47 tag, as plug-ins and their market name languages: `en`, `zh-CN`.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::Zh => "zh-CN",
+        }
+    }
+
     /// Pick the language from a locale string such as `zh_CN.UTF-8` or `zh-Hans`.
     pub fn from_locale(locale: &str) -> Lang {
         if locale.to_ascii_lowercase().starts_with("zh") {
@@ -38,6 +46,23 @@ impl Lang {
             Lang::En
         }
     }
+}
+
+/// Of texts by the BCP 47 tag of their language, the one in the user's: in just that, or in
+/// another of the same (`zh-TW` for `zh-CN`).
+pub fn in_theirs<'a>(texts: impl Iterator<Item = (&'a str, &'a str)>) -> Option<&'a str> {
+    let tag = lang().tag();
+    let language = |tag: &str| tag.split('-').next().unwrap_or_default().to_owned();
+    let mut near = None;
+    for (of, text) in texts {
+        if of == tag {
+            return Some(text);
+        }
+        if near.is_none() && language(of) == language(tag) {
+            near = Some(text);
+        }
+    }
+    near
 }
 
 static LANG: AtomicU8 = AtomicU8::new(0);

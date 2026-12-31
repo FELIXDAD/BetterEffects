@@ -109,7 +109,24 @@ fn project(m: DMat3, p: DVec2) -> DVec2 {
 /// Where CC Power Pin puts the corners of the picture: the pins, which Expansion
 /// moves out in the pins' own perspective (AE 26.2.1).
 fn power_pins(p: Params<'_>, origin: DVec2, size: DVec2) -> [DVec2; 4] {
-    let pins = [2, 3, 4, 5].map(|id| point(p, id, origin, size));
+    let mut pins = [2, 3, 4, 5].map(|id| point(p, id, origin, size));
+    // A pin inside the triangle of the other three would send the projective
+    // horizon through the layer. AE stops it one pixel short of the diagonal.
+    for i in 0..4 {
+        let corner = pins[i];
+        let a = pins[i ^ 1];
+        let b = pins[i ^ 2];
+        let opposite = pins[i ^ 3];
+        let side = (b - a).perp_dot(opposite - a).signum();
+        if (b - a).perp_dot(corner - a) * side > 0.
+            && (opposite - b).perp_dot(corner - b) * side > 0.
+            && (a - opposite).perp_dot(corner - opposite) * side > 0.
+        {
+            let normal = (b - a).perp().normalize() * side;
+            pins[i] -= normal * ((corner - a).dot(normal) + p.p.scale);
+            break;
+        }
+    }
     let low = DVec2::new(p.f(10), p.f(9)) * -0.01;
     let high = DVec2::new(p.f(11), p.f(12)) * 0.01 + 1.;
     let quad = square_to_quad(pins);

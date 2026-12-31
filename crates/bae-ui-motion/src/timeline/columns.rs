@@ -39,15 +39,14 @@ impl Column {
     ];
     fn spec(self) -> (&'static str, f32, f32) {
         match self {
-            // AE 26's default widths (measured: edges at 68, 100, 133, 266,
-            // 403 and 520 pt with the disclosure cell before Label).
+            // AE 26: the first three edges are at 68, 100 and 133 pt.
             Self::Av => ("A/V Features", 63.0, 63.0),
             Self::Label => ("Label", 17.0, 17.0),
             Self::Index => ("#", 33.0, 22.0),
-            Self::Name => ("Source Name", 133.0, 65.0),
+            Self::Name => ("Source Name", 289.0, 100.0),
             Self::Comment => ("Comment", 120.0, 46.0),
             Self::Switches => ("Switches", 8.0 * SW + 17.0, 8.0 * SW),
-            Self::Modes => ("Modes", modes::MODES_W, modes::MODES_W),
+            Self::Modes => ("Modes", 286.0, modes::MIN_WIDTH),
             Self::Parent => ("Parent & Link", 117.0, 84.0),
             Self::Keys => ("Keys", 55.0, 45.0),
             Self::RenderTime => ("Render Time", 88.0, 55.0),
@@ -72,6 +71,8 @@ pub(crate) struct Columns {
     pub(super) layer_names: bool,
     shown: [bool; Column::ALL.len()],
     widths: [f32; Column::ALL.len()],
+    // Older layouts always stored 286, even when the fields did not fill it.
+    modes_resized: bool,
     split: Option<f32>,
     offset: f32,
 }
@@ -92,6 +93,7 @@ impl Default for Columns {
                 )
             }),
             widths: Column::ALL.map(|c| c.spec().1),
+            modes_resized: false,
             split: None,
             offset: 0.0,
         }
@@ -140,7 +142,7 @@ impl Columns {
         self.shown[Column::Switches as usize] = !switches || modes;
         self.shown[Column::Modes as usize] = switches && !modes;
     }
-    pub(super) fn layout(&mut self, ui: &Ui, full: Rect) -> Cols {
+    pub(super) fn layout(&mut self, ui: &Ui, full: Rect, stage: &Stage) -> Cols {
         let mut edges = [(0.0, 0.0); 14];
         let mut x = 5.0;
         for c in Column::ALL {
@@ -148,7 +150,12 @@ impl Columns {
                 x += 15.0;
             } // The disclosure triangle always has its own cell.
             let width = if self.visible(c) {
-                self.widths[c as usize].clamp(c.spec().2, 640.0)
+                let saved = self.widths[c as usize];
+                if c == Column::Modes && !self.modes_resized && saved == c.spec().1 {
+                    modes::preferred_width(ui)
+                } else {
+                    saved.clamp(c.spec().2, 640.0)
+                }
             } else {
                 0.0
             };
@@ -158,6 +165,16 @@ impl Columns {
         // AE 26.2.1: the line to the time graph is 17 pt right of the last column's edge.
         x += 17.0;
         let bounds = (full.width() - 200.0).max(full.width() * 0.4);
+        // Preserve the time graph minimum before taking room from Source Name.
+        // Never save this temporary reduction as a user drag.
+        let name = Column::Name as usize;
+        let overflow = (self.split.unwrap_or(x).min(x) - bounds).max(0.0);
+        let shrink = overflow.min(edges[name].1 - Column::Name.spec().2);
+        edges[name].1 -= shrink;
+        for edge in &mut edges[name + 1..] {
+            edge.0 -= shrink;
+        }
+        x -= shrink;
         let min = 120.0_f32.min(bounds);
         let mut width = self.split.unwrap_or(x).clamp(min, bounds);
         // Beside the header and the titles only: over the rows the line takes no press, and right
@@ -188,6 +205,7 @@ impl Columns {
             edge.0 -= self.offset;
         }
         Cols {
+            time_style: common::TimeStyle::read(stage),
             edges,
             end: x - self.offset,
             viewport: width,
@@ -408,6 +426,7 @@ impl Columns {
             if resp.dragged_by(egui::PointerButton::Primary) {
                 let width = (cols.width(c) + resp.drag_delta().x).clamp(c.spec().2, 640.0);
                 self.widths[c as usize] = width;
+                self.modes_resized |= c == Column::Modes;
             }
         }
     }
@@ -415,6 +434,7 @@ impl Columns {
 
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct Cols {
+    pub(super) time_style: common::TimeStyle,
     edges: [(f32, f32); 14],
     pub(super) end: f32,
     pub(super) viewport: f32,
@@ -468,11 +488,21 @@ impl Cols {
         let timing = query::layer_timing(stage, layer);
         let first = timing.in_point.min(timing.out_point);
         let end = timing.in_point.max(timing.out_point);
+        let style = self.time_style;
+        let start = common::frame_of(info, info.display_start);
+        let format = |time, origin| {
+            style.format(
+                info.frame_rate.as_f64(),
+                common::frame_of(info, time),
+                origin,
+                false,
+            )
+        };
         for c in times.into_iter().filter(|&c| self.visible(c)) {
             let text = match c {
-                Column::In => common::timecode(info, first),
-                Column::Out => common::timecode(info, (end - info.frame_duration()).max(first)),
-                Column::Duration => common::duration_code(info, end - first),
+                Column::In => format(first, Some(start)),
+                Column::Out => format((end - info.frame_duration()).max(first), Some(start)),
+                Column::Duration => format(end - first, None),
                 Column::Stretch => format!("{:.1}%", timing.stretch),
                 _ => unreachable!(),
             };

@@ -21,7 +21,7 @@ pub(crate) fn size_of(stage: &Stage, source: &PrimPath) -> Option<[f64; 2]> {
 }
 
 /// The layers of every comp that show `source`.
-pub(crate) fn users(stage: &Stage, source: &PrimPath) -> Vec<PrimPath> {
+pub fn users(stage: &Stage, source: &PrimPath) -> Vec<PrimPath> {
     query::comps(stage)
         .iter()
         .flat_map(|c| query::comp_layers(stage, c))
