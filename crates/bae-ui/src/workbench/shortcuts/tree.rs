@@ -211,7 +211,12 @@ impl Workbench {
                     }
                     MenuEntry::Submenu { title, entries } => {
                         let key = format!("{key}/{title}");
-                        b.open(key.clone(), tr(title).to_owned(), None);
+                        let shown = if MenuEntry::literal_submenu(entries) {
+                            title
+                        } else {
+                            tr(title)
+                        };
+                        b.open(key.clone(), shown.to_owned(), None);
                         walk(b, &key, entries);
                         b.close();
                     }

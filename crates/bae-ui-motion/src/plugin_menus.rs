@@ -124,6 +124,7 @@ fn items(menus: &[bae_aex::stay::Menu]) -> (Vec<(String, MenuItemSpec)>, Vec<Str
             let (plugin, id) = (menu.plugin.clone(), c.id);
             let checked = plugin.clone();
             let spec = MenuItemSpec::new(path, name, CHOOSE)
+                .literal()
                 .params(json!({ "plugin": menu.plugin, "id": id }))
                 .workspace(crate::menus::WORKSPACE)
                 .at(at)

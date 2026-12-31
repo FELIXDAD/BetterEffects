@@ -87,10 +87,11 @@ pub use bae_effects::registries::{
 
 /// Localized effect name of `match_name` (AE directory, then the definition).
 pub(crate) fn effect_name(match_name: &str, def: Option<&EffectDef>) -> String {
-    if let Some(e) = directory().iter().find(|e| e.match_name == match_name) {
+    if let Some(e) = crate::catalog::ae_effect(match_name) {
         return if chinese() { e.name_zh } else { e.name }.to_owned();
     }
     match def {
+        Some(d) if d.plugin.is_some() => d.name.clone(),
         Some(d) => i18n::tr(&d.name).to_owned(),
         None => match_name.to_owned(),
     }
@@ -190,9 +191,7 @@ pub(crate) fn instance_name(stage: &bae_model::Stage, effect: &bae_model::PrimPa
 /// [`instance_name`] of an effect stored as `name`, which may be gone.
 pub(crate) fn named(match_name: &str, name: &str) -> String {
     let def = global().and_then(|r| r.def(match_name));
-    let english_of_ae = directory()
-        .iter()
-        .find(|e| e.match_name == match_name)
+    let english_of_ae = crate::catalog::ae_effect(match_name)
         .map(|e| e.name.to_owned())
         .or_else(|| def.as_ref().map(|d| d.name.clone()));
     let Some(english_of_ae) = english_of_ae else {
@@ -906,6 +905,19 @@ fn listed_category(category: &str) -> &str {
     }
 }
 
+/// Only the standard Effect submenus have UI translation keys.
+pub fn standard_category(category: &str) -> bool {
+    category == "Uncategorized" || crate::catalog::effect_categories().contains(&category)
+}
+
+fn category_title(name: &str) -> &str {
+    if standard_category(name) {
+        bae_ui::tr(name)
+    } else {
+        name
+    }
+}
+
 /// Menu ids of plug-in effects.
 const PLUGIN_ITEM: &str = "motion.effect.plugin.";
 
@@ -945,7 +957,7 @@ fn menu_categories(plugins: &[std::sync::Arc<bae_model::EffectDef>]) -> Vec<Stri
         .map(str::to_owned)
         .collect();
     all.extend(more);
-    all.sort_by_cached_key(|c| bae_ui::tr(c).to_owned());
+    all.sort_by_cached_key(|c| category_title(c).to_owned());
     all
 }
 
@@ -966,7 +978,7 @@ fn menu_effects(
         .iter()
         .filter(|def| listed_category(&def.category) == category);
     let more = more.map(|def| InMenu {
-        title: bae_ui::tr(&def.name).to_owned(),
+        title: def.name.clone(),
         match_name: def.match_name.clone(),
         there: true,
     });
@@ -992,7 +1004,7 @@ fn choose_effect(ui: &mut egui::Ui, cx: &PanelContext<'_>) -> Option<String> {
     let plugins = defs.as_deref().map(of_plugins).unwrap_or_default();
     let may = !bae_ui::read_only::ProjectReadOnly::of(cx.resources);
     for category in menu_categories(&plugins) {
-        common::submenu(ui, bae_ui::tr(&category), &mut |ui| {
+        common::submenu(ui, category_title(&category), &mut |ui| {
             let [own, more] = menu_effects(&category, &plugins, defs.as_deref());
             let line = !own.is_empty() && !more.is_empty();
             for (i, effect) in own.iter().chain(&more).enumerate() {
@@ -1033,7 +1045,7 @@ pub(crate) fn native_layer_menu(
             items.extend(line.then_some(Item::Separator));
             items.extend(more.into_iter().map(item));
             Item::Submenu {
-                label: bae_ui::tr(category).to_owned(),
+                label: category_title(category).to_owned(),
                 enabled: enabled && !items.is_empty(),
                 items,
             }
@@ -1063,6 +1075,7 @@ pub(crate) fn publish_plugin_menu(
             let match_name = def.match_name.clone();
             let check = match_name.clone();
             let spec = MenuItemSpec::new(&submenu, def.name.clone(), APPLY)
+                .literal_in_group(standard_category(listed_category(&def.category)))
                 .workspace(workspace)
                 .params(json!({"match_name": match_name}))
                 .at(at)
@@ -1169,6 +1182,9 @@ mod directory_tests {
         let spec = menu.get(&id).unwrap();
         assert_eq!(spec.path.last().map(String::as_str), Some("Vendor"));
         assert_eq!(spec.title, "Vendor Glow");
+        assert!(spec.literal_title && spec.literal_parent);
+        assert!(standard_category("Stylize"));
+        assert!(!standard_category("Flow"));
         defs.unregister(&registry_id("Vendor Glow"));
         defs.unregister(&registry_id("Vendor Glow for Premiere"));
         publish_plugin_menu(&defs, &menu, &owner, "motion");

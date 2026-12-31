@@ -1025,7 +1025,7 @@ impl Workbench {
             .iter()
             .filter(|(id, _)| !self.state.hidden.contains(id) || *id == self.active)
             .collect();
-        let names: Vec<&str> = visible.iter().map(|(_, p)| p.title.as_str()).collect();
+        let names: Vec<&str> = visible.iter().map(|(id, p)| p.display_title(id)).collect();
         let active = visible
             .iter()
             .position(|(id, _)| *id == self.active)
