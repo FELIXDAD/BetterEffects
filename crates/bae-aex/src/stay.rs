@@ -558,8 +558,11 @@ impl Starts {
         crate::effect::scripts::wake();
         let owner = {
             let mut bae = BAE.lock();
-            while bae.owner.is_none() {
-                THERE.wait(&mut bae);
+            while bae.owner.is_none() && !crate::effect::scripts::closing() {
+                THERE.wait_for(&mut bae, Duration::from_millis(200));
+            }
+            if crate::effect::scripts::closing() {
+                return;
             }
             let there = bae
                 .residents
@@ -581,6 +584,10 @@ impl Starts {
             || (kept.lock().files.get(&path))
                 .is_some_and(|k| k.stays.as_ref().is_ok_and(|s| s.idle));
         let started = started(&self.runner_exe, &path, effect, owner, known);
+        // A shutdown during an entry script is not a plug-in crash.
+        if crate::effect::scripts::closing() {
+            return;
+        }
         let (stays, left) = match started {
             Ok((stays, runner)) => (Ok(stays), Some(runner)),
             Err(e) => (Err(e), None),
