@@ -2417,8 +2417,8 @@ mod tests {
 
     /// Which side logs a layer that does not fit in one message (what
     /// deploy/README.md and the README tell admins). The hub warns when it
-    /// holds a layer it cannot send to a client: grown in edits that each
-    /// fit, a newcomer lacks all of them. A client whose own edit does not
+    /// holds an indivisible edit larger than the newcomer's limit, not
+    /// when just the sum is too large. A client whose own edit does not
     /// fit skips it and reports it itself: nothing reaches the hub, which
     /// logs nothing.
     #[test]
@@ -2477,14 +2477,16 @@ mod tests {
             pump_until(&mut clients, "a note", |c| c[1].has_all_of(&c[0], "anim/a"));
         }
         clients.push(TestClient::join(&project, "late", &base, LIMIT));
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !log.text().contains("does not fit") {
-            assert!(Instant::now() < deadline, "no warning");
-            for c in &mut clients {
-                c.pump();
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        pump_until(&mut clients, "the segmented layer", |c| {
+            c[2].has_all_of(&c[0], "anim/a")
+        });
+        assert_eq!(log.text(), "", "the notes fit in separate frames");
+        // Even one of the notes cannot fit on this link.
+        clients.push(TestClient::join(&project, "narrow", &base, LIMIT / 4));
+        let layer = DocKey::parse("anim/a").unwrap();
+        pump_until(&mut clients, "the warning and the missing layer", |c| {
+            log.text().contains("does not fit") && c[3].session.behind(&c[3].docs).contains(&layer)
+        });
         project.shutdown();
         let text = log.text();
         assert_eq!(text.lines().count(), 1, "{text}");
@@ -2494,10 +2496,8 @@ mod tests {
                 && text.contains("for document anim/a"),
             "{text}"
         );
-        // The hint knows what this client said it takes (`PeerInfo`): as
-        // little as the hub sends, so raising the hub's alone does not help.
-        assert!(text.contains("only raising both"), "{text}");
-        assert!(!clients[2].has_all_of(&clients[0], "anim/a"));
+        assert!(text.contains("the client takes at most 16 KiB"), "{text}");
+        assert!(!clients[3].has_all_of(&clients[0], "anim/a"));
         assert!(clients.iter().all(|c| c.too_large.len() <= 1));
     }
 
