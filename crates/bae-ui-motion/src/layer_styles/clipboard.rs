@@ -107,7 +107,7 @@ fn takes(stage: &Stage, layer: &PrimPath) -> bool {
     )
 }
 
-pub(crate) fn paste(cx: &mut PanelContext<'_>, s: &mut Session, layers: &[PrimPath]) {
+pub(crate) fn paste(cx: &mut PanelContext<'_>, s: &Session, layers: &[PrimPath]) {
     let targets: Vec<_> = layers.iter().filter(|l| takes(cx.stage, l)).collect();
     if targets.is_empty() {
         why::say(

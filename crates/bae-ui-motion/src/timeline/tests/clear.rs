@@ -445,9 +445,10 @@ fn style_transfer_whole_group_replaces_all_across_comps_and_survives_reopen() {
     style_action(&mut h, &mut tl, ids::PASTE);
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("styles.bae");
-    bae_model::Project::from_stage(h.stage.reading_copy())
-        .save_as(&file)
-        .unwrap();
+    // A read-only mirror has no persisted document. Save the edited stage itself.
+    let mut project = bae_model::Project::from_stage(std::mem::take(&mut h.stage));
+    project.save_as(&file).unwrap();
+    h.stage = project.stage;
     let saved = bae_model::Project::open(&file).unwrap();
     for target in &targets {
         let q = target.child(layer_styles::PRIM).unwrap();
@@ -457,10 +458,9 @@ fn style_transfer_whole_group_replaces_all_across_comps_and_survives_reopen() {
             param_attr(3),
             "enabled".to_owned(),
         ] {
-            assert_eq!(
-                query::attr_spec(&saved.stage, &q, &attr),
-                query::attr_spec(&h.stage, &p, &attr)
-            );
+            let source = query::attr_spec(&h.stage, &p, &attr);
+            assert_eq!(query::attr_spec(&h.stage, &q, &attr), source);
+            assert_eq!(query::attr_spec(&saved.stage, &q, &attr), source);
         }
         assert!(query::attr_spec(&saved.stage, &q, &param_attr(900)).is_none());
     }

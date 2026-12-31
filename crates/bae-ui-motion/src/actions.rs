@@ -4250,7 +4250,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .iter()
                 .any(crate::layer_styles::clipboard::is_style) =>
         {
-            crate::layer_styles::clipboard::paste(cx, &mut s, &layers);
+            crate::layer_styles::clipboard::paste(cx, &s, &layers);
         }
         // Copied effects onto every selected layer that takes effects: at the
         // bottom, a selected effect of the same kind replaced (effect.paste),
