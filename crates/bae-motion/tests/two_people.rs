@@ -62,6 +62,48 @@ fn exchange(a: &mut Person, b: &mut Person) {
     b.takes(a);
 }
 
+#[test]
+fn concurrent_puppet_pins_have_the_same_front_order_for_both_editors() {
+    let (mut a, mut b) = (Person::new("a"), Person::new("b"));
+    let comp = a.run(
+        "comp.create",
+        json!({"width": 320, "height": 240, "fps": 25}),
+    )["path"]
+        .clone();
+    let layer = a.run(
+        "layer.create",
+        json!({"comp": comp, "kind": "solid", "name": "Card"}),
+    )["path"]
+        .clone();
+    let add = |who: &mut Person, y: i32| {
+        who.run("puppet.add_pin", json!({"layer": layer, "at": [40, y]}))
+    };
+    let effect: PrimPath = serde_json::from_value(add(&mut a, 20)["effect"].clone()).unwrap();
+    exchange(&mut a, &mut b);
+    add(&mut a, 80);
+    add(&mut b, 160);
+    exchange(&mut a, &mut b);
+    let order = |who: &Person| {
+        bae_motion::puppet::pins_of(&who.stage, &effect)
+            .iter()
+            .map(|p| {
+                let v = who.stage.prim(p).unwrap();
+                let Some(Value::Vec2([_, y])) = v.value("rest") else {
+                    panic!("no pin location")
+                };
+                *y as i32
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = order(&a);
+    assert_eq!(first, order(&b));
+    assert!(
+        first == [80, 160, 20] || first == [160, 80, 20],
+        "{first:?}"
+    );
+    assert_eq!(a.text(), b.text());
+}
+
 /// A null and a solid parented to it, called the same whoever makes them.
 fn null_and_solid(who: &mut Person, comp: &PrimPath, whose: &str, red: f64) {
     let mut make = |kind: &str| {

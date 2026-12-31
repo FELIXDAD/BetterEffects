@@ -4630,3 +4630,142 @@ fn right_click_effect_value_resets_parameter_to_default() {
     covered(vec![button(false)]);
     assert!(!covered(vec![]), "the menu came through what is over it");
 }
+
+#[test]
+fn unmult_white_background_menu_switches_the_level_in_one_undo_step() {
+    use crate::common::{Edit, apply_edit};
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effect = fx.apply(&layer, "ADBE Unmult");
+    let select = |fx: &mut Fx, to| {
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("effects");
+        let mut cx = PanelContext::new(
+            &id,
+            "Effects",
+            &fx.stage,
+            &fx.author,
+            &fx.resources,
+            &mut requests,
+        );
+        let session = fx.resources.get::<SharedSession>().unwrap();
+        apply_edit(
+            &mut cx,
+            session,
+            &effect,
+            "param:0030",
+            bae_model::Time::ZERO,
+            Edit::Commit(Value::Int(to)),
+        );
+        assert_eq!(requests.invocations.len(), 1);
+        fx.exec_all(requests);
+    };
+    let check = |fx: &Fx, background, level| {
+        let prim = fx.stage.prim(&effect).unwrap();
+        assert_eq!(prim.value("param:0030"), Some(&Value::Int(background)));
+        assert_eq!(prim.value("param:0031"), Some(&Value::Float(level)));
+    };
+    select(&mut fx, 2);
+    check(&fx, 2, 1.);
+    select(&mut fx, 1);
+    check(&fx, 1, 0.);
+    fx.stage.undo(&fx.author).unwrap();
+    check(&fx, 2, 1.);
+    fx.stage.undo(&fx.author).unwrap();
+    check(&fx, 1, 0.);
+    // Direct commands, explicit levels and expressions are independent.
+    fx.run(
+        "attr.set",
+        json!({"path": effect,"attr":"param:0030","value":Value::Int(2)}),
+    );
+    check(&fx, 2, 0.);
+    fx.run(
+        "attr.set",
+        json!({"path": effect,"attr":"param:0031","value":Value::Float(0.25)}),
+    );
+    select(&mut fx, 1);
+    check(&fx, 1, 0.25);
+    fx.run(
+        "attr.set",
+        json!({"path": effect,"attr":"param:0031","value":Value::Float(0.)}),
+    );
+    fx.run(
+        "attr.set_expression",
+        json!({"path":effect, "attr":"param:0031", "source":"0"}),
+    );
+    select(&mut fx, 2);
+    check(&fx, 2, 0.);
+}
+
+#[test]
+fn lumetri_auto_waits_for_the_input_and_sets_six_sliders_together() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effect = fx.apply(&layer, "ADBE Lumetri");
+    let def = registries(&fx.resources)
+        .unwrap()
+        .def("ADBE Lumetri")
+        .unwrap();
+    let session = fx.resources.get::<SharedSession>().unwrap().clone();
+    let mut panel = crate::EffectControlsPanel::default();
+    let basic = def.params.iter().position(|p| p.id == 2).unwrap();
+    panel.controls.twirl_group(&effect, &def, basic, true);
+    seen(&fx, &mut panel, Vec::new());
+    let (_, all) = seen(&fx, &mut panel, Vec::new());
+    let at = all
+        .iter()
+        .find(|(role, label, ..)| {
+            *role == egui::accesskit::Role::Button && label == bae_ui::tr("Auto")
+        })
+        .expect("Auto button")
+        .3
+        .center();
+    for events in click(at) {
+        let r = seen(&fx, &mut panel, events).0;
+        assert!(!r.invocations.iter().any(|i| i.id == "attr.set_many"));
+    }
+    assert_eq!(
+        session.lock().histogram_wanted.as_ref().map(|(p, _)| p),
+        Some(&effect)
+    );
+    let now = session.lock().active_time();
+    let mut bins = Box::new([[0; 256]; 4]);
+    for channel in &mut bins[..3] {
+        channel[20..=80].fill(5);
+    }
+    let histogram = std::sync::Arc::new(bae_render::probe::Histogram {
+        effect: effect.clone(),
+        time: now,
+        bins,
+    });
+    {
+        let mut s = session.lock();
+        s.histogram = Some(histogram.clone());
+        s.histogram_stamp = Some((effect.clone(), now, fx.stage.revision().wrapping_sub(1)));
+    }
+    assert!(commands(seen(&fx, &mut panel, Vec::new()).0).is_empty());
+    {
+        let mut s = session.lock();
+        s.histogram = Some(histogram);
+        s.histogram_stamp = Some((effect.clone(), now, fx.stage.revision()));
+    }
+    let requests = seen(&fx, &mut panel, Vec::new()).0;
+    let edits: Vec<_> = requests
+        .invocations
+        .iter()
+        .filter(|i| i.id == "attr.set_many")
+        .collect();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].params["edits"].as_array().unwrap().len(), 6);
+    fx.exec_all(requests);
+    assert!(
+        fx.stage
+            .prim(&effect)
+            .unwrap()
+            .value("param:0011")
+            .and_then(Value::as_f64)
+            .unwrap()
+            > 0.
+    );
+    assert!(commands(seen(&fx, &mut panel, Vec::new()).0).is_empty());
+}

@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use bae_model::ColdSort as _;
+use bae_plugin::contents::{has_a_use, is_litter, is_plain};
 use bae_update::signature::{measure, to_hex};
 use sha2::{Digest as _, Sha256};
 
@@ -14,76 +15,6 @@ use crate::Problem;
 /// All files of a package together.
 pub const MOST_BYTES: u64 = 256 << 20;
 pub const MOST_FILES: usize = 4096;
-/// (Windows has 260 for the whole path.)
-const LONGEST_NAME: usize = 140;
-
-/// What a plug-in has a use for. A program is none of it, nor is a script nobody can read.
-const EXTENSIONS: &[&str] = &[
-    "toml",
-    "json",
-    "wgsl",
-    "js",
-    "mjs",
-    "jsx", // what BAE reads
-    "baepreset",
-    "ffx",
-    "bae",
-    "baez",
-    "cube",
-    "3dl", // what is used as it is
-    "png",
-    "jpg",
-    "jpeg",
-    "webp",
-    "svg",
-    "md",
-    "txt", // what people look at
-];
-const WITHOUT_EXTENSION: &[&str] = &[
-    "license",
-    "licence",
-    "copying",
-    "notice",
-    "readme",
-    "authors",
-    "changelog",
-];
-
-/// Whether systems put it there, not the author, or `bae plugin pack` did.
-fn is_litter(name: &str) -> bool {
-    let name = name.to_lowercase();
-    name.starts_with('.')
-        || ["__macosx", "thumbs.db", "desktop.ini", crate::github::NOTE].contains(&name.as_str())
-        || name.ends_with(".baeplugin")
-}
-
-fn has_a_use(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-    match name.rsplit_once('.') {
-        Some((_, ext)) => EXTENSIONS.contains(&ext),
-        None => WITHOUT_EXTENSION.contains(&name.as_str()),
-    }
-}
-
-/// Whether every system can have a file of this name.
-fn is_plain(path: &str) -> bool {
-    let device = |name: &str| {
-        let stem = name.split('.').next().unwrap_or(name).to_ascii_lowercase();
-        let port = |s: &str| {
-            (stem.strip_prefix(s)).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
-        };
-        ["con", "prn", "aux", "nul"].contains(&stem.as_str()) || port("com") || port("lpt")
-    };
-    bae_plugin::id::check_package_path(path).is_ok()
-        && path.chars().count() <= LONGEST_NAME
-        && path.split('/').all(|name| {
-            !name.ends_with(['.', ' '])
-                && !name.contains(['<', '>', '"', '|', '?', '*'])
-                && !name.contains(char::is_control)
-                && !device(name)
-        })
-}
-
 /// Everything in the folder `root` that is of the package, in order. Fails for what may not be
 /// in one.
 pub fn list(root: &Path) -> Result<Vec<(String, PathBuf)>, Problem> {
@@ -199,7 +130,7 @@ mod tests {
         ] {
             assert!(is_plain(good), "{good}");
         }
-        let long = format!("{}.png", "x".repeat(LONGEST_NAME));
+        let long = format!("{}.png", "x".repeat(140));
         for bad in [
             "../a.png",
             "/a.png",
@@ -223,6 +154,8 @@ mod tests {
             "bae-plugin.toml",
             "LICENSE",
             "docs/README.md",
+            "panel/index.html",
+            "panel/style.css",
             "a/B.PNG",
             "x.baepreset",
         ] {
@@ -239,7 +172,7 @@ mod tests {
             "a.jsxbin",
             "a.png.exe",
             "program",
-            "a.html",
+            "a.hta",
         ] {
             assert!(!has_a_use(bad), "{bad}");
         }

@@ -1417,9 +1417,23 @@ fn edit_all(
             }
             let edits: Vec<serde_json::Value> = std::iter::once((path.clone(), value))
                 .chain(peers)
-                .map(|(p, v)| {
+                .flat_map(|(p, v)| {
                     let time = query::to_key_time(cx.stage, &p, t);
-                    json!({"path": p, "attr": attr, "time": time, "value": v})
+                    let edit = json!({"path": p, "attr": attr, "time": time, "value": v});
+                    // Only a menu change follows the default matte level.
+                    // Keep explicit levels and direct command writes independent.
+                    let level = if attr == "param:0030"
+                        && let Some(prim) = cx.stage.prim(&p)
+                        && let Some((from, level)) = bae_model::effect::static_unmult_matte(&prim)
+                        && matches!((from, &v), (1, Value::Int(2)) | (2, Value::Int(1)))
+                        && level == (from - 1) as f64
+                    {
+                        Some(json!({"path": p, "attr": "param:0031", "time": time,
+                                   "value": Value::Float(1. - level)}))
+                    } else {
+                        None
+                    };
+                    std::iter::once(edit).chain(level)
                 })
                 .chain(also_keys)
                 .chain(beside.map(
@@ -2348,15 +2362,11 @@ pub(crate) fn empty_hint(ui: &mut Ui, title: &str, body: &str) {
 // the closure and costs several KiB per closure type (about 14 KiB for a submenu), so
 // the timeline and Graph Editor menus share one instantiation each.
 
-/// `resp.context_menu(add)`; scrolling in a floating panel window too small
-/// for it (`bae_ui::native_menu::scroll_within_window`).
-pub(crate) fn context_menu(resp: &egui::Response, add: &mut dyn FnMut(&mut Ui)) {
-    resp.context_menu(|ui| bae_ui::native_menu::scroll_within_window(ui, |ui| add(ui)));
-}
+pub(crate) use bae_ui::native_menu::context_menu;
 
 /// `egui::Popup::menu(resp).show(add)`; scrolling as [`context_menu`].
 pub(crate) fn popup_menu(resp: &egui::Response, add: &mut dyn FnMut(&mut Ui)) {
-    egui::Popup::menu(resp).show(|ui| bae_ui::native_menu::scroll_within_window(ui, |ui| add(ui)));
+    bae_ui::native_menu::show_popup(egui::Popup::menu(resp), add);
 }
 
 /// `widgets::menu_button(ui, title, add)` (a submenu inside a menu).
@@ -2366,17 +2376,6 @@ pub(crate) fn submenu(ui: &mut Ui, title: &str, add: &mut dyn FnMut(&mut Ui)) {
     widgets::menu_button(ui, title, |ui| {
         ui.spacing_mut().button_padding.x = room;
         add(ui);
-    });
-}
-
-/// [`submenu`] for a list that may be longer than the window: it scrolls then.
-pub(crate) fn long_submenu(ui: &mut Ui, title: &str, add: &mut dyn FnMut(&mut Ui)) {
-    submenu(ui, title, &mut |ui| {
-        let margin = ui.spacing().menu_margin.sum().y;
-        let room = ui.ctx().content_rect().height() - margin - 16.0;
-        egui::ScrollArea::vertical()
-            .max_height(room.max(80.0))
-            .show(ui, |ui| add(ui));
     });
 }
 

@@ -3,7 +3,6 @@
 
 use bae_market::Installed;
 use bae_market::catalog::Kind;
-use bae_ui::i18n::{Lang, lang};
 use bae_ui::{Invocation, tr};
 use serde_json::json;
 
@@ -53,8 +52,8 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
     let manifest = &plugin.manifest;
     let id = plugin.id();
     let name = |kind: &str, id: &str, name: &str| {
-        let zh = (lang() == Lang::Zh).then(|| plugin.locale.get(&[kind, id, "name"]));
-        zh.flatten().unwrap_or(name).to_owned()
+        let theirs = plugin.locale.get(&[kind, id, "name"]);
+        theirs.unwrap_or(name).to_owned()
     };
     let file = |file: &str| {
         let parts = file.split('/');

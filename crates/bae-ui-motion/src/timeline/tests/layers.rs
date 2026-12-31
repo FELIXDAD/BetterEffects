@@ -3,6 +3,128 @@
 use super::*;
 
 #[test]
+fn animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers() {
+    let mut h = H::new();
+    let data = include_bytes!("../../../../bae-text/tests/fonts/axes.ttf").to_vec();
+    crate::ae_panels::character::register_fixture_font(data.clone());
+    bae_text::system_fonts()
+        .lock()
+        .get_or_insert_with(bae_text::FontSystem::new)
+        .register_font_data(data);
+    let menu = bae_app::Registry::new();
+    for (id, item) in crate::menus::items() {
+        menu.register(bae_app::Owner::Core, id, item).unwrap();
+    }
+    let mut tl = h.bars();
+    let mut texts = Vec::new();
+    for font in [
+        "BAEFixtureAxes-Regular",
+        "BAEFixtureAxes-Regular",
+        "BAEMissingFace",
+    ] {
+        let text = path(
+            &h.run(
+                "layer.create",
+                json!({"comp":h.comp, "kind":"text", "text":"HA"}),
+            )["path"],
+        );
+        let doc = bae_model::TextDocument::new("HA", font, 60.0);
+        h.run(
+            "attr.set",
+            json!({"path":text,"attr":"text:source","value":Value::TextDocument(Box::new(doc))}),
+        );
+        texts.push(text);
+    }
+    h.session().lock().selected_layers = texts.clone();
+    // A concurrent viewer test can be indexing the same fonts. Wait for
+    // the fixture, not for a successful menu update.
+    crate::viewer::tests::shared_fonts(|| {
+        let axes = crate::ae_panels::character::font_axes("BAEFixtureAxes-Regular");
+        (!axes.is_empty()).then_some(())
+    });
+    let cx = bae_ui::menu::MenuContext::new(&h.stage, &h.resources, "motion");
+    assert!(crate::menus::sync_font_axes(&menu, &cx));
+    assert!(!crate::menus::sync_font_axes(&menu, &cx));
+    let all = menu.snapshot();
+    let mut items = all.iter().filter(|e| e.item().params["axis"] == "XOPQ");
+    let item = items.next().expect("Thick Stroke missing").item();
+    assert!(items.next().is_none());
+    assert_eq!(item.title, "Thick Stroke");
+    assert_eq!(
+        item.path,
+        ["Animation", "Animate Text", "Variable Font Axes"]
+    );
+    assert!(item.is_enabled(&cx));
+    let inv = Invocation::with_params(&item.action, item.params.clone());
+    h.session().lock().selected_layers.clear();
+    assert!(crate::menus::sync_font_axes(&menu, &cx));
+    assert!(
+        !menu
+            .snapshot()
+            .iter()
+            .any(|e| e.item().params["axis"] == "XOPQ")
+    );
+    h.session().lock().selected_layers = texts.clone();
+    let request = h.action(&mut tl, inv);
+    assert_eq!(request.invocations.len(), 1);
+    h.apply(&request);
+    for text in &texts[..2] {
+        let a = bae_motion::text_animators::animators_of(&h.stage, text);
+        assert!(query::attr_spec(&h.stage, &a[0], "animator:font_axis:XOPQ").is_some());
+    }
+    assert!(bae_motion::text_animators::animators_of(&h.stage, &texts[2]).is_empty());
+    h.undo();
+    assert!(
+        texts
+            .iter()
+            .all(|l| bae_motion::text_animators::animators_of(&h.stage, l).is_empty())
+    );
+}
+
+#[test]
+#[ignore = "menu synchronization timing"]
+fn animation_menu_cost_for_500_selected_text_layers() {
+    let mut h = H::new();
+    let register = crate::ae_panels::character::register_fixture_font;
+    register(include_bytes!("../../../../bae-text/tests/fonts/axes.ttf").to_vec());
+    register(include_bytes!("../../../../bae-text/tests/fonts/mixed.ttc").to_vec());
+    let mut layers = Vec::new();
+    let edit = |h: &mut H, layer: &PrimPath, font| {
+        let doc = bae_model::TextDocument::new("HA", font, 60.0);
+        h.run(
+            "attr.set",
+            json!({"path":layer,"attr":"text:source","value":Value::TextDocument(Box::new(doc))}),
+        );
+    };
+    for _ in 0..500 {
+        let layer = path(
+            &h.run(
+                "layer.create",
+                json!({"comp":h.comp, "kind":"text", "text":"HA"}),
+            )["path"],
+        );
+        edit(&mut h, &layer, "BAEFixtureAxes-Regular");
+        layers.push(layer);
+    }
+    h.session().lock().selected_layers = layers.clone();
+    for count in [1, 2] {
+        if count == 2 {
+            for layer in layers.iter().step_by(2) {
+                edit(&mut h, layer, "BAEFixtureLatin-Regular");
+            }
+        }
+        let menu = bae_app::Registry::new();
+        let cx = bae_ui::menu::MenuContext::new(&h.stage, &h.resources, "motion");
+        let start = std::time::Instant::now();
+        assert!(crate::menus::sync_font_axes(&menu, &cx));
+        eprintln!(
+            "500 selected text layers, {count} fonts: {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
 fn layer_menu_entries_come_from_the_command_catalog() {
     for (top, title) in [
         ("Edit", "Select Keyframe Label Group"),
@@ -108,13 +230,19 @@ fn animate_text_adds_an_animator_that_the_timeline_shows() {
         !got.iter().any(|g| g == "Fill Color"),
         "only what was added"
     );
-    // Add Text Selector and Remove All Text Animators act on the selected text layer.
+    // Add Text Selector adds to the animator something is selected in, else to one of its own
+    // (AE); Remove All Text Animators acts on the selected text layer.
+    let animators = |h: &H| bae_motion::text_animators::animators_of(&h.stage, &text);
+    let selectors = |h: &H, n: usize| {
+        bae_motion::text_animators::selectors_of(&h.stage, &animators(h)[n]).len()
+    };
+    let group = crate::session::group_id(&animators(&h)[0]).unwrap();
+    h.session().lock().selected_groups = vec![group];
     h.apply(&h.action(&mut tl, Invocation::new(ids::ADD_TEXT_SELECTOR)));
-    let a = bae_motion::text_animators::animators_of(&h.stage, &text);
-    assert_eq!(
-        bae_motion::text_animators::selectors_of(&h.stage, &a[0]).len(),
-        2
-    );
+    assert_eq!((animators(&h).len(), selectors(&h, 0)), (1, 2));
+    h.session().lock().selected_groups.clear();
+    h.apply(&h.action(&mut tl, Invocation::new(ids::ADD_TEXT_SELECTOR)));
+    assert_eq!((animators(&h).len(), selectors(&h, 1)), (2, 1));
     h.apply(&h.action(&mut tl, Invocation::new(ids::REMOVE_ALL_TEXT_ANIMATORS)));
     assert!(bae_motion::text_animators::animators_of(&h.stage, &text).is_empty());
     // The catalog greys what does not render yet.
@@ -194,6 +322,65 @@ fn animate_text_adds_an_animator_that_the_timeline_shows() {
     assert_eq!(shown(None), raw);
     let new = crate::common::within_font("animator:font_axis:wght", &raw, Some((0.0, 300.0)));
     assert_eq!(*new, raw);
+}
+
+#[test]
+fn blend_dropdown_keeps_all_groups_in_catalog_order() {
+    let node = crate::timeline::menus::catalog_entry("Layer", "Blending Mode").unwrap();
+    let crate::catalog::Node::Submenu(sub) = node else {
+        panic!()
+    };
+    let rows = crate::timeline::menus::modes_in(sub.children);
+    let modes: Vec<_> = rows
+        .iter()
+        .filter(|(_, key)| !key.is_empty())
+        .map(|(_, key)| key.as_str())
+        .collect();
+    assert_eq!(modes, bae_model::schema::BLEND_MODES);
+    let groups: Vec<_> = rows
+        .split(|(_, key)| key.is_empty())
+        .map(<[_]>::len)
+        .collect();
+    assert_eq!(groups, [3, 6, 7, 7, 5, 4, 4, 2]);
+    let mut layer_menu = crate::menus::items()
+        .into_iter()
+        .filter(|(_, item)| item.action == crate::actions::ids::BLENDING_MODE);
+    for (group, entries) in rows.split(|(_, key)| key.is_empty()).enumerate() {
+        for (title, token) in entries {
+            let (_, item) = layer_menu.next().unwrap();
+            assert_eq!(item.title, *title);
+            assert_eq!(item.params["mode"], token.as_str());
+            assert_eq!(item.levels.last().unwrap().group, group as i32);
+        }
+    }
+    assert!(layer_menu.next().is_none());
+}
+
+#[test]
+fn blend_dropdown_last_mode_is_clickable_in_the_second_column() {
+    let mut h = H::new();
+    h.ctx.all_styles_mut(|s| s.spacing.interact_size.y = 22.0);
+    let mut tl = h.bars();
+    show_modes(&mut h, &mut tl);
+    let (preserve, ..) = modes_cell(&tl, &h.layer);
+    h.painted_text = Some(Vec::new());
+    h.click(
+        &mut tl,
+        preserve.center() - vec2(52.0, 0.0),
+        Modifiers::NONE,
+    );
+    for _ in 0..3 {
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    }
+    let text = h.painted_text.as_ref().unwrap();
+    let row = |name| text.iter().find(|(t, _)| t == bae_ui::tr(name)).unwrap().1;
+    let last = row("Luminescent Premul");
+    assert!(last.left() > row("Dancing Dissolve").right());
+    assert!(last.bottom() < 800.0);
+    let r = h.click(&mut tl, last.center(), Modifiers::NONE);
+    h.apply(&r);
+    let mode = query::static_value(&h.stage.prim(&h.layer).unwrap(), "blend_mode");
+    assert_eq!(mode, Some(Value::Enum("luminescent_premul".into())));
 }
 
 #[test]
@@ -1933,11 +2120,7 @@ fn a_dragged_layer_scrolls_the_list_and_lands_where_it_is_dropped() {
     assert!((place - expected).abs() <= 2.0, "{place}, not {expected}");
 }
 
-/// Return with an effect selected renames it in its row; where the layer is folded, though
-/// Effect Controls has the effect selected, it renames the layer (AE 26.2.1).
-#[test]
-fn return_renames_the_effect_whose_row_shows() {
-    let mut h = H::new();
+pub(super) fn slider(h: &mut H) -> PrimPath {
     let layer = h.layer.clone();
     h.reg = {
         let mut reg = CommandRegistry::with_builtins();
@@ -1958,7 +2141,16 @@ fn return_renames_the_effect_whose_row_shows() {
         reg
     };
     let params = json!({"layers": [layer], "match_name": "ADBE Slider Control"});
-    let effect = path(&h.run("effect.apply", params)["effects"][0]);
+    path(&h.run("effect.apply", params)["effects"][0])
+}
+
+/// Return with an effect selected renames it in its row; where the layer is folded, though
+/// Effect Controls has the effect selected, it renames the layer (AE 26.2.1).
+#[test]
+fn return_renames_the_effect_whose_row_shows() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    let effect = slider(&mut h);
     h.session().lock().select_effects(vec![effect.clone()]);
 
     let mut tl = TimelinePanel::default();
@@ -2125,4 +2317,100 @@ fn empty_shape_layers_accept_add_from_the_selection_toolbar() {
     for layer in layers {
         assert_eq!(h.stage.children(&layer.child("contents").unwrap()).len(), 1);
     }
+}
+
+/// The Add menu of an existing animator, independent of the width of the timeline.
+struct AddProperty(PrimPath);
+
+impl Panel for AddProperty {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
+        crate::timeline::menus::animator_add_menu(ui, cx, &self.0);
+    }
+}
+
+fn choose_property(h: &mut H, font: &str, path_in_menu: &[&str], hover_submenu: bool) -> PrimPath {
+    let text = path(
+        &h.run(
+            "layer.create",
+            json!({"comp":h.comp, "kind":"text", "text":"HA"}),
+        )["path"],
+    );
+    let doc = bae_model::TextDocument::new("HA", font, 60.0);
+    h.run(
+        "attr.set",
+        json!({"path":text,"attr":"text:source","value":Value::TextDocument(Box::new(doc))}),
+    );
+    h.run(
+        "text.animate",
+        json!({"layers":[text],"property":"position"}),
+    );
+    let animator = bae_motion::text_animators::animators_of(&h.stage, &text).remove(0);
+    let mut panel = AddProperty(animator.clone());
+    h.painted_text = Some(Vec::new());
+    let mut picked = PanelRequests::default();
+    for title in std::iter::once("Property").chain(path_in_menu.iter().copied()) {
+        h.frame(&mut panel, Vec::new(), Modifiers::NONE);
+        let labels = h.painted_text.as_ref().unwrap();
+        let at = labels
+            .iter()
+            .find(|(t, _)| t == title)
+            .unwrap_or_else(|| panic!("no {title} in {labels:?}"))
+            .1
+            .center();
+        if hover_submenu && title == "Variable Font Axes" {
+            h.frame(&mut panel, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        } else {
+            picked = h.click(&mut panel, at, Modifiers::NONE);
+        }
+    }
+    assert_eq!(picked.invocations.len(), 1);
+    assert_eq!(picked.invocations[0].params["animator"], json!(animator));
+    h.apply(&picked);
+    assert_eq!(
+        bae_motion::text_animators::animators_of(&h.stage, &text),
+        std::slice::from_ref(&animator)
+    );
+    animator
+}
+
+#[test]
+fn gaps_animator_add_blur_keeps_the_selector() {
+    let mut h = H::new();
+    let animator = choose_property(&mut h, "Arial", &["Blur"], false);
+    assert!(query::attr_spec(&h.stage, &animator, "animator:blur").is_some());
+    h.undo();
+    assert!(query::attr_spec(&h.stage, &animator, "animator:blur").is_none());
+    assert_eq!(
+        bae_motion::text_animators::selectors_of(&h.stage, &animator).len(),
+        1
+    );
+}
+
+#[test]
+fn gaps_animator_add_lists_custom_font_axes() {
+    let data = include_bytes!("../../../../bae-text/tests/fonts/axes.ttf").to_vec();
+    crate::ae_panels::character::register_fixture_font(data.clone());
+    bae_text::system_fonts()
+        .lock()
+        .get_or_insert_with(bae_text::FontSystem::new)
+        .register_font_data(data);
+    choose_axis(false);
+    choose_axis(true);
+}
+
+fn choose_axis(hover_submenu: bool) {
+    let mut h = H::new();
+    // Put the last row below egui's initial 400-point area on every platform.
+    h.ctx.global_style_mut(|s| s.spacing.interact_size.y = 20.);
+    let animator = choose_property(
+        &mut h,
+        "BAEFixtureAxes-Regular",
+        &["Variable Font Axes", "Thick Stroke"],
+        hover_submenu,
+    );
+    let attr = "animator:font_axis:XOPQ";
+    assert!(query::attr_spec(&h.stage, &animator, attr).is_some());
+    assert!(query::attr_spec(&h.stage, &animator, "animator:font_axis:wght").is_none());
+    h.undo();
+    assert!(query::attr_spec(&h.stage, &animator, attr).is_none());
 }

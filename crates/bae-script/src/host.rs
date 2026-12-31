@@ -74,6 +74,9 @@ pub(crate) struct RunState<'a, 'e, 't> {
     pub(crate) step: Option<bae_model::UndoGroup>,
     /// The script file (`$.fileName`), when it runs from one.
     pub file: Option<String>,
+    /// Whoever runs it does the menu commands it chooses before it goes on
+    /// ([`crate::ScriptReport::waits`]).
+    pub waits: bool,
 }
 
 /// What the script keeps of the project until it changes.
@@ -119,10 +122,11 @@ impl RunState<'_, '_, '_> {
     /// The undo step of this run: what the app does for it afterwards (a menu
     /// command) joins it, as in AE, where `app.executeCommand` between
     /// `beginUndoGroup` and `endUndoGroup` is undone with the rest.
-    fn step(&mut self) -> bae_model::UndoGroup {
+    pub(crate) fn step(&mut self) -> bae_model::UndoGroup {
         let tx = &mut *self.tx;
         *self.step.get_or_insert_with(|| {
-            let step = bae_model::UndoGroup::new();
+            // (An AE plug-in's scripts of one undo group are in its step already.)
+            let step = tx.undo_group().unwrap_or_default();
             tx.join_undo_group(step);
             step
         })
@@ -187,6 +191,28 @@ fn string(args: &Json, key: &str) -> Result<String, String> {
 
 fn seconds(args: &Json, key: &str) -> Option<f64> {
     args.get(key).and_then(Json::as_f64)
+}
+
+pub(crate) fn check_command(
+    id: &str,
+    cmd: &dyn bae_model::DynCommand,
+    params: &Json,
+) -> Result<(), String> {
+    // Script file grants are scoped handles. Raw-path commands cannot exercise
+    // one, even when the manifest requests filesystem access.
+    if cmd.requires_filesystem() {
+        return Err(format!(
+            "command `{id}` requires a host-granted file handle"
+        ));
+    }
+    // Nor can a generic attribute command write an Asset's file reference
+    // (`file:original` …): that would point footage at any path.
+    if let Some(attr) = file_attr(params) {
+        return Err(format!(
+            "`{attr}` is a file reference: command `{id}` cannot set it without a host-granted file handle"
+        ));
+    }
+    Ok(())
 }
 
 /// The first attribute in the `file:` namespace (an Asset's file reference,
@@ -614,20 +640,7 @@ impl RunState<'_, '_, '_> {
             return Err("a script cannot run another script".into());
         }
         let cmd = (self.env.commands)(id).ok_or_else(|| format!("unknown command `{id}`"))?;
-        // Script file grants are scoped handles. Raw-path commands cannot exercise
-        // one, even when the manifest requests filesystem access.
-        if cmd.requires_filesystem() {
-            return Err(format!(
-                "command `{id}` requires a host-granted file handle"
-            ));
-        }
-        // Nor can a generic attribute command write an Asset's file reference
-        // (`file:original` …): that would point footage at any path.
-        if let Some(attr) = file_attr(&params) {
-            return Err(format!(
-                "`{attr}` is a file reference: command `{id}` cannot set it without a host-granted file handle"
-            ));
-        }
+        check_command(id, &*cmd, &params)?;
         self.generation += 1;
         let out = if lift_locks {
             self.tx.lift_locks(|tx| cmd.run_json(tx, params))
@@ -903,11 +916,29 @@ impl RunState<'_, '_, '_> {
                 }
                 crate::ScriptClipboard::Empty => {}
             },
+            // AE selects the copies, those of layers from the lowest up.
             "motion.duplicate" => {
+                let (id, params) = match items.is_empty() {
+                    true => ("layer.duplicate", json!({"layers": layers})),
+                    false => ("content.duplicate", json!({"prims": items})),
+                };
+                let out = self.invoke(id, params)?;
                 if items.is_empty() {
-                    self.invoke("layer.duplicate", json!({"layers": layers}))?;
+                    let copies = serde_json::from_value(out["paths"].clone());
+                    let copies: Vec<PrimPath> = copies.map_err(|e| e.to_string())?;
+                    let comp = copies
+                        .first()
+                        .and_then(|l| query::owning_comp(self.stage(), l));
+                    let mut order =
+                        comp.map_or_else(Vec::new, |c| query::comp_layers(self.stage(), &c));
+                    order.retain(|l| copies.contains(l));
+                    order.reverse();
+                    self.select_in_comp(order);
                 } else {
-                    self.invoke("content.duplicate", json!({"prims": items}))?;
+                    let copies = serde_json::from_value(out["prims"].clone());
+                    self.selected_groups = copies.map_err(|e| e.to_string())?;
+                    self.selection_changed = true;
+                    self.generation += 1;
                 }
             }
             _ => return Ok(json!(false)),
@@ -1407,6 +1438,11 @@ impl RunState<'_, '_, '_> {
             "inPoint" => {
                 let to = Time(flicks(value.as_f64().ok_or("expected seconds")?).0);
                 let was = query::layer_timing(self.stage(), &path);
+                // Of a layer that goes backwards it is the later end.
+                if was.stretch < 0.0 {
+                    let params = json!({ "layers": [&path], "out_point": to });
+                    return self.invoke("layer.trim", params);
+                }
                 let long = was.out_point - was.in_point;
                 let moved = was.start_time + Time((to.0 as f64 * was.stretch / 100.0) as i64) + long;
                 // (A layer that ends before it starts, BAE has not.)
@@ -1418,7 +1454,9 @@ impl RunState<'_, '_, '_> {
             }
             "outPoint" => {
                 let t = flicks(value.as_f64().ok_or("expected seconds")?);
-                self.invoke("layer.trim", json!({ "layers": [&path], "out_point": t }))
+                let backwards = query::layer_timing(self.stage(), &path).stretch < 0.0;
+                let end = if backwards { "in_point" } else { "out_point" };
+                self.invoke("layer.trim", json!({ "layers": [&path], end: t }))
             }
             "startTime" => {
                 let old = query::layer_timing(self.stage(), &path).start_time;
@@ -2043,8 +2081,9 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let op = string(args, "op")?;
             match op.as_str() {
                 "folder" | "pickFile" | "saveFile" => desktop.call(&s.scope, s.stage(), &op, &args["args"]),
-                // Menu commands, Save and Render need the app's window: they
-                // run right after this run of the session.
+                // Save and Render need the app's window: they run right after this
+                // run of the session. So do menu commands for whoever does not wait
+                // for them ([`crate::RunScriptParams::waits`]).
                 "menu" | "save" | "render" => {
                     let mut asked = json!({"op": op, "args": args["args"].clone()});
                     if op == "menu" {
@@ -2110,6 +2149,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             };
             let cmd = (s.env.commands)(id).ok_or_else(|| format!("{id} unavailable"))?;
             let out = cmd.run_json(s.tx, params).map_err(|e| e.to_string())?;
+            if op == "import" {
+                // A successful import selects the new file without changing the viewer.
+                s.selected_items = vec![PrimPath::new(out["items"][0].as_str().ok_or("missing imported item")?).map_err(|e| e.to_string())?];
+                s.selection_changed = true;
+            }
             s.generation += 1;
             Ok(out["items"][0].clone())
         }
@@ -2503,8 +2547,8 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             Ok(Json::Null)
         }
         // `app.executeCommand(id)`: Edit's Copy, Cut, Paste and Duplicate and
-        // Layer Styles run here, in the run's transaction (a CEP session's too), so the script
-        // reads the result at once; `false` for every other command.
+        // Layer Styles run here, in the run's transaction (a CEP session's too); `false` for
+        // every other command: the script waits until the app has done it.
         "scriptCommand" => {
             let Some(desktop) = s.application else {
                 return Ok(json!(false));
@@ -2516,7 +2560,11 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if item["action"] == "motion.layer.styles" {
                 return s.layer_styles(item["params"].as_str().unwrap_or_default());
             }
-            s.edit_command(item["action"].as_str().unwrap_or_default())
+            let done = s.edit_command(item["action"].as_str().unwrap_or_default())?;
+            match s.by_agent && done == false {
+                true => Err(crate::NO_MENU_COMMANDS.into()),
+                false => Ok(done),
+            }
         }
         "selectKey" => {
             let (p, attr, time) = s.key_at(args)?;

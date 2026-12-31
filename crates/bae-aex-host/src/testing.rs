@@ -51,6 +51,11 @@ pub fn pascal_bytes(s: &str) -> Vec<u8> {
 /// A Windows DLL that has nothing but `resources`: the name of each one's type, or its number
 /// (`#16`), and its data.
 pub fn dll(resources: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    localized_dll(resources, &[0])
+}
+
+/// One copy of each resource in each language, all sharing the same data.
+pub(crate) fn localized_dll(resources: &[(&str, Vec<u8>)], languages: &[u16]) -> Vec<u8> {
     fn put(b: &mut [u8], at: usize, value: usize) {
         b[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
     }
@@ -62,16 +67,19 @@ pub fn dll(resources: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let numbered = resources.len() - named.clone().count();
     put(&mut rsrc, 12, named.count() | numbered << 16);
     for (i, (ty, data)) in resources.iter().enumerate() {
-        // The folder of the type, the one of its only resource (number 1), and where the data
-        // of its only language is.
+        // One resource (number 1) with a directory of languages.
         let at = rsrc.len();
-        let (language, leaf, name) = (at + 24, at + 48, at + 64);
-        let mut b = vec![0; 64];
+        let data_at = 40 + 8 * languages.len();
+        let (language, leaf, name) = (at + 24, at + data_at, at + data_at + 16);
+        let mut b = vec![0; data_at + 16];
         put(&mut b, 12, 1 << 16);
         put(&mut b, 16, 1);
         put(&mut b, 20, FOLDER | language);
-        put(&mut b, 24 + 12, 1 << 16);
-        put(&mut b, 24 + 20, leaf);
+        put(&mut b, 24 + 12, languages.len() << 16);
+        for (i, &id) in languages.iter().enumerate() {
+            put(&mut b, 40 + i * 8, usize::from(id));
+            put(&mut b, 44 + i * 8, leaf);
+        }
         let number = ty.strip_prefix('#').map(|n| n.parse().unwrap());
         if number.is_none() {
             b.extend((ty.encode_utf16().count() as u16).to_le_bytes());
@@ -79,8 +87,8 @@ pub fn dll(resources: &[(&str, Vec<u8>)]) -> Vec<u8> {
             b.resize(b.len().next_multiple_of(4), 0);
         }
         let starts = PLACE.0 + at + b.len();
-        put(&mut b, 48, starts);
-        put(&mut b, 52, data.len());
+        put(&mut b, data_at, starts);
+        put(&mut b, data_at + 4, data.len());
         b.extend(data);
         b.resize(b.len().next_multiple_of(4), 0);
         put(&mut rsrc, 16 + 8 * i, number.unwrap_or(FOLDER | name));

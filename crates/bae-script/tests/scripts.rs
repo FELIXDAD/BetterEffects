@@ -1927,6 +1927,50 @@ fn commands_cannot_point_footage_at_a_file() {
     );
 }
 
+#[test]
+fn session_locates_caught_object_errors_without_disclosing_arguments_or_keys() {
+    if std::env::var("BAE_SCRIPT_ENGINE").is_ok_and(|v| v == "quickjs") {
+        return;
+    }
+    let mut fx = Fx::new();
+    let mut run = |source| fx.script(source, json!({"session":"extension"}));
+    let caught = run(r#"
+        function startPanel() {
+            return app.project.probeMissing.settings;
+        }
+        try { app.project.optionalFeature.present; } catch (e) {}
+        try { app.project.anotherProbe.present; } catch (e) {}
+        try { startPanel("private-value"); } catch (e) { alert("0" + e); }
+        try { app.project.afterAlert.present; } catch (e) {}
+        "caught"
+    "#);
+    assert_eq!(caught.error, None);
+    assert_eq!(caught.result, "caught");
+    assert_eq!(caught.alerts, ["0TypeError: undefined is not an object"]);
+    let at = caught.error_at.unwrap();
+    for word in [
+        "first access error",
+        "optionalFeature",
+        "last before alert",
+        "startPanel",
+        "line 3",
+        "app.project.probeMissing",
+        "undefined",
+        "settings",
+    ] {
+        assert!(at.contains(word), "{at}");
+    }
+    assert!(!at.contains("private-value"));
+    assert!(!at.contains("anotherProbe") && !at.contains("afterAlert"));
+    let failed =
+        run(r#"function writePanel(){ var q = null; q["private-key"] = 1; } writePanel()"#);
+    assert!(failed.error.unwrap().contains("null is not an object"));
+    let at = failed.error_at.unwrap();
+    assert!(at.contains("writePanel") && at.contains("null"), "{at}");
+    assert!(!at.contains("private-key"));
+    assert_eq!(run("42").error_at, None);
+}
+
 /// A session keeps what its runs define (CEP panels: the host script, then
 /// each `evalScript`); other sessions do not see it; closing ends it. Each
 /// run is its own undo step.
@@ -2895,6 +2939,77 @@ fn properties_are_named_and_ordered_as_in_after_effects() {
     assert_eq!(ours.len(), theirs.len());
 }
 
+/// AE's script environment after its panels have loaded (AE 26.2.1).
+#[test]
+fn es5_panel_probes() {
+    if std::env::var("BAE_SCRIPT_ENGINE").is_ok_and(|v| v == "quickjs") {
+        return;
+    }
+    let out = Fx::new().ok(r#"
+        var o = {}, error;
+        try { Object.defineProperty(o, "x", {get: function () { return 1; }}); }
+        catch (e) { error = e.name; }
+        [typeof Object.defineProperty, typeof Object.create, typeof Object.keys,
+         typeof o.__defineGetter__, typeof o.__defineSetter__, typeof o.__lookupGetter__,
+         typeof o.watch, typeof Function.prototype.bind, typeof Array.prototype.forEach,
+         typeof Array.isArray, typeof String.prototype.trim, typeof Date.now, typeof JSON,
+         error, Array.isArray && Array.isArray([]), Array.isArray && Array.isArray({length: 0})]
+    "#);
+    assert_eq!(
+        out,
+        json!([
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "undefined",
+            "function",
+            "undefined",
+            "undefined",
+            "function",
+            "undefined",
+            "function",
+            "object",
+            "ReferenceError",
+            true,
+            false
+        ])
+    );
+}
+
+/// A panel can install a partial ES5 shim. ScriptUI still needs its own accessors on the next click.
+#[test]
+fn es5_panel_keeps_its_shim_and_the_host_keeps_its_accessors() {
+    if std::env::var("BAE_SCRIPT_ENGINE").is_ok_and(|v| v == "quickjs") {
+        return;
+    }
+    let mut fx = Fx::new();
+    let mut run = |source| fx.script(source, json!({"session": "panel"}));
+    let setup = run(r#"
+        var w = new Window("palette", "Size"), b = w.add("button", undefined, "Widen");
+        b.size = [80, 30];
+        b.onClick = function () { b.size.width += 10; };
+        Object.defineProperty = function (o, k, d) {
+            if (d.get || d.set) throw Error("No accessors in this panel");
+            o[k] = d.value;
+            return o;
+        };
+        Array.isArray = function () { return false; };
+        "ready"
+    "#);
+    assert_eq!(setup.error, None);
+    let click = run(r#"
+        b.notify("onClick");
+        var c = app.project.items.addComp("C", 100, 100, 1, 1, 25);
+        var p = c.layers.addNull().position;
+        p.setValue([12, 34]);
+        [Object.defineProperty({}, "x", {value: 7}).x, Array.isArray([]), b.size.width, p.value[1]].join('|')
+    "#);
+    assert_eq!(click.error, None);
+    assert_eq!(click.result, "7|false|90|34");
+}
+
 /// `JSON` is there as in an AE whose Libraries or Learn panel has loaded json2.js, and a script may
 /// put its own in its place: the application's objects do not read theirs.
 #[test]
@@ -3560,8 +3675,8 @@ fn puppet_pins_are_properties() {
     assert_eq!(
         out,
         norm(json!([
-            "Puppet tip 2 Puppet Pin 3",
-            "Puppet tip 2/Position Puppet Pin 3/Position",
+            "Puppet net tip 2 Puppet Pin 3",
+            "Puppet net tip 2/Position Puppet Pin 3 Puppet Pin 3/Position",
             "Transform/Position Transform/Opacity",
             true
         ]))
@@ -5980,5 +6095,158 @@ fn markers_of_stretched_layers_are_as_long_as_in_the_comp() {
             [4.0, 2.0],
             20.0
         ])
+    );
+}
+
+#[test]
+fn unprecompose_by_index_returns_the_new_layers_and_preserves_the_source() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var p=app.project, c=p.items.addComp("Film",64,64,1,2,24);
+        var source=p.items.addComp("Source",64,64,1,2,24);
+        source.layers.addSolid([1,0,0],"Red",32,32,1,2);
+        c.layers.add(source);
+        c.layers.add(source);
+        var added=c.layers.unprecompose([1]);
+        [added.length,added[0].name,c.numLayers,c.layer(2).source.name,source.numLayers]
+    "#);
+    assert_eq!(out, json!([1.0, "Red", 2.0, "Source", 1.0]));
+}
+
+#[test]
+fn expand_change_script_requires_explicit_consent() {
+    let result = Fx::new().ok(r#"
+        var p=app.project, c=p.items.addComp("Film",64,64,1,2,24);
+        var source=p.items.addComp("Source",64,64,1,2,24);
+        source.layers.addSolid([1,0,0],"Red",32,32,1,2);
+        var layer=c.layers.add(source), refused=false;
+        layer.opacity.setValue(50);
+        try { c.layers.unprecompose([1]); }
+        catch(e) { refused=String(e).indexOf("opacity") !== -1; }
+        var original=c.layer(1).source.name;
+        var added=c.layers.unprecompose([1],true);
+        [refused,original,added[0].name,source.numLayers]
+    "#);
+    assert_eq!(result, json!([true, "Source", "Red", 1.0]));
+}
+
+macro_rules! resource_case {
+    ($name:ident, $body:expr, $check:expr) => {
+        #[test]
+        fn $name() {
+            let resource = format!("palette {{ {} }}", $body);
+            let source = format!("var win = new Window({}); {}", json!(resource), $check);
+            assert_eq!(Fx::new().ok(&source), json!(true));
+        }
+    };
+}
+
+resource_case!(resource_negative, "v:-12.25", "win.v===-12.25");
+resource_case!(resource_fraction, "v:.5", "win.v===0.5");
+resource_case!(resource_exponent, "v:1e+3", "win.v===1000");
+resource_case!(resource_hex, "v:0x2a", "win.v===42");
+resource_case!(
+    resource_lists,
+    "v:[[1,2],{x:[{y:3}]}]",
+    "win.v[0][1]===2 && win.v[1].x[0].y===3"
+);
+resource_case!(
+    resource_enum,
+    "alignChildren:[fill,top]",
+    "win.alignChildren.join(',')==='fill,top'"
+);
+resource_case!(
+    resource_escapes,
+    r#"v:"a\"b\x21\u4e2d" w:'it\'s\\ok\n'"#,
+    r#"win.v==='a"b!中' && win.w==="it's\\ok\n""#
+);
+resource_case!(
+    resource_comments,
+    "v: /* value */ 2, // note\n w:3",
+    "win.v+win.w===5"
+);
+resource_case!(resource_trailing, "v:[1,2,],", "win.v.length===2");
+resource_case!(
+    resource_no_comma,
+    "v:1 w:'a' z:true",
+    "win.v===1 && win.w==='a' && win.z===true"
+);
+resource_case!(
+    resource_literals,
+    "v:[true,false,undefined,null]",
+    "win.v.length===4 && win.v[0]===true && win.v[1]===false && win.v[2]===undefined && win.v[3]===null"
+);
+resource_case!(
+    resource_concat,
+    r#"v:'a' + "b" /* text */ + 'c'"#,
+    "win.v==='abc'"
+);
+resource_case!(
+    resource_typed,
+    "bar:Group{go:Button{text:'Go'}}",
+    "win.bar.go.text==='Go' && win.bar.parent===win"
+);
+resource_case!(
+    resource_object,
+    "bar:{type:'group', go:{type:'button', 'text':'Go'}}",
+    "win.bar.go.text==='Go' && win.bar.parent===win"
+);
+resource_case!(
+    resource_panel,
+    "bar:Group{orientation:row}",
+    "win.bar.add(\"group { a: Button { text:'Save' + ' it' } }\").a.text==='Save it'"
+);
+
+#[test]
+fn resource_bad_field_is_logged_and_never_executed() {
+    let report=Fx::new().script(r#"
+        var ran = false;
+        var win = new Window("palette { bad: call({a:1, b:'},'}, ran=true), go: Button {text:'OK'} other: @unsupported next: 'end' }");
+        [ran, typeof win.bad, win.go.text, win.next]
+    "#,json!({}));
+    assert_eq!(report.error, None);
+    assert_eq!(report.result, json!([false, "undefined", "OK", "end"]));
+    assert!(
+        report
+            .log
+            .iter()
+            .any(|v| v.contains("bad") && v.contains("ScriptUI"))
+    );
+    assert!(report.log.iter().any(|v| v.contains("other")));
+}
+
+#[test]
+fn blend_mode_numbers_round_trip_without_changing_the_project_schema() {
+    let mut fx = Fx::new();
+    let result = fx.ok(r#"
+        var c=app.project.items.addComp("Modes",100,100,1,1,24);
+        var l=c.layers.addSolid([1,0,0],"Test",10,10,1), B=BlendingMode;
+        var initial=l.blendingMode, same=true, seen={}, count=0;
+        for(var key in B) {
+            var n=B[key]; l.blendingMode=n;
+            if(typeof n!=="number" || l.blendingMode!==n) same=false;
+            if (!seen[n]) count++;
+            seen[n]=1;
+        }
+        l.blendingMode=5216;
+        var numeric=l.blendingMode, refused=0;
+        l.blendingMode="add";
+        var legacy=l.blendingMode;
+        l.blendingMode=B.MULTIPLY;
+        try { l.blendingMode="unknown"; } catch(e) { refused++; }
+        try { l.blendingMode=199; } catch(e) { refused++; }
+        [initial, same, count, B.ADD, B.LINEAR_BURN, B.DARKER_COLOR, B.DIVIDE,
+          B.SILHOUETE_ALPHA===B.SILHOUETTE_ALPHA, numeric, legacy, refused, l.blendingMode]
+    "#);
+    assert_eq!(
+        result,
+        norm(json!([
+            5212, true, 38, 5220, 5217, 5247, 5249, true, 5216, 5220, 2, 5216
+        ]))
+    );
+    let layer = query::comp_layers(&fx.stage, &fx.comps()[0])[0].clone();
+    assert_eq!(
+        query::static_value(&fx.stage.prim(&layer).unwrap(), "blend_mode"),
+        Some(Value::Enum("multiply".into()))
     );
 }

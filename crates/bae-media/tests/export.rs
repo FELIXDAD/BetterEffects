@@ -177,6 +177,43 @@ fn write_sequence(settings: &EncodeSettings, frames: &[CpuFrame]) -> bae_media::
 }
 
 #[test]
+fn film_and_photoshop_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut frame = rgba8_frame(3, 17, 9);
+    for a in frame.data.iter_mut().skip(3).step_by(4) {
+        *a = 255;
+    }
+    for (ext, codec) in [
+        ("dpx", VideoCodec::Film { cineon: false }),
+        ("cin", VideoCodec::Film { cineon: true }),
+        ("psd", VideoCodec::Psd),
+    ] {
+        let path = dir.path().join(format!("frame.{ext}"));
+        let settings = EncodeSettings::new(&path, codec, 17, 9, FrameRate::FPS_24);
+        bae_media::export::write_image_file(&settings, &path, &frame).unwrap();
+        let data = std::fs::read(&path).unwrap();
+        if ext == "dpx" {
+            assert_eq!(data[796..800], 2.046_f32.to_be_bytes());
+            assert_eq!(data[1948..1952], f32::INFINITY.to_be_bytes());
+            assert_eq!(data[1964..1968], f32::INFINITY.to_be_bytes());
+        } else if ext == "cin" {
+            assert_eq!(data[980..984], 1_f32.to_be_bytes());
+        }
+        let mut source = MediaFormats::builtin()
+            .open(&path, &OpenOptions::default())
+            .unwrap();
+        let got = source.decode_cpu(&FrameRequest::new(0)).unwrap();
+        for y in 0..9 {
+            for x in 0..17 {
+                for (a, b) in got.pixel_f32(x, y).into_iter().zip(frame.pixel_f32(x, y)) {
+                    assert!((a - b).abs() < 0.00051, "{ext} at {x},{y}: {a} != {b}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn tiff_sequences_round_trip() {
     use bae_media::TiffCompression;
     let dir = tempfile::tempdir().unwrap();
@@ -470,5 +507,61 @@ fn sequence_write_error_keeps_earlier_frames() {
     assert!(error.to_string().contains("f_02.png"), "{error}");
     for kept in ["f_00.png", "f_01.png"] {
         assert!(dir.path().join(kept).is_file(), "{kept} kept");
+    }
+}
+
+#[test]
+fn embedded_rgb_profiles_round_trip_without_changing_samples() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut profile = vec![0u8; 256];
+    profile[..4].copy_from_slice(&256_u32.to_be_bytes());
+    profile[36..40].copy_from_slice(b"acsp");
+    let frames = test_frames(1, 8, 4);
+    for (ext, codec, bits) in [
+        ("png", VideoCodec::Png, 8),
+        ("png", VideoCodec::Png, 16),
+        ("jpg", VideoCodec::Jpeg(90), 8),
+        ("tif", VideoCodec::Tiff(bae_media::TiffCompression::None), 8),
+        ("tif", VideoCodec::Tiff(bae_media::TiffCompression::Lzw), 16),
+        (
+            "tif",
+            VideoCodec::Tiff(bae_media::TiffCompression::None),
+            32,
+        ),
+    ] {
+        for alpha in [AlphaMode::Opaque, AlphaMode::Straight] {
+            if ext == "jpg" && alpha != AlphaMode::Opaque {
+                continue;
+            }
+            let mut s = EncodeSettings::new(
+                dir.path().join(format!("test_[####].{ext}")),
+                codec,
+                8,
+                4,
+                FrameRate::FPS_24,
+            )
+            .with_alpha(alpha);
+            s.bit_depth = bits;
+            let read = |s: &EncodeSettings| {
+                let output = write_sequence(s, &frames);
+                let mut src = MediaFormats::builtin()
+                    .open(&output.files[0], &OpenOptions::default())
+                    .unwrap();
+                assert_eq!(
+                    src.info().video.as_ref().unwrap().color.icc_profile,
+                    s.color.icc_profile,
+                    "{ext} {bits} {alpha:?}"
+                );
+                if ext == "png" && s.color.icc_profile.is_some() {
+                    let bytes = std::fs::read(&output.files[0]).unwrap();
+                    assert!(bytes.windows(4).any(|c| c == b"iCCP"));
+                    assert!(!bytes.windows(4).any(|c| c == b"sRGB" || c == b"gAMA"));
+                }
+                src.decode_cpu(&FrameRequest::new(0)).unwrap().data
+            };
+            let baseline = read(&s);
+            s.color.icc_profile = Some(profile.clone().into());
+            assert_eq!(read(&s), baseline);
+        }
     }
 }

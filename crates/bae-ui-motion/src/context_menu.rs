@@ -90,6 +90,9 @@ fn children(path: &str) -> &'static [Node] {
 /// Whether a catalog item runs: its command is done, or a module handles its
 /// action (as the menu bar decides, `catalog::live_by_handler`).
 pub(crate) fn runs(cx: &PanelContext<'_>, it: &catalog::Item) -> bool {
+    if it.action == crate::actions::ids::UNPRECOMPOSE {
+        return crate::unprecompose::enabled(cx.stage, cx.resources);
+    }
     it.status.works()
         || cx
             .resources
@@ -191,6 +194,88 @@ fn own_title(entries: &'static [Entry], title: &str) -> Option<&'static str> {
     })
 }
 
+const USAGE: &str = "Reveal in Composition";
+const RECENT: &str = "File/Import Recent Footage";
+type Choices = std::sync::Arc<[(String, bae_ui::Invocation)]>;
+
+/// One line for each layer, including multiple uses in the same composition.
+/// The drawn menu asks on every frame, the native menu just once.
+fn usage(cx: &PanelContext<'_>, ui: Option<&Ui>) -> Choices {
+    use bae_motion::query;
+    let session = common::session(cx.resources);
+    let source = {
+        let s = session.lock();
+        let [source] = s.selected_items.as_slice() else {
+            return Choices::default();
+        };
+        source.clone()
+    };
+    let key = egui::Id::new(("source-uses", cx.stage.revision(), &source));
+    if let Some(lines) = ui.and_then(|ui| ui.data(|d| d.get_temp::<Choices>(key))) {
+        return lines;
+    }
+    let lines: Choices = query::source_users(cx.stage, &source)
+        .into_iter()
+        .filter_map(|layer| {
+            let comp = query::owning_comp(cx.stage, &layer)?;
+            let name = |p| query::display_name_of(cx.stage, p);
+            let label = format!("{}, {}", name(&comp), name(&layer));
+            let invocation = bae_ui::Invocation::with_params(
+                crate::actions::ids::GO_TO,
+                serde_json::json!({"path":layer,"reveal_usage":true}),
+            );
+            Some((label, invocation))
+        })
+        .collect();
+    if let Some(ui) = ui {
+        ui.data_mut(|d| d.insert_temp(key, lines.clone()));
+    }
+    lines
+}
+
+fn recent_footage(cx: &PanelContext<'_>) -> Choices {
+    use crate::import::RecentFootage;
+    let Some(recent) = cx.resources.get::<RecentFootage>() else {
+        return Choices::default();
+    };
+    recent
+        .paths()
+        .iter()
+        .map(|p| (p.display().to_string(), RecentFootage::invocation(p)))
+        .collect()
+}
+
+fn native_choices(title: &str, choices: Choices, enabled: bool) -> bae_ui::native_menu::Item {
+    use bae_ui::native_menu::Item;
+    Item::Submenu {
+        label: tr(title).to_owned(),
+        enabled: enabled && !choices.is_empty(),
+        items: choices
+            .iter()
+            .map(|(name, inv)| Item::command(name, enabled, inv.clone()))
+            .collect(),
+    }
+}
+
+fn draw_choices(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    title: &str,
+    choices: Choices,
+    enabled: bool,
+) {
+    ui.add_enabled_ui(enabled && !choices.is_empty(), |ui| {
+        common::submenu(ui, tr(title), &mut |ui| {
+            for (name, inv) in choices.iter() {
+                if ui.button(name.as_str()).clicked() {
+                    cx.invoke_with(&inv.id, inv.params.clone());
+                    ui.close();
+                }
+            }
+        });
+    });
+}
+
 /// `entries` as lines of a system menu ([`bae_ui::native_menu`]), as
 /// [`show_entries`] draws them (greyed unless `enabled`). Catalog items run
 /// their command; [`Own`] items are tagged with their title. Items that
@@ -227,6 +312,12 @@ fn native_items(
                     bae_ui::action::Invocation::new(bae_ui::action::ids::REVEAL_PROJECT),
                 ));
             }
+            Sub(USAGE, []) => out.push(native_choices(USAGE, usage(cx, None), enabled)),
+            Menu(RECENT) => out.push(native_choices(
+                "Import Recent Footage",
+                recent_footage(cx),
+                enabled && !bae_ui::ProjectReadOnly::of(cx.resources),
+            )),
             Menu(path) => {
                 if let Some(n) = find(path) {
                     native_node(cx, n, top_menu(path), enabled, &mut out);
@@ -445,6 +536,11 @@ fn show_entries(
                     ui.close();
                 }
             }
+            Menu(RECENT) => {
+                let choices = recent_footage(cx);
+                let enabled = !bae_ui::ProjectReadOnly::of(cx.resources);
+                draw_choices(ui, cx, "Import Recent Footage", choices, enabled);
+            }
             Menu(path) => {
                 if let Some(n) = find(path) {
                     catalog_node(ui, cx, n);
@@ -465,7 +561,10 @@ fn show_entries(
             Sep => {
                 ui.separator();
             }
-            // Filled from the project in AE (Reveal in Composition): greyed.
+            Sub(USAGE, []) => {
+                let choices = usage(cx, Some(ui));
+                draw_choices(ui, cx, USAGE, choices, true);
+            }
             Sub(title, []) => {
                 ui.add_enabled_ui(false, |ui| common::submenu(ui, tr(title), &mut |_| {}));
             }
@@ -599,6 +698,7 @@ pub(crate) const VIEWER_LAYER: &[Entry] = &[
     Sep,
     Menu("Layer/Camera"),
     Menu("Layer/Pre-compose..."),
+    Menu("Layer/Un-precompose"),
     Sep,
     Own("Invert Selection"),
     Own("Select Children"),
@@ -667,7 +767,7 @@ macro_rules! project_item {
             Only(COMP, &Menu("Composition/Composition Settings...")),
             Only(COMP, &Menu("Composition/Open in Essential Graphics")),
             As("New Comp from Selection", "File/New Comp from Selection..."),
-            Off("Replace with Precomp"),
+            Only(FOOTAGE | SOLID, &Own("Replace with Precomp")),
             Only(COMP, &Menu("File/Create Proxy")),
             Only(COMP, &Menu("File/Set Proxy")),
             // AE greys Import with a comp selected.

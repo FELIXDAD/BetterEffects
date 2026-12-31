@@ -206,41 +206,47 @@ fn char_group(c: &CharOutline, text: &str, prim_name: String) -> PrimTree {
             Vec::new(),
         ));
     }
-    let fill = c.paint.fill.map(|color| {
-        let name = format!("{} 1", local("Fill"));
-        prim(
-            &unique(&mut names, &name),
-            PrimType::FILL,
-            vec![("name", Value::String(name)), ("color", rgba(color))],
-            Vec::new(),
-        )
-    });
-    let stroke = c.paint.stroke.map(|s| {
-        let name = format!("{} 1", local("Stroke"));
-        let join = match s.join {
-            bae_vector::paint::LineJoin::Miter => "miter",
-            bae_vector::paint::LineJoin::Round => "round",
-            bae_vector::paint::LineJoin::Bevel => "bevel",
-        };
-        prim(
-            &unique(&mut names, &name),
-            PrimType::STROKE,
-            vec![
-                ("name", Value::String(name)),
-                ("color", rgba(s.color)),
-                ("width", Value::Float(s.width)),
-                ("line_join", Value::Enum(join.into())),
-                // AE gives the shape 4, though it draws the text with 2.5.
-                ("miter_limit", Value::Float(4.0)),
-            ],
-            Vec::new(),
-        )
-    });
+    // Both are there; the one the character does without is off, in AE's colors (26.2.1).
+    let off = |on: bool| (!on).then_some(("enabled", Value::Bool(false)));
+    let (has_fill, has_stroke) = (c.paint.fill.is_some(), c.paint.stroke.is_some());
+    let name = format!("{} 1", local("Fill"));
+    let color = c.paint.fill.map_or(rgba([0.922, 0.922, 0.922, 1.0]), rgba);
+    let mut attrs = vec![("name", Value::String(name.clone())), ("color", color)];
+    attrs.extend(off(has_fill));
+    let fill = prim(
+        &unique(&mut names, &name),
+        PrimType::FILL,
+        attrs,
+        Vec::new(),
+    );
+    let name = format!("{} 1", local("Stroke"));
+    let join = match c.paint.stroke.map(|s| s.join) {
+        None | Some(bae_vector::paint::LineJoin::Miter) => "miter",
+        Some(bae_vector::paint::LineJoin::Round) => "round",
+        Some(bae_vector::paint::LineJoin::Bevel) => "bevel",
+    };
+    let (color, width) =
+        (c.paint.stroke).map_or(([0.0, 0.0, 0.0, 1.0], 2.0), |s| (s.color, s.width));
+    let mut attrs = vec![
+        ("name", Value::String(name.clone())),
+        ("color", rgba(color)),
+        ("width", Value::Float(width)),
+        ("line_join", Value::Enum(join.into())),
+        // AE gives the shape 4, though it draws the text with 2.5.
+        ("miter_limit", Value::Float(4.0)),
+    ];
+    attrs.extend(off(has_stroke));
+    let stroke = prim(
+        &unique(&mut names, &name),
+        PrimType::STROKE,
+        attrs,
+        Vec::new(),
+    );
     // Items listed first are drawn on top.
-    if c.paint.stroke_over_fill {
-        items.extend(stroke.into_iter().chain(fill));
+    if c.paint.stroke_over_fill || !has_stroke || !has_fill {
+        items.extend([stroke, fill]);
     } else {
-        items.extend(fill.into_iter().chain(stroke));
+        items.extend([fill, stroke]);
     }
     prim(
         &prim_name,
@@ -671,7 +677,7 @@ mod tests {
             .iter()
             .map(|g| query::display_name_of(stage, g))
             .collect();
-        assert_eq!(items, ["i", "i", "Merge Paths 1", "Fill 1"]);
+        assert_eq!(items, ["i", "i", "Merge Paths 1", "Stroke 1", "Fill 1"]);
         // The paths are the glyphs where the text draws them: "i" right of "A".
         let path_x = |g: &PrimPath| -> f64 {
             let first = stage.children(&g.child("contents").unwrap())[0].clone();

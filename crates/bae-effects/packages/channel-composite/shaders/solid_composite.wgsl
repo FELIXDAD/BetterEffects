@@ -15,7 +15,9 @@ fn solid_composite(c: vec4f, px: BaePixel) -> vec4f {
         case 3u: { return bae_depth_clamp(vec4f(layer + solid, cover)); }
         case 10u: { return bae_depth_clamp(vec4f(min(dodge(solid, layer), vec3f(cover)), cover)); }
         case 11u: {
-            let burnt = burn(1.0 - a + solid, 1.0 - alpha + layer);
+            // The foreground's black channel wins even on solid white.
+            let top = 1.0 - alpha + layer;
+            let burnt = select(burn(1.0 - a + solid, top), vec3f(0), top <= vec3f(0));
             return bae_depth_clamp(vec4f(max(burnt - 1.0 + cover, vec3f(0.0)), cover));
         }
         case 15u: { return bae_depth_clamp(vec4f(abs(solid - layer), cover)); }

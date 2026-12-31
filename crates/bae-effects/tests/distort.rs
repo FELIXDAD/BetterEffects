@@ -763,3 +763,50 @@ fn bezier_warp_resolves_partial_coverage_outside_the_pixel_center() {
     assert_eq!(edge[0], edge[3]);
     assert_eq!(out.get(118, 1), [1.; 4]);
 }
+
+#[test]
+fn ae_generator_magnify_blends_premultiplied_channels() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(32, 32);
+    let src = Pixels::new(rect, |_, _| [0.25, 0.125, 0., 0.5]);
+    for (mode, expected) in [
+        (11, [1. / 3., 1. / 7., 0., 0.75]),
+        (12, [5. / 12., 0.15, 0., 0.75]),
+    ] {
+        let params = vec![
+            (1, Value::Vec2([16., 16.])),
+            (2, Value::Float(12.)),
+            (12, Value::Int(mode)),
+        ];
+        let out = run(&gpu, F32, builtin("ADBE Magnify"), params, &src, rect, 1.);
+        let got = out.get(16, 16);
+        assert!(
+            got.iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 0.0001),
+            "{mode}: {got:?}"
+        );
+    }
+}
+
+#[test]
+fn wave_crest_preserves_quarter_pixel_edge_coverage() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(64, 32);
+    let source = Pixels::new(rect, |_, _| [1.; 4]).upload(&gpu, F32);
+    let inst = instance("ADBE Wave Warp", vec![(5, Value::Float(0.75))]);
+    let params = EffectParams {
+        time: bae_model::Time::from_seconds(0.4),
+        float: false,
+        ..EffectParams::new(&inst)
+    };
+    let mut target = bae_effects::Standalone::new(gpu.clone(), F32);
+    let out = builtin("ADBE Wave Warp")
+        .render(&mut target, &params, &source, rect)
+        .unwrap();
+    target.finish().unwrap();
+    // At x=3 the two horizontal sample positions move by 19 and 20
+    // half-pixels. Only one of the four taps still hits the bottom row.
+    let pixels = Pixels::download(&gpu, &out);
+    assert!((pixels.get(3, 22)[3] - 0.25).abs() <= 1. / 255.);
+}

@@ -509,7 +509,7 @@ impl Panel for ScopesPanel {
             ],
             pen,
         ));
-        egui::Popup::menu(&wrench).show(|ui| self.menu_items(ui));
+        bae_ui::native_menu::show_popup(egui::Popup::menu(&wrench), &mut |ui| self.menu_items(ui));
         let controls = strip.with_min_x(button.right() + 2.0);
         ui.scope_builder(
             egui::UiBuilder::new()
@@ -547,7 +547,7 @@ impl Panel for ScopesPanel {
             }
         }
         let resp = ui.allocate_rect(full, Sense::click());
-        resp.context_menu(|ui| self.menu_items(ui));
+        bae_ui::native_menu::context_menu(&resp, &mut |ui| self.menu_items(ui));
         let p = ui.painter_at(full);
         p.rect_filled(full, 0.0, Color32::from_gray(18));
         let space = self.state.space.resolve(cx.stage);

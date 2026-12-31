@@ -35,6 +35,21 @@ use crate::path::PrimPath;
 use crate::stage::Stage;
 use crate::sublayer::Sublayer;
 
+/// File > Project Settings > Audio. Stored as a float in the existing AEP field.
+pub const AUDIO_RATE: &str = "ae:audioSampleRate";
+pub const AUDIO_RATES: [u32; 5] = [22_050, 32_000, 44_100, 48_000, 96_000];
+
+/// Preserve rates imported from other versions, including those outside the menu.
+pub fn audio_rate(stage: &Stage) -> u32 {
+    PrimPath::new("/project")
+        .ok()
+        .and_then(|path| stage.prim(&path))
+        .and_then(|v| v.value(AUDIO_RATE))
+        .and_then(crate::Value::as_f64)
+        .filter(|rate| (8000.0..=192000.0).contains(rate))
+        .map_or(48_000, |rate| rate.round() as u32)
+}
+
 mod container;
 mod contents;
 mod tail;
@@ -611,6 +626,63 @@ pub fn sublayer_file(id: &SublayerId) -> String {
     format!("{SUBLAYERS}/{}.{SUBLAYER_EXT}", id.as_str())
 }
 
+// Older BAE projects stored distance from white. Only the exact static
+// white/zero pair is unambiguous enough to repair. AE imports do not pass
+// through the native project reader. Nothing is written to disk until Save.
+fn restore_white_mattes(stage: &mut Stage) {
+    use crate::commands::{SetAttr, SetAttrParams};
+    use crate::{AuthorId, Command, CommandError, Value};
+
+    let mut fixes = Vec::new();
+    for layer in stage.sublayers() {
+        for path in layer.paths_with("param:0031") {
+            let Some(prim) = stage.prim(path) else {
+                continue;
+            };
+            if prim.attr_source("param:0031") == Some(layer.id())
+                && crate::effect::static_unmult_matte(&prim) == Some((2, 0.))
+            {
+                // Keep an overriding white menu from changing the black
+                // matte underneath it when the override is removed.
+                let menu = prim.attr_source("param:0030");
+                let target = stage
+                    .layer_stack()
+                    .iter()
+                    .find(|id| *id == layer.id() || Some(*id) == menu)
+                    .unwrap_or(layer.id());
+                fixes.push((target.clone(), path.clone()));
+            }
+        }
+    }
+    if fixes.is_empty() {
+        return;
+    }
+    let target = stage.edit_target().clone();
+    let result = stage.transact(&AuthorId::system(), "Restore White Mattes", |tx| {
+        tx.allow_locked(|tx| {
+            for (layer, path) in fixes {
+                tx.set_edit_target(&layer)?;
+                SetAttr.run(
+                    tx,
+                    SetAttrParams {
+                        path,
+                        attr: "param:0031".into(),
+                        value: Value::Float(1.),
+                    },
+                )?;
+            }
+            Ok::<_, CommandError>(())
+        })
+    });
+    // The edit target is session state and is not rolled back with the edits.
+    stage
+        .set_edit_target(&target)
+        .expect("existing edit target");
+    if let Err(error) = result {
+        tracing::warn!("Restoring saved Unmult levels: {error}");
+    }
+}
+
 fn open_inner(
     path: &Path,
     options: &OpenOptions,
@@ -673,6 +745,7 @@ fn open_inner(
         skipped,
         unfinished,
     };
+    restore_white_mattes(&mut project.stage);
     if options.load_references && chain.len() < MAX_PROJECT_DEPTH {
         chain.push(fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
         let base = project.base_dir().map(Path::to_owned).unwrap_or_default();

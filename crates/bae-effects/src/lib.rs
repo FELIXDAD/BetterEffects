@@ -143,8 +143,8 @@ pub fn picked_sliders(
 
 pub use categories::simulation::things_asked;
 pub use effects::color::lumetri::{
-    LumetriCurve, LumetriLut, lumetri_key_edits, lumetri_rgb_points, lumetri_rgb_samples,
-    lumetri_rgb_with, prepare_lumetri_lut,
+    LumetriCurve, LumetriLut, lumetri_auto_tone, lumetri_key_edits, lumetri_rgb_points,
+    lumetri_rgb_samples, lumetri_rgb_with, prepare_lumetri_lut,
 };
 pub use effects::temporal::frames_asked;
 pub use module::EffectsModule;

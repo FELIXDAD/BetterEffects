@@ -38,6 +38,7 @@ mod interactive;
 pub mod jsxbin;
 mod lists;
 mod native;
+pub mod panel;
 mod panel_program;
 mod script_file;
 mod sessions;
@@ -64,6 +65,11 @@ use serde::{Deserialize, Serialize};
 /// Id of [`RunScript`].
 pub const RUN_SCRIPT: &str = "script.run";
 
+/// The error of a menu command (`app.executeCommand`) in a script an AI runs. Such a command is
+/// the user's: it works on what they have selected and may open a dialog before them, and what it
+/// changes would not be the AI's step. Not done later instead: the script would go on without it.
+pub const NO_MENU_COMMANDS: &str = "app.executeCommand runs only Copy, Cut, Paste, Duplicate and the layer styles in a script an AI runs: use bae.commands.invoke(id, params) for the rest";
+
 /// What a script run produced.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ScriptReport {
@@ -79,7 +85,7 @@ pub struct ScriptReport {
     /// …`). Changes made before it are kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Where that was: the file's name, the line and what is in it, for BAE's log. (`error` is
+    /// Where that was, or up to two invalid property accesses in a session. (`error` is
     /// what After Effects says; "undefined is not an object" alone helps nobody find it.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_at: Option<String>,
@@ -95,6 +101,40 @@ pub struct ScriptReport {
     /// The name passed to the first `app.beginUndoGroup`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo_group: Option<String>,
+    /// The script is not at its end: it waits for this ([`RunScriptParams::waits`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub waits: Option<Waits>,
+}
+
+/// The menu command a script chose (`app.executeCommand`), as AE does it: at once, with the
+/// selection, the time and the comp the script has just set. Whoever runs the script does it and
+/// has it go on ([`Waits::goes_on`]): the script sees what the command did.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Waits {
+    /// Its number (`app.findMenuCommandId`).
+    pub menu: u64,
+    /// The interactive run that waits; else it is a session's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
+    /// The undo step it is part of.
+    pub step: bae_model::UndoGroup,
+}
+
+impl Waits {
+    /// Turns the `script.run` parameters that ran the script into those with which it goes on.
+    pub fn goes_on(&self, params: &mut serde_json::Value) {
+        match self.window {
+            Some(id) => {
+                let done = serde_json::json!({ "value": null });
+                *params = serde_json::json!({ "window": id, "event": done, "waits": true });
+            }
+            None => {
+                params["source"] = "".into();
+                params["goes_on"] = true.into();
+            }
+        }
+    }
 }
 
 /// Looks up a command by id.
@@ -379,6 +419,7 @@ fn new_state<'a, 'e, 't>(
         undo: host::UndoRun::default(),
         step: None,
         file: None,
+        waits: false,
     }
 }
 
@@ -578,6 +619,16 @@ pub struct RunScriptParams {
     #[serde(default)]
     #[schemars(skip)]
     pub by_agent: bool,
+    /// Whoever runs this does what the script waits for before anything else
+    /// ([`ScriptReport::waits`]). Else a menu command a session chooses is done after the run,
+    /// and an interactive run waits for it in [`ScriptWindows::windows`].
+    #[serde(default)]
+    #[schemars(skip)]
+    pub waits: bool,
+    /// What the session waited for is done: its script goes on (`source` is not read).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub goes_on: bool,
 }
 
 /// What to tell somebody who writes the standard's JavaScript about `source`:
@@ -696,7 +747,7 @@ impl bae_model::Command for RunScript {
     type Output = ScriptReport;
     const ID: &'static str = RUN_SCRIPT;
     const TITLE: &'static str = "Run Script";
-    const DESCRIPTION: &'static str = "Run a JavaScript using the After Effects scripting object model (app.project.activeItem, comp.layers, layer.property(\"Position\").setValue / setValueAtTime, layers.addSolid / addText / addNull, bae.commands.invoke(id, params) …) as one undo step. Every change goes through BAE commands. Returns the log, alert texts, the error with its line (changes made before an error are kept), warnings and the script's last expression value. Conditions are read as After Effects reads them, from left to right: put parentheses around nested ones, `a ? b : (c ? d : e)`, and where && and || meet, `a || (b && c)`; `warnings` names the lines without them.";
+    const DESCRIPTION: &'static str = "Run a JavaScript using the After Effects scripting object model (app.project.activeItem, comp.layers, layer.property(\"Position\").setValue / setValueAtTime, layers.addSolid / addText / addNull, bae.commands.invoke(id, params) …) as one undo step. Every change goes through BAE commands. Blend modes are numeric. Compare layer.blendingMode === BlendingMode.ADD and assign the enum value. Returns the log, alert texts, the error with its line (changes made before an error are kept), warnings and the script's last expression value. Conditions are read as After Effects reads them, from left to right: put parentheses around nested ones, `a ? b : (c ? d : e)`, and where && and || meet, `a || (b && c)`; `warnings` names the lines without them.";
 
     fn run(
         &self,
@@ -758,8 +809,12 @@ impl bae_model::Command for RunScript {
         state.file = p.file;
         state.by_user = p.by_user;
         state.by_agent = p.by_agent;
+        state.waits = p.waits;
         let result = if let Some(session) = &p.session {
-            self.sessions.run(&mut state, session, p.source)
+            match p.goes_on {
+                true => self.sessions.go_on(&mut state, session),
+                false => self.sessions.run(&mut state, session, p.source),
+            }
         } else if let Some(windows) = self
             .windows
             .as_ref()
@@ -784,7 +839,9 @@ impl bae_model::Command for RunScript {
             Ok(v) => state.report.result = v,
             Err(e) => {
                 state.report.error = Some(e);
-                state.report.error_at = native::last_place();
+                if state.report.error_at.is_none() && p.session.is_none() {
+                    state.report.error_at = native::last_place();
+                }
             }
         }
         host::note_moves(&mut state);
@@ -806,7 +863,10 @@ impl bae_model::Command for RunScript {
         }
         state.report.warnings = warnings;
         let report = state.report;
-        self.console.put(report.clone());
+        // (One that waits is told at its end, all of it.)
+        if report.waits.is_none() {
+            self.console.put(report.clone());
+        }
         Ok(report)
     }
 }

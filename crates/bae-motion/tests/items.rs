@@ -158,3 +158,23 @@ fn items_are_pasted_into_the_folder_or_at_the_top() {
     let [one, sub]: [PrimPath; 2] = p.stage.children(&folder).try_into().unwrap();
     assert_eq!(p.source(&one), sub);
 }
+
+#[test]
+fn dropped_items_move_to_a_new_folder_and_undo_together() {
+    let (mut p, [f, g, main, _, one, sub]) = Project::new();
+    let before = items(&p.stage);
+    let folder = path(&p.run("folder.create", json!({"name":"New","items":[one,main,g]}))["path"]);
+    assert_eq!(folder.parent(), Some(PrimPath::root()));
+    let names: Vec<_> = p
+        .stage
+        .children(&folder)
+        .into_iter()
+        .map(|i| p.name(&i))
+        .collect();
+    assert_eq!(names, ["New/Comp 1", "New/Main", "New/G"]);
+    assert_eq!(p.name(&sub), "F/Sub");
+    p.stage.undo(&p.author.clone()).unwrap();
+    assert_eq!(items(&p.stage), before);
+    assert_eq!(p.name(&one), "F/Comp 1");
+    assert_eq!(one.parent(), Some(f));
+}

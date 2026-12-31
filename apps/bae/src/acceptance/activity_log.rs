@@ -88,7 +88,7 @@ const EDITS: &[&str] = &[
 /// What the scripts above call.
 const HELP: &str = "
     function item(n) { for (var i = 1; i <= app.project.numItems; i++) if (app.project.item(i).name == n) return app.project.item(i); }
-    var c = null; for (var i = 1; i <= app.project.numItems; i++) if (!c && app.project.item(i) instanceof CompItem) c = app.project.item(i);
+    var c = null; for (var i = 1; i <= app.project.numItems; i++) { var one = app.project.item(i); if (one instanceof CompItem && (!c || one.id < c.id)) c = one; } // (the first that was made: they come by name)
     function at(n) { return c.layer(n).property('ADBE Transform Group'); }
     function fx(n) { c.layer('S1').property('ADBE Effect Parade').addProperty(n); }
     function mask() { return c.layer('S1').property('ADBE Mask Parade').property(1); }

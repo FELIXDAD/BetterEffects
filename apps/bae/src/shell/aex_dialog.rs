@@ -17,7 +17,21 @@ pub(super) struct Question {
     owner: usize,
     /// It may look at the layer.
     draws: Draws,
+    /// [`Questions::open`].
+    _open: Arc<()>,
 }
+
+/// The questions to the plug-in of one kind of effect, on a thread of their own: an editor that
+/// one opens from its control does not keep the controls of others from answering.
+pub(super) struct Questions {
+    send: std::sync::mpsc::Sender<Question>,
+    last: Instant,
+    /// Each question that has no answer yet has one more of it.
+    open: Arc<()>,
+}
+
+/// How long such a thread stays after its last question.
+const QUESTIONS_STAY: Duration = Duration::from_secs(120);
 
 /// Draws layers for plug-ins, on this card.
 type Drawing = Option<(Arc<GpuContext>, bae_render::Renderer)>;
@@ -80,11 +94,11 @@ impl Shell {
     /// Runs a command on the project; AE plug-ins hear of the changes to their
     /// parameters, and their answer joins the command's undo step. So do the
     /// sliders of a color picked for one of BAE's own effects.
-    pub(super) fn run_watched(&mut self, inv: &mut Invocation) -> Outcome {
+    pub(super) fn run_watched(&mut self, inv: &mut Invocation) -> (Outcome, serde_json::Value) {
         let preview = inv.params.get(PREVIEW).is_some_and(|p| p == true);
         let edit = is_users_edit(&inv.id);
         if preview || matches!(inv.id.as_str(), ids::UNDO | ids::REDO) || !(edit || dialog::any()) {
-            return self.document.run(inv);
+            return self.document.run_with_output(inv);
         }
         let step = (edit || inv.id.starts_with("effect."))
             .then(|| inv.params.as_object_mut())
@@ -96,7 +110,7 @@ impl Shell {
                 serde_json::from_value(step.clone()).ok()
             });
         let before = dialog::before(self.document.stage());
-        let outcome = self.document.run(inv);
+        let (outcome, output) = self.document.run_with_output(inv);
         if matches!(outcome, Outcome::Changed) {
             let by = match inv.id.as_str() {
                 _ if edit => dialog::By::Edit,
@@ -113,7 +127,7 @@ impl Shell {
                 self.join_step(edits, step);
             }
         }
-        outcome
+        (outcome, output)
     }
 
     /// The current time of the composition `effect` is in.
@@ -153,6 +167,33 @@ impl Shell {
     /// answer comes back as an event.
     fn ask_aex(&mut self, effect: PrimPath, action: DialogAction, step: Option<UndoGroup>) {
         let time = self.time_of(&effect);
+        let stage = self.document.stage();
+        let kind = (stage.prim(&effect)).and_then(|prim| prim.value("match_name")?.as_str());
+        let kind = kind.unwrap_or_default().to_owned();
+        let now = Instant::now();
+        self.aex_questions.retain(|other, q| {
+            *other == kind
+                || Arc::strong_count(&q.open) > 1
+                || now.duration_since(q.last) < QUESTIONS_STAY
+        });
+        let proxy = &self.proxy;
+        let questions = self.aex_questions.entry(kind).or_insert_with(|| {
+            let (send, receive) = std::sync::mpsc::channel();
+            let proxy = proxy.clone();
+            let started = std::thread::Builder::new()
+                .name("bae-aex-questions".into())
+                .spawn(move || answer(&receive, &proxy));
+            if let Err(e) = started {
+                tracing::warn!("AE plug-ins do not hear of changes: {e}");
+            }
+            Questions {
+                send,
+                last: now,
+                open: Arc::default(),
+            }
+        });
+        questions.last = now;
+        let (send, open) = (questions.send.clone(), questions.open.clone());
         let question = Question {
             request: dialog::Request {
                 effect,
@@ -164,19 +205,9 @@ impl Shell {
             base: self.project_folder(),
             owner: self.owner_window().unwrap_or_default(),
             draws: self.draws_for_plug_ins(),
+            _open: open,
         };
-        let questions = self.aex_questions.get_or_insert_with(|| {
-            let (send, receive) = std::sync::mpsc::channel();
-            let proxy = self.proxy.clone();
-            let started = std::thread::Builder::new()
-                .name("bae-aex-questions".into())
-                .spawn(move || answer(&receive, &proxy));
-            if let Err(e) = started {
-                tracing::warn!("AE plug-ins do not hear of changes: {e}");
-            }
-            send
-        });
-        let _ = questions.send(question);
+        let _ = send.send(question);
     }
 
     /// The window a plug-in's own one belongs to; only Windows has such a thing
@@ -209,8 +240,11 @@ impl Shell {
         result: Result<dialog::Changes, String>,
         step: Option<UndoGroup>,
     ) {
+        // (Another plug-in may have a window open that BAE's waits for.)
         #[cfg(windows)]
-        if let Some(view) = &self.view {
+        if let Some(view) = &self.view
+            && (result.is_err() || !dialog::waits_for_user())
+        {
             dialogs::take_input_again(&view.window);
         }
         let mut control = None;
@@ -227,6 +261,10 @@ impl Shell {
             }
             Err(e) => {
                 tracing::warn!("an AE plug-in did not answer a change: {e}");
+                #[cfg(windows)]
+                if let Some(view) = &self.view {
+                    dialogs::to_front_of_nobody(&view.window);
+                }
                 None
             }
         };
@@ -442,7 +480,7 @@ impl Shell {
     }
 }
 
-/// Asks the plug-ins, one question after the other.
+/// Asks the plug-in of one kind of effect, one question after the other.
 fn answer(questions: &std::sync::mpsc::Receiver<Question>, proxy: &Proxy) {
     use std::sync::mpsc::RecvTimeoutError::Timeout;
     let mut waiting = std::collections::VecDeque::new();

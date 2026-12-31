@@ -14,8 +14,12 @@ pub fn script_id(item: &crate::Item) -> u32 {
     // Save Frame As ▸ File. AE's lookup goes by the words alone, which are those of Import ▸ File
     // as well: it gives the number of that, 2003.
     const FRAME_AS_FILE: u32 = 15335425;
-    if native == FRAME_AS_FILE {
-        return 2104;
+    match item.action {
+        _ if native == FRAME_AS_FILE => return 2104,
+        // Their words in AE's menu say what they undo ("Can't Undo" with nothing done).
+        "edit.undo" => return 16,
+        "edit.redo" => return 2035,
+        _ => {}
     }
     const IDS: &[(u32, u32)] = include!(concat!(env!("OUT_DIR"), "/script_ids.rs"));
     IDS.binary_search_by_key(&native, |&(key, _)| key)
@@ -122,6 +126,8 @@ fn script_commands_open_the_named_preference_page() {
         menu_command(2003).unwrap().action,
         "motion.file.import_file"
     );
+    assert_eq!(menu_command(16).unwrap().action, "edit.undo");
+    assert_eq!(menu_command(2035).unwrap().action, "edit.redo");
     assert_eq!(menu_command(9008).unwrap().title, "Stroke");
     assert!(menu_command(9009).is_none());
 }
