@@ -1,0 +1,55 @@
+name: Mac extension dialog keyboard and ownership
+on:
+  push:
+    branches: [tmp/feedback-b-cep-focus-mac]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Build a test bundle
+        run: |
+          set -eo pipefail
+          mkdir results
+          cargo xtask size --no-breakdown --json results/size.json 2>&1 |tee results/build.txt |tail -c 1700 || test -s results/size.json
+          cargo xtask dist --no-build 2>&1 |tee results/dist.txt |tail -c 1500
+      - name: Alert, callback, confirmation, open and save
+        run: |
+          set -eo pipefail
+          python3 -m venv "$RUNNER_TEMP/testenv"
+          source "$RUNNER_TEMP/testenv/bin/activate"
+          pip install -q pillow
+          exe=$(find target/dist/ -type f -path '*/Contents/MacOS/bae' |head -1)
+          test -f "$exe"
+          python -u tools/windows/cep_probe.py "$exe" results 2>&1 |tee results/trace.txt
+      - name: Modal warnings and extension keyboard
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          python3 -c 'from pathlib import Path; p=Path("Cargo.toml"); t=p.read_text(); p.write_text(t.replace("opt-level = 2", "opt-level = 0", 1))'
+          cargo test --locked -q -p bae-shell --lib -- modal_dialog_extensions_open_as_modal_dialogs page_keys_run_shortcuts --test-threads=1 --nocapture 2>&1 |tee results/tests.txt |tail -c 2000
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac
+          path: |
+            results/*.txt
+            results/*.json
+            results/*/*.txt
+            results/*/*.png
+          retention-days: 2
