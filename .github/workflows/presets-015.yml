@@ -33,7 +33,7 @@ jobs:
           set -eo pipefail
           out="$RUNNER_TEMP/results"
           trap 'git restore --source=HEAD -- apps crates' EXIT
-          git restore --source=7c8e1139c73 -- apps crates
+          git restore --source=7c8e1139c73 -- crates/bae-ui-motion/src/{effects/{controls,mod,tests},timeline/rows,presets/save}.rs
           if cargo test --locked -p bae-ui-motion --lib preset_uses_the_effect_under -- --show-output 2>&1 | tee "$out/old-effects.log" | tail -38; then exit 1;fi
           grep -E 'preset_uses_the_effect_.*FAILED' "$out/old-effects.log"
       - name: Preserve both stack order and default name
@@ -41,7 +41,7 @@ jobs:
         run: |
           set -eo pipefail
           out="$RUNNER_TEMP/results"
-          cargo test --locked -p bae-ui-motion --lib -- preset_uses_the_effect_under dragged_effects_reorder_as_a_group effect_controls_reorder_drag what_is_selected_or_dragged --show-output --test-threads=1 2>&1 | tee "$out/effects.log" | tail -58
+          cargo test --locked -p bae-ui-motion --lib -- preset_uses_the_effect_under dragged_effects_reorder_as_a_group effects_dragged_onto_another_layer_row effect_controls_reorder_drag what_is_selected_or_dragged --show-output --test-threads=1 2>&1 | tee "$out/effects.log" | tail -58
           cargo test --locked -p bae-motion --test ffx -- what_is_selected_is_what_is_saved a_saved_effect_has_the_name a_text_animator_alone_makes 2>&1 | tee "$out/ffx.log" | tail -24
       - name: Lint the changed crates
         if: always()
