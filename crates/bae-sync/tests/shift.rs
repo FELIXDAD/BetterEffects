@@ -20,10 +20,8 @@ fn data(s: &Stage, since: &VersionVector) -> Vec<u8> {
     s.export_updates(&root(), since).unwrap()
 }
 fn merge(a: &mut Stage, b: &mut Stage) {
-    for (from, to) in [(&*a, &mut *b)] {
-        to.import(&root(), &data(from, &to.version(&root()).unwrap()))
-            .unwrap();
-    }
+    b.import(&root(), &data(a, &b.version(&root()).unwrap()))
+        .unwrap();
     a.import(&root(), &data(b, &a.version(&root()).unwrap()))
         .unwrap();
     assert_eq!(a.version(&root()), b.version(&root()));
@@ -86,7 +84,7 @@ fn noise(mib: usize) -> Vec<u8> {
     }
     v
 }
-struct Limit(usize, usize);
+struct Limit(usize, usize, bool);
 impl Transport for Limit {
     fn send(&mut self, msg: Message) -> Result<(), SyncError> {
         let size = msg.encoded_len();
@@ -103,18 +101,25 @@ impl Transport for Limit {
         Ok(())
     }
     fn recv(&mut self) -> Result<Option<Message>, SyncError> {
-        Ok(None)
+        Ok(std::mem::take(&mut self.2).then(|| Message::Hello {
+            client: ClientId::new("other").unwrap(),
+            protocol: 2,
+            seq: 1,
+            ack: Some(0),
+            versions: vec![],
+        }))
     }
     fn max_message_size(&self) -> Option<usize> {
         Some(self.0)
     }
 }
 fn check(s: &mut Stage, limit: usize) {
-    let mut t = Limit(limit, 0);
+    let mut t = Limit(limit, 0, true);
     let mut session = SyncSession::new(SessionConfig::new(ClientId::new("editor").unwrap()));
     for step in 0..3 {
         if step == 2 {
             session.reset();
+            t.2 = true;
         }
         let out = session.pump(s, &mut t).unwrap();
         eprintln!(
@@ -178,7 +183,7 @@ fn shift() {
                     }
                     "key" => {
                         for j in 0..3 {
-                            cmd.execute(s,who,"key.set",json!({"path":path,"attr":"transform:position","time":(i*3+j)*28224000,"keyframe":Keyframe::linear(Value::Vec2([i as f64,j as f64]))})).unwrap();
+                            cmd.execute(s,who,"key.set",json!({"path":path,"attr":"transform:position","time":(i*3+j)*28224000,"keyframe":Keyframe::linear(Value::Vec3([i as f64,j as f64,0.]))})).unwrap();
                         }
                     }
                     "text" if i % 2 == 0 => set(
