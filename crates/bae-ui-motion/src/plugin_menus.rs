@@ -13,9 +13,35 @@ use bae_ui::menu::{MenuItemSpec, MenuPos};
 use bae_ui::{ActionHandler, Invocation, PanelContext};
 use serde_json::json;
 
-const CHOOSE: &str = "motion.plugin.command";
+pub(crate) const CHOOSE: &str = "motion.plugin.command";
 /// How the ids of the menu items begin.
 const ITEM: &str = "motion.plugin.command.";
+
+// Outside the static catalog (u32). These numbers go through JavaScript
+// Number and the same u64 Waits as the other commands. Never recycle them.
+const FIRST: u64 = 1 << 32;
+static NEXT: AtomicU64 = AtomicU64::new(FIRST);
+
+type Items = bae_app::RegistrySnapshot<MenuItemSpec>;
+
+/// The first registered namesake wins, even while greyed.
+pub(crate) fn script_number(items: &Items, name: &str) -> Option<u64> {
+    items.iter().find_map(|e| {
+        let spec = e.item();
+        if spec.action != CHOOSE || (spec.title != name && spec.display_title() != name) {
+            return None;
+        }
+        e.id().strip_prefix(ITEM)?.parse().ok()
+    })
+}
+
+pub(crate) fn script_item(items: &Items, id: u64) -> Option<&MenuItemSpec> {
+    if id < FIRST {
+        return None;
+    }
+    let spec = items.get(&format!("{ITEM}{id}"))?;
+    (spec.action == CHOOSE).then_some(spec.as_ref())
+}
 
 /// Where AE's menu `menu` (AEGP_MenuID) is.
 fn path_of(menu: i32) -> &'static [&'static str] {
@@ -107,9 +133,16 @@ fn stands_for(nodes: &'static [Node], name: &str) -> Option<MenuPos> {
 }
 
 /// The commands of `menus`, and the ids of the entries that stood for them.
-fn items(menus: &[bae_aex::stay::Menu]) -> (Vec<(String, MenuItemSpec)>, Vec<String>) {
+fn items(
+    menus: &[bae_aex::stay::Menu],
+    previous: &Items,
+) -> (Vec<(String, MenuItemSpec)>, Vec<String>) {
     let (mut out, mut taken) = (Vec::new(), Vec::new());
-    for (of, menu) in menus.iter().enumerate() {
+    let mut existing: Vec<_> = previous
+        .iter()
+        .filter(|e| e.id().starts_with(ITEM))
+        .collect();
+    for menu in menus {
         for (nth, c) in menu.commands.iter().enumerate() {
             let path = path_of(c.menu);
             let Some((nodes, mut at)) = menu_at(path) else {
@@ -134,7 +167,13 @@ fn items(menus: &[bae_aex::stay::Menu]) -> (Vec<(String, MenuItemSpec)>, Vec<Str
                 .beside_its_namesakes()
                 .enabled_when(move |_| bae_aex::stay::command_state(&plugin, effect, id).0)
                 .checked_when(move |_| bae_aex::stay::command_state(&checked, effect, id).1);
-            out.push((format!("{ITEM}{of}.{nth}"), spec));
+            // Refreshes can rename or move an item. Its identity is the
+            // file, optional effect index and command, never the title or position.
+            let id = match existing.iter().position(|e| e.item().params == spec.params) {
+                Some(i) => existing.remove(i).id().to_string(),
+                None => format!("{ITEM}{}", NEXT.fetch_add(1, Ordering::Relaxed)),
+            };
+            out.push((id, spec));
         }
     }
     (out, taken)
@@ -160,9 +199,9 @@ fn put(menu: &Registry<MenuItemSpec>, owner: &Owner, menus: &[bae_aex::stay::Men
     /// The entries that are not there while a plug-in has them.
     static TAKEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let old = menu.snapshot();
+    let (new, taken) = items(menus, &old);
     let old = old.iter().map(|e| e.id().to_string());
     let old: Vec<String> = old.filter(|id| id.starts_with(ITEM)).collect();
-    let (new, taken) = items(menus);
     let before = std::mem::replace(&mut *TAKEN.lock().unwrap(), taken.clone());
     // (Those whose plug-in is gone come back.)
     let mut back = Vec::new();
@@ -192,7 +231,22 @@ impl ActionHandler for PluginCommands {
         Some(crate::menus::WORKSPACE)
     }
 
-    fn handle(&self, inv: &Invocation, _: &mut PanelContext<'_>) -> bool {
+    fn handle(&self, inv: &Invocation, cx: &mut PanelContext<'_>) -> bool {
+        // A non-waiting script posts just the number. Resolve it here, after
+        // the run, so an unload or a change to the selection takes effect.
+        let resolved;
+        let inv = if let Some(number) = inv.params["script_menu"].as_u64() {
+            let Some(menus) = cx.resources.get::<crate::script_services::Menus>() else {
+                return true;
+            };
+            let Some(command) = menus.plugin_command(cx.stage, cx.resources, number) else {
+                return true;
+            };
+            resolved = command;
+            &resolved
+        } else {
+            inv
+        };
         let plugin = inv.params.get("plugin").and_then(|p| p.as_str());
         let id = inv.params.get("id").and_then(serde_json::Value::as_i64);
         let (Some(plugin), Some(id)) = (plugin, id) else {
@@ -243,7 +297,7 @@ mod tests {
                 command(6, "Six", 99, -1),
             ],
         }];
-        let (all, taken) = items(&menus);
+        let (all, taken) = items(&menus, &Registry::default().snapshot());
         assert!(taken.is_empty(), "{taken:?}");
         let of = |nth: usize| &all[nth].1;
         assert_eq!(all.len(), 6);
@@ -262,6 +316,146 @@ mod tests {
         assert_eq!(of(5).path, ["Window"]);
         let path = menus[0].plugin.to_str();
         assert_eq!(of(0).params["plugin"].as_str(), path);
+    }
+
+    /// Real script session through its menu wait. No native plug-in is run.
+    #[test]
+    fn scripts_resolve_live_commands_and_never_redirect_an_old_number() {
+        use crate::script_services::Menus;
+        use bae_model::{AuthorId, CommandRegistry, DynCommand, Stage, UndoGroup};
+        let mut builder = bae_app::AppBuilder::new();
+        builder.insert_resource(crate::SharedRenderQueue::default());
+        builder.add_module(bae_script::ScriptModule);
+        crate::script_services::install(&mut builder);
+        let mut app = builder.build();
+        let registry = app.registry::<MenuItemSpec>();
+        let mut commands = CommandRegistry::with_builtins();
+        commands
+            .register_dyn(
+                app.registry::<dyn DynCommand>()
+                    .get(bae_script::RUN_SCRIPT)
+                    .unwrap(),
+            )
+            .unwrap();
+
+        // Simulate the resident's enabled flag while using the real menu entries.
+        let enabled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let one = |file: &str, name: &str| bae_aex::stay::Menu {
+            plugin: PathBuf::from(file),
+            effect: None,
+            commands: vec![MenuCommand {
+                id: 8,
+                name: name.into(),
+                menu: 5,
+                after: -1,
+                ..Default::default()
+            }],
+        };
+        let refresh = |menus: &[bae_aex::stay::Menu]| {
+            let previous = registry.snapshot();
+            let (entries, _) = items(menus, &previous);
+            for e in previous.iter() {
+                registry.unregister(e.id());
+            }
+            for (id, spec) in entries {
+                let flag = enabled.clone();
+                registry
+                    .register(
+                        Owner::plugin("test"),
+                        id,
+                        spec.enabled_when(move |_| flag.load(Ordering::Relaxed)),
+                    )
+                    .unwrap();
+            }
+        };
+        let a = one("one.plugin", "Test Size");
+        let b = one("two.plugin", "Test Size");
+        refresh(&[a.clone(), b.clone(), one("copy.plugin", "Copy")]);
+        let mut stage = Stage::new();
+        let author = AuthorId::new("user:test").unwrap();
+        let run = |stage: &mut Stage, args| {
+            let report = commands
+                .execute(stage, &author, bae_script::RUN_SCRIPT, args)
+                .unwrap()
+                .output;
+            assert!(report["error"].is_null(), "{report}");
+            report
+        };
+        let mut params = json!({"waits":true,"session":"menu","source":r#"
+            var chosen = app.findMenuCommandId("Test Size");
+            app.executeCommand(chosen);
+            [chosen,app.findMenuCommandId("Copy")]
+        "#});
+        let report = run(&mut stage, params.clone());
+        let wait: bae_script::Waits = serde_json::from_value(report["waits"].clone()).unwrap();
+        let id = wait.menu;
+        let menus = app.resource::<Menus>().unwrap();
+        let chosen =
+            |stage: &Stage, number| menus.chosen(stage, app.resources(), number, UndoGroup::new());
+        let inv = chosen(&stage, id).unwrap();
+        assert_eq!(inv.id, CHOOSE);
+        assert_eq!(inv.params["plugin"], "one.plugin");
+        assert_eq!(inv.params["id"], 8);
+        wait.goes_on(&mut params);
+        let copy = bae_catalog::script::menu_item(&|i| i.title == "Copy").unwrap();
+        assert_eq!(
+            run(&mut stage, params)["result"],
+            json!([id, bae_catalog::script::script_id(&copy)])
+        );
+
+        enabled.store(false, Ordering::Relaxed);
+        assert!(chosen(&stage, id).is_none());
+        enabled.store(true, Ordering::Relaxed);
+        refresh(&[b.clone(), one("one.plugin", "Renamed")]);
+        assert_eq!(chosen(&stage, id).unwrap().params["plugin"], "one.plugin");
+        let other = script_number(&registry.snapshot(), "Test Size").unwrap();
+        assert_ne!(other, id);
+        refresh(&[b]);
+        assert!(chosen(&stage, id).is_none());
+        assert_eq!(
+            chosen(&stage, other).unwrap().params["plugin"],
+            "two.plugin"
+        );
+        refresh(&[a]);
+        assert!(chosen(&stage, id).is_none());
+        assert!(chosen(&stage, other).is_none());
+        refresh(&[]);
+        assert!(script_number(&registry.snapshot(), "Test Size").is_none());
+
+        // The file, command id and even the title can all be identical.
+        // On refresh, selecting by an old number must still reach effect 0.
+        let effect = |index| bae_aex::stay::Menu {
+            effect: Some(index),
+            ..one("one.plugin", "Tools Window")
+        };
+        let resident = one("one.plugin", "Resident");
+        refresh(&[effect(0), effect(1), resident.clone()]);
+        let mut args = json!({"waits":true,"session":"effect","source":r#"
+            var command = app.findMenuCommandId("Tools Window");
+            app.executeCommand(command);
+            command
+        "#});
+        let report = run(&mut stage, args.clone());
+        let wait: bae_script::Waits = serde_json::from_value(report["waits"].clone()).unwrap();
+        let zero = wait.menu;
+        let target = chosen(&stage, zero).unwrap();
+        assert_eq!(target.id, CHOOSE);
+        assert_eq!(target.params["plugin"], "one.plugin");
+        assert_eq!(target.params["effect"], 0);
+        assert_eq!(target.params["id"], 8);
+        wait.goes_on(&mut args);
+        assert_eq!(run(&mut stage, args)["result"], zero);
+        refresh(&[resident, effect(1), effect(0)]);
+        let first = script_number(&registry.snapshot(), "Tools Window").unwrap();
+        assert_ne!(first, zero);
+        assert_eq!(chosen(&stage, first).unwrap().params["effect"], 1);
+        assert_eq!(chosen(&stage, zero).unwrap().params["effect"], 0);
+        enabled.store(false, Ordering::Relaxed);
+        assert!(chosen(&stage, zero).is_none());
+        enabled.store(true, Ordering::Relaxed);
+        refresh(&[effect(1)]);
+        assert!(chosen(&stage, zero).is_none());
+        assert_eq!(chosen(&stage, first).unwrap().params["effect"], 1);
     }
 
     /// The names in the menu at `path`, as the menu bar shows them.

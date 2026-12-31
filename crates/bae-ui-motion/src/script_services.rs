@@ -227,6 +227,7 @@ struct State {
     /// the session, and a strong reference here kept both alive after the app
     /// was dropped.
     prefs: Mutex<Weak<bae_prefs::PrefsStore>>,
+    menu_items: Mutex<Weak<bae_app::Registry<bae_ui::MenuItemSpec>>>,
     /// `Folder.current`, once a script sets it.
     current: Mutex<Option<PathBuf>>,
     sockets: sockets::Clients,
@@ -335,6 +336,7 @@ impl Desktop {
         let settings = load_settings(file.as_deref());
         Self(Arc::new(State {
             prefs: Mutex::default(),
+            menu_items: Mutex::default(),
             current: Mutex::default(),
             sockets: Default::default(),
             events: Mutex::default(),
@@ -788,6 +790,17 @@ impl Desktop {
             .unwrap()
             .upgrade()
             .is_some_and(|p| p.current().bool(WRITE_FILES_PREF))
+    }
+
+    fn menu_items(&self) -> Option<bae_app::RegistrySnapshot<bae_ui::MenuItemSpec>> {
+        Some(self.0.menu_items.lock().unwrap().upgrade()?.snapshot())
+    }
+
+    fn has_plugin_command(&self, id: u64) -> bool {
+        id > u64::from(u32::MAX)
+            && self
+                .menu_items()
+                .is_some_and(|items| crate::plugin_menus::script_item(&items, id).is_some())
     }
 
     fn check_write(&self) -> Result<()> {
@@ -1254,6 +1267,9 @@ impl bae_script::ScriptApplication for Desktop {
             )),
             "menuItem" => {
                 let id = args["id"].as_u64().ok_or("expected a menu command id")?;
+                if self.has_plugin_command(id) {
+                    return Ok(json!({"action":crate::plugin_menus::CHOOSE}));
+                }
                 Ok(menu_command(id).map_or(
                     Value::Null,
                     |i| json!({"action": i.action, "params": i.params}),
@@ -1266,6 +1282,15 @@ impl bae_script::ScriptApplication for Desktop {
                     let id = args["args"]["id"]
                         .as_u64()
                         .ok_or("expected a menu command id")?;
+                    if id > u64::from(u32::MAX) {
+                        if self.has_plugin_command(id) {
+                            self.post(bae_ui::Invocation::with_params(
+                                crate::plugin_menus::CHOOSE,
+                                json!({"script_menu":id}),
+                            ))?;
+                        }
+                        return Ok(Value::Null);
+                    }
                     let item = menu_command(id).ok_or("unknown menu command")?;
                     let params = if item.params.is_empty() {
                         Value::Null
@@ -1335,10 +1360,10 @@ impl bae_script::ScriptApplication for Desktop {
             }
             "menuId" => {
                 let name = args["name"].as_str().ok_or("expected menu title")?;
-                Ok(json!(
-                    menu_item(&|i| i.title == name || bae_ui::tr(i.title) == name)
-                        .map_or(0, |i| script_id(&i))
-                ))
+                let id = menu_item(&|i| i.title == name || bae_ui::tr(i.title) == name)
+                    .map(|i| u64::from(script_id(&i)))
+                    .or_else(|| crate::plugin_menus::script_number(&self.menu_items()?, name));
+                Ok(json!(id.unwrap_or(0)))
             }
             op if op.starts_with("queue") => self.queue(stage, op, args),
             "assetFile" => {
