@@ -138,14 +138,9 @@ fn render(t: &RenderTemplate) -> Result<Render, &'static str> {
                 Span::Custom(seconds(start), seconds(start + length))
             }
         },
-        resolution: match t.resolution {
-            [0, 0] => QueueResolution::Current,
-            [1, 1] => QueueResolution::Full,
-            [2, 2] => QueueResolution::Half,
-            [3, 3] => QueueResolution::Third,
-            [4, 4] => QueueResolution::Quarter,
-            _ => return Err("BAE does not have this resolution."),
-        },
+        resolution: QueueResolution::from_steps(t.resolution.map(u32::from))
+            .ok_or("Invalid resolution.")?,
+        depth: None,
         proxy_use: match t.proxies {
             0 => ProxyUse::None,
             1 => ProxyUse::All,
@@ -245,7 +240,10 @@ mod tests {
             resolution: [5, 3],
             ..render_template("b")
         };
-        assert!(render(&odd).is_err());
+        assert_eq!(
+            render(&odd).unwrap().resolution,
+            QueueResolution::Custom([5, 3])
+        );
     }
 
     #[test]

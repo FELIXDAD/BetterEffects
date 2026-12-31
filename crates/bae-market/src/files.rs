@@ -154,6 +154,8 @@ mod tests {
             "bae-plugin.toml",
             "LICENSE",
             "docs/README.md",
+            "panel/index.html",
+            "panel/style.css",
             "a/B.PNG",
             "x.baepreset",
         ] {
@@ -170,7 +172,7 @@ mod tests {
             "a.jsxbin",
             "a.png.exe",
             "program",
-            "a.html",
+            "a.hta",
         ] {
             assert!(!has_a_use(bad), "{bad}");
         }

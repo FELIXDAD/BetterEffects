@@ -217,6 +217,54 @@ fn nothing_is_installed_that_the_fingerprint_does_not_have() {
 }
 
 #[test]
+fn a_panel_alone_requires_approval() {
+    let text = manifest(
+        TINT,
+        "1.0.0",
+        "host='>=0.2.14'\n[[panel]]\nid='graph'\nname='Graph'\npage='index.html'",
+    )
+    .replace("api = \"1.0\"", "api = \"1.1\"");
+    let m = bae_plugin::PluginManifest::parse(&text).unwrap();
+    assert_eq!(bae_market::Level::of(&m), bae_market::Level::Script);
+}
+
+#[test]
+fn panel_package_preserves_web_files_and_requests_grants() {
+    let place = Place::new();
+    let text = manifest(TINT, "1.0.0", "host='>=0.2.14'\n[permissions]\nproject='write'\nrender=true\nnetwork=['https://example.com']\n[[panel]]\nid='graph'\nname='Graph'\npage='panel/index.html'").replace("api = \"1.0\"", "api = \"1.1\"");
+    let folder = place.folder(
+        "panel",
+        &[
+            ("bae-plugin.toml", &text),
+            ("panel/index.html", "<script src='a.js'></script>"),
+            ("panel/a.js", "void 0"),
+            ("panel/a.css", "body{}"),
+            ("panel/a.css.txt", "notes"),
+        ],
+    );
+    let staged = place.store.stage(&folder).unwrap();
+    let ask = staged.ask().unwrap();
+    let grants: Vec<_> = ask.grants.iter().map(|g| g.key.as_str()).collect();
+    assert_eq!(
+        grants,
+        ["project:write", "network:https://example.com", "render"]
+    );
+    let packed = pack(&staged, place.root.path()).unwrap();
+    let archive = bae_model::project::open_zip(fs::File::open(&packed.file).unwrap()).unwrap();
+    let names: Vec<_> = archive.file_names().map(Result::unwrap).collect();
+    assert!(names.iter().any(|name| name == "panel/index.html"));
+    assert!(names.iter().any(|name| name == "panel/a.css"));
+    let from_file = place.store.stage(&packed.file).unwrap();
+    assert_eq!(staged.fingerprint, from_file.fingerprint);
+    assert_eq!(from_file.ask().unwrap().approval, ask.approval);
+    fs::remove_file(folder.join("panel/index.html")).unwrap();
+    assert!(matches!(
+        place.store.stage(&folder),
+        Err(Problem::Invalid(_))
+    ));
+}
+
+#[test]
 fn a_package_is_the_same_as_folder_and_as_file() {
     let place = Place::new();
     let folder = place.tint("1.0.0");

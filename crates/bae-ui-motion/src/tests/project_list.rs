@@ -430,3 +430,150 @@ fn returning_to_the_list_reveals_only_the_selected_icons_ancestors() {
     drawn(&h, &mut other, vec![]);
     assert_eq!(shown(&h, &other), ["Other", "Shots", "Inside"]);
 }
+
+#[test]
+fn project_label_swatch_edits_the_selection_once_and_selects_its_group() {
+    let mut h = folders(["First", "Second", "Third"].map(str::to_owned));
+    let mut panel = ProjectPanel::default();
+    let items = panel.shown_items(&h.stage, None);
+    let labels = |h: &Harness| {
+        items
+            .iter()
+            .map(|p| crate::actions::label_of(&h.stage, p))
+            .collect::<Vec<_>>()
+    };
+    for (item, n) in items.iter().zip([2, 3, 1]) {
+        h.run(
+            "attr.set",
+            json!({"path":item,"attr":"label","value":Value::Int(n)}),
+        );
+    }
+    let choose = |h: &mut Harness, panel: &mut ProjectPanel, name: &str| {
+        drawn(h, panel, Vec::new());
+        let shapes = drawn(h, panel, Vec::new());
+        // The info area also shows the first selected item's name. Click the
+        // actual painted swatch below the column headings, not that preview.
+        let header = place(&shapes, "Type").bottom();
+        let fill = bae_ui::theme::label_color(labels(h)[0] as usize);
+        let swatch = shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == fill
+                        && r.rect.top() > header
+                        && r.rect.size() == vec2(10.0, 10.0) =>
+                {
+                    Some(r.rect.center())
+                }
+                _ => None,
+            })
+            .expect("first row label swatch");
+        click(h, panel, swatch);
+        let shapes = drawn(h, panel, Vec::new());
+        let line = place(&shapes, name).center();
+        h.frame("project", panel, vec![Event::PointerMoved(line)]);
+        h.frame("project", panel, button(line, true, Modifiers::NONE));
+        let r = h.frame("project", panel, button(line, false, Modifiers::NONE));
+        assert_eq!(r.invocations.len(), 1);
+        let edit = h.action(panel, r.invocations.into_iter().next().unwrap());
+        if name == "Red" {
+            assert_eq!(edit.invocations.len(), 1);
+            h.apply(edit);
+        } else {
+            assert!(edit.invocations.is_empty());
+        }
+    };
+    h.session().lock().selected_items = items[..2].to_vec();
+    choose(&mut h, &mut panel, "Red");
+    assert_eq!(labels(&h), [1, 1, 1]);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(labels(&h), [2, 3, 1]);
+    h.session().lock().selected_items = vec![items[2].clone()];
+    choose(&mut h, &mut panel, "Red");
+    assert_eq!(labels(&h), [1, 3, 1]);
+    choose(&mut h, &mut panel, "Select Label Group");
+    assert_eq!(
+        h.session().lock().selected_items,
+        [items[0].clone(), items[2].clone()]
+    );
+}
+
+#[test]
+fn gaps_replace_selected_footage_with_precomps_together() {
+    let mut h = Harness::new();
+    let dir = tempfile::tempdir().unwrap();
+    let files = ["Left.mov", "Right.mov"].map(|name| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, b"x").unwrap();
+        json!({"path":path, "attrs":{"width":Value::Int(320),"height":Value::Int(180)}})
+    });
+    let items = h.run("item.import", json!({"files":files}));
+    let comp = h.run(
+        "comp.create",
+        json!({"name":"Main","width":320,"height":180}),
+    )["path"]
+        .clone();
+    let mut layers = Vec::new();
+    for source in items["items"].as_array().unwrap() {
+        let out = h.run(
+            "layer.create",
+            json!({"comp":comp,"kind":"footage","source":source}),
+        );
+        layers.push(PrimPath::new(out["path"].as_str().unwrap()).unwrap());
+    }
+    let mut panel = ProjectPanel::default();
+    h.session().lock().selected_items = serde_json::from_value(items["items"].clone()).unwrap();
+    drawn(&h, &mut panel, Vec::new());
+    let row = texts(&drawn(&h, &mut panel, Vec::new()), "Left.mov")
+        .last()
+        .unwrap()
+        .1
+        .center();
+    drawn(&h, &mut panel, vec![Event::PointerMoved(row)]);
+    for pressed in [true, false] {
+        drawn(
+            &h,
+            &mut panel,
+            vec![Event::PointerButton {
+                pos: row,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+    let at = place(&drawn(&h, &mut panel, Vec::new()), "Replace with Precomp").center();
+    drawn(&h, &mut panel, vec![Event::PointerMoved(at)]);
+    drawn(&h, &mut panel, button(at, true, Modifiers::NONE));
+    let mut requests = PanelRequests::default();
+    let id = PanelId::new("project");
+    let raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(700.0, 900.0))),
+        events: button(at, false, Modifiers::NONE),
+        ..Default::default()
+    };
+    let _ = h.ctx.run_ui(raw, |ui| {
+        let mut cx = PanelContext::new(
+            &id,
+            "project",
+            &h.stage,
+            &h.author,
+            &h.resources,
+            &mut requests,
+        );
+        panel.ui(ui, &mut cx);
+    });
+    assert!(!requests.invocations.is_empty());
+    h.apply(requests);
+    assert!(
+        layers
+            .iter()
+            .all(|l| query::precomp_source(&h.stage, l).is_some())
+    );
+    h.stage.undo(&h.author).unwrap();
+    assert!(
+        layers
+            .iter()
+            .all(|l| query::precomp_source(&h.stage, l).is_none())
+    );
+}

@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::path::PrimPath;
+use crate::read::tokens;
 use crate::time::{FrameRate, Time};
 
 /// A value stored in an attribute or keyframe.
@@ -48,7 +49,7 @@ pub enum Value {
 }
 
 /// The type of a [`Value`], used for schemas and validation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ValueType {
     Float,
@@ -68,6 +69,25 @@ pub enum ValueType {
     FrameRate,
     TextDocument,
 }
+
+tokens!(ValueType:
+    Float = "float",
+    Int = "int",
+    Bool = "bool",
+    String = "string",
+    Vec2 = "vec2",
+    Vec3 = "vec3",
+    Color = "color",
+    Bezier = "bezier",
+    Enum = "enum",
+    AssetRef = "asset_ref",
+    PrimRef = "prim_ref",
+    Bytes = "bytes",
+    FloatList = "float_list",
+    Time = "time",
+    FrameRate = "frame_rate",
+    TextDocument = "text_document",
+);
 
 impl Value {
     /// Scales a point or path: x by the first factor, y and z by the second

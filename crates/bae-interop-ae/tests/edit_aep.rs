@@ -875,6 +875,25 @@ fn any_change_goes_into_the_file_it_was_opened_from() {
     assert!(checked > 0);
 }
 
+#[test]
+fn renaming_a_psd_layer_keeps_the_project_item_name() {
+    let mut file = Vec::new();
+    let mut gz = flate2::read::GzDecoder::new(&include_bytes!("aep/psd_styles.aep.gz")[..]);
+    std::io::Read::read_to_end(&mut gz, &mut file).unwrap();
+    let defs = std::sync::Arc::new(aep::effect_definitions(&file).unwrap());
+    let mut doc = Project::open(&file, &defs);
+    let before = doc.export();
+    let set = Op::SetValue {
+        path: PrimPath::new("/styles_个图层/two_stops_radial_styles_psd").unwrap(),
+        attr: "psd:layer_name".into(),
+        value: Some(Value::String("two stops radial 32".into())),
+    };
+    doc.stage
+        .transact(&doc.author, "Rename", |tx| tx.apply(set))
+        .unwrap();
+    check("psd_styles", &file, &before, &doc).unwrap().unwrap();
+}
+
 /// The folder BAE makes comps in has an id only in the file. A comp made after
 /// a save got the same, was taken for the folder and had no views, as folders
 /// (AE: "file data missing").

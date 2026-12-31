@@ -126,6 +126,7 @@ pub(crate) fn of(prim_type: Option<&PrimType>, attr: &str) -> Option<&'static st
         "guides" | "guide_colors" => "Guides",
         // Footage.
         "alpha_mode" | "premultiply_color" | "invert_alpha" => "Alpha Interpretation",
+        "preserve_rgb" => "Preserve RGB",
         "color_space" => "Color Space",
         "loop" => "Loop",
         "linear_light" => "Interpret As Linear Light",

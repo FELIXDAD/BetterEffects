@@ -1,7 +1,6 @@
 //! The render queue (AEGP Render Queue, Render Queue Item and Output Module suites): its items
 //! and their output modules, read and changed through BAE's scripting, in idle time and while
-//! the user works with the plug-in. While a frame is drawn AE refuses changes, and nobody has
-//! been seen to ask then.
+//! the user works with the plug-in. A frame carries a read-only snapshot of the queue state.
 
 // SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
 #![allow(clippy::unnecessary_cast)]
@@ -134,13 +133,46 @@ unsafe extern "C" fn set_state(state: ae::AEGP_RenderQueueState) -> E {
 }
 
 unsafe extern "C" fn state(out: *mut ae::AEGP_RenderQueueState) -> E {
-    let rendering = run::<bool>("return j(!!all.rendering);");
+    let rendering = if draws() {
+        // SAFETY: this command owns the running frame. No script or queue
+        // mutation is allowed while the host waits for that frame.
+        unsafe { super::frame_now() }
+            .map(|frame| frame.queue_rendering)
+            .ok_or_else(locked)
+    } else {
+        run::<bool>("return j(!!all.rendering);")
+    };
     // SAFETY: the plug-in's out value.
     unsafe {
         put(rendering, out, |on| match on {
             true => ae::AEGP_RenderQueueState_RENDERING as _,
             false => ae::AEGP_RenderQueueState_STOPPED as _,
         })
+    }
+}
+
+#[test]
+fn frame_reads_queue_state_but_cannot_change_it() {
+    let stopped = ae::AEGP_RenderQueueState_STOPPED as ae::AEGP_RenderQueueState;
+    let active = ae::AEGP_RenderQueueState_RENDERING as ae::AEGP_RenderQueueState;
+    for (queue, expected, other) in [(false, stopped, active), (true, active, stopped)] {
+        for drawing in [false, true] {
+            super::streams::tests::with_frame(|frame| {
+                frame.rendering = drawing;
+                frame.queue_rendering = queue;
+                let mut value = other;
+                // SAFETY: the frame is live. Each out pointer is either valid or explicitly null.
+                unsafe {
+                    assert_eq!(state(&mut value), ok());
+                    assert_eq!(value, expected);
+                    assert_eq!(set_state(other), ae::A_Err_CONST_PROJECT_MODIFICATION as E);
+                    assert_eq!(state(std::ptr::null_mut()), ae::A_Err_PARAMETER as E);
+                    value = other;
+                    assert_eq!(state(&mut value), ok());
+                    assert_eq!(value, expected);
+                }
+            });
+        }
     }
 }
 
