@@ -83,18 +83,20 @@ pub(crate) fn suite(name: &[u8], version: i32, real: *const c_void) -> *const c_
     let known = crate::suite_table::SUITES
         .iter()
         .find(|s| s.name == name && s.version == version);
-    let Some(known) = known else {
-        eprintln!("bae-aex-runner call: (its functions are not traced)");
-        return real;
+    let slots = match known {
+        Some(s) => s.fns.len() + crate::padding::EXTRA,
+        None if crate::aegp::is_stubbed(name) => crate::aegp::STUB_SLOTS,
+        None => {
+            eprintln!("bae-aex-runner call: (its functions are not traced)");
+            return real;
+        }
     };
-    let slots = known.fns.len();
     let name_of = |i: usize| {
-        let f = &crate::suite_table::FUNS[usize::from(*known.fns.get(i)?)];
+        let f = &crate::suite_table::FUNS[usize::from(*known?.fns.get(i)?)];
         Some((f.name, f.outs))
     };
-    let width = slots + crate::padding::EXTRA;
-    // SAFETY: copy the guaranteed extension too, but trace only the known prefix.
-    unsafe { table(&label, real.cast(), width, slots, &name_of) }.cast()
+    // SAFETY: a suite of that many functions.
+    unsafe { table(&label, real.cast(), slots, &name_of) }.cast()
 }
 
 /// `callbacks`, a struct of `N` pointers (functions, or null), with its
@@ -110,18 +112,12 @@ pub(crate) unsafe fn callbacks<T: Copy>(label: &str, callbacks: &T, names: &[&'s
     let name_of = |i: usize| Some((*names.get(i)?, &[][..]));
     // SAFETY: as the caller accepts.
     unsafe {
-        let copy = table(
-            label,
-            std::ptr::from_ref(callbacks).cast(),
-            slots,
-            slots,
-            &name_of,
-        );
+        let copy = table(label, std::ptr::from_ref(callbacks).cast(), slots, &name_of);
         *copy.cast::<T>()
     }
 }
 
-/// A copy of the `slots` functions at `real` with the first `trace` traced,
+/// A copy of the table of `slots` functions at `real` with named entries traced,
 /// made once for the same functions.
 ///
 /// # Safety
@@ -130,7 +126,6 @@ unsafe fn table(
     label: &str,
     real: *const usize,
     slots: usize,
-    trace: usize,
     name_of: &dyn Fn(usize) -> Option<(&'static str, &'static [Out])>,
 ) -> *const usize {
     // SAFETY: as the caller accepts.
@@ -149,10 +144,12 @@ unsafe fn table(
         .enumerate()
         .map(|(i, &f)| {
             // (Not a function: a reserved field.)
-            if i >= trace || f < 0x10000 || known.all.len() == MOST {
+            if f < 0x10000 || known.all.len() == MOST {
                 return f;
             }
-            let (name, outs) = name_of(i).unwrap_or(("", &[]));
+            let Some((name, outs)) = name_of(i) else {
+                return f;
+            };
             known.all.push(Function {
                 label: format!("{label} #{i} {name}"),
                 outs,
@@ -483,7 +480,10 @@ mod tests {
         ];
         // SAFETY: a table of three; the functions called as they are.
         unsafe {
-            let copy = table("Test", real.as_ptr(), 3, 3, &|i| {
+            let copy = table("Test", real.as_ptr(), 3, &|i| {
+                if i == 1 {
+                    return Some(("second", &[]));
+                }
                 (i == 0).then_some((
                     "many",
                     &[Out {
@@ -493,7 +493,7 @@ mod tests {
                     }][..],
                 ))
             });
-            assert_eq!(copy, table("Test", real.as_ptr(), 3, 3, &|_| None));
+            assert_eq!(copy, table("Test", real.as_ptr(), 3, &|_| None));
             let copy = std::slice::from_raw_parts(copy, 3);
             assert!(copy[0] != real[0] && copy[1] != real[1] && copy[2] == 0);
             let traced: Many = std::mem::transmute(copy[0]);

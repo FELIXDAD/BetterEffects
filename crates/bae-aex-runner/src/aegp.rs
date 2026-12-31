@@ -25,7 +25,7 @@ use crate::host::{Call, OtherEffect, When, call, running, unsupported};
 /// Suites AE always has whose functions the runner does not give yet:
 /// plug-ins get them, and every function says which one was called (its
 /// slot in the suite) and fails, so a log shows what to implement next.
-const STUBBED_SUITES: [&[u8]; 42] = [
+const STUBBED_SUITES: [&[u8]; 35] = [
     b"AEGP Stream Suite\0",
     b"AEGP Keyframe Suite\0",
     b"AEGP Dynamic Stream Suite\0",
@@ -48,17 +48,10 @@ const STUBBED_SUITES: [&[u8]; 42] = [
     b"AEGP World Suite\0",
     b"AEGP Persistent Data Suite\0",
     b"AEGP Collection Suite\0",
-    b"AEGP Math Suite\0",
     b"AEGP Marker Suite\0",
     b"AEGP Camera Suite\0",
     b"AEGP Light Suite\0",
-    b"AEGP Text Document Suite\0",
-    b"AEGP Text Layer Suite\0",
     b"AEGP Composite Suite\0",
-    b"AEGP Iterate Suite\0",
-    b"AEGP Sound Data Suite\0",
-    b"AEGP Hash Suite\0",
-    b"AEGP Compute Cache\0",
     b"AEGP Item View Suite\0",
     b"AEGP QueryXform Suite\0",
     b"PF AE App Suite\0",
@@ -127,7 +120,12 @@ unsafe extern "C" fn stub<const S: usize, const I: usize>(
     a6: usize,
     a7: usize,
 ) -> ae::PF_Err {
-    if S < NAMED.len() && I >= NAMED[S] {
+    // Only the two supported ABIs have output slot metadata (see zero).
+    if !cfg!(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )) || (S < NAMED.len() && I >= NAMED[S])
+    {
         return extension(S * STUB_SLOTS + I);
     }
     stub_called(S, I, &[a0, a1, a2, a3, a4, a5, a6, a7])
@@ -225,7 +223,6 @@ pub(crate) fn sdk_versions(name: &[u8], version: i32) -> String {
 }
 
 /// Whether `name` is a suite of [`STUB_SLOTS`] functions here.
-#[cfg(test)]
 pub(crate) fn is_stubbed(name: &[u8]) -> bool {
     STUBBED_SUITES.contains(&name)
 }
@@ -490,13 +487,6 @@ static STUB_TABLES: [[Stub; STUB_SLOTS]; STUBBED_SUITES.len() + SPARE_TABLES] = 
     stub_table!(41; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
     stub_table!(42; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
     stub_table!(43; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
-    stub_table!(44; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
-    stub_table!(45; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
-    stub_table!(46; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
-    stub_table!(47; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
-    stub_table!(48; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
-    stub_table!(49; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
-    stub_table!(50; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
 ];
 
 /// The plug-in's out value `out`, emptied: a function that refuses gives no handle, nor

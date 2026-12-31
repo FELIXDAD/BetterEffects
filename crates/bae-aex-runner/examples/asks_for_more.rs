@@ -38,10 +38,6 @@ pub unsafe extern "C" fn EffectMain(
                 return 1;
             }
             let handles = &*table.cast::<Longer<ae::PF_HandleSuite1>>();
-            if handles.next.is_none() {
-                basic.ReleaseSuite.unwrap()(name, version);
-                return 1;
-            }
             let utils = &*i.utils.cast::<Longer<ae::_PF_UtilCallbacks>>();
             let basic = &*i.pica_basicP.cast::<Longer<ae::SPBasicSuite>>();
             let missing = Some(ae::PF_Err_INVALID_CALLBACK as ae::PF_Err);
@@ -55,13 +51,8 @@ pub unsafe extern "C" fn EffectMain(
             (*out).num_params = 1;
         } else if cmd as u32 == ae::PF_Cmd_RENDER as u32 {
             let none = ptr::null_mut();
-            return (*i.utils).copy.unwrap()(
-                i.effect_ref,
-                &mut (**params).u.ld,
-                output,
-                none,
-                none,
-            );
+            let input = &mut (**params).u.ld;
+            return (*i.utils).copy.unwrap()(i.effect_ref, input, output, none, none);
         }
     }
     0

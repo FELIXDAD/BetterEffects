@@ -5,6 +5,7 @@
 #![allow(clippy::unnecessary_cast)] // SDK constants differ on Windows and macOS.
 
 use after_effects_sys as ae;
+use std::mem::MaybeUninit;
 use std::sync::{Mutex, OnceLock};
 
 /// Extra positions beyond the known prefix, including traced copies.
@@ -50,20 +51,35 @@ impl<T> Padded<T> {
             assert_eq!(unsafe { call() }, ae::PF_Err_INVALID_CALLBACK as ae::PF_Err);
         }
     }
+}
 
-    pub(crate) fn boxed(self) -> Box<dyn Send + Sync>
-    where
-        T: Send + Sync + 'static,
-    {
-        let table = Box::new(self);
+type Slot = MaybeUninit<usize>;
+pub(crate) type Table = OnceLock<Box<[Slot]>>;
+
+pub(crate) fn slots<T: Copy + Sync>(real: &T) -> &[Slot] {
+    const { assert!(size_of::<T>().is_multiple_of(size_of::<Slot>())) };
+    const { assert!(align_of::<T>() == align_of::<Slot>()) };
+    let len = size_of::<T>() / size_of::<Slot>();
+    // SAFETY: equal alignment, full slots, and no padding bytes are interpreted.
+    unsafe { std::slice::from_raw_parts(std::ptr::from_ref(real).cast(), len) }
+}
+
+// Keep one allocator and one initializer across all immutable suite types.
+#[inline(never)]
+pub(crate) fn suite(
+    cell: &'static Table,
+    name: &[u8],
+    prefix: &'static [Slot],
+) -> *const std::ffi::c_void {
+    cell.get_or_init(|| {
+        let tail = register(name, prefix.len());
+        let table = [prefix, slots(tail)].concat().into_boxed_slice();
         #[cfg(test)]
-        record(
-            std::ptr::from_ref(&*table).cast(),
-            size_of::<Self>() / size_of::<Tail>(),
-            table.tail.len(),
-        );
+        record(table.as_ptr().cast(), table.len(), tail.len());
         table
-    }
+    })
+    .as_ptr()
+    .cast()
 }
 
 // Never read arguments or guess output pointers for an extension slot.
@@ -108,9 +124,8 @@ macro_rules! pad {
 // One stable address per suite, including for tables built lazily.
 macro_rules! padded_suite {
     ($name:expr, $real:expr) => {{
-        static TABLE: std::sync::OnceLock<Box<dyn Send + Sync>> = std::sync::OnceLock::new();
-        let data = TABLE.get_or_init(|| pad!($name, $real).boxed());
-        std::ptr::from_ref(&**data).cast::<std::ffi::c_void>()
+        static TABLE: $crate::padding::Table = std::sync::OnceLock::new();
+        $crate::padding::suite(&TABLE, $name, $crate::padding::slots(&$real))
     }};
 }
 
@@ -130,13 +145,9 @@ fn all_host_tables_have_extension_slots() {
     for &(name, versions) in crate::ae_suites::SUITES {
         for &version in versions {
             let table = crate::host::given(name, version).expect("a suite AE gives");
-            let (_, total, tail) = TAILS
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|t| t.0 == table as usize)
-                .copied()
-                .unwrap_or_default();
+            let tails = TAILS.lock().unwrap();
+            let entry = tails.iter().find(|t| t.0 == table as usize);
+            let (_, total, tail) = entry.copied().unwrap_or_default();
             let known = crate::suite_table::SUITES
                 .iter()
                 .find(|s| s.name == name && s.version == version)
