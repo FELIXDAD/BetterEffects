@@ -219,3 +219,32 @@ mod tests {
         assert_eq!(on, Step::Clock(110 * MS));
     }
 }
+
+#[test]
+fn late_tick_audio_probe() {
+    let start = Instant::now();
+    for interval in [8, 16, 24, 33, 40, 50, 80, 100, 150, 300, 500] {
+        let mut s = Sound::cued(Duration::ZERO, start);
+        let mut plays = None;
+        let mut cues = 0;
+        for i in 1..=6000 / interval {
+            let at = Duration::from_millis(i * interval);
+            match s.step(
+                at,
+                start + at,
+                Device {
+                    ready: true,
+                    heard: Duration::ZERO,
+                },
+            ) {
+                Step::Play => {
+                    plays = Some(at);
+                    break;
+                }
+                Step::Cue(_) => cues += 1,
+                _ => {}
+            }
+        }
+        eprintln!("interval={interval}ms ready=true first={plays:?}, cues={cues}");
+    }
+}

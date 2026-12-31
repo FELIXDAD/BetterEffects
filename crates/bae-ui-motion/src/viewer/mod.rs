@@ -3656,3 +3656,13 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
         .multi_instance(),
     );
 }
+
+#[cfg(test)]
+impl CompositionViewer {
+    pub(crate) fn probe_zoom(&mut self, zoom: f32) {
+        self.zoom = Some(zoom);
+    }
+    pub(crate) fn probe_worker(&self) -> (&crate::playback::PlaybackPreview, [u32; 2]) {
+        (&self.gpu.as_ref().unwrap().playback, self.render_factor)
+    }
+}

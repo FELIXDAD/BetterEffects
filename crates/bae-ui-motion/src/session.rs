@@ -3391,6 +3391,40 @@ mod tests {
         (shown, stats.dropped, stats.slow)
     }
 
+    #[test]
+    fn late_window_drops_probe() {
+        for fps in [FrameRate::FPS_24, FrameRate::FPS_30, FrameRate::FPS_60] {
+            for stall in [0, 60, 120, 300] {
+                let (shown, dropped, slow) =
+                    played(fps, 1.0 / 60.0, stall as f64 / 1000., Some(60000));
+                let largest = shown.windows(2).map(|p| p[1] - p[0]).max();
+                eprintln!(
+                    "rate={fps:?} render_ms={stall} shown={} dropped={dropped} slow={slow} step={largest:?}",
+                    shown.len()
+                );
+                assert_eq!(dropped, 0);
+            }
+        }
+        let i = info();
+        for omitted in [0, 1, 2, 10, 11, 12] {
+            let mut s = Session::default();
+            s.play(&i);
+            let start = s.playback.as_ref().unwrap().started;
+            for k in 0..60 {
+                let now = start + Duration::from_millis(17 * k);
+                s.tick(now);
+                if !(10..10 + omitted).contains(&k) {
+                    s.drew_preview(s.time(&i.path));
+                    s.frame_presented(now);
+                }
+            }
+            eprintln!(
+                "missing_viewer_ticks={omitted} dropped={}",
+                s.playback_stats.dropped
+            );
+        }
+    }
+
     const RATES: [FrameRate; 8] = [
         FrameRate::FPS_23_976,
         FrameRate::FPS_24,

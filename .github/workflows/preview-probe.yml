@@ -1,0 +1,39 @@
+name: Fullscreen preview and sound clocks
+on:
+  push:
+    branches: ['tmp/feedback-preview-cases1']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+      - run: |
+          set -o pipefail
+          cargo test --release --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- --test-threads=1 --nocapture desktop_fullscreen_cache_probe late_window_drops_probe late_tick_audio_probe session::sound::tests:: presentation_counts_distinct_frames a_second_of_the_comp preview_recovers_from_a_slow a_preview_at_a_resolution_of_its_own |& tee checks.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview-checks
+          path: checks.txt
+          retention-days: 2

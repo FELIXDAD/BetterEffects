@@ -606,3 +606,66 @@ fn a_look_at_the_memory_is_cheap() {
     }
     eprintln!("a look at the memory: {:?}", start.elapsed() / 1000);
 }
+
+#[test]
+fn desktop_fullscreen_cache_probe() {
+    let Some(mut v) = Viewer::new() else { return };
+    let _colors = stay_as_in(&v.h.stage);
+    let (a, _) = v.comp("Viewer", [1., 0., 0., 1.]);
+    let info = bae_motion::query::comp_info(&v.h.stage, &a).unwrap();
+    let session = v.h.session();
+    session.lock().open_comp(&a);
+    session.lock().preview.profiles[0].fullscreen = true;
+    v.h.resources.insert(v.registry.clone());
+    v.h.resources.insert(v.gpu.clone());
+    let mut viewer = crate::viewer::CompositionViewer::new(None);
+    viewer.probe_zoom(0.25);
+    for mode in ["small", "first", "rest", "second"] {
+        let playing = matches!(mode, "first" | "second");
+        if playing {
+            session.lock().play(&info);
+        } else {
+            session.lock().stop();
+        }
+        let start = std::time::Instant::now();
+        let before = if mode == "small" {
+            0
+        } else {
+            viewer.probe_worker().0.frames_rendered()
+        };
+        loop {
+            for e in v.registry.snapshot() {
+                if e.texture.is_some() {
+                    v.registry.set_display_handle(e.id, Some(e.id.raw()));
+                }
+            }
+            v.h.frame("composition", &mut viewer, vec![]);
+            let (worker, step) = viewer.probe_worker();
+            let elapsed = start.elapsed();
+            if mode == "small" && worker.ram_bytes() == 0 {
+                worker.set_ram_budget(128 << 20);
+            }
+            if worker.cached_in_ram() >= 1 && elapsed >= Duration::from_millis(300) {
+                let marked = session
+                    .lock()
+                    .cached_frames(&a)
+                    .iter()
+                    .map(|r| RATE.time_to_frame(r.end) - RATE.time_to_frame(r.start))
+                    .sum::<i64>();
+                eprintln!(
+                    "{mode} step={step:?} drew={} RAM={} visible={marked} fullscreen={}",
+                    worker.frames_rendered() - before,
+                    worker.cached_in_ram(),
+                    session.lock().fullscreen_preview()
+                );
+                break;
+            }
+            assert!(
+                elapsed < Duration::from_secs(30),
+                "{}",
+                worker.debug_state()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
