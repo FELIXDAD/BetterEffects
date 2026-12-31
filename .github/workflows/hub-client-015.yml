@@ -1,0 +1,48 @@
+name: Test a segmented client against the previous Hub
+on:
+  push:
+    branches: [tmp/feedback-sync-hub-client-015]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 9
+      - run: |
+          mkdir -p "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/sync-build" >> "$GITHUB_ENV"
+      - name: Build current release probe
+        run: |
+          free -mh
+          df -h .
+          cat /sys/fs/cgroup/memory.max || true
+          cargo build --release --locked -p bae-hub --example stage_clock --message-format=json > clock.json || { tail -8 clock.json; exit 1; }
+          cp "$(jq -r 'select(.executable != null and .target.name == "stage_clock") | .executable' clock.json)" "$RUNNER_TEMP/current"
+      - name: Run stock v0.2.15 Hub with current clients
+        run: |
+          cp services/bae-hub/examples/oldhub.rs "$RUNNER_TEMP/"
+          git fetch --no-tags --depth=1 origin refs/tags/v0.2.15:refs/tags/v0.2.15
+          git switch --detach v0.2.15
+          mkdir -p services/bae-hub/examples
+          cp "$RUNNER_TEMP/oldhub.rs" services/bae-hub/examples/
+          cargo build --release --locked -p bae-hub --example oldhub --message-format=json > server.json || { tail -8 server.json; exit 1; }
+          SERVER="$(jq -r 'select(.executable != null and .target.name == "oldhub") | .executable' server.json)"
+          CURRENT="$RUNNER_TEMP/current" timeout 350 "$SERVER" | tee join.log
+          grep 'role=partial .*verified=true' join.log
+          grep 'role=reader .*verified=true' join.log || { grep 'role=reader .*blocked=true' join.log && grep 'does not fit in one message' join.log; }
