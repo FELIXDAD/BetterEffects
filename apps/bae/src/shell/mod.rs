@@ -3609,6 +3609,13 @@ impl Shell {
             WindowEvent::Resized(size) => {
                 if let Some(f) = floats.get_mut(viewport) {
                     f.surface.resize(size.width, size.height);
+                    if view.gpu.is_lost() {
+                        tracing::warn!(
+                            ?viewport,
+                            ?size,
+                            "GPU loss observed after floating window resize"
+                        );
+                    }
                 }
                 window.request_redraw();
             }
@@ -4597,7 +4604,11 @@ impl Shell {
                 continue;
             };
             if !view.renderer.draws(f.surface.format()) {
-                tracing::warn!("a floating window's surface is {:?}", f.surface.format());
+                tracing::warn!(
+                    ?id,
+                    "a floating window's surface is {:?}",
+                    f.surface.format()
+                );
                 continue;
             }
             match f.surface.acquire() {
@@ -4622,20 +4633,34 @@ impl Shell {
                     if suboptimal {
                         f.surface.handle_suboptimal();
                     }
+                    if view.gpu.is_lost() {
+                        tracing::warn!(
+                            ?id,
+                            width,
+                            height,
+                            "GPU loss observed after floating window presentation"
+                        );
+                    }
                 }
                 Ok(None) if cfg!(windows) && f.surface.behind() => f.window.request_redraw(),
                 Ok(None) => {}
                 Err(GpuError::SurfaceLost) => {
+                    tracing::warn!(?id, size = ?f.surface.size(), "floating surface lost on acquire");
                     match view.gpu.create_surface(f.window.clone()) {
                         Ok(surface) => f.surface.replace_surface(surface),
                         Err(error) => {
-                            tracing::error!("cannot recreate a floating surface: {error}")
+                            tracing::error!(?id, "cannot recreate a floating surface: {error}")
                         }
                     }
                     f.window.request_redraw();
                 }
-                Err(GpuError::DeviceLost(_)) => return true,
-                Err(error) => tracing::warn!("floating window frame skipped: {error}"),
+                Err(GpuError::DeviceLost(error)) => {
+                    tracing::warn!(?id, size = ?f.surface.size(), "GPU loss on floating window acquire: {error:?}");
+                    return true;
+                }
+                Err(error) => {
+                    tracing::warn!(?id, size = ?f.surface.size(), "floating window frame skipped: {error}")
+                }
             }
         }
         false
