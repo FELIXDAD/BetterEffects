@@ -253,8 +253,17 @@ pub unsafe extern "C" fn EffectMain(
                 if code != 0 {
                     return code;
                 }
+                let grouped = std::env::var_os("BAE_TEST_GROUP_BAR").is_some();
+                if grouped {
+                    o.out_flags2 = ae::PF_OutFlag2_PARAM_GROUP_START_COLLAPSED_FLAG as _;
+                }
                 o.out_flags = (ae::PF_OutFlag_I_DO_DIALOG as u32
                     | ae::PF_OutFlag_CUSTOM_UI as u32
+                    | if grouped {
+                        ae::PF_OutFlag_SEND_UPDATE_PARAMS_UI as u32
+                    } else {
+                        0
+                    }
                     | ae::PF_OutFlag_AUDIO_EFFECT_TOO as u32
                     | ae::PF_OutFlag_I_SYNTHESIZE_AUDIO as u32) as _;
             }
@@ -264,8 +273,11 @@ pub unsafe extern "C" fn EffectMain(
                 for (to, from) in bar.name_do_not_use_directly.iter_mut().zip(b"Bar") {
                     *to = *from as c_char;
                 }
-                bar.ui_flags = ae::PF_PUI_CONTROL as _;
-                (bar.ui_width, bar.ui_height) = (160, 40);
+                let grouped = std::env::var_os("BAE_TEST_GROUP_BAR").is_some();
+                if !grouped {
+                    bar.ui_flags = ae::PF_PUI_CONTROL as _;
+                    (bar.ui_width, bar.ui_height) = (160, 40);
+                }
                 let values = &mut bar.u.fs_d;
                 (values.valid_max, values.slider_max) = (100.0, 100.0);
                 (values.value, values.dephault) = (10.0, 10.0);
@@ -274,6 +286,44 @@ pub unsafe extern "C" fn EffectMain(
                 ui.events = ae::PF_CustomEFlag_EFFECT as _;
                 i.inter.register_ui.expect("there")(i.effect_ref, &mut ui);
                 o.num_params = 2;
+                if grouped {
+                    // This group has no children. Its height arrives on the first update.
+                    let mut group: ae::PF_ParamDef = std::mem::zeroed();
+                    group.param_type = ae::PF_Param_GROUP_START;
+                    group.ui_flags = ae::PF_PUI_TOPIC as _;
+                    group.uu.id = 42;
+                    for (dst, src) in group
+                        .name_do_not_use_directly
+                        .iter_mut()
+                        .zip(b"Preset tools")
+                    {
+                        *dst = *src as c_char;
+                    }
+                    let add = i.inter.add_param.expect("there");
+                    add(i.effect_ref, -1, &mut group);
+                    let mut end: ae::PF_ParamDef = std::mem::zeroed();
+                    end.param_type = ae::PF_Param_GROUP_END;
+                    end.uu.id = 43;
+                    add(i.effect_ref, -1, &mut end);
+                    o.num_params = 4;
+                }
+            }
+            c if c == ae::PF_Cmd_UPDATE_PARAMS_UI as u32
+                && std::env::var_os("BAE_TEST_GROUP_BAR").is_some() =>
+            {
+                let mut group = **params.add(2);
+                (group.ui_width, group.ui_height) = (160, 40);
+                let basic = &*i.pica_basicP;
+                let name = ae::kPFParamUtilsSuite.as_ptr().cast();
+                let version = ae::kPFParamUtilsSuiteVersion3 as _;
+                let mut ptr = std::ptr::null();
+                if basic.AcquireSuite.unwrap()(name, version, &mut ptr) != 0 {
+                    return 1;
+                }
+                let suite = &*ptr.cast::<ae::PF_ParamUtilsSuite3>();
+                let result = suite.PF_UpdateParamUI.unwrap()(i.effect_ref, 2, &group);
+                basic.ReleaseSuite.unwrap()(name, version);
+                return result;
             }
             c if c == ae::PF_Cmd_SEQUENCE_SETUP as u32 => {
                 o.sequence_data = kept(i, 0);

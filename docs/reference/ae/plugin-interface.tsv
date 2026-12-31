@@ -1114,7 +1114,7 @@
 参数标志	PF_ParamFlag		PF_ParamFlag_EXCLUDE_FROM_HAVE_INPUTS_CHANGED	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_SKIP_REVEAL_WHEN_UNHIDDEN	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_unused1	做了				
-参数界面标志	PF_PUI		PF_PUI_TOPIC	做了				
+参数界面标志	PF_PUI		PF_PUI_TOPIC	做了			有	
 参数界面标志	PF_PUI		PF_PUI_CONTROL	做了			有	
 参数界面标志	PF_PUI		PF_PUI_STD_CONTROL_ONLY	做了				
 参数界面标志	PF_PUI		PF_PUI_NO_ECW_UI	做了				

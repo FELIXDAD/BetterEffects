@@ -20,9 +20,15 @@ impl AexEffect {
     /// The size the plug-in wants for the control it draws itself for parameter
     /// `id`, in points; `None`: that one is a usual one.
     pub fn own_control(&self, id: u32) -> Option<[f32; 2]> {
+        self.control_size(id, None)
+    }
+
+    /// A size requested after setup applies only to this effect instance.
+    pub fn control_size(&self, id: u32, changed: Option<[i16; 2]>) -> Option<[f32; 2]> {
         let param = self.params.iter().find(|p| p.disk_id.0 == id)?;
         let (width, height) = param.custom_ui_size.filter(|_| self.caps.custom_ui)?;
-        (height > 0).then(|| [width, height].map(f32::from))
+        let size = changed.unwrap_or([width as i16, height as i16]);
+        (size[1] > 0).then(|| size.map(f32::from))
     }
 
     /// The plug-in may draw handles over the picture ([`HANDLES`]).
