@@ -7,7 +7,7 @@
 //! (`default_camera:…`), as in AE 26.2.1. The other views look at the scene
 //! without changing the render output: the orthographic Front … Bottom and
 //! Custom View 1–3. Each comp keeps its views and the cameras of these in the
-//! session (AE has them in the project).
+//! session and restores them from the saved private view.
 
 use std::collections::HashMap;
 
@@ -368,6 +368,75 @@ impl Views {
     }
 }
 
+impl crate::Session {
+    /// Just the nine non-rendering cameras, including closed compositions.
+    pub fn view_cameras(&self) -> Vec<(bae_model::PrimPath, bae_interop_ae::aep::ViewLens)> {
+        let mut out = Vec::new();
+        for (path, views) in &self.views3d {
+            for (&view, &camera) in &views.cameras {
+                let Some(i) = View3d::ALL[2..].iter().position(|v| *v == view) else {
+                    continue;
+                };
+                let (position, target, zoom) = match camera {
+                    ViewCamera::Perspective {
+                        position,
+                        target,
+                        zoom,
+                    } => (position, target, zoom),
+                    ViewCamera::Ortho { centre, scale } => (
+                        centre - camera.camera(view).direction() * 5000.,
+                        centre,
+                        scale,
+                    ),
+                };
+                out.push((
+                    path.clone(),
+                    bae_interop_ae::aep::ViewLens {
+                        slot: (i + 1) as u8,
+                        position: position.to_array(),
+                        target: target.to_array(),
+                        zoom,
+                    },
+                ));
+            }
+        }
+        out.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.slot.cmp(&b.1.slot)));
+        out
+    }
+
+    pub fn restore_view_camera(
+        &mut self,
+        path: &bae_model::PrimPath,
+        lens: bae_interop_ae::aep::ViewLens,
+    ) {
+        let Some(&view) = View3d::ALL.get(1 + usize::from(lens.slot)) else {
+            return;
+        };
+        let position = DVec3::from_array(lens.position);
+        let target = DVec3::from_array(lens.target);
+        let zoom = lens.zoom;
+        if !zoom.is_finite() || zoom <= 0. || !position.is_finite() || !target.is_finite() {
+            return;
+        }
+        let camera = match view {
+            View3d::Ortho(_) => ViewCamera::Ortho {
+                centre: target,
+                scale: zoom,
+            },
+            View3d::Custom(_) if position != target => ViewCamera::Perspective {
+                position,
+                target,
+                zoom,
+            },
+            _ => return,
+        };
+        self.views3d
+            .entry(path.clone())
+            .or_default()
+            .set_camera(view, camera);
+    }
+}
+
 /// The three 3D view shortcuts (A = F10, B = F11, C = F12), AE's defaults:
 /// Front, Custom View 1, Active Camera.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -456,7 +525,15 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>) -> bool {
         }
         ids::RESET => {
             let current = views.current;
-            views.cameras.remove(&current);
+            if views.cameras.contains_key(&current)
+                && let Some(info) = bae_motion::query::comp_info(cx.stage, &comp)
+            {
+                let size = DVec2::new(info.width.into(), info.height.into());
+                views.set_camera(
+                    current,
+                    ViewCamera::initial(current, size, info.pixel_aspect),
+                );
+            }
         }
         ids::ASSIGN => {
             let current = views.current;
