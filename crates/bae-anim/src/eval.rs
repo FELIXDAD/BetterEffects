@@ -3328,16 +3328,33 @@ fn shared_comp(stage: &Stage, comp: &PrimPath) -> Option<Arc<CompiledComp>> {
         let versions = shared.get(comp)?.iter().rev();
         versions.filter_map(Weak::upgrade).collect()
     };
-    known.into_iter().find(|c| c.right_for(stage))
+    let c = known.into_iter().find(|c| c.right_for(stage))?;
+    if !c.has_expressions {
+        return Some(c);
+    }
+
+    // Opening another panel builds an expression scope over every comp. Reuse
+    // the compiled layers, as in recompile_layers, but give each evaluator its
+    // own epoch: a settled value can depend on other comps in its scope.
+    let copy = Arc::new(CompiledComp {
+        path: c.path.clone(),
+        name: c.name.clone(),
+        layer_names: Default::default(),
+        epoch: next_epoch(),
+        compiled_at: stage.revision(),
+        right_at: stage.revision().into(),
+        layers: c.layers.clone(),
+        places: c.places.clone(),
+        markers: c.markers.clone(),
+        deps: c.deps.clone(),
+        ..*c
+    });
+    Some(share_comp(stage, copy))
 }
 
 /// Has the other evaluators use `comp`; the one to use, which is another's when that compiled it
-/// in the meantime. One with expressions is each one's own: what an expression settled on
-/// ([`ExprProp::settled`]) can come from other comps, which can be others for them.
+/// in the meantime, unless its expressions need their own epoch (see [`shared_comp`]).
 fn share_comp(stage: &Stage, comp: Arc<CompiledComp>) -> Arc<CompiledComp> {
-    if comp.has_expressions {
-        return comp;
-    }
     // (The stage notes its changes from the first time it is asked for them.)
     let _ = stage.changes_since(stage.revision());
     let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -3347,7 +3364,9 @@ fn share_comp(stage: &Stage, comp: Arc<CompiledComp>) -> Arc<CompiledComp> {
     let versions = shared.entry(comp.path.clone()).or_default();
     versions.retain(|c| c.strong_count() > 0);
     let mut others = versions.iter().filter_map(Weak::upgrade);
-    if let Some(other) = others.find(|c| c.compiled_at == comp.compiled_at) {
+    if !comp.has_expressions
+        && let Some(other) = others.find(|c| c.compiled_at == comp.compiled_at)
+    {
         return other;
     }
     versions.push(Arc::downgrade(&comp));
@@ -5203,7 +5222,7 @@ mod sharing {
     }
 
     /// One compilation for all; after an edit of one layer the others are still the same ones.
-    /// Not with an expression, nor with what only one of them shows.
+    /// With expressions they share the layers, but each has its own epoch.
     #[test]
     fn a_comp_is_compiled_once_for_all() {
         let mut stage = Stage::new();
@@ -5294,6 +5313,27 @@ mod sharing {
             ..value(5.0)
         };
         let event = set(&mut stage, "/c/layers/b", "transform:rotation", expression);
-        assert!(!same(&compiled(&stage, Some(&event))));
+        let with_expr = compiled(&stage, Some(&event));
+        assert!(!same(&with_expr));
+        let b = layer(&with_expr[0], "b");
+        for other in &with_expr[1..] {
+            assert_ne!(other.epoch, with_expr[0].epoch);
+            assert!(Arc::ptr_eq(&b, &layer(other, "b")));
+        }
+        let mut panel = Evaluator::new();
+        let copy = stage.reading_copy();
+        let shown = panel.compiled(&copy, &comp).unwrap();
+        assert!(Arc::ptr_eq(&b, &layer(&shown, "b")));
+        let path = PrimPath::new("/c/layers/b").unwrap();
+        let read = |s: &Stage, e: &mut Evaluator| {
+            e.evaluate_attribute(s, &path, "transform:rotation", Time::ZERO)
+                .unwrap()
+        };
+        assert_eq!(read(&copy, &mut panel), Value::Float(6.0));
+        let changed = set(&mut stage, path.as_str(), "transform:rotation", value(9.0));
+        let edited = compiled(&stage, Some(&changed));
+        assert!(!Arc::ptr_eq(&b, &layer(&edited[0], "b")));
+        assert_eq!(read(&stage, &mut all[0]), Value::Float(9.0));
+        assert_eq!(read(&copy, &mut panel), Value::Float(6.0));
     }
 }
