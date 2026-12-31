@@ -292,8 +292,14 @@ pub(crate) fn option_labels(match_name: &str, param: &EffectParamDef) -> Vec<Str
             .iter()
             .find(|(id, zh)| *id == param.id && zh.len() == options.len())
     });
+    let literal = chinese()
+        && crate::catalog::ae_effect(match_name).is_none()
+        && definition(match_name).is_some_and(|d| d.plugin.is_some());
     option_texts(match_name, param.id, options, |i, source| {
-        translated.map_or_else(|| i18n::tr(source).to_owned(), |(_, zh)| zh[i].clone())
+        translated.map_or_else(
+            || if literal { source } else { i18n::tr(source) }.to_owned(),
+            |(_, zh)| zh[i].clone(),
+        )
     })
 }
 

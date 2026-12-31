@@ -477,6 +477,7 @@ static PACK: bae_gpu::Pack = bae_gpu::Pack::new(include_bytes!(concat!(
 struct Bundled {
     effects: HashMap<String, (String, Effect)>,
     common: HashMap<String, Label>,
+    blend_modes: HashMap<String, Label>,
     keep: std::collections::HashSet<String>,
 }
 
@@ -494,25 +495,32 @@ static BUNDLED: LazyLock<Bundled> = LazyLock::new(|| {
             effects.insert(name, (vendor.clone(), entry));
         }
     }
-    let terms: HashMap<String, String> =
-        serde_json::from_slice(PACK.file("common")).unwrap_or_default();
-    let common = terms
-        .into_iter()
-        .map(|(source, value)| {
-            (
-                source.clone(),
-                Label {
-                    source,
-                    value,
-                    note: String::new(),
-                },
-            )
-        })
-        .collect();
+    #[derive(serde::Deserialize, Default)]
+    struct Terms {
+        controls: HashMap<String, String>,
+        blend_modes: HashMap<String, String>,
+    }
+    let terms: Terms = serde_json::from_slice(PACK.file("common")).unwrap_or_default();
+    let labels = |terms: HashMap<String, String>| {
+        terms
+            .into_iter()
+            .map(|(source, value)| {
+                (
+                    source.clone(),
+                    Label {
+                        source,
+                        value,
+                        note: String::new(),
+                    },
+                )
+            })
+            .collect()
+    };
     let keep = serde_json::from_slice(PACK.file("keep")).unwrap_or_default();
     Bundled {
         effects,
-        common,
+        common: labels(terms.controls),
+        blend_modes: labels(terms.blend_modes),
         keep,
     }
 });
@@ -553,7 +561,11 @@ fn base(def: &EffectDef, key: Text, source: &str) -> Option<Caption<'static>> {
             .then_some(text);
     }
     if def.plugin.is_some() && key != Text::Name {
-        return BUNDLED.common.get(source).map(Caption::translated);
+        let term = BUNDLED.common.get(source).or_else(|| match key {
+            Text::Option(..) => BUNDLED.blend_modes.get(source),
+            _ => None,
+        });
+        return term.map(Caption::translated);
     }
     None
 }
@@ -589,8 +601,8 @@ fn resolve(match_name: &str, key: Text, source: &str) -> Option<Caption<'static>
         return None;
     }
     let def = super::definition(match_name)?;
-    def.plugin.as_ref()?;
-    (def.match_name == match_name).then(|| plugin_text(&def, key, source))
+    (def.plugin.as_ref()?.id == bae_aex::catalog::OWNER && def.match_name == match_name)
+        .then(|| plugin_text(&def, key, source))
 }
 
 pub(super) fn lookup(match_name: &str, key: Text, source: &str) -> Option<String> {
@@ -648,6 +660,17 @@ mod tests {
             assert_eq!(text(&def, key, "Motion"), "Motion");
         }
         assert_eq!(text(&def, Text::Name, "Opacity"), "Opacity");
+        for (en, zh) in [
+            ("Add", "相加"),
+            ("Screen", "屏幕"),
+            ("Normal", "正常"),
+            ("Overlay", "叠加"),
+        ] {
+            assert_eq!(text(&def, Text::Option(50, 1), en), zh);
+            assert_eq!(text(&def, Text::Parameter(50), en), en);
+            assert_eq!(text(&def, Text::Caption(50), en), en);
+        }
+        assert_eq!(text(&def, Text::Parameter(50), "Random Seed"), "随机植入");
         assert!(BUNDLED.effects.contains_key("S_Glow"));
         assert!(BUNDLED.keep.contains("Flow"));
         assert!(

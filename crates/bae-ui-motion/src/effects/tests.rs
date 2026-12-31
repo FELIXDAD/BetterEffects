@@ -3862,6 +3862,29 @@ fn external_names(fx: &Fx, layer: &PrimPath, effect: &PrimPath) -> Vec<String> {
     vec![names(&doc), names(&ae), whip, script.to_owned()]
 }
 
+// A marketplace plug-in owns its translations. No AEX defaults or general
+// UI strings may replace those labels or fill in the missing ones.
+fn marketplace_labels(fx: &Fx) {
+    let regs = registries(&fx.resources).unwrap();
+    let mut def = (*regs.def("ADBE Fill").unwrap()).clone();
+    let mut info = (*regs.info("ADBE Fill").unwrap()).clone();
+    let name = "Test Market";
+    def.match_name = name.into();
+    def.plugin = Some(serde_json::from_value(json!({"id":"test.market","version":"1.0"})).unwrap());
+    def.params[0].name = "Opacity".into();
+    def.params[1].name = "Flow".into();
+    info.match_name = name.into();
+    info.param_names_zh = vec![(def.params[0].id, "自带译文".into())];
+    let key = bae_render::effect::registry_id(name);
+    let owner = bae_app::Owner::plugin("test.market");
+    regs.infos
+        .register(owner.clone(), key.clone(), info)
+        .unwrap();
+    regs.defs.register(owner, key, def.clone()).unwrap();
+    assert_eq!(param_label(name, &def.params[0]), "自带译文");
+    assert_eq!(param_label(name, &def.params[1]), "Flow");
+}
+
 /// Isolate process-wide language and dictionary preferences from other tests.
 #[test]
 fn effect_translation_switch_and_tooltip() {
@@ -3898,6 +3921,7 @@ fn effect_translation_switch_and_tooltip() {
     fx.resources.insert(store.clone());
     let mut panel = crate::EffectControlsPanel::default();
     bae_ui::i18n::set_lang(bae_ui::Lang::Zh);
+    marketplace_labels(&fx);
     assert!(dictionary::can_switch());
     let names = external_names(&fx, &layer, &effect);
     dictionary::set_enabled("cc", Category::ParameterName, true);
