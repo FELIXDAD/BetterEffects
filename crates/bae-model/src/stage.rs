@@ -103,6 +103,9 @@ const JOURNAL_CHANGES: usize = 4096;
 /// strongest sublayer with an opinion wins. A prim exists on the stage when at least
 /// one sublayer has a `def` spec for it and its parent exists.
 pub struct Stage {
+    // Opaque file data. Never make this an op, not even followed
+    // by a deletion: the original op would remain in the shared history.
+    ae_queue: Option<crate::Bytes>,
     instance_id: u64,
     revision: u64,
     changes: OnceLock<VecDeque<(u64, StageEvent)>>,
@@ -199,7 +202,26 @@ impl Stage {
         self.reader(false)
     }
 
+    /// Original AE output modules, including paths private to the file.
+    pub fn ae_queue(&self) -> Option<&crate::Bytes> {
+        self.ae_queue.as_ref().or_else(|| {
+            // 0.2.14 kept the queue on the project prim. Carry it into the
+            // manifest on the next save, without rewriting shared history.
+            let project = self.prim(&PrimPath::new("/project").ok()?)?;
+            match project.value(crate::project::AE_RENDER_QUEUE)? {
+                Value::Bytes(bytes) => Some(bytes),
+                _ => None,
+            }
+        })
+    }
+
+    /// Attach local file data on open, outside the shared sublayer stack.
+    pub fn attach_ae_queue(&mut self, data: Option<crate::Bytes>) {
+        self.ae_queue = data;
+    }
+
     fn reader(&self, aside: bool) -> Box<dyn FnOnce() -> Result<Self> + Send> {
+        let queue = self.ae_queue.clone();
         let layers: Vec<_> = self
             .stack
             .iter()
@@ -217,6 +239,7 @@ impl Stage {
                     .map(|read| read())
                     .collect::<Result<_>>()?,
             )?;
+            stage.ae_queue = queue;
             for (name, read) in linked {
                 stage.externals.insert(name, read()?);
             }
@@ -259,6 +282,7 @@ impl Stage {
     pub fn reading_copy(&self) -> Self {
         let layers = self.sublayers().map(|l| Sublayer::from_mirror(l.mirror()));
         let mut copy = Self::from_sublayers(layers.collect()).expect("they are a stage's");
+        copy.ae_queue.clone_from(&self.ae_queue);
         let attached = self.externals.iter();
         copy.externals = attached
             .map(|(key, stage)| (key.clone(), stage.reading_copy()))
@@ -287,6 +311,7 @@ impl Stage {
         }
         let instance_id = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
         Ok(Stage {
+            ae_queue: None,
             changes: OnceLock::new(),
             instance_id,
             revision: instance_id,
