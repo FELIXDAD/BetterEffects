@@ -1,0 +1,77 @@
+name: AEIO reader recovery, shared audio, process budget and FXC
+on: { push: { branches: ['tmp/aeio-pool-015-2'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+      - run: rustup toolchain install || rustup show
+      - name: Check the updated media, shared audio and reload integration
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo clippy --locked -p bae-media -p bae-aex --all-targets --no-deps -- -D warnings
+          cargo check --locked -p bae-ui-motion --lib
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    env: { WGPU_BACKEND: dx12, WGPU_DX12_COMPILER: fxc }
+    timeout-minutes: 60
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 6, persist-credentials: false }
+      - name: Baseline and revised FXC pixel readbacks, process count and recovery
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner
+          export BAE_AEX_RUNNER="$(cygpath -aw target/debug/bae-aex-runner.exe)"
+          export BAE_AEX_TEST_READER="$(cygpath -aw "$RUNNER_TEMP/aeio/aeio_reader.aex")"
+          printf '%s\n' 'mod install;' '#[test]' 'fn make_modules() {' 'let file = std::path::PathBuf::from(std::env::var_os("BAE_AEX_TEST_READER").unwrap());' 'assert_eq!(install::install(file.parent().unwrap(),"aeio_reader",true),file);' '}' > crates/bae-aex-runner/tests/aeio_fixture.rs
+          cargo test --locked -p bae-aex-runner --test aeio_fixture
+          printf '%s\n' 'mod install;' 'use bae_aex_host::ipc::Runner;' '#[test]' 'fn the_unlabeled_input_really_omits_the_tag() {' '    let dir = tempfile::tempdir().unwrap();' '    let plugin = install::install_entry(dir.path(), "aeio_reader", Some("AlphaMain"));' '    let mut runner = Runner::start_for(std::path::Path::new(install::RUNNER),&plugin).unwrap();' '    let module = runner.file_formats(&plugin).unwrap().remove(0);' '    assert_eq!(module.extensions, ["b3n"]);' '    let path = dir.path().join("unlabeled.b3n");' '    std::fs::write(&path, b"BAE3............").unwrap();' '    let (id, info) = runner.open_file(&module,&path).unwrap();' '    assert_eq!(info.depth,32);' '    assert_eq!(info.alpha,None);' '    runner.close_file(id).unwrap();' '}' > crates/bae-aex-runner/tests/aeio_unlabeled.rs
+          cargo test --locked -p bae-aex-runner --test aeio_unlabeled
+          export BAE_AEX_TEST_PULSE="$(cygpath -aw "$RUNNER_TEMP/pulse/aeio_reader.aex")"
+          printf '%s\n' 'mod install;' '#[test]' 'fn make_modules() {' 'let file = std::path::PathBuf::from(std::env::var_os("BAE_AEX_TEST_PULSE").unwrap());' 'assert_eq!(install::install_entry(file.parent().unwrap(),"aeio_reader",Some("AudioMain")),file);' '}' > crates/bae-aex-runner/tests/aeio_pulse_fixture.rs
+          cargo test --locked -p bae-aex-runner --test aeio_pulse_fixture
+          cargo test --locked -p bae-aex --lib shared_picture_and_pulse_reader_delivers_the_measured_samples_to_the_mixer -- --ignored --nocapture 2>&1 | tee "$RUNNER_TEMP/mixer.log"
+          grep -q 'shared_picture_and_pulse_reader_delivers_the_measured_samples_to_the_mixer ... ok' "$RUNNER_TEMP/mixer.log"
+          src=crates/bae-aex/src/reader.rs
+          fx=crates/bae-aex/src/gpu_frame.rs
+          function measure_reader_and_effect() {
+            local stage="$1"
+            printf '%s\n' '#[cfg(test)]' '#[test]' 'fn measure_twenty_readers() {' '    let exe = PathBuf::from(std::env::var_os("BAE_AEX_RUNNER").unwrap());' '    let plugin = PathBuf::from(std::env::var_os("BAE_AEX_TEST_READER").unwrap());' '    let mut runner = Runner::start_for(&exe, &plugin).unwrap();' '    let module = runner.file_formats(&plugin).unwrap().remove(0);' '    drop(runner);' '    publish(&exe, vec![(plugin, module)]);' '    let formats = MediaFormats::builtin();' '    let dir = tempfile::tempdir().unwrap();' '    let mut movies = Vec::new();' '    let start = std::time::Instant::now();' '    for n in 0..20u8 {' '        let path = dir.path().join(format!("{n}.b3f"));' '        let mut bytes = *b"BAE3............";' '        bytes[4..8].copy_from_slice(&[n,0,1,128]);' '        std::fs::write(&path,bytes).unwrap();' '        let mut input = formats.open(&path,&Default::default()).unwrap();' '        assert_eq!(input.decode_cpu(&FrameRequest::new(0)).unwrap().pixel(56,16), &[n,0,1,128]);' '        movies.push(input);' '    }' '    eprintln!("TWENTY startup+first={:?}",start.elapsed());' '    let mem = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", "$p = @(Get-Process -Name bae-aex-runner -ErrorAction Stop); Write-Output $p.Count; Write-Output (($p | Measure-Object WorkingSet64 -Sum).Sum)"]).output().unwrap();' '    let values = String::from_utf8(mem.stdout).unwrap();' '    let mut values = values.split_whitespace();' '    let n: u64 = values.next().unwrap().parse().unwrap();' '    let bytes: u64 = values.next().unwrap().parse().unwrap();' '    eprintln!("TWENTY count={n} combined_working_set_bytes={bytes}");' '    drop(movies);' '    assert_eq!(n,2);' '}' >> "$src"
+            sed -i '/fn frames_have_ae_s_rows() {/,/^    }/ { /let passes = FramePasses::get(\&gpu);/i\            assert_eq!(gpu.adapter_info().backend, wgpu::Backend::Dx12);\n            let clock = std::time::Instant::now();
+              /let there = bae_render::testing::read_pixels(\&gpu, \&back)/a\            eprintln!("FXC measured effect {depth:?} first={:?} adapter={:?} pixels={there:?}",clock.elapsed(), gpu.adapter_info().name);
+            }' "$fx"
+            cargo test --locked -p bae-aex --lib frames_have_ae_s_rows -- --nocapture 2>&1 | tee "$RUNNER_TEMP/$stage-fx.log"
+            grep -q 'FXC measured effect Eight' "$RUNNER_TEMP/$stage-fx.log"
+          }
+          git restore --source=HEAD^1^4 --worktree -- "$src" "$fx"
+          sed -i '/fn clip() -> FileInfo {/,/^    }/ { /depth: 32,/a\            stereo_pcm: false,
+          }' "$src"
+          measure_reader_and_effect before
+          if cargo test --locked -p bae-aex --lib measure_twenty_readers -- --nocapture > "$RUNNER_TEMP/before.log" 2>&1; then
+            echo "baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/before.log"
+          grep -q 'TWENTY count=20 ' "$RUNNER_TEMP/before.log"
+          git restore --worktree -- "$src" "$fx"
+          measure_reader_and_effect after
+          sed -E 's/^.* pixels=//' "$RUNNER_TEMP/before-fx.log" | grep '^\[\[' > "$RUNNER_TEMP/before.txt"
+          sed -E 's/^.* pixels=//' "$RUNNER_TEMP/after-fx.log" | grep '^\[\[' > "$RUNNER_TEMP/after.txt"
+          diff -u "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt"
+          cargo test --locked -p bae-aex --lib measure_twenty_readers -- --nocapture
+          git restore --worktree -- "$src" "$fx"
+          cargo test --locked -p bae-aex --lib shared_argb_matches_media_upload_with_coloured_matte_and_missing_alpha -- --nocapture
+          cargo test --locked -p bae-aex --lib twenty_movies_keep_their_own_input_and_release_idle_processes -- --ignored --nocapture
+          BAE_AEX_TEST_CRASH_ON_FRAME=1 cargo test --locked -p bae-aex --lib a_crash_blocks_only_the_responsible_file_until_reload -- --ignored --nocapture
+          cargo clippy --locked -p bae-aex -p bae-media --all-targets --no-deps -- -D warnings
