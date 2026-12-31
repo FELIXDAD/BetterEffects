@@ -452,9 +452,11 @@ pub fn fold_with(file: &Path, job: WriteJob<'_>) -> Result<Folded, SyncError> {
         return Ok(Folded::Open);
     };
     let mut written = first.written;
+    let mut compact = first.compact;
     if logs(&done) != read {
         let again = put_in_file(file, &done, job);
         written |= again.as_ref().is_ok_and(|again| again.written);
+        compact |= again.as_ref().is_ok_and(|again| again.compact);
         let kept = match again {
             Ok(again) if !again.unreadable => None,
             Ok(_) => Some(Ok(Folded::Kept(Kept::Unreadable))),
@@ -466,6 +468,18 @@ pub fn fold_with(file: &Path, job: WriteJob<'_>) -> Result<Folded, SyncError> {
         }
     }
     remove(&done);
+    if written
+        && compact
+        && let Ok(now) = SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+    {
+        // The entire log is safely in the file. Failure to compact never
+        // changes that fact or requires restoring the journal.
+        let _ = crate::history::compact_for_limit(
+            file,
+            now.as_secs() as i64,
+            crate::history::folder_baseline(),
+        );
+    }
     Ok(Folded::Done { written })
 }
 
@@ -619,6 +633,7 @@ fn versions_in(file: &Path) -> Result<BTreeMap<DocKey, VersionVector>, SyncError
 
 /// What [`put_in_file`] did.
 struct InFile {
+    compact: bool,
     /// The file lacked something.
     written: bool,
     /// Something in the folder cannot be read (what can is in the file).
@@ -636,6 +651,7 @@ fn put_in_file(file: &Path, root: &Path, job: WriteJob<'_>) -> Result<InFile, Sy
         .all(|(doc, claim)| have.get(doc).is_some_and(|v| v.includes_vv(claim)))
     {
         return Ok(InFile {
+            compact: false,
             written: false,
             unreadable: claims.unreadable,
         });
@@ -665,6 +681,7 @@ fn put_in_file(file: &Path, root: &Path, job: WriteJob<'_>) -> Result<InFile, Sy
     // folder brings nothing back.
     let unreadable = claims.unreadable || !read.skipped.is_empty() || !read.not_added.is_empty();
     Ok(InFile {
+        compact: history.retention().and_then(|r| r.seconds()).is_some(),
         written,
         unreadable,
     })

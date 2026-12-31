@@ -247,6 +247,25 @@ impl ProjectDocs {
         matches!(&self.0, Place::File(_, Some(package)) if holds_files(package))
     }
 
+    /// Avoid importing a potentially multi-gigabyte document just to reject
+    /// its baseline. Count both current and shallow-root state conservatively.
+    pub fn state_over_limit(&mut self, name: &str, limit: usize) -> Result<bool, ProjectError> {
+        let Place::File(_, Some(package)) = &mut self.0 else {
+            return Ok(false);
+        };
+        let mut f = package.by_name(name)?;
+        if f.size() <= limit as u64 {
+            return Ok(false);
+        }
+        let mut prefix = [0; loro_internal::encoding::UPDATE_BLOCKS_START + 4];
+        f.read_exact(&mut prefix)
+            .map_err(zip::result::ZipError::Io)?;
+        Ok(
+            loro_internal::encoding::snapshot_state_size(&prefix, f.size())
+                .is_none_or(|bytes| bytes > limit as u64),
+        )
+    }
+
     /// A document's snapshot; `None` if there is none of that name.
     pub fn read(&mut self, name: &str) -> Result<Option<Vec<u8>>, ProjectError> {
         match &mut self.0 {

@@ -37,7 +37,14 @@ use crate::lines::Lines;
 use crate::ops::Walker;
 use crate::protocol::DocKey;
 
+mod archive;
 mod auto;
+mod compact;
+pub use compact::{
+    CompactResult, HUB_BASELINE, compact_file, compact_for_limit, compact_on_save, folder_baseline,
+};
+mod retention;
+pub use retention::HistoryRetention;
 
 pub use auto::{AutoSnapshotStats, AutoSnapshots, Retention, RetentionTier, auto_snapshot_name};
 
@@ -1227,13 +1234,33 @@ pub(crate) fn layer_at<'a>(
         return Ok(LayerAt::Prepared(past));
     }
     REPLAYED.with(|n| n.set(n.get() + 1));
-    Ok(LayerAt::Past(Box::new(past_layer(live.id(), doc, vv)?)))
+    Ok(LayerAt::Past(Box::new(past_layer(
+        live.id(),
+        doc,
+        vv,
+        live.checkpoint_archive(),
+    )?)))
 }
 
 /// `doc`, the sublayer `id`, as it was at `vv` (which it includes): its
 /// history replayed back to there, which takes seconds on a project shared
 /// for a while.
-fn past_layer(id: &SublayerId, doc: &LoroDoc, vv: &VersionVector) -> Result<Sublayer, SyncError> {
+fn past_layer(
+    id: &SublayerId,
+    doc: &LoroDoc,
+    vv: &VersionVector,
+    archive: Option<&std::path::Path>,
+) -> Result<Sublayer, SyncError> {
+    if doc.is_shallow()
+        && (!vv.includes_vv(&doc.shallow_since_vv().to_vv())
+            || vv == &doc.shallow_since_vv().to_vv())
+    {
+        return archive::read(
+            archive.ok_or_else(|| SyncError::VersionNotAvailable(id.clone()))?,
+            id,
+            vv,
+        );
+    }
     let frontiers = doc.vv_to_frontiers(vv);
     let bytes = doc.export(ExportMode::SnapshotAt {
         version: Cow::Owned(frontiers),
@@ -1294,7 +1321,12 @@ fn prepared(layer: &SublayerId, version: &VersionVector) -> Option<Arc<Sublayer>
 
 /// One sublayer to make: its live document (a handle: copied on the worker)
 /// and the version.
-type Job = (SublayerId, LoroDoc, VersionVector);
+type Job = (
+    SublayerId,
+    LoroDoc,
+    VersionVector,
+    Option<std::path::PathBuf>,
+);
 
 /// Registers `(layer, version)` in `list`; returns whether it has to be made.
 fn want(
@@ -1330,7 +1362,7 @@ fn make(jobs: Vec<Job>, done: impl FnOnce() + Send + 'static) {
     let spawned = std::thread::Builder::new()
         .name("bae-sync-past-layers".into())
         .spawn(move || {
-            for (id, doc, vv) in jobs {
+            for (id, doc, vv, archive) in jobs {
                 let wanted = prepared_list()
                     .iter()
                     .any(|p| p.layer == id && p.version == vv && p.past.is_none());
@@ -1338,8 +1370,8 @@ fn make(jobs: Vec<Job>, done: impl FnOnce() + Send + 'static) {
                     continue;
                 }
                 let copy = bae_model::copy_in_steps(&doc);
-                let made =
-                    (copy.map_err(SyncError::from)).and_then(|doc| past_layer(&id, &doc, &vv));
+                let made = (copy.map_err(SyncError::from))
+                    .and_then(|doc| past_layer(&id, &doc, &vv, archive.as_deref()));
                 let mut list = prepared_list();
                 let slot = list.iter().position(|p| p.layer == id && p.version == vv);
                 match (made, slot) {
@@ -1363,14 +1395,20 @@ fn make(jobs: Vec<Job>, done: impl FnOnce() + Send + 'static) {
 /// has now whose version then is not nothing (a sublayer added since goes
 /// back to empty, made without replaying). Also those at their version now:
 /// the user may edit them before the rollback is applied.
-fn jobs_for(stage: &Stage, version: &ProjectVersion) -> Vec<(SublayerId, LoroDoc, VersionVector)> {
+fn jobs_for(stage: &Stage, version: &ProjectVersion) -> Vec<Job> {
     version
         .sublayers
         .iter()
         .filter_map(|(id, vv)| {
             let live = stage.sublayer(id)?;
-            (!vv.is_empty() && live.doc().oplog_vv().includes_vv(vv))
-                .then(|| (id.clone(), live.doc().clone(), vv.clone()))
+            (!vv.is_empty() && live.doc().oplog_vv().includes_vv(vv)).then(|| {
+                (
+                    id.clone(),
+                    live.doc().clone(),
+                    vv.clone(),
+                    live.checkpoint_archive().map(std::path::Path::to_owned),
+                )
+            })
         })
         .collect()
 }
@@ -1389,9 +1427,9 @@ pub fn prepare_past_layers(stage: &Stage, versions: &[ProjectVersion]) {
             p.ahead = false;
         }
         for version in versions {
-            for (id, doc, vv) in jobs_for(stage, version) {
+            for (id, doc, vv, archive) in jobs_for(stage, version) {
                 if want(&mut list, &id, &vv, true, false) {
-                    jobs.push((id, doc, vv));
+                    jobs.push((id, doc, vv, archive));
                 }
             }
         }
@@ -1457,10 +1495,10 @@ pub fn prepare_revert(stage: &Stage, version: &ProjectVersion) -> PreparedRevert
     let mut jobs = Vec::new();
     {
         let mut list = prepared_list();
-        for (id, doc, vv) in jobs_for(stage, version) {
+        for (id, doc, vv, archive) in jobs_for(stage, version) {
             keys.push((id.clone(), vv.clone()));
             if want(&mut list, &id, &vv, false, true) {
-                jobs.push((id, doc, vv));
+                jobs.push((id, doc, vv, archive));
             }
         }
     }
@@ -2346,6 +2384,19 @@ impl<'a> ProjectDocs<'a> {
 }
 
 impl DocSet for ProjectDocs<'_> {
+    fn offline_fork(&self, client: &crate::ClientId) -> bool {
+        let Some(at) = self.history.released_at(client.as_str()) else {
+            return false;
+        };
+        let here = ProjectVersion::current(
+            self.lines
+                .as_ref()
+                .and_then(|(_, l)| l.stage(&Line::Main))
+                .unwrap_or(self.stage),
+        );
+        !here.includes(&at) && !at.includes(&here)
+    }
+
     fn retired(&self, doc: &DocKey) -> bool {
         matches!(doc.line_sublayer(), Some((Line::Branch(id), _)) if self.history.is_deleted_branch(&id))
     }

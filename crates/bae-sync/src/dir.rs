@@ -385,6 +385,7 @@ enum SourceKind {
 
 #[derive(Debug)]
 struct Source {
+    logged: VersionVector,
     doc: DocKey,
     kind: SourceKind,
     generation: Option<String>,
@@ -556,6 +557,7 @@ pub struct DirTransport {
     /// What the logs of the others claim to hold, by document: compared with
     /// what the project's file has.
     others: BTreeMap<DocKey, VersionVector>,
+    missing_logs: Vec<(DocKey, ClientId, VersionVector)>,
     client: ClientId,
     config: DirConfig,
     /// Held while attached (one session per client ID). `None`: read-only.
@@ -907,6 +909,7 @@ impl DirTransport {
             root,
             file: None,
             others: BTreeMap::new(),
+            missing_logs: Vec::new(),
             client,
             config,
             has_updates: lock.is_some(),
@@ -1295,6 +1298,7 @@ impl DirTransport {
                 continue;
             }
             self.sources.entry(path.clone()).or_insert_with(|| Source {
+                logged: VersionVector::new(),
                 doc,
                 kind: SourceKind::Log,
                 generation: None,
@@ -1331,6 +1335,7 @@ impl DirTransport {
             self.sources
                 .entry(history.clone())
                 .or_insert_with(|| Source {
+                    logged: VersionVector::new(),
                     doc: DocKey::History,
                     kind: SourceKind::Base,
                     generation: None,
@@ -1548,6 +1553,7 @@ impl DirTransport {
         self.sources.insert(
             path.clone(),
             Source {
+                logged: VersionVector::new(),
                 doc,
                 kind: SourceKind::Log,
                 generation: None,
@@ -1630,6 +1636,7 @@ impl DirTransport {
     /// Read a base snapshot of `doc` (a source from now on).
     fn read_base(&mut self, doc: DocKey, path: PathBuf, full: bool) {
         self.sources.entry(path.clone()).or_insert_with(|| Source {
+            logged: VersionVector::new(),
             doc,
             kind: SourceKind::Base,
             generation: None,
@@ -1687,6 +1694,7 @@ impl DirTransport {
                     }
                 }
                 if src.generation.as_deref() != Some(header.generation.as_str()) {
+                    src.logged = VersionVector::new();
                     src.generation = Some(header.generation);
                     src.offset = header_len;
                 }
@@ -1709,7 +1717,15 @@ impl DirTransport {
                 {
                     live.log(path, f, src.offset);
                 }
-                out.extend(payloads.into_iter().filter_map(|p| Message::decode(p).ok()));
+                for msg in payloads.into_iter().filter_map(|p| Message::decode(p).ok()) {
+                    if let Message::Updates { doc, version, .. }
+                    | Message::Snapshot { doc, version, .. } = &msg
+                        && *doc == src.doc
+                    {
+                        src.logged.merge(version);
+                    }
+                    out.push(msg);
+                }
             }
         }
         for msg in out {
@@ -1873,6 +1889,26 @@ impl DirTransport {
             .filter(|(doc, v)| !theirs.get(*doc).is_some_and(|t| t.includes_vv(v)))
             .map(|(doc, _)| doc.clone())
             .collect();
+        // A combined folder version loses the name of a departed writer.
+        // Keep only concurrent, still missing logs, once per Hello.
+        let mut gaps = Vec::new();
+        if !missing.is_empty() {
+            for (path, src) in &self.sources {
+                if src.kind == SourceKind::Log
+                    && let Some(local) = theirs.get(&src.doc)
+                    && !local.includes_vv(&src.logged)
+                    && !src.logged.includes_vv(local)
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                    && let Ok(owner) = ClientId::new(stem)
+                {
+                    gaps.push((src.doc.clone(), owner, src.logged.clone()));
+                }
+            }
+        }
+        if gaps != self.missing_logs {
+            self.missing_logs = gaps;
+            self.notes_changed();
+        }
         if let Some(file) = self.file.as_mut().filter(|_| !missing.is_empty()) {
             file.seen = None;
         }
@@ -2020,11 +2056,9 @@ impl DirTransport {
 
     /// An update of `doc` from our session is `size` bytes, larger than a
     /// log record: it is not written (readers would stop at it, and its
-    /// owner would cut it off as a torn tail). The session counts it as
-    /// written all the same, so the log now lacks those edits, and only a
-    /// snapshot could rewrite it. That snapshot holds the whole history,
-    /// this update's ops included, so it is no smaller and does not fit
-    /// either (spec 4.2). So none is asked for: `doc` is `too_large` at
+    /// owner would cut it off as a torn tail). After range splitting
+    /// even this single operation does not fit. Do not request the
+    /// entire history again: `doc` is `too_large` at
     /// once, as a repair's snapshot that did not fit would make it. Nothing
     /// more is written for it on this link and `close` fails; a snapshot
     /// that fits after all (one already on its way) still rewrites the log.
@@ -2049,7 +2083,7 @@ impl DirTransport {
     }
 
     /// A snapshot of `doc` from our session is `size` bytes, larger than a
-    /// log record, and this build cannot split it into several records. It
+    /// log record, and a segmented repair was inapplicable or impossible. It
     /// is not written, and this is no error either: an error ends a
     /// `ThreadedTransport`'s link, and the hub would reopen its project
     /// directory's link every 5 seconds, each time reading the whole
@@ -2330,6 +2364,24 @@ impl DirTransport {
         version: &VersionVector,
         record: &[u8],
     ) -> Result<(), SyncError> {
+        self.write_fresh_with(
+            doc,
+            version,
+            |_| Ok(()),
+            |f, _, _| {
+                f.write_all(record)?;
+                Ok(record.len() as u64)
+            },
+        )
+    }
+
+    fn write_fresh_with(
+        &mut self,
+        doc: &DocKey,
+        version: &VersionVector,
+        check: impl Fn(&Path) -> io::Result<()>,
+        body: impl FnOnce(&mut File, &Path, &[u8]) -> io::Result<u64>,
+    ) -> Result<(), SyncError> {
         let path = self.log_path(doc);
         #[cfg(test)]
         seam::hit(seam::Point::FreshWrite, &path);
@@ -2356,24 +2408,28 @@ impl DirTransport {
         };
         // Readers take headers up to `MAX_HEADER`; ours are a few hundred
         // bytes (document and client IDs are short).
-        let mut bytes = encode_record(
+        let bytes = encode_record(
             &serde_json::to_vec(&header).expect("header serializes"),
             MAX_HEADER,
         )
         .map_err(|e| SyncError::io(&path)(io::Error::other(format!("log header: {e}"))))?;
-        bytes.extend_from_slice(record);
         let tmp = dir.join(format!("{}.tmp-{generation}", self.client));
-        let write = || -> io::Result<()> {
+        let write = || -> io::Result<u64> {
             let mut f = File::create(&tmp)?;
             f.write_all(&bytes)?;
+            let len = bytes.len() as u64 + body(&mut f, &tmp, &bytes)?;
             bae_model::durable::sync_file(&f)?;
             drop(f);
-            transient(&path, || fs::rename(&tmp, &path))
+            transient(&path, || {
+                check(&path)?;
+                fs::rename(&tmp, &path)
+            })?;
+            Ok(len)
         };
-        if let Err(e) = write() {
+        let len = write().map_err(|e| {
             let _ = fs::remove_file(&tmp);
-            return Err(SyncError::io(&path)(e));
-        }
+            SyncError::io(&path)(e)
+        })?;
         let started = self
             .own
             .insert(
@@ -2381,8 +2437,8 @@ impl DirTransport {
                 OwnLog {
                     path,
                     generation,
-                    len: bytes.len() as u64,
-                    compacted_len: bytes.len() as u64,
+                    len,
+                    compacted_len: len,
                     snapshot_requested: None,
                     vmax: version.clone(),
                     foreign: false,
@@ -2393,6 +2449,112 @@ impl DirTransport {
             self.announce_logs();
         }
         Ok(())
+    }
+
+    /// A repair must work even when the complete snapshot is too large
+    /// for one record. Publish the entire sequence in one rename. Never
+    /// append a suffix to a broken log or replace an uncovered generation.
+    fn repair_in_parts(
+        &mut self,
+        doc: &DocKey,
+        version: &VersionVector,
+        data: &[u8],
+    ) -> Result<bool, SyncError> {
+        let Ok(source) = LoroDoc::from_snapshot(data) else {
+            return Ok(false);
+        };
+        if source.is_shallow() || source.oplog_vv() != *version || version.is_empty() {
+            return Ok(false);
+        }
+        match self.repair_from_doc(doc, version, &source) {
+            Err(SyncError::MessageTooLarge { .. }) => Ok(false),
+            result => result,
+        }
+    }
+
+    fn repair_from_doc(
+        &mut self,
+        doc: &DocKey,
+        version: &VersionVector,
+        source: &LoroDoc,
+    ) -> Result<bool, SyncError> {
+        self.read_back_own(doc)?;
+        if self
+            .own
+            .get(doc)
+            .is_some_and(|own| own.foreign || !version.includes_vv(&own.vmax))
+        {
+            return Ok(false);
+        }
+        let mut parts = crate::batches::Batches::new(&VersionVector::new(), version);
+        let limit = self.record_limit();
+        let mut count = 0;
+        let mut rejected = None;
+        let covered = self
+            .own
+            .get(doc)
+            .map(|own| (own.generation.clone(), own.len));
+        let check = |path: &Path| {
+            // A missing or truncated copy of this generation can be repaired.
+            // Never replace another generation or a suffix we have not read.
+            let mut file = match File::open(path) {
+                Ok(f) => f,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(e),
+            };
+            let size = file.metadata()?.len();
+            if size == 0 {
+                return Ok(());
+            }
+            if let Some((generation, len)) = &covered
+                && size <= *len
+                && read_header(&mut file)?.is_some_and(|(h, _)| h.generation == *generation)
+            {
+                return Ok(());
+            }
+            Err(io::Error::other("log changed during repair"))
+        };
+        let result = self.write_fresh_with(doc, version, check, |f, tmp, header| {
+            let mut expected = blake3::Hasher::new();
+            expected.update(header);
+            let mut size = 0;
+            while parts.pending() {
+                let msg = parts
+                    .next(source, doc, limit)
+                    .and_then(|msg| {
+                        crate::transport::check_size(&msg, Some(limit))?;
+                        Ok(msg)
+                    })
+                    .map_err(|e| {
+                        rejected = Some(e);
+                        io::Error::other("cannot encode repair record")
+                    })?;
+                let bytes = msg.encode();
+                drop(msg);
+                let record =
+                    encode_record(&bytes, limit).map_err(|e| io::Error::other(e.to_string()))?;
+                drop(bytes);
+                f.write_all(&record)?;
+                expected.update(&record);
+                size += record.len() as u64;
+                count += 1;
+            }
+            f.flush()?;
+            let mut actual = blake3::Hasher::new();
+            io::copy(&mut File::open(tmp)?, &mut actual)?;
+            if actual.finalize() != expected.finalize() {
+                return Err(io::Error::other("incomplete repair log"));
+            }
+            Ok(size)
+        });
+        if let Some(e) = rejected {
+            return Err(e);
+        }
+        result?;
+        self.stats.records_written += count;
+        self.stats.compactions += 1;
+        self.folder.entry(doc.clone()).or_default().merge(version);
+        Ok(true)
     }
 
     /// Start our log of `doc` before there is anything to write: that takes
@@ -3078,8 +3240,66 @@ impl DirTransport {
 }
 
 impl Transport for DirTransport {
+    fn send_snapshot_of(&mut self, doc: &DocKey, source: &LoroDoc) -> bool {
+        if self.is_read_only() || source.is_shallow() {
+            return false;
+        }
+        let version = source.oplog_vv();
+        let needed = self.behind.contains_key(doc)
+            || self.too_large.contains_key(doc)
+            || !self
+                .folder
+                .get(doc)
+                .is_some_and(|v| v.includes_vv(&version));
+        // A repair replaces the whole log atomically. Above 200 MiB bounded
+        // updates also load faster, without a single long import on the reader.
+        // Leave routine compaction of an up-to-date log on its own policy.
+        let budget = if needed {
+            self.record_limit().min(200 << 20)
+        } else {
+            self.record_limit()
+        };
+        if !crate::batches::exceeds(
+            source,
+            &VersionVector::new().get_missing_span(&version),
+            budget,
+        ) {
+            return false;
+        }
+        self.awaited.remove(doc);
+        let mut write = || -> Result<(), SyncError> {
+            if self.refuse_newer(doc)? || self.refuse_same_files(doc) {
+                return Ok(());
+            }
+            if !needed {
+                if self.unsplittable.insert(doc.clone()) {
+                    self.notes_changed();
+                }
+            } else if self.repair_from_doc(doc, &version, source)? {
+                self.settled(doc);
+            } else {
+                self.fell_behind(doc, Repair::Soon);
+            }
+            Ok(())
+        };
+        match write() {
+            Ok(()) => {}
+            Err(SyncError::MessageTooLarge { size, .. }) => self.oversized(doc, size),
+            Err(e) => {
+                self.set_error(e.to_string());
+                self.fell_behind(doc, Repair::Soon);
+            }
+        }
+        true
+    }
+
+    fn max_update_size(&self) -> Option<usize> {
+        Some(self.record_limit())
+    }
+
     fn notes(&self) -> LinkNotes {
         LinkNotes {
+            missing_logs: self.missing_logs.clone(),
             last_error: self.last_error.clone(),
             not_written: self.not_written(),
             updates_too_large: (self.large_updates.iter())
@@ -3216,20 +3436,35 @@ impl Transport for DirTransport {
                 }
                 r
             }
-            Message::Snapshot { doc, version, .. } => {
+            Message::Snapshot { doc, version, data } => {
                 let doc = doc.clone();
                 self.awaited.remove(&doc);
                 if self.refuse_newer(&doc)? || self.refuse_same_files(&doc) {
                     return Ok(());
                 }
-                let record = match self.record_of(&msg) {
-                    Ok(record) => record,
+                let r = match self.record_of(&msg) {
+                    Ok(record) => self.compact(&doc, version, &record),
                     Err(size) => {
-                        self.snapshot_too_large(&doc, version, size);
-                        return Ok(());
+                        let needed = self.behind.contains_key(&doc)
+                            || self.too_large.contains_key(&doc)
+                            || !self
+                                .folder
+                                .get(&doc)
+                                .is_some_and(|v| v.includes_vv(version));
+                        match if needed {
+                            self.repair_in_parts(&doc, version, data)
+                        } else {
+                            Ok(false)
+                        } {
+                            Ok(true) => Ok(()),
+                            Ok(false) => {
+                                self.snapshot_too_large(&doc, version, size);
+                                return Ok(());
+                            }
+                            Err(e) => Err(e),
+                        }
                     }
                 };
-                let r = self.compact(&doc, &version.clone(), &record);
                 if r.is_ok() {
                     self.settled(&doc);
                 } else if self.newer.contains_key(&doc) {
@@ -6361,6 +6596,27 @@ mod tests {
             record_limit: LIMIT,
             ..quick()
         }
+    }
+
+    #[test]
+    fn a_segmented_repair_does_not_replace_a_concurrent_generation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = blobs();
+        let mut dir = transport(tmp.path(), "a", limited());
+        drain(&mut dir);
+        dir.send(updates(&b.v1, &b.snap1)).unwrap();
+        let path = dir.log_path(&root());
+        let other = [header("root"), record(updates(&b.v1, &b.snap1))].concat();
+        let replacement = other.clone();
+        seam::set(move |point, p| {
+            if point == seam::Point::FreshWrite {
+                replace(p, &replacement);
+            }
+        });
+        let result = dir.repair_in_parts(&root(), &b.v2, &b.snap2);
+        seam::clear();
+        assert!(result.unwrap_err().to_string().contains("log changed"));
+        assert_eq!(fs::read(path).unwrap(), other);
     }
 
     /// A message whose payload is `size` bytes of filler: what the transport

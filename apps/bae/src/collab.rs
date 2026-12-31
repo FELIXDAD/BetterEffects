@@ -56,7 +56,103 @@ pub fn is_command(id: &str) -> bool {
             | ids::OFFLINE
             | SHARE_HUB
             | JOIN_HUB
+            | bae_ui_motion::dialogs::retention::APPLY
     )
+}
+
+pub const RETENTION_CHANGED: &str =
+    "The project or its history settings changed. Open the settings again.";
+
+fn period(value: bae_sync::HistoryRetention) -> bae_ui_motion::dialogs::retention::Period {
+    use bae_sync::HistoryRetention as H;
+    use bae_ui_motion::dialogs::retention::Period as P;
+    match value {
+        H::All => P::All,
+        H::Week => P::Week,
+        H::Day => P::Day,
+        H::Hour => P::Hour,
+    }
+}
+
+/// Refresh at document, connection and dialog boundaries. Do not query receipts on playback.
+pub fn publish_retention(
+    doc: &crate::document::Document,
+    resources: &bae_app::Resources,
+    open: bool,
+) {
+    let Some(dialogs) = resources.get::<bae_ui_motion::SharedDialogs>() else {
+        return;
+    };
+    let crate::document::RetentionStatus {
+        current,
+        writable,
+        ask,
+        blockers,
+    } = doc.retention_status();
+    let native = doc.location().is_none_or(is_team_project);
+    dialogs.publish_retention(
+        bae_ui_motion::dialogs::retention::Status {
+            generation: doc.generation(),
+            current: period(current),
+            writable: writable && native,
+            ask: ask && native,
+            too_big: native && doc.history_too_big(),
+            blockers: blockers
+                .into_iter()
+                .map(|(id, name)| bae_ui_motion::dialogs::retention::Waiting {
+                    legacy: doc.legacy_editor(&id),
+                    id,
+                    name,
+                })
+                .collect(),
+        },
+        open,
+    );
+}
+
+/// Only a confirmed choice for the same project and same waiting clients may be applied.
+pub fn apply_retention(
+    doc: &mut crate::document::Document,
+    resources: &bae_app::Resources,
+) -> Result<(), String> {
+    use bae_sync::HistoryRetention as H;
+    use bae_ui_motion::dialogs::retention::Period as P;
+    let Some(change) = resources
+        .get::<bae_ui_motion::SharedDialogs>()
+        .and_then(|d| d.take_retention_change())
+    else {
+        return Ok(());
+    };
+    let status = doc.retention_status();
+    if doc.generation() != change.generation
+        || !status.writable
+        || doc.location().is_some_and(|p| !is_team_project(p))
+        || change.previous != period(status.current)
+        || (change.first && !status.ask)
+        || change.release.iter().any(|client| {
+            !status
+                .blockers
+                .iter()
+                .any(|(id, name)| id == &client.id && name == &client.name)
+                || doc.legacy_editor(&client.id) != client.legacy
+        })
+    {
+        return Err(tr(RETENTION_CHANGED).to_owned());
+    }
+    let value = match change.value {
+        P::All => H::All,
+        P::Week => H::Week,
+        P::Day => H::Day,
+        P::Hour => H::Hour,
+    };
+    if change.first || status.current != value {
+        doc.set_retention(value)?;
+    }
+    for client in change.release {
+        doc.stop_waiting_for(&client.id)?;
+    }
+    doc.save_versions(true)
+        .map_err(|error| version_error(&error))
 }
 
 /// Whoever opens a BAE project edits it together with the others who have
@@ -418,6 +514,7 @@ pub fn local_presence(
         name: name.to_owned(),
         color: [color.r(), color.g(), color.b()],
         panel,
+        extra: serde_json::Map::from_iter([("historyFloor".to_owned(), true.into())]),
         workspace: Some(workspace.to_owned()),
         property: edited.map(|(path, attr)| PropertyRef { path, attr }),
         ..Default::default()
@@ -1008,6 +1105,9 @@ pub struct SyncView {
     /// Edits to some sublayers do not fit in one message or folder record:
     /// they stay on this computer.
     pub too_large: bool,
+    /// A single edit that could not be split further.
+    pub oversized_edit: Option<String>,
+    pub upgrade_history: Option<String>,
     /// The version history does not fit either (spec 7.9 names it apart).
     pub history_too_large: bool,
     /// Our presence does not fit in one message: the others see our last
@@ -1035,6 +1135,11 @@ pub fn sync_view(doc: &crate::document::Document) -> Option<SyncView> {
         pending_download: s.pending_download,
         folder_write_failed: s.folder_write_failed,
         too_large: s.upload_too_large || unwritable(false),
+        upgrade_history: s.upgrade_history.clone(),
+        oversized_edit: s
+            .connection()
+            .and_then(|c| c.session().oversized_edit())
+            .map(str::to_owned),
         history_too_large: s.history_too_large || unwritable(true),
         presence_too_large: s
             .connection()
@@ -1360,6 +1465,12 @@ impl ToolbarBadge for Badge {
         };
         let notes = sync_notes(&view);
         let line = |count: bool| {
+            if let Some(name) = &view.upgrade_history {
+                return (
+                    tr("{name} must update BAE to sync this project.").replace("{name}", name),
+                    AMBER,
+                );
+            }
             let (text, mut dot) = match &view.status {
                 Some(status) => status_line_counting(
                     status,
@@ -1452,6 +1563,9 @@ impl ToolbarBadge for Badge {
                 ui.label(tr(PRESENCE_TOO_LARGE_DETAIL));
             }
             if view.too_large || view.history_too_large {
+                if let Some(edit) = &view.oversized_edit {
+                    ui.label(edit);
+                }
                 ui.label(tr("Some edits are only on this computer. Save a local copy before closing."));
             }
             if view.not_written > 0 {
@@ -1569,6 +1683,13 @@ pub fn notice_text(notice: &crate::document::SharingNotice, file: &str) -> Strin
             NotPutAway::Unreadable => NOT_PUT_AWAY_UNREADABLE,
         })
         .replace("{place}", place),
+        SharingNotice::OfflineCopy(Some(path)) => {
+            tr("The shared history has changed. Your offline edits are saved in {file}.")
+                .replace("{file}", &path.display().to_string())
+        }
+        SharingNotice::OfflineCopy(None) => {
+            tr("Your offline edits could not be merged. Save a copy before closing.").to_owned()
+        }
         SharingNotice::Recovered => tr(RECOVERED).to_owned(),
         SharingNotice::Renamed { to } => tr(RENAMED).replace("{file}", to),
         SharingNotice::SetAside { aside } => tr(SET_ASIDE).replace("{folder}", aside),
@@ -1580,6 +1701,19 @@ pub fn notice_text(notice: &crate::document::SharingNotice, file: &str) -> Strin
 
 /// Chinese strings.
 pub const ZH: &[(&str, &str)] = &[
+    ("{name}'s offline edits", "{name} 的离线修改"),
+    (
+        "The shared history has changed. Your offline edits are saved in {file}.",
+        "共享工程的历史已精简，你的离线修改已另存到 {file}。",
+    ),
+    (
+        "Your offline edits could not be merged. Save a copy before closing.",
+        "你的离线修改无法合并，请在关闭前另存一份。",
+    ),
+    (
+        "{name} must update BAE to sync this project.",
+        "{name} 需要升级 BAE 才能继续同步。",
+    ),
     ("Collaborate", "协作"),
     ("Show Changes", "查看修改"),
     (
@@ -1743,6 +1877,11 @@ pub const ZH: &[(&str, &str)] = &[
     (
         "The branch you were working on was deleted. You are on the main line now.",
         "你正在使用的分支已被删除，现在回到主线。",
+    ),
+    (" (before history cleanup)", "（瘦身前备份）"),
+    (
+        "This version is not on this computer.",
+        "这个版本不在这台电脑上。",
     ),
     ("Restore Version", "恢复版本"),
     (" ({n} more)", "（另有 {n} 项）"),

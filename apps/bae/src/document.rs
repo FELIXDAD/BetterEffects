@@ -35,6 +35,8 @@ pub use links::{NotPutAway, PuttingAway};
 #[cfg(test)]
 mod package_tests;
 pub mod put_away;
+mod retention;
+pub(crate) use retention::RetentionStatus;
 mod saving;
 use saving::Kind;
 pub use saving::SaveCanceled;
@@ -202,6 +204,7 @@ pub struct Document {
     catch_up: std::time::Duration,
     /// What to tell the user about sharing ([`Document::take_sharing_notices`]).
     notices: Vec<SharingNotice>,
+    offline_copies: Vec<std::sync::mpsc::Receiver<Option<PathBuf>>>,
     /// What the last command's step says to its author
     /// ([`Document::take_edit_notes`]).
     edit_notes: Vec<bae_model::EditNote>,
@@ -228,18 +231,28 @@ pub struct AgentTouch {
 pub enum SharingNotice {
     /// A link closing in the background failed: the last edits to the
     /// project shared at `place` may not have arrived.
-    CloseFailed { place: String },
+    CloseFailed {
+        place: String,
+    },
     /// Edits of a closed project did not get into its file `place`: they are
     /// in the hidden folder next to it.
-    NotPutAway { place: String, why: NotPutAway },
+    NotPutAway {
+        place: String,
+        why: NotPutAway,
+    },
     /// Edits that were not saved when BAE ended without closing the project
     /// are back.
     Recovered,
+    OfflineCopy(Option<PathBuf>),
     /// The project's file has this name now.
-    Renamed { to: String },
+    Renamed {
+        to: String,
+    },
     /// Next to the project's file were edits of another project that was
     /// there before; they are in the folder `aside` now.
-    SetAside { aside: String },
+    SetAside {
+        aside: String,
+    },
     /// The file with the project's footage was gone: this one is without it.
     FootageLeftBehind,
     /// The project's file was moved away: it was saved into a new one in its
@@ -251,7 +264,10 @@ pub enum SharingNotice {
     /// through: it is not shared any more, the others go on in `place`.
     /// `unsent`: some edits did not reach `place` (they are in the saved
     /// project).
-    LeftFolder { place: String, unsent: bool },
+    LeftFolder {
+        place: String,
+        unsent: bool,
+    },
     /// A collaborator's sublayer `layer` was not added: its ID differs from
     /// `existing`'s only in case or Unicode normalization form, so the two
     /// would share their files (spec sync 4.1). Its edits are not shown.
@@ -263,7 +279,9 @@ pub enum SharingNotice {
     /// the files of a sublayer listed before it (an earlier version let IDs
     /// that differ only in case or Unicode form stand side by side;
     /// [`bae_model::Project::skipped_sublayers`]).
-    NotLoaded { layers: Vec<SublayerId> },
+    NotLoaded {
+        layers: Vec<SublayerId>,
+    },
 }
 
 /// The named versions and branches of a history, to tell whether somebody
@@ -285,6 +303,13 @@ impl Named {
                 .iter()
                 .map(|b| [b.id.to_string(), b.name.clone(), b.note.clone()]),
         );
+        if let Some(policy) = history.retention() {
+            named.push([
+                "history.retention".into(),
+                policy.seconds().unwrap_or(0).to_string(),
+                String::new(),
+            ]);
+        }
         named.cold_sort();
         Named(named)
     }
@@ -373,6 +398,7 @@ pub struct Sharing {
     pub upload_too_large: bool,
     /// The version history (`@history`) does not fit either.
     pub history_too_large: bool,
+    pub upgrade_history: Option<String>,
     /// The link was online at the last pump.
     online: bool,
     /// Since when nothing has come in, while something is there twice
@@ -418,6 +444,7 @@ pub struct Sharing {
     /// Our name as last checked against the history's names while online
     /// ([`Document::publish_name`]); `None` before.
     name_checked: Option<String>,
+    receipt: Option<Instant>,
 }
 
 impl Sharing {
@@ -518,6 +545,7 @@ fn connect(
     config.folder.first = first;
     // Who is here (names and colors come with the collaborator list).
     config.presence = Some(bae_sync::PresenceState {
+        extra: serde_json::Map::from_iter([("historyFloor".to_owned(), true.into())]),
         user: Some(author.clone()),
         name: author.as_str().trim_start_matches("user:").to_owned(),
         ..Default::default()
@@ -582,6 +610,8 @@ pub fn hub_address(typed: &str) -> String {
 /// What one [`Document::pump_sync`] brought.
 pub struct SyncPump {
     pub outcome: ConnectionOutcome,
+    /// The first collaborator arrived, the last left or the link's write access changed.
+    pub(crate) team_changed: bool,
     /// Our recent edits someone else's met.
     pub notices: Vec<ConcurrentEdit>,
     /// Back online and caught up after being offline: what merged, to
@@ -678,6 +708,7 @@ impl Document {
     /// A new untitled project; changes are attributed to the local user. Every
     /// stage event is recorded in `history` (the History panel's data).
     pub fn new(history: Option<Arc<HistoryLog>>) -> Self {
+        bae_model::project::HistoryRewrite::set_backup_suffix(|| tr(" (before history cleanup)"));
         let project = Project::new();
         let mut doc = Document {
             activity: bae_sync::Activity::new(),
@@ -730,6 +761,7 @@ impl Document {
             lost_on_close: false,
             catch_up: CATCH_UP_TIMEOUT,
             notices: Vec::new(),
+            offline_copies: Vec::new(),
             edit_notes: Vec::new(),
             showing: std::time::Duration::ZERO,
             refresh: std::time::Duration::from_secs(1) / 60,
@@ -1344,7 +1376,10 @@ impl Document {
     /// Show a version read-only in place of the project.
     pub fn view_version(&mut self, id: &CheckpointId, name: &str) -> anyhow::Result<()> {
         let mut versions = self.versions.lock();
-        let view = versions.history.view(&self.project.stage, id)?;
+        let view = versions
+            .history
+            .view(&self.project.stage, id)
+            .map_err(|e| Self::local_version_error(e.into()))?;
         versions.viewing = Some(id.clone());
         self.viewing = Some(Viewing {
             name: name.to_owned(),
@@ -1484,7 +1519,18 @@ impl Document {
         let applied = self.apply_restore(&request, pending.version());
         // Held until applied: it holds what was made.
         drop(pending);
-        Some(applied)
+        Some(applied.map_err(Self::local_version_error))
+    }
+
+    fn local_version_error(error: anyhow::Error) -> anyhow::Error {
+        if matches!(
+            error.downcast_ref::<bae_sync::SyncError>(),
+            Some(bae_sync::SyncError::VersionNotAvailable(_))
+        ) {
+            anyhow::anyhow!("{}", tr("This version is not on this computer."))
+        } else {
+            error
+        }
     }
 
     fn apply_restore(
@@ -2020,7 +2066,7 @@ impl Document {
             place,
         } = opened.into();
         self.leave_saves();
-        self.stop_sharing();
+        self.close_project_links();
         // A package's own fonts win over installed ones (workstream 21).
         bae_text::add_project_fonts(fonts);
         self.aep = None;
@@ -2445,6 +2491,7 @@ impl Document {
             behind_since: None,
             upload_too_large: false,
             history_too_large: false,
+            upgrade_history: None,
             paused: false,
             access: Access::Unknown,
             same_files: std::collections::BTreeSet::new(),
@@ -2457,6 +2504,7 @@ impl Document {
             recovering: self.is_file(),
             set_aside: None,
             name_checked: None,
+            receipt: None,
         });
         *self.local_events.lock().unwrap() = Some(Vec::new());
     }
@@ -2629,6 +2677,25 @@ impl Document {
         *self.local_events.lock().unwrap() = None;
     }
 
+    /// On replacement or exit, check even small savings after the link closes.
+    pub(crate) fn close_project_links(&mut self) {
+        if self.is_file()
+            && !self.read_only()
+            && self.unread.first().is_none()
+            && let Some(place) = self.project.location()
+            && self
+                .versions
+                .lock()
+                .history
+                .retention()
+                .and_then(|r| r.seconds())
+                .is_some()
+        {
+            self.closing.compact_after_close(place.to_owned());
+        }
+        self.stop_sharing();
+    }
+
     /// Not edited together any more. The last one to leave a project that is
     /// one file puts everyone's edits into the file (in the background, once
     /// our link let go; [`links`]).
@@ -2658,6 +2725,7 @@ impl Document {
     /// Close the link for a save that moves the project's folder: its edits
     /// go out first. The link comes back with [`Document::work_online`].
     fn close_link_to_move(&mut self) -> Option<bae_sync::Closing> {
+        self.record_readers(true, true);
         let sharing = self.sharing.as_mut()?;
         let connection = sharing.connection.take()?;
         sharing.online = false;
@@ -2681,6 +2749,7 @@ impl Document {
     /// only to be waited for: a NAS or hub that does not answer its close
     /// makes no question, and its failure is not told (#737 review I).
     fn close_link(&mut self, own: bool) -> Option<Vec<DocKey>> {
+        self.record_readers(true, true);
         // Every edit of ours reached the folder or hub (or none was made
         // since the project was opened as it is there): what the link still
         // counts as unsynced only means it has not heard from the remote
@@ -2802,6 +2871,7 @@ impl Document {
     /// ([`SharingNotice::CloseFailed`]); if it was the open project's own,
     /// the project has unsaved changes until it is saved.
     pub fn poll_closing_links(&mut self) {
+        self.poll_offline_copies();
         let failed = self.closing.poll();
         for done in self.closing.take_put_away_results() {
             if let Some(why) = done.failed {
@@ -2923,6 +2993,7 @@ impl Document {
             // Working offline: the edits wait for the summary.
             return Some(SyncPump {
                 outcome: ConnectionOutcome::default(),
+                team_changed: false,
                 notices,
                 merge: None,
                 branch_gone: false,
@@ -2944,6 +3015,23 @@ impl Document {
         connection.set_import_budget(Some(budget));
         let began = Instant::now();
         let mut outcome = connection.pump(&mut docs);
+        if outcome.errors.iter().any(|e| {
+            matches!(
+                e,
+                bae_sync::SyncError::Model(bae_model::ModelError::OfflineHistory)
+            )
+        }) {
+            drop(guard);
+            self.keep_offline_edits();
+            outcome.status_changed = true;
+            return Some(SyncPump {
+                team_changed: true,
+                outcome,
+                notices,
+                merge: None,
+                branch_gone: false,
+            });
+        }
         if !outcome.events.is_empty() {
             let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
             // `BAE_LOG=bae_frame=debug`: each step, next to the time of the
@@ -2958,6 +3046,7 @@ impl Document {
                 "took in"
             );
         }
+        let access_before = sharing.access;
         if connection.access() != Access::Unknown {
             sharing.access = connection.access();
         }
@@ -2984,11 +3073,39 @@ impl Document {
         }
         let hub = online && matches!(sharing.place, SharedPlace::Hub { .. });
         let file = connection.link_notes().file.clone();
-        let alone = !sharing.others_here;
+        let had_others = sharing.others_here;
         if online {
-            sharing.others_here = !connection.presence().is_empty();
+            let peers = connection.presence();
+            sharing.others_here = !peers.is_empty();
+            let upgrade = peers
+                .iter()
+                .find(|peer| {
+                    peer.state
+                        .extra
+                        .get("upgradeHistory")
+                        .and_then(|v| v.as_bool())
+                        == Some(true)
+                        || (connection.session().needs_history_upgrade()
+                            && connection.session().remote_client() == Some(&peer.client))
+                        || (peer.state.extra.get("historyFloor").is_none()
+                            && docs.history.released(peer.client.as_str()))
+                })
+                .map(|p| {
+                    if p.state.name.is_empty() {
+                        p.client.as_str().to_owned()
+                    } else {
+                        p.state.name.clone()
+                    }
+                })
+                .or_else(|| docs.history.unmerged_writer(&docs, connection.link_notes()));
+            outcome.status_changed |= upgrade != sharing.upgrade_history;
+            sharing.upgrade_history = upgrade;
         }
-        let first_came = alone && sharing.others_here;
+        let first_came = !had_others && sharing.others_here;
+        // A pointer or playhead update also changes presence. It must not enumerate receipts.
+        let team_changed = had_others != sharing.others_here
+            || (sharing.others_here || matches!(sharing.place, SharedPlace::Hub { .. }))
+                && (online != sharing.online || sharing.access != access_before);
         sharing.others_unsaved = file.others_unsaved;
         // The folder's edits are all here: is there something nobody saved?
         let recovered = sharing.recovering && online && connection.behind(&docs).is_empty();
@@ -3068,12 +3185,14 @@ impl Document {
         if recovered && self.is_private() && self.project_changed() {
             self.notices.push(SharingNotice::Recovered);
         }
+        self.record_readers(first_came || outcome.presence_changed, false);
         self.follow_file(file);
         if let Some(why) = unshared {
             self.leave_unshared(&why);
         }
         Some(SyncPump {
             outcome,
+            team_changed,
             notices,
             merge,
             branch_gone,
