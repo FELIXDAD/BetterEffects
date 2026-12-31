@@ -1,6 +1,6 @@
 //! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): those that ask AE for idle
 //! time. Which ones do is known once each was started; what they asked for is kept with the file's
-//! stamp. A new runner probes pre-AEIO cache entries once for formats.
+//! stamp. A new runner probes pre-AEIO or pre-FIM entries once for formats.
 //! Those with no formats and no idle hook need no further background starts.
 //!
 //! FX Console, which is one, is not started while BAE's own window for what it does is used
@@ -39,6 +39,9 @@ struct Known {
     stamp: (u64, u64),
     /// The runner it was started in.
     runner: (u64, u64),
+    /// An older empty format list excluded import callbacks.
+    #[serde(default)]
+    checked_importers: bool,
     /// What it asked for, or why it did not start.
     stays: Result<Stays, String>,
     /// How often in a row it did not start, or crashed soon.
@@ -80,10 +83,11 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
         Ok(stays) => {
             stays.idle
                 || (known.runner != runner
-                    && stays
-                        .formats
-                        .as_ref()
-                        .is_none_or(|formats| !formats.is_empty()))
+                    && (!known.checked_importers
+                        || stays
+                            .formats
+                            .as_ref()
+                            .is_none_or(|formats| !formats.is_empty())))
         }
         Err(why) => why != ADOBES,
     };
@@ -625,6 +629,7 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
             let known = Known {
                 stamp: stamp(path),
                 runner,
+                checked_importers: false,
                 stays: Err(ADOBES.into()),
                 crashes: 0,
             };
@@ -721,6 +726,7 @@ impl Starts {
             let known = Known {
                 stamp: stamp(&path),
                 runner,
+                checked_importers: true,
                 stays: stays.map_err(|e| e.to_string()),
                 crashes,
             };
@@ -950,6 +956,7 @@ mod tests {
         let known = |stays, runner, crashes| Known {
             stamp: (0, 0),
             runner,
+            checked_importers: true,
             stays,
             crashes,
         };
