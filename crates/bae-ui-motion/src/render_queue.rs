@@ -2073,6 +2073,7 @@ pub(crate) fn failure_message(error: &RenderError, tr: fn(&'static str) -> &'sta
             "The system's video encoder stopped answering. What was rendered is in “{file}”, but the end of the movie is missing. Restart BAE before you render again.",
         )
         .replace("{file}", &path.display().to_string()),
+        RenderError::RejectedBitRate => tr(REJECTED_BIT_RATE).to_owned(),
         RenderError::EncodeSize { codec, size } => tr(if *codec == "HEVC" {
             "{codec} could not be encoded at {size}. Choose ProRes, or a smaller size in the output module."
         } else {
@@ -2388,6 +2389,7 @@ fn report_warnings(stage: &Stage, report: &bae_render::ExportReport) -> Vec<Stri
         .collect()
 }
 
+const REJECTED_BIT_RATE: &str = "The encoder could not write a movie at this bit rate. Choose a lower bit rate or another codec.";
 const NO_CONSTANT_BIT_RATE: &str =
     "This computer's encoder has no constant bit rate: the movie was exported as VBR";
 
@@ -4428,6 +4430,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "“{file}”读不出来，渲染成了彩条（图层 {layers}，第 {frames} 帧）：{why}",
     ),
     (
+        REJECTED_BIT_RATE,
+        "编码器不接受这个码率。请降低码率或换一个编码器。",
+    ),
+    (
         NO_CONSTANT_BIT_RATE,
         "这台电脑的编码器没有固定码率，已按 VBR 导出",
     ),
@@ -5498,6 +5504,10 @@ mod tests {
             path: movie.clone(),
         };
         assert!(failure_message(&error, zh).contains(&format!("已经渲染的部分在“{file}”里")));
+        assert_eq!(
+            failure_message(&RenderError::RejectedBitRate, zh),
+            "编码器不接受这个码率。请降低码率或换一个编码器。"
+        );
         let error = RenderError::EncodeSize {
             codec: "H.264",
             size: [9000, 9000],
