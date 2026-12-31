@@ -2677,15 +2677,11 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
     word(&mut head, 12, index.next);
     word(&mut head, 16, index.next);
     out.leaf(b"head", &head);
-    let depth = match doc
-        .prims
-        .iter()
-        .find(|t| t.name == "project")
-        .and_then(|p| string(p, "bit_depth"))
-    {
+    // Match project_settings::bit_depth even before /project exists.
+    let depth = match doc.root("project").and_then(|p| string(p, "bit_depth")) {
+        Some("8") => 0,
         Some("32") => 2,
-        Some("16") => 1,
-        _ => 0,
+        _ => 1,
     };
     let frames = doc
         .root("project")
