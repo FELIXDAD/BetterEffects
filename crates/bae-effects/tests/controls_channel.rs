@@ -674,6 +674,40 @@ fn pixel_effects_cover_the_render_roi_at_half_resolution() {
 }
 
 #[test]
+fn photo_filter_preserves_integer_luminance_between_clip_limits() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(128, 1);
+    let chart = Pixels::new(rect, |x, _| {
+        [64 + x, 96 + x % 48, 160 - x % 64, 255].map(|v| v as f32 / 255.)
+    });
+    let image = chart.upload(&gpu, F16);
+    let name = "ADBE PhotoFilterPS";
+    let inst = instance(name, vec![]);
+    let p = EffectParams {
+        input: bae_render::Store::Whole8,
+        whole: true,
+        ..EffectParams::new(&inst)
+    };
+    let mut target = bae_effects::Standalone::new(gpu.clone(), F16);
+    let out = get(name)
+        .unwrap()
+        .render(&mut target, &p, &image, rect)
+        .unwrap();
+    target.finish().unwrap();
+    let luma = |pixel: [f32; 4]| {
+        let [r, g, b, _] = pixel.map(|v| (v * 255.).round() as i32);
+        (30 * r + 59 * g + 11 * b + 50) / 100
+    };
+    for (before, after) in chart
+        .data
+        .into_iter()
+        .zip(Pixels::download(&gpu, &out).data)
+    {
+        assert_eq!(luma(before), luma(after), "{before:?} -> {after:?}");
+    }
+}
+
+#[test]
 fn photo_filter_restores_luminosity_after_gamut_clipping() {
     let Some(gpu) = context() else { return };
     let rect = IRect::from_size(3, 1);
