@@ -1397,6 +1397,52 @@ impl fast::Env for FastEnv<'_, '_, '_> {
             }
         }
     }
+
+    fn prop_velocity(&self, p: &fast::PropRef, t: f64) -> Option<(fast::Nums, bool)> {
+        let comp = scope_comp(p.comp)?;
+        let layer = comp.layers.get(p.layer)?;
+        let (prim, attr) = (p.prim_str(), p.attr.as_str());
+        let path = own(prim, layer);
+        let prop = layer.find_prop(path, attr)?;
+        note_dependency(p.comp, p.layer);
+        // Same 1/1024-frame forward difference as `__h.vel`.
+        let tick = comp.frame_rate.frame_duration().as_seconds() / 1024.0;
+        let q = (t / tick).round() * tick;
+        let (t0, t1) = (Time::from_seconds(q), Time::from_seconds(q + tick));
+        for ct in [t0, t1] {
+            note_read(|| ExprRead::attr(prim_path(prim, layer), attr, Some(ct)));
+        }
+        let share = layer.share(path, attr);
+        let at = |ct: Time| {
+            let cx = Cx {
+                comp: p.comp,
+                layer: p.layer,
+                ct,
+                lt: layer.timing.layer_time(ct),
+                js: self.cx.js,
+            };
+            let v = prop.sample(&cx);
+            nums(&match share {
+                Some(share) => share.shown(v),
+                None => v,
+            })
+        };
+        let (a, b) = (at(t0), at(t1));
+        let dt = (t1 - t0).as_seconds();
+        let mut out: fast::Nums = a.iter().zip(&b).map(|(a, b)| (b - a) / dt).collect();
+        if !layer.switches.three_d
+            && path == layer.path.as_str()
+            && matches!(attr, tr::POSITION | tr::ANCHOR_POINT | tr::SCALE)
+        {
+            out.truncate(2);
+        }
+        let settled = match prop {
+            crate::eval::Prop::Static(_) => true,
+            crate::eval::Prop::Curve(_) => false,
+            crate::eval::Prop::Expr(e) => e.settled.get(comp.epoch, |_| true).is_some(),
+        };
+        Some((out, settled))
+    }
 }
 
 /// `e` through the fast path, or `None` when JS has to evaluate it.

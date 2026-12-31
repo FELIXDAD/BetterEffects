@@ -3170,6 +3170,7 @@ fn loops_markers_and_time_functions_match_javascript() {
         "thisComp.marker.nearestKey(time).time + (marker.key(2).protectedRegion ? 1 : 0) + (marker.key(1).eventCuePoint ? 10 : 0)",
         "nearestKey(time).time * 10 + nearestKey(time).index + thisProperty.nearestKey(2).value",
         "var n = 0; for (var i = 1; i <= marker.numKeys; i++) n += marker.key(i).time; n",
+        "var s = 0; for (var i = 0; i < 4; i++, i++) s += i; s",
     ];
     let texts: &[&str] = &[
         "var s = ''; for (var i = 0; i < 3; i++) s += i; s",
@@ -3184,7 +3185,6 @@ fn loops_markers_and_time_functions_match_javascript() {
         "outer: for (;;) break outer;",
         "undeclared++",
         "const c = 1; c++",
-        "for (var i = 0; i < 2; i++, i++) {}",
     ] {
         assert!(
             !bae_anim::expression_compiles(src),
@@ -4968,4 +4968,380 @@ fn one_of_ten_thousand_keyframes_takes_no_longer() {
         many < few * 20 + std::time::Duration::from_millis(50),
         "{few:?}, {many:?}"
     );
+}
+
+#[test]
+fn flat_scale_and_anchor_velocity_match_javascript_bit_for_bit() {
+    for source in ["velocity", "thisProperty.velocityAtTime(time - 0.1)"] {
+        assert!(bae_anim::expression_compiles(source));
+        let s = stage(|b| {
+            let layer = b.layer(MAIN, "Flat", "solid");
+            for attr in ["transform:scale", "transform:anchor_point"] {
+                let mut spec = AttrSpec::default();
+                // An animated third component must not enter the 2D velocity or speed.
+                spec.keyframes
+                    .insert(secs(0.0), Keyframe::linear([60., 55., 100.]));
+                spec.keyframes
+                    .insert(secs(1.0), Keyframe::linear([80., 25., 900.]));
+                spec.expression = Some(Expression::new(source));
+                b.spec(&layer, attr, spec);
+            }
+            let other = b.layer(MAIN, "Target", "solid");
+            b.expr(&other, "transform:position", [0., 0., 0.],
+                "var tr = thisComp.layer('Flat').transform; [tr.scale.velocity.length, tr.anchorPoint.velocity.length]");
+        });
+        for t in [0.0, 0.25, 0.75, 1.0, 1.125] {
+            let run = |fast| {
+                bae_anim::set_compiled_expressions(fast);
+                let ec = eval(&s, t);
+                bae_anim::set_compiled_expressions(true);
+                assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+                let own = &ec.layers[0].transform;
+                let other = &ec.layers[1].transform;
+                assert_eq!(other.position.to_array(), [2., 2., 0.]);
+                [own.scale, own.anchor_point].map(|v| v.to_array().map(f64::to_bits))
+            };
+            assert_eq!(run(false), run(true), "{source} at {t}");
+        }
+    }
+}
+
+/// Expression text only, from existing AE projects. Compare every component
+/// with QuickJS, including frames after the final key and random samples.
+#[test]
+fn project_formulas_match_javascript_bit_for_bit() {
+    let formulas = [
+        ("wiggle(2, 50)", "[100, 100 + time * 50]"),
+        ("loopOut(\"cycle\")", "[value[0], time * 50]"),
+        (
+            "loopOut(\"pingpong\")",
+            "f=0.5;a=ease(time,inPoint,inPoint+f,-48,0)+ease(time,outPoint-f,outPoint,0,-48);[a,a]",
+        ),
+        (
+            "time*300+index*20",
+            "l=linear(time,inPoint,inPoint+1,-48,0);[l,l]",
+        ),
+        (
+            "14+10*Math.sin(time*2.4+index*0.7)",
+            "v=Math.floor(time*10)%2?-60:0;[v,v]",
+        ),
+        (
+            "time*(40+index%60)*(index%2?1:-1)+index*11",
+            "[value[0]-6,value[1]-24]",
+        ),
+        ("index*29+25*Math.sin(time*1.3+index)", "v=-48*time/2;[v,v]"),
+        (
+            "Math.abs(Math.sin(time * 2)) * 100",
+            "[-Math.abs(Math.sin(time*6))*20,0]",
+        ),
+        (
+            "posterizeTime(2);\r\nrandom(0,500)",
+            "[400 + 200 * Math.cos(time * 2), 300 + 100 * Math.sin(time * 2)]",
+        ),
+        (
+            "value / 4 + time * 100",
+            "s = linear(time, 1.6, 1.9, 0, 100) * (1 + 0.16 * Math.sin((time - 1.9) * 5)); [s, s]",
+        ),
+    ];
+    let s = stage(|b| {
+        for (i, (rotation, position)) in formulas.iter().enumerate() {
+            let l = b.layer(MAIN, &format!("Layer{i}"), "solid");
+            let mut r = AttrSpec::default();
+            r.keyframes.insert(secs(0.), Keyframe::linear(12.));
+            r.keyframes.insert(secs(1.), Keyframe::linear(42.));
+            r.expression = Some(Expression::new(*rotation));
+            b.spec(&l, "transform:rotation", r);
+            b.expr(&l, "transform:position", [24., 36., 0.], position);
+        }
+    });
+    let run = |fast| {
+        bae_anim::set_compiled_expressions(fast);
+        let mut ev = Evaluator::new();
+        let mut samples = Vec::new();
+        for t in [0.0, 0.45, 0.75, 1.2, 1.73, 2.5] {
+            let ec = ev.evaluate_comp(&s, &p(MAIN), secs(t)).unwrap();
+            assert!(ec.errors.is_empty(), "{:?}", ec.errors);
+            for l in &ec.layers {
+                let tr = &l.transform;
+                samples.push((
+                    tr.rotation.z.to_bits(),
+                    tr.position.to_array().map(f64::to_bits),
+                ));
+            }
+        }
+        bae_anim::set_compiled_expressions(true);
+        samples
+    };
+    assert_eq!(run(false), run(true));
+}
+
+#[test]
+fn fast_velocity_speed_matches_javascript() {
+    let bounce = "n = 0;\nif (numKeys > 0){\nn = nearestKey(time).index;\nif (key(n).time > time){\nn--;\n}\n}\nif (n == 0){\nt = 0;\n}else{\nt = time - key(n).time;\n}\nif (n > 0){\nv = velocityAtTime(key(n).time - thisComp.frameDuration/10);\namp = .08;\nfreq = 2;\ndecay = 9;\nvalue + v*amp*Math.sin(freq*t*2*Math.PI)/Math.exp(decay*t);\n}else{\nvalue;\n}";
+    let bounce_comma = "n = 0;\nif (numKeys > 0){\nn = nearestKey(time).index;\nif (key(n).time > time){\nn--;\n}\n}\nif (n == 0){\nt = 0;\n}else{\nt = time - key(n).time;\n}\nif (n > 0){\nv = velocityAtTime(key(n).time - thisComp.frameDuration/10);\namp = .17;\nfreq =1,7;\ndecay = 8;\nvalue + v*amp*Math.sin(freq*t*2*Math.PI)/Math.exp(decay*t);\n}else{\nvalue;\n}";
+
+    let compiled_1d: &[&str] = &[
+        bounce,
+        bounce_comma,
+        "velocity",
+        "speed",
+        "thisProperty.velocity",
+        "thisProperty.speed",
+        "velocityAtTime(time - 0.1)",
+        "speedAtTime(time - 0.1)",
+        "thisProperty.velocityAtTime(0.5)",
+        "thisProperty.speedAtTime(0.5)",
+        "thisComp.layer('Down').transform.rotation.velocity",
+        "thisComp.layer('Down').transform.rotation.speed",
+        "thisComp.layer('Down').transform.rotation.velocityAtTime(0.4)",
+        "thisComp.layer('Down').transform.rotation.speedAtTime(0.4)",
+        "thisComp.layer('Move2D').transform.position.speed",
+        "thisComp.layer('Move2D').transform.position.speedAtTime(0.5)",
+        "thisComp.layer('Move2D').transform.position.velocity[0] + thisComp.layer('Move2D').transform.position.velocity[1]",
+        "thisComp.layer('Move3D').transform.position.speed",
+        "thisComp.layer('Move3D').transform.position.velocityAtTime(0.5)[2]",
+        "thisComp.layer('Still').transform.rotation.velocity + thisComp.layer('Still').transform.rotation.speed",
+        "thisComp.layer('Rev').transform.rotation.velocity + thisComp.layer('Rev').transform.rotation.speedAtTime(0.5)",
+        "thisComp.layer('Driven').transform.rotation.velocity + thisComp.layer('Driven').transform.rotation.speed",
+        "posterizeTime(6); velocity + speed",
+        "posterizeTime(6); thisProperty.velocity + thisProperty.speed",
+        // Error / edge cases that compile to Fast and fall back to JS with identical messages.
+        "velocityAtTime()",
+        "velocityAtTime(NaN)",
+        "velocityAtTime(Infinity)",
+        "speedAtTime()",
+        "speedAtTime(NaN)",
+        "thisComp.layer('Missing').position.velocity",
+        "thisLayer.effect('Missing')('Slider').speed",
+    ];
+    for src in compiled_1d {
+        assert!(bae_anim::expression_compiles(src), "should compile: {src}");
+    }
+
+    let make_scene = |expr_1d: &str, expr_2d: &str, expr_3d: &str| {
+        stage(|b| {
+            let down = b.layer(MAIN, "Down", "null");
+            let mut down_rot = AttrSpec::default();
+            down_rot
+                .keyframes
+                .insert(secs(0.0), Keyframe::linear(100.0));
+            down_rot.keyframes.insert(secs(1.0), Keyframe::linear(20.0));
+            b.spec(&down, "transform:rotation", down_rot);
+
+            let m2 = b.layer(MAIN, "Move2D", "solid");
+            let mut p2 = AttrSpec::default();
+            p2.keyframes
+                .insert(secs(0.0), Keyframe::linear([0.0, 0.0, 0.0]));
+            p2.keyframes
+                .insert(secs(1.0), Keyframe::linear([300.0, 400.0, 0.0]));
+            p2.expression = Some(Expression::new(expr_2d));
+            b.spec(&m2, "transform:position", p2);
+
+            let m3 = b.layer(MAIN, "Move3D", "solid");
+            b.set(&m3, "three_d", true);
+            let mut p3 = AttrSpec::default();
+            p3.keyframes
+                .insert(secs(0.0), Keyframe::linear([0.0, 0.0, 0.0]));
+            p3.keyframes
+                .insert(secs(1.0), Keyframe::linear([100.0, 200.0, 300.0]));
+            p3.expression = Some(Expression::new(expr_3d));
+            b.spec(&m3, "transform:position", p3);
+
+            b.layer(MAIN, "Still", "null");
+
+            let rev = b.layer(MAIN, "Rev", "null");
+            b.set(&rev, "start_time", Value::Time(secs(2.0)));
+            b.set(&rev, "stretch", -100.0);
+            let mut rev_rot = AttrSpec::default();
+            rev_rot.keyframes.insert(secs(0.0), Keyframe::linear(10.0));
+            rev_rot.keyframes.insert(secs(2.0), Keyframe::linear(90.0));
+            b.spec(&rev, "transform:rotation", rev_rot);
+
+            let driven = b.layer(MAIN, "Driven", "null");
+            b.expr(&driven, "transform:rotation", 0.0, "time * time * 15");
+
+            let target = b.layer(MAIN, "Target", "null");
+            let mut rot = AttrSpec::default();
+            rot.keyframes.insert(secs(0.2), Keyframe::linear(10.0));
+            rot.keyframes.insert(secs(0.8), Keyframe::linear(90.0));
+            rot.expression = Some(Expression::new(expr_1d));
+            b.spec(&target, "transform:rotation", rot);
+        })
+    };
+
+    for src in compiled_1d {
+        let s = make_scene(src, bounce, bounce);
+        for t in [0.0, 0.2, 0.5, 0.8, 1.1] {
+            let run = |on: bool| {
+                bae_anim::set_compiled_expressions(on);
+                let ec = eval(&s, t);
+                bae_anim::set_compiled_expressions(true);
+                let errors: Vec<_> = ec
+                    .errors
+                    .iter()
+                    .map(|e| (e.prim.clone(), e.attr.clone(), e.message.clone(), e.line))
+                    .collect();
+                (
+                    ec.layers[1].transform.position.to_array().map(f64::to_bits),
+                    ec.layers[2].transform.position.to_array().map(f64::to_bits),
+                    ec.layers[6].transform.rotation.z.to_bits(),
+                    errors,
+                )
+            };
+            assert_eq!(run(false), run(true), "mismatch for {src:?} at t={t}");
+        }
+    }
+}
+
+#[test]
+fn fast_comma_hex_bitwise_matches_javascript() {
+    let compiled: &[&str] = &[
+        // Comma operator (TextEvo / loops / statements / indexing / grouping)
+        "x = 3, y = 4; x * 10 + y",
+        "a = 1, b = a + 2, b * 3",
+        "var s = 0; for (i = 1, j = 10; i <= 4; i++, j -= 2) s += i * j; s",
+        "for (var i = 0; i < 2; i++, i++) {}",
+        "var k = 0; if (k = 2, k > 1) { k = (k + 3, k * 5); } k",
+        "var arr = [10, 20, 30]; arr[(idx = 1, idx + 1)]",
+        "var fx = effect('S1'); x = fx('Slider'), y = fx('Slider') * 2; x + y",
+        "((1, 2), (3, 4)) + Math.max((1, 5), (9, 2))",
+        "var o = { a: (1, 2), b: 3 }; o.a + o.b",
+        // Hex literals
+        "0x0 + 0X0 + 0x0000 + 0x10 + 0Xff",
+        "0x3fffffff - 0x7fff",
+        "0xffffffff / 255",
+        "0x20000000000000 - 1",
+        "var o = { 0x10: 42 }; o[16]",
+        "(0x10).toString() === '16' ? 0x10 : 0",
+        // Bitwise operators, precedence, compound assignments, and 32-bit edge cases
+        "1 | 2 & 0",
+        "1 | 2 ^ 3 & 1",
+        "(1 | 2) & 0",
+        "1 + 2 << 1",
+        "(4 << 1 < 9) ? 1 : 0",
+        "1 << 3 + 1",
+        "~0 + ~(-1) + ~0x7fffffff + ~0xffffffff",
+        "~1.9 + ~(-1.9) + ~true + ~false",
+        "(-1 >>> 0) + (-1 >> 1)",
+        "(1 << 31) + (1 << 32) + (1 << -1)",
+        "(0x80000000 | 0) + (4294967297 & 3) + (-4294967297 | 0)",
+        "(NaN | 0) + (Infinity | 0) + (-Infinity | 0) + ((1 / (-0.0 | 0)) === Infinity ? 1 : 0)",
+        "var x = 0xff; x &= 0x0f; x |= 0x30; x ^= 0x15; x <<= 2; x >>= 1; x >>>= 1; x",
+        "var o = { m: 0x3f }; o.m &= 0x0f; o.m |= 0x40; o.m ^= 0x05; o.m",
+        "var a = [0x1f]; a[0] &= 0x07; a[0] <<= 3; a[0] >>>= 1; a[0]",
+        // Animation Composer PRNG core loop
+        "var s = (Math.floor(time * 1103515245) % 0x3fffffff) & 0x3fffffff; for (var i = 0; i < 5; ++i) s = (1103515245 * s + 12345) % 0x3fffffff; s / 0x3fffffff",
+        // Runtime fallback cases (non-number bitwise operands) must still match JS bit-for-bit
+        "(undefined | 0) + (null ^ 3) + (~undefined)",
+        "(position | 0) + ('15' & 7) + (true & 1) + (false | 2)",
+        // Runtime error message & line parity on compiled expressions
+        "x = 0x10,\nthisComp.layer('NoSuch').transform.rotation.velocityAtTime(0)",
+        "var a = 1; a &= 0xff;\nvelocityAtTime()",
+    ];
+    for src in compiled {
+        assert!(bae_anim::expression_compiles(src), "should compile: {src}");
+    }
+
+    // Syntax / precision cases left to JavaScript (must match value or error verbatim)
+    let left_to_js: &[&str] = &[
+        "0x20000000000001",
+        "0x",
+        "0x1g",
+        "0x1_0",
+        "(a, b) = 1",
+        "++(a, b)",
+        "[a &= 1] = [2]",
+        "time > 0 ? 1, 2 : 3",
+        "1 &",
+        "~",
+        "1, unknownIdent",
+    ];
+    for src in left_to_js {
+        assert!(
+            !bae_anim::expression_compiles(src) || *src == "1, unknownIdent",
+            "expected JS fallback: {src}"
+        );
+    }
+
+    for extendscript in [false, true] {
+        for src in compiled.iter().chain(left_to_js) {
+            let s = stage(|b| {
+                if extendscript {
+                    b.prim("/project", PrimType::PROJECT);
+                    b.set(
+                        "/project",
+                        "expression_engine",
+                        Value::Enum("extendscript".into()),
+                    );
+                }
+                let l = b.layer(MAIN, "L", "solid");
+                let fxs = format!("{l}/effects");
+                b.prim(&fxs, PrimType::FOLDER);
+                let fx = format!("{fxs}/S1");
+                b.prim(&fx, PrimType::EFFECT)
+                    .set(&fx, "name", "S1")
+                    .set(&fx, "match_name", "ADBE Slider Control")
+                    .set(&fx, "enabled", true)
+                    .set(&fx, "param:0001", 12.5);
+                b.expr(&l, "transform:rotation", 5.0, src);
+            });
+            for t in [0.0, 0.75] {
+                let run = |on: bool| {
+                    bae_anim::set_compiled_expressions(on);
+                    let ec = eval(&s, t);
+                    bae_anim::set_compiled_expressions(true);
+                    let errors: Vec<_> = ec
+                        .errors
+                        .iter()
+                        .map(|e| (e.message.clone(), e.line))
+                        .collect();
+                    (ec.layers[0].transform.rotation.z.to_bits(), errors)
+                };
+                assert_eq!(
+                    run(false),
+                    run(true),
+                    "mismatch (extendscript={extendscript}) for {src:?} at t={t}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn fast_selector_hex_bitwise_comma_matches_javascript() {
+    let sel_src = "var s = (textIndex * 0x101 + Math.floor(time * 30)) & 0x3fffffff;\n\
+                   s &= 0x3fffffff;\n\
+                   x = ((s ^ (s >>> 7)) & 0xff) / 2.55, y = selectorValue[0] * 0.5;\n\
+                   [x, y, (~textIndex & 0xf) * 6]";
+    assert!(bae_anim::expression_compiles(sel_src));
+    let s = stage(|b| {
+        let l = b.layer(MAIN, "Title", "text");
+        b.set(&l, "text:source", doc("BetterEffects 2027"));
+        let anims = format!("{l}/animators");
+        b.prim(&anims, PrimType::FOLDER);
+        let a1 = format!("{anims}/Animator_1");
+        b.prim(&a1, PrimType::TEXT_ANIMATOR);
+        b.set(&a1, "animator:position", [0.0, 50.0, 0.0]);
+        let s1 = format!("{a1}/Expression_Selector_1");
+        b.prim(&s1, PrimType::TEXT_SELECTOR);
+        b.set(&s1, "selector_type", Value::Enum("expression".into()));
+        b.expr(&s1, "expression_amount", [100.0, 100.0, 100.0], sel_src);
+    });
+    for t in [0.0, 0.5, 1.25] {
+        let run = |on: bool| {
+            bae_anim::set_compiled_expressions(on);
+            let ec = eval(&s, t);
+            bae_anim::set_compiled_expressions(true);
+            let vals = ec.layers[0].text_animators[0].children[0]
+                .get("values")
+                .cloned();
+            let errors: Vec<_> = ec
+                .errors
+                .iter()
+                .map(|e| (e.message.clone(), e.line))
+                .collect();
+            (vals, errors)
+        };
+        assert_eq!(run(false), run(true), "selector mismatch at t={t}");
+    }
 }
