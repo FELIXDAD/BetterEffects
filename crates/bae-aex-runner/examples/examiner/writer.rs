@@ -74,6 +74,7 @@ pub(super) fn callbacks() -> ae::AEIO_FunctionBlock4 {
     f.AEIO_StartAdding = Some(start);
     f.AEIO_AddFrame = Some(add);
     f.AEIO_EndAdding = Some(end);
+    f.AEIO_Flush = Some(flush);
     f
 }
 
@@ -457,6 +458,19 @@ unsafe extern "C" fn end(_: Basic, spec: Out, flags: i32) -> i32 {
     file.flush().map_or(BAD, |_| 0)
 }
 
+unsafe extern "C" fn flush(_: Basic, spec: Out) -> i32 {
+    // EndAdding already flushed and closed the stream. Record even an
+    // extra flush, without creating or reopening an output.
+    let mut active = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let stream = active.as_mut().filter(|(id, _)| *id == spec as usize);
+    let open = stream.is_some();
+    let result = stream.map_or(0, |(_, file)| file.flush().map_or(BAD, |_| 0));
+    event("Flush", &format!("open={open} result={result}"));
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -505,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn output_probe_preserves_visible_pixels_and_rejects_reuse() {
+    fn output_probe_flush_after_end_preserves_pixels_and_rejects_reuse() {
         let mut pixels = [
             11u8, 12, 13, 14, 55, 66, 77, 88, 21, 22, 23, 24, 55, 66, 77, 88,
         ];
@@ -533,6 +547,10 @@ mod tests {
                 0
             );
             assert_eq!(calls.AEIO_EndAdding.unwrap()(null_mut(), null_mut(), 0), 0);
+            let flush = calls.AEIO_Flush.expect("missing AEIO_Flush");
+            let closed = std::fs::read(&path).unwrap();
+            assert_eq!(flush(null_mut(), null_mut()), 0);
+            assert_eq!(std::fs::read(&path).unwrap(), closed);
             assert_ne!(
                 add(null_mut(), null_mut(), 2, 3, &world, null(), 0, null_mut()),
                 0
