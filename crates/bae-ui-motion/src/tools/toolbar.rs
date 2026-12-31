@@ -1246,11 +1246,11 @@ fn paint_swatch(ui: &Ui, rect: Rect, paint: &Paint, stroke: bool, mixed: bool, h
             }
         }
         _ if stroke => {
-            p.rect_filled(rect, 1.0, c);
+            theme::paint_true_color(p, rect, c);
             p.rect_filled(rect.shrink(4.0), 0.0, color::PANEL);
         }
         _ => {
-            p.rect_filled(rect, 1.0, c);
+            theme::paint_true_color(p, rect, c);
         }
     }
     let border = if hovered {
@@ -1264,6 +1264,22 @@ fn paint_swatch(ui: &Ui, rect: Rect, paint: &Paint, stroke: bool, mixed: bool, h
         Stroke::new(1.0, border),
         egui::StrokeKind::Outside,
     );
+}
+
+#[test]
+fn shape_swatch_colors_survive_the_light_theme() {
+    for (v, ink) in [(0.0, Color32::BLACK), (1.0, Color32::WHITE)] {
+        let paint = Paint {
+            color: [v, v, v, 1.0],
+            ..Default::default()
+        };
+        for stroke in [false, true] {
+            crate::tests::check_swatch_ink(ink, |ui| {
+                let r = Rect::from_min_size(pos2(32., 32.), vec2(32., 20.));
+                paint_swatch(ui, r, &paint, stroke, false, false);
+            });
+        }
+    }
 }
 
 /// A radial gradient's colors, from the middle of `r` to its sides.
