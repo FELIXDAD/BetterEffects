@@ -1,0 +1,42 @@
+# limit 2400
+l | -p bae-model
+l | -p bae-anim
+l | -p bae-motion
+l | -p bae-script
+l | -p bae-extendscript
+l | -p bae-interop-ae
+l | -p bae-cep
+l | -p bae-catalog
+l | -p bae-update -p bae-delta
+l | -p bae-host
+l | -p bae-agent
+l | -p bae-package
+l | -p bae-prefs -p bae-i18n -p bae-actions -p bae-app
+l | -p bae-plugin
+l b | -p bae-media --test late_audio --test late_reader
+l b | -p bae-media -p bae-render --lib -- installed_movie_writer_
+l b | -p bae-ui-motion --lib -- output_templates_keep_the_bitrate_encoding
+b | build -p bae-aex-runner --example aeio_reader
+b | -p bae-aex-runner --example aeio_reader
+b | -p bae-aex-runner --lib -- aeio::
+b | -p bae-aex-runner --test aeio_train -- install_the_train_reader_and_its_audio_entry the_unlabeled_input_really_omits_the_tag --test-threads=1
+b | -p bae-aex-runner --test aeio --test aeio_open --test aeio_draw --test aeio_sound --test aeio_verify
+b | -p bae-aex --lib -- reader::tests:: --test-threads=1
+b | -p bae-aex --lib -- shared_picture_and_pulse_reader_delivers_the_measured_samples_to_the_mixer --ignored --test-threads=1
+b | -p bae-aex --lib -- the_registered_reader_draws_into_the_media_library --ignored --test-threads=1
+b | -p bae-aex --lib -- twenty_movies_keep_their_own_input_and_release_idle_processes --ignored --test-threads=1
+b | -p bae-aex --lib -- untagged_argb_matches_the_script_import_and_respects_ignore --ignored --test-threads=1
+b | -p bae-aex --lib -- a_crash_blocks_only_the_responsible_file_until_reload --ignored --test-threads=1
+l b | -p bae-ui --lib -- a_selected_effect_leaves_shortcuts_alone_until_clicked
+l b | -p bae-ui-motion --lib -- a_refresh_with_a_new_drawing_needs_no_second_draw installed_movie_module_round_trips_its_id_suffix_and_private_options
+l | -p bae-ui-motion --lib -- a_cancelled_scrub_frame_is_never_shown_or_cached_and_renders_again
+l b | -p bae-aex --lib -- cached_layer_slots_follow_the_binding_and_keep_the_plugin_index an_obsolete_preview_is_unfinished_even_after_a_forced_stop a_cooperative_stop_keeps_the_runner a_menu_process_gets_thirty_seconds_after_its_last_window_closes menus_in_one_file_have_independent_states
+b | -p bae-aex-host --lib -- startup_remembers_the_question_after_the_window_is_gone cancelling_the_last_job_leaves_the_previous_and_the_next_alone
+b | -p bae-aex-runner --lib -- only_the_register_io_slot_changes_after_v6 pulse_sound_fields_match_the_four_pairs_on_io_in_eight options_belong_to_one_input_and_the_path_is_a_freeable_handle idle_scripts_retain_their_utf8_results a_solid_source_keeps_its_flag_on_both_layer_parameters an_absent_default_is_created_and_disposed a_private_copy_protects_the_default_even_if_the_plugin_aliased_it an_equal_comparison_never_discards_new_serialized_bytes an_effect_writes_info_during_a_preset_change_and_update a_group_can_request_its_drawing_area_during_the_first_update --test-threads=1
+b | build -p bae-aex-runner --example declares_directx --example polls_abort --example stays --example window_answers --example scripts_at_start
+b | -p bae-aex-runner --test declares_directx
+b | -p bae-aex-runner --test stays -- an_effect_registers_its_own_window_command a_general_plugin_can_run_scripts_before_its_first_idle --test-threads=1
+b | -p bae-aex-runner --test suites -- optional_windows_keep_working_without_a_desktop_host cancelling_an_analysis_leaves_no_window_and_the_next_frame_works a_cancelled_effect_can_release_its_handle_and_draw_the_next_frame --test-threads=1
+l b | -p bae-effects --test layer_styles -- styled_3d_layer_with_offset_track_matte outer_glow_at_a_partial_edge_is_concealed_only_once
+l b | -p bae-aex --lib -- disabled_plugin_reuses_the_second_pass three_renderers_submit_before_waiting only_identical_consecutive_plugin_errors_settle five_layers_share_one_runner slow_gpu_finishes_sixty_exports a_borrowed_output_stays_with_its_reader --test-threads=1
+l b | -p bae-render --lib -- shared_precomp_survives_eviction_before_submit
