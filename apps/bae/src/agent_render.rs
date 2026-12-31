@@ -164,7 +164,7 @@ impl GpuFrames {
         let mut files = lock(&self.assets).clone()?;
         let end = req.time.saturating_add(Time::from_flicks(1));
         (resolve.0)(stage, (req.comp.clone(), req.time, end), &mut files);
-        files.has_originals().then_some(files)
+        Some(files)
     }
 
     fn evaluator(&self) -> AnimEvaluator {
@@ -181,7 +181,8 @@ impl GpuFrames {
         &self,
         slot: &'a mut Option<Cached>,
         gpu: Arc<GpuContext>,
-        revision: u64,
+        stage: &Stage,
+        req: &FrameRequest,
     ) -> &'a mut Cached {
         let sources = self.sources.generation();
         if slot
@@ -216,7 +217,7 @@ impl GpuFrames {
         // MCP snapshots have no shared event stream. Compiled comps are
         // reusable only within one snapshot (e.g. a contact sheet).
         let seen = Seen {
-            revision,
+            revision: stage.revision(),
             project: self.place.as_ref().and_then(|place| place.get()),
             files: cached.renderer.media_library().generation(),
         };
@@ -226,7 +227,10 @@ impl GpuFrames {
                 let assets = bae_render::AssetFiles::open(seen.project.as_deref());
                 *lock(&self.assets) = Some(assets);
             }
-            cached.evaluator = self.evaluator();
+            cached.evaluator = self.frame_assets(stage, req).map_or_else(
+                || self.evaluator(),
+                |files| AnimEvaluator::new(None).with_assets(files),
+            );
             cached.seen = Some(seen);
         }
         cached
@@ -246,14 +250,9 @@ impl GpuFrames {
         let Cached {
             renderer,
             evaluator,
+            seen,
             ..
-        } = self.cached(&mut slot, gpu, stage.revision());
-        // The resolver and its disk lease live only to the end of this frame.
-        // Ordinary contact sheets still reuse the cached evaluator.
-        let mut local = self
-            .frame_assets(stage, req)
-            .map(|files| AnimEvaluator::new(None).with_assets(files));
-        let evaluator = local.as_mut().unwrap_or(evaluator);
+        } = self.cached(&mut slot, gpu, stage, req);
         renderer.sync_effects(&self.effects);
         // The smallest AE resolution at least as large as the asked size; the
         // rest is scaled on the CPU.
@@ -303,6 +302,11 @@ impl GpuFrames {
         let _ = evaluator.take_warnings();
         // (The next one comes when it comes.)
         renderer.rest();
+        if evaluator.used_offline_copy() {
+            // A reconnected drive must win on the very next request.
+            *evaluator = AnimEvaluator::new(None);
+            *seen = None;
+        }
         let image = rendered?;
         let row = image.width as usize * 4;
         if image.bytes_per_row as usize != row || image.data.len() < row * image.height as usize {
@@ -412,7 +416,7 @@ mod tests {
                 height: 8,
                 frame_count: 30,
             };
-            assert!(frames.frame_assets(&stage, &req).is_none());
+            assert!(frames.frame_assets(&stage, &req).is_some());
             assert_eq!(
                 lock(&calls).last(),
                 Some(&(comp.clone(), time, time + Time::from_flicks(1)))
