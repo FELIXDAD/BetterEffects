@@ -66,7 +66,14 @@ unsafe extern "C" fn new_from_item(
         let rate = rate.filter(|r| *r > 0.0).map(idle::ratio);
         rate.map_or([0, 1], |[second, frame]| [frame, second])
     };
-    let step = idle::comp(id).map_or_else(footage, |c| [c.frame_rate[1], c.frame_rate[0]]);
+    // (The comp of the effect is known.)
+    // SAFETY: called from the plug-in, with no frame borrowed.
+    let current = unsafe { super::frame_now() }
+        .filter(|f| f.comp_info.as_ref().is_some_and(|c| c.id == id))
+        .map(|f| [f.when.comp_step() as u32, f.when.at.scale]);
+    let step = current.unwrap_or_else(|| {
+        idle::comp(id).map_or_else(footage, |c| [c.frame_rate[1], c.frame_rate[0]])
+    });
     give(
         Asked {
             item: id,
@@ -194,7 +201,8 @@ pub(super) struct Drawn {
     size: [i32; 2],
     /// Where a layer's begins, in the layer's pixels at full size.
     corner: [f64; 2],
-    /// Straight RGBA: 8 bits each, or numbers of 32.
+    /// Editor input is premultiplied ARGB8. Script frames are straight RGBA8 or RGBA32F.
+    editor_input: bool,
     bytes: Vec<u8>,
 }
 
@@ -237,6 +245,7 @@ pub(super) fn drawn(
         return Err(refused());
     }
     Ok(Drawn {
+        editor_input: false,
         size,
         corner: [x, y],
         bytes,
@@ -266,6 +275,7 @@ impl Drawn {
             &self.bytes[row + left as usize * each..row + right as usize * each]
         });
         Drawn {
+            editor_input: self.editor_input,
             size: [right - left, bottom - top],
             corner: [left * every, top * every].map(f64::from),
             bytes: rows.copied().collect(),
@@ -296,8 +306,18 @@ impl Drawn {
         };
         for y in 0..height {
             for x in 0..width {
-                let [r, g, b, a] = [next(), next(), next(), next()];
-                let by = if straight { 1.0 } else { a };
+                let channels = [next(), next(), next(), next()];
+                let [a, r, g, b] = if self.editor_input {
+                    channels
+                } else {
+                    let [r, g, b, a] = channels;
+                    [a, r, g, b]
+                };
+                let by = match (self.editor_input, straight) {
+                    (true, true) if a > 0.0 => 1.0 / a,
+                    (false, false) => a,
+                    _ => 1.0,
+                };
                 let mut v = [a, r * by, g * by, b * by];
                 if turned {
                     v.reverse();
@@ -338,10 +358,38 @@ pub(super) unsafe extern "C" fn render(
     };
     let time = f64::from(asked.time.value) / f64::from(asked.time.scale.max(1));
     let every = asked.down[0].max(asked.down[1]);
-    let picture = match drawn(&idle::comp_expr(asked.item), time, every, format, None) {
-        Ok(picture) => picture.cut(&asked.region, every),
-        Err(e) => return e,
+    // Rendering this comp through the script would wait for the same editor.
+    // Take the input just before its effect, then use the normal crop and receipt.
+    // SAFETY: the plug-in is in a callback and no call or frame is borrowed.
+    let editor = unsafe { crate::host::running() }
+        .filter(|c| {
+            c.frame
+                .as_ref()
+                .and_then(|f| f.comp_info.as_ref())
+                .is_some_and(|i| i.id == asked.item)
+        })
+        .and_then(|c| c.dialog.as_ref());
+    let picture = if let Some(editor) = editor {
+        let at = bae_aex_host::ipc::LayerTime {
+            time: asked.time.value,
+            scale: asked.time.scale,
+        };
+        let Some((size, bytes)) = editor.pixels(at, every.max(1) as u32) else {
+            return bad();
+        };
+        Drawn {
+            size: size.map(|n| n as i32),
+            corner: [0.0; 2],
+            editor_input: true,
+            bytes,
+        }
+    } else {
+        match drawn(&idle::comp_expr(asked.item), time, every, format, None) {
+            Ok(picture) => picture,
+            Err(e) => return e,
+        }
     };
+    let picture = picture.cut(&asked.region, every);
     let straight = asked.matte as u32 == ae::AEGP_MatteMode_STRAIGHT as u32;
     let turned = asked.order as u32 == ae::AEGP_ChannelOrder_BGRA as u32;
     *out = picture.receipt(format, every, straight, turned);
@@ -612,6 +660,7 @@ mod tests {
     #[test]
     fn a_part_of_a_frame_is_cut_out() {
         let whole = || Drawn {
+            editor_input: false,
             size: [160, 90],
             corner: [0.0; 2],
             bytes: (0..160 * 90).flat_map(|i: u32| i.to_le_bytes()).collect(),

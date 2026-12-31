@@ -75,6 +75,8 @@ fn shape(v: Vary, which: u32) -> vec4f {
     let past = select(select(1., 1.75, kind >= 30u && kind <= 35u), 2., kind == 22u);
     let radius = max((size - 1.) / past, .001);
     let p = v.local * size / radius;
+    // A star's arms both vanish past 0.3 radii on the short axis.
+    if kind == 22u && min(abs(p.x), abs(p.y)) >= .3 { discard; }
     let r = length(p);
     // (Its edge lies a third of a pixel inside its radius.)
     let rim = saturate((1. - r) * radius + .1);
@@ -88,8 +90,12 @@ fn shape(v: Vary, which: u32) -> vec4f {
         o = in_world(o);
         d = in_world(d);
     }
-    o = unturned(o, a);
-    d = unturned(d, a);
+    // Classic emits no textured planes or solids. Retain the same
+    // interpolation, derivatives and final alpha as the other emitters.
+    if cfg.kind != CLASSIC {
+        o = unturned(o, a);
+        d = unturned(d, a);
+    }
     let on = o.xy - d.xy * o.z / select(d.z, .02, abs(d.z) < .02);
     let inside = select(min(1. - abs(on.x), 1. - abs(on.y)), min(.5 * (1. + on.y) - abs(on.x), 1. - on.y),
         kind == 30u || kind == 34u);

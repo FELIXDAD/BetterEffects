@@ -31,7 +31,11 @@ impl Level {
         {
             return Level::Native;
         }
-        match m.script.is_some() || !m.commands.is_empty() || !m.automations.is_empty() {
+        match m.script.is_some()
+            || !m.commands.is_empty()
+            || !m.automations.is_empty()
+            || !m.panels.is_empty()
+        {
             true => Level::Script,
             false => Level::Content,
         }

@@ -2077,6 +2077,77 @@ fn frames_passed_over_do_not_hold_up_the_lanes() {
     }
 }
 
+/// Moving the playhead during CPU evaluation must not starve the viewer.
+/// Exercise both directions, including a change of mind before release.
+#[test]
+fn dragging_time_finishes_the_frame_being_prepared_then_skips_to_the_latest() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 600);
+    let _colors = stay_as_in(&p.h.stage);
+    let deadline = crate::tests::hang_deadline();
+    p.worker.slow_down_cpu(Duration::from_millis(60));
+    p.h.session().lock().dragging_time = true;
+    for (first, next, last) in [(12, 24, 36), (90, 75, 43)] {
+        let n = p.worker.frames_prepared();
+        while p.worker.frames_prepared() == n {
+            p.shows_parked(first);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        p.shows_parked(next);
+        let mut seen = Vec::new();
+        loop {
+            let done = p.shows_parked(last);
+            if let Some(t) = p.worker.shown_time() {
+                let frame = p.rate.time_to_frame(t);
+                if seen.last() != Some(&frame) {
+                    seen.push(frame);
+                }
+            }
+            if done {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{}", p.worker.debug_state());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(seen, [first, last]);
+    }
+    p.shows_parked(39);
+    p.h.session().lock().dragging_time = false;
+    while !p.shows_parked(40) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn dragging_time_moves_past_an_evicted_frame_with_no_ram_budget() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 600);
+    let _colors = stay_as_in(&p.h.stage);
+    p.worker.set_ram_budget(0);
+    p.worker.simulate_memory(16 << 30, 0, true, Duration::ZERO);
+    p.h.session().lock().dragging_time = true;
+    let deadline = crate::tests::hang_deadline();
+    while !p.worker.lose_uncached_display(Time::ZERO) {
+        p.shows_parked(0);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(p.worker.ram_budget(), 0);
+    let epoch = p.worker.scene_generation().0;
+    p.shows_parked(30);
+    assert!(p.worker.scene_generation().0 > epoch);
+    while !p.shows_parked(30) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// The playhead is dragged on before any picture is done (footage on a slow
 /// disk): each one that was begun shows all the same, and at last the one
 /// the playhead rests on.

@@ -1654,6 +1654,22 @@ impl PlaybackPreview {
             .is_some_and(|s| state.cache.ram.contains(&s.frame(time)))
     }
 
+    /// Simulate losing the last display copy after a zero-budget render.
+    #[cfg(test)]
+    pub(crate) fn lose_uncached_display(&mut self, time: Time) -> bool {
+        let mut state = self.shared.state.lock().unwrap();
+        if !state.cache.uncached.contains(&time) || state.queued.contains(&time) {
+            return false;
+        }
+        // Withdraw the display request as well so the worker cannot draw
+        // the evicted copy again between this call and the next poll.
+        state.demand.as_mut().unwrap().display_times = 0;
+        self.shown = None;
+        state.ready.clear();
+        state.cache.frames.clear();
+        true
+    }
+
     /// Evict every display texture while retaining the RAM preview.
     #[cfg(test)]
     pub(crate) fn evict_display(&mut self) {
@@ -1782,10 +1798,14 @@ impl PlaybackPreview {
             sources: sources.map(|s| s.0.generation()),
             effects: effects.map(|e| self.effects_version(stage, e)),
         };
-        let preview_fps = resources
-            .get::<crate::session::SharedSession>()
-            .and_then(|session| session.lock().preview_options().fps)
-            .unwrap_or_else(|| rate.as_f64());
+        let (fps, mut dragging_time) =
+            resources
+                .get::<crate::session::SharedSession>()
+                .map_or((None, false), |session| {
+                    let s = session.lock();
+                    (s.preview_options().fps, s.dragging_time)
+                });
+        let preview_fps = fps.unwrap_or_else(|| rate.as_f64());
         if range.duration() > rate.frame_duration() {
             self.shared.works();
         }
@@ -1814,6 +1834,7 @@ impl PlaybackPreview {
             && let Some(old) = state.cache.scene.as_mut()
             && old.revision != key.revision
         {
+            dragging_time = false;
             old.revision = key.revision;
             state.cache.revision += 1;
         }
@@ -1940,7 +1961,6 @@ impl PlaybackPreview {
         // The pictures the display gets to show come first.
         let shown_every = stride * self.per_refresh.max(1);
         let d = state.demand.as_mut().unwrap();
-        d.present_on_submit = present_on_submit;
         // A loop crossing is already in the requested order. Only infer
         // reverse playback from an actual step, never from a distant seek.
         let fresh = d.times.is_empty();
@@ -1950,6 +1970,7 @@ impl PlaybackPreview {
             d.range != range || d.skip != skip || d.looping != looping || d.rate != rate;
         let one = |range: TimeRange| range.duration() <= rate.frame_duration();
         let scrubbed = !fresh && one(d.range) && one(range) && d.rate == rate;
+        d.present_on_submit = present_on_submit | (scrubbed & dragging_time);
         let reverse = !settings_changed
             && if predicted {
                 d.reverse
@@ -1972,6 +1993,39 @@ impl PlaybackPreview {
             settings_changed || d.reverse != reverse || (backwards && !predicted && !wrapped);
         d.reverse = reverse;
         if discontinuity || previous != Some(time) {
+            // A ruler drag can outrun evaluation, decoding and even texture registration.
+            // Keep one request alive. The session already holds the latest pointer time.
+            let mut finished = None;
+            let d = if scrubbed && dragging_time && !replaced {
+                let at = d.at;
+                let old = d.scene.key.frame(at);
+                if before.as_ref().is_none_or(|s| s.time != at)
+                    && !state.failed.contains(&at)
+                    && !state.cache.frames.contains(&frame_key)
+                {
+                    finished = state.cache.frames.get(&old).cloned().or_else(|| {
+                        state
+                            .ready
+                            .iter()
+                            .find(|r| r.current && r.time == at)
+                            .map(|r| r.slot.clone())
+                    });
+                    if let Some(slot) = &finished {
+                        if slot.image().is_none() {
+                            repaint.request_repaint();
+                            return None;
+                        }
+                    } else if state.queued.contains(&at)
+                        || state.uploading.contains(&at)
+                        || state.missing(state.demand.as_ref().unwrap(), at)
+                    {
+                        return None;
+                    }
+                }
+                state.demand.as_mut().unwrap()
+            } else {
+                d
+            };
             d.at = time;
             d.range = range;
             d.looping = looping;
@@ -2021,10 +2075,11 @@ impl PlaybackPreview {
                 // new epoch. Completed frames inside the new horizon are reusable.
                 d.idle = None;
                 d.idle_index = 0;
-                if scrubbed {
+                if scrubbed && !dragging_time {
                     state.epoch += 1;
                 } else {
                     state.start_over();
+                    state.late = finished;
                 }
                 state.queued.clear();
                 state

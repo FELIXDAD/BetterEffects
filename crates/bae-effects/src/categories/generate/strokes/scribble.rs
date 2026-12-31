@@ -1,151 +1,16 @@
 //! AE Scribble: clips alternating hatch strokes to the selected mask region.
-use bae_model::{ParamKind, Time, Value};
+use bae_model::Time;
 use bae_render::{blend::MaskMode, input::RenderMask};
 use glam::DVec2;
 use kurbo::{BezPath, Cap, Join, PathEl, Stroke, StrokeOpts};
 
 use super::paint::{Mark, Paint, Seen};
-use super::{Generator, Path, color, percent, ranges, slider, style, trim};
+use super::{Generator, Path, color, ranges, trim};
 use crate::{Builtin, catalog::DefBuilder, params::Params};
 
 pub(crate) fn scribble() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Scribble Fill", "Scribble", "Generate")
-        .popup(
-            64,
-            "Scribble",
-            "涂抹",
-            3,
-            &[
-                "None",
-                "(-",
-                "Single Mask",
-                "All Masks",
-                "All Masks Using Modes",
-            ],
-        )
-        .static_param();
-    b.push(2, "Mask", "蒙版", ParamKind::Path, None);
-    b = b.static_param().popup(
-        50,
-        "Fill Type",
-        "填充类型",
-        1,
-        &[
-            "Inside",
-            "Centered Edge",
-            "Inside Edge",
-            "Outside Edge",
-            "Left Edge",
-            "Right Edge",
-        ],
-    );
-    b.push(9, "Edge Options", "边缘选项", ParamKind::GroupStart, None);
-    b = slider(b, 52, "Edge Width", "边缘宽度", 20., [1., 1000.], "pixels")
-        .popup(
-            56,
-            "End Cap",
-            "末端端点",
-            1,
-            &["Round", "Butt", "Projecting"],
-        )
-        .popup(54, "Join", "连接", 1, &["Round", "Bevel", "Miter"]);
-    b = slider(b, 58, "Miter Limit", "尖角限制", 4., [1., 500.], "none").popup(
-        68,
-        "Start/End Apply To",
-        "开始/末端应用于",
-        2,
-        &["Mask Path", "Scribble Result"],
-    );
-    b.push(21, "", "", ParamKind::GroupEnd, None);
-    b.push(
-        6,
-        "Color",
-        "颜色",
-        ParamKind::Color,
-        Some(Value::Color([1.; 4])),
-    );
-    b = percent(b, 24, "Opacity", "不透明度", 1., 1.);
-    b.push(
-        10,
-        "Angle",
-        "角度",
-        ParamKind::Angle,
-        Some(Value::Float(60.)),
-    );
-    b = slider(
-        b,
-        8,
-        "Stroke Width",
-        "描边宽度",
-        2.,
-        [6553. / 65536., 50.],
-        "pixels",
-    );
-    b.push(
-        31,
-        "Stroke Options",
-        "描边选项",
-        ParamKind::GroupStart,
-        None,
-    );
-    b = percent(b, 12, "Curviness", "曲度", 3276. / 65536., 1.);
-    b = percent(b, 66, "Curviness Variation", "曲度变化", 655. / 65536., 1.);
-    b = slider(
-        b,
-        60,
-        "Spacing",
-        "间距",
-        5.,
-        [6553. / 65536., 200.],
-        "pixels",
-    );
-    b = slider(
-        b,
-        62,
-        "Spacing Variation",
-        "间距变化",
-        1.,
-        [0., 200.],
-        "pixels",
-    );
-    b = slider(
-        b,
-        38,
-        "Path Overlap",
-        "路径重叠",
-        0.,
-        [-1000., 1000.],
-        "pixels",
-    );
-    b = slider(
-        b,
-        40,
-        "Path Overlap Variation",
-        "路径重叠变化",
-        5.,
-        [0., 1000.],
-        "pixels",
-    );
-    b.push(45, "", "", ParamKind::GroupEnd, None);
-    b = slider(b, 30, "Start", "起始", 0., [0., 100.], "none");
-    b = slider(b, 32, "End", "结束", 100., [0., 100.], "none");
-    b = b
-        .checkbox(28, "Fill Paths Sequentially", "顺序填充路径", true)
-        .popup(
-            48,
-            "Wiggle Type",
-            "摆动类型",
-            3,
-            &["Static", "Jumpy", "Smooth"],
-        );
-    b = slider(b, 44, "Wiggles/Second", "摇摆/秒", 10., [0., 30.], "none").int(
-        46,
-        "Random Seed",
-        "随机植入",
-        1,
-        [1, 1000],
-    );
-    Generator::Scribble.builtin(style(b, 26, "Composite", "合成", 2), "scribble", "涂写")
+    let b = DefBuilder::stored("ADBE Scribble Fill");
+    Generator::Scribble.builtin(b, "scribble", "涂写")
 }
 
 pub(super) fn options_zh(id: u32) -> Option<&'static [&'static str]> {

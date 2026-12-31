@@ -83,6 +83,20 @@ def gone(before, there, now):
     return left.histogram()[255] >= 0.5 * came.histogram()[255]
 
 
+def keyboard_window():
+    """The actual keyboard target of the foreground thread, including WebView2 children."""
+    class ThreadInfo(C.Structure):
+        _fields_ = [("size", W.DWORD), ("flags", W.DWORD)] + [
+            (key, W.HWND) for key in ("active", "focus", "capture", "menu", "move", "caret")
+        ] + [("bounds", W.RECT)]
+
+    info = ThreadInfo()
+    info.size = C.sizeof(info)
+    if not U.GetGUIThreadInfo(0, C.byref(info)):
+        raise C.WinError()
+    return info.focus
+
+
 def own_windows(bae):
     """The windows of BAE's besides its main one."""
     found = []
@@ -200,6 +214,12 @@ def one(results, mouse, bae, pages, side, window, table):
         is_whole = count == 0 or count >= hole * 0.9 and (count < whole * 0.98 or reaches_past(before, now, pages.at[page]))
         good &= is_whole
         row[page] = "untouched" if count == 0 else f"{100 * count / whole:.0f} % covered" + ("" if is_whole else ", MORE than what is over it")
+    # A drawn dialog or menu needs the main window to take Esc, even if the
+    # last click before opening it was in a page docked from a native float.
+    if name not in ("Plug-in Market", "Floating panel", "Open file (system)"):
+        focus = keyboard_window()
+        row["focus"] = "main" if focus == bae.window else f"{focus}, expected {bae.window}"
+        good &= focus == bae.window
     closes()
     still()
     # (The keys may still be the page's, which was clicked last: then nothing closes it. Without a graphics card

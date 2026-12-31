@@ -10,7 +10,11 @@ fn outline_follows_ae_metrics() {
     let comp = h.comp.clone();
     let solid = h.layer.clone();
     let other = path(&h.run("layer.create", json!({"comp": comp, "kind": "solid"}))["path"]);
-    let mut tl = h.bars();
+    // The measured layout used a 133 pt Source Name column.
+    let mut state = h.bars().save_state().unwrap();
+    state["columns"]["widths"][crate::timeline::Column::Name as usize] = json!(133.0);
+    let mut tl = TimelinePanel::from_state(Some(&state));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     let bar = |tl: &TimelinePanel, l: &PrimPath| {
         tl.last_bars
             .iter()

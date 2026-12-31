@@ -41,75 +41,7 @@ fn grown(v: Params<'_>, input: IRect) -> IRect {
 }
 
 pub(crate) fn cineon_converter() -> Builtin {
-    let mut b = DefBuilder::new("ADBE Cineon Converter2", "Cineon Converter", "Utility");
-    b = b.popup(
-        1,
-        "Conversion Type",
-        "转换类型",
-        2,
-        &["Linear to Log", "Log to Linear", "Log to Log"],
-    );
-    b = b.slider(
-        2,
-        "10 Bit Black Point",
-        "10 位黑场",
-        95.0,
-        [0.0, 1023.0],
-        [0.0, 1023.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        8,
-        "Internal Black Point",
-        "内部黑场",
-        0.,
-        [0., 1.],
-        [0., 1.],
-        3,
-        "none",
-    );
-    b = b.slider(
-        4,
-        "10 Bit White Point",
-        "10 位白场",
-        685.0,
-        [0.0, 1023.0],
-        [0.0, 1023.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        9,
-        "Internal White Point",
-        "内部白场",
-        1.,
-        [0., 1.],
-        [0., 1.],
-        3,
-        "none",
-    );
-    b = b.slider(
-        6,
-        "Gamma",
-        "灰度系数",
-        1.699997,
-        [0.009995, 5.0],
-        [0.009995, 5.0],
-        2,
-        "none",
-    );
-    b = b.slider(
-        7,
-        "Highlight Rolloff",
-        "高光滤除",
-        20.0,
-        [0.0, 150.0],
-        [0.0, 150.0],
-        2,
-        "none",
-    );
-    let (def, labels) = b.build();
+    let (def, labels) = DefBuilder::stored("ADBE Cineon Converter2").build();
     let mut effect = rust_builtin(
         (
             Arc::new(Sampled {
@@ -235,18 +167,7 @@ fn color_profile_converter() -> Builtin {
 }
 
 pub(super) fn grow_bounds() -> Builtin {
-    let mut b = DefBuilder::new("ADBE GROW BOUNDS", "Grow Bounds", "Utility");
-    b = b.slider(
-        1,
-        "Pixels",
-        "像素",
-        10.0,
-        [0.0, 10000.0],
-        [0.0, 10000.0],
-        2,
-        "none",
-    );
-    let (def, labels) = b.build();
+    let (def, labels) = DefBuilder::stored("ADBE GROW BOUNDS").build();
     rust_builtin(
         (
             Arc::new(Sampled {
