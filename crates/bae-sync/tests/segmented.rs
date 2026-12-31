@@ -360,3 +360,51 @@ fn shallow_join_refuses_an_unmerged_offline_writer_even_on_snapshot_request() {
         ));
     }
 }
+
+#[test]
+fn an_existing_reader_advances_across_a_pruned_prefix_but_never_loses_local_work() {
+    let source = LoroDoc::new();
+    let map = source.get_map("props");
+    map.insert("old", 1).unwrap();
+    source.commit();
+    let old = source.export(ExportMode::Snapshot).unwrap();
+    for i in 2..8 {
+        map.insert(&format!("v{i}"), i).unwrap();
+        source.commit();
+    }
+    let base = source.export(ExportMode::state_only(None)).unwrap();
+    let v = source.oplog_vv();
+    map.insert("tail", 8).unwrap();
+    source.commit();
+    let tail = source.export(ExportMode::updates(&v)).unwrap();
+    for diverged in [false, true] {
+        let mut relay = MemDocs::new();
+        relay.load(key(), &old).unwrap();
+        let mut stage = bae_model::Stage::new();
+        stage.import(&key(), &old).unwrap();
+        for docs in [&mut relay as &mut dyn DocSet, &mut stage] {
+            let d = docs.document(&key()).unwrap();
+            if diverged {
+                d.get_map("props").insert("offline", true).unwrap();
+                d.commit();
+            }
+            let before = d.get_deep_value_with_id();
+            let result = docs.import_batch(
+                &key(),
+                &[(v.clone(), base.clone()), (source.oplog_vv(), tail.clone())],
+            );
+            let current = docs.document(&key()).unwrap();
+            if diverged {
+                assert!(result.is_err());
+                assert_eq!(current.get_deep_value_with_id(), before);
+            } else {
+                result.unwrap();
+                assert_eq!(current.oplog_vv(), source.oplog_vv());
+                assert_eq!(
+                    current.get_deep_value_with_id(),
+                    source.get_deep_value_with_id()
+                );
+            }
+        }
+    }
+}
