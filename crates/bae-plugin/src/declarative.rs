@@ -43,6 +43,7 @@ struct Slot {
 
 /// A declarative WGSL effect (manifest + shaders), ready to render.
 pub struct DeclarativeEffect {
+    shader_version: u64,
     def: EffectDef,
     shader: Arc<Shader>,
     slots: Vec<Slot>,
@@ -192,7 +193,12 @@ impl DeclarativeEffect {
             .as_ref()
             .and_then(|r| r.size.as_ref())
             .map(|[w, h]| [parse(w), parse(h)]);
+        let mut shaders = rustc_hash::FxHasher::default();
+        for file in &effect.shader_files {
+            file.text.hash(&mut shaders);
+        }
         Self {
+            shader_version: shaders.finish(),
             def: effect.def.clone(),
             timed: effect.shader_files.iter().any(|f| reads_time(&f.text)),
             shader: Arc::new(Shader {
@@ -801,14 +807,10 @@ impl DeclarativeEffect {
     // ---- The first time ([`crate::trial`]) ------------------------------------------------
 
     fn key(&self, gpu: &GpuContext) -> Key {
-        let mut shaders = rustc_hash::FxHasher::default();
-        for file in &self.shader.files {
-            file.text.hash(&mut shaders);
-        }
         let card = gpu.adapter_info();
         Key {
             effect: self.def.match_name.clone(),
-            shaders: shaders.finish(),
+            shaders: self.shader_version,
             card: format!("{} ({:?})", card.name, card.backend),
         }
     }
@@ -1082,6 +1084,10 @@ impl DeclarativeEffect {
 }
 
 impl Effect for DeclarativeEffect {
+    fn variant(&self) -> u64 {
+        self.shader_version
+    }
+
     fn def(&self) -> &EffectDef {
         &self.def
     }

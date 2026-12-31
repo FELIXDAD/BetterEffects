@@ -305,7 +305,6 @@ struct ReadTask {
 pub struct DiskFrames {
     base: PathBuf,
     state: Arc<Mutex<State>>,
-    binary_stamp: OnceLock<u64>,
     tx: mpsc::Sender<Task>,
     rx: Mutex<Option<mpsc::Receiver<Task>>>,
     reads: mpsc::Sender<ReadTask>,
@@ -330,7 +329,6 @@ impl DiskFrames {
                 #[cfg(test)]
                 slow_renders: false,
             })),
-            binary_stamp: OnceLock::new(),
             tx,
             rx: Mutex::new(Some(tasks)),
             reads,
@@ -379,9 +377,6 @@ impl DiskFrames {
     pub fn stored_bytes(&self) -> u64 {
         let state = self.state.lock().unwrap();
         state.index.as_ref().map_or(0, |i| i.bytes)
-    }
-    pub(crate) fn binary_stamp(&self) -> u64 {
-        self.binary_stamp.get().copied().unwrap_or_default()
     }
     /// Frames are stored and read back (Preview from Disk Cache is on).
     pub(crate) fn enabled(&self) -> bool {
@@ -475,13 +470,6 @@ impl WarmUp for DiskFrames {
         let Some(rx) = self.rx.lock().unwrap().take() else {
             return Ok(());
         };
-        let stamp = std::env::current_exe()
-            .ok()
-            .and_then(|path| fs::metadata(path).ok())
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-            .map_or(0, |t| t.as_nanos() as u64);
-        let _ = self.binary_stamp.set(stamp);
         if let Some(reads) = self.reads_rx.lock().unwrap().take() {
             let (state, gpu) = (self.state.clone(), gpu.clone());
             std::thread::Builder::new()
@@ -1169,6 +1157,24 @@ mod tests {
         assert_eq!(index.after_write(8 << 20), (130 << 30) - (16 << 20));
         index.bytes = index.limit + (4 << 20);
         assert_eq!(index.after_write(8 << 20), index.limit);
+    }
+
+    #[test]
+    fn old_keys_still_count_towards_the_limit_after_reindexing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file_path(dir.path(), 0xabcd);
+        let header = Header {
+            w: 1,
+            h: 1,
+            rect: IRect::new(0, 0, 1, 1),
+            compressed: false,
+            cost_us: 0,
+        };
+        write_file(&mut File::create(&path).unwrap(), &header, &[0; 4]).unwrap();
+        let mut index = Index::scan(dir.path()).unwrap();
+        assert_eq!(index.bytes, fs::metadata(&path).unwrap().len());
+        index.trim(dir.path(), 0);
+        assert!(!path.exists());
     }
 
     #[test]
