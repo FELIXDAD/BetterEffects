@@ -3814,6 +3814,7 @@ fn puppet_pins_are_properties() {
         number(3, "On Transparent", 0.0),
         number(4, "Mesh Expansion", 3.0),
         number(5, "Mesh Tri Density", 10.0),
+        number(8, "Mesh Tri Count", 50.0),
     ];
     let puppet = EffectDef {
         match_name: "ADBE FreePin3".into(),
@@ -3871,7 +3872,7 @@ fn puppet_pins_are_properties() {
             1,
             "Mesh 1",
             "Mesh,Mesh Tri Count,Mesh Tri Density,Mesh Expansion,PosPins,HghtPins,StarchPins",
-            [350, 10, 3],
+            [50, 10, 3],
             "PosPin Vtx Offset,PosPin Vtx Index,PosPin Type,PosPin Position,PosPin Scale,PosPin Rotation",
             "HghtPin Position,HghtPin InFront,HghtPin Extent",
             50,
