@@ -774,9 +774,6 @@ impl TimelinePanel {
             && let Some(pos) = ruler_resp.interact_pointer_pos()
         {
             let sound = ui.input(|i| i.modifiers.command);
-            if sound {
-                session.retry_audio();
-            }
             let mut t = if ruler_resp.dragged_by(egui::PointerButton::Primary) {
                 self.scroll_ruler(ui, info, axis, pos.x)
             } else {

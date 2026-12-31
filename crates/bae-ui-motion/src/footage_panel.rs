@@ -412,7 +412,9 @@ impl FootagePanel {
             (options.range).within(marks, (duration, frame), self.time, options.from_current);
         let from = options.start(range, frame, self.time);
         let repeat = options.repeat;
-        s.sound_footage(cx, &f.asset, from, range, repeat);
+        if options.audio {
+            s.sound_footage(cx, &f.asset, from, range, repeat);
+        }
         self.time = from;
         self.playing = Some(Playing {
             started: std::time::Instant::now(),
@@ -430,7 +432,7 @@ impl FootagePanel {
 
     /// Advance the playing time; stops at the end unless the preview loops,
     /// and when the composition starts playing.
-    fn advance(&mut self, ui: &Ui, session: &SharedSession, f: &Footage) {
+    fn advance(&mut self, ui: &Ui, cx: &PanelContext<'_>, session: &SharedSession, f: &Footage) {
         let Some(play) = &self.playing else {
             return;
         };
@@ -449,6 +451,10 @@ impl FootagePanel {
                 self.stop(session);
                 return;
             }
+        }
+        let mut s = session.lock();
+        if s.resume_footage {
+            s.sound_footage(cx, &f.asset, t, range, play.repeat);
         }
         let rate = f.rate();
         self.time = rate.frame_to_time(rate.time_to_frame(t));
@@ -544,7 +550,7 @@ impl Panel for FootagePanel {
             self.marks = None;
         }
         if let Some(f) = &footage {
-            self.advance(ui, &session, f);
+            self.advance(ui, cx, &session, f);
         }
         let timed = footage.as_ref().is_some_and(Footage::timed);
         let bottom = BAR + if timed { RULER + EDIT } else { 0.0 };
