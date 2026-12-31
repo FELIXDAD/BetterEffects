@@ -2682,6 +2682,49 @@ fn select_all_in_effect_controls_selects_the_layers_effects() {
 }
 
 #[test]
+fn sweep_effect_switches_in_effect_controls() {
+    let mut fx = Fx::new();
+    let layer = fx.comp_with_layer();
+    let effects = ["ADBE Tint", "ADBE Fill", "ADBE Invert"].map(|name| fx.apply(&layer, name));
+    let mut panel = crate::EffectControlsPanel::default();
+    let kind = "effect_controls";
+    fx.frame(kind, &mut panel);
+    let (_, out) = fx.frame_with_input(kind, &mut panel, vec![]);
+    let slots: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r)
+                if r.rect.size() == vec2(14., 14.) && r.corner_radius == 2.0.into() =>
+            {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(slots.len(), 3);
+    let [press, release] = click(slots[0]);
+    for events in [
+        press,
+        vec![egui::Event::PointerMoved(slots[2])],
+        vec![egui::Event::PointerMoved(slots[0])],
+        release,
+    ] {
+        let (requests, _) = fx.frame_with_input(kind, &mut panel, events);
+        fx.exec_all(requests);
+    }
+    let read = |fx: &Fx| {
+        effects.each_ref().map(|e| {
+            bae_motion::query::static_value(&fx.stage.prim(e).unwrap(), "enabled")
+                != Some(Value::Bool(false))
+        })
+    };
+    assert_eq!(read(&fx), [false; 3]);
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(read(&fx), [true; 3]);
+}
+
+#[test]
 fn twirl_and_fx_switch_apply_to_every_selected_effect() {
     let mut fx = Fx::new();
     let layer = fx.comp_with_layer();
