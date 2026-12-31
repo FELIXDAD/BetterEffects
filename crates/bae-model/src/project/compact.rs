@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+static BACKUP_SUFFIX: std::sync::OnceLock<fn() -> &'static str> = std::sync::OnceLock::new();
 const MARKER: &str = "checkpoints/original";
 pub struct HistoryRewrite {
     path: PathBuf,
@@ -32,13 +33,21 @@ impl HistoryRewrite {
         })
     }
 
+    /// The shell supplies the current language; command-line use defaults to English.
+    pub fn set_backup_suffix(name: fn() -> &'static str) {
+        let _ = BACKUP_SUFFIX.set(name);
+    }
+
     /// The original copy has a name chosen here, never supplied by a project.
     pub fn backup(&self) -> PathBuf {
         let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
         let ext = self.path.extension().unwrap_or_default().to_string_lossy();
         let key = blake3::hash(self.id.as_bytes()).to_hex();
+        let suffix = BACKUP_SUFFIX
+            .get()
+            .map_or(" (before history cleanup)", |name| name());
         self.path
-            .with_file_name(format!("{stem}.before-history-{}.{ext}", &key[..12]))
+            .with_file_name(format!("{stem}{suffix}-{}.{ext}", &key[..12]))
     }
 
     /// Only remove our unmodified backup after a week, never a user edit.
@@ -50,17 +59,32 @@ impl HistoryRewrite {
         let Ok(m) = path.symlink_metadata() else {
             return;
         };
+        // Do not repeatedly hash a large backup that its owner edited.
+        static CHANGED: std::sync::Mutex<Vec<(PathBuf, Stamp)>> = std::sync::Mutex::new(Vec::new());
+        let stamp = Some((m.len(), m.modified().ok()));
         if m.is_file()
             && m.modified()
                 .ok()
                 .and_then(|t| t.elapsed().ok())
                 .is_some_and(|age| age >= Duration::from_secs(7 * 86400))
+            && !CHANGED
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(p, s)| p == &path && *s == stamp)
             && let Ok(mut f) = fs::File::open(&path)
             && let Ok(hash) = blake3::Hasher::new().update_reader(&mut f)
-            && hash.finalize().as_bytes() == expected.as_slice()
-            && container::stamp(&path) == Some((m.len(), m.modified().ok()))
+            && container::stamp(&path) == stamp
         {
-            let _ = fs::remove_file(path);
+            if hash.finalize().as_bytes() == expected.as_slice() {
+                let _ = fs::remove_file(path);
+            } else {
+                let mut changed = CHANGED.lock().unwrap();
+                if changed.len() >= 64 {
+                    changed.swap_remove(0);
+                }
+                changed.push((path, stamp));
+            }
         }
     }
 
@@ -166,7 +190,7 @@ impl HistoryRewrite {
             if let Some(copy) = &original {
                 // No replacement of an existing file, even following a crash
                 // between publishing the backup and committing the new zip.
-                if let Err(e) = fs::hard_link(copy, &backup) {
+                if let Err(e) = crate::durable::publish_new(copy, &backup) {
                     if e.kind() != io::ErrorKind::AlreadyExists {
                         return Err(io_err(&backup)(e));
                     }

@@ -689,6 +689,7 @@ impl Document {
     /// A new untitled project; changes are attributed to the local user. Every
     /// stage event is recorded in `history` (the History panel's data).
     pub fn new(history: Option<Arc<HistoryLog>>) -> Self {
+        bae_model::project::HistoryRewrite::set_backup_suffix(|| tr(" (before history cleanup)"));
         let project = Project::new();
         let mut doc = Document {
             activity: bae_sync::Activity::new(),
@@ -1355,7 +1356,10 @@ impl Document {
     /// Show a version read-only in place of the project.
     pub fn view_version(&mut self, id: &CheckpointId, name: &str) -> anyhow::Result<()> {
         let mut versions = self.versions.lock();
-        let view = versions.history.view(&self.project.stage, id)?;
+        let view = versions
+            .history
+            .view(&self.project.stage, id)
+            .map_err(|e| Self::local_version_error(e.into()))?;
         versions.viewing = Some(id.clone());
         self.viewing = Some(Viewing {
             name: name.to_owned(),
@@ -1495,7 +1499,18 @@ impl Document {
         let applied = self.apply_restore(&request, pending.version());
         // Held until applied: it holds what was made.
         drop(pending);
-        Some(applied)
+        Some(applied.map_err(Self::local_version_error))
+    }
+
+    fn local_version_error(error: anyhow::Error) -> anyhow::Error {
+        if matches!(
+            error.downcast_ref::<bae_sync::SyncError>(),
+            Some(bae_sync::SyncError::VersionNotAvailable(_))
+        ) {
+            anyhow::anyhow!("{}", tr("This version is not on this computer."))
+        } else {
+            error
+        }
     }
 
     fn apply_restore(
@@ -2031,7 +2046,7 @@ impl Document {
             place,
         } = opened.into();
         self.leave_saves();
-        self.stop_sharing();
+        self.close_project_links();
         // A package's own fonts win over installed ones (workstream 21).
         bae_text::add_project_fonts(fonts);
         self.aep = None;
@@ -2641,6 +2656,25 @@ impl Document {
         *self.local_events.lock().unwrap() = None;
     }
 
+    /// On replacement or exit, check even small savings after the link closes.
+    pub(crate) fn close_project_links(&mut self) {
+        if self.is_file()
+            && !self.read_only()
+            && self.unread.first().is_none()
+            && let Some(place) = self.project.location()
+            && self
+                .versions
+                .lock()
+                .history
+                .retention()
+                .and_then(|r| r.seconds())
+                .is_some()
+        {
+            self.closing.compact_after_close(place.to_owned());
+        }
+        self.stop_sharing();
+    }
+
     /// Not edited together any more. The last one to leave a project that is
     /// one file puts everyone's edits into the file (in the background, once
     /// our link let go; [`links`]).
@@ -2670,6 +2704,7 @@ impl Document {
     /// Close the link for a save that moves the project's folder: its edits
     /// go out first. The link comes back with [`Document::work_online`].
     fn close_link_to_move(&mut self) -> Option<bae_sync::Closing> {
+        self.record_readers(true, true);
         let sharing = self.sharing.as_mut()?;
         let connection = sharing.connection.take()?;
         sharing.online = false;
@@ -2693,6 +2728,7 @@ impl Document {
     /// only to be waited for: a NAS or hub that does not answer its close
     /// makes no question, and its failure is not told (#737 review I).
     fn close_link(&mut self, own: bool) -> Option<Vec<DocKey>> {
+        self.record_readers(true, true);
         // Every edit of ours reached the folder or hub (or none was made
         // since the project was opened as it is there): what the link still
         // counts as unsynced only means it has not heard from the remote
@@ -3080,7 +3116,7 @@ impl Document {
         if recovered && self.is_private() && self.project_changed() {
             self.notices.push(SharingNotice::Recovered);
         }
-        self.record_readers(first_came);
+        self.record_readers(first_came || outcome.presence_changed, false);
         self.follow_file(file);
         if let Some(why) = unshared {
             self.leave_unshared(&why);

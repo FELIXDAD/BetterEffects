@@ -253,7 +253,7 @@ mod tests {
     fn small_edits_to_large_states_share_unchanged_bytes() {
         let mut n = 197u64;
         let mut data = vec![0; 4 << 20];
-        for b in data.chunks_exact_mut(8) {
+        for b in data.as_chunks_mut::<8>().0 {
             n ^= n << 13;
             n ^= n >> 7;
             n ^= n << 17;

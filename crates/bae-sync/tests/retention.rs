@@ -321,3 +321,172 @@ fn over_limit_snapshot_keeps_full_history_and_the_selected_policy() {
     let outcome = compact_for_limit(&file, far, 1 << 20).unwrap();
     assert!(outcome.written && !outcome.too_large);
 }
+
+#[test]
+fn first_limit_counts_unseen_recent_editors_until_their_own_receipt() {
+    let owner = AuthorId::new("user:owner").unwrap();
+    let bob = AuthorId::new("user:bob").unwrap();
+    let former = AuthorId::new("user:former").unwrap();
+    let mut stage = Stage::new();
+    let mut h = History::new();
+    let now = 2_000_000_000;
+    for (who, name, days) in [
+        (&former, "Old", 31),
+        (&bob, "Away", 29),
+        (&owner, "Here", 0),
+    ] {
+        stage
+            .sublayers()
+            .next()
+            .unwrap()
+            .doc()
+            .set_next_commit_timestamp(now - days * 86400);
+        CommandRegistry::with_builtins()
+            .execute(
+                &mut stage,
+                who,
+                "prim.create",
+                json!({"path":format!("/{name}"),"prim_type":"Comp"}),
+            )
+            .unwrap();
+    }
+    h.set_name(&bob, Some("Bob")).unwrap();
+    h.set_retention_for(&owner, HistoryRetention::Day, &stage, now)
+        .unwrap();
+    let here = ProjectVersion::current(&stage);
+    assert_eq!(
+        h.blockers(&here),
+        vec![("user:bob".to_owned(), "Bob".to_owned())]
+    );
+    assert!(h.legacy_editor("user:bob"));
+    h.confirm_read(&bob, &ClientId::new("mobile").unwrap(), "Bob", &here)
+        .unwrap();
+    assert!(h.blockers(&here).is_empty());
+}
+
+#[test]
+fn copies_carry_checkpoints_after_the_source_is_gone() {
+    use bae_model::{BaezAsset, Project, WriteJob};
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("Source.bae");
+    let cmd = CommandRegistry::with_builtins();
+    let mut p = Project::new();
+    let mut h = History::new();
+    let a = AuthorId::system();
+    let mut cp = None;
+    for name in ["First", "Second", "Third"] {
+        cmd.execute(
+            &mut p.stage,
+            &a,
+            "prim.create",
+            json!({"path":format!("/{name}"),"prim_type":"Comp"}),
+        )
+        .unwrap();
+        if cp.is_none() {
+            cp = Some(
+                h.create_checkpoint(&bae_sync::Line::Main, &p.stage, &a, "V1", "")
+                    .unwrap(),
+            );
+        }
+    }
+    let cp = cp.unwrap();
+    h.set_retention(&a, HistoryRetention::Day).unwrap();
+    p.save_as(&src).unwrap();
+    h.save(&src).unwrap();
+    assert!(bae_sync::history::compact_file(&src, i64::MAX / 2).unwrap());
+    let mut p = Project::open(&src).unwrap();
+    let copy = d.path().join("Backup.bae");
+    let normal = d.path().join("Another.bae");
+    let package = d.path().join("WithFootage.baez");
+    p.contents()
+        .with_files_of(None)
+        .write(&copy, WriteJob::default())
+        .unwrap();
+    let image = d.path().join("image.bin");
+    std::fs::write(&image, b"test").unwrap();
+    p.write_baez(
+        &package,
+        &[BaezAsset {
+            name: "assets/image.bin".into(),
+            source: image,
+        }],
+    )
+    .unwrap();
+    p.save_as(&normal).unwrap();
+    std::fs::remove_file(src).unwrap();
+    let check = |s: &Stage, h: &History| {
+        let old = h.view(s, &cp.id).unwrap();
+        assert!(old.stage().has_prim(&"/First".parse().unwrap()));
+        assert!(!old.stage().has_prim(&"/Second".parse().unwrap()));
+    };
+    check(&p.stage, &h);
+    for f in [normal, copy, package] {
+        check(
+            &Project::open(&f).unwrap().stage,
+            &History::load(f).unwrap(),
+        );
+    }
+}
+
+#[test]
+fn interactive_save_avoids_small_cuts_and_ignores_close_throttle_on_exit() {
+    use bae_model::{Project, Value};
+    use bae_sync::history::{HUB_BASELINE, compact_file, compact_on_save};
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("Time.bae");
+    let a = AuthorId::system();
+    let mut p = Project::new();
+    let cmd = CommandRegistry::with_builtins();
+    cmd.execute(
+        &mut p.stage,
+        &a,
+        "prim.create",
+        json!({"path":"/One","prim_type":"Effect"}),
+    )
+    .unwrap();
+    let mut h = History::new();
+    h.set_retention(&a, HistoryRetention::Hour).unwrap();
+    let now = 2_000_000_000;
+    let set = |p: &mut Project, n: u8| {
+        p.stage
+            .sublayers()
+            .next()
+            .unwrap()
+            .doc()
+            .set_next_commit_timestamp(now - 7200 + i64::from(n));
+        let mut data = vec![0; 65536];
+        let mut x = u64::from(n);
+        for b in data.as_chunks_mut::<8>().0 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            b.copy_from_slice(&x.to_le_bytes());
+        }
+        cmd.execute(
+            &mut p.stage,
+            &a,
+            "attr.set",
+            json!({"path":"/One","attr":"state","value":Value::Bytes(data.into())}),
+        )
+        .unwrap();
+    };
+    set(&mut p, 1);
+    p.save_as(&file).unwrap();
+    h.save(&file).unwrap();
+    assert!(!compact_on_save(&file, now, HUB_BASELINE).unwrap().written);
+    for n in 2..12 {
+        set(&mut p, n);
+    }
+    p.save().unwrap();
+    assert!(compact_on_save(&file, now, HUB_BASELINE).unwrap().written);
+    for n in 12..20 {
+        set(&mut p, n);
+    }
+    p.save().unwrap();
+    assert!(
+        !compact_on_save(&file, now + 1799, HUB_BASELINE)
+            .unwrap()
+            .written
+    );
+    assert!(compact_file(&file, now + 1799).unwrap());
+}
