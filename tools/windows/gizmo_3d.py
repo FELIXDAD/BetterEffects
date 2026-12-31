@@ -6,6 +6,7 @@
 import os
 from pathlib import Path
 import sys
+import time
 
 from PIL import ImageGrab
 
@@ -48,8 +49,21 @@ def centre(rect):
             rows.append(((xs[0] + xs[-1] + 1) // 2, y))
     if len(rows) < 200:
         return None
-    return (rect[0] + rows[len(rows) // 2][0],
-            rect[1] + (rows[0][1] + rows[-1][1] + 1) // 2)
+    # The dotted outline can move the grey bounding box by a pixel.
+    # Refine it using the symmetric blue end cap in the front view.
+    cx = rows[len(rows) // 2][0]
+    cy = (rows[0][1] + rows[-1][1] + 1) // 2
+    tip = []
+    for y in range(cy - 10, cy + 10):
+        for x in range(cx - 10, cx + 10):
+            r, g, b = im.getpixel((x, y))
+            if b > 190 and b - max(r, g) > 55:
+                tip.append((x, y))
+    if not tip:
+        return None
+    xs, ys = zip(*tip)
+    return (rect[0] + (min(xs) + max(xs) + 1) // 2,
+            rect[1] + (min(ys) + max(ys) + 1) // 2)
 
 
 def exercise(d, out, baseline, turns):
@@ -66,7 +80,30 @@ def exercise(d, out, baseline, turns):
     def capture(name):
         d.hand.go((250, 300))
         d.settle()
-        ImageGrab.grab((x-220, y-160, x+220, y+160)).save(out / (name + ".png"))
+        # The software renderer may still be showing a previous frame after
+        # the property is committed. Check the card itself at two heights.
+        expected = {"front": (360, 360), "Y30": (314, 314), "Y80": (64, 64),
+                    "tilt": (207, 194), "camera": (324, 315)}[name]
+
+        def painted():
+            frame = ImageGrab.grab((x-220, y-160, x+220, y+160)).convert("RGB")
+            for row, width in zip((70, 250), expected):
+                xs = []
+                for col in range(frame.width):
+                    r, g, b = frame.getpixel((col, row))
+                    if 100 < r < 145 and abs(g-r) < 2 and abs(b-r) < 2:
+                        xs.append(col)
+                if not xs or abs(xs[-1] - xs[0] + 1 - width) > 12:
+                    return None
+            return frame
+
+        # Give the script presence cursor time to disappear.
+        time.sleep(7)
+        frame = until(painted, 40, None)
+        if frame is None:
+            failures.append(name)
+            frame = ImageGrab.grab((x-220, y-160, x+220, y+160))
+        frame.save(out / (name + ".png"))
 
     def read(attr):
         answer = result(d, CARD + f't.property("ADBE {attr}").value.join(",");')
@@ -77,8 +114,8 @@ def exercise(d, out, baseline, turns):
         assert answer == "updated", answer
         d.settle()
 
-    capture("front")
     failures = []
+    capture("front")
     for tool, start, delta, axis, expected in [
         ("V", (0, -30), (9, 7), 0, 8.4),
         ("W", (30, 0), (9, 7), 1, -10.8),
