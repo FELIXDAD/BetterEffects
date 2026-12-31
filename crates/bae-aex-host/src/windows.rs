@@ -228,9 +228,129 @@ impl Drop for Waits {
     }
 }
 
-#[cfg(windows)]
 fn changed() {
     if let Some(changed) = CHANGED.get() {
         changed();
     }
+}
+
+/// One progress dialog. Only its owner may update or dispose it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Progress {
+    /// Begin a command with the plug-in's title and optional cancel label.
+    Begin(u64, String, String, bool),
+    /// Work done, total work.
+    Tick(u64, i32, i32),
+    /// The plug-in has finished.
+    End(u64),
+}
+
+/// The most recently opened progress dialog still alive.
+#[derive(Clone, Debug)]
+pub struct Work {
+    /// Unique in the host, including across runner restarts.
+    pub id: u64,
+    /// Text provided by the plug-in.
+    pub title: String,
+    /// The plug-in may supply a localized button label.
+    pub cancel: String,
+    /// None while there is no fixed total.
+    pub percent: Option<u8>,
+    /// The user cancelled, but the plug-in is still cleaning up.
+    pub cancelled: bool,
+    owner: (u32, u64),
+    endless: bool,
+}
+
+static WORK: Mutex<Vec<Work>> = Mutex::new(Vec::new());
+
+/// The dialog on top.
+pub fn work() -> Option<Work> {
+    lock(&WORK).last().cloned()
+}
+
+/// A stale click must never cancel the next job.
+pub fn cancel(id: u64) {
+    if let Some(top) = lock(&WORK).last_mut().filter(|w| w.id == id) {
+        top.cancelled = true;
+    }
+    changed();
+}
+
+pub(crate) fn finished(pid: u32) {
+    let mut list = lock(&WORK);
+    let n = list.len();
+    list.retain(|w| w.owner.0 != pid);
+    if n != list.len() {
+        drop(list);
+        changed();
+    }
+}
+
+pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
+    use crate::general::Answer;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut list = lock(&WORK);
+    match op {
+        Progress::Begin(key, title, cancel, endless) => list.push(Work {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            title,
+            cancel,
+            percent: (!endless).then_some(0),
+            cancelled: false,
+            owner: (pid, key),
+            endless,
+        }),
+        Progress::Tick(key, done, total) => {
+            let Some(work) = list.iter_mut().find(|w| w.owner == (pid, key)) else {
+                return Answer::Noted;
+            };
+            if work.cancelled {
+                return Answer::Cancelled;
+            }
+            let percent = (!work.endless && total > 0)
+                .then(|| (i64::from(done.clamp(0, total)) * 100 / i64::from(total)) as u8);
+            if percent == work.percent {
+                return Answer::Noted;
+            }
+            work.percent = percent;
+        }
+        Progress::End(key) => list.retain(|w| w.owner != (pid, key)),
+    }
+    drop(list);
+    changed();
+    Answer::Noted
+}
+
+#[test]
+fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
+    use crate::general::Answer;
+    let begin = |pid| {
+        update(
+            pid,
+            Progress::Begin(1, "Analysis".into(), String::new(), false),
+        )
+    };
+    let tick = |pid| update(pid, Progress::Tick(1, 5, 10));
+    assert_eq!(begin(41), Answer::Noted);
+    assert_eq!(tick(41), Answer::Noted);
+    let first = work().unwrap();
+    assert_eq!(first.percent, Some(50));
+    assert_eq!(begin(42), Answer::Noted);
+    let top = work().unwrap();
+    cancel(first.id);
+    assert_eq!(tick(42), Answer::Noted);
+    cancel(top.id);
+    assert_eq!(tick(42), Answer::Cancelled);
+    assert_eq!(update(42, Progress::End(1)), Answer::Noted);
+    assert_eq!(work().unwrap().id, first.id);
+    assert_eq!(tick(41), Answer::Noted);
+    assert_eq!(begin(42), Answer::Noted);
+    cancel(top.id);
+    assert_eq!(tick(42), Answer::Noted);
+    finished(42);
+    assert_eq!(work().unwrap().id, first.id);
+    update(41, Progress::End(1));
+    assert!(work().is_none());
 }

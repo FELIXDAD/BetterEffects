@@ -43,6 +43,38 @@ fn draw(runner: &mut Runner, input: &[u8]) -> Result<Vec<u8>, RunnerError> {
     draw_in(runner, input, &values, &[], &FrameContext::default())
 }
 
+#[test]
+fn cancelling_an_analysis_leaves_no_window_and_the_next_frame_works() {
+    use bae_aex_host::windows;
+    use std::time::{Duration, Instant};
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "window_answers", false);
+    let mut runner = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    runner.load(&plugin, 0).unwrap();
+    let pid = runner.pid();
+    let input: Vec<u8> = (0..=255).collect();
+    let draw = |runner: &mut Runner| draw_in(runner, &input, &[], &[], &FrameContext::default());
+    let click = std::thread::spawn(|| {
+        let start = Instant::now();
+        loop {
+            if let Some(task) = windows::work()
+                && task.title == "Analysis"
+                && task.percent == Some(50)
+            {
+                windows::cancel(task.id);
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    assert_eq!(draw(&mut runner).unwrap(), input);
+    click.join().unwrap();
+    assert!(windows::work().is_none());
+    assert_eq!(draw(&mut runner).unwrap(), input);
+    assert_eq!(runner.pid(), pid);
+}
+
 /// [`draw`] with `values`, in a comp of `layers`.
 fn draw_in(
     runner: &mut Runner,

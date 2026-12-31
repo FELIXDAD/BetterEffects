@@ -1654,6 +1654,11 @@ impl Shell {
                     self.workspace.alert(PendingAlert::new(alert));
                 }
             }
+            crate::plugin_waits::CANCEL => {
+                if let Some(id) = inv.params.get("task").and_then(|p| p.as_u64()) {
+                    bae_aex::windows::cancel(id);
+                }
+            }
             crate::plugin_waits::SHOW => {
                 if let Some(plugin) = inv.params.get("plugin").and_then(|p| p.as_str()) {
                     bae_aex::windows::show(std::path::Path::new(plugin));
@@ -3404,7 +3409,16 @@ impl Shell {
             .dismissed_plugin_waits
             .first(&waiting)
             .map(crate::plugin_waits::notice_with_dismiss);
-        if view.status.say_waiting(waits) {
+        if waits.is_none()
+            && let Some(task) = bae_aex::windows::work()
+        {
+            if view.status.is_free() {
+                crate::plugin_waits::progress(&mut view.status, task);
+            } else {
+                view.egui_ctx
+                    .request_repaint_after(Duration::from_millis(250));
+            }
+        } else if view.status.say_waiting(waits) {
             // (When the other notice goes nothing else may have BAE draw again.)
             (view.egui_ctx).request_repaint_after(Duration::from_millis(250));
         }

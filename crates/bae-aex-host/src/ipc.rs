@@ -2228,7 +2228,7 @@ impl Runner {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
-        let mut set: Vec<(&str, &str)> = Vec::new();
+        let mut set = vec![("BAE_AEX_PROGRESS", "1")];
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
         }
@@ -2640,6 +2640,7 @@ impl Runner {
 
     fn stop(&mut self, why: String) -> RunnerError {
         self.alive = false;
+        crate::windows::finished(self.pid());
         self.windows = Default::default();
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -2777,6 +2778,11 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if let Asked::Progress(progress) = question {
+            let reply = crate::windows::update(self.pid(), progress);
+            self.send(&Request::Answer(reply))?;
+            return Ok(None);
+        }
         self.starting = None;
         let answer = match General::installed() {
             Some(general) => general.answer(&question),
@@ -3226,6 +3232,7 @@ const SETDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl Drop for Runner {
     fn drop(&mut self) {
+        crate::windows::finished(self.pid());
         // The end of its input: the runner sets the plug-in down and exits.
         drop(self.stdin.take());
         if self.alive {

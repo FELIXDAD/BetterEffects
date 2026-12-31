@@ -139,6 +139,16 @@ fn ask(question: Question) -> Option<Answer> {
     }
 }
 
+/// Only a host that advertises progress understands this question.
+pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_PROGRESS").is_some()) {
+        crate::gaps::not_yet("progress windows");
+        return false;
+    }
+    matches!(ask(Question::Progress(op)), Some(Answer::Cancelled))
+}
+
 /// Every effect BAE has: match name, name and category, and whether it is its own.
 pub(crate) fn effects() -> Vec<([String; 3], bool)> {
     let chinese = crate::aegp::is_chinese();
