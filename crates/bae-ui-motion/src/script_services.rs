@@ -40,32 +40,32 @@ fn label_preference(desktop: &Desktop, section: &str, key: &str, args: &Value) -
     if !(1..=16).contains(&index) || suffix != index.to_string() {
         return None;
     }
-    // Omitted, or PREF_Type_MACHINE_INDEPENDENT.
-    if !args["file"].is_null() && args["file"] != 1 {
+    // Only explicit PREF_Type_MACHINE_INDEPENDENT sees this file.
+    if args["file"] != 1 {
         return Some(Value::Null);
     }
     let store = desktop.0.prefs.lock().unwrap().upgrade()?;
-    Some(label_value(
-        &store.current(),
-        index,
-        color,
-        args["asLong"] == true,
-    ))
+    let prefs = store.current();
+    if args["asLong"] == true {
+        // AE 26.2.1 en_US returns zero for all 48 entries. Do not reproduce
+        // the sporadic conversion errors of the zh_CN build.
+        return Some(json!(0));
+    }
+    if color {
+        let [r, g, b] = prefs.label_color(index);
+        Some(pref_string(&[0xff, r, g, b]))
+    } else {
+        // BAE keeps one UTF-8 name, not a second legacy-encoded copy.
+        Some(pref_string(
+            bae_ui::settings::label_name(&prefs, index).as_bytes(),
+        ))
+    }
 }
 
-/// Provisional until the ExtendScript readback measurement. The on-disk color
-/// is four bytes (opaque ARGB), not the hex text used by the preferences UI.
-fn label_value(prefs: &bae_prefs::Preferences, index: usize, color: bool, as_long: bool) -> Value {
-    if !color {
-        return Value::String(bae_ui::settings::label_name(prefs, index));
-    }
-    let [r, g, b] = prefs.label_color(index);
-    let bytes = [0xff, r, g, b];
-    if as_long {
-        Value::from(i32::from_be_bytes(bytes))
-    } else {
-        Value::String(bytes.into_iter().map(char::from).collect())
-    }
+/// getPrefAsString decodes the complete value as UTF-8. Invalid bytes
+/// (including the leading FF of an opaque color) give a present empty value.
+fn pref_string(bytes: &[u8]) -> Value {
+    Value::from(std::str::from_utf8(bytes).unwrap_or_default())
 }
 
 /// `app.settings` limits: one value, and all sections, keys and values
@@ -1571,38 +1571,52 @@ mod file_tests {
     }
 
     #[test]
+    fn label_strings_decode_all_bytes_or_none() {
+        for bytes in [&[65, 128, 66][..], &[65, 255, 66], &[255, 0, 128, 255]] {
+            assert_eq!(pref_string(bytes), "");
+        }
+        assert_eq!(pref_string("A\0蓝".as_bytes()), "A\0蓝");
+    }
+
+    #[test]
     fn script_labels_follow_live_preferences_but_not_private_settings() {
         let (d, store) = desktop(false);
         let source = r#"
             var p = app.preferences, s = "Label Preference Color Section 5", k = "Label Color ID 2 # ";
-            var t = "Label Preference Text Section ", n = "Label Text ID 2 # 16";
+            var t = "Label Preference Text Section ", n = "Label Text ID 2 # ";
             var file = PREFType.PREF_Type_MACHINE_INDEPENDENT;
-            var c = p.getPrefAsString(s, k + 1, file), bytes = [];
-            for (var i = 0; i < c.length; i++) bytes.push(c.charCodeAt(i));
-            [bytes.join(","), p.getPrefAsLong(s,k+1) >>> 0,
-             p.getPrefAsString(t+7,n,file), p.getPrefAsString(t+5,n),
-             p.havePref(s,k+16), p.havePref(s,k+0), p.havePref(s,k+17),
-             p.havePref(s,k+"01"), p.havePref(s,k+1,PREFType.PREF_Type_MACHINE_SPECIFIC),
-             app.settings.haveSetting("Preferences/"+s,k+1)].join("|")
+            function missing(section, key, group) {
+                if (p.havePref(section, key, group)) throw Error("unexpected " + key);
+                try { p.getPrefAsString(section, key, group); } catch (e) {
+                    try { p.getPrefAsLong(section, key, group); } catch (e2) { return; }
+                }
+                throw Error("expected a missing preference");
+            }
+            for (var i = 1; i <= 16; ++i) {
+                var entries = [[s,k+i],[t+5,n+i],[t+7,n+i]];
+                for (var j = 0; j < entries.length; ++j) {
+                    var a = entries[j][0], b = entries[j][1];
+                    missing(a,b);
+                    missing(a,b,PREFType.PREF_Type_MACHINE_SPECIFIC);
+                    if (!p.havePref(a,b,file) || p.getPrefAsLong(a,b,file) !== 0 ||
+                        typeof p.getPrefAsString(a,b,file) !== "string") throw Error(b);
+                }
+                if (p.getPrefAsString(s,k+i,file) !== "") throw Error(k+i);
+            }
+            missing(s,k+0,file); missing(s,k+17,file); missing(s,k+"01",file);
+            if (app.settings.haveSetting("Preferences/"+s,k+1)) throw Error("private settings");
+            p.getPrefAsString(t+7,n+16,file)
         "#;
         let prefs = store.current();
-        let name = bae_ui::settings::label_name(&prefs, 16);
-        let flags = "true|false|false|false|false|false";
         assert_eq!(
             says(d.clone(), source),
-            format!("255,181,56,56|{}|{name}|{name}|{flags}", 0xffb53838_u32)
+            bae_ui::settings::label_name(&prefs, 16)
         );
         let mut changed = (*prefs).clone();
         changed.set("labels.label_color_1", "#0080ff");
         changed.set("labels.label_name_16", "Custom 16");
         store.set(changed).unwrap();
-        assert_eq!(
-            says(d, source),
-            format!(
-                "255,0,128,255|{}|Custom 16|Custom 16|{flags}",
-                0xff0080ff_u32
-            )
-        );
+        assert_eq!(says(d, source), "Custom 16");
     }
 
     #[test]
