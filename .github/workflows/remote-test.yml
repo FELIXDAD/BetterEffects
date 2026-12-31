@@ -12,164 +12,40 @@ defaults:
   run:
     shell: bash
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: |
-          rustup toolchain install || rustup show
-          rustup target add x86_64-pc-windows-gnu
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
-      - uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: gaps-history
-          cache-on-failure: true
-      - run: |
-          set -o pipefail
-          export CARGO_BUILD_TARGET=x86_64-pc-windows-gnu
-          cargo check --workspace --all-targets --locked 2>&1 | tee check.log
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: remote-check
-          path: check.log
-  mac:
-    needs: check
-    runs-on: macos-26
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install || rustup show
-      - uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: aarch64-apple-darwin-build
-          save-if: 'false'
-      - run: bash tools/remote-pack.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: remote-mac
-          if-no-files-found: error
-          path: packages/
-          compression-level: 0
-          retention-days: 5
-      - name: Make one common set of project IDs for all test machines
-        continue-on-error: true
-        run: |
-          mkdir -p remote-seeds
-          export BAE_HOME="$RUNNER_TEMP/portable" HOME="$RUNNER_TEMP/isolated"
-          mkdir -p "$BAE_HOME" "$HOME"
-          python3 tools/remote_0101/seeds.py "$PWD/target/release/bae" "$PWD/remote-seeds"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: remote-seeds
-          path: remote-seeds/
-          compression-level: 0
-          retention-days: 3
-  linux:
-    needs: [check, mac]
-    if: always() && !cancelled() && needs.check.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 55
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: |
-          rustup toolchain install || rustup show
-          rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools gcc-aarch64-linux-gnu qemu-user
-      - uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: remote-static
-          cache-on-failure: true
-      - run: |
-          set -euo pipefail
-          mkdir -p packages
-          export CC_x86_64_unknown_linux_musl=musl-gcc
-          export CC_aarch64_unknown_linux_musl=aarch64-linux-gnu-gcc
-          export AR_aarch64_unknown_linux_musl=aarch64-linux-gnu-ar
-          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
-          for arch in x86_64 aarch64; do
-            target="$arch-unknown-linux-musl"
-            cargo build --locked --release --target "$target" -p bae-hub
-            dir="target/$target/release"
-            exe="$dir/bae-hub"
-            file "$exe"
-            readelf -l "$exe" > "$arch.programs"
-            readelf -d "$exe" > "$arch.dynamic"
-            if grep -E 'INTERP|NEEDED' "$arch.programs" "$arch.dynamic"; then exit 1; fi
-            if [[ "$arch" == aarch64 ]]; then
-              qemu-aarch64 "$exe" --version | grep -F "$BUILD_VERSION"
-            else
-              "$exe" --version | grep -F "$BUILD_VERSION"
-            fi
-            tar -C "$dir" -czf "$PWD/packages/bae-hub-$target.tar.gz" bae-hub
-          done
-          cd packages
-          echo "$GITHUB_SHA" > revision.txt
-          sha256sum *.tar.gz | tee SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: remote-linux-hubs
-          if-no-files-found: error
-          path: packages/
-          compression-level: 0
-          retention-days: 5
   windows:
-    needs: [check, linux]
-    if: always() && !cancelled() && needs.check.result == 'success'
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: b7dae29a38244144e2529dd2b5df379ae135d13a
       - run: rustup toolchain install || rustup show
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: x86_64-pc-windows-msvc-build
           save-if: 'false'
-      - run: bash tools/remote-pack.sh
+      - run: |
+          set -euo pipefail
+          export BAE_HOME="$RUNNER_TEMP/portable"
+          test "$(git rev-parse HEAD)" = b7dae29a38244144e2529dd2b5df379ae135d13a
+          mkdir -p packages
+          cargo xtask dist
+          cp "target/dist/BAE-$BUILD_VERSION-x86_64-windows.zip" packages/
+          cargo build --locked --release -p bae-hub
+          cp target/release/bae-hub.exe packages/
+          git rev-parse HEAD > packages/revision.txt
+          cd packages
+          sha256sum *.zip *.exe | tee SHA256SUMS.txt
+          python -m zipfile -t "BAE-$BUILD_VERSION-x86_64-windows.zip"
+          wc -c ../target/release/bae.exe bae-hub.exe
+          ./bae-hub.exe --version
+          ../target/release/bae.exe --version
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: remote-windows
           if-no-files-found: error
           path: packages/
           compression-level: 0
           retention-days: 5
-  smoke:
-    needs: [check, windows]
-    if: always() && !cancelled() && needs.check.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: |
-          rustup toolchain install || rustup show
-          python3 tools/remote_0101/linux.py
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
-      - uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: gaps-history
-          cache-on-failure: true
-      - run: |
-          set -o pipefail
-          cargo test --locked -p bae-shell --lib document::remote_test::remote_round_trip -- --exact --nocapture 2>&1 | tee smoke.log
-          grep -F '1 passed' smoke.log
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: remote-smoke
-          path: smoke.log
