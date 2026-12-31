@@ -1,0 +1,182 @@
+---
+name: train 388
+permissions:
+  contents: read
+concurrency:
+  group: train-388
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  BAE_BUILD_SHA: 499b206e4981ffc4ee6893d89bcbec63364acf84
+defaults:
+  run:
+    shell: bash
+jobs:
+  part:
+    name: "${{ matrix.part }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: linux
+          os: ubuntu-latest
+          target: x86_64-unknown-linux-gnu
+          ref: 499b206e4981ffc4ee6893d89bcbec63364acf84
+        - part: win-b
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          ref: 499b206e4981ffc4ee6893d89bcbec63364acf84
+        - part: mac-package
+          os: macos-15
+          target: aarch64-apple-darwin
+          ref: 499b206e4981ffc4ee6893d89bcbec63364acf84
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ matrix.ref }}"
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup toolchain install || rustup show)
+    - if: matrix.part == 'linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: "${{ matrix.target }}-build"
+        save-if: false
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: bash "$RUNNER_TEMP/kit/train.sh" ${{ matrix.part }}
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |-
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 7
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: |-
+          target/dist/*.zip
+          target/dist/*.dmg
+          size-report.json
+        if-no-files-found: error
+        retention-days: 14
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-${{ matrix.target }}
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 14
+  pack:
+    name: "${{ matrix.part }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: win-package
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          ref: 499b206e4981ffc4ee6893d89bcbec63364acf84
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ matrix.ref }}"
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup toolchain install || rustup show)
+    - if: matrix.part == 'linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: "${{ matrix.target }}-build"
+        save-if: false
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: Request a link map for bae.exe
+      run: |
+        python - <<'PY'
+        from pathlib import Path
+        script=Path("apps/bae/build.rs")
+        data=script.read_bytes()
+        where=b'if target_os == "windows" && target_env == "msvc" {'
+        assert data.count(where)==1
+        script.write_bytes(data.replace(where,where+b'\n        println!("cargo:rustc-link-arg-bin=bae=/MAP:{}", manifest.join("../../bae.map").display());'))
+        PY
+        git rev-parse HEAD > revision.txt
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: bash "$RUNNER_TEMP/kit/train.sh" ${{ matrix.part }}
+    - name: Check link map
+      if: always()
+      run: |
+        git restore --worktree -- apps/bae/build.rs
+        test -s bae.map && test -s size-report.json && test "$(cat revision.txt)" = "$BAE_BUILD_SHA"
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |-
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 7
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: |-
+          target/dist/*.zip
+          target/dist/*.dmg
+          size-report.json
+        if-no-files-found: error
+        retention-days: 14
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-${{ matrix.target }}
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 14
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-map-x86_64-pc-windows-msvc
+        path: |-
+          bae.map
+          revision.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 7
+'on':
+  push:
+    branches:
+    - tmp/train-388

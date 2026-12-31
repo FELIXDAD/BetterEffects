@@ -1,0 +1,20 @@
+# limit 2400
+l | -p bae-model
+l | -p bae-anim
+l | -p bae-motion
+l | -p bae-script
+l | -p bae-extendscript
+l | -p bae-interop-ae
+l | -p bae-cep
+l | -p bae-catalog
+l | -p bae-update -p bae-delta
+l | -p bae-host
+l | -p bae-agent
+l | -p bae-package
+l | -p bae-prefs -p bae-i18n -p bae-actions -p bae-app
+l | -p bae-plugin
+l | -p bae-ui-motion --lib -- project_time_style_distinguishes_positions_from_durations separated_position_drag_inserts_the_missing_axis_only_for_a_single_point anchor_path_drag_in_layer_view_only_changes_the_second_anchor_key external_png_dropped_on_empty_viewer_creates_a_comp_in_one_step project_image_dropped_on_empty_viewer_opens_a_matching_comp time_navigator_only_shows_resize_arrows_on_the_caps layer_marquee_scrolls_in_both_directions_and_keeps_offscreen_rows
+l | -p bae-text --test layout -- paragraph_direction_moves_punctuation_without_reversing_digits
+l | -p bae-ui-motion --lib -- mouse_keys_contribute_rows_until_the_last_key_is_released graph_key_exposes_its_property_and_keeps_the_clicked_layer
+b | -p bae-cep --lib -- bootstrap_and_calls_are_javascript_strings
+b | -p bae-ui-motion --lib -- external_png_dropped_on_empty_viewer_creates_a_comp_in_one_step project_image_dropped_on_empty_viewer_opens_a_matching_comp
