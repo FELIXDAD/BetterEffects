@@ -487,6 +487,8 @@ pub mod keys {
     pub const DISK_LIMIT_GB: &str = "disk.max_disk_cache_size_gb";
     pub const RAM_RESERVED_GB: &str = "memory_cpu.ram_reserved_for_other_apps_gb";
     pub const LEVELS_OF_UNDO: &str = "general.levels_of_undo";
+    /// Local release preferred for scripts, presets and otherwise equal effects.
+    pub const AE_VERSION: &str = "folders.ae_version";
     /// BAE: more folders with plug-ins and scripts, one on each line.
     pub const ADDED_FOLDERS: &str = "folders.added";
     /// Home offers to import After Effects' settings (no control).

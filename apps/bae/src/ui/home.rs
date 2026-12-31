@@ -78,6 +78,41 @@ pub(super) fn rows(list: Vec<RecentProject>) -> Vec<Row> {
         .collect()
 }
 
+pub(super) enum Offer {
+    One(String),
+    Several(String),
+}
+
+pub(super) fn versions(names: Vec<String>) -> Option<Offer> {
+    match names.as_slice() {
+        [] => None,
+        [one] => Some(Offer::One(one.clone())),
+        _ => {
+            let mut releases: Vec<_> = names
+                .iter()
+                .map(|name| {
+                    let name = name.trim_start_matches("After Effects ");
+                    name.split(" (").next().unwrap_or(name)
+                })
+                .collect();
+            releases.sort_unstable();
+            releases.dedup();
+            let list = if releases.len() == 1 {
+                names
+                    .iter()
+                    .map(|n| n.trim_start_matches("After Effects "))
+                    .collect::<Vec<_>>()
+                    .join(tr(", "))
+            } else {
+                releases.join(tr(", "))
+            };
+            Some(Offer::Several(
+                tr("Import from After Effects (found {versions})...").replace("{versions}", &list),
+            ))
+        }
+    }
+}
+
 /// Draws Home over `area` (the window below its title bar); `now` is the
 /// time in seconds since 1970 (for "2 hours ago"); `ae`: the After Effects whose
 /// settings are offered for import.
@@ -86,7 +121,7 @@ pub(super) fn show(
     area: Rect,
     recent: &[Row],
     now: u64,
-    ae: Option<&str>,
+    ae: Option<&Offer>,
 ) -> Option<Choice> {
     let mut choice = None;
     egui::Area::new(egui::Id::new("bae-home"))
@@ -105,7 +140,13 @@ pub(super) fn show(
     choice
 }
 
-fn contents(ui: &egui::Ui, r: Rect, recent: &[Row], now: u64, ae: Option<&str>) -> Option<Choice> {
+fn contents(
+    ui: &egui::Ui,
+    r: Rect,
+    recent: &[Row],
+    now: u64,
+    ae: Option<&Offer>,
+) -> Option<Choice> {
     let mut choice = None;
     let p = ui.painter().clone();
     p.rect_filled(r, 0.0, BG);
@@ -213,7 +254,7 @@ fn contents(ui: &egui::Ui, r: Rect, recent: &[Row], now: u64, ae: Option<&str>) 
 }
 
 /// The line that offers to import the settings of `ae`, until it is closed.
-fn offer(ui: &egui::Ui, r: Rect, ae: &str) -> Option<Choice> {
+fn offer(ui: &egui::Ui, r: Rect, ae: &Offer) -> Option<Choice> {
     let p = ui.painter();
     let border = Stroke::new(1.0, DIVIDER);
     p.rect(r, 4.0, CARD, border, egui::StrokeKind::Inside);
@@ -223,7 +264,10 @@ fn offer(ui: &egui::Ui, r: Rect, ae: &str) -> Option<Choice> {
     closed.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
     let ink = if closed.hovered() { TEXT } else { TEXT_DIM };
     bae_ui::widgets::paint_cross(p, close.shrink(5.0), ink);
-    let label = tr("Import from After Effects...");
+    let label = match ae {
+        Offer::One(_) => tr("Import from After Effects..."),
+        Offer::Several(label) => label,
+    };
     let width = text_width(ui, label, 13.0) + 8.0;
     let link = Rect::from_min_max(
         pos2(close.left() - 10.0 - width, r.top()),
@@ -236,20 +280,22 @@ fn offer(ui: &egui::Ui, r: Rect, ae: &str) -> Option<Choice> {
         false => bae_ui::theme::color::ACCENT,
     };
     bold(p, link.center(), Align2::CENTER_CENTER, label, 13.0, ink);
-    let text = tr(
-        "{name} is on this computer. Its preferences, keyboard shortcuts and workspaces can be taken over.",
-    );
-    let text = text.replace("{name}", ae);
-    let font = FontId::proportional(13.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), font, ART);
-    let room = link.left() - r.left() - 24.0;
-    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
-    let galley = p.layout_job(job);
-    let at = pos2(r.left() + 14.0, r.center().y - galley.size().y / 2.0);
-    let place = Rect::from_min_size(at, galley.size());
-    p.galley(at, galley, ART);
-    let said = ui.interact(place, ui.id().with("ae-offer-text"), Sense::hover());
-    said.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
+    if let Offer::One(ae) = ae {
+        let text = tr(
+            "{name} is on this computer. Its preferences, keyboard shortcuts and workspaces can be taken over.",
+        );
+        let text = text.replace("{name}", ae);
+        let font = FontId::proportional(13.0);
+        let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), font, ART);
+        let room = link.left() - r.left() - 24.0;
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let galley = p.layout_job(job);
+        let at = pos2(r.left() + 14.0, r.center().y - galley.size().y / 2.0);
+        let place = Rect::from_min_size(at, galley.size());
+        p.galley(at, galley, ART);
+        let said = ui.interact(place, ui.id().with("ae-offer-text"), Sense::hover());
+        said.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
+    }
     if asked
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
@@ -526,6 +572,17 @@ fn size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choose_ae_version_lists_each_year_on_home() {
+        let one = "After Effects 2026 (26.2)".to_owned();
+        assert!(matches!(versions(vec![one.clone()]), Some(Offer::One(_))));
+        let Some(Offer::Several(text)) = versions(vec![one, "After Effects 2025 (25.6)".into()])
+        else {
+            panic!("expected both releases")
+        };
+        assert!(text.contains("2025, 2026"));
+    }
 
     #[test]
     fn dates_and_ages() {
