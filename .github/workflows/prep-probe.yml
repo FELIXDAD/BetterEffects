@@ -1,0 +1,46 @@
+name: Measure history warmup separately after writing the compacted log
+on:
+  push:
+    branches: ['tmp/feedback-merge-prep-017*']
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 9
+      - run: |
+          mkdir -p "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/sync-build" >> "$GITHUB_ENV"
+      - name: Time the compressed table on the previous code
+        run: |
+          git restore --source HEAD~2 vendor/loro-internal/src/history_cache.rs vendor/loro-internal/src/oplog/change_store.rs crates/bae-model/src/sublayer.rs crates/bae-model/tests/merge_ahead.rs
+          python3 -c 'from pathlib import Path; p=Path("vendor/loro-internal/src/oplog/change_store.rs"); s=p.read_text(); a="if from.is_none() {\n            self.ensure_block_loaded_in_range(Bound::Unbounded, Bound::Unbounded);"; assert s.count(a)==1; p.write_text(s.replace(a,"let now=std::time::Instant::now(); "+a+" eprintln!(\"SCAN {:?}\",now.elapsed());"))'
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-model --test prep_probe -- --nocapture
+      - name: Check immediate and reopened readers during merge preparation
+        if: "!cancelled()"
+        run: |
+          git restore vendor/loro-internal/src/history_cache.rs vendor/loro-internal/src/oplog/change_store.rs crates/bae-model/src/sublayer.rs crates/bae-model/tests/merge_ahead.rs
+          sed -i 's|// PREFETCH|let store = d.inner().oplog().lock().change_store().clone(); store.prefetch_merge_blocks();|' crates/bae-model/tests/prep_probe.rs
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-model --test prep_probe --test merge_ahead --no-fail-fast -- --nocapture
+      - name: Check model
+        if: "!cancelled()"
+        run: |
+          git restore vendor/loro-internal/src/history_cache.rs vendor/loro-internal/src/oplog/change_store.rs crates/bae-model/src/sublayer.rs crates/bae-model/tests/merge_ahead.rs
+          rm crates/bae-model/tests/prep_probe.rs
+          cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-model --all-targets -- -D warnings
