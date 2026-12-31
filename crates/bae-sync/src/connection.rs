@@ -180,7 +180,7 @@ impl Default for Backoff {
     fn default() -> Self {
         Backoff {
             first: Duration::from_millis(500),
-            max: Duration::from_secs(30),
+            max: Duration::from_secs(8),
             jitter: 0.25,
             stable_after: Duration::from_secs(10),
             failed_retry: Some(Duration::from_secs(60)),
@@ -3504,7 +3504,7 @@ mod tests {
     fn backoff_doubles_up_to_the_cap() {
         let b = Backoff::default();
         let d: Vec<u128> = (0..9).map(|n| b.delay(n).as_millis()).collect();
-        assert_eq!(d, [500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+        assert_eq!(d, [500, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000]);
         assert_eq!(b.delay(u32::MAX), b.max);
     }
 
