@@ -1,0 +1,178 @@
+name: Project history checks
+on:
+  push:
+    branches: ['tmp/history-ui-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  CARGO_BUILD_JOBS: '4'
+  BAE_HOME: ${{ github.workspace }}/.bae-test
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libfontconfig1-dev libudev-dev libxkbcommon-dev libwayland-dev pkg-config fonts-noto-cjk mesa-vulkan-drivers
+          mkdir -p "$BAE_HOME" "$RUNNER_TEMP/desktop"
+          chmod 700 "$RUNNER_TEMP/desktop"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/desktop" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: shell-linux
+          save-if: false
+      - name: Gate unavailable OS panels on the Linux workbench runner only
+        run: |
+          sed -i '/^\[dependencies\]$/a libc.workspace = true' crates/bae-shell/Cargo.toml
+          cd apps/bae/src/shell
+          sed -i -e '/^    use muda::ContextMenu as _;$/d' -e 's/{HasWindowHandle, RawWindowHandle}/HasWindowHandle/' native_menus.rs
+          sed -i '/^mod caps_lock;$/d; s/^mod cep_cut;$/mod cep_cut;\nmod caps_lock;/' mod.rs
+          echo 'pub(crate) fn in_a_window() -> Option<()> { unreachable!("native dialog") }' >> dialogs.rs
+          cat >> mod.rs <<'RUST'
+          #[cfg(target_os = "linux")]
+          mod rfd {
+              use std::path::PathBuf;
+              pub enum MessageLevel { Error }
+              pub struct MessageDialog;
+              impl MessageDialog {
+                  pub fn new() -> Self { panic!("native messages are unavailable in the Linux harness") }
+                  pub fn set_title(self, _: impl AsRef<str>) -> Self { self }
+                  pub fn set_description(self, _: impl AsRef<str>) -> Self { self }
+                  pub fn set_level(self, _: MessageLevel) -> Self { self }
+                  pub fn show(self) { unreachable!() }
+              }
+              pub struct FileDialog;
+              impl FileDialog {
+                  pub fn new() -> Self { panic!("native dialogs are unavailable in the Linux harness") }
+                  pub fn set_parent<T>(self, _: &T) -> Self { self }
+                  pub fn set_directory(self, _: &std::path::Path) -> Self { self }
+                  pub fn set_file_name(self, _: String) -> Self { self }
+                  pub fn add_filter(self, _: &str, _: &[&str]) -> Self { self }
+                  pub fn pick_folder(self) -> Option<PathBuf> { unreachable!() }
+                  pub fn pick_file(self) -> Option<PathBuf> { unreachable!() }
+                  pub fn save_file(self) -> Option<PathBuf> { unreachable!() }
+              }
+          }
+          RUST
+      - name: Enable the existing desktop test harness renderer for this run
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          sed -i -e 's/^egui_kittest.workspace = true/egui_kittest = { workspace = true, features = ["wgpu"] }/' crates/bae-shell/Cargo.toml
+          sed -i -e '/^wgpu = /s/"metal", "dx12"/"metal", "dx12", "vulkan"/' Cargo.toml
+          sed -i '/^\[profile.dev.package."\*"\]$/,/^$/s/^opt-level = 2/opt-level = 0/' Cargo.toml
+          cargo metadata --format-version 1 > /dev/null
+      - name: Format
+        run: git diff --check
+      - name: Test write verification and project messages
+        shell: bash
+        run: |
+          cargo test --locked -p bae-ui-motion --lib -- large_projects_explain_the_pause 2>&1 | tee "$RUNNER_TEMP/shots/dialog.log"
+      - name: Save As and project settings
+        timeout-minutes: 12
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          cargo test --locked -p bae-shell --lib -- history_retention_needs_confirmation history_retention_waits_for_the_outer_ok 2>&1 | tee "$RUNNER_TEMP/shots/shell.log"
+      - name: Real workbench in two languages
+        timeout-minutes: 5
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          if grep -F 'could not compile' "$RUNNER_TEMP/shots/shell.log"; then exit 1; fi
+          ret=0
+          for lang in en zh; do
+            BAE_LANG="$lang" cargo test --locked -p bae-shell --lib history_pictures -- --nocapture 2>&1 | tee "$RUNNER_TEMP/shots/$lang.log" || ret=1
+          done
+          exit $ret
+      - name: Lint touched crates
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          cargo clippy --locked -p bae-model -p bae-package -p bae-host -p bae-ui-motion --all-targets --no-deps -- -D warnings
+          # Linux has no platform CEP view to call its existing helpers.
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings -A dead-code 2>&1 | tee "$RUNNER_TEMP/shots/lint.log"
+      - name: Time the unchanged solo file path and the sync pump on the same host
+        timeout-minutes: 12
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          if grep -F 'could not compile' "$RUNNER_TEMP/shots/shell.log"; then exit 1; fi
+          cat > "$RUNNER_TEMP/both.rs" <<'RUST'
+          #[test]
+          fn solo_history_timings() {
+              let dir = tempfile::tempdir().unwrap();
+              let file = dir.path().join("Solo.bae");
+              let mut doc = Document::new(None);
+              for i in 0..50 { create(&mut doc, &format!("/C{i}")); }
+              doc.save_as(&file).unwrap();
+              let start = Instant::now();
+              for _ in 0..50 { std::hint::black_box(opened(&file)); }
+              let open = start.elapsed().as_micros();
+              let start = Instant::now();
+              for _ in 0..50 { doc.save().unwrap(); }
+              let save = start.elapsed().as_micros();
+              link(&mut doc, "solo");
+              go_online(&mut doc);
+              for _ in 0..100 { std::hint::black_box(doc.pump_sync()); }
+              let start = Instant::now();
+              for _ in 0..10000 { std::hint::black_box(doc.pump_sync()); }
+              let pump = start.elapsed().as_micros();
+              println!("SOLO open50={open} save50={save} pump10000={pump} us");
+              close(doc);
+          }
+          RUST
+          cat "$RUNNER_TEMP/both.rs" >> apps/bae/src/document/single_file_tests.rs
+          cargo test --locked -p bae-shell --lib --no-run --message-format json | jq -r 'select(.reason=="compiler-artifact" and .executable and .target.name=="bae_shell")|.executable' > "$RUNNER_TEMP/path"
+          cp "$(tail -1 "$RUNNER_TEMP/path")" "$RUNNER_TEMP/new"
+          git restore --source=19e8cc6aff84dc506eb07b4e7b105f0d57f36df5 -- apps/bae/src crates/bae-model/src crates/bae-model/tests crates/bae-host/src crates/bae-package/src crates/bae-ui-motion/src
+          cat "$RUNNER_TEMP/both.rs" >> apps/bae/src/document/single_file_tests.rs
+          cd apps/bae/src/shell
+          sed -i '/^mod caps_lock;$/d; s/^mod cep_cut;$/mod cep_cut;\nmod caps_lock;/' mod.rs
+          echo 'pub(crate) fn in_a_window() -> Option<()> { unreachable!("native dialog") }' >> dialogs.rs
+          cat >> mod.rs <<'RUST'
+          #[cfg(target_os = "linux")]
+          mod rfd {
+              use std::path::PathBuf;
+              pub enum MessageLevel { Error }
+              pub struct MessageDialog;
+              impl MessageDialog {
+                  pub fn new() -> Self { panic!("native messages are unavailable in the Linux harness") }
+                  pub fn set_title(self, _: impl AsRef<str>) -> Self { self }
+                  pub fn set_description(self, _: impl AsRef<str>) -> Self { self }
+                  pub fn set_level(self, _: MessageLevel) -> Self { self }
+                  pub fn show(self) { unreachable!() }
+              }
+              pub struct FileDialog;
+              impl FileDialog {
+                  pub fn new() -> Self { panic!("native dialogs are unavailable in the Linux harness") }
+                  pub fn set_parent<T>(self, _: &T) -> Self { self }
+                  pub fn set_directory(self, _: &std::path::Path) -> Self { self }
+                  pub fn set_file_name(self, _: String) -> Self { self }
+                  pub fn add_filter(self, _: &str, _: &[&str]) -> Self { self }
+                  pub fn pick_folder(self) -> Option<PathBuf> { unreachable!() }
+                  pub fn pick_file(self) -> Option<PathBuf> { unreachable!() }
+                  pub fn save_file(self) -> Option<PathBuf> { unreachable!() }
+              }
+          }
+          RUST
+          cd "$GITHUB_WORKSPACE"
+          cargo test --locked -p bae-shell --lib --no-run --message-format json | jq -r 'select(.reason=="compiler-artifact" and .executable and .target.name=="bae_shell")|.executable' > "$RUNNER_TEMP/path"
+          cp "$(tail -1 "$RUNNER_TEMP/path")" "$RUNNER_TEMP/old"
+          for variant in old new new old old new; do
+            echo "$variant"
+            "$RUNNER_TEMP/$variant" solo_history_timings --nocapture
+          done | tee "$RUNNER_TEMP/shots/solo.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: history-checks
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
