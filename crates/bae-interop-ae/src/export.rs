@@ -1078,7 +1078,7 @@ impl Exporter {
                 let cpath = format!("{path}/{}", c.name);
                 if cty.is_empty()
                     || cty == "Folder"
-                    || (prim_type == "Layer" && c.name == "contents")
+                    || (prim_type == "Layer" && c.name == "contents" && cty == "ShapeGroup")
                 {
                     // BAE's layers / masks / effects … folders: the file's untyped containers.
                     children.push(self.prim_in(c, "", &cpath, &ctx, true));
@@ -1104,6 +1104,7 @@ impl Exporter {
                 .iter()
                 .any(|c| c.name != "contents" || c.spec.prim_type.is_some())
         {
+            avoid_shape_collisions(&mut children);
             let mut items = Vec::new();
             for child in children.drain(..) {
                 if child.spec.prim_type.is_none() {
@@ -1567,6 +1568,51 @@ impl Exporter {
             missing: !absolute.exists(),
             ..AssetEntry::default()
         });
+    }
+}
+
+// A group's content("name") looks in its contents folder (find_content
+// in bae-anim). A direct item moved before it must not take over that name.
+fn avoid_shape_collisions(children: &mut [PrimTree]) {
+    fn shown(t: &PrimTree) -> &str {
+        static_value(t, "name")
+            .and_then(Value::as_str)
+            .unwrap_or(&t.name)
+    }
+    let Some(folder) = children
+        .iter()
+        .find(|t| t.name == "contents" && t.spec.prim_type.is_none())
+    else {
+        return;
+    };
+    let mut paths = HashSet::new();
+    let mut names = HashSet::new();
+    for t in &folder.children {
+        paths.insert(t.name.clone());
+        names.insert(shown(t).to_owned());
+    }
+    let mut used_names = names.clone();
+    let mut used_paths = paths.clone();
+    for t in children.iter() {
+        used_names.insert(shown(t).to_owned());
+        used_paths.insert(t.name.clone());
+    }
+    for item in children.iter_mut().filter(|c| c.spec.prim_type.is_some()) {
+        let rename_path = paths.contains(&item.name);
+        let name = shown(item);
+        if names.contains(name) || rename_path {
+            let name = if names.contains(name) {
+                unique(&mut used_names, name)
+            } else {
+                name.to_owned()
+            };
+            item.spec
+                .attrs
+                .insert("name".into(), AttrSpec::with_value(Value::String(name)));
+        }
+        if rename_path {
+            item.name = unique(&mut used_paths, &item.name);
+        }
     }
 }
 
