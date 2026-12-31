@@ -59,8 +59,8 @@ pub fn measure(path: &Path) -> io::Result<Sample> {
     })
 }
 
-fn burst_start(_len: u64) -> u64 {
-    0
+fn burst_start(len: u64) -> u64 {
+    len / 2
 }
 
 /// Fingerprints only address a local cache. No paths enter settings or sync.
@@ -99,9 +99,14 @@ impl Original {
     }
 
     pub fn ready(&self, dir: &Path) -> bool {
-        self.destination(dir)
-            .metadata()
-            .is_ok_and(|m| self.unchanged(&m))
+        self.destination(dir).metadata().is_ok_and(|m| {
+            m.len() == self.bytes
+                && m.modified().is_ok_and(|t| {
+                    t.max(self.modified)
+                        .duration_since(t.min(self.modified))
+                        .is_ok_and(|d| d <= Duration::from_secs(2))
+                })
+        })
     }
 
     /// The caller groups a sequence under one cache directory. A transfer
