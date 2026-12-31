@@ -31,6 +31,7 @@ jobs:
           python3 tools/collab_long/patch.py
           FULL='' bash tools/collab_long/run.sh
       - name: Exercise tag clients with synthetic input only
+        if: always() && !cancelled()
         run: |
           bash tools/collab_long/build-old.sh
           mkdir -p seeds
