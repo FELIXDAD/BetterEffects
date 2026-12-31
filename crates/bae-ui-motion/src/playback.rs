@@ -919,7 +919,9 @@ impl Mailbox {
     fn can_finish_copy(&self, scene: &Scene, bytes: u64) -> bool {
         self.demand.as_ref().is_some_and(|d| {
             std::ptr::eq(d.scene.as_ref(), scene)
-                && self.cache.ram.stats().bytes.saturating_add(bytes) <= self.cache.ram.capacity()
+                && (d.stands_still() && bytes <= self.cache.ram.capacity()
+                    || self.cache.ram.stats().bytes.saturating_add(bytes)
+                        <= self.cache.ram.capacity())
         })
     }
 
@@ -3190,15 +3192,25 @@ fn deliver(
     }
     let time = slot.time;
     if state.epoch != epoch {
-        // Never retire the new request (even for this same time), change
-        // the picture on screen or displace a cached frame for a late copy.
+        // Never retire the new request or change the picture on screen.
+        // At rest prefer nearer frames, and at a tie the earlier one.
         if let Some(frame) = ram
             && state.can_finish_copy(scene, frame.bytes())
         {
             let key = scene.key.frame(time);
+            let d = state.demand.as_ref().unwrap();
+            let rate = d.rate;
+            let at = rate.time_to_frame(d.at);
+            let parked = d.stands_still();
             let cache = &mut state.cache;
-            if cache.ram.content_hash(&key).is_none() {
-                let bytes = frame.bytes();
+            let bytes = frame.bytes();
+            let rank = |t| {
+                let f = rate.time_to_frame(t);
+                (f.abs_diff(at), f > at)
+            };
+            if cache.ram.content_hash(&key).is_none()
+                && (!parked || cache.ram.make_room_near(&key, bytes, rank))
+            {
                 cache
                     .ram
                     .insert(key.clone(), frame, bytes, deps, slot.content_key);

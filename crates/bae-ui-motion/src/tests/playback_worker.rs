@@ -2370,3 +2370,41 @@ fn scrubbing_past_a_shown_picture_keeps_its_pending_ram_copy() {
         assert_eq!(p.worker.shown_time(), Some(at(to)));
     }
 }
+
+#[test]
+fn a_late_copy_only_displaces_a_more_distant_frame() {
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 120);
+    let _colors = stay_as_in(&p.h.stage);
+    p.resolution = [2, 2];
+    let at = |f| FrameRate::FPS_60.frame_to_time(f);
+    let range = |f| TimeRange::new(at(f), at(f + 1));
+    p.worker.set_ram_budget(2 * 320 * 180 * 4);
+    for f in [60, 61] {
+        p.settles(f, range(f));
+    }
+    assert_eq!(p.worker.ram_bytes(), p.worker.ram_budget());
+    p.h.session().lock().dragging_time = true;
+    let deadline = crate::tests::hang_deadline();
+    for (from, to) in [(0, 1), (119, 0)] {
+        let gate = p.worker.readback_gate();
+        let hold = gate.lock().unwrap();
+        while !p.shows_parked(from) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        p.shows_parked(to);
+        drop(hold);
+        p.settles(to, range(to));
+        while Arc::strong_count(&gate) != 1 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(p.worker.saved_in_ram(at(0)), "near copy lost at capacity");
+        assert!(p.worker.saved_in_ram(at(1)));
+        assert_eq!(p.worker.cached_in_ram(), 2);
+        assert_eq!(p.worker.shown_time(), Some(at(to)));
+    }
+}
