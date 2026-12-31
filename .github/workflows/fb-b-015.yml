@@ -68,7 +68,7 @@ jobs:
         run: |
           set -eo pipefail
           test -s results/size.json
-          for rev in b27818662b3 0da75ade89a 13583afe38f; do
+          for rev in ab2488d11b4 1eeb45f73a0 13583afe38f; do
             git switch --detach "$rev"
             cargo xtask size --no-breakdown --json "results/$rev.json" 2>&1 |tee "results/$rev.txt"|tail -c 700 || test -s "results/$rev.json"
           done
