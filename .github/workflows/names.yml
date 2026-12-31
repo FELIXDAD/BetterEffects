@@ -1,0 +1,45 @@
+name: Check plugin translation settings at 125 percent
+on:
+  push:
+    branches: ['tmp/icons-names-page-win']
+permissions:
+  contents: read
+env:
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Launch the desktop and build
+        if: '!cancelled()'
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install pillow comtypes psutil --quiet
+          cargo build --locked -p bae -p bae-aex-runner
+      - name: Check the language and settings list
+        if: '!cancelled()'
+        run: |
+          $env:RUSTUP_TOOLCHAIN = (rustup show active-toolchain).Split(" ")[0]
+          python tools/windows/check_titles.py target/debug/bae.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop
+          path: |
+            result/*/*.png
+            result/*/bae.txt
+          retention-days: 5
