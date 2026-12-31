@@ -1432,3 +1432,104 @@ fn paragraph_selection_handles_follow_ink_inside_the_editable_box() {
         );
     }
 }
+
+#[test]
+fn hovering_a_style_in_a_floating_panel_previews_without_editing() {
+    use crate::ae_panels::{character, text_menu::Selection};
+    use egui::{Id, Popup, ViewportId};
+    let mut h = H::new();
+    h.ctx.set_embed_viewports(false);
+    let layer = path(
+        &h.run(
+            "text.create",
+            json!({"comp":h.comp,"text":"Preview","position":[100.,200.]}),
+        )["path"],
+    );
+    h.session().lock().selected_layers = vec![layer.clone()];
+    let original = h.doc(&layer).style.font;
+    let face = bae_text::FontFace {
+        family: "Test".into(),
+        postscript_name: "Test-Bold".into(),
+        weight: 700.,
+        italic: false,
+        width: 1.,
+        instance: None,
+    };
+    let id = Id::new("styles");
+    let float = ViewportId::from_hash_of("character");
+    let menu = |h: &mut H, events, open: bool| {
+        let input = RawInput {
+            viewport_id: float,
+            viewports: [
+                (ViewportId::ROOT, Default::default()),
+                (float, Default::default()),
+            ]
+            .into_iter()
+            .collect(),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320., 360.))),
+            events,
+            ..Default::default()
+        };
+        let mut requests = PanelRequests::default();
+        let panel = PanelId::new("character");
+        let mut out = h.ctx.run_ui(input, |ui| {
+            let mut cx = PanelContext::new(
+                &panel,
+                "Character",
+                &h.stage,
+                &h.author,
+                &h.resources,
+                &mut requests,
+            );
+            let button = character::combo(ui, "Regular", 120., "Style");
+            if open {
+                Popup::open_id(ui.ctx(), id);
+            }
+            let mut change = json!({});
+            character::style_menu(
+                &button,
+                id,
+                &mut cx,
+                std::slice::from_ref(&face),
+                "Regular",
+                "Test",
+                &mut change,
+            );
+            Selection::read(&cx).send(&mut cx, change, character::Gesture::None);
+        });
+        out.textures_delta.clear();
+        let at = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Bold" => {
+                Some(t.pos + t.galley.size() * 0.5)
+            }
+            _ => None,
+        });
+        (at, requests)
+    };
+    menu(&mut h, vec![], true);
+    let at = menu(&mut h, vec![], true).0.unwrap();
+    let hover = vec![Event::PointerMoved(at)];
+    for _ in 0..8 {
+        assert!(menu(&mut h, hover.clone(), true).1.invocations.is_empty());
+    }
+    let rendered = |h: &mut H| {
+        h.frame(vec![], Modifiers::NONE);
+        h.viewer
+            .last_comp
+            .as_ref()
+            .unwrap()
+            .layer(&layer)
+            .unwrap()
+            .text
+            .as_ref()
+            .unwrap()
+            .style
+            .font
+            .clone()
+    };
+    assert_eq!(rendered(&mut h), "Test-Bold");
+    assert_eq!(h.doc(&layer).style.font, original);
+    menu(&mut h, vec![Event::PointerGone], false);
+    assert_eq!(rendered(&mut h), original);
+    assert!(h.session().lock().scrub.is_none());
+}

@@ -423,6 +423,63 @@ mod tests {
     }
 
     #[test]
+    fn pressing_in_another_window_dismisses_the_resolution_popup() {
+        let root = ViewportId::ROOT;
+        let floating = ViewportId::from_hash_of("viewer");
+        for (viewer, elsewhere) in [(root, floating), (floating, root)] {
+            let ctx = Context::default();
+            ctx.set_embed_viewports(false);
+            configure(&ctx, None);
+            let id = egui::Id::new("resolution");
+            let pass = |viewport_id, press, open| {
+                let mut raw = RawInput {
+                    viewport_id,
+                    viewports: [(root, Default::default()), (floating, Default::default())]
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                };
+                if press {
+                    raw.events.push(Event::PointerButton {
+                        pos: pos2(8., 8.),
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Default::default(),
+                    });
+                }
+                let mut shown = false;
+                let mut out = ctx.run_ui(raw, |ui| {
+                    if viewport_id == viewer {
+                        let button = ui.button("Full");
+                        if open {
+                            egui::Popup::open_id(&ctx, id);
+                        }
+                        shown = egui::Popup::menu(&button)
+                            .id(id)
+                            .show(|ui| ui.label("Half"))
+                            .is_some();
+                    } else if press {
+                        assert!(ui.input(|i| i.pointer.any_pressed()));
+                    }
+                });
+                out.textures_delta.clear();
+                shown
+            };
+            assert!(pass(viewer, false, true));
+            pass(elsewhere, false, false);
+            assert!(
+                pass(viewer, false, false),
+                "a redraw should leave the menu open"
+            );
+            pass(elsewhere, true, false);
+            assert!(
+                !pass(viewer, false, false),
+                "a press in the other window closes it"
+            );
+        }
+    }
+
+    #[test]
     fn select_then_double_click_is_a_double_click() {
         let ctx = Context::default();
         ctx.options_mut(|o| o.input_options.max_double_click_delay = 0.5);
