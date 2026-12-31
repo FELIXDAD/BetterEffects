@@ -1,0 +1,40 @@
+name: Windows native drag and clipboard screenshots
+on:
+  push:
+    branches: [tmp/selection-1231-desktop-*]
+permissions: { contents: read }
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 175
+    env:
+      PYTHONUTF8: '1'
+      BAE_GPU_VALIDATION: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - run: |
+          rustup show
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Wait for the Windows desktop to show each change
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cargo build --release --locked -p bae --bin bae
+          python -u tools/windows/selection_walk.py target/release/bae.exe unused shots 2>&1 |tee check.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-check
+          path: |
+            check.txt
+            shots/*.txt
+            shots/*.png
+          retention-days: 3
