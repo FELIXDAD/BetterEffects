@@ -25,7 +25,19 @@ COLORS = {"green": (0, 255, 0), "blue": (0, 0, 255)}
 SIDE = 260
 PAGE = """<!doctype html><meta charset="utf-8"><style>html, body {{ margin: 0; height: 100%; background: rgb{color}; }}</style>
 <script>var n = 0, file = {file}; cep.fs.writeFile(file, "0");
-addEventListener("mousedown", function () {{ cep.fs.writeFile(file, String(++n)); }}); """ + RESIZE + "</script>"
+var events = [], writes = [];
+function logWrite(i) {{
+  var ret;
+  try {{ ret = cep.fs.writeFile(file, String(i)); }} catch (e) {{ ret = String(e); }}
+  writes.push([Date.now(), i, ret]);
+  cep.fs.writeFile(file + ".result.txt", JSON.stringify(writes));
+}}
+addEventListener("mousedown", function (e) {{
+  ++n;
+  events.push([Date.now(), n, e.clientX, e.clientY, e.button]);
+  cep.fs.writeFile(file + ".down.txt", JSON.stringify(events));
+  logWrite(n);
+}}); """ + RESIZE + "</script>"
 
 
 class Screen:
@@ -78,6 +90,19 @@ def look(bae, results, folder):
         with open(os.path.join(folder, name + ".txt"), encoding="utf-8") as file:
             return int(file.read() or 0)
 
+    def read_at(action):
+        start = time.monotonic()
+        for delay in (2, 5, 15):
+            time.sleep(max(0, start + delay - time.monotonic()))
+            for name in COLORS:
+                def read(suffix):
+                    try:
+                        with open(os.path.join(folder, name + ".txt" + suffix), encoding="utf-8") as f:
+                            return f.read()
+                    except OSError as err:
+                        return str(err)
+                print("EVENT", action, delay, name, read(""), "down", read(".down.txt"), "writes", read(".result.txt"), flush=True)
+
     def seen(shot):
         time.sleep(2)
         mouse.settle()
@@ -114,10 +139,10 @@ def look(bae, results, folder):
     free, over = (green[0] + 20 * scale, green[1] + 20 * scale), (green[2] - 20 * scale, green[3] - 20 * scale)
     results.add(screen.is_at("green", free) and screen.is_at("blue", over), "each has its place on the screen")
     click(*over)
-    time.sleep(2)
+    read_at("upper")
     results.add((clicks("green"), clicks("blue")) == (0, 1), f"a click where both are is the upper one's: green {clicks('green')}, blue {clicks('blue')}")
     click(*free)
-    time.sleep(2)
+    read_at("lower")
     results.add((clicks("green"), clicks("blue")) == (1, 1), f"a click beside it is the lower one's: green {clicks('green')}, blue {clicks('blue')}")
 
     # The menu of the upper panel, which lies over its page.
@@ -147,7 +172,7 @@ def look(bae, results, folder):
     for name, (box, _) in there.items():
         at = next(((x, y) for y in range(box[1] + 5, box[3], 9) for x in range(box[0] + 5, box[2], 9) if screen.is_at(name, (x, y))), None)
         click(*at)
-        time.sleep(1)
+        read_at("modal-" + name)
     results.add((clicks("green"), clicks("blue")) == counted, "a page takes no click under a dialog")
     results.add(bool([n for n in mouse.panels.once() if n[0] == "Composition Settings"]), "the dialog is still open")
     press("Esc")
@@ -156,7 +181,7 @@ def look(bae, results, folder):
     at = next((x, y) for y in range(green_top(screen), green_top(screen) + 200, 9) for x in range(screen.of("green")[0][0] + 5, screen.of("green")[0][2], 9)
               if screen.is_at("green", (x, y)))
     click(*at)
-    time.sleep(2)
+    read_at("reopen")
     results.add(clicks("green") == counted[0] + 1, "and takes them again without it")
 
     # The system's processes behind the pages end, as when they crash: a black hole stayed in the window, where
