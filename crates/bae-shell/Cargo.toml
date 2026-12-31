@@ -63,6 +63,7 @@ egui-winit = { workspace = true, features = ["accesskit"] }
 muda.workspace = true
 # After Effects' workspace files (already in the tree via bae-cep).
 roxmltree = "0.21.2"
+sha2 = { version = "0.11.1", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
@@ -75,7 +76,6 @@ bae-anim.workspace = true
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 native-tls = "0.2"
-sha2 = { version = "0.11.1", default-features = false }
 rfd.workspace = true
 # CEP panels (`shell::cep_views`): the system WebView, no bundled browser.
 wry.workspace = true

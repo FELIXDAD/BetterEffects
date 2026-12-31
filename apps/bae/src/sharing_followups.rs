@@ -278,6 +278,7 @@ fn server_log_survives_an_offline_restart_and_merges_both_authors() {
             ClientId::new("alice").unwrap(),
             Arc::new(|| {}),
         );
+        doc.mirror_hub(true);
     };
     let has = |doc: &Document, name: &str| doc.stage().prim(&name.parse().unwrap()).is_some();
     let create = |doc: &mut Document, path: &str| {

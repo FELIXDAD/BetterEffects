@@ -13,15 +13,30 @@ use egui::Ui;
 
 use crate::versions::ids;
 
+/// A successful catalog selection. The credential stays in the system vault.
+pub struct HubChoice {
+    pub address: String,
+    pub id: String,
+    pub name: String,
+    pub writable: bool,
+    pub created: bool,
+    pub upload: bool,
+}
+
 /// The token typed in the hub dialog, until the shell takes it, and the
 /// address and project last used (an app resource).
 #[derive(Default)]
 pub struct HubLogin {
     token: Mutex<Option<String>>,
+    choice: Mutex<Option<HubChoice>>,
     last: Mutex<(String, String)>,
 }
 
 impl HubLogin {
+    pub fn take_choice(&self) -> Option<HubChoice> {
+        self.choice.lock().unwrap().take()
+    }
+
     /// The token the dialog was answered with (once).
     pub fn take_token(&self) -> Option<String> {
         self.token.lock().unwrap().take()

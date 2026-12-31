@@ -241,6 +241,10 @@ pub struct ConnectionConfig {
     /// reported [`ConnectionState::Offline`] with the reason, not "not
     /// responding" for a moment before that).
     pub unresponsive_after: Duration,
+    /// Optional credential lookup on the connection thread after a verified
+    /// TLS endpoint explicitly requires authorization. Never used with ws.
+    #[cfg(feature = "hub")]
+    pub hub_credentials: Option<fn(&str) -> Option<String>>,
     /// Hubs: timeout of each connect step (TCP connect, handshake).
     #[cfg(feature = "hub")]
     pub hub_timeout: Duration,
@@ -272,6 +276,8 @@ impl ConnectionConfig {
             io_tick: None,
             io_stall: Duration::from_secs(5),
             unresponsive_after: Duration::from_secs(10),
+            #[cfg(feature = "hub")]
+            hub_credentials: None,
             #[cfg(feature = "hub")]
             hub_timeout: Duration::from_secs(10),
             #[cfg(feature = "hub")]
@@ -506,6 +512,8 @@ struct Worker {
     read_only_if_denied: bool,
     io_tick: Option<Duration>,
     #[cfg(feature = "hub")]
+    hub_credentials: Option<fn(&str) -> Option<String>>,
+    #[cfg(feature = "hub")]
     hub_timeout: Duration,
     #[cfg(feature = "hub")]
     hub_limits: HubLimits,
@@ -671,18 +679,27 @@ impl Worker {
             }
             #[cfg(feature = "hub")]
             Target::Hub { url, token } => {
-                let mut hub = HubTransport::connect_with(
-                    url,
-                    token.as_deref(),
-                    self.hub_timeout,
-                    self.hub_limits,
-                )?;
+                let dial = |key: Option<&str>| {
+                    HubTransport::connect_with(url, key, self.hub_timeout, self.hub_limits)
+                };
+                let mut key = token.clone();
+                let mut hub = match dial(key.as_deref()) {
+                    Err(e @ SyncError::HubRefused { status: 401, .. }) if key.is_none() => {
+                        key = url
+                            .strip_prefix("wss://")
+                            .and_then(|u| u.split_once('/'))
+                            .and_then(|(address, _)| self.hub_credentials?(address))
+                            .filter(|s| !s.is_empty());
+                        dial(Some(key.as_deref().ok_or(e)?))?
+                    }
+                    result => result?,
+                };
                 hub.set_idle_timeout(self.hub_idle_timeout);
                 let mut access = hub.access();
                 if access == Access::Unknown {
                     // A hub that does not say in the handshake (bae-hub
                     // 0.0.1): ask its status endpoint, still on this thread.
-                    access = crate::hub::status_access(url, token.as_deref(), self.hub_timeout);
+                    access = crate::hub::status_access(url, key.as_deref(), self.hub_timeout);
                 }
                 let tick = self.io_tick.unwrap_or(HUB_TICK);
                 Ok(Link {
@@ -1511,6 +1528,8 @@ impl Connection {
             folder,
             read_only_if_denied: self.lock_denied >= LOCK_DENIED_ATTEMPTS,
             io_tick: self.config.io_tick,
+            #[cfg(feature = "hub")]
+            hub_credentials: self.config.hub_credentials,
             #[cfg(feature = "hub")]
             hub_timeout: self.config.hub_timeout,
             #[cfg(feature = "hub")]

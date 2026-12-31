@@ -1,0 +1,171 @@
+//! A local, ordinary project folder with an independent log. Only bindings
+//! in our state directory can reconnect. Opening a downloaded project must
+//! never let its contents pick a server to receive a user's edits.
+
+use crate::document::Document;
+use bae_sync::ClientId;
+use sha2::{Digest, Sha256};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Binding {
+    address: String,
+    id: String,
+    name: String,
+    writable: bool,
+    publish: bool,
+}
+
+impl Binding {
+    fn path(&self, state: &Path) -> PathBuf {
+        let hash = Sha256::digest(format!("{}\0{}", self.address, self.id));
+        let name: String = self
+            .name
+            .chars()
+            .take(48)
+            .map(|c| {
+                if c.is_alphanumeric() || " -_".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let device = name.trim().to_ascii_uppercase();
+        let name = if matches!(device.as_str(), "CON" | "NUL" | "AUX" | "PRN" | "")
+            || (device.len() == 4 && (device.starts_with("COM") || device.starts_with("LPT")))
+        {
+            format!("_{name}")
+        } else {
+            name
+        };
+        state
+            .join("servers")
+            .join(format!("{hash:x}"))
+            .join(format!("{name}.bae"))
+    }
+}
+
+pub fn prepare(
+    state: &Path,
+    selected: bae_ui_collab::HubChoice,
+    doc: &mut Document,
+) -> anyhow::Result<PathBuf> {
+    let binding = Binding {
+        address: selected.address,
+        id: selected.id,
+        name: selected.name,
+        writable: selected.writable,
+        publish: selected.created,
+    };
+    let path = binding.path(state);
+    let note = path.with_file_name("server.json");
+    if selected.created {
+        anyhow::ensure!(!path.try_exists()?, "A local copy already exists.");
+    }
+    if selected.upload {
+        anyhow::ensure!(selected.created && binding.writable, "Read-only server");
+    }
+    let mut binding = binding;
+    if path.try_exists()? {
+        let saved: Binding = serde_json::from_slice(&std::fs::read(&note)?)?;
+        anyhow::ensure!(saved.path(state) == path, "Invalid local copy");
+        binding.publish = saved.publish;
+    }
+    bae_platform::settings::write_atomic(&note, &serde_json::to_vec(&binding)?)?;
+    if selected.upload {
+        doc.save_as_folder(&path)?;
+    } else if !path.try_exists()? {
+        Document::new(None).save_as_folder(&path)?;
+    }
+    Ok(path)
+}
+
+pub fn reconnect(
+    state: &Path,
+    doc: &mut Document,
+    client: &ClientId,
+    wake: &Arc<dyn Fn() + Send + Sync>,
+) -> anyhow::Result<bool> {
+    let Some(path) = doc.location() else {
+        return Ok(false);
+    };
+    if doc.sharing().is_some()
+        || !path
+            .strip_prefix(state)
+            .is_ok_and(|p| p.starts_with("servers"))
+    {
+        return Ok(false);
+    }
+    let b: Binding = serde_json::from_slice(&std::fs::read(path.with_file_name("server.json"))?)?;
+    anyhow::ensure!(b.path(state) == path, "Invalid local copy");
+    if b.publish {
+        doc.share_hub(&b.address, &b.id, None, client.clone(), wake.clone());
+    } else {
+        doc.join_hub(&b.address, &b.id, None, client.clone(), wake.clone());
+    }
+    doc.mirror_hub(b.writable);
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bae_ui_collab::HubChoice;
+
+    #[test]
+    fn only_a_private_copy_reconnects_and_read_only_survives_offline() {
+        let root = tempfile::tempdir().unwrap();
+        let mut doc = Document::new(None);
+        let selected = HubChoice {
+            address: "127.0.0.1:1".into(),
+            id: "film".into(),
+            name: "../../电影".into(),
+            writable: false,
+            created: false,
+            upload: false,
+        };
+        let path = prepare(root.path(), selected, &mut doc).unwrap();
+        assert_eq!(
+            path.strip_prefix(root.path()).unwrap().components().count(),
+            3
+        );
+        doc.open(&path).unwrap();
+        let client = ClientId::new("editor").unwrap();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+        assert!(!reconnect(&root.path().join("elsewhere"), &mut doc, &client, &wake).unwrap());
+        assert!(reconnect(root.path(), &mut doc, &client, &wake).unwrap());
+        assert!(doc.read_only());
+        doc.work_offline();
+        assert!(doc.read_only());
+        doc.stop_sharing();
+    }
+
+    #[test]
+    fn uploading_switches_to_a_copy_and_never_overwrites_the_source() {
+        let root = tempfile::tempdir().unwrap();
+        let mut doc = Document::new(None);
+        let original = root.path().join("original.bae");
+        doc.save_as_folder(&original).unwrap();
+        let before = std::fs::read(original.join("project.json")).unwrap();
+        let selection = || HubChoice {
+            address: "127.0.0.1:1".into(),
+            id: "other".into(),
+            name: "Film".into(),
+            writable: true,
+            created: true,
+            upload: true,
+        };
+        let path = prepare(root.path(), selection(), &mut doc).unwrap();
+        assert_ne!(original, path);
+        assert_eq!(doc.location(), Some(path.as_path()));
+        assert!(prepare(root.path(), selection(), &mut doc).is_err());
+        assert_eq!(
+            before,
+            std::fs::read(original.join("project.json")).unwrap()
+        );
+    }
+}

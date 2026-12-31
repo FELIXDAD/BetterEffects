@@ -43,6 +43,7 @@ mod save_roundtrip;
 mod script_commands;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod secure_hub;
+mod server_project;
 mod session;
 #[cfg(test)]
 mod sharing_followups;

@@ -1719,6 +1719,11 @@ pub const ZH: &[(&str, &str)] = &[
     ("Switch To", "切换到"),
     ("Main Line", "主线"),
     ("Share Project to Hub...", "共享项目到 Hub..."),
+    (
+        "Future edits will go to the server.",
+        "以后的改动在服务器上。",
+    ),
+    ("Could not save the local project.", "无法保存本机工程。"),
     ("Join Hub Project...", "加入 Hub 上的项目..."),
     (
         "The branch you were working on was deleted. You are on the main line now.",
