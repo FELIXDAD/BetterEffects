@@ -523,6 +523,56 @@ mod tests {
     use super::*;
     use egui::{RawInput, Rect};
 
+    #[test]
+    fn a_second_right_click_moves_the_context_menu_and_leaves_it_open() {
+        use egui::{Event, Modifiers, PointerButton, Sense, pos2};
+
+        let ctx = crate::testing::ctx_with_fonts();
+        let frame = |events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 500.))),
+                events,
+                ..Default::default()
+            };
+            let mut item = None;
+            let mut out = ctx.run_ui(input, |ui| {
+                let bg = ui.interact(ui.max_rect(), Id::new("blank"), Sense::click());
+                context_menu(&bg, &mut |ui| {
+                    let response = ui.button("Rename");
+                    item = Some((response.rect, response.clicked()));
+                });
+            });
+            out.textures_delta.clear();
+            item
+        };
+        let click = |pos, button| {
+            frame(vec![Event::PointerMoved(pos)]);
+            let event = |pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(vec![event(true)]);
+            frame(vec![event(false)])
+        };
+        frame(vec![]);
+        let first = pos2(60., 80.);
+        let second = pos2(400., 150.);
+        for at in [first, second] {
+            click(at, PointerButton::Secondary);
+            let (rect, _) = frame(vec![]).expect("still open on the next frame");
+            assert!(rect.min.distance(at) < 30., "{at:?} {rect:?}");
+        }
+        let (rect, _) = frame(vec![]).unwrap();
+        assert!(click(rect.center(), PointerButton::Primary).unwrap().1);
+        assert!(frame(vec![]).is_none());
+        click(first, PointerButton::Secondary);
+        assert!(frame(vec![]).is_some());
+        click(second, PointerButton::Primary);
+        assert!(frame(vec![]).is_none());
+    }
+
     fn lines(n: usize) -> Vec<Item> {
         (0..n)
             .map(|i| Item::tagged(format!("Line {i}"), true, i.to_string()))
