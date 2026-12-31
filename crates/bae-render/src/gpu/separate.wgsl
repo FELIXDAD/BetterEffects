@@ -2,7 +2,7 @@
 // the last valid row of that field instead of mixing adjacent times.
 fn pixel(in: Place) -> vec4<f32> {
     let p = vec2<i32>(floor(in.pos.xy));
-    let size = vec2<i32>(textureDimensions(t_in, 0));
+    let size = vec2<i32>(i32(in.at & 0xffffu), i32(in.at >> 16u));
     if (p.y & 1) == parity || size.y < 2 {
         return textureLoad(t_in, p, 0);
     }
