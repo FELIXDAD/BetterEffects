@@ -385,6 +385,33 @@ fn cryptomatte_selection_mode_leaves_empty_clicks_to_the_selection_tool() {
 }
 
 #[test]
+fn cryptomatte_picker_returns_after_restoring_a_selection() {
+    use bae_effects::exr_controls::{self, CryptoSelection};
+    let (mut h, _, effect) = crypto_viewer();
+    let attr = bae_model::effect::param_attr(1);
+    let at = h.screen(400., 125.);
+    h.move_to(at, Modifiers::NONE, vec![]);
+    assert!(h.custom_pointer);
+    let picked = h.click(400., 125., Modifiers::NONE);
+    h.apply(&picked);
+    let original = h.value(&effect, &attr).unwrap();
+    let picked = h.click(200., 125., Modifiers::NONE);
+    h.apply(&picked);
+    h.run(
+        "attr.set",
+        json!({"path":effect, "attr":attr, "value":original}),
+    );
+    h.move_to(at, Modifiers::NONE, vec![]);
+    assert!(h.custom_pointer);
+    let picked = h.click(200., 125., Modifiers::NONE);
+    h.apply(&picked);
+    let selection: CryptoSelection = exr_controls::read(h.value(&effect, &attr).as_ref());
+    assert_eq!(selection.objects.into_iter().collect::<Vec<_>>(), [98]);
+    h.move_to(h.screen(45., 125.), Modifiers::NONE, vec![]);
+    assert!(!h.custom_pointer);
+}
+
+#[test]
 fn cryptomatte_click_commits_one_stable_object_id() {
     use bae_effects::exr_controls::{self, CryptoSelection};
     let (mut h, _, effect) = crypto_viewer();

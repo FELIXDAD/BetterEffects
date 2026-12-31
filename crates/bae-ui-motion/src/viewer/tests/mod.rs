@@ -24,6 +24,7 @@ struct H {
     time: f64,
     /// Modifiers egui last heard of.
     mods: Modifiers,
+    custom_pointer: bool,
     shapes: Vec<egui::epaint::ClippedShape>,
     /// The accessibility tree of the last frame (menus are found by label).
     access: Option<egui::accesskit::TreeUpdate>,
@@ -59,6 +60,7 @@ impl H {
             time: 0.0,
             mods: Modifiers::NONE,
             access: None,
+            custom_pointer: false,
             shapes: Vec::new(),
             side: None,
             side_first: false,
@@ -147,6 +149,8 @@ impl H {
             }
         });
         out.textures_delta.clear();
+        bae_ui::cursor::settle(&mut out.platform_output);
+        self.custom_pointer = out.platform_output.cursor_image.is_some();
         self.access = out.platform_output.accesskit_update.take();
         self.shapes = out.shapes;
         requests
