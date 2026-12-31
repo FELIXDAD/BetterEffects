@@ -187,10 +187,21 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
     )
 });
 
+thread_local! {
+    static LATER_IO: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+}
+
+pub(crate) fn take_classic_request() -> bool {
+    LATER_IO.replace(false)
+}
+
 /// The examiner found a different function in slot 7 in both later
 /// versions. Do not inspect any arguments until their layout is known.
 unsafe extern "C" fn unsupported_io() -> ae::A_Err {
     // Keep the rest of the plug-in (e.g. Cineware's commands) available.
+    if !general::starting_guest() {
+        LATER_IO.set(true);
+    }
     not_yet("AEGP_RegisterIO in Register Suite v7/v8");
     ok()
 }

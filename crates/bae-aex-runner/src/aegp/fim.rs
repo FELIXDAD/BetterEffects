@@ -50,6 +50,7 @@ pub(super) unsafe extern "C" fn import_flavor(name: *const c_char, out: *mut i32
         entries.push(Flavor {
             format: FileFormat {
                 index: 0,
+                classic_register: false,
                 signature: *out,
                 name,
                 extensions: Vec::new(),

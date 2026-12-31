@@ -108,6 +108,7 @@ fn describe(info: &ae::AEIO_ModuleInfo) -> Option<FileFormat> {
     let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
     Some(FileFormat {
         index: 0,
+        classic_register: false,
         signature: info.sig,
         name: String::from_utf8_lossy(&name[..end]).into_owned(),
         extensions,
@@ -204,6 +205,23 @@ pub(crate) fn registered() -> Formats {
         modules,
         inputs: BTreeMap::new(),
     }
+}
+
+thread_local! {
+    static CLASSIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Only for a fresh file process, never for resident command/idle hooks.
+pub(crate) fn negotiating(version: i32) -> bool {
+    matches!(version, 7 | 8) && CLASSIC.get() && !general::starting_guest()
+}
+
+/// Activate only the documented registration path in this dedicated runner.
+pub fn start_classic(plugin: &Path) -> Result<Formats, String> {
+    let was = CLASSIC.replace(true);
+    let result = start(plugin);
+    CLASSIC.set(was);
+    result
 }
 
 /// Unlike a resident, this runner returns to the ordinary request loop.

@@ -829,11 +829,16 @@ impl State {
 
     fn handle(&mut self, request: Request) -> Reply {
         match request {
-            Request::FileFormats(plugin) => {
+            Request::FileFormats(plugin, classic) => {
                 if self.files.is_some() {
                     return Reply::Failed("file plug-in already started".into());
                 }
-                match bae_aex_runner::aeio::start(&plugin) {
+                let load = if classic {
+                    bae_aex_runner::aeio::start_classic
+                } else {
+                    bae_aex_runner::aeio::start
+                };
+                match load(&plugin) {
                     Ok(files) => {
                         let reply = Reply::FileFormats(files.descriptions());
                         self.files = Some(files);

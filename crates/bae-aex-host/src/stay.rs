@@ -77,6 +77,9 @@ pub struct FileFormat {
     /// Zero-based index among the modules kept from this plug-in.
     #[serde(default)]
     pub index: usize,
+    /// Open with the public Register Suite 5 (wire version 6) only.
+    #[serde(default)]
+    pub classic_register: bool,
     /// The module's four-byte ID. Multiple modules can share one.
     pub signature: i32,
     /// The plug-in's name for this format.
@@ -127,6 +130,9 @@ pub struct Stays {
     /// None in the cache from before runners reported file formats.
     #[serde(default)]
     pub formats: Option<Vec<FileFormat>>,
+    /// A newer, opaque IO registration was made during startup.
+    #[serde(default)]
+    pub try_classic: bool,
 }
 
 /// What BAE does for one of them, on a thread of its own.
