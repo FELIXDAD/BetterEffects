@@ -1,7 +1,7 @@
-name: Inspect both directions across a dropped 8 MiB transfer
+name: Hub links only, local writes outside the fault injector
 on:
   push:
-    branches: ['tmp/gaps-wire-017-*']
+    branches: ['tmp/gaps-measured-017-*']
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
@@ -14,7 +14,7 @@ defaults:
 jobs:
   focused:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,10 +35,20 @@ jobs:
           python3 tools/collab_long/patch.py
           python3 tools/collab_long/profile.py
           python3 tools/collab_long/trace-join.py
-          PACE=1 LONG=1 HUB=1 timeout 2700 cargo test --locked -p bae-shell --lib document::endurance::trace_wire -- --exact --nocapture 2>&1 |tee wire.log
+          PACE=1 LONG=1 HUB=1 cargo test --locked -p bae-shell --lib document::endurance::trace_wire -- --exact --nocapture 2>&1 |tee wire.log
           grep -q '1 passed' wire.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: wire
           path: 'wire.log'
+      - if: always() && !cancelled()
+        run: |
+          set -o pipefail
+          PACE=1 LONG=1 HUB=1 timeout 3350 cargo test --locked -p bae-shell --lib document::endurance::hour_and_return -- --exact --nocapture 2>&1 |tee hour.log
+          grep -q '1 passed' hour.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hour
+          path: 'hour.log'

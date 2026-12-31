@@ -6,6 +6,9 @@ pub static CUT: AtomicU64 = AtomicU64::new(0);
 pub static CLOSED: AtomicU64 = AtomicU64::new(0);
 pub static HOLD: AtomicBool = AtomicBool::new(false);
 pub static LOST: AtomicU64 = AtomicU64::new(0);
+pub static LOCAL: AtomicU64 = AtomicU64::new(0);
+pub static UP: AtomicU64 = AtomicU64::new(0);
+pub static DOWN: AtomicU64 = AtomicU64::new(0);
 pub static BYTES: AtomicU64 = AtomicU64::new(0);
 pub static PACKETS: AtomicU64 = AtomicU64::new(0);
 pub static RETRIED: AtomicU64 = AtomicU64::new(0);
@@ -15,14 +18,18 @@ pub fn shaped() -> bool {
 }
 pub(crate) struct Link {
     start: u64,
+    disk:bool,
     who: String,
     slow: bool,
     seed: u64,
 }
 impl Link {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new<T>() -> Self {
+        let disk = std::env::var_os("HUB").is_some() && std::any::type_name::<T>() == std::any::type_name::<crate::DirTransport>();
+        eprintln!("ROUTE type={} local_disk={disk}",std::any::type_name::<T>());
         Self {
             who:String::new(),
+            disk,
             start: CUT.load(SeqCst),
             slow: shaped(),
             seed: 78341291,
@@ -39,6 +46,7 @@ impl Link {
         self.check()?;
         let n = m.encoded_len() as u64;
         BYTES.fetch_add(n, SeqCst);
+        if side=="tx"{UP.fetch_add(n,SeqCst);}else{DOWN.fetch_add(n,SeqCst);}
         MAX.fetch_max(n, SeqCst);
         match m {
             Message::Hello {client,seq,ack,versions,..} => {
@@ -91,6 +99,10 @@ impl Link {
         self.check()
     }
     pub(crate) fn send(&mut self, t: &mut impl Transport, m: Message) -> Result<(), SyncError> {
+        if self.disk {
+            LOCAL.fetch_add(m.encoded_len() as u64,SeqCst);
+            return t.send(m);
+        }
         if HOLD.load(SeqCst) && matches!(&m, Message::Updates { .. } | Message::Snapshot { .. }) {
             LOST.fetch_add(1, SeqCst);
             return Ok(());
@@ -99,6 +111,11 @@ impl Link {
         t.send(m)
     }
     pub(crate) fn recv(&mut self, t: &mut impl Transport) -> Result<Option<Message>, SyncError> {
+        if self.disk {
+            let item=t.recv()?;
+            if let Some(m)=&item { LOCAL.fetch_add(m.encoded_len() as u64,SeqCst); }
+            return Ok(item);
+        }
         let r = self.check().and_then(|_| t.recv()).and_then(|m| {
             if let Some(v) = &m {
                 self.flight(v,"rx")?;

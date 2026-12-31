@@ -13,7 +13,7 @@ with (shell / "document.rs").open("a") as out:
 file = sync / "threaded.rs"
 text = file.read_text()
 for old, new in [
-    ("let mut notes = NotesCopier { seen: 0 };", "let mut route = crate::endurance_net::Link::new();\n    let mut notes = NotesCopier { seen: 0 };"),
+    ("let mut notes = NotesCopier { seen: 0 };", "let mut route = crate::endurance_net::Link::new::<T>();\n    let mut notes = NotesCopier { seen: 0 };"),
     ("Out::Msg(m, _) => inner.send(m),", "Out::Msg(m, _) => route.send(&mut inner,m),"),
     ("=> inner.send(Message::Snapshot { doc, version, data }),", "=> route.send(&mut inner,Message::Snapshot { doc, version, data }),"),
     ("let r = inner.recv();", "let r = route.recv(&mut inner);"),

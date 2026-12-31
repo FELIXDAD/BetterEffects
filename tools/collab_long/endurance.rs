@@ -344,6 +344,7 @@ impl Room {
         }
     }
     fn stats(&self, label: &str) {
+        println!("COST {label} up={} down={} local={} wall={:.3}", net::UP.load(SeqCst),net::DOWN.load(SeqCst),net::LOCAL.load(SeqCst),self.wall.elapsed().as_secs_f64());
         println!(
             "STATS {label} hub={} pace={} elapsed_ms={} rss_kib={} hwm_kib={} max_pump_us={} receiver_max_us={} io_attempted={} max_message={} packets={} retries={} cuts={} closed={} withheld={}",
             hub(),
@@ -506,6 +507,11 @@ fn hour_and_return() {
     let mut c = r.docs.pop().unwrap();
     r.settle(false);
     r.stats("two");
+    if hub(){
+        assert!(net::CLOSED.load(SeqCst)<=24);
+        assert!(net::LOCAL.load(SeqCst)>0);
+        println!("RATIO {:.4}",net::BYTES.load(SeqCst) as f64/811648440.);
+    }
     r.check();
     assert!(net::CLOSED.load(SeqCst) > 0);
     if full() {
