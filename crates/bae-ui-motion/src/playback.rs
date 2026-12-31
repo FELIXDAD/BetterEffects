@@ -769,6 +769,9 @@ struct Mailbox {
     cache: DisplayCache,
     demand: Option<Demand>,
     ready: VecDeque<Ready>,
+    /// Submitted pictures awaiting presentation. The viewer owns them, not
+    /// the device: there may be no further polls after closing the project.
+    presenting: Vec<(Arc<Slot>, Arc<Scene>)>,
     /// A frame of the project as it is now was shown since the last edit. An
     /// edit that comes before one was (another person dragging a value in a
     /// shared project, many edits a second) lets the frames on their way
@@ -2303,6 +2306,7 @@ impl Drop for PlaybackPreview {
         self.shared.plugins.close();
         let mut state = self.shared.state.lock().unwrap();
         state.shutdown = true;
+        state.presenting.clear();
         // A job already on the render channel must fail the epoch check,
         // even when the viewer will never poll another composition.
         state.start_over();
@@ -2940,10 +2944,14 @@ fn render_worker(
                 }
                 {
                     let (cost, last_done) = (cost.clone(), last_done.clone());
-                    let slot = slot.clone();
-                    let (scene, deps, reads) = (scene.clone(), deps.clone(), reads.clone());
+                    let token = Arc::downgrade(&slot);
+                    let (deps, reads) = (deps.clone(), reads.clone());
                     let eager = {
-                        let state = shared.state.lock().unwrap();
+                        let mut state = shared.state.lock().unwrap();
+                        if state.shutdown {
+                            return;
+                        }
+                        state.presenting.push((slot.clone(), scene.clone()));
                         state.epoch == epoch
                             && state.demand.as_ref().is_some_and(|d| d.present_on_submit)
                     };
@@ -2958,6 +2966,14 @@ fn render_worker(
                         // maps and copies it. Keep the request queued until
                         // its RAM entry exists so a cache pass cannot repeat it.
                         let mut state = shared.state.lock().unwrap();
+                        let Some(i) = state
+                            .presenting
+                            .iter()
+                            .position(|(slot, _)| Arc::as_ptr(slot) == token.as_ptr())
+                        else {
+                            return;
+                        };
+                        let (slot, scene) = state.presenting.swap_remove(i);
                         if state.is_late(epoch) && state.is_current(&scene) && !state.shutdown {
                             state.late = Some(slot);
                             let repaint = state.demand.as_ref().map(|d| d.repaint.clone());
