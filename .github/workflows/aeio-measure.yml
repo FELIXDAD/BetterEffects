@@ -1,0 +1,140 @@
+name: Render queue round trips, local undo and the AEIO alpha dialog
+on: { push: { branches: ['tmp/aeio-queue-nine-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 168
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 5, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers libdbus-1-dev libgtk-3-dev
+      - run: rustup toolchain install || rustup show
+      - name: Test full snapshots and updates against the old and new importer
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-model/src/project.rs crates/bae-model/src/project/contents.rs crates/bae-model/src/stage.rs crates/bae-interop-ae/src/export.rs crates/bae-interop-ae/src/import.rs crates/bae-interop-ae/tests/aep/render_queue.rs crates/bae-interop-ae/src/aep/queue.rs crates/bae-interop-ae/src/aep.rs crates/bae-interop-ae/src/aep/queue.rs crates/bae-interop-ae/src/aep/queue/read.rs crates/bae-prefs/src/ae.rs
+          git restore --source 7b36bedc31f --worktree -- crates/bae-interop-ae/src/{import,export}.rs
+          if cargo test --locked -p bae-interop-ae --test write_aep queue_paths_never_enter_a_snapshot_or_an_update > "$RUNNER_TEMP/red.log" 2>&1; then
+            echo "Old writer unexpectedly passed"
+            exit 1
+          fi
+          tail -21 "$RUNNER_TEMP/red.log" | cut -c1-220
+          grep -q 'queue bytes crossed the shared layer' "$RUNNER_TEMP/red.log"
+          git restore --worktree -- crates/bae-interop-ae/src/{import,export}.rs
+          cargo test --locked -p bae-interop-ae --test write_aep render_queue::
+          cargo test --locked -p bae-interop-ae --test import settings_of_ae_go_both_ways
+          cargo test --locked -p bae-host --lib -- unreadable_render_queue footage_found_beside_the_project_is_known_in_another_folder
+          cargo test --locked -p bae-interop-ae --lib -- queue_rows_are_paired queue_unknown_or_truncated
+          cargo test --locked -p bae-prefs --lib -- queue_templates_use_the_render_settings_and_module_decoders templates_are_read
+      - name: Test completed jobs and independent output modules
+        if: always()
+        run: |
+          set -euo pipefail
+          git restore --worktree -- crates/bae-interop-ae/src/{import,export}.rs
+          rustfmt --edition 2024 --check --config skip_children=true crates/bae-ui-motion/src/render_queue.rs crates/bae-ui-motion/src/render_queue/filenames.rs crates/bae-ui-motion/src/render_queue/item_menu.rs crates/bae-ui-motion/src/render_queue/project.rs crates/bae-ui-motion/src/render_queue/scripting.rs crates/bae-ui-motion/src/render_queue/templates.rs crates/bae-ui-motion/src/render_queue/{ae_project,ae_templates,undo}.rs crates/bae-ui-motion/src/dialogs/render_output.rs
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- native_queue_ queue_bookkeeping output_templates_keep_the_bitrate_encoding duplicate_and_add_output_keep_module_settings_and_allocate_independent_paths add_output_module_on_the_selected_items queue_save_point_is_immutable queue_receive_keeps_script_ids ae_queue_ queue_undo_ drawing_the_queue_does_not_wait_for_a_disk unlabeled_alpha_preview_remains_disabled
+      - name: Measure the original document and demonstrate the absent queue on it
+        if: always()
+        run: |
+          set -euo pipefail
+          git restore --worktree -- crates/bae-interop-ae/src/{import,export}.rs
+          rustfmt --edition 2024 --check --config skip_children=true apps/bae/src/document.rs apps/bae/src/document/queues.rs apps/bae/src/document/saving.rs apps/bae/src/shell/mod.rs apps/bae/src/view_state.rs crates/bae-model/src/project.rs crates/bae-ui-motion/src/render_queue.rs apps/bae/src/acceptance/import_preferences/alpha_guess.rs
+          git restore --source 4507b71911f --worktree -- apps/bae/src/{document.rs,document/saving.rs,shell/mod.rs,view_state.rs}
+          printf '%s\n' '' '#[cfg(test)]' 'mod queue_open_cost {' '    use super::*;' '    use serde_json::json;' '    use bae_model::PrimPath;' '    use bae_ui_motion::SharedRenderQueue;' '    fn run(d: &mut Document, id: &str, args: serde_json::Value) -> serde_json::Value {' '        let (out, value) = d.run_with_output(&Invocation::with_params(id, args));' '        assert!(matches!(out, Outcome::Changed | Outcome::Unchanged), "{id}: {out:?}");' '        value' '    }' '    fn dir() -> PathBuf { std::env::var_os("RUNNER_TEMP").unwrap().into() }' '    #[test]' '    fn synthetic_queue_large_source() {' '        let mut d=Document::new(None);' '        bae_motion::register_commands(&mut d.commands);' '        let comp = run(&mut d, "comp.create", json!({"name":"Film","width":1920,"height":1080,"fps":30}))["path"].clone();' '        let layers:Vec<_>=(0..1000).map(|i|json!({"name":format!("L{i}"),"comp":comp,"kind":"solid","size":[16,16]})).collect();' '        let paths: Vec<PrimPath> = serde_json::from_value(run(&mut d,"layer.create_many",json!({"layers":layers}))["paths"].clone()).unwrap();' '        assert_eq!(paths.len(),1000);' '        let rate=bae_model::FrameRate::FPS_30;' '        for path in &paths {' '            for i in 0..20 {' '                run(&mut d,"key.set",json!({"path":path,"attr":"transform:rotation","time":rate.frame_to_time(10+14*i),' '                    "keyframe":{"value":{"type":"float","value":(i * 3) as f64}}}));' '            }' '        }' '        let info=bae_motion::query::comp_info(d.stage(),&serde_json::from_value::<PrimPath>(comp).unwrap()).unwrap();' '        for n in [0,2,1000] {' '            if n>0 {' '                let mut queue=bae_ui_motion::render_queue::RenderQueue::default();' '                for _ in 0..n { queue.add(&info,&dir()); }' '                let field=queue.project_record(&dir()).unwrap();' '                d.project.manifest.extra.insert("render_queue".into(), field);' '            }' '            d.save_as(&dir().join(format!("large-{n}.bae"))).unwrap();' '        }' '    }' '' '    #[test]' '    fn synthetic_queue_open_measurement() {' '        let n=std::env::var("QUEUE_COUNT").unwrap().parse::<usize>().unwrap();' '        let path=dir().join(format!("large-{n}.bae"));' '        let mut d=Document::new(None);' '        let q=SharedRenderQueue::default();' '        // BIND_QUEUE' '        let now=Instant::now();' '        let read=ReadProject::from(Document::load(&path).unwrap());' '        let background=now.elapsed().as_micros();' '        let start=Instant::now();' '        d.replace(read);' '        let publish=start.elapsed().as_micros();' '        let start=Instant::now();' '        d.pump_sync();' '        let receive=start.elapsed().as_micros();' '        let count=q.lock().items().len();' '        let start=Instant::now();' '        let copy=d.copy_job();' '        let snapshot=start.elapsed().as_micros();' '        let start=Instant::now();' '        copy.write(&dir().join(format!("out-{n}.bae"))).unwrap();' '        let save=start.elapsed().as_micros();' '        let peak=std::fs::read_to_string("/proc/self/status").unwrap().lines().find(|line|line.starts_with("VmHWM")).unwrap().to_string();' '        println!("COST {} 1000x20 items={n} loaded={count} bytes={} read_us={background} publish_us={publish} receive_us={receive} copy_us={snapshot} save_us={save} {peak}",std::env::var("VARIANT").unwrap(),path.metadata().unwrap().len());' '        assert!(!d.is_dirty());' '        if std::env::var("VARIANT").unwrap() != "baseline" {' '            assert_eq!(count,n,"queue not connected");' '        }' '    }' '}' >> apps/bae/src/document.rs
+          cargo test --locked -p bae-shell --features bae-gpu/vulkan --lib synthetic_queue_large_source -- --nocapture
+          for n in 0 2 1000; do
+            if [ "$n" = 2 ]; then
+              if VARIANT=red QUEUE_COUNT=2 cargo test --locked -p bae-shell --features bae-gpu/vulkan --lib synthetic_queue_open_measurement -- --nocapture > "$RUNNER_TEMP/off.log" 2>&1; then
+                echo "Without queue binding this must fail"
+                exit 1
+              fi
+              tail -23 "$RUNNER_TEMP/off.log" | cut -c1-240
+              grep -q 'queue not connected' "$RUNNER_TEMP/off.log"
+            else
+              VARIANT=baseline QUEUE_COUNT=$n cargo test --locked -p bae-shell --features bae-gpu/vulkan --lib synthetic_queue_open_measurement -- --nocapture
+            fi
+          done
+      - name: Save and recover jobs, use separate clients and protect opaque records
+        if: always()
+        run: |
+          set -euo pipefail
+          git restore --worktree -- apps/bae/src/{document.rs,document/saving.rs,shell/mod.rs,view_state.rs}
+          cargo test --locked -p bae-shell --features bae-gpu/vulkan --lib -- document::queues::tests:: dirty_follows_the_model_versions commands_and_undo_go_through_the_model clear_undo_forgets_the_steps_and_the_history unlabeled_alpha_escape_keeps_the_ask_preference_and_no_assets --nocapture --test-threads=1
+      - name: Measure the connected document on exactly the same files
+        if: always()
+        run: |
+          set -euo pipefail
+          test -f "$RUNNER_TEMP/large-1000.bae"
+          printf '%s\n' '' '#[cfg(test)]' 'mod queue_open_cost {' '    use super::*;' '    use serde_json::json;' '    use bae_model::PrimPath;' '    use bae_ui_motion::SharedRenderQueue;' '    fn run(d: &mut Document, id: &str, args: serde_json::Value) -> serde_json::Value {' '        let (out, value) = d.run_with_output(&Invocation::with_params(id, args));' '        assert!(matches!(out, Outcome::Changed | Outcome::Unchanged), "{id}: {out:?}");' '        value' '    }' '    fn dir() -> PathBuf { std::env::var_os("RUNNER_TEMP").unwrap().into() }' '    #[test]' '    fn synthetic_queue_large_source() {' '        let mut d=Document::new(None);' '        bae_motion::register_commands(&mut d.commands);' '        let comp = run(&mut d, "comp.create", json!({"name":"Film","width":1920,"height":1080,"fps":30}))["path"].clone();' '        let layers:Vec<_>=(0..1000).map(|i|json!({"name":format!("L{i}"),"comp":comp,"kind":"solid","size":[16,16]})).collect();' '        let paths: Vec<PrimPath> = serde_json::from_value(run(&mut d,"layer.create_many",json!({"layers":layers}))["paths"].clone()).unwrap();' '        assert_eq!(paths.len(),1000);' '        let rate=bae_model::FrameRate::FPS_30;' '        for path in &paths {' '            for i in 0..20 {' '                run(&mut d,"key.set",json!({"path":path,"attr":"transform:rotation","time":rate.frame_to_time(10+14*i),' '                    "keyframe":{"value":{"type":"float","value":(i * 3) as f64}}}));' '            }' '        }' '        let info=bae_motion::query::comp_info(d.stage(),&serde_json::from_value::<PrimPath>(comp).unwrap()).unwrap();' '        for n in [0,2,1000] {' '            if n>0 {' '                let mut queue=bae_ui_motion::render_queue::RenderQueue::default();' '                for _ in 0..n { queue.add(&info,&dir()); }' '                let field=queue.project_record(&dir()).unwrap();' '                d.project.manifest.extra.insert("render_queue".into(), field);' '            }' '            d.save_as(&dir().join(format!("large-{n}.bae"))).unwrap();' '        }' '    }' '' '    #[test]' '    fn synthetic_queue_open_measurement() {' '        let n=std::env::var("QUEUE_COUNT").unwrap().parse::<usize>().unwrap();' '        let path=dir().join(format!("large-{n}.bae"));' '        let mut d=Document::new(None);' '        let q=SharedRenderQueue::default();' '        d.bind_queue(q.clone(), &dir(), Arc::new(|| {}));' '        let now=Instant::now();' '        let read=ReadProject::from(Document::load(&path).unwrap());' '        let background=now.elapsed().as_micros();' '        let start=Instant::now();' '        d.replace(read);' '        let publish=start.elapsed().as_micros();' '        let start=Instant::now();' '        d.pump_sync();' '        let receive=start.elapsed().as_micros();' '        let count=q.lock().items().len();' '        let start=Instant::now();' '        let copy=d.copy_job();' '        let snapshot=start.elapsed().as_micros();' '        let start=Instant::now();' '        copy.write(&dir().join(format!("out-{n}.bae"))).unwrap();' '        let save=start.elapsed().as_micros();' '        let peak=std::fs::read_to_string("/proc/self/status").unwrap().lines().find(|line|line.starts_with("VmHWM")).unwrap().to_string();' '        println!("COST {} 1000x20 items={n} loaded={count} bytes={} read_us={background} publish_us={publish} receive_us={receive} copy_us={snapshot} save_us={save} {peak}",std::env::var("VARIANT").unwrap(),path.metadata().unwrap().len());' '        assert!(!d.is_dirty());' '        if std::env::var("VARIANT").unwrap() != "baseline" {' '            assert_eq!(count,n,"queue not connected");' '        }' '    }' '}' >> apps/bae/src/document.rs
+          for n in 0 2 1000; do
+            VARIANT=connected QUEUE_COUNT=$n cargo test --locked -p bae-shell --features bae-gpu/vulkan --lib synthetic_queue_open_measurement -- --nocapture
+          done
+      - name: Check all modified crates
+        if: always()
+        run: |
+          git restore --worktree -- apps/bae/src/{document.rs,document/saving.rs,shell/mod.rs,view_state.rs}
+          cargo clippy --locked -p bae-shell -p bae-interop-ae -p bae-prefs -p bae-model -p bae-ui-motion --features bae-gpu/vulkan --all-targets --keep-going --no-deps -- -D warnings
+      - name: Save as BAE and AEP with two unmodified tagged application libraries
+        if: always()
+        run: |
+          set -euo pipefail
+          git restore --worktree -- crates/bae-interop-ae/src/{import,export}.rs
+          printf '%s\n' '' '#[test]' 'fn share_file_for_two_older_releases() {' '    let dir = std::path::PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());' '    let (file, queue) = fixture(&[25, 13]);' '    let input = aep::read_aep(&file, "queue.aep").unwrap();' '    let mut project = Project::new();' '    open_document_into(&input, Path::new("queue.aep"), &mut project.stage, &NONE).unwrap();' '    project.save_as(dir.join("from-current.bae")).unwrap();' '    std::fs::write(dir.join("expected.raw"), queue).unwrap();' '}' '#[test]' 'fn read_both_older_files_back_as_ae() {' '    let dir = std::path::PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());' '    let queue = std::fs::read(dir.join("expected.raw")).unwrap();' '    for tag in [13, 14] {' '        let project = Project::open(dir.join(format!("from-{tag}.bae"))).unwrap();' '        let exported = export::export(&project.stage, &Default::default());' '        let bytes = aep::encode(&exported, &NONE).unwrap();' '        assert_kept(&bytes, &queue);' '        println!("BACK v0.2.{tag} -> current writer: {} bytes identical", queue.len());' '    }' '}' >> crates/bae-interop-ae/tests/aep/render_queue.rs
+          cargo test --locked -p bae-interop-ae --test write_aep share_file_for_two_older_releases
+          printf '%s\n' '' '#[test]' 'fn build_release_queue_file() {' '    let dir = PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());' '    let mut project = bae_model::Project::open(dir.join("from-current.bae")).unwrap();' '    let mut queue = RenderQueue::default();' '    for comp in project.stage.prims_of(&bae_model::PrimType::COMP).iter().take(2) {' '        let info = bae_motion::query::comp_info(&project.stage, comp).unwrap();' '        queue.add_with_format(&info, &dir, ExportFormat::Png);' '    }' '    assert_eq!(queue.items.len(), 2);' '    queue.items.reverse();' '    let id = queue.items[0].id;' '    queue.add_output(id);' '    queue.items[0].outputs[1].template = Some("custom module".into());' '    queue.items[0].comment = "Tagged writer bridge".into();' '    queue.items[1].status = ItemStatus::Done {' '        files: 1, first: dir.join("done.png"), seconds: 1.0, warnings: vec![],' '    };' '    let mut field = queue.project_record(&dir).unwrap();' '    field["items"][0]["outputs"][1]["settings"]["format"] = serde_json::json!(r#"aeio:1:{"id":"test/missing","options":[255,0,9],"preserve_rgb":true,"embed_profile":false,"output_profile":"Rec.709","linear_light":null}"#);' '    std::fs::write(dir.join("expected-record.json"), serde_json::to_vec(&field).unwrap()).unwrap();' '    project.manifest.extra.insert("render_queue".into(), field);' '    project.save_as(dir.join("both-fields.bae")).unwrap();' '}' '#[test]' 'fn check_release_queue_files() {' '    let dir = PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());' '    let expected: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("expected-record.json")).unwrap()).unwrap();' '    for tag in [13, 14] {' '        let project = bae_model::Project::open(dir.join(format!("from-{tag}.bae"))).unwrap();' '        let field = &project.manifest.extra["render_queue"];' '        assert_eq!(field, &expected);' '        let mut queue = RenderQueue::default();' '        assert!(queue.restore_record(field, &dir));' '        assert_eq!(queue.project_record(&dir).unwrap(), expected);' '        assert_eq!(queue.queued(), 1);' '        assert!(!queue.items[0].outputs[1].available());' '        assert!(matches!(queue.items[1].status, ItemStatus::Done { .. }));' '        assert!(queue.items[1].render);' '        println!("EDITABLE v0.2.{tag}: original record identical, two modules, one unavailable, opaque zero byte intact, checked Done excluded");' '    }' '}' >> crates/bae-ui-motion/src/render_queue/project.rs
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib build_release_queue_file
+          for tag in 13 14; do
+            if [ "$tag" = 13 ]; then
+              commit=$(git rev-parse HEAD^1^2)
+              test "$commit" = 84ba2f8b431c850cfdb278078e084c85235d49d4
+            else
+              commit=$(git rev-parse HEAD^1^3)
+              test "$commit" = 6293902b54164057d024ef7569bd9843b9d41b78
+            fi
+            echo "Testing v0.2.$tag tag commit $commit"
+            git worktree add --detach "$RUNNER_TEMP/old-$tag" "$commit"
+            (
+              cd "$RUNNER_TEMP/old-$tag"
+              sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+              mkdir -p crates/bae-host/tests
+              printf '%s\n' '#[test]' 'fn older_app_saves_the_file_and_an_ae_copy() {' '    use bae_model::Project;' '    let dir = std::path::PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap());' '    let tag = std::env::var("BAE_OLD_TAG").unwrap();' '    let mut old = Project::open(dir.join("both-fields.bae")).unwrap();' '    let queue = std::fs::read(dir.join("expected.raw")).unwrap();' '    assert_eq!(old.manifest.extra["ae:renderQueue"], bae_model::base64_bytes::encode(&queue));' '    let out = dir.join(format!("from-{tag}.bae"));' '    let ae = dir.join(format!("direct-{tag}.aep"));' '    let field = old.manifest.extra["render_queue"].clone();' '    assert_eq!(field["items"].as_array().unwrap().len(), 2);' '    old.save_as(&out).unwrap();' '    let reopened = Project::open(&out).unwrap();' '    assert_eq!(old.manifest.extra["ae:renderQueue"], reopened.manifest.extra["ae:renderQueue"]);' '    assert_eq!(field, reopened.manifest.extra["render_queue"]);' '    bae_host::aep::save_ae(&reopened, &mut None, &ae).unwrap();' '    let bytes = std::fs::read(&ae).unwrap();' '    let kept = bytes.windows(queue.len()).any(|w| w == queue);' '    let at = bytes.windows(4).position(|w| w == b"LRdr");' '    let len = at.map(|p| u32::from_be_bytes(bytes[p-4..p].try_into().unwrap()));' '    println!("OLDER v0.2.{tag}: opened and resaved BAE extra exactly, AE saved {} bytes, LRdr length {:?}, original bytes retained {kept}", bytes.len(), len);' '}' > crates/bae-host/tests/queue_release.rs
+              export CARGO_TARGET_DIR="$RUNNER_TEMP/old-$tag/target"
+              BAE_OLD_TAG="$tag" cargo test --locked -p bae-host --test queue_release -- --nocapture
+              cargo clean
+            )
+          done
+          cargo test --locked -p bae-interop-ae --test write_aep read_both_older_files_back_as_ae -- --nocapture
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib check_release_queue_files -- --nocapture
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    env: { WGPU_BACKEND: dx12, WGPU_DX12_COMPILER: fxc }
+    timeout-minutes: 95
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 6, persist-credentials: false }
+      - name: Install AlphaMain and use File Import with an isolated plugin folder
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner
+          export BAE_AEX_RUNNER="$(cygpath -aw target/debug/bae-aex-runner.exe)"
+          export BAE_AEX_TEST_UNLABELED="$(cygpath -aw "$RUNNER_TEMP/alpha/aeio_reader.aex")"
+          printf '%s\n' 'mod install;' '#[test]' 'fn install_alpha_reader() {' '    let path = std::path::PathBuf::from(std::env::var_os("BAE_AEX_TEST_UNLABELED").unwrap());' '    assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some("AlphaMain")),path);' '}' > crates/bae-aex-runner/tests/aeio_alpha_fixture.rs
+          cargo test --locked -p bae-aex-runner --test aeio_alpha_fixture
+          export BAE_HOME="$(cygpath -aw "$RUNNER_TEMP/alpha-state")"
+          export BAE_AEX_ONLY_PLUGIN_PATH=1
+          export BAE_AEX_PLUGIN_PATH="$(cygpath -aw "$RUNNER_TEMP/alpha")"
+          cargo test --locked -p bae-shell --lib aeio_untagged_argb_asks_in_the_window_but_not_for_the_script -- --ignored --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/ask.log"
+          grep -q '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/ask.log"
+      - name: Check the project and imported queue on Windows
+        if: always()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-shell --lib -- document::queues::tests:: ae_queue_open_is_clean queue_undo_ --test-threads=1
+          cargo test --locked -p bae-ui-motion --lib -- ae_queue_ queue_undo_ --test-threads=1
