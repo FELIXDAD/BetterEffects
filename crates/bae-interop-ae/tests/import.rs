@@ -5973,7 +5973,8 @@ fn the_legacy_puppet_engine_deforms_as_in_ae() {
     });
     let e = comp.expect("a Puppet effect");
     assert_eq!(e.param(1).and_then(Value::as_f64), Some(1.0));
-    assert_eq!(e.param(5).and_then(Value::as_f64), Some(50.0 / 35.0));
+    assert_eq!(e.param(5).and_then(Value::as_f64), Some(10.0));
+    assert_eq!(e.param(8).and_then(Value::as_f64), Some(50.0));
     let pins = pins(&e.children);
     let mut rest: Vec<_> = pins
         .iter()
@@ -6137,6 +6138,8 @@ fn puppet_effects_go_back_to_ae() {
             if found.first().is_some_and(|e| e.name == t.name) {
                 let density = bae_model::AttrSpec::with_value(Value::Float(4.0));
                 t.spec.attrs.insert("param:0005".into(), density);
+                let triangles = bae_model::AttrSpec::with_value(Value::Float(140.0));
+                t.spec.attrs.insert("param:0008".into(), triangles);
             }
             t.children.iter_mut().for_each(finer);
         }
@@ -6145,6 +6148,7 @@ fn puppet_effects_go_back_to_ae() {
         let effect = &all(&bae_interop_ae::read_project(&file).unwrap())[0];
         let value = |key: &str| effect.spec.attrs[key].value.clone();
         assert_eq!(value("param:0005"), Some(Value::Float(4.0)));
+        assert_eq!(value("param:0008"), Some(Value::Float(140.0)));
         let Some(Value::Bytes(meshes)) = value("param:0007") else {
             panic!("no meshes");
         };

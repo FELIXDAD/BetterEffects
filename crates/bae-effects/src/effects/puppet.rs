@@ -869,7 +869,9 @@ mod tests {
         let old = rig(&pins, bounds, |_| None, 50.0, 3.0);
         assert_eq!(
             old.mesh.tris,
-            grid(DVec2::splat(-4.5), DVec2::splat(204.5), 50.0).tris
+            Rig::new(grid(DVec2::splat(-4.5), DVec2::splat(204.5), 50.0), &pins)
+                .mesh
+                .tris
         );
     }
 

@@ -177,6 +177,60 @@ fn collection_loops_ask_the_host_a_few_times_and_refresh_after_edits() {
     );
 }
 
+/// ScriptUI custom controls (`customButton`, `customBoundedValue`,
+/// `customView`) are accepted, expose the `Custom` class, lay out with their
+/// bounds/values, and trigger click handlers.
+#[test]
+fn scriptui_custom_controls_work() {
+    let out = Fx::new().ok(r#"
+        var w = new Window("palette", "Custom");
+        var b1 = w.add("customButton", [0, 0, 25, 25]);
+        var b2 = w.add("custombutton", undefined, "Go");
+        var bv = w.add("customBoundedValue", undefined, 40, 10, 90);
+        var cv = w.add("customView", [0, 0, 40, 30]);
+        var naturalView = w.add("customView");
+        var clicks = 0;
+        b1.onClick = function () { clicks++; };
+        b1.notify();
+        w.layout.layout(true);
+        [
+            b1 instanceof Custom,
+            b1.reflect.name,
+            b1.type,
+            String(b1.size),
+            b2.text,
+            b2.type, String(b2.size), bv.type, String(bv.size),
+            naturalView.type, String(naturalView.size),
+            bv.value,
+            bv.minvalue,
+            bv.maxvalue,
+            String(cv.size),
+            clicks
+        ]
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            true,
+            "Custom",
+            "customButton",
+            "25,25",
+            "Go",
+            "custombutton",
+            "10,29",
+            "customBoundedValue",
+            "10,10",
+            "customView",
+            "10,10",
+            0,
+            0,
+            1,
+            "40,30",
+            1
+        ]))
+    );
+}
+
 /// A script asks where the controls of its window are and how large (AE 26.2.1): there is no size
 /// before the first layout, one that is set holds, `notify` clicks as a user does.
 #[test]
@@ -248,6 +302,61 @@ fn script_windows_have_sizes() {
             "300,80",
             54,
             19
+        ]))
+    );
+}
+
+/// Out-of-range `minimumSize` sentinels such as `Number.MAX_VALUE` (used by scripts like
+/// `om_midi.jsx`) are ignored instead of blowing row heights up to `LARGEST`, and a
+/// `tabbedpanel`'s tabs keep their own size when the parent grows.
+#[test]
+fn scriptui_clamps_huge_minimum_size_and_preserves_tab_sizes() {
+    let out = Fx::new().ok(r#"
+        var p = new Window("palette", "Tabs");
+        p.orientation = "column";
+        p.alignChildren = ["fill", "fill"];
+        var rows = [];
+        for (var i = 0; i < 4; i++) {
+            var row = p.add("group");
+            row.orientation = "row";
+            row.alignment = ["fill", "top"];
+            var lbl = row.add("statictext", undefined, "Row " + i);
+            lbl.minimumSize = [60, Number.MAX_VALUE];
+            var btn = row.add("button", undefined, "...");
+            btn.maximumSize = [10000, 22];
+            rows.push(lbl);
+        }
+        var immediate = String(rows[0].minimumSize);
+        rows[3].minimumSize.height = Number.MAX_VALUE;
+        var tabs = p.add("tabbedpanel");
+        tabs.alignment = ["fill", "fill"];
+        var tab = tabs.add("tab", undefined, "Main");
+        for (var j = 0; j < 15; j++) tab.add("checkbox", undefined, "Item " + j);
+        var apply = p.add("button", undefined, "Apply");
+        apply.alignment = ["left", "bottom"];
+        p.layout.layout(true);
+        var original = String(tab.size);
+        var allowance = tabs.size.height - tab.size.height;
+        p.size = [400, 500];
+        p.layout.resize();
+        [
+            rows[0].size.width >= 60,
+            rows[0].size.height < 40,
+            rows[3].size.height < 40,
+            tabs.size.height > 200,
+            tab.bounds.left,
+            tab.bounds.top,
+            immediate,
+            allowance,
+            original === String(tab.size),
+            tab.size.width < tabs.size.width,
+            apply.windowBounds.bottom <= 500
+        ]
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            true, true, true, true, 0, 0, "60,0", 34, true, true, true
         ]))
     );
 }
@@ -3760,7 +3869,7 @@ fn puppet_pins_are_properties() {
             1,
             "Mesh 1",
             "Mesh,Mesh Tri Count,Mesh Tri Density,Mesh Expansion,PosPins,HghtPins,StarchPins",
-            [350, 10, 3],
+            [50, 10, 3],
             "PosPin Vtx Offset,PosPin Vtx Index,PosPin Type,PosPin Position,PosPin Scale,PosPin Rotation",
             "HghtPin Position,HghtPin InFront,HghtPin Extent",
             50,
