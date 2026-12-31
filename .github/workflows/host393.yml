@@ -1,0 +1,35 @@
+name: train 393 host
+on:
+  push:
+    branches: [tmp/train-393host]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers > /dev/null
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Check the effect-only round trip
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-host --lib -- aep::tests::every_value_of_every_effect_comes_back_from_an_ae_project --exact --nocapture 2>&1 | tee host.log
+          grep -F 'test result: ok. 1 passed; 0 failed' host.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: host-393
+          path: host.log
+          retention-days: 7
