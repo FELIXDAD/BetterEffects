@@ -83,3 +83,39 @@ fn sole_tip_matches_dependencies_across_random_merges_and_shallow_roots() {
         }
     }
 }
+
+#[test]
+fn first_overlap_uses_the_snapshot_tip_without_loading_its_ancestors() {
+    let source = LoroDoc::new();
+    for peer in 1..=64 {
+        source.set_peer_id(peer).unwrap();
+        edit(&source, peer as i32);
+    }
+    let cut = source.oplog_frontiers();
+    source.set_peer_id(65).unwrap();
+    let inside = edit(&source, 101);
+    let prefix = source.oplog_vv();
+    edit(&source, 102);
+    let tip = source.oplog_frontiers();
+    for mode in [ExportMode::Snapshot, ExportMode::shallow_snapshot(&cut)] {
+        let bytes = source.export(mode).unwrap();
+        let a = LoroDoc::new();
+        let b = LoroDoc::new();
+        a.import(&bytes).unwrap();
+        b.import(&bytes).unwrap();
+        let parsed = || a.inner().oplog().lock().dag().total_parsed_dag_node();
+        let initial = parsed();
+        edit(&a, 201);
+        edit(&b, 202);
+        merge(&b, &a);
+        assert_eq!(a.frontiers_to_vv(&tip), Some(source.oplog_vv()));
+        assert_eq!(
+            a.frontiers_to_vv(&Frontiers::from_id(inside)),
+            Some(prefix.clone())
+        );
+        assert!(parsed() < initial + 10);
+        merge(&a, &b);
+        assert_eq!(a.oplog_vv(), b.oplog_vv());
+        assert_eq!(a.get_deep_value(), b.get_deep_value());
+    }
+}
