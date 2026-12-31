@@ -371,3 +371,52 @@ fn server_log_survives_an_offline_restart_and_merges_both_authors() {
     again.open_with_logs(&local).unwrap();
     assert!(has(&again, "/Bob") && has(&again, "/Tomorrow"));
 }
+
+#[test]
+fn five_minute_offline_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = dir.path().join("remote");
+    let hub = small_hub(&remote);
+    let addr = hub.local_addr();
+    let mut a = Document::new(None);
+    let mut b = Document::new(None);
+    join(&mut a, &hub, "a");
+    join(&mut b, &hub, "b");
+    pump_until(&mut [&mut a, &mut b], |d| d.iter().all(|doc| online(doc)));
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(300) {
+        a.pump_sync();
+        b.pump_sync();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(online(&a) && online(&b));
+    hub.shutdown();
+    pump_until(&mut [&mut a, &mut b], |d| d.iter().all(|doc| !online(doc)));
+    for (doc, path) in [(&mut a, "/Alice"), (&mut b, "/Bob")] {
+        run(
+            doc,
+            "prim.create",
+            serde_json::json!({"path": path, "prim_type": "Comp"}),
+        );
+        doc.pump_sync();
+    }
+    let mut cfg = bae_hub::HubConfig::new(&remote);
+    cfg.listen = addr;
+    cfg.anonymous = bae_hub::Anonymous::Write;
+    let resume = Instant::now();
+    let hub = bae_hub::start(cfg).unwrap();
+    pump_until(&mut [&mut a, &mut b], |d| {
+        d.iter().all(|doc| {
+            ["/Alice", "/Bob"]
+                .iter()
+                .all(|p| doc.stage().prim(&p.parse().unwrap()).is_some())
+        })
+    });
+    eprintln!(
+        "after 300 s, both offline edits recovered in {:?}",
+        resume.elapsed()
+    );
+    stop(&mut a);
+    stop(&mut b);
+    hub.shutdown();
+}

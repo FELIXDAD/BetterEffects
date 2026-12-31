@@ -91,9 +91,10 @@ jobs:
           check service -p bae-hub --test hub -- the_catalog_distinguishes the_catalog_lists_more_than the_desktop_catalog_round_trips http_endpoints_and_tokens clients_converge_and_the_hub_keeps_the_project read_only_clients_see_but_cannot_edit || failures=1
           check safety -p bae-sync --features hub --lib -- plaintext_is_limited_to_loopback an_unusable_url_fails_without_retrying retry_does_not_connect_to_an_unusable_url || failures=1
           check wire -p bae-sync --features hub --test hub -- one_parameter_across_loopback || failures=1
-          if sudo tc qdisc add dev lo root netem delay 100ms rate 10mbit loss 2%; then
+          if sudo tc qdisc add dev lo root netem delay 100ms loss 2% rate 10mbit; then
             trap 'sudo tc qdisc del dev lo root' EXIT
             check slow -p bae-sync --features hub --test hub -- one_parameter_across_loopback || failures=1
+            check reconnect -p bae-shell --lib -- five_minute_offline_sync || failures=1
             sudo tc qdisc del dev lo root
             trap - EXIT
           else
@@ -111,6 +112,11 @@ jobs:
             failures=1
           fi
           exit "$failures"
+      - name: Old and new clients on one folder, single-user timings
+        if: always() && !cancelled()
+        run: |
+          git switch --detach "$GITHUB_SHA"
+          bash .github/workflows/gaps-versions.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
