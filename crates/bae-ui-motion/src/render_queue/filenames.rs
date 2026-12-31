@@ -200,7 +200,7 @@ impl Editor {
         queue: &SharedRenderQueue,
     ) -> bool {
         let mut q = queue.lock();
-        let Some(item) = q.item_mut(self.item) else {
+        let Some(item) = q.items.iter_mut().find(|i| i.id == self.item) else {
             return true;
         };
         let Some(comp) = bae_motion::query::comp_info(cx.stage, &item.comp) else {
@@ -291,6 +291,7 @@ impl Editor {
             match store.save(self.name.trim(), &Template::Filename(self.pattern.clone())) {
                 Ok(()) => {
                     context.apply(module, &self.pattern);
+                    q.changed();
                     return true;
                 }
                 Err(e) => self.error = Some(e),
@@ -299,6 +300,7 @@ impl Editor {
         match shown {
             Some(Outcome::Ok) => {
                 context.apply(module, &self.pattern);
+                q.changed();
                 true
             }
             Some(Outcome::Cancel) => true,

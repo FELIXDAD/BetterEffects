@@ -250,14 +250,57 @@ impl Item {
     }
 }
 
-impl RenderQueue {
-    /// Build the optional project manifest field on the save worker. The
-    /// base is the destination folder, including on Save As.
-    pub fn project_record(&self, base: &Path) -> serde_json::Result<serde_json::Value> {
+/// A point-in-time copy for the writer, reusable by crash recovery.
+#[derive(Clone, Debug)]
+pub struct QueueSnapshot(Arc<[QueueItem]>);
+
+impl QueueSnapshot {
+    pub fn record(&self, base: &Path) -> serde_json::Result<serde_json::Value> {
         serde_json::to_value(Record {
             version: 1,
-            items: self.items.iter().map(|i| Item::save(i, base)).collect(),
+            items: self.0.iter().map(|i| Item::save(i, base)).collect(),
         })
+    }
+}
+
+impl RenderQueue {
+    pub(super) fn changed(&mut self) {
+        self.snapshot.take();
+        self.revision.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn snapshot(&self) -> QueueSnapshot {
+        self.snapshot
+            .get_or_init(|| QueueSnapshot(Arc::from(self.items.as_slice())))
+            .clone()
+    }
+
+    /// A script may have queued new jobs during the initial presence scan.
+    /// Keep its live IDs and allocate replacements only for collisions.
+    pub fn receive(&mut self, mut saved: Self) {
+        self.changed();
+        let previous = self.next_id;
+        self.next_id = self.next_id.max(saved.next_id);
+        if self.running || !self.items.is_empty() {
+            let used: HashSet<_> = self.items.iter().map(|item| item.id).collect();
+            for item in &mut saved.items {
+                // A canceled worker from the previous project can still
+                // publish the status of the frame it was finishing.
+                if (self.running && item.id < previous) || used.contains(&item.id) {
+                    item.id = self.next_id;
+                    self.next_id += 1;
+                }
+            }
+            saved.items.append(&mut self.items);
+        }
+        self.items = saved.items;
+        if let Some(ctx) = &self.repaint {
+            ctx.request_repaint();
+        }
+    }
+
+    pub fn project_record(&self, base: &Path) -> serde_json::Result<serde_json::Value> {
+        self.snapshot().record(base)
     }
 
     /// Restore the field as one operation. Unknown or invalid records stay
@@ -288,8 +331,6 @@ impl RenderQueue {
         self.clear();
         self.items = items;
         self.next_id = next;
-        self.selected.clear();
-        self.error = None;
         true
     }
 }
@@ -299,6 +340,52 @@ mod tests {
     use super::super::tests::comp_info;
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn queue_save_point_is_immutable_and_progress_does_not_invalidate_it() {
+        let shared = SharedRenderQueue::default();
+        let mut q = shared.lock();
+        let dir = Path::new("out");
+        let id = q.add_with_format(&comp_info("/c", "C"), dir, ExportFormat::Png);
+        let first = q.snapshot();
+        let revision = shared.revision();
+        q.cancel(id);
+        assert_ne!(revision, shared.revision());
+        assert_ne!(first.record(dir).unwrap(), q.project_record(dir).unwrap());
+        q.requeue(id);
+        assert!(q.begin());
+        q.take_next(&|_| Some(30)).unwrap();
+        let rendering = q.snapshot();
+        let revision = shared.revision();
+        q.set_status(id, ItemStatus::Rendering { done: 1, total: 6 });
+        assert_eq!(revision, shared.revision());
+        assert!(Arc::ptr_eq(&rendering.0, &q.snapshot().0));
+        q.set_status(id, ItemStatus::Failed("test".into()));
+        assert_ne!(revision, shared.revision());
+        assert!(!Arc::ptr_eq(&rendering.0, &q.snapshot().0));
+    }
+
+    #[test]
+    fn queue_receive_keeps_script_ids_and_isolates_a_worker_from_the_old_project() {
+        let dir = Path::new("out");
+        let saved = || {
+            let mut queue = RenderQueue::default();
+            queue.add_with_format(&comp_info("/a", "A"), dir, ExportFormat::Png);
+            queue
+        };
+        let mut q = saved();
+        let previous = q.items[0].id;
+        assert!(q.begin());
+        q.take_next(&|_| Some(30)).unwrap();
+        q.clear();
+        let early = q.add_with_format(&comp_info("/b", "B"), dir, ExportFormat::Png);
+        q.receive(saved());
+        q.set_status(previous, ItemStatus::Failed("old project".into()));
+        assert_eq!(q.items.len(), 2);
+        assert_ne!(q.items[0].id, previous);
+        assert_eq!(q.items[1].id, early);
+        assert_eq!(q.queued(), 2);
+    }
 
     #[test]
     fn native_queue_keeps_order_modules_paths_and_completed_jobs() {

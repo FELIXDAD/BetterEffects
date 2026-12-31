@@ -6,11 +6,11 @@
 //!
 //! Rendering never blocks the UI: the stage is snapshotted when Render is
 //! pressed (later edits do not affect the running render, as in AE), and the
-//! worker has its own renderer on the shared GPU context. The queue is runtime
-//! state of the app ([`SharedRenderQueue`] resource), not project data.
+//! worker has its own renderer on the shared GPU context. Only the durable
+//! fields of the queue go into the project. Worker state stays local.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
@@ -38,6 +38,7 @@ mod filenames;
 mod item_menu;
 mod project;
 pub(crate) use filenames::add as add_to_queue;
+pub use project::QueueSnapshot;
 pub mod ae_templates;
 pub(crate) mod scripting;
 pub(crate) mod templates;
@@ -1209,6 +1210,8 @@ impl QueueOutput {
 #[derive(Debug, Default)]
 pub struct RenderQueue {
     items: Vec<QueueItem>,
+    revision: Arc<AtomicU64>,
+    snapshot: OnceLock<QueueSnapshot>,
     next_id: u64,
     started_since_autosave: bool,
     running: bool,
@@ -1297,7 +1300,9 @@ impl RenderQueue {
 
     /// Mutable access to an item (output settings of queued items).
     pub fn item_mut(&mut self, id: u64) -> Option<&mut QueueItem> {
-        self.items.iter_mut().find(|i| i.id == id)
+        let index = self.items.iter().position(|i| i.id == id)?;
+        self.changed();
+        Some(&mut self.items[index])
     }
 
     /// Apply the output preference to the item just added from the workbench.
@@ -1391,6 +1396,7 @@ impl RenderQueue {
     }
 
     fn add_with_format(&mut self, comp: &CompInfo, output_dir: &Path, format: ExportFormat) -> u64 {
+        self.changed();
         let id = self.next_id;
         self.next_id += 1;
         let name = sanitize(&comp.name);
@@ -1576,18 +1582,25 @@ impl RenderQueue {
         let before = self.items.len();
         self.items
             .retain(|i| i.id != id || matches!(i.status, ItemStatus::Rendering { .. }));
-        self.items.len() != before
+        let removed = self.items.len() != before;
+        if removed {
+            self.changed();
+        }
+        removed
     }
 
     /// Empties the queue for another project (AE: the render queue belongs to
     /// the project). A running render is stopped; the worker finishes the
     /// frame it is on and finds nothing left.
     pub fn clear(&mut self) {
+        self.changed();
         self.started_since_autosave = false;
         for item in &self.items {
             item.cancel.store(true, Ordering::Relaxed);
         }
         self.items.clear();
+        self.selected.clear();
+        self.error = None;
         self.batch.clear();
         if let Some(ctx) = &self.repaint {
             ctx.request_repaint();
@@ -1615,6 +1628,7 @@ impl RenderQueue {
                 used.insert(output_key(Path::new(&out.output)));
             }
         }
+        self.changed();
         self.items.insert(index + 1, copy);
     }
 
@@ -1656,6 +1670,7 @@ impl RenderQueue {
                     first: None,
                 };
                 self.batch.retain(|b| *b != id);
+                self.changed();
             }
         }
     }
@@ -1709,6 +1724,8 @@ impl RenderQueue {
             .items
             .iter_mut()
             .find(|i| i.status == ItemStatus::Queued && batch.contains(&i.id))?;
+        self.snapshot.take();
+        self.revision.fetch_add(1, Ordering::Relaxed);
         batch.retain(|id| *id != item.id);
         // A missing comp or a range outside it renders nothing (and fails).
         let total = comp_frames(&item.comp)
@@ -1758,8 +1775,12 @@ impl RenderQueue {
     }
 
     fn set_status(&mut self, id: u64, status: ItemStatus) {
-        if let Some(item) = self.item_mut(id) {
+        if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
+            let finished = !matches!(status, ItemStatus::Rendering { .. });
             item.status = status;
+            if finished {
+                self.changed();
+            }
         }
         if let Some(ctx) = &self.repaint {
             ctx.request_repaint();
@@ -1842,17 +1863,27 @@ pub(crate) fn panel_progress(resources: &Resources, stage: &Stage) -> Option<Str
 
 /// The queue as an app resource.
 #[derive(Clone, Debug)]
-pub struct SharedRenderQueue(Arc<Mutex<RenderQueue>>, Arc<OnceLock<Arc<Store>>>);
+pub struct SharedRenderQueue(
+    Arc<Mutex<RenderQueue>>,
+    Arc<OnceLock<Arc<Store>>>,
+    Arc<AtomicU64>,
+);
 
 impl Default for SharedRenderQueue {
     fn default() -> Self {
         let queue = RenderQueue::default();
         let templates = queue.templates.clone();
-        Self(Arc::new(Mutex::new(queue)), templates)
+        let revision = queue.revision.clone();
+        Self(Arc::new(Mutex::new(queue)), templates, revision)
     }
 }
 
 impl SharedRenderQueue {
+    /// Also safe to ask from an action that holds the queue.
+    pub fn revision(&self) -> u64 {
+        self.2.load(Ordering::Relaxed)
+    }
+
     /// New items begin with the templates chosen in `store`.
     pub(crate) fn use_templates(&self, store: &Arc<Store>) {
         self.1.get_or_init(|| store.clone());
@@ -3339,7 +3370,7 @@ impl Panel for RenderQueuePanel {
         if let Some(id) = inv.params["queue_item"].as_u64() {
             let queue = shared(cx.resources);
             let mut queue = queue.lock();
-            let Some(item) = queue.item_mut(id) else {
+            let Some(item) = queue.items.iter().find(|i| i.id == id) else {
                 return true;
             };
             let action = match inv.id.as_str() {
@@ -3416,7 +3447,9 @@ impl Panel for RenderQueuePanel {
         let queue = shared(cx.resources);
         let request = queue
             .lock()
-            .item_mut(id)
+            .items
+            .iter()
+            .find(|i| i.id == id)
             .and_then(|i| i.outputs.get(index))
             .map(|module| {
                 let initial = Path::new(&module.output);
@@ -3617,6 +3650,7 @@ impl RenderQueuePanel {
                 let mut select = None;
                 // No scroll area of its own: the dock scrolls a panel that does not fit
                 // (AE opens the Render Queue in the short Timeline frame).
+                let mut edited = false;
                 for (i, item) in q.items.iter_mut().enumerate() {
                     let comp = bae_motion::query::comp_info(cx.stage, &item.comp);
                     if let Some(comp) = &comp {
@@ -3624,7 +3658,7 @@ impl RenderQueuePanel {
                     }
                     let view = self.views.entry(item.id).or_default();
                     ui.push_id(item.id, |ui| {
-                        item_ui(
+                        edited |= item_ui(
                             ui,
                             i + 1,
                             item,
@@ -3639,6 +3673,9 @@ impl RenderQueuePanel {
                             &mut select,
                         );
                     });
+                }
+                if edited {
+                    q.changed();
                 }
                 if let Some((id, mods)) = select {
                     let order: Vec<u64> = q.items.iter().map(|i| i.id).collect();
@@ -3887,7 +3924,8 @@ fn item_ui(
     command: &mut Option<(u64, ItemAction)>,
     open: &mut Option<(u64, QueueLink)>,
     select: &mut Option<(u64, egui::Modifiers)>,
-) {
+) -> bool {
+    let mut edited = false;
     let rendering = matches!(item.status, ItemStatus::Rendering { .. });
     let editable = matches!(
         item.status,
@@ -3960,6 +3998,7 @@ fn item_ui(
                         .changed()
                     {
                         item.render = render;
+                        edited = true;
                     }
                 });
                 continue;
@@ -3981,6 +4020,7 @@ fn item_ui(
                             .selectable_value(&mut item.label, i, bae_ui::theme::label_name(i))
                             .clicked()
                         {
+                            edited = true;
                             ui.close();
                         }
                     }
@@ -4036,16 +4076,18 @@ fn item_ui(
             },
             "Comment" => {
                 ui.add_space(4.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut item.comment)
-                        .frame(egui::Frame::NONE)
-                        .desired_width(col.width - 8.0),
-                );
+                edited |= ui
+                    .add(
+                        egui::TextEdit::singleline(&mut item.comment)
+                            .frame(egui::Frame::NONE)
+                            .desired_width(col.width - 8.0),
+                    )
+                    .changed();
                 continue;
             }
             "Notify" => {
                 ui.add_space((col.width / 2.0 - 6.0).max(4.0));
-                bae_ui::widgets::checkbox(ui, &mut item.notify, "");
+                edited |= bae_ui::widgets::checkbox(ui, &mut item.notify, "").changed();
                 continue;
             }
             "Comp Size" => comp
@@ -4100,7 +4142,7 @@ fn item_ui(
         }
     }
     if view.collapsed {
-        return;
+        return edited;
     }
 
     // Render Settings: template arrow, link; Log.
@@ -4136,7 +4178,7 @@ fn item_ui(
             ) {
                 Some(TemplatePick::Name(n)) => {
                     if let Some(comp) = comp {
-                        templates::apply_render(item, comp, library, &n);
+                        edited |= templates::apply_render(item, comp, library, &n);
                     }
                 }
                 Some(TemplatePick::Custom) => *open = Some((item.id, QueueLink::RenderSettings)),
@@ -4159,6 +4201,7 @@ fn item_ui(
             chrome::field_menu(ui, 114.0, label, &name("Log"), |ui| {
                 for (mode, title) in LogMode::ALL {
                     if ui.radio_value(&mut item.log, mode, tr(title)).clicked() {
+                        edited = true;
                         ui.close();
                     }
                 }
@@ -4307,7 +4350,7 @@ fn item_ui(
                             ))
                         }
                         Some(TemplatePick::Name(name)) => {
-                            templates::apply_output(module, library, &name);
+                            edited |= templates::apply_output(module, library, &name);
                         }
                         None => {}
                     }
@@ -4453,7 +4496,9 @@ fn item_ui(
     }
     if let Some(i) = remove_output {
         item.outputs.remove(i);
+        edited = true;
     }
+    edited
 }
 
 /// The format's name in AE's output module (translated with `tr`).
