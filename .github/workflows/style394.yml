@@ -1,0 +1,50 @@
+name: Isolate two concurrent style tests on WARP
+on: { push: { branches: ['tmp/effects-style394-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+  RUST_BACKTRACE: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Same source with and without the plug-in changes
+        run: |
+          set -eo pipefail
+          mkdir results
+          git rev-parse HEAD^1 HEAD^2 | tee results/revs.log
+          python .github/trace.py
+          tr -d '\r' < .github/rollback.txt > "$RUNNER_TEMP/paths"
+          git restore --source HEAD^2 --worktree --pathspec-from-file="$RUNNER_TEMP/paths"
+          cp crates/bae-effects/tests/layer_styles.rs "$RUNNER_TEMP/styled.rs"
+          powershell -NoProfile -Command '(Get-Item "$env:SystemRoot/System32/d3d10warp.dll").VersionInfo.FileVersion' | tee results/warp.log
+          for variant in reverted original; do
+            if [[ "$variant" = reverted ]]; then
+              git diff --exit-code HEAD^2 -- $(cat "$RUNNER_TEMP/paths")
+              sed -i 's/frame.retry_effect/"absent"/g' crates/bae-effects/tests/layer_styles.rs
+            else
+              git restore --source HEAD^1 --worktree --pathspec-from-file="$RUNNER_TEMP/paths"
+              cp "$RUNNER_TEMP/styled.rs" crates/bae-effects/tests/layer_styles.rs
+              git diff --exit-code HEAD^1 -- $(cat "$RUNNER_TEMP/paths")
+            fi
+            export FXC_FOLDER=fxc-394-$variant
+            rc=0
+            cargo test --locked -p bae-effects --test layer_styles -- styled_3d_layer_with_offset_track_matte outer_glow_at_a_partial_edge_is_concealed_only_once --test-threads=2 --nocapture 2>&1 | tee results/$variant.log || rc=$?
+            echo "$variant $rc" >> results/status.log
+            grep -q '^running 2 tests' results/$variant.log || exit 2
+          done
+          cat results/status.log
+          ! grep -v ' 0$' results/status.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: style-394, path: results/, retention-days: 3}
