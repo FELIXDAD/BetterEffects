@@ -159,5 +159,9 @@ crate-type = ["cdylib"]
 name = "aeio_reader"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "queue_state"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true
