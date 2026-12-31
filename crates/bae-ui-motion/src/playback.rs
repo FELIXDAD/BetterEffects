@@ -2461,6 +2461,7 @@ fn disk_key(job: &Job, engine: &RenderEngine, binary_stamp: u64) -> Option<u64> 
     Some(state.finish())
 }
 
+pub(crate) static PROBE_COST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn render_worker(
     gpu: Arc<GpuContext>,
     registry: Arc<ViewportTextureRegistry>,
@@ -2833,7 +2834,11 @@ fn render_worker(
                 shared.changed.notify_all();
             }
             Ok(Some((slot, temporal))) => {
-                // (A plug-in may have asked for the first time.)
+                let ms = PROBE_COST.load(std::sync::atomic::Ordering::Relaxed);
+                if ms > 0 && same.is_none() {
+                    std::thread::sleep(Duration::from_millis(ms).saturating_sub(started.elapsed()));
+                    eprintln!("DRAW {}", job.rc.frame_rate.time_to_frame(time));
+                }
                 hears(&engine);
                 if same.is_none() {
                     shared
@@ -3088,7 +3093,10 @@ fn cache_worker(
                 key,
                 image,
                 write.slot.rect,
-                *write.cost.get().expect("waited for"),
+                match PROBE_COST.load(std::sync::atomic::Ordering::Relaxed) {
+                    0 => *write.cost.get().expect("waited for"),
+                    ms => Duration::from_millis(ms),
+                },
                 write.frame,
             );
         }

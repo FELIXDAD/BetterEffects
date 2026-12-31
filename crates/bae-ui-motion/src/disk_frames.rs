@@ -249,6 +249,9 @@ struct PendingSave {
 /// Keep the pixels alive until persisted, without an unbounded allocation
 /// when the disk is slower than the renderer.
 const MAX_PENDING_SAVES: usize = 4;
+pub(crate) static WRITTEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static WAITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 struct Writer {
     tasks: mpsc::Receiver<Task>,
@@ -404,7 +407,21 @@ impl DiskFrames {
         // Only a background cache worker can wait for a free slot. Keep reads,
         // preference changes and purges independent of that wait.
         drop(state);
-        if self.pending.send(save).is_err() || self.tx.send(Task::Save).is_err() {
+        let sent = match self.pending.try_send(save) {
+            Ok(()) => true,
+            Err(mpsc::TrySendError::Disconnected(_)) => false,
+            Err(mpsc::TrySendError::Full(save)) => {
+                let started = Instant::now();
+                let sent = self.pending.send(save).is_ok();
+                WAITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                US.fetch_add(
+                    started.elapsed().as_micros() as u64,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                sent
+            }
+        };
+        if !sent || self.tx.send(Task::Save).is_err() {
             self.state.lock().unwrap().saving.remove(&id);
             return false;
         }
@@ -640,6 +657,7 @@ fn save_frame(
     let Some(index) = s.index.as_mut() else {
         return;
     };
+    WRITTEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     index.add(
         key,
         Entry {
