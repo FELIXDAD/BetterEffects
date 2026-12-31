@@ -146,6 +146,21 @@ fn from_ae_catalog(id: &str) -> bool {
 }
 
 #[test]
+fn help_lists_the_feedback_command_once() {
+    let h = gui();
+    let feedback: Vec<_> = h
+        .state()
+        .menu_items()
+        .into_iter()
+        .filter(|item| {
+            item.path == ["Help"] && item.invocation.id == bae_ui_motion::actions::ids::FEEDBACK
+        })
+        .map(|item| item.title)
+        .collect();
+    assert_eq!(feedback, ["Provide Feedback..."]);
+}
+
+#[test]
 fn every_menu_item_is_compared_with_ae() {
     let h = gui();
     let items = h.state().menu_items();
