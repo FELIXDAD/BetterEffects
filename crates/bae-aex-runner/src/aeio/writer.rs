@@ -27,8 +27,8 @@ fn checked(name: &str, err: i32) -> Result<(), String> {
     }
 }
 
-// Queries can ask for the host's default. No host default can finish a
-// plug-in's private stream, so the writing calls below always require zero.
+// Queries and optional cleanup can defer to the host. StartAdding,
+// AddFrame and EndAdding write private data and must succeed themselves.
 macro_rules! query {
     ($movie:ident, $name:ident $(, $arg:ident = $value:expr)*) => {{
         if let Some(call) = $movie.module.calls.$name {
@@ -213,7 +213,23 @@ impl Movie {
         checked("AEIO_EndAdding", err)
     }
 
-    /// EndAdding alone does not mean success, even if the file looks complete.
+    fn flush(&mut self) -> Result<(), String> {
+        // The callback table belongs to this movie. Take the slot before
+        // calling, so a failed cleanup is never retried during Drop.
+        let Some(flush) = self.module.calls.AEIO_Flush.take() else {
+            return Ok(());
+        };
+        let _doing = crate::crash::doing("AEIO_Flush");
+        // SAFETY: the module's output spec is still live after EndAdding.
+        let err = unsafe { flush(&mut self.module.basic(), self.spec.handle()) };
+        if err == DEFAULT {
+            Ok(())
+        } else {
+            checked("AEIO_Flush", err)
+        }
+    }
+
+    /// Finish the stream and give the module a chance to clean up its state.
     pub fn finish(mut self) -> Result<(), String> {
         if self.frame <= 0 {
             return Err("no complete AEIO movie".into());
@@ -224,11 +240,7 @@ impl Movie {
         self.sizes()?;
         self.end()?;
         self.suffix()?;
-        let flush = self.module.calls.AEIO_Flush.ok_or("missing AEIO_Flush")?;
-        let _doing = crate::crash::doing("AEIO_Flush");
-        // SAFETY: the output spec and its options remain live after EndAdding.
-        let err = unsafe { flush(&mut self.module.basic(), self.spec.handle()) };
-        checked("AEIO_Flush", err)
+        self.flush()
     }
 }
 
@@ -237,10 +249,14 @@ impl Drop for Movie {
         if self.started {
             let _ = self.end();
         }
+        // Also clean up interrupted exports and partially initialized specs.
+        // Preserve the first failure if this was the error path.
+        if let Err(e) = self.flush() {
+            crate::eprintln!("bae-aex-runner: {e} during cleanup");
+        }
         if let Some(dispose) = self.module.calls.AEIO_DisposeOutputOptions {
             for spec in std::iter::once(&self.spec).chain(self.settings.as_ref()) {
-                let handle = spec.options();
-                if !handle.is_null() {
+                if let Some(handle) = spec.live_options() {
                     let _doing = crate::crash::doing("AEIO_DisposeOutputOptions");
                     // SAFETY: one final callback per independent option handle.
                     unsafe { dispose(&mut self.module.basic(), handle) };

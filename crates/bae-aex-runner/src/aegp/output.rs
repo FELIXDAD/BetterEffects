@@ -49,6 +49,12 @@ impl Spec {
     pub(crate) fn options(&self) -> Options {
         live()[&self.0].options as Options
     }
+
+    /// The module might have freed its options without clearing the slot.
+    pub(crate) fn live_options(&self) -> Option<Options> {
+        let handle = self.options();
+        script::live_block(handle.cast()).then_some(handle)
+    }
 }
 
 impl Drop for Spec {
@@ -204,12 +210,15 @@ fn output_v9_keeps_options_and_filenames_with_their_own_spec() {
         let mut slot = std::ptr::null_mut();
         assert_eq!(get(h, &mut slot), 0);
         assert_eq!(slot, saved);
+        assert_eq!(spec.live_options(), Some(saved));
         assert_eq!(
             io.AEGP_SetOutSpecOptionsHandle.unwrap()(h, second.options(), &mut slot),
             0
         );
         assert_eq!(script::taken_block(slot.cast()), [42]);
         assert!(spec.options().is_null());
+        let stale = Spec::new(file, [1, 1], 1, saved);
+        assert_eq!(stale.live_options(), None);
         drop(spec);
         assert_ne!(get(h, &mut slot), 0);
         assert!(slot.is_null());
