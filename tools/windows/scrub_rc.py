@@ -6,6 +6,7 @@ import numpy as np
 from PIL import Image
 import mss
 
+sys.setswitchinterval(.001)
 assert os.environ.get("GITHUB_ACTIONS")=="true"
 clock=time.perf_counter
 def wait(t):
@@ -59,12 +60,13 @@ def drag(d,out,rect):
         th.start()
         for i in range(48):
             wait(start+i*.1)
-            im=grab()
+            im=screen.grab(mon)
             frames.append((clock()-start,im))
         th.join()
     print("release",release)
     scale=before.width/mon['width']
     for i,(stamp,im) in enumerate(frames):
+        im=Image.frombytes('RGB', im.size, im.bgra, 'raw', 'BGRX')
         im.save(out/f'{i:02}.png',compress_level=2)
         p=np.asarray(im)
         c=p[int(85*scale):int((t-85)*scale),int(.15*im.width):int(.84*im.width)]
@@ -80,13 +82,15 @@ def trial(exe,out):
     d=Desktop(exe,out)
     try:
         d.open()
+        d.key("Esc")
+        if d.find("^New project$"): d.tap("^New project$")
         print(d.js('var c=app.project.items.addComp("Scrub",640,360,1,12,30);var l=c.layers.addSolid([1,0,0],"Block",58,115,1,12);l.transform.position.setValueAtTime(0,[50,180]);l.transform.position.setValueAtTime(12,[590,180]);l.selected=false;c.openInViewer();"ok"'))
         time.sleep(2)
         d.shot('initial')
         print([row for row in d.rows() if 'Ruler' in row[0] or 'Bar' in row[0] or 'Composition' in row[0]][:20])
         rect=d.box('^Time Ruler$')
         drag(d,out,rect)
-        print('after',d.js('app.project.activeItem.time'))
+        assert float(d.js("app.project.activeItem.time"))>8
     finally:
         d.stop()
 
