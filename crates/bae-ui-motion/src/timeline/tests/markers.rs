@@ -480,3 +480,55 @@ fn marker_head_caption_and_tail_follow_the_drag_before_release() {
         assert_eq!(positions(&h, &tl), initial);
     }
 }
+
+#[test]
+fn live_bar_moves_stretched_markers_once_in_comp_time() {
+    for stretch in [100, 200] {
+        let mut h = H::new();
+        let layer = h.layer.clone();
+        if stretch != 100 {
+            h.run(
+                "layer.time_stretch",
+                json!({"layers":[layer],"stretch":stretch}),
+            );
+        }
+        let marker = path(
+            &h.run(
+                "marker.add",
+                json!({
+                    "owner":layer,"time":2*SEC,"duration":SEC,
+                }),
+            )["path"],
+        );
+        let mut tl = h.bars();
+        tl.display.live = true;
+        let x = |tl: &TimelinePanel| marker_pos(tl, &marker).x;
+        let before = x(&tl);
+        let source = Time(2 * SEC);
+        let first = query::layer_timing(&h.stage, &layer).comp_time(source);
+        assert_eq!(first, Time(2 * SEC * stretch / 100));
+        let m = Modifiers::NONE;
+        let a = pos2(x_of(&tl, 7.), bar_rect(&tl, &layer).center().y);
+        let b = pos2(x_of(&tl, 8.), a.y);
+        h.frame(&mut tl, vec![Event::PointerMoved(a)], m);
+        h.frame(&mut tl, vec![button(a, true, m)], m);
+        for at in [a.lerp(b, 0.5), b, b] {
+            let r = h.frame(&mut tl, vec![Event::PointerMoved(at)], m);
+            assert!(r.invocations.is_empty());
+        }
+        let mut eval = bae_anim::Evaluator::new();
+        eval.set_overrides(h.session().lock().live_overrides(&h.stage));
+        let comp = eval.evaluate_comp(&h.stage, &h.comp, first).unwrap();
+        let shown = comp.layer(&layer).unwrap().timing.comp_time(source);
+        assert_eq!(shown, first + Time(SEC));
+        assert_eq!(x(&tl), tl.last_axis.unwrap().x(shown));
+        let held = x(&tl);
+        let r = h.frame(&mut tl, vec![button(b, false, m)], m);
+        h.apply(&r);
+        h.frame(&mut tl, vec![], m);
+        assert_eq!(x(&tl), held);
+        h.undo();
+        h.frame(&mut tl, vec![], m);
+        assert_eq!(x(&tl), before);
+    }
+}
