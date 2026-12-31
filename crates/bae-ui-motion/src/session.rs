@@ -956,6 +956,7 @@ pub struct Session {
     /// Expression errors of the active comp and those in it at the current time
     /// (the viewer's evaluation): the error banner and the timeline's warning icons.
     pub expr_errors: Vec<bae_anim::AttrError>,
+    pub(crate) expression_checks: crate::expr_menu::Checks,
 }
 
 /// The session as an app resource (`Resources::get::<SharedSession>()`).
@@ -1135,6 +1136,7 @@ impl Session {
             flowchart_root: _,
             flowchart_reveal: _,
             expr_errors: _,
+            expression_checks: _,
         } = self;
         let copied_here = clipboard.is_some()
             || !content_clipboard.is_empty()

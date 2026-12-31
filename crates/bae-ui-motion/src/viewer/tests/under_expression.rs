@@ -168,15 +168,30 @@ fn expression_diagnostic_in_collapsed_banner_and_properties() {
             _ => None,
         })
         .expect("the collapsed banner locates and explains the error");
-    assert!(h.access.as_ref().unwrap().nodes.iter().any(|(_, n)| {
-        n.label()
-            .is_some_and(|s| s.contains("Position") && s.contains("Indicates there is an error"))
-    }));
+    let warning = h
+        .access
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find_map(|(_, n)| {
+            n.label()
+                .filter(|s| {
+                    s.contains("Position")
+                        && s.contains("Indicates there is an error")
+                        && s.contains("Line 2:")
+                })
+                .map(str::to_owned)
+        })
+        .expect("the Properties panel has the same warning");
     for expanded in [true, false] {
         h.move_to(at, Modifiers::NONE, vec![]);
         h.pointer_button(at, true, Modifiers::NONE);
         h.pointer_button(at, false, Modifiers::NONE);
         h.frame(vec![], Modifiers::NONE);
-        assert_eq!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Error at line 2"))), expanded);
+        let detail = h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Error at line 2")));
+        assert_eq!(detail, expanded);
     }
+    h.choose(&warning);
+    assert_eq!(h.session().lock().error_line, Some(2));
 }
