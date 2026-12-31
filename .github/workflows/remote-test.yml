@@ -146,3 +146,30 @@ jobs:
           path: packages/
           compression-level: 0
           retention-days: 5
+  smoke:
+    needs: [check, windows]
+    if: always() && !cancelled() && needs.check.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install || rustup show
+          python3 tools/remote_0101/linux.py
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-history
+          cache-on-failure: true
+      - run: |
+          set -o pipefail
+          cargo test --locked -p bae-shell --lib document::remote_test::remote_round_trip -- --exact --nocapture 2>&1 | tee smoke.log
+          grep -F '1 passed' smoke.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remote-smoke
+          path: smoke.log
