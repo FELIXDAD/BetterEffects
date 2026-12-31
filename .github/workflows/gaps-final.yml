@@ -1,0 +1,133 @@
+name: C4d release integration and signed Mac image size
+on:
+  push:
+    branches: ['tmp/gaps-final-c4-*']
+permissions: { contents: read }
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+defaults:
+  run:
+    shell: bash
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          rustup toolchain install || rustup show
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-history
+          cache-on-failure: true
+      - run: |
+          set -o pipefail
+          git switch --detach d2cd39de802480008566c7c251449b28607e5662
+          export CARGO_BUILD_TARGET=x86_64-pc-windows-gnu
+          cargo check --workspace --all-targets --locked 2>&1 | tee check.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checked
+          path: check.log
+
+  measure:
+    needs: check
+    env:
+      PYTHONUTF8: '1'
+      BAE_HOME: ${{ github.workspace }}/.history-home
+    defaults:
+      run:
+        shell: bash
+    runs-on: macos-26
+    timeout-minutes: 115
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: |
+          rustup toolchain install || rustup show
+          mkdir -p "$BAE_HOME" proof
+          cp tools/collab-size/* "$RUNNER_TEMP/"
+          rustc --edition=2021 "$RUNNER_TEMP/collect_map.rs" -o "$RUNNER_TEMP/collect_map"
+      - name: Measure the release executable first
+        run: |
+          set -euo pipefail
+          export BAE_BUILD_SHA=d2cd39de802480008566c7c251449b28607e5662
+          git switch --detach "$BAE_BUILD_SHA"
+          git rev-parse HEAD > proof/revision.txt
+          test "$(uname -m)" = arm64
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+          export RUSTC_WRAPPER="$RUNNER_TEMP/collect_map"
+          cargo xtask size --no-breakdown --json proof/size.json || test -s proof/size.json
+          jq '{target, bytes, headroom_bytes, within_budget}' proof/size.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collab-mac-latest
+          path: |
+            proof/size.json
+            proof/revision.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Check the executable in the signed disk image
+        run: |
+          set -euo pipefail
+          export BAE_BUILD_SHA=d2cd39de802480008566c7c251449b28607e5662
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+          cargo xtask dist --no-build --official
+          mount="$RUNNER_TEMP/actual-app"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" target/dist/*.dmg
+          app="$mount/BAE.app"
+          bin="$app/Contents/MacOS/bae"
+          test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+          codesign --verify --deep --strict "$app"
+          codesign --display --verbose=5 "$bin" > proof/signature.txt 2>&1
+          grep -q '^Page size=16384' proof/signature.txt
+          grep -aFq "$BAE_BUILD_SHA" "$bin"
+          wc -c < "$bin" | tr -d ' ' | tee proof/shipped.txt
+          shasum -a 256 "$bin" | cut -d ' ' -f1 > proof/shipped.sha256
+          hdiutil detach "$mount"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shipped-mac
+          path: |
+            proof/shipped.txt
+            proof/shipped.sha256
+            proof/signature.txt
+            proof/revision.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-test-disk-image
+          path: 'target/dist/*.dmg'
+          compression-level: 0
+          retention-days: 2
+      - name: Keep the final map and source lines
+        if: always() && !cancelled()
+        run: |
+          bin=$(jq -r .binary proof/size.json)
+          otool -l "$bin" > proof/sections.txt
+          if [ -s bae.map ]; then mv bae.map proof/bae.map; fi
+          python3 "$RUNNER_TEMP/mac_byline.py" "$bin.dSYM" proof/byline.tsv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ranges-mac
+          path: |
+            proof/bae.map
+            proof/sections.txt
+            proof/byline.tsv
+          if-no-files-found: warn
+          retention-days: 7
