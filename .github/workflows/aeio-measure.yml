@@ -1,0 +1,36 @@
+name: Isolated AlphaMain window, script and cancel after shell announcement
+on: { push: { branches: ['tmp/aeio-alpha-ui-016-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  windows:
+    runs-on: windows-latest
+    env: { WGPU_BACKEND: dx12, WGPU_DX12_COMPILER: fxc }
+    timeout-minutes: 70
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - name: Retest the isolated AlphaMain dialog with the queue and import trees
+        if: always()
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          git diff --exit-code -- apps crates
+          rustfmt --edition 2024 --check --config skip_children=true apps/bae/src/acceptance/import_preferences/alpha_guess.rs
+          mkdir -p "$RUNNER_TEMP/alpha-notes"
+          export BAE_EXAMINER="$(cygpath -aw "$RUNNER_TEMP/alpha-notes")"
+          trap 'tail -20 "$RUNNER_TEMP/alpha-notes/answers.tsv" || true' EXIT
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner
+          export BAE_AEX_RUNNER="$(cygpath -aw target/debug/bae-aex-runner.exe)"
+          export BAE_AEX_TEST_UNLABELED="$(cygpath -aw "$RUNNER_TEMP/alpha/aeio_reader.aex")"
+          printf '%s\n' 'mod install;' '#[test]' 'fn install_alpha_reader() {' '    let path = std::path::PathBuf::from(std::env::var_os("BAE_AEX_TEST_UNLABELED").unwrap());' '    assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some("AlphaMain")),path);' '}' > crates/bae-aex-runner/tests/aeio_alpha_fixture.rs
+          cargo test --locked -p bae-aex-runner --test aeio_alpha_fixture
+          export BAE_HOME="$(cygpath -aw "$RUNNER_TEMP/alpha-state")"
+          export BAE_AEX_ONLY_PLUGIN_PATH=1
+          export BAE_AEX_PLUGIN_PATH="$(cygpath -aw "$RUNNER_TEMP/alpha")"
+          cargo test --locked -p bae-shell --lib aeio_untagged_argb_asks_in_the_window_but_not_for_the_script -- --ignored --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/ask.log"
+          grep -q '1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/ask.log"
+          grep -q 'B3na' "$RUNNER_TEMP/alpha-notes/answers.tsv"
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings
