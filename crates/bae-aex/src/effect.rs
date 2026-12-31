@@ -1283,6 +1283,7 @@ impl Plugin {
         self.note_memory(runner);
         match result {
             Ok(v) => Ok(v),
+            Err(RunnerError::Failed(why)) if why == idle::BUSY => Err(why),
             // Not the plug-in's fault: no crash counted, nobody told.
             Err(e @ (RunnerError::Abandoned | RunnerError::CudaCrashed | RunnerError::Unseen)) => {
                 tracing::debug!("{}: {e}", self.name);
@@ -3313,7 +3314,7 @@ impl AexEffect {
         let mut runner = runner;
         let frames = runner.as_mut().and_then(|(r, m)| {
             let frames = m.as_ref().map(|(_, b)| b.clone())?;
-            Some((frames, r.frame_memory(0).ok()?))
+            Some((frames, (r.frame_memory(0).ok()?, r.hold_frame())))
         });
         let mut ahead = self.plugin.ahead.lock();
         let taken = match (result, frames) {
@@ -3432,7 +3433,7 @@ impl AexEffect {
         &self,
         ctx: &mut EncodeContext<'_>,
         frames: &FrameBuffers,
-        memory: FrameMemory,
+        (memory, hold): (FrameMemory, bae_aex_host::ipc::FrameHold),
         at: u64,
         depth: Depth,
         out: IRect,
@@ -3460,6 +3461,9 @@ impl AexEffect {
             &image.texture,
             [0, 0],
         );
+        // The direct buffer aliases this mapping. The staged upload and
+        // conversion also have to finish before the same buffers are reused.
+        ctx.encoder().on_submitted_work_done(move || drop(hold));
         image.alpha = ImageAlpha::Premultiplied;
         Ok(image)
     }
@@ -3796,7 +3800,11 @@ impl AexEffect {
             }
             self.plugin.weigh(runner, layout.len);
             steps[2] = Instant::now();
-            Ok((frames, frame_memory, (asked, runner.take_moments())))
+            Ok((
+                frames,
+                (frame_memory, runner.hold_frame()),
+                (asked, runner.take_moments()),
+            ))
         })?;
         self.note_own(ctx.gpu, params, (steps[1], steps[2]));
         if self.plugin.own_blur.drew() {
@@ -3941,6 +3949,9 @@ fn memory_buffer(
     cache: &mut MemoryBuffer,
     len: usize,
 ) -> Result<(FrameBuffers, FrameMemory), RunnerError> {
+    if runner.outputs_busy() {
+        return Err(RunnerError::Failed(idle::BUSY.into()));
+    }
     if cache.is_some() && !runner.frame_memory_fits(len) {
         flush(ctx).map_err(RunnerError::Failed)?;
         *cache = None;
@@ -5909,6 +5920,29 @@ mod tests {
         let working = plugin.state.lock();
         plugin.rest(at(1000));
         assert_eq!(working.runner.as_ref().unwrap().frame_memory_len(), many);
+    }
+
+    #[test]
+    fn a_borrowed_output_stays_with_its_reader() {
+        let mut runner = stand_in();
+        let first = runner.frame_memory(1024).unwrap();
+        let red = runner.hold_frame();
+        let second = runner.frame_memory(1024).unwrap();
+        assert_ne!(first.ptr, second.ptr);
+        assert_ne!(first.id, second.id);
+        let green = runner.hold_frame();
+        assert!(runner.outputs_busy());
+        drop(red);
+        assert!(!runner.outputs_busy());
+        let third = runner.frame_memory(1024).unwrap();
+        assert_eq!(first.ptr, third.ptr);
+        assert_ne!(first.id, third.id, "old input keys must miss");
+        drop(green);
+        drop(runner.hold_frame());
+        assert_eq!(runner.frame_memory(1024).unwrap().id, third.id);
+        assert_eq!(runner.frame_memory_len(), first.len + second.len);
+        runner.give_frame_memory_back().unwrap();
+        assert_eq!(runner.frame_memory_len(), 0);
     }
 
     /// Frame memory for a frame with many layers does not stay for one with
