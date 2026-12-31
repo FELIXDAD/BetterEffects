@@ -176,6 +176,11 @@ impl bae_anim::EffectParams for ParamNames {
         // on every layer.
         def.params
             .iter()
+            // A missing triangle count selects the original mesh in older Puppet projects.
+            .filter(|p| {
+                match_name != bae_render::puppet::PUPPET_EFFECT
+                    || p.id != crate::effects::puppet::TRIANGLES
+            })
             .filter(|p| {
                 p.flags.point_default_space() == bae_model::effect::PointDefaultSpace::Pixels
             })
