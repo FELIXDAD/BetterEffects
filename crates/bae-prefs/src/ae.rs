@@ -286,30 +286,7 @@ impl Values {
         )?;
         let mut found = Vec::new();
         for r in records(list, SIZE)? {
-            let name = r[70..].split(|b| *b == 0).next()?;
-            let (long, short) = (|at| be(&r[at..at + 4]), |at| be(&r[at..at + 2]) as u16);
-            let time = |at| match (long(at), long(at + 4)) {
-                (_, 0) => 0.0,
-                (n, of) => f64::from(n) / f64::from(of),
-            };
-            found.push(RenderTemplate {
-                name: String::from_utf8_lossy(name).into_owned(),
-                span: match long(2126) {
-                    0 => TemplateSpan::Composition,
-                    1 => TemplateSpan::WorkArea,
-                    _ => TemplateSpan::Custom(time(0), time(8)),
-                },
-                resolution: [short(38), short(40)],
-                quality: short(36) as i16,
-                effects: r[45],
-                proxies: r[49],
-                motion_blur: r[53],
-                frame_blending: r[57],
-                solo: r[2145],
-                guides: r[2153],
-                frame_rate: (r[2125] != 0).then(|| f64::from(long(24)) / 65536.0),
-                skip_existing: r[65] != 0,
-            });
+            found.push(RenderTemplate::from_record(r)?);
         }
         found.retain(|t| !t.name.is_empty());
         Some(found)
@@ -337,19 +314,62 @@ impl Values {
             };
             let options = of("File Options Preference", "Output File Options ID #");
             let options = options.unwrap_or_default();
-            let letters = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-            let codec = options.get(26..30).filter(|_| options.starts_with(b"MooV"));
-            found.push(OutputTemplate {
-                name: letters(name),
-                format: letters(&info[26..30]),
-                codec: codec.map(letters),
-                channels: r[15],
-                depth: info[71],
-                straight: info[77] == 0,
-                bit_rate: bit_rate(options),
-            });
+            found.push(OutputTemplate::from_record(r, name, info, options)?);
         }
         Some(found)
+    }
+}
+
+impl RenderTemplate {
+    /// The common part of a v70 render template and a project queue row.
+    pub fn from_record(r: &[u8]) -> Option<Self> {
+        if r.len() != 2182 {
+            return None;
+        }
+        let name = r[70..].split(|b| *b == 0).next()?;
+        let (long, short) = (|at| be(&r[at..at + 4]), |at| be(&r[at..at + 2]) as u16);
+        let time = |at| match (long(at), long(at + 4)) {
+            (_, 0) => 0.0,
+            (n, of) => f64::from(n) / f64::from(of),
+        };
+        Some(Self {
+            name: String::from_utf8_lossy(name).into_owned(),
+            span: match long(2126) {
+                0 => TemplateSpan::Composition,
+                1 => TemplateSpan::WorkArea,
+                _ => TemplateSpan::Custom(time(0), time(8)),
+            },
+            resolution: [short(38), short(40)],
+            quality: short(36) as i16,
+            effects: r[45],
+            proxies: r[49],
+            motion_blur: r[53],
+            frame_blending: r[57],
+            solo: r[2145],
+            guides: r[2153],
+            frame_rate: (r[2125] != 0).then(|| f64::from(long(24)) / 65536.0),
+            skip_existing: r[65] != 0,
+        })
+    }
+}
+
+impl OutputTemplate {
+    /// The same output specification is used for v28 templates and project jobs.
+    pub fn from_record(r: &[u8], name: &[u8], info: &[u8], options: &[u8]) -> Option<Self> {
+        if r.len() != 128 || info.len() <= 77 {
+            return None;
+        }
+        let letters = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let codec = options.get(26..30).filter(|_| options.starts_with(b"MooV"));
+        Some(Self {
+            name: letters(name),
+            format: letters(&info[26..30]),
+            codec: codec.map(letters),
+            channels: r[15],
+            depth: info[71],
+            straight: info[77] == 0,
+            bit_rate: bit_rate(options),
+        })
     }
 }
 
@@ -1226,6 +1246,29 @@ mod tests {
         )]);
         let two = [("/a/one.aep", 1_798_388_992), ("/a/two.aep", 0)];
         assert_eq!(v.recent_projects(), two.map(|(p, t)| (p.to_owned(), t)));
+    }
+
+    #[test]
+    fn queue_templates_use_the_render_settings_and_module_decoders() {
+        let mut settings = [0; 2182];
+        for (i, n) in [1024_u32, 24576, 2048, 24576].into_iter().enumerate() {
+            settings[i * 4..i * 4 + 4].copy_from_slice(&n.to_be_bytes());
+        }
+        settings[2129] = 2;
+        settings[70..74].copy_from_slice(b"Film");
+        let render = RenderTemplate::from_record(&settings).unwrap();
+        assert_eq!(render.name, "Film");
+        assert_eq!(render.span, TemplateSpan::Custom(1. / 24., 2. / 24.));
+        let mut info = [0; 154];
+        info[26..30].copy_from_slice(b"MooV");
+        info[71] = 24;
+        let mut options = [0; 30];
+        options[..4].copy_from_slice(b"MooV");
+        options[26..].copy_from_slice(b"rle ");
+        let output = OutputTemplate::from_record(&[0; 128], b"Movie", &info, &options).unwrap();
+        assert_eq!(output.codec.as_deref(), Some("rle "));
+        assert_eq!(output.depth, 24);
+        assert!(OutputTemplate::from_record(&[0; 127], b"Movie", &info, &options).is_none());
     }
 
     #[test]
