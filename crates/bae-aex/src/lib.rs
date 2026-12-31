@@ -13,6 +13,7 @@ pub mod gpu_frame;
 mod input_reuse;
 pub mod learned;
 mod reader;
+pub use reader::{composition_extensions, import_project, project_import_kind};
 mod several;
 mod sound;
 pub mod stay;

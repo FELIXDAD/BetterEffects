@@ -842,6 +842,15 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
+            Request::ImportProject(index, signature, request, comp) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.import_project(index, signature, &request, comp) {
+                    Ok(id) => Reply::ImportedItem(id),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
             Request::ImportFile(index, signature, request) => {
                 let Some(files) = &self.files else {
                     return Reply::Failed("no file plug-in loaded".into());
@@ -1301,6 +1310,10 @@ fn serve() -> u8 {
             _ => {}
         }
         let reply = match request {
+            r @ Request::ImportProject(..) => {
+                let mut script = |source: &str| run_in_bae(&mut output, &mut input, source);
+                bae_aex_runner::with_scripts(&mut script, || state.handle(r))
+            }
             // Nothing to look at: the plug-in stays loaded for the next change.
             Request::Dialog {
                 plugin,

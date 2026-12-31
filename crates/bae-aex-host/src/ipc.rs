@@ -2025,6 +2025,8 @@ pub enum Request {
     Unmap,
     /// Resolve a source through a file import callback.
     ImportFile(usize, i32, FileImport),
+    /// A file callback using the caller’s project and command transaction.
+    ImportProject(usize, i32, FileImport, bool),
 }
 
 /// The runner's answer.
@@ -2112,6 +2114,8 @@ pub enum Reply {
     InFront(usize),
     /// A source selected during the current import.
     ImportedFile(PathBuf),
+    /// The project item selected by the import callback.
+    ImportedItem(u32),
 }
 
 /// What a plug-in may ask about the comp's layers besides where they are:
@@ -3283,6 +3287,39 @@ impl Runner {
         match self.exchange(&ask, LOAD_TIMEOUT)? {
             Reply::ImportedFile(path) => Ok(path),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Import in a project transaction. The caller must abort the transaction
+    /// on any error, including a failed callback after selecting an item.
+    pub fn import_project(
+        &mut self,
+        reader: &FileFormat,
+        request: FileImport,
+        comp: bool,
+        mut script: impl FnMut(&str) -> Result<String, String>,
+    ) -> Result<u32, RunnerError> {
+        let mut ask = Request::ImportProject(reader.index, reader.signature, request, comp);
+        let mut left = self.load_timeout;
+        let mut stamp = 0;
+        loop {
+            let now = std::time::Instant::now();
+            let reply = self.exchange(&ask, left)?;
+            left = left.saturating_sub(now.elapsed());
+            match reply {
+                Reply::ImportedItem(id) => return Ok(id),
+                Reply::Script(asked) => {
+                    if left.is_zero() {
+                        return Err(self.not_answering(self.load_timeout));
+                    }
+                    stamp += 1;
+                    ask = Request::ScriptDone {
+                        result: script(&asked.source),
+                        stamp,
+                    };
+                }
+                other => return Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            }
         }
     }
 

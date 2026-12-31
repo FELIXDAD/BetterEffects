@@ -4,6 +4,7 @@
 
 @interface BAEImportOptions : NSObject <NSOpenSavePanelDelegate>
 @property(strong) NSButton *sequence;
+@property(strong) NSSet<NSString *> *compositions;
 /// Still extension (lowercase) -> AE's format name, for "<Format> Sequence".
 @property(strong) NSDictionary<NSString *, NSString *> *formats;
 /// "{} Sequence" and "Sequence not available".
@@ -27,7 +28,7 @@
     BOOL ordinary = NO;
     for (NSURL *url in panel.URLs) {
         NSString *ext = url.pathExtension.lowercaseString;
-        if ([ext isEqualToString:@"psd"] || [ext isEqualToString:@"psb"]) {
+        if ([ext isEqualToString:@"psd"] || [ext isEqualToString:@"psb"] || [self.compositions containsObject:ext]) {
             layered = YES;
         } else {
             ordinary = YES;
@@ -59,12 +60,12 @@
 
 NSArray<NSURL *> *bae_import_panel(NSView *owner, bool multiple, NSArray<NSString *> *labels,
                                    NSArray<NSString *> *sequenceExtensions,
-                                   NSArray<NSString *> *sequenceFormats, NSArray<NSString *> *auxiliary, bool (*inSeries)(const char *path),
+                                   NSArray<NSString *> *sequenceFormats, NSArray<NSString *> *auxiliary, NSArray<NSString *> *compositions, bool (*inSeries)(const char *path),
                                    bool *sequences, bool *alphabetical,
                                    bool *createComp, NSInteger *importKind) NS_RETURNS_RETAINED;
 NSArray<NSURL *> *bae_import_panel(NSView *owner, bool multiple, NSArray<NSString *> *labels,
                                    NSArray<NSString *> *sequenceExtensions,
-                                   NSArray<NSString *> *sequenceFormats, NSArray<NSString *> *auxiliary, bool (*inSeries)(const char *path),
+                                   NSArray<NSString *> *sequenceFormats, NSArray<NSString *> *auxiliary, NSArray<NSString *> *compositions, bool (*inSeries)(const char *path),
                                    bool *sequences, bool *alphabetical,
                                    bool *createComp, NSInteger *importKind) {
     NSOpenPanel *panel = NSOpenPanel.openPanel;
@@ -87,6 +88,7 @@ NSArray<NSURL *> *bae_import_panel(NSView *owner, bool multiple, NSArray<NSStrin
         delegate = [BAEImportOptions new];
     }
     delegate.sequence = sequence;
+    delegate.compositions = [NSSet setWithArray:compositions];
     delegate.formats = [NSDictionary dictionaryWithObjects:sequenceFormats forKeys:sequenceExtensions];
     delegate.sequenceTemplate = labels[8];
     delegate.unavailable = labels[1];

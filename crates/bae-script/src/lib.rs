@@ -746,6 +746,77 @@ impl RunScript {
     }
 }
 
+type ProjectScript<'a> = dyn FnMut(&str) -> Result<String, String> + 'a;
+type ImportFile =
+    fn(&std::path::Path, Option<bool>, bool, &mut ProjectScript<'_>) -> Result<u32, String>;
+
+/// Installed by the application that owns the plug-in processes.
+#[derive(Clone, Copy)]
+pub struct ProjectFileImporter(pub ImportFile);
+
+struct ImportProject {
+    commands: ScriptRegistry,
+    defs: Arc<Registry<EffectDef>>,
+    provider: ProjectFileImporter,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PluginFile {
+    path: std::path::PathBuf,
+    sequence: Option<bool>,
+    composition: bool,
+}
+
+impl bae_model::Command for ImportProject {
+    type Params = PluginFile;
+    type Output = u32;
+    const ID: &'static str = "item.import_project_plugin";
+    const TITLE: &'static str = "Import File";
+    const DESCRIPTION: &'static str = "Import using a registered project file handler.";
+    const FILESYSTEM: bool = true;
+
+    fn run(&self, tx: &mut Transaction<'_>, file: PluginFile) -> Result<u32, CommandError> {
+        let commands = |id: &str| {
+            if matches!(id, Self::ID | RUN_SCRIPT) {
+                return None;
+            }
+            match &self.commands {
+                ScriptRegistry::Application(app) => app.upgrade()?.get(id),
+                ScriptRegistry::Standalone(registry) => registry.get(id).cloned(),
+            }
+        };
+        let env = ScriptEnv {
+            commands: &commands,
+            effects: &|name| find_effect(&self.defs, name),
+            active_comp: None,
+            selected_layers: vec![],
+            time: Time::ZERO,
+            time_limit: None,
+            view: None,
+        };
+        // One failed import reverts every earlier edit made by its callbacks.
+        let mut call = |source: &str| {
+            let r = run_in(tx, &env, Self::TITLE, source);
+            match (r.error, r.result) {
+                (Some(error), _) => Err(error),
+                (_, serde_json::Value::String(text)) => Ok(text),
+                (_, value) => Ok(value.to_string()),
+            }
+        };
+        let id = (self.provider.0)(&file.path, file.sequence, file.composition, &mut call)
+            .map_err(CommandError::Failed)?;
+        let check = if file.composition {
+            "instanceof CompItem"
+        } else {
+            "!= null"
+        };
+        if call(&format!("/*BAE*/app.project.itemByID({id}) {check}")).as_deref() != Ok("true") {
+            return Err(CommandError::Failed("invalid imported item".into()));
+        }
+        Ok(id)
+    }
+}
+
 impl bae_model::Command for RunScript {
     type Params = RunScriptParams;
     type Output = ScriptReport;
@@ -908,6 +979,14 @@ impl AppModule for ScriptModule {
         // Through a command registry: it builds the type-erased command and
         // its parameter schema (the MCP tool definition).
         let mut r = CommandRegistry::with_builtins();
+        if let Some(&provider) = app.resource::<ProjectFileImporter>() {
+            r.register(ImportProject {
+                commands: ScriptRegistry::Application(Arc::downgrade(&commands)),
+                defs: defs.clone(),
+                provider,
+            })
+            .expect("unique import command");
+        }
         let run = RunScript {
             application: app.resource::<Arc<dyn ScriptApplication>>().cloned(),
             windows: app.resource::<ScriptWindows>().cloned(),
@@ -940,6 +1019,40 @@ mod callbacks;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_successful_callback_with_a_live_item_commits_the_project() {
+        let defs = Arc::new(Registry::<EffectDef>::new());
+        let provider = ProjectFileImporter(|path, _, comp, run| {
+            assert!(comp);
+            let id = run("/*BAE*/app.project.items.addComp('Link',65,33,1,0.125,24).id")?;
+            match path.to_str().unwrap() {
+                "cancel" => Err("cancel".into()),
+                "missing" => Ok(905),
+                _ => Ok(id.parse().unwrap()),
+            }
+        });
+        let mut reg = CommandRegistry::with_builtins();
+        reg.register(ImportProject {
+            commands: ScriptRegistry::Standalone(standard_commands(defs.clone())),
+            defs,
+            provider,
+        })
+        .unwrap();
+        let mut stage = Stage::new();
+        let author = AuthorId::new("user:test").unwrap();
+        let before = stage.revision();
+        for path in ["cancel", "missing", "ok"] {
+            let result = reg.execute(
+                &mut stage,
+                &author,
+                "item.import_project_plugin",
+                serde_json::json!({"path":path,"composition":true}),
+            );
+            assert_eq!(result.is_ok(), path == "ok", "{result:?}");
+            assert_eq!(stage.revision() != before, path == "ok");
+        }
+    }
 
     #[test]
     fn undo_group_names_are_found() {
