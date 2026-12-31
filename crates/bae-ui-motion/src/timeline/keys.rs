@@ -390,6 +390,22 @@ impl TimelinePanel {
                     if mods.shift {
                         if let Some(i) = s.selected_keys.iter().position(|x| *x == kr) {
                             s.selected_keys.remove(i);
+                            // AE 26.2.1: Shift-clicking off the last key of
+                            // an effect parameter leaves its row selected.
+                            if selected_times.len() == 1
+                                && stage
+                                    .prim(path)
+                                    .is_some_and(|p| p.is_a(&bae_model::PrimType::EFFECT))
+                                && let Some(layer) = query::owning_layer(stage, path)
+                            {
+                                let row = (kr.path.clone(), kr.attr.clone());
+                                if !s.selected_props.contains(&row) {
+                                    s.selected_props.push(row);
+                                }
+                                if !s.selected_layers.contains(&layer) {
+                                    s.selected_layers.push(layer);
+                                }
+                            }
                         } else {
                             s.selected_keys.push(kr.clone());
                         }

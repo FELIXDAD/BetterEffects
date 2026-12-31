@@ -267,6 +267,9 @@ fn ui_wait(vm: &mut Vm, c: &NativeCall) -> Result<Value, Value> {
     if stopped && let Some(tree) = tree.as_object_mut() {
         tree.remove("error");
     }
+    // ScriptUI catches callback failures and keeps the window open. The
+    // next event clears the VM's access log, so report it with this tree.
+    let access = tree["error"].as_str().and_then(|_| vm.access_errors());
     let Bridge::Channel {
         requests,
         runs,
@@ -303,6 +306,12 @@ fn ui_wait(vm: &mut Vm, c: &NativeCall) -> Result<Value, Value> {
             ErrorKind::Error,
             "ScriptUI needs an interactive script host",
         );
+    }
+    if *runs != 0
+        && let Some(at) = access
+    {
+        tracing::info!("script panel event: {at}");
+        let _ = requests.send(Request::Location(at));
     }
     let event = if requests.send(Request::Display(tree)).is_ok() {
         events.recv().ok()
@@ -519,6 +528,7 @@ pub(crate) fn interactive(
     }
     e.vm.begin(limit.map(|limit| Instant::now() + limit));
     refresh_locale(&mut e.vm)?;
+    e.vm.track_access_errors();
     let began = Instant::now();
     let (r, dock, name) = match source {
         InteractiveSource::Panel(program) => {
@@ -537,6 +547,25 @@ pub(crate) fn interactive(
     };
     // (Where one stopped that never came to its end is seen from what is not said.)
     if let Some(name) = name {
+        if let Err(error) = &r {
+            // Capture before __finishUI starts dispatching events. An error's
+            // message may contain the script's source or a private argument.
+            let mut at = if error.line == 0 {
+                "source line unavailable".to_owned()
+            } else {
+                format!("line {}", error.line)
+            };
+            if let Some(number) = error.number {
+                at.push_str(&format!(", error {number}"));
+            }
+            if let Some(access) = e.vm.access_errors() {
+                at.push_str(&format!(", {access}"));
+            }
+            tracing::info!("script {name}: {at}");
+            if let Bridge::Channel { requests, .. } = self::bridge(&mut e.vm) {
+                let _ = requests.send(Request::Location(at));
+            }
+        }
         let ([parsed, compiled], all) = (e.took, began.elapsed());
         let how = if r.is_ok() {
             "ran"

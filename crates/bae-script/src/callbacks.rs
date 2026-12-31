@@ -182,6 +182,34 @@ fn click_through(desk: &mut Desk) -> Vec<String> {
 }
 
 #[test]
+fn a_panel_startup_error_locates_the_access_without_private_data() {
+    let _turn = COLLECTING.write().unwrap_or_else(|e| e.into_inner());
+    let mut desk = Desk::new(false);
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("Start.jsx");
+    let source = r#"function openTool(secret) {
+    return app.project.missing[secret];
+}
+openTool("private-value");"#;
+    std::fs::write(&file, source).unwrap();
+    desk.windows
+        .register_panel("test".into(), Arc::new(PanelProgram::new(file)));
+    let report = desk.run(json!({"source": "", "panel": "test", "interactive": true}));
+    let at = report
+        .error_at
+        .expect("error location before the panel opens");
+    for word in [
+        "openTool()",
+        "line 2",
+        "app.project.missing",
+        "cannot read […]",
+    ] {
+        assert!(at.contains(word), "{at}");
+    }
+    assert!(!at.contains("private-value") && !at.contains("return ") && !at.contains("secret"));
+}
+
+#[test]
 fn a_panel_and_a_window_work_after_their_script_ended() {
     let _turn = COLLECTING.write().unwrap_or_else(|e| e.into_inner());
     let folder = tempfile::tempdir().unwrap();
@@ -1001,4 +1029,37 @@ fn a_script_asks_for_a_color() {
         let report = desk.run(json!({"window": window.id, "event": event}));
         assert_eq!(report.alerts, [says]);
     }
+}
+
+#[test]
+fn panel_callback_locates_null_access_for_only_the_failed_click() {
+    let _turn = COLLECTING.write().unwrap_or_else(|e| e.into_inner());
+    let mut desk = Desk::new(false);
+    let source = r#"function readSetting(target, key) {
+    return target[key];
+}
+var w = new Window("palette", "Test");
+var b = w.add("button", undefined, "Go");
+var count = 0;
+b.onClick = function () {
+    if (++count === 1) readSetting(null, "private-value");
+    b.text = "Done";
+};
+w.show();"#;
+    let opened = desk.run(json!({"source": source, "interactive": true}));
+    assert_eq!(opened.error, None);
+    let id = desk.control("button")["id"].clone();
+    let window = desk.windows.windows().remove(0).id;
+    let click = json!({"window": window, "event": {"id": id, "kind": "onClick", "value": null}});
+    let first = desk.run(click.clone());
+    assert!(first.error.unwrap().contains("null is not an object"));
+    let at = first.error_at.expect("callback location");
+    for word in ["readSetting()", "line 2", "is null", "cannot read […]"] {
+        assert!(at.contains(word), "{at}");
+    }
+    assert!(!at.contains("private-value") && !at.contains("return "));
+    let next = desk.run(click);
+    assert_eq!(next.error, None);
+    assert_eq!(next.error_at, None);
+    assert_eq!(desk.control("button")["text"], "Done");
 }

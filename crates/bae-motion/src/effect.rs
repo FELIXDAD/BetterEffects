@@ -602,11 +602,15 @@ impl ApplyPreset {
                 v => Some(v.clone()),
             }
         };
-        // The masks effects are limited to are there now.
+        // Both Compositing Options and a plug-in's Path parameter can
+        // refer to the mask just placed on this particular layer.
         for (e, effect) in preset.effects.iter().zip(&effects) {
-            let mask = e.values.get(bae_model::effect::MASK_ATTR);
-            if let Some(mask) = mask.and_then(follow) {
-                set(tx, effect, bae_model::effect::MASK_ATTR, mask)?;
+            for (attr, value) in &e.values {
+                if (attr == bae_model::effect::MASK_ATTR || preset_mask_param(attr, value))
+                    && let Some(mask) = follow(value)
+                {
+                    set(tx, effect, attr, mask)?;
+                }
             }
         }
         out.extend(effects);
@@ -686,6 +690,13 @@ fn move_stroke(tree: &mut bae_model::PrimTree, by: [f64; 2]) {
     }
 }
 
+fn preset_mask_param(attr: &str, value: &Value) -> bool {
+    matches!(value, Value::PrimRef(path)
+        if path.as_str().strip_prefix(bae_interop_ae::aep::PRESET_LAYER)
+            .is_some_and(|s| s.starts_with("/masks/"))
+            && bae_model::effect::param_id(attr).is_some())
+}
+
 /// Sets what a preset has of an effect's parameters, and of its Compositing
 /// Options.
 fn set_params(
@@ -711,6 +722,9 @@ fn set_params(
             .flatten()
     };
     for (attr, value) in &e.values {
+        if preset_mask_param(attr, value) {
+            continue;
+        }
         if attr.starts_with("param:")
             || bae_interop_ae::aep::is_compositing_attr(attr)
             || attr == bae_model::effect::STATE_ATTR
