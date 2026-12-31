@@ -3204,6 +3204,48 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_vendor = "apple", target_os = "windows"))]
+    #[test]
+    fn simultaneous_movie_positions_do_not_share_a_cursor_by_arrival_order() {
+        for order in [[0, 5], [5, 0], [0, 1]] {
+            let Some(m) = TwoSizes::new() else { return };
+            let options = OpenOptions::default();
+            let clock = SequencePlayback {
+                at: Time::ZERO,
+                fps: 30.,
+                speed: 1.,
+                upcoming: vec![crate::FrameRate::FPS_30.frame_to_time(1)],
+            };
+            let jobs = order.map(|index| FrameJob {
+                file: m.file.clone(),
+                source: SourceKey {
+                    path: m.path.clone(),
+                    options,
+                },
+                request: FrameRequest::new(index),
+                source_time: crate::FrameRate::FPS_29_97.frame_to_time(index),
+                gpu: m.gpu.clone(),
+                pixels: Vec::new(),
+            });
+            m.library
+                .queue
+                .state
+                .lock()
+                .replace(jobs.into(), &m.library.cache, Some(&clock));
+            let acquire = |index| {
+                m.library
+                    .session(&m.file, &m.path, &options, index, Pick::Open)
+                    .unwrap()
+                    .unwrap()
+                    .0
+            };
+            let a = acquire(order[0]);
+            let b = acquire(order[1]);
+            assert_eq!(Arc::ptr_eq(&a, &b), order == [0, 1], "{order:?}");
+            assert!(Arc::ptr_eq(&b, &acquire(order[1])));
+        }
+    }
+
     /// Two layers show a movie at different sizes in a comp that takes a
     /// second for each layer: the decoder stays at the frame both need until
     /// the second one has it.
