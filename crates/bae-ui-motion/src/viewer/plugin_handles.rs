@@ -25,6 +25,33 @@ use super::effect_points::{PointsFrame, Shown};
 pub(crate) struct PluginHandles {
     effects: HashMap<PrimPath, Own>,
     pub(super) returned: Option<egui::Pos2>,
+    /// Selection has the rest of the gesture, including the release.
+    passing: bool,
+    /// Simulate a handle under the pointer and the frame its answer arrives.
+    #[cfg(test)]
+    pub(super) simulated: Option<(bool, Option<egui::Pos2>)>,
+}
+
+impl PluginHandles {
+    /// A handle cursor normally takes precedence over the selection tool.
+    /// Once the plug-in has declined, hovering over the same handle must
+    /// leave the tool running until the end of that press.
+    pub(super) fn cursor(&mut self, ui: &Ui, cursor: Option<CursorIcon>) -> Option<CursorIcon> {
+        if self.returned.is_some() {
+            self.passing = true;
+        }
+        if self.passing {
+            let (pressed, down, released) = ui.input(|i| {
+                let p = &i.pointer;
+                (p.primary_pressed(), p.primary_down(), p.primary_released())
+            });
+            self.passing = down && !pressed;
+            if self.passing || (released && !pressed) {
+                return None;
+            }
+        }
+        cursor
+    }
 }
 
 /// How the panel shows the input of `layer`'s effects
@@ -161,6 +188,14 @@ pub(crate) fn frame(
     taken: bool,
 ) -> PointsFrame {
     state.returned = None;
+    #[cfg(test)]
+    if let Some((owns, returned)) = state.simulated {
+        state.returned = returned;
+        return PointsFrame {
+            owns,
+            cursor: Some(CursorIcon::Move),
+        };
+    }
     let mut out = PointsFrame {
         owns: false,
         cursor: None,

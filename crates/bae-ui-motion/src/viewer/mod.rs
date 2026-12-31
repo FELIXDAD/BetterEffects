@@ -3009,7 +3009,10 @@ impl Panel for CompositionViewer {
         );
         let points = effect_points::PointsFrame {
             owns: points.owns || handles.owns || gradients.owns,
-            cursor: points.cursor.or(handles.cursor).or(gradients.cursor),
+            cursor: points
+                .cursor
+                .or(self.plugin_handles.cursor(ui, handles.cursor))
+                .or(gradients.cursor),
         };
         // Puppet tools: pins added and dragged.
         let selected_layers = session.lock().selected_layers.clone();

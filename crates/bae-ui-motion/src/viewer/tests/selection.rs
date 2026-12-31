@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// A plug-in can decline a press while continuing to draw a handle under the
+/// pointer. Selection needs both the original press and the later release.
+#[test]
+fn a_hovering_handle_cannot_swallow_a_returned_press_or_its_release() {
+    let mut h = H::new();
+    let target = h.solid([640.0, 360.0], [320.0, 180.0]);
+    let owner = h.solid([80.0, 60.0], [100.0, 90.0]);
+    h.tools().lock().set(Tool::Selection);
+    h.select(&[&owner]);
+    let at = h.screen(320.0, 180.0);
+    h.viewer.plugin_handles.simulated = Some((false, None));
+    h.move_to(at, Modifiers::NONE, Vec::new());
+    h.viewer.plugin_handles.simulated = Some((true, None));
+    h.pointer_button(at, true, Modifiers::NONE);
+    h.viewer.plugin_handles.simulated = Some((false, Some(at)));
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.viewer.plugin_handles.simulated = Some((false, None));
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_layers, [owner]);
+    h.pointer_button(at, false, Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_layers, [target]);
+}
+
 #[test]
 fn moving_layers_snaps_to_other_layers_and_the_comp() {
     let mut h = H::new();
