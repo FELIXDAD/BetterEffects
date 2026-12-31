@@ -1084,7 +1084,7 @@
 命令	PF_Cmd		PF_Cmd_SMART_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	做了			有	量过
 命令	PF_Cmd		PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	做了	手册写明停用			
-命令	PF_Cmd		PF_Cmd_SMART_RENDER_GPU	一半	Metal、CUDA 有；DirectX 12、OpenCL 没有，那样的插件走处理器			
+命令	PF_Cmd		PF_Cmd_SMART_RENDER_GPU	一半	Metal、CUDA、DirectX 12 可用，DirectX 需插件声明。设备未接受或本帧不支持时用处理器，不提供 OpenCL		有	
 命令	PF_Cmd		PF_Cmd_GPU_DEVICE_SETUP	做了				
 命令	PF_Cmd		PF_Cmd_GPU_DEVICE_SETDOWN	做了				
 参数类型	PF_Param		PF_Param_LAYER	做了			有	
@@ -1181,7 +1181,7 @@
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_GPU_RENDER_F32	做了				
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_THREADED_RENDERING	做了				
 输出标志	PF_OutFlag2		PF_OutFlag2_MUTABLE_RENDER_SEQUENCE_DATA_SLOWER	做了				
-输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING	假装成功	读了没用上：没有 DirectX 12			
+输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING	做了			有	
 输入标志	PF_InFlag		PF_InFlag_PROJECT_IS_RENDER_ONLY	做了				量过
 事件	PF_Event		PF_Event_NEW_CONTEXT	做了			有	
 事件	PF_Event		PF_Event_ACTIVATE	做了			有	

@@ -106,6 +106,10 @@ name = "wants_scene"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "declares_directx"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "asks_for_suites"
 crate-type = ["cdylib"]
 
