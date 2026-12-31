@@ -3964,8 +3964,24 @@ impl LoroDoc {
             if oplog.is_shallow() {
                 return ExportFlushStep::Done;
             }
-            cursor.block = oplog.flush_change_blocks(cursor.block, max_blocks);
-            cursor.blocks_done = cursor.block.is_none();
+            let store = oplog.change_store().clone();
+            let Some((id, block)) = store.pending_block(cursor.block) else {
+                cursor.blocks_done = true;
+                return ExportFlushStep::More;
+            };
+            cursor.block = Some(id);
+            if max_blocks == 0 {
+                return ExportFlushStep::More;
+            }
+            drop(oplog);
+            drop(txn);
+            let bytes = store.encode_pending(&block);
+            let txn = self.txn.lock();
+            if txn.as_ref().is_some_and(|txn| !txn.is_empty()) {
+                return ExportFlushStep::Busy;
+            }
+            let oplog = self.oplog.lock();
+            oplog.change_store().publish_pending(id, &block, bytes);
             return ExportFlushStep::More;
         }
         let mut state = self.state.lock();

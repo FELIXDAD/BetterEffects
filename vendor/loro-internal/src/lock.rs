@@ -210,6 +210,14 @@ impl Default for LoroLockGroup {
     }
 }
 
+impl LoroMutex<crate::oplog::OpLog> {
+    /// BAE: a receipt can wait for another frame. No nested lock or
+    /// callback while the raw guard is held.
+    pub fn try_version(&self) -> Option<crate::VersionVector> {
+        Some(self.lock.try_lock()?.vv().clone())
+    }
+}
+
 impl<T> LoroMutex<T> {
     /// Keep other threads' document writers out across a compound operation
     /// that releases and reacquires the transaction lock. The owning thread

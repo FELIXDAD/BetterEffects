@@ -121,18 +121,20 @@ impl Document {
         if !due {
             return;
         }
-        s.receipt = Some(std::time::Instant::now());
         let main = self
             .lines
             .stage(&bae_sync::Line::Main)
             .unwrap_or(&self.project.stage);
-        if let Err(e) = h.confirm_read(
-            &self.author,
-            &s.client,
-            &self.display_name,
-            &ProjectVersion::current(main),
-        ) {
-            tracing::warn!("recording received edits: {e}");
+        let version = if leaving {
+            ProjectVersion::current(main)
+        } else if let Some(version) = ProjectVersion::try_current(main) {
+            version
+        } else {
+            return;
+        };
+        match h.confirm_read(&self.author, &s.client, &self.display_name, &version) {
+            Ok(()) => s.receipt = Some(std::time::Instant::now()),
+            Err(e) => tracing::warn!("recording received edits: {e}"),
         }
     }
 }

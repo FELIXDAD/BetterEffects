@@ -108,6 +108,16 @@ impl ProjectVersion {
         }
     }
 
+    /// Defer the whole receipt if even one layer is busy encoding.
+    pub fn try_current(stage: &Stage) -> Option<Self> {
+        let mut version = Self::default();
+        for layer in stage.sublayers() {
+            let vv = layer.doc().inner().oplog().try_version()?;
+            version.sublayers.insert(layer.id().clone(), vv);
+        }
+        Some(version)
+    }
+
     /// Version of one sublayer (empty if not listed).
     pub fn get(&self, id: &SublayerId) -> VersionVector {
         self.sublayers.get(id).cloned().unwrap_or_default()
@@ -2308,6 +2318,31 @@ impl Placement {
 
 // ---- syncing the history document ----
 
+/// The active stage's vectors during a desktop session. Stage revisions cover
+/// local changes. Imports also invalidate on a conflict with no visible effect.
+#[derive(Debug, Default)]
+pub struct SessionVersions {
+    stage: Option<(u64, u64)>,
+    layers: ProjectVersion,
+}
+
+impl SessionVersions {
+    fn at(&mut self, stage: &Stage, id: &SublayerId) -> Option<VersionVector> {
+        let key = Some((stage.instance_id(), stage.revision()));
+        if self.stage != key {
+            self.layers.sublayers.clear();
+            self.stage = key;
+        }
+        let layer = stage.sublayer(id)?;
+        if let Some(version) = self.layers.sublayers.get(id) {
+            return Some(version.clone());
+        }
+        let version = layer.version();
+        self.layers.sublayers.insert(id.clone(), version.clone());
+        Some(version)
+    }
+}
+
 /// The stage's sublayers plus the history document, as one [`DocSet`] for a
 /// [`crate::SyncSession`]; with [`ProjectDocs::with_lines`], every branch too.
 #[derive(Debug)]
@@ -2316,6 +2351,7 @@ pub struct ProjectDocs<'a> {
     pub history: &'a mut History,
     /// The line in `stage` and the idle ones.
     lines: Option<(&'a Line, &'a mut Lines)>,
+    cached: Option<std::cell::RefCell<&'a mut SessionVersions>>,
 }
 
 /// Where a document is.
@@ -2333,6 +2369,7 @@ impl<'a> ProjectDocs<'a> {
     pub fn new(stage: &'a mut Stage, history: &'a mut History) -> Self {
         ProjectDocs {
             stage,
+            cached: None,
             history,
             lines: None,
         }
@@ -2347,8 +2384,22 @@ impl<'a> ProjectDocs<'a> {
     ) -> Self {
         ProjectDocs {
             stage,
+            cached: None,
             history,
             lines: Some((line, lines)),
+        }
+    }
+
+    /// Reuse active-layer clocks across pumps of this session only.
+    pub fn cache_versions(&mut self, versions: &'a mut SessionVersions) {
+        self.cached = Some(std::cell::RefCell::new(versions));
+    }
+
+    fn invalidate(&mut self, doc: &DocKey) {
+        if let Route::Stage(id) = self.route(doc)
+            && let Some(cache) = &mut self.cached
+        {
+            cache.get_mut().layers.sublayers.remove(id);
         }
     }
 
@@ -2419,7 +2470,10 @@ impl DocSet for ProjectDocs<'_> {
     fn version(&self, doc: &DocKey) -> Option<VersionVector> {
         match self.route(doc) {
             Route::History => Some(self.history.version()),
-            Route::Stage(id) => Some(self.stage.sublayer(id)?.version()),
+            Route::Stage(id) => match &self.cached {
+                Some(cache) => cache.borrow_mut().at(self.stage, id),
+                None => Some(self.stage.sublayer(id)?.version()),
+            },
             Route::Idle(line, id) => self.lines().version(&line, id),
             Route::Elsewhere => None,
         }
@@ -2453,6 +2507,7 @@ impl DocSet for ProjectDocs<'_> {
     }
 
     fn import(&mut self, doc: &DocKey, data: &[u8]) -> Result<Imported, SyncError> {
+        self.invalidate(doc);
         match self.route(doc) {
             Route::History => {
                 self.history.import(data)?;
@@ -2471,6 +2526,7 @@ impl DocSet for ProjectDocs<'_> {
         doc: &DocKey,
         batch: &[(VersionVector, Vec<u8>)],
     ) -> Result<Imported, SyncError> {
+        self.invalidate(doc);
         let blobs: Vec<Vec<u8>> = batch.iter().map(|(_, d)| d.clone()).collect();
         match self.route(doc) {
             Route::History => {
@@ -2517,6 +2573,37 @@ mod prepared_tests {
             attr: "opacity".into(),
             value: Some(Value::Float(v)),
         }
+    }
+
+    #[test]
+    fn busy_log_defers_receipts_but_cached_pumps_see_edits_and_imports() {
+        let id = SublayerId::root();
+        let key = DocKey::sublayer(&id);
+        let mut stage = Stage::from_sublayers(vec![Sublayer::new(id.clone())]).unwrap();
+        edit(&mut stage, layer("/local"));
+        let doc = stage.sublayer(&id).unwrap().doc().clone();
+        let mut history = History::new();
+        let mut cache = SessionVersions::default();
+        let mut docs = ProjectDocs::new(&mut stage, &mut history);
+        docs.cache_versions(&mut cache);
+        let first = docs.version(&key).unwrap();
+        let lock = doc.inner().oplog().lock();
+        assert!(ProjectVersion::try_current(docs.stage).is_none());
+        assert_eq!(docs.version(&key).unwrap(), first);
+        drop(lock);
+        assert_eq!(
+            ProjectVersion::try_current(docs.stage).unwrap().get(&id),
+            first
+        );
+        edit(docs.stage, layer("/next"));
+        let second = docs.version(&key).unwrap();
+        assert_ne!(second, first);
+        let remote = doc.fork();
+        remote.get_map("outside").insert("x", 1).unwrap();
+        let bytes = remote.export(ExportMode::updates(&second)).unwrap();
+        docs.import(&key, &bytes).unwrap();
+        assert_ne!(docs.version(&key).unwrap(), second);
+        assert_eq!(docs.version(&key).unwrap(), doc.oplog_vv());
     }
 
     /// A rollback prepared on another thread (`prepare_revert`): applied

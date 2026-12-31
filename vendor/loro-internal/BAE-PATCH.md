@@ -7,7 +7,7 @@
 每处都有 `BAE patch` 注释：
 
 1. `LoroDoc::flush_for_export_step(cursor, max_blocks, max_containers)`（`src/loro.rs`），以及记位置的 `ExportFlushCursor`、表示结果的 `ExportFlushStep`（`More` / `Busy` / `Done`）。每次调用只把不超过 `max_blocks` 个变更块、或（变更块都编完以后）不超过 `max_containers` 个容器编码进文档的 kv 存储，然后放开文档的锁。做的就是快照导出开头那两段：
-   - 变更块：`ChangeStore::flush_some`（`src/oplog/change_store.rs`，`flush_and_compact` 里循环的那一段，从 cursor 记的块往后），由 `OpLog::flush_change_blocks`（`src/oplog.rs`）调用；
+   - 变更块用 `ChangeStore::pending_block` 取一块不可变引用，放开文档锁之后编码，再用 `publish_pending` 核对仍是原来那一块才提交。写入会触发写时复制，旧结果失效就从该块重试。协作回执用 `try_version` 取版本，操作日志忙时留到下一轮。
    - 容器：`InnerStore::flush_some`（`src/state/container_store/inner_store.rs`，`flush` 的那一段，从 cursor 记的槽位往后；已删除的根容器留给 `flush`），由 `ContainerStore::flush_some` 调用。
 2. 事务里有未提交的操作时返回 `Busy`，什么也不做：导出会先把它提交掉，把界面上的一次编辑拆成两个变更（前一半没有提交信息）。分离（detached）或浅（shallow）文档直接返回 `Done`：导出对它们走别的路。
 3. mergeable 子容器的父边按容器下标记住（`src/state/mergeable.rs` 的 `MergeableEdge`，`DocState::mergeable_edges`）。Loro 每应用一个本地操作都要检查目标容器没有被删（`DocState::is_deleted`），一路往上查每一级父容器还挂着它；对 mergeable 子容器，每一级都要重新解析容器名、算两次 CRC、分配几个字符串。现在每个容器只算一次：父容器下标、键、应有的标记值；之后每一级只查一次父 map 的这个键、比较 8 个字节。条目只取决于容器 ID，而容器下标永远对应同一个 ID（下标从不回收，见 `SharedArena::rollback`），所以不会过期。`get_logical_child_index` / `contains_logical_child` 多了子容器下标这个参数（调用处本来就有）。debug 构建里每次都和原来的解析结果比较。

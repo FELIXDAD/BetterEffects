@@ -227,3 +227,38 @@ fn snapshots_written_aside_of_edits_on_another_thread() {
     assert_eq!(last.oplog_vv(), doc.oplog_vv());
     assert_eq!(version, doc.oplog_vv());
 }
+
+/// Extending the same block while the encoder owns an older Arc must
+/// never mark the extension as flushed with the old bytes.
+#[test]
+fn concurrent_block_flush_keeps_the_tail() {
+    let doc = edits();
+    let writer = doc.clone();
+    let ready = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let handle = scope.spawn(|| {
+            ready.wait();
+            for _ in 0..50 {
+                let mut cursor = ExportFlushCursor::default();
+                while matches!(
+                    doc.inner().flush_for_export_step(&mut cursor, 1, 3),
+                    ExportFlushStep::More
+                ) {}
+            }
+        });
+        let keys = writer.get_map("motion");
+        ready.wait();
+        for n in 0..96 {
+            keys.insert(&n.to_string(), "xy".repeat(8192)).unwrap();
+            writer.commit();
+            std::thread::yield_now();
+        }
+        handle.join().unwrap();
+    });
+    let theirs = LoroDoc::new();
+    theirs
+        .import(&doc.export(ExportMode::all_updates()).unwrap())
+        .unwrap();
+    assert_eq!(theirs.oplog_vv(), doc.oplog_vv());
+    assert_eq!(theirs.get_deep_value(), doc.get_deep_value());
+}

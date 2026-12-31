@@ -445,6 +445,7 @@ pub struct Sharing {
     /// ([`Document::publish_name`]); `None` before.
     name_checked: Option<String>,
     receipt: Option<Instant>,
+    session_versions: bae_sync::history::SessionVersions,
 }
 
 impl Sharing {
@@ -2505,6 +2506,7 @@ impl Document {
             set_aside: None,
             name_checked: None,
             receipt: None,
+            session_versions: Default::default(),
         });
         *self.local_events.lock().unwrap() = Some(Vec::new());
     }
@@ -3009,6 +3011,7 @@ impl Document {
             &versions.line,
             &mut self.lines,
         );
+        docs.cache_versions(&mut sharing.session_versions);
         // Hundreds of layers somebody pasted come in over several frames.
         let busy = bae_gpu::warm_up::user_is_busy();
         let budget = import_budget(busy, self.showing, self.refresh);

@@ -1635,46 +1635,50 @@ mod mut_external_kv {
             store.set(FRONTIERS_KEY, frontiers_bytes.into());
         }
 
-        /// BAE patch: the block part of [`Self::flush_and_compact`] for at most `limit`
-        /// blocks, from block `from` on. Returns the block to go on from, or `None` once
-        /// every block was looked at. The version and frontiers keys are still written by
-        /// `flush_and_compact` only; a block flushed here and extended later is unflushed
-        /// again and written again there, as between two exports.
-        pub(crate) fn flush_some(&self, from: Option<ID>, limit: usize) -> Option<ID> {
+        /// BAE: pin only one immutable block. A writer extending it uses
+        /// Arc::make_mut, so the pointer also identifies the exact revision.
+        pub(crate) fn pending_block(&self, from: Option<ID>) -> Option<(ID, Arc<ChangesBlock>)> {
+            let inner = self.inner.lock();
+            let start = from.map_or(Bound::Unbounded, Bound::Included);
+            inner.mem_parsed_kv.range((start, Bound::Unbounded))
+                .find(|(_, block)| !block.flushed)
+                .map(|(id, block)| (*id, block.clone()))
+        }
+
+        /// Encode without holding the transaction, op log or change store.
+        pub(crate) fn encode_pending(&self, block: &Arc<ChangesBlock>) -> ChangesBlockBytes {
+            block.clone().to_bytes(&self.arena)
+        }
+
+        /// Called under the document locks again. A concurrent append,
+        /// import, rollback or flush invalidates our copy. Retry from this
+        /// key on the next step; never advance external_vv past a changed block.
+        pub(crate) fn publish_pending(
+            &self,
+            id: ID,
+            original: &Arc<ChangesBlock>,
+            bytes: ChangesBlockBytes,
+        ) {
             let mut store = self.external_kv.lock();
             let mut inner = self.inner.lock();
-            let mut external_vv = self.external_vv.lock();
-            let mut flushed = 0;
-            let blocks = match from {
-                Some(from) => inner.mem_parsed_kv.range_mut(from..),
-                None => inner.mem_parsed_kv.range_mut(..),
+            let Some(block) = inner.mem_parsed_kv.get_mut(&id) else {
+                return;
             };
-            for (id, block) in blocks {
-                if block.flushed {
-                    continue;
-                }
-                if flushed == limit {
-                    return Some(*id);
-                }
-                let id_bytes = id.to_bytes();
-                let counter_start = external_vv.get(&id.peer).copied().unwrap_or(0);
-                assert!(
-                    counter_start < block.counter_range.1,
-                    "Peer={} Block Counter Range={:?}, counter_start={}",
-                    id.peer,
-                    &block.counter_range,
-                    counter_start
-                );
-                if counter_start > block.counter_range.0 {
-                    assert!(store.get(&id_bytes).is_some());
-                }
-                external_vv.insert(id.peer, block.counter_range.1);
-                let bytes = block.to_bytes(&self.arena);
-                store.set(&id_bytes, bytes.bytes);
-                Arc::make_mut(block).flushed = true;
-                flushed += 1;
+            if !Arc::ptr_eq(block, original) || block.flushed {
+                return;
             }
-            None
+            let mut external_vv = self.external_vv.lock();
+            let counter_start = external_vv.get(&id.peer).copied().unwrap_or(0);
+            assert!(counter_start < block.counter_range.1);
+            let key = id.to_bytes();
+            if counter_start > block.counter_range.0 {
+                assert!(store.get(&key).is_some());
+            }
+            external_vv.insert(id.peer, block.counter_range.1);
+            store.set(&key, bytes.bytes.clone());
+            let block = Arc::make_mut(block);
+            block.content = ChangesBlockContent::Bytes(bytes);
+            block.flushed = true;
         }
     }
 }
