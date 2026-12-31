@@ -1157,3 +1157,58 @@ fn the_fx_switch_of_an_effects_row_switches_all_selected_ones() {
     let session = h.session();
     assert_eq!(session.lock().selected_effects.len(), 3);
 }
+
+#[test]
+fn sweep_effect_switches_in_the_timeline() {
+    let mut h = H::new();
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(bae_effects::EffectsModule);
+    bae_motion::effect::register_effect_commands(
+        &mut h.reg,
+        app.build().get_registry::<bae_model::EffectDef>().unwrap(),
+    );
+    let layer = h.layer.clone();
+    for name in ["ADBE Tint", "ADBE Fill", "ADBE Invert"] {
+        h.run("effect.apply", json!({"layers":[layer], "match_name":name}));
+    }
+    let effects = bae_motion::effect::effects_of(&h.stage, &layer);
+    h.run(
+        "effect.set_enabled",
+        json!({"effects":[effects[1]],"enabled":false}),
+    );
+    let mut tl = TimelinePanel::default();
+    tl.expanded.insert(layer.to_string());
+    tl.expanded.insert(format!("{layer}#effects"));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let point = |n: usize| {
+        let (cols, at) = tl.last_cols.as_ref().unwrap();
+        let name = format!("{layer}#{}", effects[n]);
+        let y = tl
+            .last_groups
+            .iter()
+            .find(|(id, ..)| id == &name)
+            .unwrap()
+            .1
+            .y;
+        pos2(
+            at.x + cols.x(crate::timeline::Column::Av) + crate::timeline::SW / 2.,
+            y,
+        )
+    };
+    let (a, b) = (point(2), point(0));
+    let change = h.drag(&mut tl, a, b, Modifiers::NONE);
+    assert_eq!(change.invocations.len(), 1);
+    h.apply(&change);
+    let read = |h: &H| {
+        effects
+            .iter()
+            .map(|e| {
+                query::static_value(&h.stage.prim(e).unwrap(), "enabled")
+                    != Some(Value::Bool(false))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(&h), [false, false, false]);
+    h.undo();
+    assert_eq!(read(&h), [true, false, true]);
+}
