@@ -1,0 +1,40 @@
+name: Dialog measurements and narrow shortcut window
+on:
+  push:
+    branches: ['tmp/icons-dialog-before']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Check shortcut editor and scrolling to custom buttons
+        run: |
+          cat more.rs >> crates/bae-ui/src/workbench/shortcuts/tests.rs
+          cargo test --locked -p bae-ui --lib seal_ -- --nocapture
+      - name: Measure original forms on unmodified train 383g
+        if: '!cancelled()'
+        run: |
+          git restore -- crates
+          cp dialog-before.rs crates/bae-ui/src/dialog.rs
+          cp settings-before.rs crates/bae-ui/src/settings.rs
+          cp shortcut-before.rs crates/bae-ui/src/workbench/shortcuts/mod.rs
+          python matrix.py
+          BEFORE=1 cargo test --locked --no-fail-fast -p bae-ui -p bae-ui-motion --lib seal_dialog_matrix -- --nocapture --test-threads=1
