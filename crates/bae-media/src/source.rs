@@ -431,6 +431,7 @@ pub struct MediaFormats {
     installed: bool,
 }
 
+static AUXILIARY: OnceLock<Vec<String>> = OnceLock::new();
 static INSTALLED: OnceLock<Vec<Arc<dyn MediaFormat>>> = OnceLock::new();
 
 /// Called only after the native, system and optional audio readers declined.
@@ -482,6 +483,26 @@ impl MediaFormats {
         let mut formats = Self::from_formats(crate::builtin_formats());
         formats.installed = true;
         formats
+    }
+
+    /// File-picker omissions only. Explicit paths (including old projects)
+    /// and readers opening their own companion files are unaffected.
+    pub fn install_auxiliary(mut suffixes: Vec<String>) {
+        if !suffixes.is_empty() {
+            suffixes.sort_unstable();
+            suffixes.dedup();
+            let _ = AUXILIARY.set(suffixes);
+        }
+    }
+
+    /// Extensions reserved for sidecars by a file module.
+    pub fn auxiliary_extensions(&self) -> &[String] {
+        if self.installed
+            && let Some(suffixes) = AUXILIARY.get()
+        {
+            return suffixes;
+        }
+        &[]
     }
 
     /// Publish the results of the application's startup scan once. These

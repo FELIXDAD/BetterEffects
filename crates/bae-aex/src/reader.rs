@@ -42,6 +42,12 @@ struct Readers {
 pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
     const INPUT: u32 = 1;
     const VIDEO: u32 = 16;
+    MediaFormats::install_auxiliary(
+        found
+            .iter()
+            .flat_map(|(_, m)| m.auxiliary.iter().map(|e| e.0.clone()))
+            .collect(),
+    );
     found.retain(|(_, m)| {
         importer(m)
             || (m.flags[0] & INPUT != 0

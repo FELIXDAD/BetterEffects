@@ -49,6 +49,7 @@ pub(super) unsafe extern "C" fn import_flavor(name: *const c_char, out: *mut i32
                 signature: *out,
                 name,
                 extensions: Vec::new(),
+                auxiliary: Vec::new(),
                 creates: None,
                 movie: None,
                 flags: [0; 2],

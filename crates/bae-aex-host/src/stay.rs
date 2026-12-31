@@ -83,6 +83,9 @@ pub struct FileFormat {
     pub name: String,
     /// Lowercase input suffixes without a dot.
     pub extensions: Vec<String>,
+    /// Companion suffix, classic file type and creator registered by the module.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auxiliary: Vec<(String, i32, i32)>,
     /// The output suffix, if any.
     pub creates: Option<String>,
     /// An installed file writer with the callbacks for a sequence of frames.

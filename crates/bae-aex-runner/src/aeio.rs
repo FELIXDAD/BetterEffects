@@ -103,6 +103,7 @@ fn describe(info: &ae::AEIO_ModuleInfo) -> Option<FileFormat> {
         signature: info.sig,
         name: String::from_utf8_lossy(&name[..end]).into_owned(),
         extensions,
+        auxiliary: Vec::new(),
         creates: if info.flags & OUTPUT != 0 {
             extension(info.create_ext)
         } else {
@@ -176,9 +177,20 @@ pub(crate) fn register(
 /// Once the entry points have returned, no mutex is needed while calling
 /// plug-ins. A failed start must not leave callbacks for another start.
 pub(crate) fn registered() -> Formats {
-    let modules = std::mem::take(&mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner));
+    let mut modules = std::mem::take(&mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner));
+    let mut importers = aegp::fim::registered(modules.len());
+    // The map belongs to this file plug-in, not to one particular InSpec.
+    // Send it just once even when the file registers several readers.
+    let auxiliary = aegp::input::take_auxiliary();
+    if let Some(first) = modules
+        .first_mut()
+        .map(|m| &mut m.format)
+        .or_else(|| importers.first_mut().map(|m| &mut m.format))
+    {
+        first.auxiliary = auxiliary;
+    }
     Formats {
-        importers: aegp::fim::registered(modules.len()),
+        importers,
         modules,
         inputs: BTreeMap::new(),
     }

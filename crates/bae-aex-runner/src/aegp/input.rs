@@ -421,6 +421,43 @@ unsafe extern "C" fn still_rate(h: Handle, value: i32) -> Err {
     update(h, |s| s.sequence_fps = value)
 }
 
+thread_local! {
+    static AUXILIARY:std::cell::RefCell<Vec<(String,i32,i32)>>=const{std::cell::RefCell::new(Vec::new())};
+}
+
+pub(crate) fn take_auxiliary() -> Vec<(String, i32, i32)> {
+    AUXILIARY.take()
+}
+
+unsafe extern "C" fn add_aux(ext: *const std::ffi::c_char, kind: i32, creator: i32) -> Err {
+    if crate::general::starting_guest() {
+        return ok();
+    }
+    if ext.is_null() {
+        return bad();
+    }
+    // SAFETY: the suite borrows a terminated extension string.
+    let bytes = unsafe { std::ffi::CStr::from_ptr(ext) }.to_bytes();
+    let suffix = bytes.strip_prefix(b".").unwrap_or(bytes);
+    if suffix.is_empty() || suffix.len() > 255 || !suffix.iter().all(u8::is_ascii_alphanumeric) {
+        return bad();
+    }
+    let entry = (
+        String::from_utf8_lossy(suffix).to_ascii_lowercase(),
+        kind,
+        creator,
+    );
+    AUXILIARY.with_borrow_mut(|entries| {
+        if !entries.contains(&entry) {
+            if entries.len() >= 1024 {
+                return bad();
+            }
+            entries.push(entry);
+        }
+        ok()
+    })
+}
+
 pub(super) fn suite(version: i32) -> Option<*const c_void> {
     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
     macro_rules! f {
@@ -433,6 +470,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_GetInSpecOptionsHandle", input_options, *mut Options),
         f!("AEGP_SetInSpecOptionsHandle", set, Options, *mut Options),
         f!("AEGP_GetInSpecFilePath", file, *mut ae::AEGP_MemHandle),
+        ("AEGP_AddAuxExtMap",slot!(add_aux,unsafe extern "C" fn(*const std::ffi::c_char,i32,i32)->Err)),
         f!("AEGP_GetInSpecHSF",aspect,*mut ae::A_Ratio),
         f!("AEGP_SetInSpecHSF",set_aspect,*const ae::A_Ratio),
         f!("AEGP_GetInSpecInterlaceLabel",fields,*mut ae::FIEL_Label),
@@ -476,6 +514,18 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sidecar_maps_are_local_to_startup_and_do_not_accept_paths() {
+        // SAFETY: constant terminated strings or an intentionally absent input.
+        unsafe {
+            assert_eq!(add_aux(c".B3X".as_ptr(), 1, 2), 0);
+            assert_eq!(add_aux(c"b3x".as_ptr(), 1, 2), 0);
+            assert_ne!(add_aux(c"../x".as_ptr(), 1, 2), 0);
+            assert_ne!(add_aux(std::ptr::null(), 1, 2), 0);
+        }
+        assert_eq!(take_auxiliary(), [("b3x".to_owned(), 1, 2)]);
+        assert!(take_auxiliary().is_empty());
+    }
     #[test]
     fn rational_bounds_allow_omitted_results_and_reject_bad_scales() {
         use std::ptr::{null, null_mut};
