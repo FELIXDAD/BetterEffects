@@ -1340,6 +1340,38 @@ mod tests {
 
     /// One test touches the process-wide state.
     #[test]
+    fn unchanged_card_use_does_not_keep_halving_the_caches() {
+        let _alone = limits();
+        let mib = 1u64 << 20;
+        set_max_percent(80);
+        let mut card = GpuMemory {
+            used: 0,
+            budget: 7013 * mib,
+            total: 8192 * mib,
+            beside: None,
+        };
+        let limit = card.limit();
+        card.used = limit + 17 * mib;
+        let start = Instant::now();
+        let mut w = Watcher::default();
+        for t in 0..=12 {
+            w.look(card, false, start + Duration::from_secs(t));
+        }
+        let stuck = cache_scale();
+        // Headroom has returned, but not the 15% that used to be required.
+        card.used = limit * 9 / 10;
+        for t in 13..=17 {
+            w.look(card, false, start + Duration::from_secs(t));
+        }
+        let recovered = cache_scale();
+        while under_pressure() {
+            grow();
+        }
+        assert_eq!(stuck, 0.5, "the first cut reclaimed nothing");
+        assert_eq!(recovered, 1.0);
+    }
+
+    #[test]
     fn the_scale_halves_over_the_limit_and_grows_back_slowly() {
         let _alone = limits();
         let gib = 1u64 << 30;
