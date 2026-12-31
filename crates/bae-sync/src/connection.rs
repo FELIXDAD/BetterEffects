@@ -929,6 +929,7 @@ impl Connection {
         session_config.client = config.client.clone();
         let send_data = session_config.send_data;
         let mut session = SyncSession::new(session_config);
+        session.export_in_background(config.wake.clone());
         if let Some(p) = config.presence.clone() {
             session.set_presence(p);
         }
@@ -1218,7 +1219,7 @@ impl Connection {
                         *since = Some(now);
                     }
                     if o.received >= self.session.config().max_messages_per_pump
-                        || self.session.pending_snapshot_requests() > 0
+                        || self.session.snapshot_needs_pump()
                         || self.session.is_importing()
                     {
                         // More may be waiting (messages, or snapshot requests
@@ -1950,6 +1951,7 @@ fn classify(e: &SyncError) -> Option<Failure> {
 struct Collect {
     msgs: Vec<Collected>,
     max_message: Option<usize>,
+    max_update: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -1964,6 +1966,7 @@ impl Collect {
         Collect {
             msgs: Vec::new(),
             max_message: link.max_message_size(),
+            max_update: link.max_update_size(),
         }
     }
 }
@@ -1990,6 +1993,10 @@ impl Transport for Collect {
 
     fn max_message_size(&self) -> Option<usize> {
         self.max_message
+    }
+
+    fn max_update_size(&self) -> Option<usize> {
+        self.max_update
     }
 }
 

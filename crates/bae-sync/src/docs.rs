@@ -35,9 +35,9 @@ pub trait DocSet {
     fn export_updates(&self, doc: &DocKey, since: &VersionVector) -> Result<Vec<u8>, SyncError>;
     /// Full snapshot of `doc`, history included.
     fn export_snapshot(&self, doc: &DocKey) -> Result<Vec<u8>, SyncError>;
-    /// The Loro document of `doc` (a handle to it), for a snapshot exported on
-    /// another thread while it is edited ([`crate::Transport::send_snapshot_of`]).
-    /// The default, `None`: only [`export_snapshot`](Self::export_snapshot).
+    /// A handle to the document for exporting bounded ranges, checking shallow
+    /// history and taking a snapshot on a worker ([`crate::Transport::send_snapshot_of`]).
+    /// The default, `None`, only supports whole exports.
     fn document(&self, doc: &DocKey) -> Option<LoroDoc> {
         let _ = doc;
         None
@@ -386,7 +386,7 @@ impl MemDocs {
         Ok(())
     }
 
-    fn entry(&mut self, doc: DocKey) -> &LoroDoc {
+    fn entry(&mut self, doc: DocKey) -> &mut LoroDoc {
         self.docs.entry(doc).or_default()
     }
 
@@ -417,6 +417,10 @@ impl DocSet for MemDocs {
         Some(self.docs.get(doc)?.oplog_vv())
     }
 
+    fn document(&self, doc: &DocKey) -> Option<LoroDoc> {
+        self.get(doc).cloned()
+    }
+
     fn export_updates(&self, doc: &DocKey, since: &VersionVector) -> Result<Vec<u8>, SyncError> {
         let d = self
             .docs
@@ -435,7 +439,12 @@ impl DocSet for MemDocs {
 
     fn import(&mut self, doc: &DocKey, data: &[u8]) -> Result<Imported, SyncError> {
         if !self.retired(doc) {
-            self.entry(doc.clone()).import(data)?;
+            let d = self.entry(doc.clone());
+            if let Some(base) = bae_model::Sublayer::incoming_baseline(d, data)? {
+                *d = base;
+            } else {
+                d.import(data)?;
+            }
         }
         Ok(Imported::Done(None))
     }

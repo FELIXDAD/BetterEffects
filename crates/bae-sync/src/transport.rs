@@ -236,6 +236,11 @@ pub trait Transport {
     fn max_message_size(&self) -> Option<usize> {
         None
     }
+    /// Maximum encoded Updates size. A folder limits records, but still
+    /// accepts a larger snapshot for its I/O thread to rewrite as records.
+    fn max_update_size(&self) -> Option<usize> {
+        self.max_message_size()
+    }
     /// The documents the session on this link still holds: its
     /// [`crate::DocSet`]'s keys. [`crate::Connection::close`] passes them
     /// before its last pump, so they arrive before
@@ -310,6 +315,9 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     }
     fn max_message_size(&self) -> Option<usize> {
         (**self).max_message_size()
+    }
+    fn max_update_size(&self) -> Option<usize> {
+        (**self).max_update_size()
     }
     fn set_held_docs(&mut self, docs: &BTreeSet<DocKey>) {
         (**self).set_held_docs(docs);

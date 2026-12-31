@@ -27,6 +27,7 @@
 //! This crate has no GPU, window or platform dependencies.
 
 pub mod activity;
+mod batches;
 mod branch;
 mod client;
 mod commands;
@@ -35,6 +36,7 @@ mod connection;
 mod dir;
 mod docs;
 mod error;
+mod exporter;
 pub mod history;
 #[cfg(feature = "hub")]
 mod hub;

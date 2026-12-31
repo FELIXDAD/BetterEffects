@@ -37,7 +37,11 @@
 
 10. 从头到尾读一遍存着的 map（`src/stored.rs`，以及 `src/loro.rs` 的 `LoroDoc::stored_containers`、`src/state/value_decode.rs` 的 `visit_map`、`src/utils/kv_wrapper.rs` 的 `scan_in_steps`、`size`、两层 store 里的 `all_stored`，只加了函数）。`stored_containers` 给出 kv 存储这一刻的一份（共用字节，不复制内容），前提是所有容器都已经编码在里面：刚从快照读入的文档就是这样；有还没编码的改动、有未提交的操作、或者是裁过历史的文档，返回 `None`。`stored::read_map` 直接在字节上读一个 map：它在谁里面（名字里的各级键）、每个键的文字、哪些子 map 还在。里面有列表、别的容器，或者字节读不懂，就报错，由调用的人改用原来的办法。不改文档，也不在文档里留下解码后的东西。
 
+11. `ChangeStore::update_block_hint` 统计一段操作里的实际文本、二进制和列表值，避免把一笔很大的写入算成几个字节。`ChangeStore::export_ranges_aside`（`src/oplog/change_store.rs`）在已有的变更存储句柄上导出固定范围，复用原有的编码函数。后台只读已提交的操作，不触发文档提交，编码时也不占着文档的操作日志锁。调用方复核每位作者的覆盖范围。
+
 ## 为什么
+
+第 11 条：协作发送大批修改时，普通导出会先提交文档正在进行的编辑。后台导出需要只读取发起时已经提交的区间，让界面里的新编辑按原来的时机提交。
 
 第 10 条：打开工程时要读出每个对象，一个对象在 Loro 里是七八个 map（它自己、属性表、每个属性一个、每个属性的关键帧一个）。原来一个一个按长名字去找，每次都要拼出、登记各级容器的名字，解码后的内容还留在文档里。（前后的时间和内存见 `crates/bae-model/src/sublayer/stored.rs` 和加进来的 PR。）
 
