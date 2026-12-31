@@ -18,6 +18,7 @@ use bae_aex_host::scan::{
     Found, Installed, LEADS_NOWHERE, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan,
 };
 use bae_app::Owner;
+use bae_model::ColdCollect as _;
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
 use bae_render::effect::registry_id;
 use parking_lot::{Mutex, MutexGuard};
@@ -769,7 +770,7 @@ fn register_known(
     let effects = installed_effects(registries, registering.pending());
     let plugins = Arc::new(General::new(files.collect(), effects));
     plugins.install();
-    cache.general = general.into_iter().map(|(_, path, f)| (path, f)).collect();
+    cache.general = general.into_iter().map(|(_, path, f)| (path, f)).cold_map();
     for (path, in_ae) in unread {
         match says_itself(&path, in_ae, &mut cache, &describe, again) {
             Ok(effects) => found.extend(effects),
