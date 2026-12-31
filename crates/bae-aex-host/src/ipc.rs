@@ -1659,6 +1659,15 @@ pub struct FileInfo {
     pub duration: (i32, u32),
     /// Absent until the reader supplies an alpha label.
     pub alpha: Option<FileAlpha>,
+    /// Independent still sequence rate in 16.16, zero to use import preferences.
+    #[serde(default)]
+    pub sequence_fps: i32,
+    /// Native timecode offset; zero at source is distinct from no timecode.
+    #[serde(default)]
+    pub native_start: Option<(i32, u32)>,
+    /// Timecode numbering mode, if declared.
+    #[serde(default)]
+    pub drop_frame: Option<bool>,
     /// Horizontal pixel aspect, when explicitly supplied.
     #[serde(default)]
     pub aspect: Option<[u32; 2]>,

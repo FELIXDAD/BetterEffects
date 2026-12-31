@@ -370,6 +370,27 @@ impl bae_media::AudioWindow for Track {
     }
 }
 
+fn native_clock(input: FileInfo, rate: Option<FrameRate>) -> Option<bae_media::time::Timecode> {
+    let rate = rate?;
+    let (ticks, scale) = input
+        .native_start
+        .or_else(|| input.drop_frame.map(|_| (0, 1)))?;
+    if scale == 0 || rate.den == 0 || rate.num == 0 {
+        return None;
+    }
+    let denom = i128::from(scale) * i128::from(rate.den);
+    let num = i128::from(ticks) * i128::from(rate.num);
+    let frame = (num + denom / 2).div_euclid(denom);
+    let drop = input.drop_frame.unwrap_or(false) && bae_media::time::is_ntsc(rate);
+    let base = i128::from(bae_media::time::timecode_base(rate));
+    let day = 86400 * base - if drop { 1296 * (base / 15) } else { 0 };
+    Some(bae_media::time::Timecode::from_frame_number(
+        frame.rem_euclid(day) as u64,
+        rate,
+        drop,
+    ))
+}
+
 fn video(input: FileInfo, name: &str, still: bool) -> Result<VideoInfo, String> {
     if input.argb_bytes().is_none() {
         return Err(format!("invalid AEIO frame size {:?}", input.size));
@@ -635,13 +656,13 @@ impl Pools {
                     "aeio"
                 }
                 .into(),
+                timecode: native_clock(input, video.frame_rate),
                 video: Some(video),
                 audio: if reader.flags[0] & STILL != 0 {
                     Vec::new()
                 } else {
                     audio(input)
                 },
-                timecode: None,
                 sequence: None,
             },
         })
@@ -798,8 +819,8 @@ fn rgba(pixels: &[u8], width: u32, mode: AlphaMode, inverted: bool) -> Vec<u8> {
 
 impl MediaSource for Movie<'_> {
     fn native_sequence_rate(&self) -> Option<FrameRate> {
-        (self.info.kind == MediaKind::Still && self.input.fps > 0)
-            .then(|| FrameRate::from_fps(f64::from(self.input.fps) / 65536.0))
+        (self.info.kind == MediaKind::Still && self.input.sequence_fps > 0)
+            .then(|| FrameRate::from_fps(f64::from(self.input.sequence_fps) / 65536.0))
     }
 
     fn info(&self) -> &MediaInfo {
@@ -917,6 +938,22 @@ mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn native_timecode_keeps_the_first_frame_independent_of_decoder_time() {
+        let mut input = clip();
+        let rate = FrameRate::new(30000, 1001);
+        assert!(native_clock(input, Some(rate)).is_none());
+        input.native_start = Some((1800 * 1001, 30000));
+        input.drop_frame = Some(true);
+        let tc = native_clock(input, Some(rate)).unwrap();
+        assert_eq!(tc.to_frame_number(rate), 1800);
+        assert!(tc.drop_frame);
+        input.native_start = Some((-1, 24));
+        let tc = native_clock(input, Some(FrameRate::FPS_24)).unwrap();
+        assert_eq!(tc.to_frame_number(FrameRate::FPS_24), 24 * 86400 - 1);
+        assert!(!tc.drop_frame);
     }
 
     #[test]
