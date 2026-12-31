@@ -2149,10 +2149,15 @@ impl TimelinePanel {
         let outline = body.with_max_x(full.left() + cols.viewport - 3.0);
         self.empty_places(ui, cx, &session, &info, outline, graph_body);
 
-        if !self.graph_mode {
+        let cell_colors = if self.graph_mode {
+            None
+        } else {
+            let colors = axis.cell_colors(&info);
+            let fill = colors.map_or(color::TIMELINE_BG, |c| c[0]);
             let [first, last] = [Time::ZERO, info.duration].map(|t| axis.x(t));
-            no_comp::ground(ui.painter(), graph_body, first, last);
-        }
+            no_comp::ground(ui.painter(), graph_body, first, last, fill);
+            colors
+        };
 
         // Row widgets accept other drag types. Capture the project item before a
         // row consumes the released payload; the stack position comes from row layout.
@@ -2209,12 +2214,10 @@ impl TimelinePanel {
             let mut clip = ui.clip_rect();
             clip.max.x = clip.max.x.min(graph_left - LINE);
             outline.set_clip_rect(clip);
-            let current = if self.graph_mode {
-                None
-            } else {
+            let current = cell_colors.map(|colors| {
                 let bottom = ui.next_widget_position().y + range.len() as f32 * ROW_H;
-                axis.cells(ui.painter(), &info, graph_body, bottom, indicator)
-            };
+                axis.cells(ui.painter(), &info, graph_body, bottom, indicator, colors)
+            });
             let visible_end = range.end;
             for i in range {
                 let row = &rows[i];
