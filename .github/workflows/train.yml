@@ -1,0 +1,762 @@
+---
+name: train 384
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: train-384
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  BAE_BUILD_SHA: a8afb68f2f5a7bacc8b5fc242076e612aa46f9f3
+defaults:
+  run:
+    shell: bash
+jobs:
+  part:
+    name: "${{ matrix.part }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: linux
+          os: ubuntu-latest
+          target: x86_64-unknown-linux-gnu
+          ref: a8afb68f2f5a7bacc8b5fc242076e612aa46f9f3
+        - part: mac-package
+          os: macos-26
+          target: aarch64-apple-darwin
+          ref: a8afb68f2f5a7bacc8b5fc242076e612aa46f9f3
+        - part: mac
+          os: macos-26
+          target: aarch64-apple-darwin
+          ref: a8afb68f2f5a7bacc8b5fc242076e612aa46f9f3
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ matrix.ref }}"
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup toolchain install || rustup show)
+    - if: matrix.part == 'linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: "${{ matrix.target }}-build"
+        save-if: false
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: bash "$RUNNER_TEMP/kit/train.sh" ${{ matrix.part }}
+    - name: Get 379 DMG
+      uses: actions/download-artifact@v4
+      if: "!cancelled() && matrix.part == 'mac'"
+      continue-on-error: true
+      id: prior379
+      with:
+        run-id: 52824627049
+        name: bae-aarch64-apple-darwin
+        github-token: "${{ github.token }}"
+        path: "${{ runner.temp }}/train-379"
+    - name: Check 379 with 16 KiB pages
+      shell: bash
+      if: "!cancelled() && matrix.part == 'mac' && steps.prior379.outcome == 'success'"
+      continue-on-error: true
+      env:
+        SERIES: '379'
+        SOURCE_ID: bb11178c3f86d5d54e6dfe534856bfd34d4b9a56
+      run: |
+        exec > "$RUNNER_TEMP/o/prior-379.log" 2>&1
+        set -eu -o pipefail
+        test "$GITHUB_ACTIONS" = true
+        test "$(uname -m)" = arm64
+        test "$RUNNER_OS" = macOS
+        dir="$RUNNER_TEMP/train-$SERIES"
+        cd "$dir"
+        shasum -a 256 target/dist/*.dmg
+        at=$(mktemp -d)
+        hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$at" target/dist/*.dmg
+        trap 'hdiutil detach -quiet "$at"' EXIT
+        ditto "$at/BAE.app" BAE.app
+        codesign --verify --deep --strict BAE.app
+        exe=BAE.app/Contents/MacOS/bae
+        grep -aqF "$SOURCE_ID" "$exe"
+        stat -f "batch $SERIES as packaged %z" "$exe"
+        codesign -d --verbose=5 "$exe" 2>&1 | grep '^Page size='
+        cp "$exe" bae
+        for file in bae BAE.app/Contents/MacOS/* BAE.app; do
+            codesign --force --sign - --pagesize 16384 "$file"
+            codesign --verify --strict "$file"
+            codesign -d --verbose=5 "$file" 2>&1 | grep -Fx 'Page size=16384'
+        done
+        codesign --verify --strict --deep BAE.app
+        stat -f "batch $SERIES single 16KiB %z" bae
+        stat -f "batch $SERIES bundle 16KiB %z" "$exe"
+        otool -l "$exe" | grep -A3 'cmd LC_CODE_SIGNATURE'
+        echo "RESULT ok $SERIES"
+    - name: Get 380 DMG
+      uses: actions/download-artifact@v4
+      if: "!cancelled() && matrix.part == 'mac'"
+      continue-on-error: true
+      id: prior380
+      with:
+        run-id: 52827350353
+        name: bae-aarch64-apple-darwin
+        github-token: "${{ github.token }}"
+        path: "${{ runner.temp }}/train-380"
+    - name: Check 380 with 16 KiB pages
+      shell: bash
+      if: "!cancelled() && matrix.part == 'mac' && steps.prior380.outcome == 'success'"
+      continue-on-error: true
+      env:
+        SERIES: '380'
+        SOURCE_ID: 6951a03db9e23384d0c50fe30a2f554c3219f290
+      run: |
+        exec > "$RUNNER_TEMP/o/prior-380.log" 2>&1
+        set -eu -o pipefail
+        test "$GITHUB_ACTIONS" = true
+        test "$(uname -m)" = arm64
+        test "$RUNNER_OS" = macOS
+        dir="$RUNNER_TEMP/train-$SERIES"
+        cd "$dir"
+        shasum -a 256 target/dist/*.dmg
+        at=$(mktemp -d)
+        hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$at" target/dist/*.dmg
+        trap 'hdiutil detach -quiet "$at"' EXIT
+        ditto "$at/BAE.app" BAE.app
+        codesign --verify --deep --strict BAE.app
+        exe=BAE.app/Contents/MacOS/bae
+        grep -aqF "$SOURCE_ID" "$exe"
+        stat -f "batch $SERIES as packaged %z" "$exe"
+        codesign -d --verbose=5 "$exe" 2>&1 | grep '^Page size='
+        cp "$exe" bae
+        for file in bae BAE.app/Contents/MacOS/* BAE.app; do
+            codesign --force --sign - --pagesize 16384 "$file"
+            codesign --verify --strict "$file"
+            codesign -d --verbose=5 "$file" 2>&1 | grep -Fx 'Page size=16384'
+        done
+        codesign --verify --strict --deep BAE.app
+        stat -f "batch $SERIES single 16KiB %z" bae
+        stat -f "batch $SERIES bundle 16KiB %z" "$exe"
+        otool -l "$exe" | grep -A3 'cmd LC_CODE_SIGNATURE'
+        echo "RESULT ok $SERIES"
+    - name: Get 381 DMG
+      uses: actions/download-artifact@v4
+      if: "!cancelled() && matrix.part == 'mac'"
+      continue-on-error: true
+      id: prior381
+      with:
+        run-id: 52828133210
+        name: bae-aarch64-apple-darwin
+        github-token: "${{ github.token }}"
+        path: "${{ runner.temp }}/train-381"
+    - name: Check 381 with 16 KiB pages
+      shell: bash
+      if: "!cancelled() && matrix.part == 'mac' && steps.prior381.outcome == 'success'"
+      continue-on-error: true
+      env:
+        SERIES: '381'
+        SOURCE_ID: c92f36880abdf0be8c5235ef0cad9eea0e838f5a
+      run: |
+        exec > "$RUNNER_TEMP/o/prior-381.log" 2>&1
+        set -eu -o pipefail
+        test "$GITHUB_ACTIONS" = true
+        test "$(uname -m)" = arm64
+        test "$RUNNER_OS" = macOS
+        dir="$RUNNER_TEMP/train-$SERIES"
+        cd "$dir"
+        shasum -a 256 target/dist/*.dmg
+        at=$(mktemp -d)
+        hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$at" target/dist/*.dmg
+        trap 'hdiutil detach -quiet "$at"' EXIT
+        ditto "$at/BAE.app" BAE.app
+        codesign --verify --deep --strict BAE.app
+        exe=BAE.app/Contents/MacOS/bae
+        grep -aqF "$SOURCE_ID" "$exe"
+        stat -f "batch $SERIES as packaged %z" "$exe"
+        codesign -d --verbose=5 "$exe" 2>&1 | grep '^Page size='
+        cp "$exe" bae
+        for file in bae BAE.app/Contents/MacOS/* BAE.app; do
+            codesign --force --sign - --pagesize 16384 "$file"
+            codesign --verify --strict "$file"
+            codesign -d --verbose=5 "$file" 2>&1 | grep -Fx 'Page size=16384'
+        done
+        codesign --verify --strict --deep BAE.app
+        stat -f "batch $SERIES single 16KiB %z" bae
+        stat -f "batch $SERIES bundle 16KiB %z" "$exe"
+        otool -l "$exe" | grep -A3 'cmd LC_CODE_SIGNATURE'
+        echo "RESULT ok $SERIES"
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |-
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 7
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: |-
+          target/dist/*.zip
+          target/dist/*.dmg
+          size-report.json
+        if-no-files-found: error
+        retention-days: 14
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-${{ matrix.target }}
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 14
+  windows_tests:
+    name: "${{ matrix.part }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: win-b
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          ref: a8afb68f2f5a7bacc8b5fc242076e612aa46f9f3
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ matrix.ref }}"
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup toolchain install || rustup show)
+    - if: matrix.part == 'linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: "${{ matrix.target }}-build"
+        save-if: false
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: bash "$RUNNER_TEMP/kit/train.sh" ${{ matrix.part }}
+    - name: Get 379 DMG
+      uses: actions/download-artifact@v4
+      if: "!cancelled() && matrix.part == 'mac'"
+      continue-on-error: true
+      id: prior379
+      with:
+        run-id: 52824627049
+        name: bae-aarch64-apple-darwin
+        github-token: "${{ github.token }}"
+        path: "${{ runner.temp }}/train-379"
+    - name: Check 379 with 16 KiB pages
+      shell: bash
+      if: "!cancelled() && matrix.part == 'mac' && steps.prior379.outcome == 'success'"
+      continue-on-error: true
+      env:
+        SERIES: '379'
+        SOURCE_ID: bb11178c3f86d5d54e6dfe534856bfd34d4b9a56
+      run: |
+        exec > "$RUNNER_TEMP/o/prior-379.log" 2>&1
+        set -eu -o pipefail
+        test "$GITHUB_ACTIONS" = true
+        test "$(uname -m)" = arm64
+        test "$RUNNER_OS" = macOS
+        dir="$RUNNER_TEMP/train-$SERIES"
+        cd "$dir"
+        shasum -a 256 target/dist/*.dmg
+        at=$(mktemp -d)
+        hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$at" target/dist/*.dmg
+        trap 'hdiutil detach -quiet "$at"' EXIT
+        ditto "$at/BAE.app" BAE.app
+        codesign --verify --deep --strict BAE.app
+        exe=BAE.app/Contents/MacOS/bae
+        grep -aqF "$SOURCE_ID" "$exe"
+        stat -f "batch $SERIES as packaged %z" "$exe"
+        codesign -d --verbose=5 "$exe" 2>&1 | grep '^Page size='
+        cp "$exe" bae
+        for file in bae BAE.app/Contents/MacOS/* BAE.app; do
+            codesign --force --sign - --pagesize 16384 "$file"
+            codesign --verify --strict "$file"
+            codesign -d --verbose=5 "$file" 2>&1 | grep -Fx 'Page size=16384'
+        done
+        codesign --verify --strict --deep BAE.app
+        stat -f "batch $SERIES single 16KiB %z" bae
+        stat -f "batch $SERIES bundle 16KiB %z" "$exe"
+        otool -l "$exe" | grep -A3 'cmd LC_CODE_SIGNATURE'
+        echo "RESULT ok $SERIES"
+    - name: Get 380 DMG
+      uses: actions/download-artifact@v4
+      if: "!cancelled() && matrix.part == 'mac'"
+      continue-on-error: true
+      id: prior380
+      with:
+        run-id: 52827350353
+        name: bae-aarch64-apple-darwin
+        github-token: "${{ github.token }}"
+        path: "${{ runner.temp }}/train-380"
+    - name: Check 380 with 16 KiB pages
+      shell: bash
+      if: "!cancelled() && matrix.part == 'mac' && steps.prior380.outcome == 'success'"
+      continue-on-error: true
+      env:
+        SERIES: '380'
+        SOURCE_ID: 6951a03db9e23384d0c50fe30a2f554c3219f290
+      run: |
+        exec > "$RUNNER_TEMP/o/prior-380.log" 2>&1
+        set -eu -o pipefail
+        test "$GITHUB_ACTIONS" = true
+        test "$(uname -m)" = arm64
+        test "$RUNNER_OS" = macOS
+        dir="$RUNNER_TEMP/train-$SERIES"
+        cd "$dir"
+        shasum -a 256 target/dist/*.dmg
+        at=$(mktemp -d)
+        hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$at" target/dist/*.dmg
+        trap 'hdiutil detach -quiet "$at"' EXIT
+        ditto "$at/BAE.app" BAE.app
+        codesign --verify --deep --strict BAE.app
+        exe=BAE.app/Contents/MacOS/bae
+        grep -aqF "$SOURCE_ID" "$exe"
+        stat -f "batch $SERIES as packaged %z" "$exe"
+        codesign -d --verbose=5 "$exe" 2>&1 | grep '^Page size='
+        cp "$exe" bae
+        for file in bae BAE.app/Contents/MacOS/* BAE.app; do
+            codesign --force --sign - --pagesize 16384 "$file"
+            codesign --verify --strict "$file"
+            codesign -d --verbose=5 "$file" 2>&1 | grep -Fx 'Page size=16384'
+        done
+        codesign --verify --strict --deep BAE.app
+        stat -f "batch $SERIES single 16KiB %z" bae
+        stat -f "batch $SERIES bundle 16KiB %z" "$exe"
+        otool -l "$exe" | grep -A3 'cmd LC_CODE_SIGNATURE'
+        echo "RESULT ok $SERIES"
+    - name: Get 381 DMG
+      uses: actions/download-artifact@v4
+      if: "!cancelled() && matrix.part == 'mac'"
+      continue-on-error: true
+      id: prior381
+      with:
+        run-id: 52828133210
+        name: bae-aarch64-apple-darwin
+        github-token: "${{ github.token }}"
+        path: "${{ runner.temp }}/train-381"
+    - name: Check 381 with 16 KiB pages
+      shell: bash
+      if: "!cancelled() && matrix.part == 'mac' && steps.prior381.outcome == 'success'"
+      continue-on-error: true
+      env:
+        SERIES: '381'
+        SOURCE_ID: c92f36880abdf0be8c5235ef0cad9eea0e838f5a
+      run: |
+        exec > "$RUNNER_TEMP/o/prior-381.log" 2>&1
+        set -eu -o pipefail
+        test "$GITHUB_ACTIONS" = true
+        test "$(uname -m)" = arm64
+        test "$RUNNER_OS" = macOS
+        dir="$RUNNER_TEMP/train-$SERIES"
+        cd "$dir"
+        shasum -a 256 target/dist/*.dmg
+        at=$(mktemp -d)
+        hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$at" target/dist/*.dmg
+        trap 'hdiutil detach -quiet "$at"' EXIT
+        ditto "$at/BAE.app" BAE.app
+        codesign --verify --deep --strict BAE.app
+        exe=BAE.app/Contents/MacOS/bae
+        grep -aqF "$SOURCE_ID" "$exe"
+        stat -f "batch $SERIES as packaged %z" "$exe"
+        codesign -d --verbose=5 "$exe" 2>&1 | grep '^Page size='
+        cp "$exe" bae
+        for file in bae BAE.app/Contents/MacOS/* BAE.app; do
+            codesign --force --sign - --pagesize 16384 "$file"
+            codesign --verify --strict "$file"
+            codesign -d --verbose=5 "$file" 2>&1 | grep -Fx 'Page size=16384'
+        done
+        codesign --verify --strict --deep BAE.app
+        stat -f "batch $SERIES single 16KiB %z" bae
+        stat -f "batch $SERIES bundle 16KiB %z" "$exe"
+        otool -l "$exe" | grep -A3 'cmd LC_CODE_SIGNATURE'
+        echo "RESULT ok $SERIES"
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |-
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 7
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: |-
+          target/dist/*.zip
+          target/dist/*.dmg
+          size-report.json
+        if-no-files-found: error
+        retention-days: 14
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-${{ matrix.target }}
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 14
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: examples
+        path: |-
+          target/debug/examples/opens_windows.dll
+          target/debug/examples/asks_first.dll
+          target/debug/examples/stays.dll
+        if-no-files-found: error
+        retention-days: 3
+  pack:
+    name: "${{ matrix.part }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: win-package
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          ref: a8afb68f2f5a7bacc8b5fc242076e612aa46f9f3
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ matrix.ref }}"
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup toolchain install || rustup show)
+    - if: matrix.part == 'linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: "${{ matrix.target }}-build"
+        save-if: false
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: bash "$RUNNER_TEMP/kit/train.sh" ${{ matrix.part }}
+    - name: Get 379 DMG
+      uses: actions/download-artifact@v4
+      if: "!cancelled() && matrix.part == 'mac'"
+      continue-on-error: true
+      id: prior379
+      with:
+        run-id: 52824627049
+        name: bae-aarch64-apple-darwin
+        github-token: "${{ github.token }}"
+        path: "${{ runner.temp }}/train-379"
+    - name: Check 379 with 16 KiB pages
+      shell: bash
+      if: "!cancelled() && matrix.part == 'mac' && steps.prior379.outcome == 'success'"
+      continue-on-error: true
+      env:
+        SERIES: '379'
+        SOURCE_ID: bb11178c3f86d5d54e6dfe534856bfd34d4b9a56
+      run: |
+        exec > "$RUNNER_TEMP/o/prior-379.log" 2>&1
+        set -eu -o pipefail
+        test "$GITHUB_ACTIONS" = true
+        test "$(uname -m)" = arm64
+        test "$RUNNER_OS" = macOS
+        dir="$RUNNER_TEMP/train-$SERIES"
+        cd "$dir"
+        shasum -a 256 target/dist/*.dmg
+        at=$(mktemp -d)
+        hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$at" target/dist/*.dmg
+        trap 'hdiutil detach -quiet "$at"' EXIT
+        ditto "$at/BAE.app" BAE.app
+        codesign --verify --deep --strict BAE.app
+        exe=BAE.app/Contents/MacOS/bae
+        grep -aqF "$SOURCE_ID" "$exe"
+        stat -f "batch $SERIES as packaged %z" "$exe"
+        codesign -d --verbose=5 "$exe" 2>&1 | grep '^Page size='
+        cp "$exe" bae
+        for file in bae BAE.app/Contents/MacOS/* BAE.app; do
+            codesign --force --sign - --pagesize 16384 "$file"
+            codesign --verify --strict "$file"
+            codesign -d --verbose=5 "$file" 2>&1 | grep -Fx 'Page size=16384'
+        done
+        codesign --verify --strict --deep BAE.app
+        stat -f "batch $SERIES single 16KiB %z" bae
+        stat -f "batch $SERIES bundle 16KiB %z" "$exe"
+        otool -l "$exe" | grep -A3 'cmd LC_CODE_SIGNATURE'
+        echo "RESULT ok $SERIES"
+    - name: Get 380 DMG
+      uses: actions/download-artifact@v4
+      if: "!cancelled() && matrix.part == 'mac'"
+      continue-on-error: true
+      id: prior380
+      with:
+        run-id: 52827350353
+        name: bae-aarch64-apple-darwin
+        github-token: "${{ github.token }}"
+        path: "${{ runner.temp }}/train-380"
+    - name: Check 380 with 16 KiB pages
+      shell: bash
+      if: "!cancelled() && matrix.part == 'mac' && steps.prior380.outcome == 'success'"
+      continue-on-error: true
+      env:
+        SERIES: '380'
+        SOURCE_ID: 6951a03db9e23384d0c50fe30a2f554c3219f290
+      run: |
+        exec > "$RUNNER_TEMP/o/prior-380.log" 2>&1
+        set -eu -o pipefail
+        test "$GITHUB_ACTIONS" = true
+        test "$(uname -m)" = arm64
+        test "$RUNNER_OS" = macOS
+        dir="$RUNNER_TEMP/train-$SERIES"
+        cd "$dir"
+        shasum -a 256 target/dist/*.dmg
+        at=$(mktemp -d)
+        hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$at" target/dist/*.dmg
+        trap 'hdiutil detach -quiet "$at"' EXIT
+        ditto "$at/BAE.app" BAE.app
+        codesign --verify --deep --strict BAE.app
+        exe=BAE.app/Contents/MacOS/bae
+        grep -aqF "$SOURCE_ID" "$exe"
+        stat -f "batch $SERIES as packaged %z" "$exe"
+        codesign -d --verbose=5 "$exe" 2>&1 | grep '^Page size='
+        cp "$exe" bae
+        for file in bae BAE.app/Contents/MacOS/* BAE.app; do
+            codesign --force --sign - --pagesize 16384 "$file"
+            codesign --verify --strict "$file"
+            codesign -d --verbose=5 "$file" 2>&1 | grep -Fx 'Page size=16384'
+        done
+        codesign --verify --strict --deep BAE.app
+        stat -f "batch $SERIES single 16KiB %z" bae
+        stat -f "batch $SERIES bundle 16KiB %z" "$exe"
+        otool -l "$exe" | grep -A3 'cmd LC_CODE_SIGNATURE'
+        echo "RESULT ok $SERIES"
+    - name: Get 381 DMG
+      uses: actions/download-artifact@v4
+      if: "!cancelled() && matrix.part == 'mac'"
+      continue-on-error: true
+      id: prior381
+      with:
+        run-id: 52828133210
+        name: bae-aarch64-apple-darwin
+        github-token: "${{ github.token }}"
+        path: "${{ runner.temp }}/train-381"
+    - name: Check 381 with 16 KiB pages
+      shell: bash
+      if: "!cancelled() && matrix.part == 'mac' && steps.prior381.outcome == 'success'"
+      continue-on-error: true
+      env:
+        SERIES: '381'
+        SOURCE_ID: c92f36880abdf0be8c5235ef0cad9eea0e838f5a
+      run: |
+        exec > "$RUNNER_TEMP/o/prior-381.log" 2>&1
+        set -eu -o pipefail
+        test "$GITHUB_ACTIONS" = true
+        test "$(uname -m)" = arm64
+        test "$RUNNER_OS" = macOS
+        dir="$RUNNER_TEMP/train-$SERIES"
+        cd "$dir"
+        shasum -a 256 target/dist/*.dmg
+        at=$(mktemp -d)
+        hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$at" target/dist/*.dmg
+        trap 'hdiutil detach -quiet "$at"' EXIT
+        ditto "$at/BAE.app" BAE.app
+        codesign --verify --deep --strict BAE.app
+        exe=BAE.app/Contents/MacOS/bae
+        grep -aqF "$SOURCE_ID" "$exe"
+        stat -f "batch $SERIES as packaged %z" "$exe"
+        codesign -d --verbose=5 "$exe" 2>&1 | grep '^Page size='
+        cp "$exe" bae
+        for file in bae BAE.app/Contents/MacOS/* BAE.app; do
+            codesign --force --sign - --pagesize 16384 "$file"
+            codesign --verify --strict "$file"
+            codesign -d --verbose=5 "$file" 2>&1 | grep -Fx 'Page size=16384'
+        done
+        codesign --verify --strict --deep BAE.app
+        stat -f "batch $SERIES single 16KiB %z" bae
+        stat -f "batch $SERIES bundle 16KiB %z" "$exe"
+        otool -l "$exe" | grep -A3 'cmd LC_CODE_SIGNATURE'
+        echo "RESULT ok $SERIES"
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |-
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 7
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: |-
+          target/dist/*.zip
+          target/dist/*.dmg
+          size-report.json
+        if-no-files-found: error
+        retention-days: 14
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-${{ matrix.target }}
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 14
+  window:
+    name: window / ${{ matrix.test }}
+    needs:
+    - pack
+    - windows_tests
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+        - plugin_asks
+        - plugin_windows
+        - plugin_menus
+        - solid_color
+        - quick_apply
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+    - uses: actions/download-artifact@v4
+      with:
+        name: examples
+        path: examples
+      if: startsWith(matrix.test, 'plugin_')
+    - shell: pwsh
+      run: |
+        $zip = (Get-ChildItem package -Recurse -Filter 'BAE-*-x86_64-windows.zip')[0].FullName
+        Expand-Archive -LiteralPath $zip -DestinationPath program
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        pip install pillow comtypes --quiet
+        $env:BAE_PACKAGE = $zip
+        $exe = (Get-ChildItem program -Recurse -Filter bae.exe -File)[0].FullName
+        if (!$exe) { throw "No packaged executable" }
+        $test = "${{ matrix.test }}"
+        if ($test.StartsWith("probe_")) {
+          $env:PYTHONUTF8 = "1"
+          New-Item -ItemType Directory -Force "out/$test" | Out-Null
+          python -u "tools/windows/$test.py" "$exe" 1080 2>&1 | Tee-Object -FilePath "out/$test/out.txt"
+          exit $LASTEXITCODE
+        }
+        python tools/windows/run_all.py "$exe" out ${{ matrix.test }}
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: window-tests-${{ matrix.test }}
+        path: |-
+          out/**/*.png
+          out/**/*.txt
+        if-no-files-found: error
+        retention-days: 14
+    if: "${{ !cancelled() && needs.pack.result != 'skipped' }}"
+  editor_scenes:
+    name: Check the packaged editor with 40 MiB and 5 MiB scenes
+    needs: pack
+    if: "${{ !cancelled() && needs.pack.result != 'skipped' }}"
+    runs-on: windows-latest
+    timeout-minutes: 70
+    env:
+      PYTHONUTF8: '1'
+      CARGO_TERM_COLOR: never
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+    - name: Check the program and the package report
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $zip = @(Get-ChildItem package -Recurse -Filter 'BAE-*-x86_64-windows.zip')
+        if ($zip.Count -ne 1) { throw 'Expected a single Windows archive' }
+        Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath program
+        $exe = @(Get-ChildItem program -Recurse -Filter 'bae.exe' -File)
+        $report = Get-Content -Raw 'package/size-report.json' | ConvertFrom-Json
+        if ($exe.Count -ne 1 -or $exe[0].Length -ne $report.bytes) { throw 'Unexpected executable' }
+        New-Item -ItemType Directory -Path results | Out-Null
+        "$env:BAE_BUILD_SHA $($exe[0].Length) $((Get-FileHash $exe[0].FullName).Hash)" | Out-File results/build.txt -Encoding utf8
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+    - name: Compile the isolated test plugin
+      run: |
+        set -eu
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        cp tools/train/editor-plugin.rs crates/bae-aex-runner/examples/asks_first.rs
+        rustup toolchain install || rustup show
+        cargo build --release --locked -p bae-aex-runner --example asks_first
+        gzip -dc crates/bae-interop-ae/tests/aep/eyes.aep.gz > eyes.aep
+        python -m pip install -q pillow comtypes
+    - name: Click Cancel and OK, undo, redo, save and reopen
+      run: |
+        set -euo pipefail
+        exe=$(find program -type f -name bae.exe -print -quit)
+        rc=0
+        for mode in 40 5; do
+          timeout 480 python -u tools/windows/cases.py "$exe" eyes.aep target/release/examples/asks_first.dll "$mode" 2>&1 | tee "results/$mode.txt" || rc=1
+        done
+        exit "$rc"
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: editor-scenes
+        if-no-files-found: error
+        retention-days: 7
+        path: |
+          results/*.txt
+          results/*/probe.txt
+          results/*/*/*.png
+'on':
+  push:
+    branches:
+    - tmp/train-384

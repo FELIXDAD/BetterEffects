@@ -1,0 +1,39 @@
+# limit 2400
+l | -p bae-agent --test command_schemas
+b m | build -p bae-aex-runner --examples
+b m | -p bae-aex-runner --lib -- host_locks_a_readable_plugin_pointer_without_owning_it host_rejects_an_unreadable_handle host_handles_ignore_a_second_disposal smart_render_replans_missing_times_before_drawing the_editor_finishes_before_its_sequence_is_packed frame_reads_queue_state_but_cannot_change_it
+b m | -p bae-script --test packed_js -- keep_lines_literals_and_notices
+b m | -p bae-aex --lib -- menu_order_and_revision idle_menu_changes
+b m | -p bae-platform --lib -- both_logging_apis_keep_debug_and_limit_trace_to_development
+b m | -p bae-plugin --lib -- repeated_render_errors_are_announced_once_per_plugin
+b m | -p bae-render --test effect_inputs -- an_adjustment_reads_the_backdrop_past_its_out_point
+b m | -p bae-effects --test keying_matte -- narrow_medians_retain_the_selected_sample
+b m | -p bae-interop-ae --test update_aep -- backups_ backup_is_exact a_read_only_ae_project a_project_whose_file_is_gone
+l b m | -p bae-host --lib -- a_project_of_an_older_ae_is_saved_as_one_of_26 footage_found_beside_the_project_is_known_in_another_folder unreadable_render_queue_ a_copy_for_an_older_ae_says_what_is_not_in_it save_25_only_asks_about_new_omissions_and_preserves_the_26_source
+l b m | -p bae-interop-ae --test import -- settings_of_ae_go_both_ways
+l b m | -p bae-interop-ae --test update_aep -- controller_ids_in_render_options_are_private
+l b m | -p bae-interop-ae --test write_aep -- render_queue::
+l b m | -p bae-interop-ae --test edit_aep -- any_change_goes_into_the_file_it_was_opened_from renaming_a_psd_layer_keeps_the_project_item_name
+l b m | -p bae-plugin --test host -- official_examples_load_through_the_host
+b m | -p bae-effects --test color_3 -- lumetri_strong_wheels_alone_in_pairs_and_together
+b m | -p bae-effects --test ae_golden
+b m | -p bae-media --lib -- exif_moves_pixels_without_changing_samples orientation_handles_all_rotations_and_reflections
+b m | -p bae-media --test images -- heif_and_avif_use_still_readers
+b m | -p bae-ui --lib -- primary_buttons_selections_and_dialog_titles_are_legible_in_every_preset darkest_preserves_the_toolbar_tint_and_selected_name_as_drawn
+b m | -p bae-ui-motion --lib -- mix_reads_enabled_layers_with_stereo_decibel_levels mix_resamples_8khz_audio_to_the_48khz_project outline_follows_ae_metrics
+b m | -p bae-ui-motion --lib -- every_english_ui_string_has_chinese
+b m | -p bae-ui-motion --lib -- recent_script_is_found_by_either_action_name_and_still_runs_the_named_file recent_script_shortcut_repeats_only_the_first_available_entry
+b m | -p bae-shell --lib -- chinese_ui_names_every_command_and_panel shortcut_variant_rows_say_what_they_do every_command_panel_and_action_has_a_chinese_name every_default_shortcut_has_a_localized_action_name
+l b m | -p bae-host --lib -- unreadable_ae_projects_identify_the_block_and_version
+l b m | -p bae-interop-ae --test write_aep -- marker_parameter_names_cannot_break_the_project
+b m | -p bae-shell --lib -- import_ae_failure_names_the_unreadable_part import_ae_project_from_the_file_menu import_ae_expired_command_explains_the_failure
+b m | -p bae-shell --lib -- floating_windows_follow_the_preference_and_recovery_override_on_any_display the_title_bar_follows_light_and_dark_workbenches title_and_menu_follow_light_and_dark_workbenches
+m | -p bae-ui-motion --lib -- paragraph_selection_handles_follow_ink_inside_the_editable_box animation_menu_lists_one_custom_axis_per_tag_and_targets_matching_layers
+# Mac cases from 383, 383b and 383c outside the full 385 and 386 suites.
+m | -p bae-market --test installing -- a_panel_alone_requires_approval panel_package_preserves_web_files_and_requests_grants
+m | -p bae-media --test export -- film_and_photoshop_round_trip embedded_rgb_profiles_round_trip_without_changing_samples
+m | -p bae-color --lib -- parametric_toes_and_sample_tables_are_bounded
+m | -p bae-render --test footage_color -- embedded_p3_stills_return_to_the_working_space_within_one_level measured_gray_in_the_output_modules_matches_ae unmanaged_float_tiff_round_trips_three_gray_levels third_party_rgb_profiles_only_change_managed_images float_rgb_profiles_match_measured_ae_samples explicit_interpretation_takes_precedence_over_embedded_curves hp_style_srgb_input_is_pixel_identical_without_a_conversion_pass
+m | -p bae-effects --lib -- lumetri_tone_protects_flat_frames_and_balances_dark_and_bright_ramps
+m | -p bae-media --test audio -- project_mix_rate_limits_bandwidth_without_changing_the_output_clock standalone_pcm_keeps_every_sample
+m | -p bae-effects --test simulation -- classic_ particle_world_solids_light
