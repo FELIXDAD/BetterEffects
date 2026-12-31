@@ -436,6 +436,44 @@ fn unsharp_of_an_opaque_picture_has_the_same_bits() {
 }
 
 #[test]
+fn threshold_restores_bytes_only_for_integer_inputs() {
+    use bae_render::Store;
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(7, 1);
+    // Walk across 112.5 in steps of 0.011. Truncate the mantissa as a
+    // half-float store can do before Threshold reads the source.
+    let input = Pixels::new(rect, |x, _| {
+        let i = [-2, -1, 1, 2, 3, 4, 5][x as usize];
+        [34 + 2 * i, 152 - i, 115, 255].map(|n| {
+            let v = n as f32 / 255.;
+            f32::from_bits(v.to_bits() & !0x1fff)
+        })
+    })
+    .upload(&gpu, F16);
+    let name = "ADBE Threshold2";
+    let inst = instance(name, vec![(1, Value::Float(112. / 255.))]);
+    for (store, first) in [(Store::Whole8, 2), (Store::Cut, 6), (Store::Whole16, 6)] {
+        let p = EffectParams {
+            input: store,
+            sixteen_bpc: store == Store::Whole16,
+            whole: store != Store::Whole8,
+            ..EffectParams::new(&inst)
+        };
+        let mut target = Standalone::new(gpu.clone(), F16);
+        let out = builtin(name).render(&mut target, &p, &input, rect).unwrap();
+        target.finish().unwrap();
+        let pixels = Pixels::download(&gpu, &out);
+        for x in 0..7 {
+            assert_eq!(
+                pixels.get(x, 0)[0],
+                f32::from(x >= first),
+                "{store:?} at {x}"
+            );
+        }
+    }
+}
+
+#[test]
 fn threshold_and_emboss_preserve_premultiplied_alpha() {
     let Some(gpu) = context() else { return };
     let rect = IRect::from_size(8, 4);
