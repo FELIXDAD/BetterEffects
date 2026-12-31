@@ -211,6 +211,7 @@ impl std::fmt::Debug for MappedFrame {
     }
 }
 
+mod thumbnail;
 impl MappedFrame {
     #[cfg(feature = "media")]
     fn write_to(
@@ -2931,6 +2932,7 @@ struct Run<'f> {
     stats: ExportStats,
     frames: Vec<ExportedFrame>,
     on_frame: &'f mut dyn FnMut(&ExportedFrame),
+    observe: Option<&'f dyn Fn(&MappedFrame)>,
 }
 
 impl Run<'_> {
@@ -2988,6 +2990,9 @@ impl Run<'_> {
         };
         let file = sink.file(number);
         let (width, height) = (done.width, done.height);
+        if let Some(observe) = self.observe {
+            observe(&done);
+        }
         let (stall, copy) = sink.push(done, &file)?;
         self.stats.encoder_stall += stall;
         self.stats.readback_copy += copy;
@@ -3310,11 +3315,24 @@ pub fn export_frames(
     cancel: Option<&Arc<AtomicBool>>,
     on_frame: &mut dyn FnMut(&ExportedFrame),
 ) -> Result<ExportReport, RenderError> {
+    export_observed(renderer, evaluator, job, cancel, on_frame, None)
+}
+
+/// Observe a mapped picture just before it is handed to the encoder. No
+/// extra GPU submission, mapping or readback when nobody observes it.
+pub fn export_observed(
+    renderer: &mut Renderer,
+    evaluator: &mut dyn CompEvaluator,
+    job: &ExportJob<'_>,
+    cancel: Option<&Arc<AtomicBool>>,
+    on_frame: &mut dyn FnMut(&ExportedFrame),
+    observe: Option<&dyn Fn(&MappedFrame)>,
+) -> Result<ExportReport, RenderError> {
     renderer.set_continuous(true);
     let _exporting = bae_gpu::level::exporting();
     #[cfg(feature = "media")]
     bae_media::memory::fit_rendered();
-    let mut export = || export_continuous(renderer, evaluator, job, cancel, on_frame);
+    let mut export = || export_continuous(renderer, evaluator, job, cancel, on_frame, observe);
     // What macOS' decoders and encoders leave with this thread goes with the
     // export: a render queue makes all of its movies on one (#1787).
     #[cfg(all(target_vendor = "apple", feature = "media"))]
@@ -3331,6 +3349,7 @@ fn export_continuous(
     job: &ExportJob<'_>,
     cancel: Option<&Arc<AtomicBool>>,
     on_frame: &mut dyn FnMut(&ExportedFrame),
+    observe: Option<&dyn Fn(&MappedFrame)>,
 ) -> Result<ExportReport, RenderError> {
     let started = Instant::now();
     replaced::check_sources(&*evaluator, job)?;
@@ -3366,6 +3385,7 @@ fn export_continuous(
         stats: ExportStats::default(),
         frames: Vec::with_capacity(job.times.len()),
         on_frame,
+        observe,
     };
     let mut warnings: Vec<String> = Vec::new();
     let mut failures: std::collections::BTreeMap<crate::effect::EffectFailure, Vec<i64>> =

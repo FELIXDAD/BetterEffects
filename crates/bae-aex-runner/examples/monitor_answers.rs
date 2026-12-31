@@ -42,11 +42,15 @@ unsafe fn observe(
 ) -> E {
     // SAFETY: host-owned callback data and suite names.
     unsafe {
-        let Some(data) = data.as_ref() else { return 1 };
-        if data.aegp_refconPV != token() {
+        log::at(title);
+        let Some(data) = data.as_ref() else {
+            log::note("missing data", title, "callback", 1, "");
+            return 1;
+        };
+        if data.aegp_refconPV != token() || data.pica_basicP.is_null() {
+            log::note("unexpected context", title, "callback", 1, "");
             return 1;
         }
-        log::at(title);
         log::note("listener", title, "callback", 0, &detail);
         let b = &*data.pica_basicP;
         with(b, ae::kAEGPRenderQueueMonitorSuite, |r: &R| {

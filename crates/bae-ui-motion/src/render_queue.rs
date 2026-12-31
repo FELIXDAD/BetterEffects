@@ -23,7 +23,7 @@ use bae_platform::disk::WriteProblem;
 use bae_render::{
     AnimEvaluator, ExportAlpha, ExportFormat, ExportJob, ExportSettings, LayerSwitchUse, ProxyUse,
     RenderError, RenderPurpose, RenderRequest, Renderer, RendererConfig, SourceProvider, SwitchUse,
-    existing_files, export_frames,
+    existing_files,
 };
 use bae_ui::Accessible as _;
 use bae_ui::theme::color;
@@ -2289,9 +2289,11 @@ pub(crate) fn render_job(
         progress,
         preview,
         &|_, _| {},
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_watched(
     renderer: &mut Renderer,
     evaluator: &mut AnimEvaluator,
@@ -2300,6 +2302,7 @@ fn render_watched(
     progress: &mut dyn FnMut(usize, usize),
     preview: Option<&bae_render::export::ExportPreview<'_>>,
     warning: &dyn Fn(usize, &str),
+    observe: Option<&dyn Fn(&bae_render::export::MappedFrame)>,
 ) -> Result<ItemStatus, RenderError> {
     let started = Instant::now();
     evaluator.set_proxy_use(job.proxy_use);
@@ -2455,7 +2458,7 @@ fn render_watched(
                     }
                     continue;
                 }
-                let report = export_frames(
+                let report = bae_render::export::export_observed(
                     renderer,
                     evaluator,
                     &ExportJob {
@@ -2479,6 +2482,7 @@ fn render_watched(
                             }
                         }
                     },
+                    observe,
                 );
                 let report = match report {
                     // Footage cannot be read without a GPU either.
@@ -3220,12 +3224,16 @@ pub(crate) fn run_worker(
                 )
             }
             Ok(stage) => {
+                let thumbnail = std::cell::Cell::new(None);
+                let capture =
+                    |picture: &bae_render::export::MappedFrame| thumbnail.set(picture.thumbnail());
                 let mut progress = |done: usize, total: usize| {
                     if done != 0 && !listeners.is_empty() {
                         notify(QueueEvent::Frame {
                             item: job.id,
                             done,
                             total,
+                            thumbnail: thumbnail.take(),
                         });
                     }
                     let percent = ((100 * completed + done.saturating_mul(100) / total.max(1))
@@ -3295,6 +3303,7 @@ pub(crate) fn run_worker(
                                 notify(QueueEvent::Warning {item: job.id,module,text: text.to_owned()});
                             }
                         },
+                        (!listeners.is_empty()).then_some(&capture as &dyn Fn(&bae_render::export::MappedFrame)),
                     ),
                 };
                 if result.is_ok() {

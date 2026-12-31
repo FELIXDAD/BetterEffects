@@ -146,7 +146,7 @@ pub struct QueueModule {
     pub warnings: Vec<String>,
 }
 
-/// Queue progress in order, as seen by a resident plug-in. Never sends frame pixels.
+/// Queue progress in order, as seen by a resident plug-in.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum QueueEvent {
     /// The snapshot taken at the beginning of a batch.
@@ -177,6 +177,9 @@ pub enum QueueEvent {
         done: usize,
         /// Number of frames expected by the renderer.
         total: usize,
+        /// Bounded ARGB preview of this exact output, absent for audio or skipped files.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thumbnail: Option<(u32, u32, Vec<u8>)>,
     },
     /// This job has a final status.
     Finished {
