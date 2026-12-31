@@ -50,9 +50,11 @@ pub(super) fn load(
         .ok_or_else(|| anyhow::anyhow!("missing certificate"))?;
     let fingerprint = format!("{:X}", Sha256::digest(leaf.as_ref()));
     let key = PrivateKeyDer::from_pem_file(key)?;
-    let server = ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(chain, key)?;
+    let server =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_single_cert(chain, key)?;
     let name = if name.contains(':') {
         format!("[{name}]")
     } else {

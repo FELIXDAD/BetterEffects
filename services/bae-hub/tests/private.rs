@@ -63,10 +63,13 @@ fn encrypted_routing_checks_access_and_replays_the_upgrade() {
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(pair.signing_key.serialize_der());
     let mut roots = RootCertStore::empty();
     roots.add(cert.clone()).unwrap();
-    let tls = ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(vec![cert], key.into())
-        .unwrap();
+    let tls =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key.into())
+            .unwrap();
     let server = bae_hub::start_with_tls(config, Some(Arc::new(tls))).unwrap();
     let addr = server.local_addr();
     let timeout = Duration::from_secs(5);
@@ -78,7 +81,9 @@ fn encrypted_routing_checks_access_and_replays_the_upgrade() {
     );
     assert!(bae_hub::probe::get(addr, "/v1/info", None, timeout).is_err());
     let client = Arc::new(
-        ClientConfig::builder()
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth(),
     );
