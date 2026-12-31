@@ -1529,6 +1529,9 @@ fn frame_flags(params: &EffectParams<'_>) -> u32 {
     } else if params.sixteen_bpc {
         flags |= wgsl::FRAME_16_BPC;
     }
+    if params.input == bae_render::Store::Whole8 {
+        flags |= wgsl::FRAME_INPUT_WHOLE8;
+    }
     if params.whole && !params.float {
         flags |= wgsl::FRAME_WHOLE;
     }

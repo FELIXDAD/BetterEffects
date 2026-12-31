@@ -411,6 +411,62 @@ fn write_on_evaluates_subframe_history_from_the_layer_in_point() {
 }
 
 #[test]
+fn vegas_reuses_only_the_last_submitted_contours() {
+    let Some(gpu) = context() else { return };
+    let fx = builtin("APC Vegas");
+    let chart = |w, offset: i32| {
+        Pixels::new(IRect::from_size(w, 39), |x, y| {
+            let v = ((x - offset).abs() + (y - 19).abs()) as f32 / 32.;
+            [v, v, v, 1.]
+        })
+    };
+    let a = chart(64, 18);
+    let b = chart(64, 43);
+    let large = chart(130, 23);
+    let params = |angle, threshold| {
+        vec![
+            (8, Value::Int(1)),
+            (24, Value::Float(0.5)),
+            (28, Value::Int(3)),
+            (30, Value::Float(angle)),
+            (12, Value::Int(threshold)),
+        ]
+    };
+    let record = |image: &Pixels, key: Option<u64>, angle, threshold| {
+        let mut src = image.upload(&gpu, F32);
+        if let Some(id) = key {
+            src = src.with_content_key(id);
+        }
+        let inst = instance("APC Vegas", params(angle, threshold));
+        let p = EffectParams::new(&inst);
+        let mut target = bae_effects::Standalone::new(gpu.clone(), F32);
+        let out = fx.render(&mut target, &p, &src, image.rect).unwrap();
+        (target, out)
+    };
+    let finish = |(mut target, out): (bae_effects::Standalone, bae_render::GpuImage)| {
+        target.finish().unwrap();
+        Pixels::download(&gpu, &out)
+    };
+    // Same geometry, different dash phase. Grow the scratch buffers in
+    // another encoder and submit it between two draws recorded for A.
+    let first = finish(record(&a, Some(11), 0., 127));
+    let rotated = finish(record(&a, Some(11), 35., 127));
+    let pending = record(&a, Some(11), 35., 127);
+    finish(record(&large, Some(13), 0., 127));
+    let restored = finish(pending);
+    let changed = finish(record(&a, Some(11), 35., 93));
+    let replaced = finish(record(&b, Some(12), 35., 93));
+    let unknown = finish(record(&a, None, 35., 93));
+    assert!(max_diff(&first, &rotated, a.rect).0 > 0.1);
+    assert_eq!(restored.data, rotated.data);
+    assert_eq!(unknown.data, changed.data);
+    for (got, src, threshold) in [(&rotated, &a, 127), (&changed, &a, 93), (&replaced, &b, 93)] {
+        let want = run(&gpu, F32, fx, params(35., threshold), src, src.rect, 1.);
+        assert_close(got, &want, src.rect, 0., "Vegas");
+    }
+}
+
+#[test]
 fn vegas_selects_connected_image_contours_in_scan_order() {
     let Some(gpu) = context() else { return };
     let rect = IRect::new(-4, 2, 60, 38);
@@ -978,4 +1034,62 @@ fn ae_generator_bucket_previews_disconnected_matches() {
     let fill = render(false);
     assert_eq!(fill.get(1, 4), [1., 0., 0., 1.]);
     assert_eq!(fill.get(12, 4), [0., 0., 0., 1.]);
+}
+
+#[test]
+fn fractal_respects_coverage_and_paints_only_the_set_in_solid_color() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(320, 160);
+    let input = Pixels::new(rect, |_, _| [0., 0., 0., 0.5]);
+    let draw = |palette| {
+        run(
+            &gpu,
+            F32,
+            builtin("ADBE Fractal"),
+            vec![(18, Value::Int(palette))],
+            &input,
+            rect,
+            1.,
+        )
+    };
+    let solid = draw(4);
+    // Hue conversion can leave a one-ulp residual in a zero channel on Metal.
+    let [r, g, b, a] = solid.get(160, 80);
+    assert_eq!(a, 0.5);
+    assert!((r - 0.5).abs() <= f32::EPSILON && g.abs() <= f32::EPSILON && b.abs() <= f32::EPSILON);
+    assert_eq!(solid.get(4, 4), [0.; 4]);
+    let first = draw(1).get(4, 4);
+    assert_eq!(first[3], 0.5);
+    assert!((first[0] * 510. - 34.).abs() < 0.51);
+    assert!((first[2] * 510. - 11.).abs() < 0.51);
+    assert_eq!(draw(3).get(4, 4), [0., 0., 0., 0.5]);
+    assert!((draw(6).get(4, 4)[0] - 1. / 29.).abs() < 1e-5);
+}
+
+#[test]
+fn fractal_escape_angle_uses_the_outgoing_step() {
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(17, 17);
+    let input = Pixels::new(rect, |_, _| [0., 0., 0., 0.5]);
+    // With c = 1 + i the first escape is z = 1 + 3i. The following
+    // step points along (z*z + c) - z = -8 + 4i, at hue 206.565 degrees.
+    let result = run(
+        &gpu,
+        F32,
+        builtin("ADBE Fractal"),
+        vec![
+            (4, Value::Float(1.)),
+            (5, Value::Float(1.)),
+            (6, Value::Float(12.)),
+            (18, Value::Int(5)),
+        ],
+        &input,
+        rect,
+        1.,
+    );
+    let [r, g, b, a] = result.get(8, 8);
+    assert_eq!(a, 0.5);
+    assert!(r.abs() < 0.001 && (b - a).abs() < 0.001);
+    let hue = 180. + 0.5_f32.atan().to_degrees();
+    assert!((g - a * (240. - hue) / 60.).abs() < 0.001);
 }

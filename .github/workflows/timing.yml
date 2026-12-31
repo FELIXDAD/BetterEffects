@@ -1,0 +1,44 @@
+name: Check adjustment backdrops and nine filter changes on DX12 FXC
+on: { push: { branches: ['tmp/effects-3155-windows-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+  WGPU_DX12_COMPILER: fxc
+  WGPU_BACKEND: dx12
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: |
+          set -eo pipefail
+          python .github/golden.py
+          mkdir -p output/golden
+          export FX_OUTPUT="$(cygpath -am "$PWD/output/golden")"
+          cargo test --locked -p bae-render --lib adjustment_backdrop_expands_for_smart_checkout_and_clamps_full_sentinel
+          cargo test --locked -p bae-effects --test adjustment_edges --test adjustment_modes -- --nocapture --test-threads=1 2>&1 | tee output/adjustment.log
+          cargo test --locked -p bae-effects --test distort -- transform_and_turbulent_shown wave_crest_preserves --nocapture --test-threads=1 2>&1 | tee output/distort.log
+          cargo test --locked -p bae-effects --test keying_matte -- guided_matte_keeps colour_guidance_preserves --nocapture --test-threads=1 2>&1 | tee output/matte.log
+          cargo test --locked -p bae-effects --test generate -- vegas_ fractal_respects_coverage fractal_escape_angle --nocapture --test-threads=1 2>&1 | tee output/vegas.log
+          cargo test --locked -p bae-effects --test noise_grain -- noise_alpha_scale_starts --nocapture --test-threads=1 2>&1 | tee output/noise.log
+          cargo test --locked -p bae-effects --test immersive -- vr_glow_skips_only vr_blur_keeps_odd blur_and_glow_cross wide_blur_and_glow --nocapture --test-threads=1 2>&1 | tee output/glow.log
+          cargo test --locked -p bae-effects --test controls_channel -- photo_filter_ vibrance_ negative_vibrance_ --nocapture --test-threads=1 2>&1 | tee output/filters.log
+          cargo test --locked -p bae-effects --test spatial -- threshold_ --nocapture --test-threads=1 2>&1 | tee output/threshold.log
+          cargo test --locked -p bae-effects --test ae_golden -- --exact matches_after_effects --nocapture --test-threads=1 2>&1 | tee output/ae.log
+          cargo clippy --locked -p bae-effects --test immersive --test generate --test noise_grain --test keying_matte --test controls_channel --test spatial -- -D warnings
+          cargo clippy --locked -p bae-plugin -p bae-render -p bae-effects -p bae-aex --lib --test adjustment_edges --test adjustment_modes --test distort --features bae-render/media -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: edge-win
+          path: output/
+          retention-days: 1

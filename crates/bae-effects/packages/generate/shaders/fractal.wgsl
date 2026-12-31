@@ -12,6 +12,10 @@ fn complex_power(z:vec2f) -> vec2f {
 // the GPU watchdog (device loss).
 const ESCAPE_BUDGET: i32 = 65536;
 var<private> escape_budget: i32 = ESCAPE_BUDGET;
+fn hue_rgb(turns:f32)->vec3f {
+    let offsets=vec3f(0.,2./3.,1./3.);
+    return saturate(abs(fract(turns+offsets)*6.-3.)-1.);
+}
 fn fractal_sample(uv:vec2f,julia:bool,inverse:bool)->vec4f {
     let size=vec2f(frame.layer_bounds.max-frame.layer_bounds.min);
     let c0=vec2f(params.mandelbrot_x_real,params.mandelbrot_y_imaginary);
@@ -35,18 +39,34 @@ fn fractal_sample(uv:vec2f,julia:bool,inverse:bool)->vec4f {
         if all(previous==z) { interior=true; }
         if i==interval { previous=z; interval*=2; }
     }
+    // Solid Color draws the set itself and leaves escaped pixels clear.
+    if params.palette==4u {
+        return select(vec4f(0),vec4f(hue_rgb(params.hue/360.),1.),interior || i==limit);
+    }
     if interior || i==limit {
         return select(vec4f(0,0,0,1),vec4f(0),params.transparency!=0u);
     }
-    let phase=fract(f32(i)/f32(params.cycle_steps)+params.cycle_offset/360.0);
-    let hue=params.hue/360.0;
-    let wheel=clamp(abs(fract(phase+hue+vec3f(0.0,0.667,0.333))*6.0-3.0)-1.0,vec3f(0),vec3f(1));
-    var rgb=wheel;
+    // Escape indices include the initial point. The lightness ramp includes
+    // both endpoints, while the hue wheel joins its last step to its first.
+    let index=f32(i+1);
+    let offset=params.cycle_offset/360.;
+    let phase=fract(index/f32(params.cycle_steps)+offset);
+    let hue=params.hue/360.;
+    var rgb=hue_rgb(hue-phase);
     switch params.palette {
-        case 1u: { rgb=(0.5+0.5*cos(6.2831853*(hue+vec3f(0,0.3333,0.6667))))*phase; }
-        case 3u: { rgb=vec3f(step(0.5,phase)); }
-        case 4u: { rgb=0.5+0.5*cos(6.2831853*(hue+vec3f(0,0.3333,0.6667))); }
-        case 5u: { rgb=0.5+0.5*cos(atan2(z.y,z.x)+6.2831853*(hue+vec3f(0,0.3333,0.6667))); }
+        case 1u: {
+            // Fully saturated HSL. Each 45 degree sweep cycles lightness once.
+            let step=fract(index/f32(params.cycle_steps+1));
+            let light=fract(step+8.*offset);
+            let tint=hue_rgb(hue+offset+(step-0.5)/8.);
+            rgb=light+(2.*tint-1.)*min(light,1.-light);
+        }
+        case 3u: { rgb=vec3f(f32((i+1)&1)); }
+        case 5u: {
+            // Escape Angle follows the outgoing step, in screen coordinates.
+            let delta=complex_power(z)+c-z;
+            rgb=hue_rgb(hue-atan2(delta.y,delta.x)/6.2831853);
+        }
         case 6u: { rgb=vec3f(phase); }
         case 7u: { let apple=array<vec3f,6>(vec3f(0),vec3f(0.65,0,0.85),vec3f(0.1,0.85,0),vec3f(0,0.45,1),vec3f(1,0.45,0),vec3f(1)); rgb=apple[min(5u,u32(phase*6.0))]; }
         default: {}
@@ -91,5 +111,6 @@ fn fractal(c:vec4f,px:BaePixel)->vec4f {
         color /= f32(n * n);
     }
     if params.overlay!=0u { return color+c*(1.0-color.a); }
-    return color;
+    // A generated set retains the layer's coverage even on escaped pixels.
+    return color*bae_input_straight(c).a;
 }
