@@ -9,6 +9,8 @@ use std::thread;
 pub(super) struct Choice {
     pub role: Role,
     remember: bool,
+    pub showing: bool,
+    last_busy: Option<Instant>,
     pub paused: bool,
     pub working: bool,
     pub failed: bool,
@@ -18,8 +20,18 @@ pub(super) struct Choice {
 }
 
 impl State {
-    fn show_offer(&mut self, _now: Instant, _busy: bool) -> bool {
-        self.offer()
+    fn show_offer(&mut self, now: Instant, busy: bool) -> bool {
+        if !self.offer() {
+            self.choice.showing = false;
+        } else if !self.choice.showing {
+            let since = self.choice.last_busy.get_or_insert(now);
+            if busy {
+                *since = now;
+            } else {
+                self.choice.showing = now.duration_since(*since) >= Duration::from_secs(2);
+            }
+        }
+        self.choice.showing
     }
     fn offer(&self) -> bool {
         self.policy.remote()
@@ -49,7 +61,7 @@ pub(super) fn estimate(ui: &mut egui::Ui, bytes: u64, speed: u64) {
 
 impl Mounted {
     pub(crate) fn asking(&self) -> bool {
-        self.0.state.lock().offer()
+        self.0.state.lock().choice.showing
     }
 
     pub(crate) fn dialog(&self, ctx: &egui::Context, playing: bool) -> bool {
@@ -57,7 +69,18 @@ impl Mounted {
         let mut state = self.0.state.lock();
         if state.show_offer(
             Instant::now(),
-            playing || ctx.input(|i| i.pointer.any_down()),
+            playing
+                || ctx.input(|i| {
+                    i.pointer.any_down()
+                        || i.events.iter().any(|e| {
+                            matches!(
+                                e,
+                                egui::Event::Key { .. }
+                                    | egui::Event::Text(_)
+                                    | egui::Event::MouseWheel { .. }
+                            )
+                        })
+                }),
         ) {
             let id = egui::Id::new("remote-originals");
             let result = dialog::window(ctx, id, tr("Remote Footage"), |ui| {
@@ -78,6 +101,7 @@ impl Mounted {
             if matches!(result, Some(Outcome::Ok | Outcome::Cancel))
                 || dialog::closed_by_title_bar(ctx, id)
             {
+                state.choice.showing = false;
                 state.choice.role = if result == Some(Outcome::Ok) {
                     Role::Export
                 } else {
@@ -92,6 +116,9 @@ impl Mounted {
                 ctx.request_repaint();
             }
             return true;
+        }
+        if state.offer() {
+            ctx.request_repaint_after(Duration::from_millis(200));
         }
         if state.fetch()
             && !state.choice.started
@@ -112,6 +139,7 @@ impl Mounted {
                 if matches!(result, Ok(false)) {
                     s.choice.started = false;
                 }
+                drop(s);
                 ctx.request_repaint();
             });
         }
