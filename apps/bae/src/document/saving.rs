@@ -42,8 +42,6 @@ pub(super) enum Kind {
     AeCopy(Option<bae_interop_ae::aep::Older>),
     /// Save a Copy: the open project stays where it is, and unsaved.
     Copy,
-    /// A separate copy of the active branch without its edit history.
-    Seen,
     /// The named versions and branches only ([`Document::save_versions`]).
     /// `asked`: the user hears if they are not written.
     Versions {
@@ -63,7 +61,6 @@ impl Kind {
 
 enum Snapshot {
     Native(Box<Job>),
-    Seen(Box<Shown>),
     Ae(Box<AeSave>),
 }
 
@@ -89,35 +86,6 @@ pub(super) struct Job {
     progress: Arc<Progress>,
 }
 
-/// What the user is told of a copy without the edit history ([`Document::take_seen`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SeenSaved {
-    /// What is not in one that carries its footage.
-    pub left_out: LeftOut,
-    /// How much footage says where it is on this computer.
-    pub far: usize,
-    /// Where else a folder of this computer is named, as the user finds it.
-    pub says: Vec<String>,
-}
-
-/// Where the user finds what names a folder: "Film ▸ Title ▸ Blur: Radius".
-fn said_at(stage: &Stage, said: &bae_package::SaysFolder) -> String {
-    use bae_model::PrimType;
-    let mut names = Vec::new();
-    let mut at = Some(said.path.clone());
-    while let Some(path) = at {
-        let shown = |t: &PrimType| stage.prim(&path).is_some_and(|prim| prim.is_a(t));
-        let kinds = [PrimType::COMP, PrimType::LAYER, PrimType::EFFECT];
-        if path == said.path || kinds.iter().any(shown) {
-            names.push(bae_motion::query::display_name_of(stage, &path));
-        }
-        at = path.parent().filter(|parent| !parent.is_root());
-    }
-    names.reverse();
-    let property = bae_ui_motion::attr_display_name(stage, &said.path, &said.attr);
-    format!("{}: {property}", names.join(" ▸ "))
-}
-
 /// The open project, to list its footage on the save thread: that takes
 /// going through all of it.
 struct Shown {
@@ -128,34 +96,6 @@ struct Shown {
 }
 
 impl Shown {
-    fn save_seen(&self, target: &Path, progress: &Progress) -> anyhow::Result<Step> {
-        let copied = |done: u64, total: u64, _: &str| progress.report(done, total);
-        let source = PackSource {
-            manifest: Some(&self.manifest),
-            cancel: Some(&progress.cancel),
-            ..PackSource::stage(&self.stage, self.location.as_deref())
-        };
-        let job = WriteJob {
-            progress: Some(&copied),
-            cancel: Some(&progress.cancel),
-        };
-        let report = bae_package::save_without_history(&source, target, job)?;
-        let saved = SeenSaved {
-            left_out: if is_baez(target) {
-                LeftOut::of(&report)
-            } else {
-                LeftOut::default()
-            },
-            far: report.far_footage,
-            says: report
-                .says_folders
-                .iter()
-                .map(|said| said_at(&self.stage, said))
-                .collect(),
-        };
-        Ok(Step::Seen(Box::new(saved)))
-    }
-
     fn footage(&self) -> Footage {
         Footage::of(&PackSource {
             manifest: Some(&self.manifest),
@@ -212,7 +152,6 @@ pub(super) enum Step {
     /// before it is written.
     Found(Box<(Preparation, Job)>),
     Written(Box<Written>),
-    Seen(Box<SeenSaved>),
     /// The folder's project is written as one file next to it, which may have
     /// taken long. Our link to the folder has to let go before the file takes
     /// its place: [`Upgrading::finish`].
@@ -493,7 +432,6 @@ pub struct SaveDone {
 #[derive(Default)]
 pub(super) struct Saves {
     pub(super) too_large: bool,
-    seen: Option<SeenSaved>,
     confirmation: Option<Box<Confirmation>>,
     /// Saves run on another thread; called there when one ends.
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -613,11 +551,6 @@ impl Document {
     /// (`.baez`), once: again only when others are missing.
     pub fn take_left_out(&mut self) -> Option<LeftOut> {
         self.saves.left_out.take()
-    }
-
-    /// A completed copy without edit history, once.
-    pub fn take_seen(&mut self) -> Option<SeenSaved> {
-        self.saves.seen.take()
     }
 
     /// The project carries its footage, and has some since it was opened or
@@ -753,22 +686,6 @@ impl Document {
             }));
         }
         let result = match step {
-            Ok(Step::Seen(saved)) => {
-                let begun = self.saves.running.take().expect("just polled").begun;
-                // A failed queued request reports its own target. Don't attach this
-                // copy's notice to it or to the next normal save.
-                if let Some(failed) = self.begin_waiting() {
-                    return Some(failed);
-                }
-                if begun.generation == self.generation {
-                    self.saves.seen = Some(*saved);
-                }
-                return Some(SaveDone {
-                    target: begun.target,
-                    copy: true,
-                    result: Ok(()),
-                });
-            }
             Ok(Step::Found(found)) => {
                 let (found, job) = *found;
                 let running = self.saves.running.take().expect("just polled");
@@ -794,7 +711,7 @@ impl Document {
             Err(error) => Err(error),
         };
         let begun = self.saves.running.take().expect("just polled").begun;
-        let (old, copy) = (begun.target.clone(), !begun.kind.adopts_path());
+        let (old, copy) = (begun.target.clone(), begun.kind == Kind::Copy);
         // (Renamed while it was open.)
         let written = result.as_ref().map(|written| written.saved.path.clone());
         let target = written.unwrap_or_else(|_| old.clone());
@@ -958,13 +875,12 @@ impl Document {
     fn run_save(&mut self, job: Snapshot, mut begun: Begun) -> anyhow::Result<()> {
         let progress = match &job {
             Snapshot::Native(job) => job.progress.clone(),
-            Snapshot::Ae(_) | Snapshot::Seen(_) => Arc::default(),
+            Snapshot::Ae(_) => Arc::default(),
         };
         let target = begun.target.clone();
         let report = progress.clone();
         let run = move || match job {
             Snapshot::Native(job) => job.run(),
-            Snapshot::Seen(shown) => named(&target, &report, shown.save_seen(&target, &report)),
             Snapshot::Ae(ae) => named(&target, &report, ae.write(&target, &report)),
         };
         if self.saves.wake.is_none() {
@@ -975,10 +891,6 @@ impl Document {
                 };
             }
             let step = match run() {
-                Ok(Step::Seen(saved)) => {
-                    self.saves.seen = Some(*saved);
-                    return Ok(());
-                }
                 Ok(Step::Found(found)) => {
                     let (found, job) = *found;
                     return self.write_found(found, job, begun);
@@ -987,11 +899,7 @@ impl Document {
             };
             let result = step.and_then(|step| match step {
                 Step::Written(written) => Ok(*written),
-                Step::Found(_)
-                | Step::Seen(_)
-                | Step::Versions(_)
-                | Step::Confirm(_)
-                | Step::AeWritten(..) => {
+                Step::Found(_) | Step::Versions(_) | Step::Confirm(_) | Step::AeWritten(..) => {
                     unreachable!("not a native write")
                 }
                 Step::Upgrade(upgrading) => {
@@ -1125,7 +1033,7 @@ impl Document {
     }
 
     fn prepare_save(&mut self, target: &Path, kind: Kind) -> (Snapshot, Begun) {
-        if !kind.ae() && kind != Kind::Seen {
+        if !kind.ae() {
             self.reread_stored();
         }
         let in_place = self
@@ -1145,17 +1053,6 @@ impl Document {
             generation: self.generation,
             applied: Preparation::default(),
         };
-        if kind == Kind::Seen {
-            // Pin what the user sees, including an active branch. Loading its Loro
-            // history or preparing the main line's assets would be wasted work.
-            let package = self.assets.package().map(bae_package::PackageReader::path);
-            let shown = Shown {
-                stage: self.stage().reading_copy(),
-                manifest: self.project.manifest.clone(),
-                location: package.or(self.project.location()).map(Path::to_owned),
-            };
-            return (Snapshot::Seen(Box::new(shown)), begun);
-        }
         if kind.ae() {
             let save = AeSave {
                 kind,

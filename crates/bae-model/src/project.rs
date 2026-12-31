@@ -107,9 +107,6 @@ pub enum ProjectError {
     FilesGone(PathBuf),
     #[error("cancelled")]
     Cancelled,
-    /// A newly written copy failed verification before it could replace the destination.
-    #[error("the new file was not kept: {0}")]
-    NotKept(String),
     #[error("invalid project.json: {0}")]
     Manifest(String),
     #[error(

@@ -15,8 +15,6 @@ use std::sync::Arc;
 
 use winit::window::Window;
 
-#[cfg(any(target_os = "macos", windows))]
-use crate::files::SaveMode;
 use crate::files::{FileDialogs, NoDialogs, UnsavedChoice};
 #[cfg(any(target_os = "macos", windows))]
 use crate::i18n::tr;
@@ -48,30 +46,21 @@ impl Native {
         name: &str,
         dir: Option<&Path>,
         offer_25: bool,
-        allow_copy: bool,
-    ) -> Option<(PathBuf, SaveMode)> {
+    ) -> Option<(PathBuf, bool)> {
         let types = [
             (tr("BAE Project"), "bae"),
             (tr("BAE Package"), "baez"),
             (tr("After Effects Project (.aep)"), "aep"),
             (tr("After Effects 25.x Project (.aep)"), "aep"),
         ];
-        let (path, selected, checked) = super::win_save::pick(&super::win_save::SaveRequest {
+        let (path, selected) = super::win_save::pick(&super::win_save::SaveRequest {
             title: tr("Save As"),
             name,
             dir,
-            check: allow_copy.then(|| tr(crate::files::WITHOUT_HISTORY)),
             types: if offer_25 { &types } else { &types[..3] },
             parent: self.parent.as_deref().and_then(hwnd),
         })?;
-        let mode = if selected == 4 {
-            SaveMode::Ae25
-        } else if checked {
-            SaveMode::WithoutHistory
-        } else {
-            SaveMode::Project
-        };
-        Some((path, mode))
+        Some((path, selected == 4))
     }
 
     fn files(&self) -> rfd::FileDialog {
@@ -128,48 +117,13 @@ impl FileDialogs for Native {
         // Our own IFileSaveDialog: rfd's walks into `.bae` folders (issue #126).
         #[cfg(windows)]
         {
-            self.save_windows(name, dir, false, false)
-                .map(|(path, _)| path)
+            self.save_windows(name, dir, false).map(|(path, _)| path)
         }
     }
 
-    fn pick_save_as(
-        &mut self,
-        name: &str,
-        dir: Option<&Path>,
-        allow_copy: bool,
-    ) -> Option<(PathBuf, SaveMode)> {
-        #[cfg(target_os = "macos")]
-        if !allow_copy {
-            return self
-                .pick_save_path(name, dir)
-                .map(|p| (p, SaveMode::Project));
-        }
-        let _away = in_a_window();
-        #[cfg(windows)]
-        return self.save_windows(name, dir, true, allow_copy);
-        #[cfg(target_os = "macos")]
-        {
-            let types = [
-                (tr("BAE Project"), "bae"),
-                (tr("BAE Package"), "baez"),
-                (tr("After Effects Project (.aep)"), "aep"),
-            ];
-            let check = [
-                tr(crate::files::WITHOUT_HISTORY),
-                tr(crate::files::WITHOUT_HISTORY_TIP),
-            ];
-            let (path, checked) =
-                super::mac_panels::save_as(self.parent.as_deref(), name, dir, &types, check)?;
-            Some((
-                path,
-                if checked {
-                    SaveMode::WithoutHistory
-                } else {
-                    SaveMode::Project
-                },
-            ))
-        }
+    #[cfg(windows)]
+    fn pick_save_as(&mut self, name: &str, dir: Option<&Path>) -> Option<(PathBuf, bool)> {
+        self.save_windows(name, dir, true)
     }
 
     fn save_dialog_confirms_replace(&self) -> bool {

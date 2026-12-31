@@ -69,8 +69,6 @@ pub(super) struct Origin {
     pub inode: Option<super::Inode>,
 }
 
-type Verify<'a> = &'a dyn Fn(&Path) -> Result<(), ProjectError>;
-
 /// How a write reports and is stopped.
 #[derive(Clone, Copy, Default)]
 pub struct WriteJob<'a> {
@@ -233,7 +231,7 @@ impl ProjectContents {
         if path.is_dir() {
             self.write_folder(path)
         } else {
-            self.write_file(path, job, None)
+            self.write_file(path, job)
         }
     }
 
@@ -260,31 +258,13 @@ impl ProjectContents {
 
     // ---- single file ----
 
-    /// Write a separate file, including only the provided assets. Check the finished
-    /// temporary file while the previous destination can still be kept unchanged.
-    pub fn write_verified_copy(
-        self,
-        path: &Path,
-        job: WriteJob<'_>,
-        verify: &dyn Fn(&Path) -> Result<(), ProjectError>,
-    ) -> Result<Saved, ProjectError> {
-        let mut copy = self.in_memory();
-        copy.skipped.clear();
-        copy.write_file(path, job, Some(verify))
-    }
-
-    fn write_file(
-        &self,
-        path: &Path,
-        job: WriteJob<'_>,
-        verify: Option<Verify<'_>>,
-    ) -> Result<Saved, ProjectError> {
+    fn write_file(&self, path: &Path, job: WriteJob<'_>) -> Result<Saved, ProjectError> {
         if let Some(now) = self.renamed(path) {
             // In the Finder, while the project was open: there it is saved,
             // not in a new file under the old name.
             let mut there = self.clone();
             there.moved_to(&now);
-            return there.write_file(&now, job, verify);
+            return there.write_file(&now, job);
         }
         let path = &*super::real_file(path);
         container::check_names(&self.assets)?;
@@ -367,14 +347,7 @@ impl ProjectContents {
             }
             let written = self
                 .write_container(Target::New(&tmp), &id, &theirs, job)
-                .and_then(|w| {
-                    fault_point()?;
-                    if let Some(check) = verify {
-                        check(&tmp)?;
-                        job.check()?;
-                    }
-                    Ok(w)
-                });
+                .and_then(|w| fault_point().map(|()| w));
             let written = match written {
                 Ok(w) => w,
                 Err(e) => {
@@ -396,16 +369,9 @@ impl ProjectContents {
                 lock.is_none_or(SavingLock::is_ours)
             };
             let unchanged = || tried >= TRIES || container::stamp(path) == seen;
-            let still = || match verify {
-                Some(_) => container::stamp(path) == seen,
-                None => own.is_none() || unchanged() && ours(),
-            };
+            let still = || own.is_none() || unchanged() && ours();
             match container::put_in_place_while(&tmp, path, &still) {
                 Ok(true) => break (written.0, written.1, theirs, id, stamp),
-                Ok(false) if verify.is_some() => {
-                    let _ = fs::remove_file(&tmp);
-                    return Err(ProjectError::OtherProject(path.to_owned()));
-                }
                 Ok(false) if !ours() => {
                     drop(only_us);
                     if lock.take().is_some() {
