@@ -414,3 +414,92 @@ fn mode_and_matte_share_the_divider_and_survive_reopening() {
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     assert_eq!(read(&tl).3, name);
 }
+
+#[test]
+fn time_cells_drag_like_the_layer_time_columns() {
+    use crate::timeline::Column;
+    let mut h = H::new();
+    h.width = 1800.0;
+    h.comp = path(
+        &h.run(
+            "comp.create",
+            json!({"width":640,"height":360,"duration":20*SEC,"fps":25}),
+        )["path"],
+    );
+    h.layer = h.layer("solid");
+    h.session().lock().open_comp(&h.comp);
+    h.run(
+        "layer.trim",
+        json!({"layers":[h.layer],"in_point":4*SEC,"out_point":12*SEC}),
+    );
+    let mut tl = h.bars();
+    let at = tl.last_panes[2].unwrap().center();
+    h.click(&mut tl, at, Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let cell = tl.last_in_out.iter().find(|r| r.0 == h.layer).unwrap().1;
+    let cols = &tl.last_cols.clone().unwrap().0;
+    let frame = query::comp_info(&h.stage, &h.comp)
+        .unwrap()
+        .frame_duration()
+        .0;
+    for (column, dx, mods, start, end, factor) in [
+        (Column::Stretch, 20., Modifiers::NONE, 100, 340, 120.),
+        (Column::Stretch, 10., Modifiers::SHIFT, 100, 320, 110.),
+        (Column::Stretch, -20., Modifiers::NONE, 100, 260, 80.),
+        (Column::In, 20., Modifiers::NONE, 120, 300, 100.),
+        (Column::Out, 20., Modifiers::NONE, 100, 320, 100.),
+        (Column::Duration, 20., Modifiers::NONE, 100, 321, 110.5),
+        (Column::Duration, 10., Modifiers::SHIFT, 100, 311, 105.5),
+    ] {
+        let a = cell.center() + vec2(cols.x(column) - cols.x(Column::In), 0.);
+        let r = h.drag(&mut tl, a, a + vec2(dx, 0.), mods);
+        assert!(crate::dialogs::shared(&h.resources).lock().open.is_none());
+        assert_eq!(r.invocations.len(), 1, "{column:?} {dx}");
+        h.apply(&r);
+        let t = query::layer_timing(&h.stage, &h.layer);
+        assert_eq!(
+            (t.in_point.0, t.out_point.0),
+            (start * frame, end * frame),
+            "{column:?}"
+        );
+        assert!((t.stretch - factor).abs() < 0.0001);
+        h.undo();
+        assert_eq!(query::layer_timing(&h.stage, &h.layer).stretch, 100.);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+}
+
+#[test]
+fn time_cells_preview_selected_layers_and_cancel_on_focus_loss() {
+    use crate::timeline::Column;
+    let mut h = H::new();
+    h.width = 1800.;
+    let other = h.layer("solid");
+    let mut tl = h.bars();
+    let m = Modifiers::NONE;
+    let pane = tl.last_panes[2].unwrap().center();
+    h.click(&mut tl, pane, m);
+    h.session().lock().selected_layers = vec![h.layer.clone(), other.clone()];
+    h.frame(&mut tl, vec![], m);
+    let cell = tl.last_in_out.iter().find(|r| r.0 == h.layer).unwrap().1;
+    let cols = &tl.last_cols.as_ref().unwrap().0;
+    let a = cell.center() + vec2(cols.x(Column::Stretch) - cols.x(Column::In), 0.);
+    let b = a + vec2(20., 0.);
+    let edits = h.drag(&mut tl, a, b, m);
+    assert_eq!(edits.invocations.len(), 2);
+    bae_ui::testing::assert_one_undo_step(&edits.invocations);
+    h.frame(&mut tl, vec![Event::PointerMoved(a)], m);
+    h.frame(&mut tl, vec![button(a, true, m)], m);
+    h.frame(&mut tl, vec![Event::PointerMoved(b)], m);
+    h.frame(&mut tl, vec![], m);
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    for l in [&h.layer, &other] {
+        assert_eq!(tl.cell_timing(&h.stage, &info, l).stretch, 120.);
+        assert_eq!(query::layer_timing(&h.stage, l).stretch, 100.);
+    }
+    let lost = h.frame(&mut tl, vec![Event::WindowFocused(false)], m);
+    assert!(lost.invocations.is_empty());
+    assert!(tl.drag.is_none());
+    let release = h.frame(&mut tl, vec![button(b, false, m)], m);
+    assert!(release.invocations.is_empty());
+}
