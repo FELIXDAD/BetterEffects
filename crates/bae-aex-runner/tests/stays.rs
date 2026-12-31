@@ -150,6 +150,183 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[test]
+fn a_queue_listener_stays_without_an_idle_hook() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "monitor_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let stays = runner.stay(&plugin, 0).unwrap();
+    assert!(!stays.idle && stays.commands.is_empty());
+    assert_eq!(stays.monitors, Some(true));
+    assert!(stays.resident());
+    let log = folder.path().join("answers.tsv");
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(text.matches("AEGP_RegisterListener\t").count(), 2);
+    assert!(text.contains("AEGP_DeregisterListener\tqueue\tstart\t0"));
+    use bae_aex_host::stay::{End, QueueEvent, QueueModule, QueueTask};
+    let (tell, _ended) = channel();
+    let (tx, _commands) = channel();
+    let resident = Resident::new(
+        runner,
+        Bae {
+            ended: tell,
+            commands: tx,
+        },
+    )
+    .unwrap();
+    let target = resident.listener();
+    for event in [
+        QueueEvent::Begin {
+            session: 41,
+            project: "試験.bae".into(),
+            items: vec![QueueTask {
+                id: 93,
+                settings: vec![("Quality".into(), "Best".into())],
+                outputs: vec![
+                    QueueModule {
+                        settings: vec![("Channels".into(), "RGBA".into())],
+                        properties: vec![("File Name".into(), "Movie".into())],
+                        warnings: vec!["Missing".into()],
+                    },
+                    QueueModule::default(),
+                ],
+            }],
+        },
+        QueueEvent::Started(93),
+        QueueEvent::Warning {
+            item: 93,
+            module: 0,
+            text: "Missing".into(),
+        },
+        QueueEvent::Warning {
+            item: 93,
+            module: 1,
+            text: "Missing".into(),
+        },
+        QueueEvent::Warning {
+            item: 93,
+            module: 1,
+            text: "Missing".into(),
+        },
+        QueueEvent::Frame {
+            item: 93,
+            done: 1,
+            total: 1,
+        },
+        QueueEvent::Finished {
+            item: 93,
+            status: End::Done,
+        },
+        QueueEvent::End,
+    ] {
+        target.send(std::sync::Arc::new(event));
+    }
+    until("queue ended", || {
+        std::fs::read_to_string(&log).is_ok_and(|s| s.contains("listener\tfinish\tcallback"))
+    });
+    let text = std::fs::read_to_string(&log).unwrap();
+    let heard: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("listener\t"))
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            "start\tcallback\t0\t41",
+            "item\tcallback\t0\t41 93",
+            "log\tcallback\t0\t41 93 0 1",
+            "frame\tcallback\t0\t41 93 1",
+            "done\tcallback\t0\t41 93 1",
+            "finish\tcallback\t0\t41"
+        ]
+    );
+    assert!(
+        text.contains("試験.bae") && text.contains("AEGP_GetJobItemID\tqueue\tstart\t0\t0 93"),
+        "{text}"
+    );
+    for (name, value) in [
+        ("GetNumJobItemRenderSettings", "1"),
+        ("GetJobItemRenderSetting", "Best"),
+        ("GetNumJobItemOutputModules", "2"),
+        ("GetJobItemOutputModuleSetting", "RGBA"),
+        ("GetJobItemOutputModuleProperty", "Movie"),
+        ("GetNumJobItemOutputModuleWarnings", "1"),
+        ("GetJobItemOutputModuleWarning", "Missing"),
+        ("GetJobItemFrameProperty", "Frame"),
+    ] {
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with(&format!("AEGP_{name}\t"))
+                    && line.contains("\t0\t")
+                    && line.contains(value)),
+            "{name}: {text}"
+        );
+    }
+}
+
+/// An effect can offer the same sort of menu item as a general plug-in.
+#[test]
+fn an_effect_registers_its_own_window_command() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    install::install_as(folder.path(), "stays", "Menus", "Test Effect Menu");
+    let path = folder.path().join(if cfg!(windows) {
+        "Menus.aex"
+    } else {
+        "Menus.plugin"
+    });
+    let log = folder.path().join("log.txt");
+    // SAFETY: the tests that set it wait for each other.
+    unsafe { std::env::set_var("BAE_TEST_STAYS", &log) };
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let info = runner.load(&path, 0).unwrap();
+    assert_eq!(info.commands.len(), 1);
+    let command = &info.commands[0];
+    assert_eq!((command.name.as_str(), command.menu), ("BAE Stays", 7));
+    assert!(command.enabled);
+    drop(runner);
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let stays = runner
+        .stay_for_commands(&path, Some(0), 0, |_| unreachable!())
+        .unwrap();
+    assert!(!stays.idle, "the original runner owns idle time");
+    assert_eq!(&stays.commands, &info.commands);
+    let (tell, ended) = channel();
+    let (tx, commands) = channel();
+    let resident = Resident::new(
+        runner,
+        Bae {
+            ended: tell,
+            commands: tx,
+        },
+    )
+    .unwrap();
+    let trial = Trial {
+        resident,
+        ended,
+        commands,
+        command: command.clone(),
+        log,
+        _folder: folder,
+    };
+    trial.front(true);
+    trial.resident.choose(command.id);
+    if cfg!(any(windows, target_os = "macos")) {
+        trial.waits_for("command 0 true");
+        trial.resident.choose(command.id);
+        trial.waits_for("command 0 false");
+    } else {
+        trial.waits_for("command 1 false");
+    }
+    assert_eq!(trial.calls(), 0);
+}
+
 /// The entry point can read the application before registering its hooks. A
 /// script exception has its own handle, and does not break the next request.
 #[test]

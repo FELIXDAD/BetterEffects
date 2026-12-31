@@ -151,7 +151,7 @@ pub(crate) fn show_item(
 
 /// The open menu: drawn, or (a small floating panel window it does not fit
 /// in) a system menu whose chosen line runs as a click on it would.
-pub(crate) fn show_top(
+fn show_top(
     ui: &mut Ui,
     cx: &mut PanelContext<'_>,
     entries: &'static [Entry],
@@ -783,7 +783,7 @@ macro_rules! project_item {
             Only(FOOTAGE, &Menu("File/Reveal in Explorer")),
             Menu("File/Reveal in Bridge"),
             Sub("Reveal in Composition", &[]),
-            Only(FOLDER, &Own("Solids Folder")),
+            Off("Solids Folder"),
             Own("Rename"),
         ]
     };

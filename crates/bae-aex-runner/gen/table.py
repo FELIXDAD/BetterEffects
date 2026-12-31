@@ -76,7 +76,7 @@ for file, text in code.items():
         functions = order["PF Color Settings Suite", max(v for s, v in order if s == "PF Color Settings Suite")]
         for slot, function in re.findall(r"table\[(\d+)\] = .*?\((\w+)\)", text):
             numbered["PF Color Settings Suite", functions[int(slot)]] = file, function
-HOME = {"Keyframe": "keyframes", "Layer": "layers", "Comp": "comp.rs", "Item": "items", "Proj": "project", "Stream": "streams", "Dynamic Stream": "dynamic", "Layer Mask": "masks", "Mask Outline": "masks", "Camera": "camera", "Render": "render", "Layer Render Options": "render", "World": "render", "Collection": "collections"}
+HOME = {"RenderQueue Monitor": "aegp/monitor.rs", "Keyframe": "keyframes", "Layer": "layers", "Comp": "comp.rs", "Item": "items", "Proj": "project", "Stream": "streams", "Dynamic Stream": "dynamic", "Layer Mask": "masks", "Mask Outline": "masks", "Camera": "camera", "Render": "render", "Layer Render Options": "render", "World": "render", "Collection": "collections"}
 
 
 def place(owner, name):

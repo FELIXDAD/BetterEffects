@@ -72,29 +72,6 @@ pub(crate) fn height(ui: &Ui, resources: &Resources, source: &str, width: f32) -
         .y
 }
 
-// Leave the text and all character indices intact. Both cursor hit testing
-// and painting use the placed rows, including wrapped continuations.
-const NOTE: f32 = 17.0;
-const RED: Color32 = Color32::from_rgb(245, 69, 69);
-
-fn make_room(mut galley: Arc<Galley>, line: Option<u32>) -> Arc<Galley> {
-    if let Some(line) = line {
-        let g = Arc::make_mut(&mut galley);
-        let mut number = 1;
-        for row in &mut g.rows {
-            if number > line {
-                row.pos.y += NOTE;
-            }
-            if row.ends_with_newline {
-                number += 1;
-            }
-        }
-        g.rect.max.y += NOTE;
-        g.mesh_bounds.max.y += NOTE;
-    }
-    galley
-}
-
 pub(super) fn show(
     ui: &mut Ui,
     resources: &Resources,
@@ -102,9 +79,7 @@ pub(super) fn show(
     id: Id,
     buffer: &mut String,
     rows: Option<usize>,
-    error: Option<&crate::viewer::errors::Diagnostic>,
 ) -> TextEditOutput {
-    let line = error.and_then(|e| e.line);
     let prefs = display_preferences(resources);
     let color = |key| {
         let [r, g, b] = prefs.color(key);
@@ -115,11 +90,8 @@ pub(super) fn show(
     let guides = rows.is_some() && prefs.bool("scripting_expressions.expr_show_indent_guides");
     let wrap = prefs.str("scripting_expressions.expr_word_wrap");
     let mut field = rect;
-    if numbers || line.is_some() {
+    if numbers {
         field.min.x += gutter_width(ui, buffer, &font, rect.width(), numbers);
-        if line.is_some() {
-            field.min.x += 12.0;
-        }
         ui.painter().rect_filled(
             Rect::from_min_max(rect.min, pos2(field.left(), rect.bottom())),
             0.0,
@@ -137,7 +109,6 @@ pub(super) fn show(
                 && layout(ui, buffer, &font, text, &prefs, field.width() - 8.0, None)
                     .size()
                     .y
-                    + if line.is_some() { NOTE } else { 0.0 }
                     > field.height() + 0.5;
             let mut edit = |ui: &mut Ui| {
                 let mut input = super::typing::ExpressionBuffer::new(ui, buffer, &prefs);
@@ -155,10 +126,7 @@ pub(super) fn show(
                 };
                 let mut layouter = |ui: &Ui, buffer: &dyn TextBuffer, width: f32| {
                     let width = if rows.is_some() { width } else { f32::INFINITY };
-                    make_room(
-                        layout(ui, buffer.as_str(), &font, text, &prefs, width, caret),
-                        line,
-                    )
+                    layout(ui, buffer.as_str(), &font, text, &prefs, width, caret)
                 };
                 let widget = match rows {
                     Some(_) => TextEdit::multiline(&mut input)
@@ -193,57 +161,22 @@ pub(super) fn show(
         })
         .inner;
 
-    if numbers || guides || line.is_some() {
+    if numbers || guides {
         let painter = ui.painter_at(rect);
         let line_color = color("scripting_expressions.expr_color_line_numbers");
         let guide = Stroke::new(1.0, color("scripting_expressions.expr_color_indent_guides"));
         let tab = prefs.int("scripting_expressions.expr_tab_width").max(1) as usize;
         let mut number = 1;
         let mut hard_start = true;
-        for (index, row) in shown.galley.rows.iter().enumerate() {
+        for row in &shown.galley.rows {
             let origin = shown.galley_pos + row.pos.to_vec2();
-            let bad = line == Some(number);
-            if bad && let Some(error) = error {
-                let x = field.left() - 6.0;
-                let y = origin.y + row.size.y * 0.5;
-                if hard_start {
-                    painter.line_segment([pos2(x - 5., y), pos2(x, y)], Stroke::new(3., RED));
-                    painter.add(egui::Shape::convex_polygon(
-                        vec![pos2(x - 1., y - 5.), pos2(x + 4., y), pos2(x - 1., y + 5.)],
-                        RED,
-                        Stroke::NONE,
-                    ));
-                }
-                let bottom = origin.y + row.size.y;
-                let start = origin.x.max(field.left());
-                let end = (origin.x + row.size.x.max(8.)).min(field.right());
-                let wave = (0..=((end - start) / 2.) as usize)
-                    .map(|i| {
-                        pos2(
-                            start + i as f32 * 2.,
-                            bottom - if i % 2 == 0 { 1.0 } else { 3.0 },
-                        )
-                    })
-                    .collect();
-                painter.add(egui::Shape::line(wave, Stroke::new(1., RED)));
-                if row.ends_with_newline || index + 1 == shown.galley.rows.len() {
-                    let note = Rect::from_min_max(
-                        pos2(field.left() + 4., bottom),
-                        pos2(field.right(), bottom + NOTE),
-                    );
-                    super::error_line(ui, note.intersect(field), &error.label());
-                }
-            }
             if numbers && hard_start {
                 painter.text(
-                    pos2(
-                        field.left() - if line.is_some() { 16.0 } else { 4.0 },
-                        origin.y,
-                    ),
+                    pos2(field.left() - 4.0, origin.y),
                     Align2::RIGHT_TOP,
                     number.to_string(),
                     font.clone(),
-                    if bad { RED } else { line_color },
+                    line_color,
                 );
             }
             if guides && hard_start {
@@ -323,7 +256,6 @@ mod tests {
                     Id::new("editor"),
                     &mut source,
                     Some(4),
-                    None,
                 );
                 assert_eq!(output.galley.rows.len() > 1, mode != "none", "{mode}");
                 assert_eq!(output.galley.job.wrap.break_anywhere, mode == "character");

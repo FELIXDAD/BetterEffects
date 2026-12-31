@@ -39,10 +39,8 @@ enforced = true
 [app.targets."aarch64-apple-darwin"]
 max_mib = 42.0
 
-# 2026-12-31 经用户同意，0.2.16 将 Windows 主程序上限从 51 调到 52 MiB。
-# 批量设置轨道遮罩、复制图层样式等四项改动合测后，旧上限只剩 17,920 字节。
 [app.targets."x86_64-pc-windows-msvc"]
-max_mib = 52.0
+max_mib = 51.0
 
 # 解压后的应用包：macOS 的 BAE.app，Windows 的程序及依赖目录。
 # Windows 从 40 调到 52 MiB（2026-11-23）：要装得下 50 MiB 的 bae.exe，另留 2 MiB 给其他文件

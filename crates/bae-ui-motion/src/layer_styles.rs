@@ -1,5 +1,3 @@
-pub(crate) mod clipboard;
-
 use bae_model::{
     PrimPath, Stage, Value,
     effect::{param_attr, param_id},
@@ -311,8 +309,7 @@ pub(super) fn edit(
             let mut current = (*n - 1).clamp(0, names.len() as i64 - 1) as usize;
             let before = current;
             let labels: Vec<_> = names.iter().map(|n| tr(n)).collect();
-            let width = ui.available_width().min(140.);
-            bae_ui::widgets::dropdown(ui, id.with("style_choice"), &mut current, &labels, width);
+            bae_ui::widgets::dropdown(ui, id.with("style_choice"), &mut current, &labels, 140.);
             Some(if before == current {
                 Edit::None
             } else {

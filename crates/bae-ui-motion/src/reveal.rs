@@ -751,9 +751,7 @@ pub(crate) fn go_to_error(
     s.hidden_rows.remove(&layer);
     s.reveal.insert(layer, Reveal::Props(vec![item]));
     edit_expression(stage, &mut s, &error.prim, &error.attr);
-    s.error_line = crate::viewer::errors::Diagnostic::new(stage, error)
-        .line
-        .or(Some(1));
+    s.error_line = Some(error.line.unwrap_or(1));
     drop(s);
     cx.open_panel("timeline");
 }

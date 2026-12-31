@@ -1,4 +1,4 @@
-//! Layered AEP footage whose source is generated from a PSD descriptor.
+//! Layered AEP footage for which the PSD stores instructions but no image.
 use crate::{
     format::{LayerRecord, VersionedDescriptor, descriptor::Value as D},
     styles::{gradient_colors, number, obj, rgb},
@@ -16,30 +16,17 @@ pub(super) enum Generated {
 }
 
 impl Generated {
-    // AE-PRJ-343: both layered AEP import modes use the full solid fill,
-    // with or without a vector mask. The saved raster can be only a small
-    // preview. Fall back to it if the fill descriptor cannot be read.
-    fn solid(layer: &LayerRecord, mask: PixelMask) -> Option<Self> {
-        if mask != PixelMask::AfterEffects {
-            return None;
-        }
-        let block = layer.block(b"SoCo")?;
-        let (fill, _) = VersionedDescriptor::parse_prefix(&block.data).ok()?;
-        let color = rgb(obj(fill.descriptor.get("Clr ")?)?)?;
-        Some(Self::Flat(color.map(|v| v as f32)))
-    }
-
     pub(super) fn covers(layer: &LayerRecord, mask: PixelMask) -> bool {
-        if !layer.rect.is_empty() {
-            return Self::solid(layer, mask).is_some();
-        }
-        // An ordinary empty layer and a folder have no adjustment coverage.
+        // A saved raster (including one on a shape) takes precedence. An
+        // ordinary empty layer and a folder have no adjustment coverage.
         const TAGS: &[[u8; 4]] = &[
             *b"curv", *b"hue2", *b"hue ", *b"levl", *b"brit", *b"blnc", *b"expA", *b"phfl",
             *b"mixr", *b"nvrt", *b"post", *b"thrs", *b"grdm", *b"selc", *b"vibA", *b"blwh",
             *b"SoCo", *b"GdFl",
         ];
-        mask == PixelMask::AfterEffects && layer.blocks.iter().any(|b| TAGS.contains(&b.key))
+        mask == PixelMask::AfterEffects
+            && layer.rect.is_empty()
+            && layer.blocks.iter().any(|b| TAGS.contains(&b.key))
     }
 
     pub(super) fn read(
@@ -48,19 +35,25 @@ impl Generated {
         width: u32,
         height: u32,
     ) -> Option<Self> {
-        if !layer.rect.is_empty() || layer.block(b"SoCo").is_some() {
-            return Self::solid(layer, mask);
-        }
         if !Self::covers(layer, mask) {
             return None;
+        }
+        let descriptor = |b: &crate::format::TaggedBlock| {
+            VersionedDescriptor::parse_prefix(&b.data)
+                .ok()
+                .map(|(d, _)| d.descriptor)
+        };
+        if let Some(b) = layer.block(b"SoCo") {
+            return Some(Self::Flat(
+                rgb(obj(descriptor(b)?.get("Clr ")?)?)?.map(|v| v as f32),
+            ));
         }
         let Some(block) = layer.block(b"GdFl") else {
             // With both switches off (adjustment and effects), AE shows a
             // full black source. The usual raster mask still limits its alpha.
             return Some(Self::Flat([0., 0., 0., 1.]));
         };
-        let (gradient, _) = VersionedDescriptor::parse_prefix(&block.data).ok()?;
-        let d = gradient.descriptor;
+        let d = descriptor(block)?;
         if let Some(D::Enumerated { value, .. }) = d.get("Type")
             && !value.is("Lnr ")
         {

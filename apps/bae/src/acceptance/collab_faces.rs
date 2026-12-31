@@ -51,7 +51,6 @@ fn shared(h: &mut Ui, peers: usize) {
         }),
         last_error: None,
         not_written: 0,
-        folder_write_failed: false,
         pending_download: false,
         too_large: false,
         history_too_large: false,

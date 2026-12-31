@@ -4,7 +4,7 @@ AEGP Register Suite	AEGP_RegisterCommandHook	part	通用插件的会叫；效果
 AEGP Register Suite	AEGP_RegisterUpdateMenuHook	part	通用插件的会叫；效果自己登记的不叫（日志说一次）
 AEGP Register Suite	AEGP_RegisterArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
 AEGP Register Suite	AEGP_RegisterInteractiveArtisan	pretends	收下，三维渲染器不出现在合成设置里（日志写一句）
-AEGP Register Suite	AEGP_RegisterIO	pretends	收下，它认识的文件格式导入不了、导不出（日志写一句）
+AEGP Register Suite	AEGP_RegisterIO	part	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	pretends	收下，这种文件导入不了（日志写一句）
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	pretends	收下，这种文件导入不了
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	pretends	收下，这种文件导入不了，回调永远不会被叫
@@ -58,14 +58,13 @@ PF Color Settings Suite	AEGP_GetNewWorkingSpaceColorProfile	part	OCIO 的工程�
 command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	unused	Premiere 源设置效果与导入器之间的命令，AE 效果宿主不发
 command	PF_Cmd_ARBITRARY_CALLBACK	part	六样里会问：释放、压平、还原、插值；不问：新建、复制、比较、转文字、读文字（BAE 直接复制字节）
 command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能互相叫；别的图层、常驻插件不行
-command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA 有；DirectX 12、OpenCL 没有，那样的插件走处理器
+command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA、DirectX 12 可用，DirectX 需插件声明。设备未接受或本帧不支持时用处理器，不提供 OpenCL
 event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
 out_flags	PF_OutFlag_WORKS_IN_PLACE	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags	PF_OutFlag_SEQUENCE_DATA_NEEDS_FLATTENING	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags	PF_OutFlag_PiPL_OVERRIDES_OUTDATA_OUTFLAGS	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags2	PF_OutFlag2_DOESNT_NEED_EMPTY_PIXELS	nothing	读了没用上，只影响快慢
 out_flags2	PF_OutFlag2_PRESERVES_FULLY_OPAQUE_PIXELS	nothing	读了没用上，只影响快慢
-out_flags2	PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING	pretends	读了没用上：没有 DirectX 12
 out_flags2	PF_OutFlag2_I_AM_THREADSAFE	nothing	停用的，或者只给 Premiere
 out_flags2	PF_OutFlag2_AE13_5_THREADSAFE	nothing	停用的，或者只给 Premiere
 out_flags2	PF_OutFlag2_CAN_COMBINE_WITH_DESTINATION	nothing	停用的，或者只给 Premiere
@@ -152,3 +151,23 @@ field	evt_in_flags	part	实测新建、激活、绘制、调整光标均为零�
 field	horiz_offset	part	效果控件新建上下文时为零，未核对实际标题区偏移
 field	my_version	part	启动时读取插件自报版本，同名效果按版本选用，未接磁盘帧缓存
 out_flags2	PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	part	自绘回调结束再取图，请求同一控件重绘，未接跨事件缓存和并行渲染
+AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	当场画好再给，不是先给旧的
+AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	当场画好再给，不是先给旧的
+AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	常驻通用插件启动时登记。按批次发开始、任务、输出进度、告警、完成和结束通知
+AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按插件和用户数据撤销，不影响其他监听器
+AEGP RenderQueue Monitor Suite	AEGP_GetProjectName	part	本批次启动时的工程文件名，未保存时是空串
+AEGP RenderQueue Monitor Suite	AEGP_GetAppVersion	part	提供实际宿主版本
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItems	part	本批次排队的任务数，后加入的留到下一批
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemID	part	以本批次原始顺序查队列任务号
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemRenderSettings	part	当前批次保留的渲染摘要条数
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemRenderSetting	part	读取本批次渲染设置摘要，键和值各给独立的 UTF-16 句柄
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModules	part	当前任务实际输出模块数
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleSettings	part	指定输出模块的设置摘要条数
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleSetting	part	当前批次中的输出模块设置摘要
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleWarnings	part	指定输出模块已经报告的不同告警数
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleWarning	part	只读指定输出模块的告警，其他模块独立
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemFrameProperties	part	进度通知中可查当前进度和总帧数
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameProperty	part	当前进度和总帧数来自输出队列，跳过已有输出时可跳号
+AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleProperties	part	指定模块的文件属性条数
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleProperty	part	本批次输出模板的完整路径和文件名
+AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameThumbnail	none	未证实 AE 返回的图像格式及实际插件需求，调用报错并清空输出

@@ -577,7 +577,7 @@ fn dll_by_adobe(dll: &[u8]) -> bool {
 /// The code of plug-in `path`: the executable a macOS bundle's Info.plist names
 /// (else one named like the bundle), or the `.aex` itself. Its PiPLs are in the
 /// bundle's resource files, or in the `.aex`.
-pub fn library(path: &Path) -> Option<PathBuf> {
+pub(crate) fn library(path: &Path) -> Option<PathBuf> {
     if !path.is_dir() {
         return Some(path.to_owned());
     }

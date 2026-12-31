@@ -1139,11 +1139,11 @@ fn lower_root(root: &Node) -> Vec<ast::Stmt> {
     }
 }
 
-/// Statements in JSXBIN's stored order (hoisted functions first, then
-/// statements in execution order; `#include` files reset source line numbers
-/// so sorting by line would run included statements before earlier ones).
+/// Statements in source order (JSXBIN may store them otherwise).
 fn statements(items: &[Node], line: u32) -> Vec<ast::Stmt> {
-    items.iter().map(|n| statement(n, line)).collect()
+    let mut order: Vec<&Node> = items.iter().collect();
+    order.sort_by_key(|n| n.line().map_or(0, |l| l.line));
+    order.into_iter().map(|n| statement(n, line)).collect()
 }
 
 /// The body of a loop, `if` or `with`.

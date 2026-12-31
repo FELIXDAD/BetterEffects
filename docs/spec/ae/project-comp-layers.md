@@ -2154,7 +2154,6 @@ Conventions used below: "AE" means the current After Effects release (26.x/27.0,
 - **What it does:** PSD files import as merged footage or as a composition whose layers each reference one Photoshop layer; Layer > New > Adobe Photoshop File creates a new PSD.
 - **Exact semantics:**
   - Import as Composition / Composition – Retain Layer Sizes: each PS layer becomes a footage layer whose source item is "<layer name>/<file>.psd"; PS layer opacity, blend mode, visibility, layer masks, vector masks, layer styles (as AE Layer Styles), text (editable via Layer > Create > Convert to Editable Text) and adjustment layers (as AE effects where supported) are converted. Import options are prj-a.
-  - Measured in AE 26.2.1, 8 bpc. A 256 × 128 PSD with a 48 × 32 saved raster at (104, 48) produced a 256 × 128 solid-color source (`SoCo`) in both composition modes. Without a vector mask the layer had zero masks. With either `vmsk` or `vsms` it had one editable mask. After removing masks, every pixel of each fill was RGBA (238, 75, 127, 255). The ordinary pixel layer retained just the central 48 × 32 colored area in both modes. Its source measured 256 × 128 in Composition and 48 × 32 in Retain Layer Sizes.
   - Layer > New > Adobe Photoshop File creates a comp-sized blank PSD, imports it and adds it as the top layer; the source item re-reads the file when it changes on disk.
 - **Priority:** P2
 - **Owner:** bae-media (+ bae-model)

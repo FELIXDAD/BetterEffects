@@ -1,4 +1,4 @@
-//! Settings of AE that BAE keeps for its files: those of
+//! Settings of AE that BAE keeps for its files and does not go by: those of
 //! File ▸ Project Settings and of Interpret Footage. They have the names AE's
 //! scripts have for them, after `ae:`; one that is as AE sets it at first is
 //! not kept (`tests/aep/build_settings.jsx` sets each).
@@ -53,7 +53,6 @@ const TEXTS: [(&str, &[u8; 4], &str); 2] = [
 
 const GAMMA: &str = "ae:workingGamma";
 const REFERRED: &str = "ae:compensateForSceneReferredProfiles";
-const TIME_BASE: &str = "ae:timeDisplayBase";
 const SAMPLE_RATE: &str = "ae:audioSampleRate";
 /// Video Rendering and Effects, Use: AE has an id for each. AE's own is kept
 /// whatever it is.
@@ -70,15 +69,7 @@ const GPUS: [(&str, &str); 3] = [
 pub(crate) fn is_kept(attr: &str) -> bool {
     HEADERS.iter().any(|h| h.0 == attr)
         || TEXTS.iter().any(|t| t.0 == attr)
-        || [
-            GAMMA,
-            REFERRED,
-            SAMPLE_RATE,
-            TIME_BASE,
-            GPU,
-            super::packet::PACKET,
-        ]
-        .contains(&attr)
+        || [GAMMA, REFERRED, SAMPLE_RATE, GPU, super::packet::PACKET].contains(&attr)
 }
 
 fn read_byte(byte: u8, names: Names) -> Option<Value> {
@@ -101,12 +92,6 @@ fn byte_of(v: &Value, names: Names) -> Option<u8> {
 pub(super) fn project(root: &[Chunk<'_>]) -> Vec<(&'static str, Value)> {
     let mut out = Vec::new();
     let leaf = |id: &[u8; 4]| root.iter().find(|c| c.is(id)).map(|c| Fields(c.data));
-    if let Some(base) = leaf(b"nnhd")
-        .and_then(|h| h.u32(12))
-        .filter(|n| (1..=999).contains(n) && *n != 30)
-    {
-        out.push((TIME_BASE, Value::Int(i64::from(base))));
-    }
     for (attr, _, at, names, usual) in HEADERS {
         let byte = leaf(b"nnhd").and_then(|h| h.u8(at));
         if let Some(v) = byte
@@ -149,11 +134,6 @@ pub(super) fn project(root: &[Chunk<'_>]) -> Vec<(&'static str, Value)> {
 
 /// The settings of `project` (`None`: it has no settings) in both headers.
 pub(super) fn headers(project: Option<&PrimTree>, nhed: &mut [u8], nnhd: &mut [u8]) {
-    if let Some(Value::Int(base @ 1..=999)) = project.and_then(|p| value(p, TIME_BASE)) {
-        // The legacy header holds one byte. Modern AE reads the 32-bit field.
-        nhed[12] = u8::try_from(*base).unwrap_or(30);
-        nnhd[12..16].copy_from_slice(&(*base as u32).to_be_bytes());
-    }
     for (attr, a, b, names, usual) in HEADERS {
         let set = project.and_then(|p| value(p, attr));
         let byte = set.and_then(|v| byte_of(v, names)).unwrap_or(usual);
@@ -249,13 +229,6 @@ pub(super) fn footage(sspc: &Fields<'_>) -> Vec<(&'static str, Value)> {
             out.push((FINE_FIELDS, Value::Bool(true)));
         }
     }
-    // AE 26.2.1: the switch and a frame count with its time base. The
-    // file timecode stays independent, including when the override is zero.
-    if sspc.u8(213) == Some(1)
-        && let (Some(n), Some(1..)) = (sspc.u32(214), sspc.u32(218))
-    {
-        out.push(("timecode:override", Value::Int(i64::from(n))));
-    }
     out
 }
 
@@ -270,15 +243,6 @@ pub(super) fn assumed_rate(sspc: &Fields<'_>, native: f64) -> Option<f64> {
 /// The same into the record of footage item `t`, which has pictures; `movie`:
 /// with a rate of its own.
 pub(super) fn interpret(t: &PrimTree, movie: bool, sspc: &mut [u8]) {
-    if let Some(Value::Int(n)) = value(t, "timecode:override")
-        && let Ok(n) = u32::try_from(*n)
-        && let Some(Value::FrameRate(fps)) = value(t, "frame_rate")
-        && let Some(fields) = sspc.get_mut(213..222)
-    {
-        fields[0] = 1;
-        fields[1..5].copy_from_slice(&n.to_be_bytes());
-        fields[5..].copy_from_slice(&(fps.as_f64().round().max(1.) as u32).to_be_bytes());
-    }
     if let Some(Value::Int(n)) = value(t, bae_model::asset::attrs::PIXEL_DEPTH)
         && let Ok(depth) = i16::try_from(*n)
         && depth != 0
@@ -359,32 +323,6 @@ pub(super) fn guide_records(guides: Option<&Value>) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn override_in_movie_and_sequence_records() {
-        for (movie, fps, frame) in [(true, 25, 48), (false, 30, 53)] {
-            let mut spec = bae_model::PrimSpec::def(bae_model::PrimType::ASSET);
-            super::super::set(
-                &mut spec,
-                "frame_rate",
-                Value::FrameRate(FrameRate::from_fps(fps as f64)),
-            );
-            super::super::set(&mut spec, "timecode:override", Value::Int(frame));
-            let item = PrimTree {
-                name: "film".into(),
-                spec,
-                children: Vec::new(),
-            };
-            let mut record = [0; 222];
-            interpret(&item, movie, &mut record);
-            assert_eq!(record[213], 1);
-            assert_eq!(Fields(&record).u32(214), Some(frame as u32));
-            assert_eq!(Fields(&record).u32(218), Some(fps));
-            assert!(footage(&Fields(&record)).contains(&("timecode:override", Value::Int(frame))));
-            record[213] = 0;
-            assert!(footage(&Fields(&record)).is_empty());
-        }
-    }
 
     #[test]
     fn footage_whose_fields_are_off_is_not_separated() {

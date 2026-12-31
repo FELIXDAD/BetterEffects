@@ -143,38 +143,9 @@ pub fn text() -> Option<String> {
     Some(text).filter(|t| !t.is_empty())
 }
 
-/// Versioned, private format. Other applications can ignore it without
-/// interpreting a serialized style as text or vector artwork.
-const STYLES: &str = "org.bettereffects.layer-styles.v1";
-
-pub fn copy_layer_styles(data: Vec<u8>) -> bool {
-    Saved {
-        items: vec![vec![(STYLES.into(), data)]],
-    }
-    .put_back()
-}
-
-pub fn has_layer_styles() -> bool {
-    let Ok(_alone) = ONE.try_lock() else {
-        return false;
-    };
-    imp::has_styles()
-}
-
-pub fn layer_styles() -> Option<Vec<u8>> {
-    let _alone = alone();
-    let mut bytes = imp::read(Kind::Styles)?;
-    // Windows can round up a global allocation.
-    while bytes.last() == Some(&0) {
-        bytes.pop();
-    }
-    Some(bytes)
-}
-
 /// What can be read.
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
-    Styles,
     Pdf,
     Illustrator,
     Text,
@@ -549,18 +520,8 @@ mod imp {
         watched(artwork).unwrap_or(false)
     }
 
-    pub fn has_styles() -> bool {
-        watched(|board, _| {
-            let items = board.items();
-            let mut kinds = items.into_iter().flat_map(|i| board.kinds(i));
-            kinds.any(|k| k.isEqualToString(&NSString::from_str(super::STYLES)))
-        })
-        .unwrap_or(false)
-    }
-
     pub fn read(kind: Kind) -> Option<Vec<u8>> {
         let wanted = |k: &str| match kind {
-            Kind::Styles => k == super::STYLES,
             Kind::Pdf => k == "com.adobe.pdf",
             // (`….pgf.14.0`: the number is the format's, the same since Illustrator CS4.)
             Kind::Illustrator => k.starts_with("com.adobe.illustrator.pgf"),
@@ -656,16 +617,6 @@ mod imp {
         let name: Vec<u16> = "Portable Document Format\0".encode_utf16().collect();
         // SAFETY: `name` ends in a NUL and lives through the call.
         unsafe { RegisterClipboardFormatW(name.as_ptr()) }
-    }
-
-    pub fn has_styles() -> bool {
-        static FORMAT: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
-            let name: Vec<u16> = super::STYLES.encode_utf16().chain([0]).collect();
-            // SAFETY: the name is NUL-terminated and lives through the call.
-            unsafe { RegisterClipboardFormatW(name.as_ptr()) }
-        });
-        // SAFETY: takes a format number only.
-        unsafe { IsClipboardFormatAvailable(*FORMAT) != 0 }
     }
 
     /// The registered kinds on the open clipboard, with their names.
@@ -850,7 +801,6 @@ mod imp {
             return None;
         }
         let is_it = |(format, name): &(u32, String)| match kind {
-            Kind::Styles => name == super::STYLES,
             Kind::Pdf => *format == pdf(),
             // `CF_UNICODETEXT`.
             Kind::Text => *format == 13,
@@ -919,9 +869,6 @@ mod imp {
         None
     }
     pub fn has_artwork() -> bool {
-        false
-    }
-    pub fn has_styles() -> bool {
         false
     }
     pub fn read(_: super::Kind) -> Option<Vec<u8>> {

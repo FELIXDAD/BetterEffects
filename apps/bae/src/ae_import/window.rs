@@ -80,7 +80,7 @@ pub struct Window {
 }
 
 impl Window {
-    /// Opens on what `kind` has, for the last settings written in `all`. `last`: what the last import was
+    /// Opens on what `kind` has, for the newest of `all`. `last`: what the last import was
     /// from.
     pub fn new(
         all: Vec<AfterEffects>,
@@ -89,8 +89,8 @@ impl Window {
         ctx: &egui::Context,
     ) -> Self {
         let mut window = Window {
-            at: ae_prefs::most_recent(&all),
             all,
+            at: 0,
             found: None,
             reading: None,
             shown: kind,
@@ -120,10 +120,7 @@ impl Window {
         });
         match started {
             Ok(_) => self.reading = Some(told),
-            Err(error) => self.take(Contents {
-                unread: vec![(self.all[self.at].folder.clone(), error.to_string())],
-                ..Default::default()
-            }),
+            Err(error) => tracing::warn!("After Effects' settings are not read: {error}"),
         }
     }
 
@@ -177,7 +174,7 @@ impl Window {
         if found.is_empty() {
             return false;
         }
-        self.at = self.all.len() + ae_prefs::most_recent(&found);
+        self.at = self.all.len();
         self.all.append(&mut found);
         self.read();
         true
@@ -189,16 +186,6 @@ impl Window {
 
     pub fn contents(&self) -> Option<&Contents> {
         self.found.as_ref().map(|f| &f.contents)
-    }
-
-    /// A copied settings folder does not change which installed files are used.
-    pub fn new_source(&self, mine: &Preferences) -> Option<&str> {
-        let ae = self.after_effects()?;
-        let current = mine.str(keys::AE_VERSION);
-        (ae.here
-            && current != ae.version
-            && (!current.is_empty() || self.all.iter().filter(|a| a.here).count() > 1))
-            .then_some(ae.version.as_str())
     }
 
     pub fn chosen_preferences(&self) -> Vec<(&'static str, serde_json::Value)> {
@@ -289,8 +276,7 @@ impl Window {
             Kind::Templates,
             Kind::Recent,
         ];
-        let can_import = can_import.iter().any(|kind| self.is_chosen(*kind))
-            || self.found.is_some() && self.new_source(mine).is_some();
+        let can_import = can_import.iter().any(|kind| self.is_chosen(*kind));
         let (ok, cancel, ready) = match self.done {
             Some(_) => (tr("Done"), self.last.as_ref().map(|_| tr("Put Back")), true),
             None => (tr("Import"), Some(tr("Cancel")), can_import),
@@ -350,7 +336,7 @@ impl Window {
             pos2(list.right() + 14.0, list.top()),
             pos2(right, bottom),
         );
-        let scroll = egui::ScrollArea::vertical().id_salt(("ae import", self.at, self.shown as u8));
+        let scroll = egui::ScrollArea::vertical().id_salt(("ae import", self.shown as u8));
         scroll.auto_shrink([false, false]).show(&mut page, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             self.page(ui, workbench, mine);
@@ -400,22 +386,7 @@ impl Window {
             self.at = at;
             self.read();
         }
-        if let Some(ae) = self
-            .after_effects()
-            .filter(|a| a.here && !a.has_preferences())
-        {
-            ui.label(tr("No preferences file was found for this version."))
-                .on_hover_text(ae.folder.display().to_string());
-        } else if self
-            .after_effects()
-            .is_some_and(AfterEffects::has_preferences)
-            && self
-                .found
-                .as_ref()
-                .is_some_and(|f| f.contents.values.is_empty() && f.contents.unread.is_empty())
-        {
-            ui.label(tr("No recognizable settings in this preferences file."));
-        } else if self.found.as_ref().is_some_and(|f| f.contents.open) {
+        if self.found.as_ref().is_some_and(|f| f.contents.open) {
             let open = tr(
                 "After Effects is open. What was changed in it just now is written when it quits; this is what it wrote last.",
             );

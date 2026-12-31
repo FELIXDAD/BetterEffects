@@ -817,7 +817,7 @@ impl Command for CreateFolder {
             MoveItems.run(
                 tx,
                 MoveItemsParams {
-                    items: p.items,
+                    items: crate::items::outermost(&p.items),
                     folder: Some(path.clone()),
                 },
             )?;
@@ -924,18 +924,14 @@ impl Command for MoveItems {
         {
             return Err(fail(format!("{folder} is not a folder")));
         }
+        let mut paths = Vec::new();
         for item in &p.items {
-            if !is_item(stage, item) {
+            if !is_item(tx.stage(), item) {
                 return Err(fail(format!("{item} is not a project item")));
             }
             if folder == *item || folder.ancestors().any(|a| a == *item) {
                 return Err(fail("a folder cannot go into itself"));
             }
-        }
-        // Move each selected subtree just once, even when children came first.
-        let roots = crate::items::outermost(&p.items);
-        let mut paths = Vec::with_capacity(roots.len());
-        for item in &roots {
             if item.parent().as_ref() == Some(&folder) {
                 paths.push(item.clone());
                 continue;
@@ -954,20 +950,6 @@ impl Command for MoveItems {
             )?;
             retarget_everywhere(tx, item, &to)?;
             paths.push(to);
-        }
-        // Include descendants and duplicates in the original order in the reply.
-        if roots.len() != p.items.len() {
-            let moved: std::collections::HashMap<_, _> = roots.iter().zip(&paths).collect();
-            paths = p
-                .items
-                .iter()
-                .map(|item| {
-                    std::iter::once(item.clone())
-                        .chain(item.ancestors())
-                        .find_map(|root| item.reparent(&root, moved.get(&root)?))
-                        .expect("each selected item belongs to a moved tree")
-                })
-                .collect();
         }
         Ok(MoveItemsOutput { paths })
     }

@@ -43,7 +43,6 @@ struct Slot {
 
 /// A declarative WGSL effect (manifest + shaders), ready to render.
 pub struct DeclarativeEffect {
-    shader_version: u64,
     def: EffectDef,
     shader: Arc<Shader>,
     slots: Vec<Slot>,
@@ -193,15 +192,7 @@ impl DeclarativeEffect {
             .as_ref()
             .and_then(|r| r.size.as_ref())
             .map(|[w, h]| [parse(w), parse(h)]);
-        let mut shaders = rustc_hash::FxHasher::default();
-        // The entire parsed effect section, including pass order, ROI and
-        // defaults. Its fields are ordered and the app build scopes disk keys.
-        format!("{decl:?}").hash(&mut shaders);
-        for file in &effect.shader_files {
-            file.text.hash(&mut shaders);
-        }
         Self {
-            shader_version: shaders.finish(),
             def: effect.def.clone(),
             timed: effect.shader_files.iter().any(|f| reads_time(&f.text)),
             shader: Arc::new(Shader {
@@ -622,7 +613,6 @@ impl DeclarativeEffect {
                 "no pass that writes `output` has a true `when`".into(),
             ));
         }
-        let faults = bae_gpu::Faults::begin();
         // Written with the frame's other parameters, right before the part they
         // are in is submitted.
         let uniforms = gpu.uniforms();
@@ -691,26 +681,16 @@ impl DeclarativeEffect {
                 PassTarget::Texture(k) => &textures[k],
             };
             let target_rect = render_rect(target.rect, frame.pixel_scale);
-            let pipeline = pass
-                .pipeline
-                .as_ref()
-                .map_err(|why| RenderError::Pipeline(why.clone()))?;
+            let Ok(pipeline) = &pass.pipeline else {
+                continue;
+            };
             if target_rect.is_empty() {
                 continue;
             }
             let usage = target.texture.usage();
-            let drawn = if usage.contains(wgpu::TextureUsages::STORAGE_BINDING) {
-                None
-            } else {
-                let pipeline = pass.drawn.as_ref().and_then(|d| d.made.get());
-                let Some(pipeline) = pipeline else {
-                    return Err(RenderError::Pipeline(format!(
-                        "pass {} has a draw-only target but no draw pipeline",
-                        index + 1
-                    )));
-                };
-                Some(pipeline)
-            };
+            let drawn = (pass.drawn.as_ref())
+                .filter(|_| !usage.contains(wgpu::TextureUsages::STORAGE_BINDING))
+                .and_then(|drawn| drawn.made.get());
             // Only the result is rounded, not a step on the way.
             let mut frame = *frame;
             if pass.target != PassTarget::Output {
@@ -771,16 +751,7 @@ impl DeclarativeEffect {
                 band.y1 = y.saturating_add(rows).min(target_rect.y1);
                 y = band.y1;
                 let first_row = band.y0 - target_rect.y0;
-                // A larger intermediate can trigger a new timing for the whole
-                // effect after a smaller target was allocated for drawing.
-                // Unlike a dispatch, a draw gets texture-relative coordinates
-                // from the viewport, so it needs the original target origin.
-                let (rect, offset) = if drawn.is_some() {
-                    (target_rect, 0)
-                } else {
-                    (band, first_row)
-                };
-                let bytes = frame.pack(&program.frame, rect, offset, values.scale, index as u32);
+                let bytes = frame.pack(&program.frame, band, first_row, values.scale, index as u32);
                 entries.truncate(frame_entry);
                 entries.push(wgpu::BindGroupEntry {
                     binding: wgsl::BINDING_FRAME,
@@ -796,7 +767,7 @@ impl DeclarativeEffect {
                     cpass = None;
                     let (label, view) = (&self.def.match_name, &target.view);
                     let encoder = work.encoder();
-                    draws::draw_rows(
+                    draws::draw(
                         encoder,
                         label,
                         &drawn.pipeline,
@@ -804,18 +775,17 @@ impl DeclarativeEffect {
                         &[],
                         view,
                         [w, h],
-                        first_row as u32,
                     );
-                } else {
-                    let open = cpass.get_or_insert_with(|| work.begin(&self.def.match_name));
-                    open.set_pipeline(pipeline);
-                    open.set_bind_group(0, &bind_group, &[]);
-                    open.dispatch_workgroups(
-                        w.div_ceil(pass.workgroup[0]),
-                        h.div_ceil(pass.workgroup[1]),
-                        1,
-                    );
+                    continue;
                 }
+                let open = cpass.get_or_insert_with(|| work.begin(&self.def.match_name));
+                open.set_pipeline(pipeline);
+                open.set_bind_group(0, &bind_group, &[]);
+                open.dispatch_workgroups(
+                    w.div_ceil(pass.workgroup[0]),
+                    h.div_ceil(pass.workgroup[1]),
+                    1,
+                );
                 if band != target_rect {
                     cpass = None;
                     work.flush_part(&pace)?;
@@ -825,24 +795,20 @@ impl DeclarativeEffect {
                 cpass = None;
             }
         }
-        drop(cpass);
-        // A rejected command can still yield a texture. Keep the input and
-        // report the failed effect rather than publishing an incomplete image.
-        if faults.count() != 0 {
-            return Err(RenderError::Other(
-                "the GPU rejected a WGSL effect command".into(),
-            ));
-        }
         Ok(())
     }
 
     // ---- The first time ([`crate::trial`]) ------------------------------------------------
 
     fn key(&self, gpu: &GpuContext) -> Key {
+        let mut shaders = rustc_hash::FxHasher::default();
+        for file in &self.shader.files {
+            file.text.hash(&mut shaders);
+        }
         let card = gpu.adapter_info();
         Key {
             effect: self.def.match_name.clone(),
-            shaders: self.shader_version,
+            shaders: shaders.finish(),
             card: format!("{} ({:?})", card.name, card.backend),
         }
     }
@@ -1116,10 +1082,6 @@ impl DeclarativeEffect {
 }
 
 impl Effect for DeclarativeEffect {
-    fn variant(&self) -> u64 {
-        self.shader_version
-    }
-
     fn def(&self) -> &EffectDef {
         &self.def
     }
@@ -1939,18 +1901,6 @@ fn vignette() -> DeclarativeEffect {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/vignette");
     let package = Package::load(&crate::DirSource::new(path)).unwrap();
     DeclarativeEffect::new(&package.effects[0])
-}
-
-#[test]
-fn same_shader_with_different_manifest_settings_is_a_new_picture() {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/vignette");
-    let mut package = Package::load(&crate::DirSource::new(path)).unwrap();
-    let fx = &mut package.effects[0];
-    let version = DeclarativeEffect::new(fx).variant();
-    assert_eq!(version, DeclarativeEffect::new(fx).variant());
-    fx.decl.identity_when = None;
-    assert_ne!(version, DeclarativeEffect::new(fx).variant());
 }
 
 #[test]

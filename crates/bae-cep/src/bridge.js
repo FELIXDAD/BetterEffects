@@ -68,20 +68,11 @@
 
   // BAE calls these (WebView.evaluate_script).
   window.__bae_cep = {
-    reply: function (id, result, trace) {
+    reply: function (id, result) {
       var fn = callbacks[id];
       delete callbacks[id];
-      if (!trace) {
-        if (fn) fn(result);
-        return;
-      }
-      var threw = !!fn;
-      try {
-        if (fn) fn(result);
-        threw = false;
-      } finally {
-        // Never send the result or exception, or mask an exception from the page.
-        try { post({ op: "callback", id: id, found: !!fn, threw: threw }); } catch (_) {}
+      if (fn) {
+        fn(result);
       }
     },
     dispatch: function (event) {

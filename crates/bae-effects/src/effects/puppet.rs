@@ -53,8 +53,6 @@ pub const DENSITY: u32 = 5;
 pub const OUTLINES: u32 = 6;
 /// Parameter: the meshes a project from AE has ([`rig_of_ae`]).
 pub const MESHES: u32 = 7;
-/// Legacy triangle count, separate from Advanced density.
-pub const TRIANGLES: u32 = 8;
 
 const LABEL: &str = "bae.effects.puppet";
 const UNIFORM_SIZE: u32 = 64;
@@ -228,16 +226,9 @@ pub fn rig<'a>(
 ) -> Arc<Rig> {
     let (outlines, meshes) = (parameter(OUTLINES), parameter(MESHES));
     let legacy = parameter(ENGINE).and_then(Value::as_f64) == Some(LEGACY);
-    let triangles = parameter(TRIANGLES).and_then(Value::as_f64);
-    let signature = if legacy {
-        triangles.map_or(density, |n| n / 35.)
-    } else {
-        density
-    };
     let mut h = FxHasher::default();
     [bounds.x0, bounds.y0, bounds.x1, bounds.y1].hash(&mut h);
-    [signature, expansion].map(f64::to_bits).hash(&mut h);
-    triangles.is_some().hash(&mut h);
+    [density, expansion].map(f64::to_bits).hash(&mut h);
     legacy.hash(&mut h);
     for pin in pins {
         pin.kind.deforms().hash(&mut h);
@@ -257,19 +248,12 @@ pub fn rig<'a>(
     }
     // AE's, unless Density or Expansion are not what it made them for.
     let ae = match meshes {
-        Some(Value::Bytes(m)) if made_for(m).is_none_or(|made| made == [signature, expansion]) => {
+        Some(Value::Bytes(m)) if made_for(m).is_none_or(|made| made == [density, expansion]) => {
             Some((m, f64::from(bounds.width().max(bounds.height()))))
         }
         _ => None,
     };
-    let new = || {
-        bae_anim::puppet::mesh_for(
-            outlines,
-            corners(bounds),
-            reach(expansion, legacy),
-            bae_anim::puppet::MeshSize::new(legacy, density, triangles),
-        )
-    };
+    let new = || mesh_of(outlines, corners(bounds), reach(expansion, legacy), density);
     let rig = Arc::new(if legacy {
         let mesh = ae.and_then(|(m, side)| legacy_mesh_of_ae(m, side));
         Rig::legacy(&mesh.unwrap_or_else(new), pins)
@@ -357,13 +341,7 @@ impl Puppet {
         let rig = rig(
             &pins,
             p.layer_bounds,
-            |id| {
-                if id == TRIANGLES {
-                    p.effect.param(id)
-                } else {
-                    v.value(id)
-                }
-            },
+            |id| v.value(id),
             v.f(DENSITY),
             v.f(EXPANSION).max(0.0),
         );
@@ -840,61 +818,6 @@ mod tests {
             let i = nearest(&self.rest, DVec2::new(x, y));
             (self.rest[i], self.to[i])
         }
-    }
-
-    #[test]
-    fn puppet_mesh_matches_the_measured_counts() {
-        let bounds = IRect::new(0, 0, 200, 200);
-        let at = DVec2::splat(100.0);
-        let pins = [pin(PinKind::Position, at, at)];
-        // AE 26.2.1, a 200 px opaque square with expansion 3, one position pin.
-        for (engine, cases) in [
-            (
-                2,
-                &[
-                    (0, 9),
-                    (2, 9),
-                    (4, 9),
-                    (6, 11),
-                    (8, 18),
-                    (10, 208),
-                    (11, 362),
-                    (12, 2027),
-                ][..],
-            ),
-            (
-                1,
-                &[(2, 2), (10, 11), (50, 47), (100, 101), (1500, 1405)][..],
-            ),
-        ] {
-            for &(value, expected) in cases {
-                let mode = Value::Int(engine);
-                let triangles = Value::Float(value as f64);
-                let rig = rig(
-                    &pins,
-                    bounds,
-                    |id| match id {
-                        ENGINE => Some(&mode),
-                        TRIANGLES => Some(&triangles),
-                        _ => None,
-                    },
-                    if engine == 2 { value as f64 } else { 10.0 },
-                    3.0,
-                );
-                let actual = rig.mesh.tris.len();
-                assert!(
-                    actual.abs_diff(expected) * 100 <= expected * 15,
-                    "engine {engine} value {value}: {actual} triangles, expected about {expected}"
-                );
-            }
-        }
-        let old = rig(&pins, bounds, |_| None, 50.0, 3.0);
-        assert_eq!(
-            old.mesh.tris,
-            Rig::new(grid(DVec2::splat(-4.5), DVec2::splat(204.5), 50.0), &pins)
-                .mesh
-                .tris
-        );
     }
 
     /// Puppet Engine picks the algorithm: a Starch pin holds its point in the

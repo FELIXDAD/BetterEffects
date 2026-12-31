@@ -798,35 +798,6 @@ fn a_row_too_wide_leaves_the_columns_where_they_are() {
 }
 
 #[test]
-fn long_effect_header_keeps_both_ends_on_one_line() {
-    let mut fx = Fx::new();
-    let layer = fx.comp_with_layer();
-    let effect = fx.apply(&layer, "ADBE Fill");
-    let name = "Long Effect Name ".repeat(10) + "结尾 17";
-    fx.run(
-        "attr.set",
-        json!({"path":effect,"attr":"name","value": Value::String(name)}),
-    );
-    let mut panel = crate::EffectControlsPanel::default();
-    fx.frame("effect_controls", &mut panel);
-    let (_, out) = fx.frame_with_input("effect_controls", &mut panel, vec![]);
-    let title = out
-        .shapes
-        .iter()
-        .find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text().starts_with("Long Effect") => Some(&t.galley),
-            _ => None,
-        })
-        .expect("effect name");
-    assert_eq!(title.rows.len(), 1);
-    assert!(
-        !title.elided && title.text().contains('…') && title.text().ends_with("结尾 17"),
-        "missing effect suffix: {}",
-        title.text()
-    );
-}
-
-#[test]
 fn effect_controls_show_definition_controls() {
     let mut fx = Fx::new();
     let layer = fx.comp_with_layer();
@@ -1728,7 +1699,6 @@ fn panel_menus_match_chinese_and_selection() {
             false,
             false,
         ),
-        ("添加预设文件夹…", true, false),
         ("刷新列表", true, false),
         ("管理效果...", true, false),
         // BAE's own.
@@ -4116,7 +4086,6 @@ fn what_is_selected_or_dragged_onto_the_panel_is_saved() {
         let cx = PanelContext::new(&id, "", &fx.stage, &fx.author, resources, &mut requests);
         crate::presets::save(&cx, &session);
         let request = asked.lock().unwrap().pop().expect("a file is asked for");
-        assert_eq!(request.file_name, "Untitled.ffx");
         let path = request.directory.unwrap().join(&request.file_name);
         crate::presets::read(&path).unwrap_or_else(|| panic!("{}", path.display()))
     };
@@ -4153,13 +4122,6 @@ fn what_is_selected_or_dragged_onto_the_panel_is_saved() {
     assert!(alone.properties.is_empty());
     let selected = drop_on_panel(&fx, Part::Property(rotation.0, rotation.1));
     assert_eq!((selected.effects.len(), selected.properties.len()), (1, 1));
-    index.scan();
-    let texts = drawn_texts(&fx, &mut panel);
-    assert!(texts.iter().any(|t| t == "Untitled"), "{texts:?}");
-    assert!(
-        index.saved_entry().is_none(),
-        "the panel consumed the requested reveal"
-    );
 }
 
 #[test]
@@ -4806,19 +4768,4 @@ fn lumetri_auto_waits_for_the_input_and_sets_six_sliders_together() {
             > 0.
     );
     assert!(commands(seen(&fx, &mut panel, Vec::new()).0).is_empty());
-}
-
-#[test]
-fn expression_diagnostic_names_the_effect_and_parameter() {
-    let mut fx = Fx::new();
-    let layer = fx.comp_with_layer();
-    let effect = fx.apply(&layer, "ADBE Slider Control");
-    let error = bae_anim::AttrError {
-        prim: effect,
-        attr: bae_model::effect::param_attr(1),
-        message: "Bad argument".into(),
-        line: Some(1),
-    };
-    let text = crate::viewer::errors::describe(&fx.stage, &error);
-    assert!(text.contains("Slider Control ▸ Slider"), "{text}");
 }

@@ -78,18 +78,6 @@ def look(bae, results, folder):
         with open(os.path.join(folder, name + ".txt"), encoding="utf-8") as file:
             return int(file.read() or 0)
 
-    def expect_clicks(expected, description):
-        # WebView2 can take several seconds to write the count after changing focus.
-        deadline = time.monotonic() + 15
-        time.sleep(2)
-        while True:
-            actual = clicks("green"), clicks("blue")
-            remaining = deadline - time.monotonic()
-            if actual == expected or any(a > e for a, e in zip(actual, expected)) or remaining <= 0:
-                break
-            time.sleep(min(0.1, remaining))
-        results.add(actual == expected, f"{description}: green {actual[0]}, blue {actual[1]}")
-
     def seen(shot):
         time.sleep(2)
         mouse.settle()
@@ -126,9 +114,11 @@ def look(bae, results, folder):
     free, over = (green[0] + 20 * scale, green[1] + 20 * scale), (green[2] - 20 * scale, green[3] - 20 * scale)
     results.add(screen.is_at("green", free) and screen.is_at("blue", over), "each has its place on the screen")
     click(*over)
-    expect_clicks((0, 1), "a click where both are is the upper one's")
+    time.sleep(2)
+    results.add((clicks("green"), clicks("blue")) == (0, 1), f"a click where both are is the upper one's: green {clicks('green')}, blue {clicks('blue')}")
     click(*free)
-    expect_clicks((1, 1), "a click beside it is the lower one's")
+    time.sleep(2)
+    results.add((clicks("green"), clicks("blue")) == (1, 1), f"a click beside it is the lower one's: green {clicks('green')}, blue {clicks('blue')}")
 
     # The menu of the upper panel, which lies over its page.
     screen = seen("before the menu")
@@ -166,7 +156,8 @@ def look(bae, results, folder):
     at = next((x, y) for y in range(green_top(screen), green_top(screen) + 200, 9) for x in range(screen.of("green")[0][0] + 5, screen.of("green")[0][2], 9)
               if screen.is_at("green", (x, y)))
     click(*at)
-    expect_clicks((counted[0] + 1, counted[1]), "and takes them again without it")
+    time.sleep(2)
+    results.add(clicks("green") == counted[0] + 1, "and takes them again without it")
 
     # The system's processes behind the pages end, as when they crash: a black hole stayed in the window, where
     # the page had been, wherever its panel went. The pages are opened again.

@@ -2,58 +2,6 @@
 
 use super::*;
 
-/// The same density and pins used different topology in 0.2.14. A new
-/// effect has a separate triangle count. An old document acquires that
-/// field only with the first density edit, and loses it on undo.
-#[test]
-fn an_old_puppet_keeps_every_triangle_until_density_is_edited() {
-    use bae_anim::puppet::{Rig, grid, pins};
-    use bae_effects::effects::puppet::{DENSITY, rig};
-    use bae_model::{Project, Time};
-    let mut h = H::new();
-    let solid = h.solid([200., 200.], [320., 180.]);
-    h.run("puppet.add_pin", json!({"layer":solid,"at":[100.,100.]}));
-    let effect = bae_motion::puppet::effect_on(&h.stage, &solid).unwrap();
-    assert_eq!(h.value(&effect, "param:0008"), Some(Value::Float(50.)));
-    h.run("attr.clear", json!({"path":effect,"attr":"param:0008"}));
-    let dir = tempfile::tempdir().unwrap();
-    let old = dir.path().join("Old.bae");
-    Project::from_stage(h.stage).save_as(&old).unwrap();
-    h.stage = Project::open(&old).unwrap().stage;
-    let mesh = |h: &H| {
-        let c = bae_anim::evaluate_comp(&h.stage, &h.comp, Time::ZERO).unwrap();
-        let e = &c.layer(&solid).unwrap().effects[0];
-        let pins = pins(&e.children);
-        let density = e.param(DENSITY).and_then(Value::as_f64).unwrap();
-        let actual = rig(
-            &pins,
-            bae_render::IRect::new(0, 0, 200, 200),
-            |id| e.param(id),
-            density,
-            3.,
-        );
-        let original = Rig::new(grid(DVec2::splat(-4.5), DVec2::splat(204.5), 10.), &pins);
-        (actual, original)
-    };
-    let (before, original) = mesh(&h);
-    assert_eq!(before.mesh.tris, original.mesh.tris);
-    assert_eq!(before.mesh.rest, original.mesh.rest);
-    let change = |h: &mut H, density| {
-        h.run("attr.set_many",json!({"edits":[{"path":effect,"attr":"param:0005","time":0,"value":Value::Float(density)}]}));
-    };
-    change(&mut h, 10.);
-    assert_eq!(h.value(&effect, "param:0008"), None);
-    change(&mut h, 9.);
-    assert_eq!(h.value(&effect, "param:0008"), Some(Value::Float(50.)));
-    change(&mut h, 10.);
-    let (after, _) = mesh(&h);
-    assert!((177..=239).contains(&after.mesh.tris.len()));
-    h.stage.undo(&h.author).unwrap();
-    h.stage.undo(&h.author).unwrap();
-    assert_eq!(h.value(&effect, "param:0008"), None);
-    assert_eq!(mesh(&h).0.mesh.tris, original.mesh.tris);
-}
-
 #[test]
 fn puppet_pins_can_be_grabbed_nine_screen_points_from_the_centre() {
     let mut h = H::new();

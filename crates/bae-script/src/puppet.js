@@ -166,20 +166,24 @@
 
   function meshGroup(effect, title, parent) {
     function name() { return title; }
-    function number(attr, label, matchName) {
-      return __lib.keyless(new Property(effect, attr, label, "ADBE FreePin3 Mesh " + matchName, self));
+    // The Legacy engine counts triangles, 35 for each unit of Density; the other number is the
+    // unused engine's, as it starts.
+    function number(attr, label, matchName, unused, factor) {
+      var p = __lib.keyless(new Property(effect, attr, label, "ADBE FreePin3 Mesh " + matchName, self));
+      if (unused !== undefined) return constant(p, function () { return unused; }, {
+        setValue: { value: function (v) { g.__kept.set(this, label, v); } },
+      });
+      if (!factor) return p;
+      return constant(p, function () { return Math.round(factor * H("sample", { path: effect, attr: attr })); }, {
+        setValue: { value: function (v) { this._write(g.__within(this, "setValue", 1, v) / factor); } },
+      });
     }
     var self = group(title, "ADBE FreePin3 Mesh Atom", parent, function () {
-      var count = number("param:0008", "Triangles", "Tri Count");
-      var old = told(effect).normalized;
-      if (old) count = constant(count, function () {
-        return told(effect).normalized ? Math.round(35 * H("sample", {path:effect,attr:"param:0005"}))
-          : H("sample", {path:effect,attr:"param:0008"});
-      }, {});
+      var legacy = told(effect).legacy;
       return [
         __lib.valueless(new Property(effect, "param:0007", "Mesh", "ADBE FreePin3 Mesh", self)),
-        count,
-        number("param:0005", "Density", "Tri Density"),
+        number("param:0005", "Triangles", "Tri Count", legacy ? undefined : 350, 35),
+        number("param:0005", "Density", "Tri Density", legacy ? 10 : undefined),
         number("param:0004", "Expansion", "Expansion"),
       ].concat(LISTS.map(function (_, n) { return pinList(effect, n, name, self); }));
     }, {

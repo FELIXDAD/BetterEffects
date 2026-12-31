@@ -123,7 +123,7 @@ fn folders_are_listed_and_buttons_are_for_the_row_chosen() {
     settle(&mut h);
     h.get_by_label(crate::folders::UNUSED);
     h.get_by_label("Glow.aex");
-    h.get_by_label_contains("Missing files: beside.dll");
+    h.get_by_label_contains("needs are missing: beside.dll");
     assert!(h.query_by_label_contains("once is enough").is_none());
     let greyed = |h: &Ui, label: &str| h.get_by_label(label).accesskit_node().is_disabled();
     assert!(greyed(&h, "Remove") && greyed(&h, "Open Folder"));

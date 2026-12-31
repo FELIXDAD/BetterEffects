@@ -1,6 +1,6 @@
 //! The time header (current time, ruler, work area, CTI) and the footer.
 
-use bae_model::{FrameRate, TimeRange};
+use bae_model::FrameRate;
 
 use super::*;
 
@@ -154,16 +154,19 @@ impl TimelinePanel {
         let p = ui.painter().clone();
         let show_both = crate::prefs::current(cx.resources)
             .bool("appearance.show_both_timecode_and_frames_in_timeline");
-        let style = cols.time_style;
-        let frames_first = style.frames;
-        let start = common::frame_of(info, info.display_start);
-        let start_frame = if frames_first {
-            style.origin(start)
-        } else {
-            start
-        };
-        let format = style.frame_format(info.frame_rate.as_f64(), Some(start));
-        let frames = format.format(common::frame_of(info, now));
+        let project = PrimPath::new(bae_motion::project_settings::PROJECT).expect("project path");
+        let frames_first = cx
+            .stage
+            .prim(&project)
+            .and_then(|v| query::static_value(&v, "time_display"))
+            .is_some_and(|v| v.as_str() == Some("frames"));
+        let start_frame = info.frame_rate.time_to_frame(info.display_start);
+        let frames = widgets::TimeFormat {
+            fps: info.frame_rate.as_f64(),
+            display: widgets::TimeDisplay::Frames { start: 0 },
+            drop_frame: false,
+        }
+        .format(common::frame_of(info, now + info.display_start));
         let tc_text = common::timecode(info, now);
         let (primary, alternate) = if frames_first {
             (frames, tc_text)
@@ -179,11 +182,7 @@ impl TimelinePanel {
             if let Some(done) = common::rename_field(ui, field, buf, ui.id().with("time_edit")) {
                 if let Some(frame) = done.and_then(|text| {
                     let current = info.frame_rate.time_to_frame(now);
-                    if frames_first && !text.starts_with(['+', '-']) {
-                        format.parse(&text)
-                    } else {
-                        crate::dialogs::go_to_time::target(info, current, &text)
-                    }
+                    crate::dialogs::go_to_time::target(info, current, &text)
                 }) {
                     let mut s = session.lock();
                     s.stop();
@@ -348,7 +347,7 @@ impl TimelinePanel {
         }
 
         self.column_titles(ui, cx, colrow, cols, axis.left);
-        let numbers = (start_frame, frames_first.then_some(format));
+        let numbers = (start_frame, frames_first);
         self.ruler(ui, cx, session, info, head, colrow, axis, now, numbers);
     }
 
@@ -515,7 +514,7 @@ impl TimelinePanel {
         colrow: Rect,
         axis: &TimeAxis,
         now: Time,
-        (start_frame, frame_format): (i64, Option<widgets::TimeFormat>),
+        (start_frame, frames_first): (i64, bool),
     ) {
         // AE's time graph header, top to bottom: the time navigator, the ruler
         // (labels over ticks, CTI handle), and in the column-title row the work
@@ -562,13 +561,6 @@ impl TimelinePanel {
         {
             self.last_navigator = Some(nav);
         }
-        let caps = |x: f32| (x < nav.left() + 1.0, x > nav.right() - 1.0);
-        if nav_resp.hovered()
-            && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
-            && caps(pos.x) != (false, false)
-        {
-            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-        }
         if bae_ui::clicks::double_clicked(&nav_resp) {
             let shift = ui.input(|i| i.modifiers.shift);
             let id = if shift {
@@ -584,7 +576,8 @@ impl TimelinePanel {
                 .or(nav_resp.interact_pointer_pos())
         {
             // The ends are the caps just outside the bar.
-            let (near_start, near_end) = caps(pos.x);
+            let near_start = pos.x < nav.left() + 1.0;
+            let near_end = pos.x > nav.right() - 1.0;
             self.drag = Some(Drag::Navigator {
                 origin: pos.x,
                 from: (axis.start, axis.start + axis.span),
@@ -671,11 +664,8 @@ impl TimelinePanel {
             p.text(
                 pos2(x, head.top() + 18.5),
                 Align2::CENTER_CENTER,
-                if let Some(format) = frame_format {
-                    match format.display {
-                        widgets::TimeDisplay::FeetFrames { .. } => format.format(f),
-                        _ => (start_frame + f).to_string(),
-                    }
+                if frames_first {
+                    (start_frame + f).to_string()
                 } else {
                     ruler_label(start_frame + f, info.frame_rate, step)
                 },
@@ -685,33 +675,17 @@ impl TimelinePanel {
             f += step;
         }
         if self.display.cache {
-            let y = wa.bottom() + 2.5;
-            let draw = |span: TimeRange, color| {
+            // Green segments under the work area bar, one per cached run (AE-UI-064).
+            for span in session
+                .lock()
+                .cached_frames(&info.path, cx.stage.revision())
+            {
                 p.hline(
                     axis.x(span.start)..=axis.x(span.end),
-                    y,
-                    Stroke::new(3.0, color),
+                    wa.bottom() + 2.5,
+                    Stroke::new(3.0, egui::Color32::from_rgb(0x10, 0xc0, 0x20)),
                 );
-            };
-            let s = session.lock();
-            let revision = cx.stage.revision();
-            if let Some(marks) = &s.disk_marks
-                && s.cached_preview
-                    .as_ref()
-                    .is_some_and(|(path, rev, _)| path == &info.path && *rev == revision)
-            {
-                marks.visit(|span| draw(span, egui::Color32::from_rgb(0x10, 0x20, 0xc1)));
             }
-            for &span in s.cached_frames(&info.path, revision) {
-                draw(span, egui::Color32::from_rgb(0x10, 0xc0, 0x20));
-            }
-            drop(s);
-            ui.interact(
-                Rect::from_x_y_ranges(ruler.x_range(), y - 1.5..=y + 1.5),
-                ui.id().with("cache-indicators"),
-                Sense::hover(),
-            )
-            .on_hover_text(tr("Green frames are in memory. Blue frames are on disk."));
         }
         // CTI handle on the ruler; its line runs down through the work area.
         let x = axis.x(now);

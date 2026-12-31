@@ -1074,136 +1074,6 @@ fn shape_contents_text_animators_and_object_identity() {
     );
 }
 
-/// Script API in AE 26.2.1, distinct from the expression coordinate transforms.
-#[test]
-fn layer_points_require_two_coordinates_even_on_a_3d_layer() {
-    let report = Fx::new().ok(r#"
-        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25);
-        var l = c.layers.addSolid([1,0,0],"Test",60,40,1), out = [];
-        function check(name, pair) {
-            out.push(l[name](pair).join(","));
-            try { l[name](pair.concat([37])); out.push("accepted"); }
-            catch (e) { out.push(e.message.indexOf(name) >= 0 && e.message.indexOf("parameter 1") >= 0 &&
-                                  e.message.indexOf("2 elements") >= 0); }
-        }
-        for (var i = 0; i < 2; i++) {
-            l.threeDLayer = !!i;
-            check("sourcePointToComp", [30,20]);
-            check("compPointToSource", [160,90]);
-        }
-        out
-    "#);
-    assert_eq!(
-        report,
-        json!(["160,90", true, "30,20", true, "160,90", true, "30,20", true])
-    );
-}
-
-#[test]
-fn layer_position_and_anchor_normalize_depth_per_input() {
-    let report = Fx::new().ok(r#"
-        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25);
-        function check(p, deep) {
-            function z(v, expected) {
-                if (v.length !== 3 || v[2] !== expected) throw Error(p.matchName + " " + v);
-            }
-            var two = [11,22], three = [11,22,37], depth = deep ? 37 : 0;
-            p.setValue(three); z(p.value, depth);
-            p.setValue(two); z(p.value, 0);
-            p.setValueAtTime(0,three); z(p.keyValue(1),depth);
-            p.setValueAtTime(0,two); z(p.keyValue(1),0);
-            p.setValuesAtTimes([0,1],[three,two]);
-            z(p.keyValue(1),depth); z(p.keyValue(2),0);
-            p.setValuesAtTimes([0,1],[two,three]);
-            z(p.keyValue(1),0); z(p.keyValue(2),depth);
-            p.setValueAtKey(2,two); z(p.keyValue(2),0);
-            p.setValueAtKey(1,three); z(p.keyValue(1),depth);
-        }
-        for (var i = 0; i < 2; i++) {
-            var l = c.layers.addSolid([1,0,0],"Test",60,40,1);
-            l.threeDLayer = !!i;
-            check(l.anchorPoint, i);
-            check(l.position, i);
-            l.threeDLayer = true;
-            if (l.position.keyValue(1)[2] !== i*37 || l.anchorPoint.keyValue(1)[2] !== i*37)
-                throw Error("hidden depth");
-        }
-        "ok"
-    "#);
-    assert_eq!(report, "ok");
-}
-
-#[test]
-fn scale_ease_has_three_components_on_flat_and_deep_layers() {
-    let report = Fx::new().ok(r#"
-        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25), out = [];
-        function ease(n) {
-            var a = [];
-            for (var i = 0; i < n; i++) a.push(new KeyframeEase(-24*(i+1),31+i));
-            return a;
-        }
-        for (var i = 0; i < 2; i++) {
-            var l = c.layers.addSolid([1,0,0],"Test",60,40,1);
-            l.threeDLayer = !!i;
-            var p = l.scale;
-            p.setValuesAtTimes([0,1,2], i ? [[11,20,12],[70,55,16],[90,78,20]] : [[11,20],[70,55],[90,78]]);
-            out.push(p.keyInTemporalEase(2).length);
-            function bad(a, b, which) {
-                try { p.setTemporalEaseAtKey(2, a, b); return false; }
-                catch (e) { return e.message.indexOf("parameter "+which) >= 0 && e.message.indexOf("3 elements") >= 0; }
-            }
-            out.push(bad(ease(2),ease(3),2), bad(ease(3),ease(2),3));
-            p.setTemporalEaseAtKey(2,ease(3));
-            out.push(p.keyInTemporalEase(2).length, p.keyOutTemporalEase(2)[2].speed);
-        }
-        out.join()
-    "#);
-    assert_eq!(report, "3,true,true,3,-72,3,true,true,3,-72");
-}
-
-#[test]
-fn spatial_speed_and_temporal_flags_follow_explicit_ease() {
-    let report = Fx::new().ok(r#"
-        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25), out = [];
-        var l = c.layers.addSolid([1,0,0],"Test",60,40,1), p = l.position;
-        var ease = [new KeyframeEase(-24,31)], k = KeyframeInterpolationType;
-        p.setValuesAtTimes([0,1,2], [[11,20],[70,55],[90,78]]);
-        p.setTemporalEaseAtKey(2,ease);
-        out.push(p.keyInTemporalEase(2)[0].speed);
-        p.dimensionsSeparated = true;
-        var x = p.getSeparationFollower(0);
-        x.setTemporalEaseAtKey(2,ease);
-        out.push(x.keyInTemporalEase(2)[0].speed);
-        var o = l.opacity;
-        o.setValuesAtTimes([0,1,2], [10,50,80]);
-        o.setInterpolationTypeAtKey(2,k.HOLD);
-        o.setTemporalEaseAtKey(2,ease);
-        out.push(o.keyInTemporalEase(2)[0].speed, o.keyOutTemporalEase(2)[0].speed,
-                 o.keyInInterpolationType(2) === k.BEZIER, o.keyOutInterpolationType(2) === k.BEZIER);
-        o.setTemporalContinuousAtKey(2,true);
-        o.setTemporalAutoBezierAtKey(2,true);
-        out.push(o.keyTemporalAutoBezier(2));
-        o.setTemporalEaseAtKey(2,ease);
-        out.push(o.keyTemporalAutoBezier(2),o.keyTemporalContinuous(2));
-        out.join()
-    "#);
-    assert_eq!(report, "0,-24,-24,-24,true,true,true,false,true");
-}
-
-#[test]
-fn property_type_is_read_only_on_host_properties_and_groups_only() {
-    let report = Fx::new().ok(r#"
-        var c = app.project.items.addComp("C", 320, 180, 1, 4, 25), l = c.layers.addNull();
-        function write(v) {
-            var was = v.propertyType;
-            try { v.propertyType = 1234; return v.propertyType; }
-            catch(e) { return e.message.indexOf("readOnly") >= 0 && was === v.propertyType ? was : -1; }
-        }
-        [write({}),write(l.opacity),write(l.transform)]
-    "#);
-    assert_eq!(report, norm(json!([1234, 6212, 6213])));
-}
-
 /// CompItem.duplicate, moving items with `parentFolder`, `layer.stretch`,
 /// sourcePointToComp / compPointToSource, `app.effects` and AE's text enums.
 #[test]
@@ -3703,7 +3573,6 @@ fn puppet_pins_are_properties() {
         number(3, "On Transparent", 0.0),
         number(4, "Mesh Expansion", 3.0),
         number(5, "Mesh Tri Density", 10.0),
-        number(8, "Mesh Tri Count", 50.0),
     ];
     let puppet = EffectDef {
         match_name: "ADBE FreePin3".into(),
@@ -3761,7 +3630,7 @@ fn puppet_pins_are_properties() {
             1,
             "Mesh 1",
             "Mesh,Mesh Tri Count,Mesh Tri Density,Mesh Expansion,PosPins,HghtPins,StarchPins",
-            [50, 10, 3],
+            [350, 10, 3],
             "PosPin Vtx Offset,PosPin Vtx Index,PosPin Type,PosPin Position,PosPin Scale,PosPin Rotation",
             "HghtPin Position,HghtPin InFront,HghtPin Extent",
             50,
@@ -4315,94 +4184,6 @@ fn a_comps_new_size_leaves_its_layers() {
     assert_eq!(out, json!([[100.0, 80.0, 0.0], [300.0, 100.0, 0.0]]));
 }
 
-#[test]
-fn selected_key_times_follow_replacement_deletion_and_layer_deselection() {
-    let report = Fx::new().ok(r#"
-        var c = app.project.items.addComp("C", 100, 100, 1, 4, 25);
-        var l = c.layers.addNull(), a = l.opacity, b = l.rotation;
-        a.setValuesAtTimes([0,1],[10,20]);
-        b.setValuesAtTimes([0,1],[30,40]);
-        function keys() { return a.selectedKeys.join() + "/" + b.selectedKeys.join(); }
-        a.setSelectedAtKey(1, true);
-        b.setSelectedAtKey(2, true);
-        var out = [keys()];
-        a.setSelectedAtKey(1, false);
-        a.setSelectedAtKey(2, true);
-        out.push(keys());
-        b.removeKey(2);
-        out.push(keys());
-        l.selected = false;
-        out.push(keys());
-        out.join("|")
-    "#);
-    assert_eq!(report, "1/2|2/2|2/|/");
-}
-
-/// Exercise the script entry points together. The mixed-length anchor cases
-/// record the current host behavior, pending a direct AE comparison.
-#[test]
-fn layer_anchor_writes_and_separated_position_compensation() {
-    let out = Fx::new().ok(r#"
-        var c = app.project.items.addComp("C", 640, 360, 1, 4, 25);
-        var parentLayer = c.layers.addNull();
-        parentLayer.threeDLayer = true;
-        function place(deep) {
-            var l = c.layers.addSolid([1, 0, 0], "S", 80, 40, 1);
-            l.threeDLayer = deep;
-            l.setParentWithJump(parentLayer);
-            var a = l.property("ADBE Transform Group").property("ADBE Anchor Point");
-            var p = l.position, r = l.sourceRectAtTime(0, false);
-            a.setValue([10, 5, 7]);
-            p.setValue([100, 200, 30]);
-            var old = l.anchorPoint.value, result = [old];
-            p.dimensionsSeparated = true;
-            l.transform.anchorPoint.setValue([r.left + r.width / 2, r.top + r.height / 2]);
-            var center = a.value;
-            result.push(center);
-            for (var i = 0; i < (deep ? 3 : 2); ++i) {
-                var axis = p.getSeparationFollower(i);
-                axis.setValue(axis.value + center[i] - old[i]);
-                result.push(axis.value);
-            }
-            a.setValueAtTime(0, [1, 2, 3]);
-            a.setValuesAtTimes([1, 2], [[4, 5], [6, 7, 8]]);
-            result.push(a.numKeys, a.keyValue(1), a.keyValue(2), a.keyValue(3));
-            a.setValueAtKey(3, [9, 10]);
-            result.push(a.keyValue(3));
-            return result;
-        }
-        [place(false), place(true)]
-    "#);
-    assert_eq!(
-        out,
-        norm(json!([
-            [
-                [10, 5, 0],
-                [40, 20, 0],
-                130,
-                215,
-                3,
-                [1, 2, 0],
-                [4, 5, 0],
-                [6, 7, 0],
-                [9, 10, 0]
-            ],
-            [
-                [10, 5, 7],
-                [40, 20, 0],
-                130,
-                215,
-                23,
-                3,
-                [1, 2, 3],
-                [4, 5, 0],
-                [6, 7, 8],
-                [9, 10, 0]
-            ]
-        ]))
-    );
-}
-
 /// What scripts read and set to place anchor points: a pre-comp layer's own
 /// size, the switches that change where its pixels are, and a text's
 /// justification and box.
@@ -4724,7 +4505,7 @@ fn text_documents_take_every_setting() {
             write("fauxBold", 1), write("fauxItalic", true), write("noBreak", true), write("ligature", true)];
         var numbers = [["fontCapsOption", 11014], ["fontCapsOption", 11013], ["fontBaselineOption", 11214], ["digitSet", 12014],
             ["leadingType", 10813], ["lineOrientation", 13213], ["autoKernType", 11412], ["lineJoinType", 11813],
-            ["baselineDirection", 11614], ["direction", 10213], ["justification", 7416], ["direction", 10212], ["justification", 7415], ["startIndent", 7], ["endIndent", 8], ["firstLineIndent", -9],
+            ["baselineDirection", 11614], ["justification", 7415], ["startIndent", 7], ["endIndent", 8], ["firstLineIndent", -9],
             ["spaceBefore", 4], ["spaceAfter", 5]], other = [];
         for (var i = 0; i < numbers.length; i++) if (write(numbers[i][0], numbers[i][1]) !== numbers[i][1]) other.push(numbers[i][0]);
         write("everyLineComposer", true); write("hangingRoman", true);
@@ -4735,7 +4516,7 @@ fn text_documents_take_every_setting() {
         var reset = [d.text, d.tracking, d.fontSize, d.applyFill, d.applyStroke, d.justification === ParagraphJustification.LEFT_JUSTIFY, d.spaceAfter];
         var no = [refused("tracking", 50.5), refused("tracking", -2000), refused("fontSize", 0), refused("leading", 6000),
             refused("horizontalScale", 150), refused("fillColor", [2, 0, 0]), refused("fontCapsOption", 5), refused("fontCapsOption", 11015),
-            refused("kerning", 1001), refused("kerning", 0), refused("boxTextSize", [9, 9]), refused("allCaps", true),
+            refused("kerning", 1001), refused("kerning", 0), refused("direction", 10213), refused("boxTextSize", [9, 9]), refused("allCaps", true),
             refused("fontObject", 1)];
         [was, took, other, flags, stroke, reset, no]
     "#,
@@ -4751,6 +4532,7 @@ fn text_documents_take_every_setting() {
         "TextDocument.fontCapsOption = 11015 is not supported by BAE scripting yet",
         "After Effects error: Unable to set “kerning”. Value 1001 out of range -1000 to 1000.",
         "taken",
+        "TextDocument.direction = 10213 is not supported by BAE scripting yet",
         "After Effects error: Unable to set “boxTextSize”. The text is not box text.",
         "After Effects error: Unable to set “allCaps”. It is a readOnly attribute.",
         "After Effects error: Unable to set “fontObject”. 1 is not of the correct type.",

@@ -24,7 +24,6 @@ pub(crate) struct Ghost {
     pub grab: Pos2,
     /// Items dragged (one outline each, up to four).
     pub count: usize,
-    timeline: Option<Rect>,
 }
 
 impl Ghost {
@@ -52,7 +51,6 @@ impl Ghost {
             name,
             grab,
             count: count.max(1),
-            timeline: None,
         }
     }
 }
@@ -85,21 +83,6 @@ pub(crate) fn source<P: Any + Send + Sync>(
         let ghost = ghost();
         resp.ctx.data_mut(|d| d.insert_temp(ghost_id(), ghost));
     }
-}
-
-/// A key moves in its own graph, and can be copied to a preset outside it.
-pub(crate) fn keys(ui: &Ui, key: bae_motion::KeyRef, grab: Pos2, count: usize) {
-    let ctx = ui.ctx();
-    ctx.add_plugin(Feedback);
-    egui::DragAndDrop::set_payload(ctx, key);
-    let ghost = Ghost {
-        icon: Rect::from_center_size(grab, vec2(10.0, 10.0)),
-        name: Rect::from_center_size(grab + vec2(30.0, 0.0), vec2(46.0, 10.0)),
-        count,
-        grab,
-        timeline: Some(ui.clip_rect()),
-    };
-    ctx.data_mut(|d| d.insert_temp(ghost_id(), ghost));
 }
 
 fn outside_id() -> Id {
@@ -167,13 +150,6 @@ impl egui::Plugin for Feedback {
             return;
         }
         let accepted = ctx.data(|d| d.get_temp::<bool>(accepted_id())) == Some(true);
-        if !accepted
-            && ghost
-                .timeline
-                .is_some_and(|r| ctx.pointer_latest_pos().is_some_and(|p| r.contains(p)))
-        {
-            return;
-        }
         ui.output_mut(|o| {
             o.cursor_icon = if accepted {
                 CursorIcon::Copy

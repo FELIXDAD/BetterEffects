@@ -110,11 +110,23 @@ name = "wants_scene"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "polls_abort"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "declares_directx"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "asks_for_suites"
 crate-type = ["cdylib"]
 
 [[example]]
 name = "opens_windows"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "window_answers"
 crate-type = ["cdylib"]
 
 [[example]]
@@ -137,6 +149,10 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "stays"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "monitor_answers"
 crate-type = ["cdylib"]
 
 [[example]]

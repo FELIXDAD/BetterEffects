@@ -200,6 +200,8 @@ pub(super) fn ui(def: &ae::PF_ParamDef) -> ParamUi {
         }
     };
     ParamUi {
+        size: (def.ui_flags & (ae::PF_PUI_TOPIC | ae::PF_PUI_CONTROL) as i32 != 0)
+            .then_some([def.ui_width, def.ui_height]),
         name: c_text(&def.name_do_not_use_directly),
         disabled: def.ui_flags & ae::PF_PUI_DISABLED as i32 != 0,
         hidden: def.ui_flags & ae::PF_PUI_INVISIBLE as i32 != 0,
@@ -277,6 +279,11 @@ pub(crate) fn set_stream(call: &mut Call, i: usize, v: &ae::AEGP_StreamVal2) -> 
 }
 
 fn restore(def: &mut ae::PF_ParamDef, u: &ParamUi, strings: &mut Vec<CString>) {
+    if let Some(size) = u.size
+        && def.ui_flags & (ae::PF_PUI_TOPIC | ae::PF_PUI_CONTROL) as i32 != 0
+    {
+        [def.ui_width, def.ui_height] = size;
+    }
     for (flag, set) in [
         (ae::PF_PUI_DISABLED, u.disabled),
         (ae::PF_PUI_INVISIBLE, u.hidden),
@@ -457,6 +464,11 @@ impl Module {
             if i == 0 || def.param_type == ae::PF_Param_LAYER {
                 def.u.ld.data = std::ptr::null_mut();
             }
+            if def.param_type == ae::PF_Param_ARBITRARY_DATA
+                && let Some(handle) = self.for_edit(i, def)
+            {
+                frame.arbitrary.push((i, handle));
+            }
             if let Some(u) = dialog.controls.get(&(i as u32)) {
                 restore(def, u, &mut call.strings);
             }
@@ -538,6 +550,7 @@ impl Module {
             .collect();
         let mut result = DialogResult::default();
         let mut rerender = false;
+        let interaction = events::During::begin();
         if let Some((cmd, name, mut extra)) = command {
             let extra = match cmd {
                 ae::PF_Cmd_DO_DIALOG => std::ptr::null_mut(),
@@ -594,6 +607,7 @@ impl Module {
             result.values.retain(|(i, _)| streamed.contains(i));
         }
         self.update_params_ui(&mut data, &mut list)?;
+        result.info = interaction.take_info();
         result.controls = Self::changed_controls(call, &before);
         Ok(result)
     }
@@ -636,11 +650,18 @@ impl Module {
     /// The values the plug-in changed.
     pub(super) fn edited(&self, call: &Call, rerender: bool) -> Result<Vec<(u32, Value)>, Error> {
         let mut values = Vec::new();
-        for (i, def) in call.frame.as_ref().unwrap().defs.iter().enumerate().skip(1) {
+        let frame = call.frame.as_ref().unwrap();
+        for (i, def) in frame.defs.iter().enumerate().skip(1) {
             // SAFETY: after setup this union holds the change flags.
             if unsafe { def.uu.change_flags } & ae::PF_ChangeFlag_CHANGED_VALUE as i32 != 0
                 && let Some(value) = self.edited_value(i, def)?
             {
+                if def.param_type == ae::PF_Param_ARBITRARY_DATA
+                    && let Value::Bytes(bytes) = &value
+                    && self.unchanged_arbitrary(frame, i, bytes)
+                {
+                    continue;
+                }
                 values.push((i as u32, value));
             } else if rerender
                 && def.param_type == ae::PF_Param_ARBITRARY_DATA
@@ -873,6 +894,68 @@ pub(super) mod tests {
         0
     }
 
+    #[test]
+    fn an_effect_writes_info_during_a_preset_change_and_update() {
+        unsafe extern "C" fn entry(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            params: ae::PF_ParamList,
+            layer: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the command supplies the list and the host's suite table.
+            unsafe {
+                let result = presets(cmd, input, output, params, layer, extra);
+                let changed = cmd as u32 == ae::PF_Cmd_USER_CHANGED_PARAM as u32;
+                let update = cmd as u32 == ae::PF_Cmd_UPDATE_PARAMS_UI as u32;
+                if changed || update {
+                    let app: &ae::PF_AdvAppSuite2 =
+                        events::tests::suite(&*input, ae::kPFAdvAppSuite, 2);
+                    let choice = (**params.add(1)).u.pd.value;
+                    let (a, b, c) = (c"One".as_ptr(), c"Two".as_ptr(), c"Three".as_ptr());
+                    if changed {
+                        app.PF_InfoDrawColor.unwrap()(ae::PF_Pixel {
+                            red: 12,
+                            green: 24,
+                            blue: 36,
+                            alpha: 255,
+                        });
+                        app.PF_InfoDrawText.unwrap()(a, b);
+                    } else if choice == 2 {
+                        app.PF_InfoDrawText3Plus.unwrap()(a, b, a, c, b);
+                        app.PF_AppendInfoText.unwrap()(c"!".as_ptr());
+                    } else if (**params.add(2)).u.fs_d.value == 1.0 {
+                        app.PF_InfoDrawText3.unwrap()(a, b, c);
+                    }
+                }
+                result
+            }
+        }
+        let module = set_up("Info", entry);
+        let ask = |action, choice, slider| {
+            let values = vec![
+                ParamValue::Choice(choice),
+                ParamValue::Float(slider),
+                ParamValue::Float(0.0),
+            ];
+            module
+                .answer(dialog(action, values), Asks::none())
+                .unwrap()
+                .info
+        };
+        let one = ask(DialogAction::Changed(1), 1, 0.0).unwrap();
+        assert_eq!(one.lines, ["One", "Two"]);
+        assert_eq!(one.color, Some([12, 24, 36, 255]));
+        let two = ask(DialogAction::Changed(1), 2, 0.0).unwrap();
+        assert_eq!(two.lines, ["One", "One Two", "Two Three!"]);
+        assert_eq!(two.color, one.color);
+        let updated = ask(DialogAction::Update, 1, 1.0).unwrap();
+        assert_eq!(updated.lines, ["One", "Two", "Three"]);
+        assert_eq!(updated.color, None);
+        assert_eq!(ask(DialogAction::Update, 1, 0.0), None);
+    }
+
     /// The plug-in hears that its menu changed, and answers with the slider the
     /// preset sets and what it shows now; asked only for that, it says nothing
     /// about values. A parameter it does not watch is no question.
@@ -996,11 +1079,77 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_group_can_request_its_drawing_area_during_the_first_update() {
+        unsafe extern "C" fn entry(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            params: ae::PF_ParamList,
+            _: *mut ae::PF_LayerDef,
+            _: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the test host supplies a definition for each command.
+            unsafe {
+                let (i, o) = (&*input, &mut *output);
+                match cmd as u32 {
+                    c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                        o.out_flags =
+                            (ae::PF_OutFlag_CUSTOM_UI | ae::PF_OutFlag_SEND_UPDATE_PARAMS_UI) as _;
+                    }
+                    c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
+                        let add = i.inter.add_param.unwrap();
+                        let mut group: ae::PF_ParamDef = std::mem::zeroed();
+                        group.param_type = ae::PF_Param_GROUP_START;
+                        group.ui_flags = ae::PF_PUI_TOPIC as _;
+                        add(i.effect_ref, -1, &mut group);
+                        let mut end: ae::PF_ParamDef = std::mem::zeroed();
+                        end.param_type = ae::PF_Param_GROUP_END;
+                        add(i.effect_ref, -1, &mut end);
+                        o.num_params = 3;
+                    }
+                    c if c == ae::PF_Cmd_UPDATE_PARAMS_UI as u32 => {
+                        let suite: &ae::PF_ParamUtilsSuite3 = events::tests::suite(
+                            i,
+                            ae::kPFParamUtilsSuite,
+                            ae::kPFParamUtilsSuiteVersion3 as _,
+                        );
+                        let mut group = **params.add(1);
+                        if group.ui_height == 0 {
+                            (group.ui_width, group.ui_height) = (160, 40);
+                            return suite.PF_UpdateParamUI.unwrap()(i.effect_ref, 1, &group);
+                        }
+                        assert_eq!((group.ui_width, group.ui_height), (160, 40));
+                    }
+                    _ => {}
+                }
+            }
+            0
+        }
+        let module = set_up("PresetGroup", entry);
+        let mut ask = dialog(
+            DialogAction::Update,
+            vec![ParamValue::None, ParamValue::None],
+        );
+        let first = module.answer(ask.clone(), Asks::none()).unwrap();
+        assert_eq!(first.controls.len(), 1);
+        let bytes = serde_json::to_vec(&first.controls).unwrap();
+        ask.controls = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            module
+                .answer(ask, Asks::none())
+                .unwrap()
+                .controls
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn dialog_owns_menu_text_and_restores_ui_flags() {
         // SAFETY: zeroed definition, initialized as a popup below.
         let mut param: ae::PF_ParamDef = unsafe { std::mem::zeroed() };
         param.param_type = ae::PF_Param_POPUP;
         let original = ParamUi {
+            size: None,
             name: "Style".into(),
             disabled: true,
             hidden: false,

@@ -386,7 +386,6 @@ pub static HIDDEN: &[Pref] = &[
         "The Performance Level Was Asked For",
         false,
     ),
-    text(crate::keys::AE_VERSION, "After Effects Version", ""),
     // BAE: the folders added on the page Plug-in & Script Folders, one on each line.
     text(crate::keys::ADDED_FOLDERS, "Added Folders", ""),
 ];

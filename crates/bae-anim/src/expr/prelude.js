@@ -1507,7 +1507,7 @@ function __puppetGroup(c, l, effect, info) {
     return __aeGroup(m.name, index, [
       ["", "Mesh", "\u7f51\u683c", "ADBE FreePin3 Mesh", function () { return __aeGroup("Mesh", 1, []); }],
       ["triangles", "Triangles", "\u4e09\u89d2\u5f62", "ADBE FreePin3 Mesh Tri Count",
-        info.legacy && (info.hasCount ? number("param:0008") : function () { return __fixed(Math.round(35 * number("param:0005")().value)); })],
+        info.legacy && function () { return __fixed(Math.round(35 * number("param:0005")().value)); }],
       ["density", "Density", "\u5bc6\u5ea6", "ADBE FreePin3 Mesh Tri Density", !info.legacy && number("param:0005")],
       ["expansion", "Expansion", "\u6269\u5c55", "ADBE FreePin3 Mesh Expansion", number("param:0004")],
       ["deform", "Deform", "\u53d8\u5f62", "ADBE FreePin3 PosPins", pins("Deform", "deform")],

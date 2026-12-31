@@ -1044,17 +1044,6 @@ impl Connection {
         &self.link_notes
     }
 
-    /// Folder links do not exchange periodic Hello messages. After retrying
-    /// a failed append, only clear its warning once the worker has finished
-    /// writing and we have seen the notes it published before draining.
-    pub fn folder_writes_finished(&self) -> bool {
-        matches!(self.target, Target::Folder(_))
-            && self.access == Access::Write
-            && !self.unsynced
-            && matches!(&self.phase, Phase::Linked { transport, since: Some(_), .. }
-                if transport.backlog() == 0 && transport.notes_seq() == self.notes_seen)
-    }
-
     /// Copy the current link's notes if they changed.
     fn take_notes(&mut self) {
         let fresh = match &self.phase {

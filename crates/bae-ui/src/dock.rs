@@ -17,7 +17,6 @@
 //! with the pointer. The serializable part of the dock is [`Layout`], which
 //! is what workspaces save and restore.
 
-pub mod gesture;
 mod native_drag;
 mod zones;
 

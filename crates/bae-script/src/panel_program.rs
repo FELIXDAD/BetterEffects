@@ -11,7 +11,7 @@ type Stamp = Option<(SystemTime, u64)>;
 type Code = Arc<Result<Vec<u8>, String>>;
 
 pub struct PanelProgram {
-    pub(crate) path: PathBuf,
+    path: PathBuf,
     code: Mutex<Option<(Stamp, Code)>>,
     compiling: AtomicBool,
 }

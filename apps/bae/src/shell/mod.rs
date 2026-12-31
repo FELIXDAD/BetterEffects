@@ -69,8 +69,6 @@ mod win_menu_colors;
 #[cfg(windows)]
 mod win_save;
 #[cfg(windows)]
-pub(crate) use win_save::preset_shortcut;
-#[cfg(windows)]
 mod win_stuck;
 mod window_state;
 
@@ -643,6 +641,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             let _ = proxy.lock().unwrap().send_event(UserEvent::Sync);
         });
         document.set_restore_wake(wake.clone());
+        if let (Some(queue), Some(dirs)) =
+            (app.resource::<bae_ui_motion::SharedRenderQueue>(), &dirs)
+        {
+            document.bind_queue(queue.clone(), &dirs.state, wake.clone());
+        }
         // Saving goes on while the user does ([`Shell::poll_save`]).
         if global.smoke_test.is_none() {
             document.save_on_worker(wake.clone());
@@ -792,14 +795,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         }
     });
     if let Some(folders) = folders.clone() {
-        let refresh_presets = bae_ui_motion::presets_changed(app.resources());
         prefs.subscribe(move |p| {
             let now = crate::folders::added(p);
-            let changed = bae_aex::prefer_ae(p.str(bae_prefs::keys::AE_VERSION));
-            if changed {
-                refresh_presets();
-            }
-            if changed || now != bae_aex::added_folders() {
+            if now != bae_aex::added_folders() {
                 folders.search(now);
             }
         });
@@ -1655,14 +1653,15 @@ impl Shell {
             bae_ui::settings::ACTION => self
                 .workspace
                 .show_settings(inv.params.get("page").and_then(|p| p.as_str())),
-            crate::plugin_failures::MANAGE => {
-                self.set_notice(String::new());
-                self.show_startup_choices();
-            }
             crate::plugin_failures::SHOW => {
                 self.set_notice(String::new());
                 if let Some(alert) = self.plugin_failures.take_alert() {
                     self.workspace.alert(PendingAlert::new(alert));
+                }
+            }
+            crate::plugin_waits::CANCEL => {
+                if let Some(id) = inv.params.get("task").and_then(|p| p.as_u64()) {
+                    bae_aex::windows::cancel(id);
                 }
             }
             crate::plugin_waits::SHOW => {
@@ -3205,18 +3204,9 @@ impl Shell {
         let draft = self.workspace.settings_draft();
         let changed = match request {
             LIST => None,
-            crate::plugin_failures::MANAGE => {
-                self.show_startup_choices();
-                return true;
-            }
             AGAIN => {
-                self.folders_tried = self.workspace.preferences_open();
-                let added = if self.folders_tried {
-                    folders::added(draft)
-                } else {
-                    folders::added(&self.prefs.current())
-                };
-                searcher.search(added);
+                searcher.search(folders::added(draft));
+                self.folders_tried = true;
                 return true;
             }
             OPEN => {
@@ -3389,12 +3379,6 @@ impl Shell {
         self.request_redraw();
     }
 
-    fn show_startup_choices(&mut self) {
-        if let Some(startup) = self.app.resource::<Arc<bae_aex::startup::Startup>>() {
-            self.workspace.plugin_choices = Some(crate::plugin_failures::Choices::new(startup));
-        }
-    }
-
     /// Plugin problems (a plugin failed to load, crashed or was disabled) in
     /// the status bar; the latest wins. All that failed to load share a line.
     fn show_plugin_notices(&mut self) {
@@ -3409,17 +3393,8 @@ impl Shell {
         {
             market.read_again();
         }
-        let ordinary = self.plugin_failures.collect(&mut notices);
-        let count = self
-            .app
-            .resource::<Arc<bae_aex::startup::Startup>>()
-            .map_or(0, |s| s.take_new_count());
-        if count > 0 || ordinary {
-            let (text, action) = if count > 0 {
-                crate::plugin_failures::PluginFailures::line(count, crate::plugin_failures::MANAGE)
-            } else {
-                self.plugin_failures.notice()
-            };
+        if self.plugin_failures.collect(&mut notices) {
+            let (text, action) = self.plugin_failures.notice();
             self.set_notice(text);
             if let Some(view) = &mut self.view {
                 view.status.notice_action = Some(action);
@@ -3439,7 +3414,16 @@ impl Shell {
             .dismissed_plugin_waits
             .first(&waiting)
             .map(crate::plugin_waits::notice_with_dismiss);
-        if view.status.say_waiting(waits) {
+        if waits.is_none()
+            && let Some(task) = bae_aex::windows::work()
+        {
+            if view.status.is_free() {
+                crate::plugin_waits::progress(&mut view.status, task);
+            } else {
+                view.egui_ctx
+                    .request_repaint_after(Duration::from_millis(250));
+            }
+        } else if view.status.say_waiting(waits) {
             // (When the other notice goes nothing else may have BAE draw again.)
             (view.egui_ctx).request_repaint_after(Duration::from_millis(250));
         }
@@ -3923,6 +3907,7 @@ impl Shell {
                 hash.finish()
             };
             bae_aex::stay::tell(owner, front, facts.as_ref(), stamp, selected);
+            bae_ui_motion::plugin_menus::check_usage(self.document.stage());
             #[cfg(windows)]
             win_stuck::look_after_those_that_stay(owner);
             if bae_aex::stay::take_menu_change() {
@@ -3994,19 +3979,10 @@ impl Shell {
         for (panel, loaded, message) in self.cep.take(posted.unwrap_or_default()) {
             match message {
                 Message::Eval { id, script } => {
-                    let result = self.cep_eval(event_loop, &panel, &loaded, id, &script);
+                    let result = self.cep_eval(event_loop, &panel, &loaded, &script);
                     if id != 0 {
-                        let reply = if tracing::enabled!(target: "bae_cep_calls", tracing::Level::DEBUG)
-                        {
-                            bridge::traced_reply(id, &result)
-                        } else {
-                            bridge::reply(id, &result)
-                        };
-                        self.cep.run(&panel, &reply);
+                        self.cep.run(&panel, &bridge::reply(id, &result));
                     }
-                }
-                Message::Callback { id, found, threw } => {
-                    tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(), id, found, threw, "CEP callback");
                 }
                 Message::Event { event } => self.dispatch_cep_event(&extensions, event),
                 Message::Stored { items } => {
@@ -4015,20 +3991,14 @@ impl Shell {
                     }
                     self.cep.open_page(&panel);
                 }
-                Message::Open { extension, .. } => {
-                    let target = extensions.by_id(&extension);
-                    tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(),
-                        found = target.is_some(), background = target.is_some_and(|t| t.is_background()),
-                        "CEP requestOpenExtension");
-                    match target {
-                        Some(loaded) if loaded.is_background() => self.cep.start(loaded.clone()),
-                        Some(loaded) => self.pending.push(Invocation::with_params(
-                            crate::cep::open_action(&loaded.extension),
-                            crate::cep::open_params(&loaded.key, &loaded.extension),
-                        )),
-                        None => {}
-                    }
-                }
+                Message::Open { extension, .. } => match extensions.by_id(&extension) {
+                    Some(loaded) if loaded.is_background() => self.cep.start(loaded.clone()),
+                    Some(loaded) => self.pending.push(Invocation::with_params(
+                        crate::cep::open_action(&loaded.extension),
+                        crate::cep::open_params(&loaded.key, &loaded.extension),
+                    )),
+                    None => {}
+                },
                 Message::Close => {
                     if self.cep_frame().modal_panel().as_ref() == Some(&panel) {
                         self.cep_frame().close_modal();
@@ -4146,11 +4116,8 @@ impl Shell {
         event_loop: &ActiveEventLoop,
         panel: &bae_ui::PanelId,
         loaded: &crate::cep::Loaded,
-        id: u64,
         code: &str,
     ) -> String {
-        // BAE_LOG=info,bae_cep_calls=debug. No script, result or exception text.
-        tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(), id, "CEP eval started");
         let session = self.cep_session(event_loop, panel, loaded);
         let params = serde_json::json!({
             "session": session,
@@ -4165,21 +4132,6 @@ impl Shell {
                 menu.set_undo_state(self.document.undo_state());
             }
             self.request_redraw();
-        }
-        if tracing::enabled!(target: "bae_cep_calls", tracing::Level::DEBUG) {
-            let outcome = match &report {
-                Err(_) => "host error",
-                Ok(r) if r.error.is_some() => "script error",
-                Ok(r) if r.error_at.is_some() => "caught",
-                Ok(_) => "returned",
-            };
-            let property_type = report.as_ref().is_ok_and(|r| {
-                r.error
-                    .iter()
-                    .chain(&r.error_at)
-                    .any(|s| s.contains("propertyType"))
-            });
-            tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(), id, outcome, property_type, changed, "CEP eval finished");
         }
         match report.ok() {
             Some(report) if report.error.is_none() => {
@@ -4341,7 +4293,7 @@ impl Shell {
                 {
                     let changed = report.changed_footage.clone();
                     bae_ui_motion::check_opened_footage(self.app.resources(), changed);
-                    shared.ae_project_opened(report, self.app.resources());
+                    shared.ae_project_opened(report);
                 }
             }
             Err(error) => {
@@ -4754,15 +4706,6 @@ impl Shell {
             .viewports
             .insert(egui::ViewportId::ROOT, view.viewport_info.clone());
         let native_floating = view.native;
-        let watching = bae_ui::dock::gesture::watching(&view.egui_ctx);
-        let pointer = (watching || (native_floating && bae_ui::dock::dragging(&view.egui_ctx)))
-            .then(|| floating::os_pointer(&view.window, view.egui_ctx.zoom_factor()))
-            .flatten();
-        if watching
-            && bae_ui::dock::gesture::sample(&view.egui_ctx, pointer, self.pressed_in.is_some())
-        {
-            self.pressed_in = None;
-        }
         if native_floating {
             carry_drag(view, &self.floats, self.pressed_in, &mut input);
             let mut floats = self.floats.borrow_mut();
@@ -4771,6 +4714,9 @@ impl Shell {
             drop(floats);
             // A panel being dragged between windows: where the pointer is on
             // the screen (the window it started in may not hear it).
+            let pointer = bae_ui::dock::dragging(&view.egui_ctx)
+                .then(|| floating::os_pointer(&view.window, view.egui_ctx.zoom_factor()))
+                .flatten();
             bae_ui::dock::set_pointer(&view.egui_ctx, pointer);
             bae_ui::dock::set_screens(
                 &view.egui_ctx,
@@ -4834,7 +4780,7 @@ impl Shell {
         if let Some(frame) = &cep_frame {
             frame.begin();
         }
-        let mut output = view.egui_ctx.run_ui(input, |ui| {
+        let output = view.egui_ctx.run_ui(input, |ui| {
             invocations = workspace.ui(ui, status, document, resources);
             // A project dropped where no panel took it opens (#866).
             if let Some(path) = bae_ui_motion::import::untaken_project_drop(ui.ctx()) {
@@ -4860,17 +4806,11 @@ impl Shell {
             tracing::info!("{told}");
         }
         // The floating windows' passes (run inside the main one).
-        let (mut float_passes, float_textures) = {
+        let (float_passes, float_textures) = {
             let mut floats = self.floats.borrow_mut();
             invocations.extend(open_files_invocation(&floats.take_dropped()));
             (floats.take_drawn(), floats.take_deltas())
         };
-        if native_floating && let Some(line) = bae_ui::dock::gesture::Guide::take(&view.egui_ctx) {
-            line.append(&view.egui_ctx, egui::ViewportId::ROOT, &mut output.shapes);
-            for pass in &mut float_passes {
-                line.append(&view.egui_ctx, pass.id, &mut pass.shapes);
-            }
-        }
         self.native_menus
             .extend(bae_ui::native_menu::take_requests(&view.egui_ctx));
         #[cfg(target_os = "macos")]
@@ -5601,31 +5541,14 @@ fn feed_event(
     }
     // Windows says nothing of a pointer that stays where it is while a dialog that has closed
     // (answered with a key) held up the window: the window forgot it, and its next click.
-    let at_click = || {
-        #[cfg(windows)]
-        if let WindowEvent::MouseInput {
-            button: winit::event::MouseButton::Left,
-            state,
-            ..
-        } = event
-            && let Some(hwnd) = dialogs::hwnd(window)
-            && let Some([x, y]) = win_keys::take_button(hwnd.0 as usize, state.is_pressed())
-        {
-            return Some(winit::dpi::PhysicalPosition::new(
-                f64::from(x),
-                f64::from(y),
-            ));
-        }
-        let at = pointer_over(window)? * window.scale_factor() as f32;
-        Some(winit::dpi::PhysicalPosition::new(at.x.into(), at.y.into()))
-    };
     if let WindowEvent::MouseInput { device_id, .. } = event
         && !state.is_pointer_in_window()
-        && let Some(position) = at_click()
+        && let Some(at) = pointer_over(window)
     {
+        let at = at * window.scale_factor() as f32;
         let moved = WindowEvent::CursorMoved {
             device_id: *device_id,
-            position,
+            position: winit::dpi::PhysicalPosition::new(at.x.into(), at.y.into()),
         };
         let _ = state.on_window_event(window, &moved);
     }
@@ -6093,17 +6016,10 @@ impl ApplicationHandler<UserEvent> for Shell {
         let Some(view) = self.view.as_mut() else {
             return;
         };
-        if let WindowEvent::MouseInput {
-            state,
-            button: winit::event::MouseButton::Left,
-            ..
-        } = &event
+        if view.native
+            && let WindowEvent::MouseInput { state, .. } = &event
         {
             self.pressed_in = state.is_pressed().then_some(id);
-        } else if matches!(event, WindowEvent::Focused(false)) && self.pressed_in == Some(id) {
-            // Clear before carry_drag can synthesize a drop in a different window.
-            egui::DragAndDrop::clear_payload(&view.egui_ctx);
-            self.pressed_in = None;
         }
         #[cfg(any(windows, target_os = "macos"))]
         if let WindowEvent::MouseInput {
@@ -6234,18 +6150,12 @@ impl ApplicationHandler<UserEvent> for Shell {
                     menu.set_recent(paths);
                 }
             }
-            UserEvent::CacheVolume { dir, mut free } => {
+            UserEvent::CacheVolume { dir, free } => {
                 if self
                     .app
                     .resource::<AppDirs>()
                     .is_some_and(|d| self.prefs.current().preview_cache_dir(&d.cache) == dir)
                 {
-                    if let Some(cache) = self
-                        .app
-                        .resource::<Arc<bae_ui_motion::disk_frames::DiskFrames>>()
-                    {
-                        free = free.saturating_add(cache.stored_bytes());
-                    }
                     self.prefs.update_capacity(None, Some(free));
                 }
                 self.workspace.cache_free_space(&dir, free);
@@ -6551,7 +6461,11 @@ impl ApplicationHandler<UserEvent> for Shell {
             let at = turned.map_or(now, |t| t + Self::UNDRAWN);
             deadline = Some(deadline.map_or(at, |d| d.min(at)));
         }
-        for at in autosave_at.into_iter().chain(save_at) {
+        for at in autosave_at
+            .into_iter()
+            .chain(save_at)
+            .chain(self.document.queue_deadline())
+        {
             deadline = Some(deadline.map_or(at, |d| d.min(at)));
         }
         if let Some(at) = snapshot_at {

@@ -65,6 +65,8 @@ pub struct SceneLayer {
     pub three_d: bool,
     /// What it holds.
     pub kind: LayerKind,
+    /// The unprocessed source is a solid, independent of the masks and effects.
+    pub solid_source: bool,
     /// It is only heard.
     pub sound: bool,
     /// Layer pixels to comp pixels at the frame's time.
@@ -1268,8 +1270,7 @@ pub trait Effect: Send + Sync {
 
     /// Another number where the same settings make another picture than they did (an
     /// effect drawn another way): frames kept of that, also on disk, are not this
-    /// one's. Plug-ins include the file identity computed at load time.
-    /// A new application build invalidates all disk frames. Default: 0.
+    /// one's. Default: 0.
     fn variant(&self) -> u64 {
         0
     }
@@ -1942,18 +1943,6 @@ pub fn registered<T: ?Sized + Send + Sync + 'static>(
         all.get(bae_model::effect::whole_name(match_name, ids)?)
             .cloned()
     })
-}
-
-/// The file part of a plug-in's [`Effect::variant`]. Take it once, while
-/// loading the implementation, never while hashing a picture.
-pub fn file_variant(path: &std::path::Path) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let Ok(file) = std::fs::metadata(path) else {
-        return 0;
-    };
-    let mut stamp = std::collections::hash_map::DefaultHasher::new();
-    (file.len(), file.modified().ok()).hash(&mut stamp);
-    stamp.finish()
 }
 
 /// The id of effect `match_name` in the app registries

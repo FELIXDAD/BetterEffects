@@ -21,7 +21,6 @@ struct H {
     author: AuthorId,
     resources: Resources,
     ctx: egui::Context,
-    cursor: egui::CursorIcon,
     time: f64,
     width: f32,
     comp: PrimPath,
@@ -30,7 +29,6 @@ struct H {
     tessellate: bool,
     painted_text: Option<Vec<(String, Rect)>>,
     /// The lines painted down, if [`Self::painted_text`] is wanted.
-    painted_shapes: Vec<egui::epaint::ClippedShape>,
     painted_lines: Vec<(Rect, egui::Color32)>,
     /// The filled rectangles, likewise.
     painted_fills: Vec<(Rect, egui::Color32)>,
@@ -51,14 +49,12 @@ impl H {
             author: AuthorId::new("user:test").unwrap(),
             resources,
             ctx: bae_ui::testing::ctx_with_fonts(),
-            cursor: egui::CursorIcon::Default,
             time: 0.0,
             width: 1280.0,
             comp: PrimPath::new("/x").unwrap(),
             layer: PrimPath::new("/x").unwrap(),
             tessellate: false,
             painted_text: None,
-            painted_shapes: Vec::new(),
             painted_lines: Vec::new(),
             painted_fills: Vec::new(),
             painted_meshes: None,
@@ -134,7 +130,6 @@ impl H {
             cx.focused = true;
             tl.ui(ui, &mut cx);
         });
-        self.cursor = out.platform_output.cursor_icon;
         if let Some(text) = &mut self.painted_text {
             fn collect(shape: &egui::Shape, text: &mut Vec<(String, Rect)>) {
                 match shape {
@@ -155,7 +150,6 @@ impl H {
                     _ => {}
                 }
             }
-            self.painted_shapes.clone_from(&out.shapes);
             self.painted_lines.clear();
             (out.shapes.iter()).for_each(|s| down(&s.shape, &mut self.painted_lines));
             let fills = out.shapes.iter().filter_map(|s| match &s.shape {

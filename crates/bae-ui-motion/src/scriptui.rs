@@ -67,7 +67,7 @@ pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PanelFil
         menus.menu.unregister(&format!("menu.window.{id}"));
     }
     for (file, key) in files.iter().zip(&keys) {
-        if !menus.panels.contains(key) || !menus.windows.panel_uses(key, &file.path) {
+        if !menus.panels.contains(key) {
             let (panels, menu) = (&menus.panels, &menus.menu);
             register_panel(panels, menu, &menus.owner, &menus.windows, file);
         }

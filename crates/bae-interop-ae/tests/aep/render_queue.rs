@@ -70,6 +70,7 @@ fn fixture(ids: &[u32]) -> (Vec<u8>, Vec<u8>) {
         item.extend(chunk(b"LIST", &settings));
         let mut module = b"LOm ".to_vec();
         module.extend(chunk(b"xopt", b"\0\xffLRdr\0"));
+        module.extend(chunk(b"xopt", b"\0/private-output/sequence.mov\0"));
         // Even BAE's private error marker is just data in an output module.
         module.extend(chunk(b"xopt", b"!bae\0\0\0\x16cannot be written here"));
         module.extend(chunk(b"xopt", &id.to_be_bytes()));
@@ -122,6 +123,104 @@ fn unchanged_queue_survives_rewrite_patch_and_native_project() {
         let (older, _) = aep::for_older(&edited, aep::Older::V25).unwrap();
         assert_kept(&older, &queue);
         assert_kept(&aep::current(&older).unwrap(), &queue);
+    }
+}
+
+#[test]
+fn queue_paths_never_enter_a_snapshot_or_an_update() {
+    let (file, queue) = fixture(&[25, 13]);
+    let doc = aep::read_aep(&file, "queue.aep").unwrap();
+    let mut stage = Stage::new();
+    open_document_into(&doc, Path::new("queue.aep"), &mut stage, &NONE).unwrap();
+    let check_peer = |other: &Stage| {
+        let project = bae_model::PrimPath::new("/project").unwrap();
+        assert!(
+            other
+                .prim(&project)
+                .is_none_or(|p| p.value("ae:renderQueue").is_none()),
+            "queue bytes crossed the shared layer"
+        );
+        let visible = serde_json::to_string(&export::export(other, &Default::default())).unwrap();
+        assert!(!visible.contains("ae:renderQueue"));
+        assert!(!visible.contains("private-output"));
+    };
+    let layer = stage.sublayers().next().unwrap();
+    let snapshot = layer.export_snapshot().unwrap();
+    let copy = bae_model::Sublayer::from_snapshot(layer.id().clone(), &snapshot).unwrap();
+    check_peer(&Stage::from_sublayers(vec![copy]).unwrap());
+    let mut peer = Stage::new();
+    let updates = layer.export_updates(&Default::default()).unwrap();
+    peer.import_updates(layer.id(), &updates).unwrap();
+    check_peer(&peer);
+    // Saving on a background worker takes a local snapshot, not a peer's.
+    for local in [
+        stage.reading_copy(),
+        stage.snapshot_reader()().unwrap(),
+        stage.crash_reader()().unwrap(),
+    ] {
+        let restored = export::export(&local, &Default::default());
+        assert_kept(&aep::encode(&restored, &NONE).unwrap(), &queue);
+    }
+}
+
+#[test]
+fn original_queue_travels_in_the_manifest_and_old_shared_queues_migrate_on_save() {
+    use bae_model::{AuthorId, Op, PrimPath, PrimType, Specifier, project::AE_RENDER_QUEUE};
+
+    let (file, queue) = fixture(&[25, 13]);
+    let doc = aep::read_aep(&file, "queue.aep").unwrap();
+    for legacy in [false, true] {
+        let mut project = Project::new();
+        open_document_into(&doc, Path::new("queue.aep"), &mut project.stage, &NONE).unwrap();
+        let path = PrimPath::new("/project").unwrap();
+        if legacy {
+            project.stage.attach_ae_queue(None);
+            project
+                .stage
+                .transact(&AuthorId::system(), "Old project", |tx| {
+                    if tx.stage().prim(&path).is_none() {
+                        tx.apply(Op::CreatePrim {
+                            path: path.clone(),
+                            specifier: Specifier::Def,
+                            prim_type: Some(PrimType::PROJECT),
+                            index: None,
+                        })?;
+                    }
+                    tx.apply(Op::SetValue {
+                        path: path.clone(),
+                        attr: AE_RENDER_QUEUE.into(),
+                        value: Some(Value::Bytes(queue.clone().into())),
+                    })
+                })
+                .unwrap();
+        }
+        let here = tempfile::tempdir().unwrap();
+        let there = tempfile::tempdir().unwrap();
+        let single = here.path().join("queue.bae");
+        let folder = here.path().join("folder.bae");
+        let copy = there.path().join("copy.bae");
+        project.save_as(&single).unwrap();
+        project.save_as_folder(&folder).unwrap();
+        drop(project);
+        std::fs::copy(single, &copy).unwrap();
+        let file = std::fs::File::open(&copy).unwrap();
+        let mut zip = bae_model::project::project_zip(&file, &copy).unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_reader(zip.by_name("project.json").unwrap()).unwrap();
+        assert_eq!(
+            raw[AE_RENDER_QUEUE],
+            bae_model::base64_bytes::encode(&queue)
+        );
+        for path_on_disk in [&copy, &folder] {
+            let reopened = Project::open(path_on_disk).unwrap();
+            let shared = reopened
+                .stage
+                .prim(&path)
+                .is_some_and(|p| p.value(AE_RENDER_QUEUE).is_some());
+            assert_eq!(shared, legacy);
+            let restored = export::export(&reopened.stage, &Default::default());
+            assert_kept(&aep::encode(&restored, &NONE).unwrap(), &queue);
+        }
     }
 }
 

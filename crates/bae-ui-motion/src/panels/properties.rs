@@ -455,8 +455,8 @@ impl PropertiesPanel {
                     );
                 }
                 common::goto(ui, left + PROP_VALUE);
-                let current = common::shown_value(self.eval.get(stage), stage, session, first, attr, now);
-                let same_value = session.lock().preview_value(first, attr).is_some() || targets.iter().all(|t| {
+                let current = common::current_value(self.eval.get(stage), stage, first, attr, now);
+                let same_value = targets.iter().all(|t| {
                     query::sample_attr(stage, t, attr, query::to_key_time(stage, t, now))
                         == query::sample_attr(stage, first, attr, query::to_key_time(stage, first, now))
                 });
@@ -497,11 +497,11 @@ impl PropertiesPanel {
                             Some(Value::FloatList(s)) => s,
                             _ => Vec::new(),
                         };
-                        let g = crate::dialogs::gradient_editor::preview(cx, first).unwrap_or_else(|| GradientColors::parse(
+                        let g = GradientColors::parse(
                             &stops,
                             count(stage, first, "color_stops", 2),
                             count(stage, first, "opacity_stops", 0),
-                        ));
+                        );
                         paint_gradient(ui.painter(), r, &g);
                         common::Edit::None
                     }

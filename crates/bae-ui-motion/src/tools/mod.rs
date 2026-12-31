@@ -1116,7 +1116,6 @@ pub struct ToolOptions {
     pub puppet_show_mesh: bool,
     pub puppet_expansion: f64,
     pub puppet_density: f64,
-    pub puppet_triangles: f64,
     /// A new Overlap pin's In Front (percent) and Extent (pixels).
     pub puppet_in_front: f64,
     pub puppet_overlap_extent: f64,
@@ -1177,7 +1176,6 @@ impl Default for ToolOptions {
             puppet_show_mesh: false,
             puppet_expansion: 3.0,
             puppet_density: 10.0,
-            puppet_triangles: 50.0,
             puppet_in_front: 50.0,
             puppet_overlap_extent: 15.0,
             puppet_starch_amount: 0.3,
@@ -1674,8 +1672,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Expansion of intrinsic shape used for deformation",
         "用于变形的内在形状扩展",
     ),
-    ("Triangles:", "三角形："),
-    ("Target number of mesh triangles", "网格的目标三角形数量"),
     ("Target mesh triangle density", "目标网格三角形密度"),
     (
         "Show the underlying structure used by the Puppet tool",

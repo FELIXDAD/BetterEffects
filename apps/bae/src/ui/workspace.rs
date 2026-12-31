@@ -490,10 +490,9 @@ pub struct Workspace {
     /// Home's Recent list, read when Home opens.
     home_rows: Option<Vec<super::home::Row>>,
     /// The After Effects whose settings Home offers to import, once looked for.
-    ae_to_offer: Option<Option<super::home::Offer>>,
+    ae_to_offer: Option<Option<String>>,
     /// A project is open or being opened / imported: Home no longer shows.
     project_requested: bool,
-    pub(crate) plugin_choices: Option<crate::plugin_failures::Choices>,
     /// AE's Clear Disk Cache / Clear 3D Cache question before a purge.
     clear_cache: Option<super::clear_cache::ClearCache>,
     /// Import from After Effects.
@@ -597,7 +596,6 @@ impl Workspace {
             home_rows: None,
             ae_to_offer: None,
             project_requested: false,
-            plugin_choices: None,
             clear_cache: None,
             ae_import: None,
             ae_import_asked: false,
@@ -640,7 +638,6 @@ impl Workspace {
                     super::downloads::BUTTONS[1],
                     crate::folders::ADD,
                     crate::folders::AGAIN,
-                    crate::plugin_failures::MANAGE,
                 ])
                 .with_row_buttons(crate::folders::ROW_BUTTONS)
                 .without_buttons(&super::downloads::unused_buttons())
@@ -814,7 +811,6 @@ impl Workspace {
         self.home
             || !self.alerts.is_empty()
             || self.crash_repair.is_some()
-            || self.plugin_choices.is_some()
             || self.clear_cache.is_some()
             || self.ae_import.is_some()
             || self.workbench.modal_open(resources)
@@ -848,18 +844,9 @@ impl Workspace {
 
     /// The first alert, drawn before everything else so it takes Enter, Esc
     /// and the mnemonics first; what its chosen button runs.
-    fn show_alert(&mut self, ctx: &egui::Context, resources: &Resources) -> Option<Invocation> {
+    fn show_alert(&mut self, ctx: &egui::Context) -> Option<Invocation> {
         let pending = self.alerts.front()?;
-        let alert = &pending.alert;
-        let chosen =
-            bae_ui::dialog::alert_with_details(ctx, egui::Id::new("bae.alert"), alert, |ui| {
-                if alert.kind == bae_ui::dialog::AlertKind::Error
-                    && let Some(request) =
-                        bae_ui_motion::dialogs::logs::buttons(ui, &alert.message, None)
-                {
-                    request.run(ctx, resources);
-                }
-            })?;
+        let chosen = bae_ui::dialog::alert(ctx, egui::Id::new("bae.alert"), &pending.alert)?;
         let mut pending = self.alerts.pop_front()?;
         ctx.request_repaint();
         pending.then.get_mut(chosen).and_then(Option::take)
@@ -998,7 +985,7 @@ impl Workspace {
     /// Home offers to import from `ae` (tests: as if it were on this computer).
     #[cfg(test)]
     pub fn offer_ae(&mut self, ae: &str) {
-        self.ae_to_offer = Some(Some(super::home::Offer::One(ae.to_owned())));
+        self.ae_to_offer = Some(Some(ae.to_owned()));
     }
 
     /// Home does not offer the import from After Effects again.
@@ -1029,7 +1016,6 @@ impl Workspace {
             && bae_gpu::level::machine().is_some()
             && self.crash_repair.is_none()
             && self.alerts.is_empty()
-            && self.plugin_choices.is_none()
             && self.clear_cache.is_none()
             && self.ae_import.is_none()
             && !self.settings.is_open()
@@ -1109,7 +1095,6 @@ impl Workspace {
                     || self.settings.is_open()
                     || !self.alerts.is_empty()
                     || self.crash_repair.is_some()
-                    || self.plugin_choices.is_some()
                     || self.clear_cache.is_some()
                     || self.ae_import.is_some(),
             );
@@ -1193,7 +1178,7 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Vec<Invocation> {
-        let answered = self.show_alert(ui.ctx(), resources);
+        let answered = self.show_alert(ui.ctx());
         if self.settings.is_open()
             && let Some(updates) = &self.updates
         {
@@ -1388,7 +1373,6 @@ impl Workspace {
                 || self.settings.is_open()
                 || !self.alerts.is_empty()
                 || self.crash_repair.is_some()
-                || self.plugin_choices.is_some()
                 || self.clear_cache.is_some()
                 || self.ae_import.is_some(),
         );
@@ -1469,11 +1453,10 @@ impl Workspace {
                     true => Vec::new(),
                     false => bae_host::ae_prefs::on_this_computer(),
                 };
-                self.ae_to_offer =
-                    Some(home::versions(all.into_iter().map(|ae| ae.name).collect()));
+                self.ae_to_offer = Some(all.into_iter().next().map(|ae| ae.name));
             }
             let ae = self.ae_to_offer.iter().flatten().next().filter(|_| offer);
-            if let Some(choice) = home::show(ui.ctx(), area, rows, now, ae) {
+            if let Some(choice) = home::show(ui.ctx(), area, rows, now, ae.map(String::as_str)) {
                 let mut stays = false;
                 match choice {
                     Choice::ImportFromAe => self.ae_import_asked = true,
@@ -1512,14 +1495,6 @@ impl Workspace {
         self.show_ae_import(ui.ctx(), resources);
         // Over Preferences when a button there opened it: drawn first, it
         // takes Enter and Esc before the Preferences window sees them.
-        if let Some(choices) = &mut self.plugin_choices
-            && let Some(changed) = choices.show(ui.ctx())
-        {
-            self.plugin_choices = None;
-            if changed {
-                self.host_requests.push(crate::folders::AGAIN.to_owned());
-            }
-        }
         if let Some(dialog) = &mut self.clear_cache
             && let Some(ok) = dialog.show(ui.ctx(), resources)
         {

@@ -11,11 +11,11 @@ use std::fs::File;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{Reply, Request};
-use bae_aex_host::stay::{Now, Stays};
+use bae_aex_host::stay::{Now, QueueEvent, Stays};
 use bae_ipc::read_message;
 
 use crate::{aegp, general};
@@ -75,10 +75,71 @@ const PANEL: [i32; 2] = [420, 520];
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
 /// The commands the user chose that did not run yet.
 static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+static QUEUE: Mutex<Vec<Arc<QueueEvent>>> = Mutex::new(Vec::new());
+
+fn enqueue(queue: &mut Vec<Arc<QueueEvent>>, event: Arc<QueueEvent>) {
+    if let QueueEvent::Frame { item, .. } = &*event
+        && let Some(last) = queue.last_mut()
+        && matches!(&**last, QueueEvent::Frame {item: previous, ..} if previous == item)
+    {
+        *last = event;
+    } else {
+        queue.push(event);
+    }
+}
+
+#[test]
+fn only_consecutive_updates_of_the_same_job_are_coalesced() {
+    let frame = |item, done| QueueEvent::Frame {
+        item,
+        done,
+        total: 10,
+    };
+    let mut pending = Vec::new();
+    for event in [
+        frame(2, 1),
+        frame(2, 3),
+        frame(3, 4),
+        QueueEvent::Started(3),
+        frame(3, 5),
+        frame(3, 7),
+        QueueEvent::End,
+    ] {
+        enqueue(&mut pending, Arc::new(event));
+    }
+    assert_eq!(pending.len(), 5);
+    assert!(matches!(
+        *pending[0],
+        QueueEvent::Frame {
+            item: 2,
+            done: 3,
+            ..
+        }
+    ));
+    assert!(matches!(
+        *pending[1],
+        QueueEvent::Frame {
+            item: 3,
+            done: 4,
+            ..
+        }
+    ));
+    assert!(matches!(*pending[2], QueueEvent::Started(3)));
+    assert!(matches!(
+        *pending[3],
+        QueueEvent::Frame {
+            item: 3,
+            done: 7,
+            ..
+        }
+    ));
+    assert!(matches!(*pending[4], QueueEvent::End));
+}
 /// BAE or the plug-in was in front at the last tick.
 static FRONT: AtomicBool = AtomicBool::new(true);
 /// BAE said something new.
 static NEW: AtomicBool = AtomicBool::new(false);
+static CHECK_WINDOW: AtomicBool = AtomicBool::new(false);
 /// BAE is gone.
 static OVER: AtomicBool = AtomicBool::new(false);
 static END: OnceLock<fn(u8) -> !> = OnceLock::new();
@@ -95,10 +156,20 @@ fn bae_rests() -> bool {
     now.as_ref().is_some_and(|now| now.rests)
 }
 
+thread_local! {
+    static EFFECT: std::cell::RefCell<Option<crate::host::Module>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Starts `plugin` and goes on until BAE ends: what BAE says comes through `input`, and what
 /// is said to it goes where [`general::Turn::through`] sends it. `owner` is BAE's main window
 /// on Windows; `end` ends the process.
-pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> ! {
+pub fn stay(
+    plugin: &Path,
+    effect: Option<u32>,
+    owner: usize,
+    mut input: File,
+    end: fn(u8) -> !,
+) -> ! {
     let _ = END.set(end);
     let (answers, answered) = channel();
     let mut turn = general::turn();
@@ -116,6 +187,17 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
                     keys::keep(&now.kept);
                     *NOW.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
                     NEW.store(true, Ordering::Relaxed);
+                    app::wake();
+                }
+                Ok(Request::CheckMenuWindow) => {
+                    CHECK_WINDOW.store(true, Ordering::Release);
+                    app::wake();
+                }
+                Ok(Request::Queue(event)) => {
+                    enqueue(
+                        &mut QUEUE.lock().unwrap_or_else(PoisonError::into_inner),
+                        event,
+                    );
                     app::wake();
                 }
                 Ok(Request::Command(id)) => {
@@ -156,11 +238,16 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
     };
     // The entry point itself may run a script before registering any hooks.
     // It is not idle time: it needs the answer to finish starting.
-    let started = aegp::with_scripts(&mut script, || general::stay(plugin));
+    let started = aegp::with_scripts(&mut script, || match effect {
+        None => aegp::monitor::starting(|| general::stay(plugin)),
+        Some(index) => general::stay_effect(plugin, index).map(|module| EFFECT.set(Some(module))),
+    });
     let reply = match started {
         Ok(()) => Reply::Stays(Stays {
-            idle: aegp::has_idle_hooks(),
+            monitors: Some(aegp::monitor::listening()),
+            idle: effect.is_none() && aegp::has_idle_hooks(),
             commands: aegp::commands(),
+            formats: Some(crate::aeio::registered().descriptions()),
         }),
         Err(e) => Reply::Failed(e),
     };
@@ -173,6 +260,7 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
 /// BAE is gone: the plug-in's hooks for the end run.
 fn finish() -> ! {
     aegp::over();
+    drop(EFFECT.take());
     match END.get() {
         Some(end) => end(0),
         None => std::process::exit(0),
@@ -211,6 +299,10 @@ fn tick() -> Next {
         }
         aegp::by_itself(aegp::asked);
     }
+    let messages = std::mem::take(&mut *QUEUE.lock().unwrap_or_else(PoisonError::into_inner));
+    for event in messages {
+        aegp::monitor::notify(event);
+    }
     let chosen = std::mem::take(&mut *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner));
     for command in chosen {
         aegp::called();
@@ -218,6 +310,15 @@ fn tick() -> Next {
     }
     if let Some(all) = aegp::changed() {
         general::turn().say(&Reply::Commands(all));
+    }
+    if CHECK_WINDOW.swap(false, Ordering::Acquire) {
+        #[cfg(windows)]
+        let open = app::has_window() || bae_aex_host::windows::editor_open();
+        #[cfg(target_os = "macos")]
+        let open = app::has_window(true);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let open = true;
+        general::turn().say(&Reply::MenuWindow(open));
     }
     let front = bae_in_front() || app::in_front();
     if FRONT.swap(front, Ordering::Relaxed) != front {
@@ -241,7 +342,10 @@ fn tick() -> Next {
     };
     drop(quiet);
     if front {
-        aegp::hooks();
+        // The effect's own runner already services its idle hooks.
+        if EFFECT.with(|module| module.borrow().is_none()) {
+            aegp::hooks();
+        }
         app::hand_over();
     }
     RUNS.store(false, Ordering::Relaxed);

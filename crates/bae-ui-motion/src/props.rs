@@ -919,24 +919,6 @@ fn animator_node(stage: &Stage, animator: &PrimPath, n: usize) -> Node {
     }
 }
 
-/// Names supplied by an individual plug-in instance take precedence over
-/// the registered parameter label in the timeline and expression errors.
-pub(crate) fn effect_param_label(
-    match_name: &str,
-    attr: &str,
-    controls: Option<&bae_aex::effect::dialog::ParamControls>,
-) -> String {
-    bae_model::effect::param_id(attr)
-        .and_then(|id| {
-            controls
-                .and_then(|c| c.get(&id))
-                .map(|u| u.name.clone())
-                .filter(|name| !name.trim().is_empty())
-                .or_else(|| crate::effects::param_label_of(match_name, id))
-        })
-        .unwrap_or_else(|| format!("{} {}", tr("Param"), attr.trim_start_matches("param:")))
-}
-
 /// One group per effect with its parameters (`param:NNNN`).
 pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
     let Ok(folder) = layer.child("effects") else {
@@ -982,7 +964,16 @@ pub(crate) fn effect_nodes(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
                 .map(|a| Node::Prop {
                     path: e.clone(),
                     attr: a.to_owned(),
-                    label: effect_param_label(&match_name, a, controls.as_deref()),
+                    label: bae_model::effect::param_id(a)
+                        .and_then(|id| {
+                            control(id)
+                                .map(|u| u.name.clone())
+                                .filter(|name| !name.trim().is_empty())
+                                .or_else(|| crate::effects::param_label_of(&match_name, id))
+                        })
+                        .unwrap_or_else(|| {
+                            format!("{} {}", tr("Param"), a.trim_start_matches("param:"))
+                        }),
                 })
                 .collect();
             if match_name == bae_motion::puppet::PUPPET {
@@ -1074,16 +1065,8 @@ fn puppet_mesh(
     let number = |id: u32| Node::Prop {
         path: effect.clone(),
         attr: bae_model::effect::param_attr(id),
-        label: crate::effects::param_label_of(bae_motion::puppet::PUPPET, id).unwrap_or_else(
-            || {
-                tr(match id {
-                    4 => "Expansion",
-                    5 => "Density",
-                    _ => "Triangles",
-                })
-                .to_owned()
-            },
-        ),
+        label: crate::effects::param_label_of(bae_motion::puppet::PUPPET, id)
+            .unwrap_or_else(|| tr(["Expansion", "Density"][id as usize - 4]).to_owned()),
     };
     let legacy = bae_motion::puppet::is_legacy(stage, effect);
     let kind = |p: &PrimPath| {
@@ -1129,7 +1112,7 @@ fn puppet_mesh(
         })
     };
     let shared = match index {
-        0 => vec![number(if legacy { 8 } else { 5 }), number(4)],
+        0 => vec![number(5), number(4)],
         _ => Vec::new(),
     };
     let children = shared.into_iter().chain(

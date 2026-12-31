@@ -186,27 +186,6 @@ pub fn draw(
     view: &wgpu::TextureView,
     size: [u32; 2],
 ) {
-    draw_rows(encoder, label, pipeline, group, offsets, view, size, 0);
-}
-
-/// Draw consecutive rows into the same attachment. Only the first band owns
-/// the clear. Fragment positions include the viewport's offset in the texture.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_rows(
-    encoder: &mut wgpu::CommandEncoder,
-    label: &str,
-    pipeline: &wgpu::RenderPipeline,
-    group: &wgpu::BindGroup,
-    offsets: &[u32],
-    view: &wgpu::TextureView,
-    size: [u32; 2],
-    first_row: u32,
-) {
-    let load = if first_row == 0 {
-        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-    } else {
-        wgpu::LoadOp::Load
-    };
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -214,20 +193,13 @@ pub fn draw_rows(
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
-                load,
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                 store: wgpu::StoreOp::Store,
             },
         })],
         ..Default::default()
     });
-    pass.set_viewport(
-        0.0,
-        first_row as f32,
-        size[0] as f32,
-        size[1] as f32,
-        0.0,
-        1.0,
-    );
+    pass.set_viewport(0.0, 0.0, size[0] as f32, size[1] as f32, 0.0, 1.0);
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, group, offsets);
     pass.draw(0..3, 0..1);

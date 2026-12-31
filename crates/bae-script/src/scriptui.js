@@ -10,35 +10,14 @@
   // A source is PNG bytes in a string (as scripts embed their icons), a path or a
   // File. Each gets a number; a tree sends the sources the host has not had yet.
   var imageIds = new Map(), imageList = [], imagesSent = 0;
-  function readPng(path) {
-    if (typeof g.File !== "function" || !path) return null;
-    try {
-      var f = new g.File(path);
-      f.encoding = "BINARY";
-      if (!f.open("r")) return null;
-      var data = f.read();
-      f.close();
-      if (data.charCodeAt(0) === 0x89 && data.substr(1, 3) === "PNG") return data;
-    } catch (e) {}
-    return null;
-  }
-  function imagePath(s) {
-    if (typeof g.File !== "function") return s;
-    try { return new g.File(s).fsName; } catch (e) { return s; }
-  }
   function imageSource(v) {
-    if (v && typeof v === "object" && typeof v.fsName === "string") {
-      var fileBytes = readPng(v.fsName);
-      return fileBytes !== null ? { data: fileBytes } : { path: v.fsName };
-    }
+    if (typeof v === "object" && typeof v.fsName === "string") return { path: v.fsName };
     var s = String(v);
     if (s.charCodeAt(0) === 0x89 && s.substr(1, 3) === "PNG") return { data: s };
-    var path = imagePath(s);
-    var pathBytes = readPng(path);
-    return pathBytes !== null ? { data: pathBytes } : { path: path };
+    return { path: s };
   }
   function imageId(v) {
-    if (v === undefined || v === null || v === "") return null;
+    if (v === undefined || v === null) return null;
     var src = imageSource(v), key = src.data !== undefined ? "d" + src.data : "p" + src.path;
     if (!imageIds.has(key)) { imageIds.set(key, imageList.length); imageList.push(src); }
     return imageIds.get(key);
@@ -48,18 +27,16 @@
     this.disabled = disabled;
     this.pressed = pressed;
     this.rollover = rollover;
-    // Capture image bytes eagerly so temporary files removed right after
-    // `ScriptUI.newImage(file)` still display.
-    this._states = { normal: imageId(normal) };
-    if (disabled !== undefined && disabled !== null) this._states.disabled = imageId(disabled);
-    if (pressed !== undefined && pressed !== null) this._states.pressed = imageId(pressed);
-    if (rollover !== undefined && rollover !== null) this._states.rollover = imageId(rollover);
   }
   // The states of an `image`/`icon` value: a ScriptUI image, or one source.
   function imageStates(v) {
     if (v === undefined || v === null || v === "") return null;
-    if (v instanceof ScriptUIImage) return v._states;
-    return { normal: imageId(v) };
+    var image = v instanceof ScriptUIImage ? v : new ScriptUIImage(v);
+    var states = { normal: imageId(image.normal) };
+    ["disabled", "pressed", "rollover"].forEach(function (k) {
+      if (image[k] !== undefined && image[k] !== null) states[k] = imageId(image[k]);
+    });
+    return states;
   }
 
   // ---- graphics: the colors of a control ---------------------------------------
@@ -123,8 +100,8 @@
     return new Dimension(Math.round(width > 0 ? Math.min(w, width) : w), Math.round(16 * size * lines(text, width > 0 ? width / size : Infinity)));
   };
   ScriptUIGraphics.prototype.drawImage = function (image, x, y, width, height) {
-    var id = image instanceof ScriptUIImage ? image._states.normal : imageId(image);
-    draws(this, { image: id, at: [Number(x) || 0, Number(y) || 0], size: width > 0 && height > 0 ? [Number(width), Number(height)] : null });
+    var normal = image instanceof ScriptUIImage ? image.normal : image;
+    draws(this, { image: imageId(normal), at: [Number(x) || 0, Number(y) || 0], size: width > 0 && height > 0 ? [Number(width), Number(height)] : null });
   };
   ScriptUIGraphics.prototype.drawOSControl = function () { draws(this, { os: true }); };
   ScriptUIGraphics.prototype.drawFocusRing = function () {};
@@ -201,13 +178,6 @@
       get: function () { return this["_" + name]; },
       set: function (v) { this["_" + name] = dimension(v); }
     });
-  });
-  Object.defineProperty(Control.prototype, "image", {
-    get: function () { return this._image; },
-    set: function (v) {
-      this._image = v;
-      this._icon = imageStates(v);
-    }
   });
   Object.defineProperty(Control.prototype, "icon", {
     get: function () { return this.image; },
@@ -914,7 +884,7 @@
         : selection && items.indexOf(selection),
       multiline: !!props.multiline, readonly: !!props.readonly, password: !!props.noecho,
       translate: !!node._translate,
-      icon: node._icon || null, tip: String(node.helpTip || ""),
+      icon: imageStates(node.image), tip: String(node.helpTip || ""),
       size: box && [box[2], box[3]], at: box && [box[0] || 0, box[1] || 0],
       resizes: node.type === "panel" ? !node.parent : !!(props.resizeable || props.resizable),
       border: node.type === "panel" && !!node.parent && props.borderStyle !== "none",

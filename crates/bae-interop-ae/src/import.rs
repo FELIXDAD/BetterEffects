@@ -331,14 +331,6 @@ pub(crate) fn plan_for(
     let mut definitions = Vec::new();
     if let Some(project) = doc.root("project") {
         ctx.project_settings(project, target);
-        // Opening keeps the file's item ids. Importing into a folder, even
-        // in an empty project, must not take over its render queue.
-        let queue = crate::aep::RENDER_QUEUE;
-        if options.at_root
-            && let Some(value) = project.spec.attrs.get(queue).and_then(|a| a.value.as_ref())
-        {
-            ctx.settings.push((queue.to_owned(), value.clone()));
-        }
         let kept = project
             .spec
             .attrs
@@ -443,6 +435,16 @@ pub fn open_document_into(
             Ok(())
         },
     )?;
+    // Only opening the whole project takes its queue. A path can occur
+    // anywhere in the opaque module options, including after a NUL.
+    let queue = doc
+        .root("project")
+        .and_then(|p| p.spec.attrs.get(crate::aep::RENDER_QUEUE))
+        .and_then(|a| match &a.value {
+            Some(Value::Bytes(queue)) => Some(queue.clone()),
+            _ => None,
+        });
+    stage.attach_ae_queue(queue);
     stage.clear_undo();
     Ok(report)
 }
@@ -1279,15 +1281,6 @@ impl Importer<'_> {
         let whole = self.doc.generator.name == crate::aep::GENERATOR;
         let ours = |attr: &str| target.settings.get(attr).cloned();
         if self.takes_settings {
-            if let Some(Value::PrimRef(folder)) = value("ae:solidsFolder")
-                && let Some(path) = self.remap(&folder)
-            {
-                self.settings
-                    .push(("ae:solidsFolder".into(), Value::PrimRef(path)));
-                if let Some(name) = value("ae:solidsFolderName") {
-                    self.settings.push(("ae:solidsFolderName".into(), name));
-                }
-            }
             for attr in COMPARED_SETTINGS {
                 let first = || ours(attr).filter(|_| whole).and_then(|_| usual(attr));
                 if let Some(theirs) = value(attr).or_else(first) {

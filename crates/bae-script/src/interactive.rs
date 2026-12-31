@@ -169,16 +169,6 @@ impl ScriptWindows {
         self.0.lock().unwrap().programs.insert(id, program);
     }
 
-    /// A panel keeps its menu key if the preferred installation changes.
-    pub fn panel_uses(&self, id: &str, file: &std::path::Path) -> bool {
-        self.0
-            .lock()
-            .unwrap()
-            .programs
-            .get(id)
-            .is_some_and(|p| p.path == file)
-    }
-
     /// Compile installed panel files on the application's warm-up thread.
     pub fn prewarm_panels(&self) {
         let programs: Vec<_> = self.0.lock().unwrap().programs.values().cloned().collect();

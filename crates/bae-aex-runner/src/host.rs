@@ -1421,6 +1421,7 @@ pub(crate) struct FrameCall {
     others: Vec<(u32, LayerTime, ae::PF_EffectWorld)>,
     /// Layer parameters set to a layer: the parameter and the layer's id.
     pub(crate) layer_ids: Vec<(usize, u32)>,
+    solid_sources: Vec<u32>,
     /// [`FrameContext::apart`], by where the parameter is among the effect's.
     apart: Vec<usize>,
     /// See [`FrameContext::all`].
@@ -1752,7 +1753,7 @@ impl FrameCall {
     pub(crate) fn take_back(&self, index: usize, handle: ae::PF_ArbitraryH) {
         // SAFETY: null, or the module that made this and outlives it.
         if let Some(module) = unsafe { self.module.as_ref() } {
-            module.dispose_arbitrary(vec![(index, handle)]);
+            module.dispose_arbitrary([(index, handle)]);
         }
     }
 
@@ -3018,12 +3019,14 @@ unsafe extern "C" fn checkout_layer(
         Checkout::Nothing => [0, 0],
         _ => frame.layer_size(),
     };
-    let own = match checkout {
-        Checkout::Input | Checkout::Missing => true,
-        Checkout::Other(i) => frame.others[i].0 == 0,
+    result.solid = match checkout {
+        Checkout::Input => frame.when.layer.solid,
+        Checkout::Other(i) if frame.others[i].0 == 0 => frame.when.layer.solid,
+        Checkout::Missing if index == 0 => frame.when.layer.solid,
+        Checkout::Missing | Checkout::Other(_) => frame.solid_sources.contains(&(index as u32)),
         Checkout::Nothing => false,
-    };
-    result.solid = (own && frame.when.layer.solid).into();
+    }
+    .into();
     frame.checkouts.push((checkout_id, checkout, asked));
     ae::PF_Err_NONE as ae::PF_Err
 }
@@ -3136,7 +3139,7 @@ unsafe extern "C" fn const_sequence_data(
 }
 
 unsafe extern "C" fn abort(_: ae::PF_ProgPtr) -> ae::PF_Err {
-    ae::PF_Err_NONE as ae::PF_Err
+    crate::interrupt::abort()
 }
 
 unsafe extern "C" fn progress(_: ae::PF_ProgPtr, _: ae::A_long, _: ae::A_long) -> ae::PF_Err {
@@ -5910,7 +5913,7 @@ impl Module {
                 let mut d = descriptor(i as u32, p);
                 if let ParamKind::ArbitraryData { default_flat, .. } = &mut d.kind {
                     // SAFETY: the definition is arbitrary data.
-                    match self.flatten(i, unsafe { p.u.arb_d.dephault }) {
+                    match self.flat_default(i, unsafe { p.u.arb_d.dephault }) {
                         Ok(flat) => *default_flat = flat,
                         Err(e) => eprintln!(
                             "bae-aex-runner: {}: default not flattened: {e}",
@@ -6000,11 +6003,11 @@ impl Module {
             e.u.copy_func_params.src_arbH = handle;
             e.u.copy_func_params.dst_arbPH = &mut copy;
         });
-        if done.is_err() || copy.is_null() {
+        if done.is_err() || copy.is_null() || copy == handle {
             let flat = self.flatten(index, handle).ok()?;
             copy = self.unflatten(index, &flat).ok()?;
         }
-        (!copy.is_null()).then_some(copy)
+        (!copy.is_null() && copy != handle).then_some(copy)
     }
 
     /// Parameter `index`'s data at layer seconds `t`, in a new handle: between
@@ -6035,7 +6038,7 @@ impl Module {
         let right = match self.unflatten(index, after) {
             Ok(right) => right,
             Err(e) => {
-                self.dispose_arbitrary(vec![(index, left)]);
+                self.dispose_arbitrary([(index, left)]);
                 return Err(e);
             }
         };
@@ -6048,11 +6051,17 @@ impl Module {
             e.u.interp_func_params.interpPH = &mut made;
         });
         // One that cannot has the first until the second.
-        let (kept, over) = match done.is_ok() && !made.is_null() {
-            true => (made, vec![(index, left), (index, right)]),
-            false => (left, vec![(index, right)]),
+        let kept = if done.is_ok() && !made.is_null() {
+            made
+        } else {
+            left
         };
-        self.dispose_arbitrary(over);
+        if !left.is_null() && left != kept {
+            self.dispose_arbitrary([(index, left)]);
+        }
+        if !right.is_null() && right != left && right != kept {
+            self.dispose_arbitrary([(index, right)]);
+        }
         Ok(kept)
     }
 
@@ -6061,12 +6070,12 @@ impl Module {
     pub(crate) fn packed_again(&self, index: usize, flat: &[u8]) -> Result<Vec<u8>, Error> {
         let handle = self.unflatten(index, flat)?;
         let again = self.flatten(index, handle);
-        self.dispose_arbitrary(vec![(index, handle)]);
+        self.dispose_arbitrary([(index, handle)]);
         again
     }
 
     /// Lets the plug-in dispose the data the frame made.
-    fn dispose_arbitrary(&self, made: Vec<(usize, ae::PF_ArbitraryH)>) {
+    fn dispose_arbitrary(&self, made: impl IntoIterator<Item = (usize, ae::PF_ArbitraryH)>) {
         for (index, handle) in made {
             let disposed =
                 self.arbitrary(index, ae::PF_Arbitrary_DISPOSE_FUNC as u32, |e, refcon| {
@@ -6423,7 +6432,10 @@ impl Module {
                     match self.data_at(i, keys, t, flat) {
                         Ok(handle) => {
                             def.u.arb_d.value = handle;
-                            arbitrary.push((i, handle));
+                            // SAFETY: this is the arbitrary parameter selected above.
+                            if !handle.is_null() && handle != unsafe { def.u.arb_d.dephault } {
+                                arbitrary.push((i, handle));
+                            }
                         }
                         Err(e) => {
                             self.dispose_arbitrary(arbitrary);
@@ -6514,6 +6526,7 @@ impl Module {
                     all
                 },
                 layer_ids,
+                solid_sources: context.solid_sources.clone(),
                 input_asked: None,
                 asks_whole: false,
                 wanted: Vec::new(),
@@ -7606,7 +7619,7 @@ pub(crate) fn c_text(chars: &[c_char]) -> String {
 
 /// A plug-in's text: UTF-8, or else (on Windows) the system's ANSI code
 /// page, which AE reads plug-ins' strings in (GBK on Chinese Windows).
-fn text(bytes: &[u8]) -> String {
+pub(crate) fn text(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_owned(),
         Err(_) => from_platform_text(bytes),
@@ -8367,6 +8380,8 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
             .then_some((def.ui_width as u16, def.ui_height as u16)),
     }
 }
+
+mod arbitrary;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -10940,6 +10955,55 @@ pub(crate) mod tests {
                 assert_eq!(*wanted, [(0, at(-2)), (3, at(-2))]);
             },
         );
+    }
+
+    /// Two parameters read the same solid with and without the track matte
+    /// hint. Neither should inherit the input's solid flag (AE 26.2.1).
+    #[test]
+    fn a_solid_source_keeps_its_flag_on_both_layer_parameters() {
+        let mut pixels = [0; 64 * 64 * 4];
+        let mut input = World {
+            width: 64,
+            height: 64,
+            depth: Depth::Eight,
+            origin: [0, 0],
+            pixels: &mut pixels,
+        };
+        let when = still_frame();
+        let time = LayerTime {
+            time: when.at.time,
+            scale: when.at.scale,
+        };
+        Call::running_frame(when, &mut input, &mut [], &[], true, |call| {
+            let frame = call.frame.as_mut().unwrap();
+            // SAFETY: zero is a valid layer parameter, request and result.
+            unsafe {
+                frame.defs = vec![std::mem::zeroed(); 4];
+                frame.defs[2].flags = ae::PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE as _;
+                frame.when.layer.solid = false;
+                frame.layer_ids = vec![(1, 7), (2, 7), (3, 8)];
+                frame.solid_sources = vec![1, 2];
+                frame.others = (1..=3).map(|p| (p, time, frame.input)).collect();
+                let effect = (&raw mut *call).cast();
+                let mut result: ae::PF_CheckoutResult = std::mem::zeroed();
+                for (index, solid) in [(1, 1), (2, 1), (3, 0)] {
+                    let err = checkout_layer(
+                        effect,
+                        index,
+                        index,
+                        std::ptr::null(),
+                        time.time,
+                        1,
+                        time.scale,
+                        &mut result,
+                    );
+                    assert_eq!(
+                        (err, result.ref_width, result.ref_height, result.solid),
+                        (0, 64, 64, solid)
+                    );
+                }
+            }
+        });
     }
 
     /// AE 26.2.1 refuses to check out what is not a layer.

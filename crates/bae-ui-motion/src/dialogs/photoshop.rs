@@ -125,7 +125,7 @@ impl PhotoshopDialog {
         let prepared = match result {
             Ok(doc) => doc,
             Err(e) => {
-                super::file_error(
+                super::alert(
                     cx,
                     tr("Import Photoshop File"),
                     format!("{}\n{e}", self.path.display()),
@@ -138,13 +138,13 @@ impl PhotoshopDialog {
             if self.layered && doc.layers.is_empty() {
                 let file = self.path.display();
                 let text = format!("{file}\n{}", tr("The file has no layers."));
-                super::file_error(cx, tr("Replace Footage File"), text);
+                super::alert(cx, tr("Replace Footage File"), text);
                 return false;
             }
             let mut selected = *sel;
             if let Some(s) = &mut selected {
                 let Some(key) = doc.replacement(&Was::new(s.key, name.as_deref())) else {
-                    super::file_error(
+                    super::alert(
                         cx,
                         tr("Replace Footage File"),
                         format!(

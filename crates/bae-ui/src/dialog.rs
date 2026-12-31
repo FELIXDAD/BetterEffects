@@ -394,7 +394,7 @@ fn title_bar(ui: &Ui, id: Id, bar: Rect, title: &str, close_button: bool) -> (Ve
         },
         background,
     );
-    let font = theme::dialog_title_font(ui.ctx(), TITLE_SIZE);
+    let font = theme::bold(ui.ctx(), TITLE_SIZE).unwrap_or(FontId::proportional(TITLE_SIZE));
     p.with_clip_rect(bar.shrink2(vec2(MARGIN, 0.0))).text(
         pos2(bar.left() + MARGIN + 1.0, bar.center().y),
         Align2::LEFT_CENTER,
@@ -1911,8 +1911,6 @@ pub struct Alert {
     pub title: String,
     pub message: String,
     pub buttons: Vec<AlertButton>,
-    /// Let the save question cycle its focus ring without changing the default on macOS.
-    pub cycle_buttons: bool,
 }
 
 impl Alert {
@@ -1923,7 +1921,6 @@ impl Alert {
             title: "BAE".to_owned(),
             message: message.into(),
             buttons,
-            cycle_buttons: false,
         }
     }
 
@@ -1945,49 +1942,12 @@ impl Alert {
         order
     }
 
-    /// Arrows and Tab follow the visible button order, wrapping at either end.
-    fn focus(&self, ctx: &egui::Context, id: Id) -> Option<usize> {
-        let default = self.buttons.iter().position(|b| b.default)?;
-        if !self.cycle_buttons {
-            return Some(default);
-        }
-        let current = ctx.data(|d| d.get_temp::<usize>(id)).unwrap_or(default);
-        let step = ctx.input_mut(|i| {
-            use egui::{Key, Modifiers};
-            if i.consume_key(Modifiers::NONE, Key::ArrowLeft)
-                || i.consume_key(Modifiers::SHIFT, Key::Tab)
-            {
-                -1
-            } else if i.consume_key(Modifiers::NONE, Key::ArrowRight)
-                || i.consume_key(Modifiers::NONE, Key::Tab)
-            {
-                1
-            } else {
-                0
-            }
-        });
-        if step == 0 {
-            return Some(current);
-        }
-        let order = self.order();
-        let at = order.iter().position(|&n| n == current)?;
-        let next = order[(at as isize + step).rem_euclid(order.len() as isize) as usize];
-        ctx.data_mut(|d| d.insert_temp(id, next));
-        Some(next)
-    }
-
-    fn pressed(&self, ctx: &egui::Context, focus: Option<usize>) -> Option<usize> {
+    /// The button a key presses: Enter the default, Esc the cancel button, a
+    /// letter (alone, with Alt or with Cmd/Ctrl) its mnemonic.
+    fn pressed(&self, ctx: &egui::Context) -> Option<usize> {
         ctx.input_mut(|i| {
-            if self.cycle_buttons && i.consume_key(egui::Modifiers::NONE, egui::Key::Space) {
-                return focus;
-            }
             if i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
-                // In AE on Mac, Return still saves even when the ring is on Don't Save.
-                return if cfg!(target_os = "macos") {
-                    self.buttons.iter().position(|b| b.default)
-                } else {
-                    focus
-                };
+                return self.buttons.iter().position(|b| b.default);
             }
             if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
                 return self.buttons.iter().position(|b| b.cancel);
@@ -2030,20 +1990,8 @@ fn alert_label(b: &AlertButton) -> String {
 /// Draws `alert` (modal, centred over the window); the index of the button
 /// chosen, by click or key, when one was.
 pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
-    alert_with_details(ctx, id, alert, |_| {})
-}
-
-/// As [`alert`], with extra controls that leave the alert and its answer buttons intact.
-pub fn alert_with_details(
-    ctx: &egui::Context,
-    id: Id,
-    alert: &Alert,
-    details: impl FnOnce(&mut Ui),
-) -> Option<usize> {
     block_background(ctx, id);
-    let focus_id = id.with("alert-focus");
-    let focus = alert.focus(ctx, focus_id);
-    let mut chosen = alert.pressed(ctx, focus);
+    let mut chosen = alert.pressed(ctx);
     let frame = egui::Frame::window(&ctx.global_style())
         .fill(DIALOG_BG)
         .stroke(Stroke::new(1.0, color::DIVIDER))
@@ -2124,7 +2072,7 @@ pub fn alert_with_details(
             ui.painter().rect_filled(rule, 0.0, ALERT_RULE);
             ui.add_space(14.0);
             // Keep the title, rule and buttons outside long alert messages.
-            let height = (room.y - 26. - 10. - 1. - 14. - 22. - CONTROL_H).max(0.);
+            let height = (room.y - 26. - 10. - 1. - 14. - 34. - CONTROL_H).max(0.);
             egui::ScrollArea::vertical()
                 .min_scrolled_height(height)
                 .max_height(height)
@@ -2135,10 +2083,8 @@ pub fn alert_with_details(
                         )
                         .wrap(),
                     );
-                    ui.add_space(12.0);
-                    details(ui);
                 });
-            ui.add_space(22.0);
+            ui.add_space(34.0);
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), CONTROL_H),
                 Layout::right_to_left(Align::Center),
@@ -2147,7 +2093,7 @@ pub fn alert_with_details(
                     // Right to left: the last button of the platform order first.
                     for n in alert.order().into_iter().rev() {
                         let b = &alert.buttons[n];
-                        if alert_button(ui, &alert_label(b), focus == Some(n)).clicked() {
+                        if alert_button(ui, &alert_label(b), b.default).clicked() {
                             chosen = Some(n);
                         }
                     }
@@ -2161,9 +2107,6 @@ pub fn alert_with_details(
         ctx.move_to_top(blocker_layer(id));
         ctx.move_to_top(layer);
         ctx.set_sublayer(blocker_layer(id), layer);
-    }
-    if chosen.is_some() && alert.cycle_buttons {
-        ctx.data_mut(|d| d.remove::<usize>(focus_id));
     }
     chosen
 }
@@ -2227,7 +2170,7 @@ mod alert_tests {
     use super::*;
 
     fn save_alert() -> Alert {
-        let mut alert = Alert::new(
+        Alert::new(
             AlertKind::Warning,
             "Save changes to “Untitled” before closing?",
             vec![
@@ -2235,9 +2178,7 @@ mod alert_tests {
                 AlertButton::new("Don't Save").key('D'),
                 AlertButton::new("Cancel").cancel(),
             ],
-        );
-        alert.cycle_buttons = true;
-        alert
+        )
     }
 
     fn run(events: Vec<egui::Event>, alert: &Alert) -> Option<usize> {
@@ -2291,55 +2232,6 @@ mod alert_tests {
             None
         );
         assert_eq!(run(Vec::new(), &a), None);
-    }
-
-    #[test]
-    fn arrows_move_the_save_question_ring_across_frames() {
-        use egui::Key::{ArrowLeft, ArrowRight, Enter, Escape};
-        let ctx = crate::testing::ctx_with_fonts();
-        let a = save_alert();
-        let frame = |k: Option<egui::Key>| {
-            let input = egui::RawInput {
-                events: k
-                    .map(|k| key(k, egui::Modifiers::NONE))
-                    .into_iter()
-                    .collect(),
-                ..Default::default()
-            };
-            let mut answer = None;
-            let mut out = ctx.run_ui(input, |ui| {
-                answer = answer.or(super::alert(ui.ctx(), Id::new("save-test"), &a));
-            });
-            out.textures_delta.clear();
-            answer
-        };
-        let (next, back) = if cfg!(target_os = "macos") {
-            (ArrowLeft, ArrowRight)
-        } else {
-            (ArrowRight, ArrowLeft)
-        };
-        assert_eq!(frame(None), None);
-        assert_eq!(frame(Some(next)), None);
-        assert_eq!(frame(None), None);
-        assert_eq!(frame(Some(egui::Key::Space)), Some(1));
-        assert_eq!(frame(Some(next)), None);
-        assert_eq!(
-            frame(Some(Enter)),
-            Some(usize::from(!cfg!(target_os = "macos")))
-        );
-        assert_eq!(frame(Some(back)), None);
-        assert_eq!(frame(Some(egui::Key::Space)), Some(2));
-        assert_eq!(frame(Some(egui::Key::Tab)), None);
-        assert_eq!(
-            frame(Some(egui::Key::Space)),
-            Some(if cfg!(target_os = "macos") { 2 } else { 1 })
-        );
-        assert_eq!(frame(Some(Enter)), Some(0));
-        assert_eq!(frame(Some(next)), None);
-        assert_eq!(frame(Some(back)), None);
-        assert_eq!(frame(Some(Enter)), Some(0));
-        assert_eq!(frame(Some(next)), None);
-        assert_eq!(frame(Some(Escape)), Some(2));
     }
 
     /// macOS: Cancel, Don't Save, Save left to right; Windows the other way.

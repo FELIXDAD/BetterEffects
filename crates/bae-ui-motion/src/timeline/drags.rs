@@ -14,6 +14,8 @@ pub(super) struct Hits<'a> {
     pub(super) layer_rows: &'a [(Rect, PrimPath)],
     /// The other rows (properties, groups …) and their layers.
     pub(super) content_rows: &'a [(Rect, PrimPath)],
+    /// The groups' rows, their layers and row ids.
+    pub(super) group_rows: &'a [(Rect, PrimPath, String)],
     /// Property rows (an effect or a mask as a whole: empty attribute).
     pub(super) prop_rows: &'a [(Rect, PrimPath, String)],
 }
@@ -80,18 +82,13 @@ impl MarqueeHits {
 
 impl TimelinePanel {
     /// A layer dragged to the first or last row in sight brings the rows beyond it.
-    fn scroll_at_edge(&mut self, ui: &Ui, rows: Rect, y: f32, count: usize) {
+    fn scroll_at_edge(&mut self, ui: &Ui, rows: Rect, y: f32) {
         let up = edge_speed(y - rows.top());
         let down = edge_speed(rows.bottom() - y);
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         let by = (down - up) * ROW_H * dt;
-        self.scroll_rows_by(ui, rows, count, by);
-    }
-
-    fn scroll_rows_by(&mut self, ui: &Ui, rows: Rect, count: usize, by: f32) {
-        let y = (self.rows_offset + by).clamp(0., (count as f32 * ROW_H - rows.height()).max(0.));
-        if by != 0. && y != self.rows_offset {
-            self.pan_rows = Some(y);
+        if by != 0.0 {
+            self.pan_rows = Some((self.rows_offset + by).max(0.0));
             ui.ctx().request_repaint();
         }
     }
@@ -118,7 +115,11 @@ impl TimelinePanel {
             self.scroll = x;
             ui.ctx().request_repaint();
         }
-        self.scroll_rows_by(ui, body, count, dy);
+        let y = (self.rows_offset + dy).clamp(0., (count as f32 * ROW_H - body.height()).max(0.));
+        if dy != 0. && y != self.rows_offset {
+            self.pan_rows = Some(y);
+            ui.ctx().request_repaint();
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -139,24 +140,11 @@ impl TimelinePanel {
             bars,
             layer_rows,
             content_rows,
+            group_rows,
             prop_rows,
         } = hits;
         let pointer = ui.input(|i| i.pointer.interact_pos());
-        let released = ui.input(|i| i.pointer.primary_released());
-        if !released
-            && let Some(
-                Drag::MatteWhip { origin, .. }
-                | Drag::PickWhip { origin, .. }
-                | Drag::ExprWhip { origin, .. },
-            ) = &self.drag
-        {
-            bae_ui::dock::gesture::guide(
-                ui.ctx(),
-                *origin,
-                pointer,
-                Stroke::new(1.5, color::ACCENT),
-            );
-        }
+        let released = ui.input(|i| i.pointer.any_released());
         // A marquee box may cross from the outline into the time graph and
         // back (AE draws it over both).
         let rows_area =
@@ -273,13 +261,11 @@ impl TimelinePanel {
                 }
             }
             Some(Drag::LayerMarquee { origin, mode, base }) => {
-                let origin = origin - vec2(0., self.rows_offset);
                 // (Held for long without moving there is no box: the row under
                 // the pointer is not selected.)
                 if let Some(p) = pointer.filter(|p| p.distance(origin) > 3.0) {
                     let r = Rect::from_two_pos(origin, p);
                     if !released {
-                        self.scroll_at_edge(ui, rows_area, p.y, rows.len());
                         let shown = r.intersect(rows_area);
                         paint_marquee(ui, shown);
                         #[cfg(test)]
@@ -287,47 +273,45 @@ impl TimelinePanel {
                             self.last_marquee = Some(shown);
                         }
                     }
-                    // Keep the first corner in content coordinates. Virtualized rows
-                    // already scrolled past still belong to this selection.
-                    let top = rows_area.top() - self.rows_offset;
-                    let hit = Rect::from_two_pos(origin, rows_area.clamp(p));
-                    let first = ((hit.top() - top) / ROW_H).floor() as usize;
-                    let last = ((hit.bottom() - top) / ROW_H).floor() as usize;
+                    // The rows it covers, wherever across the panel it reaches.
+                    let rows = r.intersect(rows_area).y_range();
                     let stage = cx.stage;
-                    let (mut layers, mut owners) = (Vec::new(), Vec::new());
-                    let (mut props, mut groups) = (Vec::new(), Vec::new());
-                    for row in rows.iter().take(last + 1).skip(first) {
-                        let layer = &comp_layers[row.layer_index];
-                        if matches!(row.kind, RowKind::Expression { .. })
-                            || query::is_locked(stage, layer)
-                        {
-                            continue;
-                        }
-                        if matches!(row.kind, RowKind::Layer) {
-                            layers.push(layer.clone());
-                            continue;
-                        }
-                        // A covered layer follows the marquee mode. Only a layer
-                        // whose children alone are covered is selected unconditionally.
-                        if layers.last() != Some(layer) && owners.last() != Some(layer) {
-                            owners.push(layer.clone());
-                        }
-                        match &row.kind {
-                            RowKind::Prop { path, attr, .. }
-                                if !attr.is_empty()
-                                    && query::locked_layer_of(stage, path).is_none() =>
-                            {
-                                props.push((path.clone(), attr.clone()))
-                            }
-                            RowKind::Group { id, .. }
-                                if !crate::session::group_prim(id)
-                                    .is_some_and(|p| crate::masks::locked(stage, &p)) =>
-                            {
-                                groups.push(id.clone())
-                            }
-                            _ => {}
+                    let covered = |row: &Rect| rows.intersects(row.y_range());
+                    let unlocked = |l: &PrimPath| !query::is_locked(stage, l);
+                    let layers: Vec<PrimPath> = layer_rows
+                        .iter()
+                        .filter(|(row, l)| covered(row) && unlocked(l))
+                        .map(|(_, l)| l.clone())
+                        .collect();
+                    // Rows of a layer whose own row the box misses select it
+                    // too; with its row covered it follows the mode (a
+                    // Cmd/Ctrl box toggles it).
+                    let row_covered =
+                        |l: &PrimPath| layer_rows.iter().any(|(row, x)| x == l && covered(row));
+                    let mut owners: Vec<PrimPath> = Vec::new();
+                    for (row, l) in content_rows {
+                        if covered(row) && unlocked(l) && !row_covered(l) && !owners.contains(l) {
+                            owners.push(l.clone());
                         }
                     }
+                    let props: Vec<(PrimPath, String)> = prop_rows
+                        .iter()
+                        .filter(|(row, path, attr)| {
+                            covered(row)
+                                && !attr.is_empty()
+                                && query::locked_layer_of(stage, path).is_none()
+                        })
+                        .map(|(_, path, attr)| (path.clone(), attr.clone()))
+                        .collect();
+                    let locked = |id: &str| {
+                        crate::session::group_prim(id)
+                            .is_some_and(|p| crate::masks::locked(stage, &p))
+                    };
+                    let groups: Vec<String> = group_rows
+                        .iter()
+                        .filter(|(row, l, id)| covered(row) && unlocked(l) && !locked(id))
+                        .map(|(.., id)| id.clone())
+                        .collect();
                     let mut s = session.lock();
                     let before = MarqueeBase::of(&s);
                     base.apply_outline(&mut s, stage, mode, layers, owners, props, groups);
@@ -339,34 +323,48 @@ impl TimelinePanel {
                     self.drag = None;
                 }
             }
-            Some(Drag::MatteWhip { layer, targets, .. }) => {
+            Some(Drag::MatteWhip { layer, origin }) => {
+                if let Some(p) = pointer {
+                    ui.painter()
+                        .line_segment([origin, p], Stroke::new(1.5, color::ACCENT));
+                }
                 if released {
                     self.drag = None;
                     if let Some(p) = pointer
                         && let Some((_, target)) = layer_rows.iter().find(|(r, _)| r.contains(p))
                         && *target != layer
                     {
-                        modes::edit_mattes(cx, &targets, modes::MatteEdit::Source(Some(target)));
+                        let matte = cx
+                            .stage
+                            .prim(&layer)
+                            .and_then(|v| query::static_value(&v, "track_matte"))
+                            .and_then(|v| v.as_str().map(str::to_owned))
+                            .filter(|m| m != "none")
+                            .unwrap_or_else(|| "alpha".into());
+                        cx.invoke_with(
+                            "layer.set_track_matte",
+                            json!({"layers": [layer], "matte": matte, "source": target}),
+                        );
                     }
                 }
             }
-            Some(Drag::PickWhip {
-                layer, mut layers, ..
-            }) => {
-                // The layer it would parent to is outlined (AE).
-                if let Some(p) = pointer
-                    && let Some((r, target)) = layer_rows.iter().find(|(r, _)| r.contains(p))
-                    && *target != layer
-                {
-                    outline(ui, *r);
+            Some(Drag::PickWhip { layers, origin }) => {
+                if let Some(p) = pointer {
+                    ui.painter()
+                        .line_segment([origin, p], Stroke::new(1.5, color::ACCENT));
+                    // The layer it would parent to is outlined (AE).
+                    if let Some((r, target)) = layer_rows.iter().find(|(r, _)| r.contains(p))
+                        && !layers.contains(target)
+                    {
+                        outline(ui, *r);
+                    }
                 }
                 if released {
                     self.drag = None;
                     if let Some(p) = pointer
                         && let Some((_, target)) = layer_rows.iter().find(|(r, _)| r.contains(p))
-                        && *target != layer
+                        && !layers.contains(target)
                     {
-                        layers.retain(|p| p != target);
                         let now = session.lock().time(&info.path);
                         let mods = ui.input(|i| i.modifiers);
                         cx.invoke_with(
@@ -376,7 +374,19 @@ impl TimelinePanel {
                     }
                 }
             }
-            Some(Drag::ExprWhip { whip, .. }) => {
+            Some(Drag::ExprWhip { whip, origin }) => {
+                if let Some(p) = pointer {
+                    ui.painter()
+                        .line_segment([origin, p], Stroke::new(1.5, color::ACCENT));
+                    if let Some(r) = prop_rows
+                        .iter()
+                        .map(|(r, ..)| r)
+                        .chain(layer_rows.iter().map(|(r, _)| r))
+                        .find(|r| r.contains(p))
+                    {
+                        outline(ui, *r);
+                    }
+                }
                 if released {
                     self.drag = None;
                     let now = session.lock().time(&info.path);
@@ -425,7 +435,7 @@ impl TimelinePanel {
                         Stroke::new(2.0, color::ACCENT),
                     );
                     if !released {
-                        self.scroll_at_edge(ui, rows_area, p.y, rows.len());
+                        self.scroll_at_edge(ui, rows_area, p.y);
                     } else {
                         self.drag = None;
                         // How many of the comp's layers are above the place: only those in

@@ -227,22 +227,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("a layer of kind {kind}", "{kind} 类型的图层"),
     (
-        "One layer could not be saved: {names}",
-        "有 1 个图层写不进去：{names}",
-    ),
-    (
-        "{n} layers could not be saved: {names}",
-        "有 {n} 个图层写不进去：{names}",
-    ),
-    (
-        "One shape item could not be saved: {names}",
-        "有 1 个形状内容项写不进去：{names}",
-    ),
-    (
-        "{n} shape items could not be saved: {names}",
-        "有 {n} 个形状内容项写不进去：{names}",
-    ),
-    (
         "Not all of the project would be in the AE file, so it was not saved ({what}). Save it as a .bae project.",
         "AE 项目文件里会缺少内容，所以没有保存（{what}）。请存成 .bae 项目。",
     ),
@@ -262,10 +246,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "The render queue could not be preserved. The backup is at “{file}”.",
         "渲染队列没法保留，原件已备份到“{file}”。",
-    ),
-    (
-        "The AE file does not include proxies. Save a .bae project too to keep them.",
-        "AE 文件里不会带上代理，要保留请另存一份 .bae。",
     ),
     (
         "Saved. The folders of these image sequences could not be read, so the AE file has only their first frame. Save once more when they can: {files}",

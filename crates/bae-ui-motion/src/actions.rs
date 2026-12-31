@@ -85,7 +85,6 @@ pub mod ids {
     pub const INTERPRET_FOOTAGE_PROXY: &str = "motion.file.interpret_footage_proxy";
     pub const MANAGE_EFFECTS: &str = "motion.effect.manage_effects";
     pub const BROWSE_PRESETS: &str = "motion.anim.browse_presets";
-    pub const ADD_PRESET_FOLDER: &str = "motion.anim.add_preset_folder";
     pub const SAVE_PRESET: &str = "motion.anim.save_animation_preset";
     pub const APPLY_PRESET: &str = "motion.anim.apply_animation_preset";
     pub const TIME_STRETCH: &str = "motion.layer.time_stretch";
@@ -686,7 +685,6 @@ pub const ACTIONS: &[(&str, &str)] = &[
     (ids::INTERPRET_FOOTAGE_PROXY, "Interpret Footage: Proxy..."),
     (ids::MANAGE_EFFECTS, "Manage Effects..."),
     (ids::BROWSE_PRESETS, "Browse Presets..."),
-    (ids::ADD_PRESET_FOLDER, crate::presets::ADD_FOLDER),
     (ids::SAVE_PRESET, "Save Animation Preset..."),
     (ids::APPLY_PRESET, "Apply Animation Preset..."),
     (ids::TIME_STRETCH, "Time Stretch..."),
@@ -2927,7 +2925,7 @@ fn camera_focus(cx: &mut PanelContext<'_>, session: &SharedSession, id: &str) {
     }
 }
 
-/// File ▸ New ▸ New Folder: an “Untitled N” folder in the single folder selected in
+/// File ▸ New ▸ New Folder: an “Untitled N” folder in the folder selected in
 /// the Project panel, else at the top level, selected and its name ready to be typed (AE).
 pub(crate) fn new_folder(cx: &mut PanelContext<'_>, session: &SharedSession) {
     new_folder_in(cx, session, None);
@@ -2939,10 +2937,13 @@ pub(crate) fn new_folder_in(
     current: Option<PrimPath>,
 ) {
     use crate::project::{ItemKind, item_kind};
-    let parent = match session.lock().selected_items.as_slice() {
-        [one] if item_kind(cx.stage, one) == Some(ItemKind::Folder) => Some(one.clone()),
-        _ => current,
-    };
+    let parent = session
+        .lock()
+        .selected_items
+        .first()
+        .cloned()
+        .filter(|p| item_kind(cx.stage, p) == Some(ItemKind::Folder))
+        .or(current);
     create_folder(cx, session, parent, &[]);
 }
 
@@ -3126,7 +3127,6 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
         if crate::artwork::paste(cx, session) {
             return true;
         }
-        crate::layer_styles::clipboard::receive(&mut session.lock());
         if !session.lock().has_copied() {
             crate::artwork::paste_nothing(cx);
             return true;
@@ -3148,18 +3148,11 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
             ids::COPY | ids::COPY_WITH_LINKS | ids::COPY_WITH_RELATIVE_LINKS
         )
     {
-        copied(session, id);
+        let mut s = session.lock();
+        s.artwork.copied_here();
+        s.item_clipboard.clear();
     }
     done
-}
-
-fn copied(session: &SharedSession, id: &str) {
-    let mut s = session.lock();
-    if id == ids::COPY {
-        crate::layer_styles::clipboard::publish(&s);
-    }
-    s.artwork.copied_here();
-    s.item_clipboard.clear();
 }
 
 pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) -> bool {
@@ -3266,13 +3259,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         return true;
     }
     if id == ids::CUT {
-        // A refused Copy is handled, but must never cut the previous clipboard.
-        let copy = Invocation::new(ids::COPY);
-        if !why::can_begin(cx, session, &copy) || !act(&copy, cx, session) {
-            return true;
-        }
-        copied(session, ids::COPY);
-        if !crate::layer_styles::clipboard::cut(cx, &mut session.lock()) {
+        // AE: Cut = Copy + Clear (one undo step: the Clear).
+        if handle(&Invocation::new(ids::COPY), cx, session) {
             handle(&Invocation::new(ids::DELETE), cx, session);
         }
         return true;
@@ -3933,10 +3921,6 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             session.lock().timeline_toggles.push(id);
             return true;
         }
-        ids::ADD_PRESET_FOLDER => {
-            crate::presets::add_folder(cx);
-            return true;
-        }
         ids::SAVE_PRESET => {
             crate::presets::save(cx, session);
             return true;
@@ -4093,17 +4077,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
     // AE: Duplicate on a top-level group (Effects, like Contents, Masks and
     // Transform) duplicates the layer.
     let effects_group = s.selected_groups.iter().any(|g| g.ends_with("#effects"));
-    let styles = s.selected_groups.iter().any(|g| g.contains("#styles"));
     match id {
-        ids::COPY if keys.is_empty() && (!content.is_empty() || styles) => {
-            let mut copied = bae_motion::copy_content(stage, &content);
-            if styles {
-                copied.extend(crate::layer_styles::clipboard::copy(stage, &s, &layers));
-            }
-            if copied.is_empty() {
-                return false;
-            }
-            s.content_clipboard = copied;
+        ids::COPY if keys.is_empty() && !content.is_empty() => {
+            s.content_clipboard = bae_motion::copy_content(stage, &content);
             s.layer_clipboard.clear();
             s.clipboard = None;
             s.expression_clipboard.clear();
@@ -4241,13 +4217,6 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             cx.invoke_with("effect.remove", json!({ "effects": content }));
             s.selected_groups.clear();
             s.selected_effects.clear();
-        }
-        ids::PASTE
-            if s.content_clipboard
-                .iter()
-                .any(crate::layer_styles::clipboard::is_style) =>
-        {
-            crate::layer_styles::clipboard::paste(cx, &s, &layers);
         }
         // Copied effects onto every selected layer that takes effects: at the
         // bottom, a selected effect of the same kind replaced (effect.paste),
@@ -5161,11 +5130,21 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .get("matte")
                 .and_then(|v| v.as_str())
                 .unwrap_or("none");
+            let all = query::comp_layers(stage, &info.path);
             let side = inv.params.get("source").and_then(|v| v.as_str());
-            cx.invoke_with(
-                "layer.set_track_matte",
-                json!({"layers": layers, "matte": matte, "adjacent": side}),
-            );
+            for l in &layers {
+                let mut p = json!({"layers": [l], "matte": matte});
+                let i = all.iter().position(|x| x == l).unwrap_or(0);
+                let src = match side {
+                    Some("above") => i.checked_sub(1).and_then(|j| all.get(j)),
+                    Some("below") => all.get(i + 1),
+                    _ => None,
+                };
+                if let Some(s) = src {
+                    p["source"] = json!(s);
+                }
+                cx.invoke_with("layer.set_track_matte", p);
+            }
         }
         ids::LAYER_SWITCH => {
             let Some(attr) = inv.params.get("switch").and_then(|v| v.as_str()) else {
@@ -5657,13 +5636,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                         })
                     })
                     .collect();
-                cx.one_step(|cx| {
-                    crate::layer_styles::clipboard::prepare(cx, &items);
-                    cx.invoke_with(
-                        "key.paste_many",
-                        json!({"items": items, "reversed": reversed, "values": clip.values}),
-                    );
-                });
+                cx.invoke_with(
+                    "key.paste_many",
+                    json!({"items": items, "reversed": reversed, "values": clip.values}),
+                );
                 if !landing.is_empty() {
                     s.selected_keys = landing.clone();
                     s.expect(Pending::Keys(landing));
@@ -5763,10 +5739,7 @@ fn key_paste_items(
             } else {
                 PrimPath::new(&format!("{layer}/{}", prop.rel)).ok()
             };
-            if let Some(path) = path.filter(|p| {
-                takes(p, &prop.attr, prop)
-                    || crate::layer_styles::clipboard::missing_group(stage, p, &prop.attr).is_some()
-            }) {
+            if let Some(path) = path.filter(|p| takes(p, &prop.attr, prop)) {
                 items.push(item(path, &prop.attr, prop));
             }
         }

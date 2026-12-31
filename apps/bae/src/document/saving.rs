@@ -66,6 +66,7 @@ enum Snapshot {
 
 /// A save, ready to run on any thread.
 pub(super) struct Job {
+    queue: Option<super::queues::Copy>,
     contents: ProjectContents,
     target: PathBuf,
     /// The target is where the project is already.
@@ -133,6 +134,8 @@ impl std::error::Error for SaveCanceled {}
 
 /// What a [`Job`] wrote.
 pub(super) struct Written {
+    portable: Option<serde_json::Value>,
+    queue: Option<super::queues::Copy>,
     saved: Saved,
     assets: AssetLocator,
     place: Place,
@@ -252,6 +255,16 @@ impl Job {
         self.contents = found.into_contents(self.contents);
         self.progress.phase.store(2, Ordering::Release);
         let folder = self.target.is_dir();
+        if let Some(queue) = &self.queue {
+            let base = if folder && self.in_place && !self.upgrade {
+                self.target.as_path()
+            } else {
+                self.target.parent().unwrap_or(Path::new(""))
+            };
+            if !queue.apply(&mut self.contents, base) {
+                self.queue = None;
+            }
+        }
         if folder && !self.in_place {
             // Another project's folder, or an empty one: the user chose to
             // replace it.
@@ -291,6 +304,11 @@ impl Job {
         }
         let mappings = self.contents.manifest_mut().path_mappings.clone();
         Ok(Box::new(Written {
+            portable: self
+                .queue
+                .as_ref()
+                .and_then(|q| self.contents.manifest_mut().extra.remove(&q.field)),
+            queue: self.queue,
             saved,
             assets: AssetLocator::for_location(Some(target), mappings)?,
             place: Place::of(target),
@@ -805,6 +823,7 @@ impl Document {
         if let Kind::Versions { .. } = kind {
             return self.begin_versions(target, kind);
         }
+        self.poll_queue();
         let (job, begun) = self.prepare_save(target, kind);
         self.run_save(job, begun)
     }
@@ -1051,6 +1070,7 @@ impl Document {
             && self.unread.first().is_none()
             && self.alone();
         let job = Job {
+            queue: self.queue_copy(!in_place),
             contents: self.contents(),
             target: target.to_owned(),
             in_place,
@@ -1137,6 +1157,14 @@ impl Document {
             false => p.saved(&written.saved),
         });
         self.take_in_side_docs(&written.saved);
+        if let Some(queues) = &mut self.queues {
+            queues.saved(
+                written.queue,
+                !begun.in_place,
+                &mut self.project,
+                written.portable,
+            );
+        }
         if begun.in_place && written.saved.path != begun.target {
             self.follow_to(written.saved.path.clone());
         }

@@ -1,7 +1,7 @@
 //! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): those that ask AE for idle
 //! time. Which ones do is known once each was started; what they asked for is kept with the file's
-//! stamp, so that of the others none is started again, and somebody without such a plug-in has no
-//! process more.
+//! stamp. A new runner probes pre-AEIO cache entries once for formats.
+//! Those with no formats and no idle hook need no further background starts.
 //!
 //! FX Console, which is one, is not started while BAE's own window for what it does is used
 //! ([`use_quick_search`]), which takes over what is set in it ([`console_settings`]).
@@ -19,6 +19,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
+pub use bae_aex_host::stay::{End, Listener, QueueEvent, QueueModule, QueueTask};
 pub use bae_aex_host::stay::{Keys, MenuCommand};
 use bae_aex_host::stay::{Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
@@ -77,7 +78,15 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
         return true;
     };
     let wants = match &known.stays {
-        Ok(stays) => stays.idle,
+        Ok(stays) => {
+            stays.resident()
+                || (known.runner != runner
+                    && (stays.monitors.is_none()
+                        || stays
+                            .formats
+                            .as_ref()
+                            .is_none_or(|formats| !formats.is_empty())))
+        }
         Err(why) => why != ADOBES,
     };
     wants && (known.runner != runner || known.crashes < CRASHES_BEFORE_GIVING_UP)
@@ -88,6 +97,8 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
 pub struct Menu {
     /// Its file, which says whose command is chosen ([`choose`]).
     pub plugin: PathBuf,
+    /// Two effects in the same file can both use the same command number.
+    pub effect: Option<u32>,
     pub commands: Vec<MenuCommand>,
 }
 
@@ -114,15 +125,37 @@ pub fn menus_number() -> u64 {
 
 /// Whether command `id` of `plugin` can be chosen now, and is checked.
 pub fn state(plugin: &Path, id: i32) -> (bool, bool) {
+    command_state(plugin, None, id)
+}
+
+pub fn command_state(plugin: &Path, effect: Option<u32>, id: i32) -> (bool, bool) {
     let menus = MENUS.lock();
-    let own = menus.1.iter().find(|m| m.plugin == plugin);
+    let own = menus
+        .1
+        .iter()
+        .find(|m| m.plugin == plugin && m.effect == effect);
     let command = own.and_then(|m| m.commands.iter().find(|c| c.id == id));
     command.map_or((false, false), |c| (c.enabled, c.checked))
 }
 
+/// The first load of an effect can announce its commands. A restarted
+/// renderer must not replace the live state of an open panel.
+pub(crate) fn effect_commands(plugin: &Path, index: u32, name: &str, commands: Vec<MenuCommand>) {
+    let mut bae = BAE.lock();
+    let id = bae_render::effect::registry_id(name).into_owned();
+    bae.usage.insert((plugin.to_owned(), index), (id, None));
+    if !bae
+        .residents
+        .iter()
+        .any(|(_, path, effect, _)| path == plugin && *effect == Some(index))
+    {
+        show(plugin, Some(index), commands);
+    }
+}
+
 /// `plugin` has `commands` in the menus now.
-fn show(plugin: &Path, commands: Vec<MenuCommand>) {
-    if !update_menus(&mut MENUS.lock(), plugin, commands) {
+fn show(plugin: &Path, effect: Option<u32>, commands: Vec<MenuCommand>) {
+    if !update_menus(&mut MENUS.lock(), plugin, effect, commands) {
         return;
     }
     // The command list may be unchanged while an idle callback enables
@@ -133,11 +166,19 @@ fn show(plugin: &Path, commands: Vec<MenuCommand>) {
 }
 
 /// Return whether the native menu needs a refresh, including state-only changes.
-fn update_menus(menus: &mut (u64, Vec<Menu>), plugin: &Path, commands: Vec<MenuCommand>) -> bool {
+fn update_menus(
+    menus: &mut (u64, Vec<Menu>),
+    plugin: &Path,
+    effect: Option<u32>,
+    commands: Vec<MenuCommand>,
+) -> bool {
     let same = |a: &MenuCommand, b: &MenuCommand| {
         (a.id, &a.name, a.menu, a.after) == (b.id, &b.name, b.menu, b.after)
     };
-    match menus.1.binary_search_by(|m| m.plugin.as_path().cmp(plugin)) {
+    match menus
+        .1
+        .binary_search_by(|m| (m.plugin.as_path(), m.effect).cmp(&(plugin, effect)))
+    {
         Ok(index) => {
             let m = &mut menus.1[index];
             if m.commands == commands {
@@ -154,6 +195,7 @@ fn update_menus(menus: &mut (u64, Vec<Menu>), plugin: &Path, commands: Vec<MenuC
                 index,
                 Menu {
                     plugin: plugin.to_owned(),
+                    effect,
                     commands,
                 },
             );
@@ -177,15 +219,30 @@ fn menu_order_and_revision_do_not_depend_on_plugin_start_order() {
         }]
     };
     for path in ["b", "c", "a"] {
-        assert!(update_menus(&mut menus, Path::new(path), commands(true)));
+        assert!(update_menus(
+            &mut menus,
+            Path::new(path),
+            None,
+            commands(true)
+        ));
     }
-    assert!(update_menus(&mut menus, Path::new("b"), commands(false)));
-    assert!(!update_menus(&mut menus, Path::new("b"), commands(false)));
-    assert!(!update_menus(&mut menus, Path::new("d"), Vec::new()));
+    assert!(update_menus(
+        &mut menus,
+        Path::new("b"),
+        None,
+        commands(false)
+    ));
+    assert!(!update_menus(
+        &mut menus,
+        Path::new("b"),
+        None,
+        commands(false)
+    ));
+    assert!(!update_menus(&mut menus, Path::new("d"), None, Vec::new()));
     assert_eq!(menus.0, 3);
     assert!(menus.1.iter().map(|m| &m.plugin).is_sorted());
     assert!(!menus.1[1].commands[0].enabled);
-    assert!(update_menus(&mut menus, Path::new("b"), Vec::new()));
+    assert!(update_menus(&mut menus, Path::new("b"), None, Vec::new()));
     assert_eq!(menus.0, 4);
     assert!(menus.1[1].commands.is_empty());
 }
@@ -193,9 +250,26 @@ fn menu_order_and_revision_do_not_depend_on_plugin_start_order() {
 /// The user chose command `id` of `plugin`: it runs there, and the plug-in is started for it
 /// if it is not there yet. Waits for nothing.
 pub fn choose(plugin: &Path, id: i32) {
+    choose_command(plugin, None, id);
+}
+
+/// Only an installed effect's advertised command can start its menu process.
+pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
+    if effect.is_some() && !command_state(plugin, effect, id).0 {
+        return;
+    }
     crate::effect::scripts::hurry();
-    let bae = BAE.lock();
-    if let Some((.., resident)) = bae.residents.iter().find(|(_, path, _)| path == plugin) {
+    let mut bae = BAE.lock();
+    if let Some(i) = effect
+        && let Some((_, since)) = bae.usage.get_mut(&(plugin.to_owned(), i))
+    {
+        *since = None;
+    }
+    if let Some((.., resident)) = bae
+        .residents
+        .iter()
+        .find(|(_, path, which, _)| path == plugin && *which == effect)
+    {
         return resident.choose(id);
     }
     drop(bae);
@@ -209,7 +283,7 @@ pub fn choose(plugin: &Path, id: i32) {
     let path = plugin.to_owned();
     let started = std::thread::Builder::new()
         .name("bae-aex-command".into())
-        .spawn(move || starts.start(path, Some(id)));
+        .spawn(move || starts.start(path, effect, Some(id)));
     if let Err(e) = started {
         tracing::warn!("an AE plug-in cannot start: {e}");
     }
@@ -225,7 +299,10 @@ struct Bae {
     of: Option<(bool, Option<u32>, u64, u64, bool)>,
     now: Now,
     /// By number, with the file.
-    residents: Vec<(u64, PathBuf, Resident)>,
+    residents: Vec<(u64, PathBuf, Option<u32>, Resident)>,
+    /// Registry id and first check without a layer or a window.
+    usage: BTreeMap<(PathBuf, u32), (String, Option<Instant>)>,
+    listeners: Vec<(u64, Listener)>,
 }
 
 static BAE: Mutex<Bae> = Mutex::new(Bae {
@@ -241,7 +318,67 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
         rests: false,
     },
     residents: Vec::new(),
+    listeners: Vec::new(),
+    usage: BTreeMap::new(),
 });
+
+static CHECK_USAGE: AtomicBool = AtomicBool::new(false);
+
+/// Reuse the renderer's five-second maintenance interval.
+pub(crate) fn check_menu_usage() {
+    if BAE.lock().residents.iter().any(|r| r.2.is_some())
+        && !CHECK_USAGE.swap(true, Ordering::AcqRel)
+    {
+        crate::effect::scripts::wake();
+    }
+}
+
+/// Only inspect the project when an effect has a live command process.
+pub fn menu_usage(used: impl FnOnce() -> std::collections::HashSet<String>) {
+    if !CHECK_USAGE.swap(false, Ordering::Acquire) {
+        return;
+    }
+    let used = used();
+    let mut bae = BAE.lock();
+    let Bae {
+        residents, usage, ..
+    } = &mut *bae;
+    for ((path, index), (id, since)) in usage {
+        let live = residents
+            .iter()
+            .find(|r| &r.1 == path && r.2 == Some(*index));
+        if let Some((.., resident)) = live
+            && !id.is_empty()
+            && !used.contains(id)
+        {
+            resident.check_menu_window();
+        } else {
+            *since = None;
+        }
+    }
+}
+
+fn expired(since: &mut Option<Instant>, open: bool, now: Instant) -> bool {
+    if open {
+        *since = None;
+        return false;
+    }
+    now.duration_since(*since.get_or_insert(now)) >= Duration::from_secs(30)
+}
+
+fn count_menus(bae: &Bae) {
+    let count = bae.residents.iter().filter(|r| r.2.is_some()).count();
+    tracing::info!("AE effect menu processes: {count}");
+}
+
+/// Only residents already present at the start receive this batch.
+pub fn listeners() -> Vec<Listener> {
+    BAE.lock()
+        .listeners
+        .iter()
+        .map(|(_, l)| l.clone())
+        .collect()
+}
 /// BAE's window is there.
 static THERE: Condvar = Condvar::new();
 /// There are plug-ins that stay, or that may: they want to know what [`tell`] says.
@@ -346,7 +483,7 @@ pub fn use_quick_search(on: bool) {
     }
     let started = std::thread::Builder::new()
         .name("bae-aex-fx-console".into())
-        .spawn(move || starts.start(path, None));
+        .spawn(move || starts.start(path, None, None));
     if let Err(e) = started {
         tracing::warn!("FX Console cannot start: {e}");
     }
@@ -360,8 +497,10 @@ fn is_replaced(path: &Path) -> bool {
 fn end_fx_console() {
     let (gone, owner) = {
         let mut bae = BAE.lock();
-        let is_it = |(_, path, _): &mut (u64, PathBuf, Resident)| is_replaced(path);
+        let is_it = |(_, path, _, _): &mut (u64, PathBuf, Option<u32>, Resident)| is_replaced(path);
         let gone: Vec<_> = bae.residents.extract_if(.., is_it).collect();
+        bae.listeners
+            .retain(|(n, _)| !gone.iter().any(|(id, ..)| id == n));
         (gone, bae.owner)
     };
     if gone.is_empty() {
@@ -412,7 +551,8 @@ pub fn processes() -> Vec<(u32, String)> {
     };
     let bae = BAE.lock();
     let all = bae.residents.iter();
-    all.map(|(_, path, r)| (r.process(), named(path))).collect()
+    all.map(|(_, path, _, r)| (r.process(), named(path)))
+        .collect()
 }
 
 /// What starting one takes.
@@ -427,22 +567,40 @@ struct Starts {
 
 static STARTS: OnceLock<Starts> = OnceLock::new();
 
+fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
+    let mut found = Vec::new();
+    for (path, k) in known {
+        if k.crashes < CRASHES_BEFORE_GIVING_UP
+            && let Ok(stays) = &k.stays
+            && let Some(formats) = &stays.formats
+        {
+            found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
+        }
+    }
+    crate::reader::publish(runner_exe, found);
+}
+
+fn known_files(files: &[PathBuf], kept: &Path) -> BTreeMap<PathBuf, Known> {
+    let mut known = std::fs::read(kept)
+        .ok()
+        .and_then(|b| bae_model::read_json::<BTreeMap<PathBuf, Known>>(&b).ok())
+        .unwrap_or_default();
+    known.retain(|path, known| files.contains(path) && known.stamp == stamp(path));
+    known
+}
+
+/// A command without a window can use readers discovered by the desktop.
+/// It must not start residents or wait for a window owner.
+pub(crate) fn cached_readers(files: &[PathBuf], runner_exe: &Path, kept: &Path) {
+    readers(runner_exe, &known_files(files, kept));
+}
+
 /// Starts those of the general plug-ins in `files` that stay, once BAE's window is there, and FX
 /// Console where the user wants it; what they ask for is kept at `kept`.
-pub(crate) fn start(
-    mut files: Vec<PathBuf>,
-    runner_exe: &Path,
-    kept: &Path,
-    notices: &Notices,
-    startup: &crate::startup::Startup,
-) {
+pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, notices: &Notices) {
     let runner = stamp(runner_exe);
-    let known = std::fs::read(kept)
-        .ok()
-        .and_then(|b| bae_model::read_json::<BTreeMap<PathBuf, Known>>(&b).ok());
-    let mut known = known.unwrap_or_default();
     files.extend(FX_CONSOLE.lock().clone());
-    known.retain(|path, known| files.contains(path) && known.stamp == stamp(path));
+    let known = known_files(&files, kept);
     let starts = STARTS.get_or_init(|| Starts {
         runner_exe: runner_exe.to_owned(),
         runner,
@@ -454,22 +612,28 @@ pub(crate) fn start(
     });
     let kept = &starts.kept;
     files.dedup();
-    files.retain(|path| {
+    let mut probes = Vec::new();
+    files.retain_mut(|path| {
         // (From here on the user starts it with the preference, or ends it.)
         if is_replaced(path) {
             return false;
         }
         let mut kept = kept.lock();
-        if let Some(known) = kept.files.get(path)
+        let known = kept.files.get(path);
+        if let Some(known) = known
             && let Ok(stays) = &known.stays
             && known.crashes < CRASHES_BEFORE_GIVING_UP
         {
-            show(path, stays.commands.clone());
+            show(path, None, stays.commands.clone());
         }
-        if !is_started(kept.files.get(path), runner) {
+        if !is_started(known, runner) {
             return false;
         }
-        let adobes = !kept.files.contains_key(path) && bae_aex_host::scan::is_adobes(path);
+        if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.resident())) {
+            probes.push(std::mem::take(path));
+            return false;
+        }
+        let adobes = known.is_none() && bae_aex_host::scan::is_adobes(path);
         if adobes {
             let known = Known {
                 stamp: stamp(path),
@@ -482,50 +646,26 @@ pub(crate) fn start(
         !adobes
     });
     kept.lock().save();
-    let any = !files.is_empty();
-    for path in files {
-        starts.start(path, None);
+    if files.is_empty() && probes.is_empty() {
+        readers(runner_exe, &kept.lock().files);
+        return;
     }
-    starts.report(startup, |_| true, any);
-}
-
-/// Only retry re-enabled general plug-ins still present in this search.
-pub(crate) fn retry(files: &[PathBuf], startup: &crate::startup::Startup) {
-    let Some(starts) = STARTS.get() else { return };
-    let mut any = false;
-    for path in startup.take_retries() {
-        if files.contains(&path) {
-            starts.start(path, None);
-            any = true;
-        }
+    // On the scan thread, after the window and the usual resident starts.
+    // TURN and Runner::drop limit extra discovery processes to one at a time.
+    for path in files.into_iter().chain(probes) {
+        starts.start(path, None, None);
     }
-    starts.report(startup, |path| files.contains(path), any);
+    readers(runner_exe, &kept.lock().files);
+    let nobody = BAE.lock().residents.is_empty();
+    if nobody {
+        WANTED.store(false, Ordering::Release);
+    }
 }
 
 impl Starts {
-    /// Each synchronous start has already written its result to kept, including first failures.
-    fn report(
-        &self,
-        startup: &crate::startup::Startup,
-        included: impl Fn(&PathBuf) -> bool,
-        tried: bool,
-    ) {
-        for (path, file) in &self.kept.lock().files {
-            if let Err(why) = &file.stays
-                && why != ADOBES
-                && included(path)
-            {
-                startup.failed(path, why, &[]);
-            }
-        }
-        if tried && BAE.lock().residents.is_empty() {
-            WANTED.store(false, Ordering::Release);
-        }
-    }
-
     /// Starts the plug-in file `path`, for its `command` if there is one: it stays if it asks
     /// for idle time, or for its command.
-    fn start(&self, path: PathBuf, command: Option<i32>) {
+    fn start(&self, path: PathBuf, effect: Option<u32>, command: Option<i32>) {
         /// One at a time: chosen twice, a command starts its plug-in once.
         static TURN: Mutex<()> = Mutex::new(());
         let _turn = TURN.lock();
@@ -540,7 +680,10 @@ impl Starts {
             if crate::effect::scripts::closing() {
                 return;
             }
-            let there = bae.residents.iter().find(|(_, p, _)| *p == path);
+            let there = bae
+                .residents
+                .iter()
+                .find(|(_, p, which, _)| *p == path && *which == effect);
             if let Some((.., resident)) = there {
                 if let Some(id) = command {
                     resident.choose(id);
@@ -555,8 +698,8 @@ impl Starts {
         // What one opens that stays is for the user. (Of those not known yet most do not.)
         let known = command.is_some()
             || (kept.lock().files.get(&path))
-                .is_some_and(|k| k.stays.as_ref().is_ok_and(|s| s.idle));
-        let started = started(&self.runner_exe, &path, owner, known);
+                .is_some_and(|k| k.stays.as_ref().is_ok_and(Stays::resident));
+        let started = started(&self.runner_exe, &path, effect, owner, known);
         // A shutdown during an entry script is not a plug-in crash.
         if crate::effect::scripts::closing() {
             return;
@@ -574,11 +717,18 @@ impl Starts {
             ),
             Err(e) => tracing::warn!("AE plug-in {name} did not start: {e}"),
         }
-        let stays_on = command.is_some() || stays.as_ref().is_ok_and(|s| s.idle);
+        let monitors = stays.as_ref().is_ok_and(|s| s.monitors == Some(true));
+        let stays_on = command.is_some() || stays.as_ref().is_ok_and(Stays::resident);
         if let Ok(stays) = &stays {
-            show(&path, stays.commands.clone());
+            show(&path, effect, stays.commands.clone());
+            if effect.is_some()
+                && command.is_some_and(|id| !stays.commands.iter().any(|c| c.id == id))
+            {
+                tracing::warn!("AE effect {name} no longer offers the chosen command");
+                return;
+            }
         }
-        {
+        if effect.is_none() {
             let mut kept = kept.lock();
             let before = kept.files.get(&path).filter(|known| known.runner == runner);
             let crashes = before.map_or(0, |known| known.crashes) + u32::from(stays.is_err());
@@ -598,6 +748,7 @@ impl Starts {
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let host = Host {
             number,
+            effect,
             name: name.into_owned(),
             path: path.clone(),
             began: Instant::now(),
@@ -616,7 +767,13 @@ impl Starts {
                 if let Some(id) = command {
                     resident.choose(id);
                 }
-                bae.residents.push((number, path, resident));
+                if monitors {
+                    bae.listeners.push((number, resident.listener()));
+                }
+                bae.residents.push((number, path, effect, resident));
+                if effect.is_some() {
+                    count_menus(&bae);
+                }
             }
             Err(e) => tracing::warn!("an AE plug-in cannot stay: {e}"),
         }
@@ -628,6 +785,7 @@ impl Starts {
 fn started(
     runner_exe: &Path,
     path: &Path,
+    effect: Option<u32>,
     owner: usize,
     known: bool,
 ) -> Result<(Stays, Runner), RunnerError> {
@@ -640,14 +798,14 @@ fn started(
             true => bae_aex_host::windows::unseen_owner(),
             false => owner,
         };
-        let stays = runner.stay_with_scripts(path, owner, |asked| {
+        let stays = runner.stay_for_commands(path, effect, owner, |asked| {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
             crate::effect::scripts::run(&name, asked)
         })?;
         Ok((stays, runner))
     };
     match start(known) {
-        Ok((stays, runner)) if stays.idle && runner.is_unseen() => {
+        Ok((stays, runner)) if stays.resident() && runner.is_unseen() => {
             drop(runner);
             start(true)
         }
@@ -663,6 +821,7 @@ fn started(
 /// BAE for one of them.
 struct Host {
     number: u64,
+    effect: Option<u32>,
     name: String,
     path: PathBuf,
     began: Instant,
@@ -671,12 +830,25 @@ struct Host {
 }
 
 impl Serves for Host {
+    fn menu_window(&mut self, open: bool) {
+        let Some(index) = self.effect else { return };
+        let mut bae = BAE.lock();
+        if let Some((_, since)) = bae.usage.get_mut(&(self.path.clone(), index))
+            && expired(since, open, Instant::now())
+        {
+            *since = None;
+            bae.residents.retain(|(n, ..)| *n != self.number);
+            tracing::info!("AE effect menu {} unused for 30 s, closing", self.name);
+            count_menus(&bae);
+        }
+    }
+
     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome {
         crate::effect::scripts::run(&self.name, asked)
     }
 
     fn commands(&mut self, all: Vec<MenuCommand>) {
-        show(&self.path, all);
+        show(&self.path, self.effect, all);
     }
 
     fn in_front(&mut self, process: u32, window: usize) {
@@ -687,12 +859,15 @@ impl Serves for Host {
         let owner = {
             let mut bae = BAE.lock();
             bae.residents.retain(|(n, ..)| *n != self.number);
+            bae.listeners.retain(|(n, _)| *n != self.number);
             bae.owner
         };
         // (It may have had a window open that BAE's waited for.)
         bae_platform::process::take_input_again(owner.unwrap_or_default());
         let mut kept = self.kept.lock();
-        if let Some(known) = kept.files.get_mut(&self.path) {
+        if self.effect.is_none()
+            && let Some(known) = kept.files.get_mut(&self.path)
+        {
             let soon = self.began.elapsed() < SOON;
             known.crashes = if soon { known.crashes + 1 } else { 1 };
             kept.save();
@@ -709,8 +884,23 @@ impl Serves for Host {
 mod tests {
     use super::*;
 
+    static MENU_TEST: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_menu_process_gets_thirty_seconds_after_its_last_window_closes() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut since = None;
+        assert!(!expired(&mut since, false, at(0)));
+        assert!(!expired(&mut since, true, at(40)));
+        assert!(!expired(&mut since, false, at(45)));
+        assert!(!expired(&mut since, false, at(74)));
+        assert!(expired(&mut since, false, at(75)));
+    }
+
     #[test]
     fn idle_menu_changes_ask_for_one_refresh_without_rebuilding_the_menu() {
+        let _menu = MENU_TEST.lock();
         let plugin = Path::new("idle-menu.aex");
         let mut item = MenuCommand {
             id: 7,
@@ -718,25 +908,47 @@ mod tests {
             enabled: true,
             ..Default::default()
         };
-        show(plugin, vec![item.clone()]);
+        show(plugin, None, vec![item.clone()]);
         let number = menus_number();
         let _ = take_menu_change();
         item.enabled = false;
-        show(plugin, vec![item.clone()]);
+        show(plugin, None, vec![item.clone()]);
         assert!(take_menu_change());
         assert_eq!(state(plugin, item.id), (false, false));
-        show(plugin, vec![item.clone()]);
+        show(plugin, None, vec![item.clone()]);
         assert!(!take_menu_change());
         item.enabled = true;
-        show(plugin, vec![item.clone()]);
+        show(plugin, None, vec![item.clone()]);
         item.checked = true;
-        show(plugin, vec![item.clone()]);
+        show(plugin, None, vec![item.clone()]);
         assert!(take_menu_change());
         assert!(!take_menu_change());
         assert_eq!(state(plugin, item.id), (true, true));
         assert_eq!(menus_number(), number);
-        show(plugin, Vec::new());
+        show(plugin, None, Vec::new());
         assert!(take_menu_change());
+    }
+
+    #[test]
+    fn menus_in_one_file_have_independent_states() {
+        let _menu = MENU_TEST.lock();
+        let plugin = Path::new("Several menus.plugin");
+        let item = |enabled, checked| MenuCommand {
+            id: 8,
+            name: "Panel".into(),
+            menu: 7,
+            after: -1,
+            enabled,
+            checked,
+        };
+        show(plugin, None, vec![item(true, false)]);
+        effect_commands(plugin, 0, "One", vec![item(false, true)]);
+        effect_commands(plugin, 1, "Two", vec![item(true, true)]);
+        assert_eq!(state(plugin, 8), (true, false));
+        assert_eq!(command_state(plugin, Some(0), 8), (false, true));
+        assert_eq!(command_state(plugin, Some(1), 8), (true, true));
+        assert_eq!(command_state(plugin, Some(2), 8), (false, false));
+        MENUS.lock().1.retain(|m| m.plugin != plugin);
     }
 
     /// One is started to see what it asks for, then only if it asks for idle time, and not
@@ -752,8 +964,10 @@ mod tests {
         };
         let idle = |idle| {
             Ok(Stays {
+                monitors: Some(false),
                 idle,
                 commands: Vec::new(),
+                formats: Some(Vec::new()),
             })
         };
         assert!(is_started(None, bae));
@@ -763,6 +977,16 @@ mod tests {
         // Another BAE: what failed is tried again, what it asks for stays known.
         assert!(is_started(Some(&known(idle(true), (2, 2), 3)), bae));
         assert!(!is_started(Some(&known(idle(false), (2, 2), 0)), bae));
+        // An older scan could not see a listener with no idle hook.
+        let old: Stays =
+            serde_json::from_str(r#"{"idle":false,"commands":[],"formats":[]}"#).unwrap();
+        assert!(is_started(Some(&known(Ok(old), (2, 2), 0)), bae));
+        let mut listener = idle(false).unwrap();
+        listener.monitors = Some(true);
+        assert!(is_started(Some(&known(Ok(listener), bae, 0)), bae));
+        // A pre-AEIO cache has no record of the file formats. Probe it once.
+        let cached: Stays = serde_json::from_str(r#"{"idle":false,"commands":[]}"#).unwrap();
+        assert!(is_started(Some(&known(Ok(cached), (2, 2), 0)), bae));
         let failed = || Err("it crashed".to_owned());
         assert!(is_started(Some(&known(failed(), bae, 1)), bae));
         assert!(!is_started(Some(&known(failed(), bae, 3)), bae));

@@ -25,8 +25,7 @@ pub(super) const MESHES: &str = "param:0007";
 /// Density and Expansion as AE has them when a file leaves them out.
 pub(super) const UNSET: [f64; 2] = [10.0, 3.0];
 /// The Legacy engine counts a mesh's triangles instead.
-pub(super) const TRIANGLES: f64 = 50.0;
-pub(super) const TRI_COUNT: &str = "param:0008";
+pub(super) const TRIANGLES: f64 = 350.0;
 /// Triangles for each unit of Density, about.
 pub(super) const BY_DENSITY: f64 = 35.0;
 /// The Legacy engine's Starch pins when a file leaves their properties out.
@@ -93,11 +92,12 @@ pub(super) fn read(
                 .and_then(|(_, p)| Fields(p.child(b"cdat")?.data).f64(0))
                 .unwrap_or(unset)
         };
-        made.get_or_insert([
-            number("ADBE FreePin3 Mesh Tri Density", UNSET[0]),
-            number("ADBE FreePin3 Mesh Expansion", UNSET[1]),
-            number("ADBE FreePin3 Mesh Tri Count", TRIANGLES),
-        ]);
+        let density = if legacy {
+            number("ADBE FreePin3 Mesh Tri Count", TRIANGLES) / BY_DENSITY
+        } else {
+            number("ADBE FreePin3 Mesh Tri Density", UNSET[0])
+        };
+        made.get_or_insert([density, number("ADBE FreePin3 Mesh Expansion", UNSET[1])]);
         keep(&mut meshes, b"fpms", mesh.data);
         if let Some(solved) = solved {
             keep(&mut meshes, b"PEdt", solved.data);
@@ -118,17 +118,10 @@ pub(super) fn read(
             }
         }
     }
-    if let Some([density, expansion, triangles]) = made {
-        set(spec, TRI_COUNT, Value::Float(triangles));
+    if let Some([density, expansion]) = made {
         set(spec, DENSITY, Value::Float(density));
         set(spec, EXPANSION, Value::Float(expansion));
-        // Retain the normalized Legacy key used by meshes in older projects.
-        let signature = if legacy {
-            triangles / BY_DENSITY
-        } else {
-            density
-        };
-        let made = [signature, expansion].map(f64::to_be_bytes).concat();
+        let made = [density, expansion].map(f64::to_be_bytes).concat();
         keep(&mut meshes, b"made", &made);
         set(spec, MESHES, Value::Bytes(meshes.into()));
     }

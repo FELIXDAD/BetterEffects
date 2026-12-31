@@ -55,7 +55,7 @@ fn enum_attr(stage: &Stage, layer: &PrimPath, attr: &str, default: &str) -> Stri
         .unwrap_or_else(|| default.to_owned())
 }
 
-/// A layer's explicitly assigned matte, if still in this comp.
+/// A layer's matte layer: its `track_matte_layer`, else the layer above.
 fn matte_source(stage: &Stage, layer: &PrimPath, comp_layers: &[PrimPath]) -> Option<PrimPath> {
     stage
         .prim(layer)
@@ -80,82 +80,6 @@ pub(crate) fn flip_matte(matte: &str, luma: bool, inverted: bool) -> String {
     )
 }
 
-/// Collect the editable selection only when the user changes a control.
-pub(super) fn row_targets(
-    stage: &Stage,
-    session: &SharedSession,
-    layer: &PrimPath,
-    selected: bool,
-) -> Vec<PrimPath> {
-    if selected {
-        session
-            .lock()
-            .selected_layers
-            .iter()
-            .filter(|l| !query::is_locked(stage, l))
-            .cloned()
-            .collect()
-    } else {
-        vec![layer.clone()]
-    }
-}
-
-pub(super) enum MatteEdit<'a> {
-    Source(Option<&'a PrimPath>),
-    Luma(bool),
-    Invert(bool),
-}
-
-/// AE 26.2.1: choosing a source retains each layer's mode. A toggle sets
-/// only that bit to the clicked row's new value on layers with a matte.
-pub(super) fn edit_mattes(cx: &mut PanelContext<'_>, targets: &[PrimPath], edit: MatteEdit<'_>) {
-    let source = match edit {
-        MatteEdit::Source(source) => source,
-        _ => None,
-    };
-    let mut groups: Vec<(String, Vec<&PrimPath>)> = Vec::new();
-    for layer in targets {
-        if Some(layer) == source || !switches::has_switch(cx.stage, layer, "blend_mode") {
-            continue;
-        }
-        let current = enum_attr(cx.stage, layer, "track_matte", "none");
-        let kind = match edit {
-            MatteEdit::Source(None) => "none".into(),
-            MatteEdit::Source(Some(_)) if current == "none" => "alpha".into(),
-            MatteEdit::Source(Some(_)) => current,
-            _ if current == "none"
-                || !cx
-                    .stage
-                    .prim(layer)
-                    .and_then(|p| {
-                        p.value("track_matte_layer")
-                            .and_then(|v| v.as_prim_ref().cloned())
-                    })
-                    .is_some_and(|s| query::is_layer(cx.stage, &s)) =>
-            {
-                continue;
-            }
-            MatteEdit::Luma(on) => flip_matte(&current, current.starts_with("luma") != on, false),
-            MatteEdit::Invert(on) => {
-                flip_matte(&current, false, current.ends_with("inverted") != on)
-            }
-        };
-        if let Some((_, layers)) = groups.iter_mut().find(|(k, _)| *k == kind) {
-            layers.push(layer);
-        } else {
-            groups.push((kind, vec![layer]));
-        }
-    }
-    cx.one_step(|cx| {
-        for (matte, layers) in groups {
-            cx.invoke_with(
-                "layer.set_track_matte",
-                json!({"layers": layers, "matte": matte, "source": source}),
-            );
-        }
-    });
-}
-
 impl TimelinePanel {
     /// The Modes cells of a layer row.
     #[allow(clippy::too_many_arguments)]
@@ -167,7 +91,7 @@ impl TimelinePanel {
         cols: &Cols,
         rect: Rect,
         layer: &PrimPath,
-        layers: &TimelineLayers,
+        comp_layers: &[PrimPath],
         selected: bool,
         layer_ctx: &str,
         base: Id,
@@ -176,8 +100,17 @@ impl TimelinePanel {
         let x0 = rect.left() + cols.x(Column::Modes);
         let mode_end = cols.mode_end();
         let cy = rect.center().y;
-        let comp_layers = &layers.paths;
-        let targets = || row_targets(stage, session, layer, selected);
+        let targets: Vec<PrimPath> = if selected {
+            session
+                .lock()
+                .selected_layers
+                .iter()
+                .filter(|l| !query::is_locked(stage, l))
+                .cloned()
+                .collect()
+        } else {
+            vec![layer.clone()]
+        };
         let locked = query::is_locked(stage, layer);
 
         // Mode.
@@ -218,7 +151,7 @@ impl TimelinePanel {
         if sel != before {
             cx.invoke_with(
                 "layer.set_attr",
-                json!({"layers": targets(), "attr": "blend_mode", "value": {"type": "enum", "value": modes[sel].1}}),
+                json!({"layers": targets, "attr": "blend_mode", "value": {"type": "enum", "value": modes[sel].1}}),
             );
         }
 
@@ -248,11 +181,7 @@ impl TimelinePanel {
         }
         if resp.clicked() {
             // A locked layer's is refused, and the status bar says why.
-            let layers = if locked {
-                vec![layer.clone()]
-            } else {
-                targets()
-            };
+            let layers = if locked { vec![layer.clone()] } else { targets };
             cx.invoke_with(
                 "layer.set_attr",
                 json!({"layers": layers, "attr": "preserve_transparency", "value": {"type": "bool", "value": !on}}),
@@ -278,18 +207,16 @@ impl TimelinePanel {
         if wresp.drag_started_by(egui::PointerButton::Primary) && !locked {
             self.drag = Some(Drag::MatteWhip {
                 layer: layer.clone(),
-                targets: targets(),
                 origin: whip.center(),
             });
         }
-        let mut items = vec![tr("No Track Matte")];
-        let mut others = Vec::with_capacity(comp_layers.len());
-        for (path, label) in comp_layers.iter().zip(&layers.parent_labels) {
-            if path != layer {
-                others.push(path);
-                items.push(label.as_str());
-            }
-        }
+        let others: Vec<&PrimPath> = comp_layers.iter().filter(|l| *l != layer).collect();
+        let mut names: Vec<String> = vec![tr("No Track Matte").to_owned()];
+        names.extend(others.iter().map(|p| {
+            let i = comp_layers.iter().position(|x| x == *p).unwrap_or(0);
+            format!("{}. {}", i + 1, query::display_name_of(stage, p))
+        }));
+        let items: Vec<&str> = names.iter().map(String::as_str).collect();
         let mut sel = source
             .as_ref()
             .and_then(|s| others.iter().position(|o| *o == s))
@@ -328,8 +255,16 @@ impl TimelinePanel {
             );
         });
         if sel != before {
-            let source = sel.checked_sub(1).map(|i| others[i]);
-            edit_mattes(cx, &targets(), MatteEdit::Source(source));
+            let kind = if matte == "none" {
+                "alpha"
+            } else {
+                matte.as_str()
+            };
+            let params = match sel {
+                0 => json!({"layers": [layer], "matte": "none"}),
+                i => json!({"layers": [layer], "matte": kind, "source": others[i - 1]}),
+            };
+            cx.invoke_with("layer.set_track_matte", params);
         }
         // Alpha / Luma and Inverted toggles (only with a matte layer: AE 26
         // keeps the type of a removed matte, and it does nothing).
@@ -383,13 +318,11 @@ impl TimelinePanel {
                     c,
                 );
             }
-            if resp.clicked() && has && !locked {
-                let edit = if luma {
-                    MatteEdit::Luma(!matte.starts_with("luma"))
-                } else {
-                    MatteEdit::Invert(!matte.ends_with("inverted"))
-                };
-                edit_mattes(cx, &targets(), edit);
+            if resp.clicked() && has {
+                cx.invoke_with(
+                    "layer.set_track_matte",
+                    json!({"layers": [layer], "matte": flip_matte(&matte, luma, !luma)}),
+                );
             }
         }
     }

@@ -14,11 +14,8 @@ use bae_ui::color_picker::{self, ColorEdit};
 use bae_ui::theme::{self, color};
 use bae_ui::widgets::{self, HotNumber};
 use bae_ui::{PanelContext, tr};
-
-mod time_style;
 use egui::{Color32, Id, Ui};
 use serde_json::json;
-pub(crate) use time_style::TimeStyle;
 
 use crate::session::{Pending, Scrub, SharedSession};
 
@@ -785,20 +782,9 @@ pub(crate) fn axis_places(attr: &str, range: Option<(f64, f64)>) -> Option<usize
     (axis && range.is_some_and(|(least, most)| most - least < 5.0)).then_some(2)
 }
 
-/// A pick whip frames only the name and the number under the pointer.
-pub(crate) fn whip_border(ui: &egui::Ui, rect: egui::Rect) {
-    ui.painter().rect_stroke(
-        rect,
-        3.,
-        egui::Stroke::new(2., egui::Color32::from_gray(115)),
-        egui::StrokeKind::Inside,
-    );
-}
-
 /// How a value editor draws its numbers.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NumStyle {
-    pub whip_target: Option<egui::Pos2>,
     /// Each number in a field this wide with the gray underline, the next
     /// one `step` on from the first (AE 26's Properties panel).
     pub field: Option<(f32, f32)>,
@@ -890,9 +876,6 @@ pub(crate) fn number(
             ui.add(hot.typed_from(style.own))
         })
         .inner;
-    if style.whip_target.is_some_and(|p| resp.rect.contains(p)) {
-        whip_border(ui, resp.rect);
-    }
     if levels
         && (resp.dragged_by(egui::PointerButton::Primary)
             || resp.drag_stopped_by(egui::PointerButton::Primary))

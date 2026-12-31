@@ -129,8 +129,21 @@ pub fn export_mapped(
         name: "bae".into(),
         version: env!("CARGO_PKG_VERSION").into(),
     });
-    if let Some(project) = ex.project.take() {
-        let converted = ex.prim(&project, "Project", "/project", &Ctx::default());
+    let project = ex.project.take().or_else(|| {
+        stage.ae_queue().map(|_| PrimTree {
+            name: "project".into(),
+            spec: PrimSpec::def(PrimType::PROJECT),
+            children: Vec::new(),
+        })
+    });
+    if let Some(project) = project {
+        let mut converted = ex.prim(&project, "Project", "/project", &Ctx::default());
+        if let Some(queue) = stage.ae_queue() {
+            converted.spec.attrs.insert(
+                crate::aep::RENDER_QUEUE.into(),
+                AttrSpec::with_value(Value::Bytes(queue.clone())),
+            );
+        }
         doc.prims.push(converted);
     }
     let items = std::mem::take(&mut ex.items);
@@ -462,7 +475,6 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "footage:out",
         "guide_colors",
         "file:frame_rate",
-        "timecode:override",
         bae_model::asset::attrs::PIXEL_DEPTH,
         "sequence:first_frame",
         "sequence:pattern",
@@ -1077,10 +1089,7 @@ impl Exporter {
             for c in &tree.children {
                 let cty = c.spec.prim_type.as_ref().map_or("", PrimType::as_str);
                 let cpath = format!("{path}/{}", c.name);
-                if cty.is_empty()
-                    || cty == "Folder"
-                    || (prim_type == "Layer" && c.name == "contents" && cty == "ShapeGroup")
-                {
+                if cty.is_empty() || cty == "Folder" {
                     // BAE's layers / masks / effects … folders: the file's untyped containers.
                     children.push(self.prim_in(c, "", &cpath, &ctx, true));
                 } else if prim_type == "TextAnimator" && cty == "TextSelector" {
@@ -1096,29 +1105,6 @@ impl Exporter {
                     );
                 }
             }
-        }
-        // Low-level commands can put shapes directly in a group. The renderer
-        // visits those and the contents folder in sibling order. AE has just
-        // one contents list. Build it on the export copy only.
-        if prim_type == "ShapeGroup"
-            && children
-                .iter()
-                .any(|c| c.name != "contents" || c.spec.prim_type.is_some())
-        {
-            avoid_shape_collisions(&mut children);
-            let mut items = Vec::new();
-            for child in children.drain(..) {
-                if child.spec.prim_type.is_none() {
-                    items.extend(child.children);
-                } else {
-                    items.push(child);
-                }
-            }
-            children.push(PrimTree {
-                name: "contents".into(),
-                spec: PrimSpec::default(),
-                children: items,
-            });
         }
         if !selectors.is_empty() {
             children.push(PrimTree {
@@ -1572,51 +1558,6 @@ impl Exporter {
     }
 }
 
-// A group's content("name") looks in its contents folder (find_content
-// in bae-anim). A direct item moved before it must not take over that name.
-fn avoid_shape_collisions(children: &mut [PrimTree]) {
-    fn shown(t: &PrimTree) -> &str {
-        static_value(t, "name")
-            .and_then(Value::as_str)
-            .unwrap_or(&t.name)
-    }
-    let Some(folder) = children
-        .iter()
-        .find(|t| t.name == "contents" && t.spec.prim_type.is_none())
-    else {
-        return;
-    };
-    let mut paths = HashSet::new();
-    let mut names = HashSet::new();
-    for t in &folder.children {
-        paths.insert(t.name.clone());
-        names.insert(shown(t).to_owned());
-    }
-    let mut used_names = names.clone();
-    let mut used_paths = paths.clone();
-    for t in children.iter() {
-        used_names.insert(shown(t).to_owned());
-        used_paths.insert(t.name.clone());
-    }
-    for item in children.iter_mut().filter(|c| c.spec.prim_type.is_some()) {
-        let rename_path = paths.contains(&item.name);
-        let name = shown(item);
-        if names.contains(name) || rename_path {
-            let name = if names.contains(name) {
-                unique(&mut used_names, name)
-            } else {
-                name.to_owned()
-            };
-            item.spec
-                .attrs
-                .insert("name".into(), AttrSpec::with_value(Value::String(name)));
-        }
-        if rename_path {
-            item.name = unique(&mut used_paths, &item.name);
-        }
-    }
-}
-
 /// `name`, or `name_2`, `name_3` … when it is taken.
 fn unique(taken: &mut HashSet<String>, name: &str) -> String {
     let mut n = 1;
@@ -1807,100 +1748,6 @@ mod tests {
         assert!(
             wiggly.contains(&ae(&["ADBE Text Wiggly Max Amount"])),
             "{wiggly:?}"
-        );
-    }
-
-    #[test]
-    fn direct_shape_items_survive_aep_save() {
-        use crate::aep;
-        use serde_json::json;
-        let mut items: Vec<_> = (0..12)
-            .map(|i| {
-                json!({
-                    "name": format!("Dot{i}"), "prim_type": "Ellipse",
-                    "attrs": {"size": {"value": {"type": "vec2", "value": [10, 10]}}}
-                })
-            })
-            .collect();
-        items.push(json!({"name":"Paint","prim_type":"Fill"}));
-        let group = json!({"name":"Spots","prim_type":"ShapeGroup","children":items,
-            "attrs":{"transform:rotation":{"keyframes":{
-                "0":{"value":{"type":"float","value":0}},
-                (Time::FLICKS_PER_SECOND.to_string()):{"value":{"type":"float","value":90}}
-            },"expression":{"source":"value + 1"}}}});
-        let st = stage(json!([{"name":"comps","prim_type":"Folder","children":[
-            {"name":"Scene","prim_type":"Comp","children":[{"name":"layers","children":[
-                {"name":"Ink","prim_type":"Layer","attrs":{"kind":{"value":{"type":"enum","value":"shape"}}},
-                 "children":[{"name":"contents","prim_type":"ShapeGroup","children":[group]}]}
-            ]}]}
-        ]}]));
-        let doc = aep::with_ids(export(&st, &Default::default()), None);
-        let bytes = aep::encode(&doc, &|_: &str| None).unwrap();
-        assert_eq!(aep::missing(&doc, &bytes, true), None);
-        let back = aep::read_aep(&bytes, "dots.aep").unwrap();
-        let group = find(&back.prims, "/comps/Scene/layers/Ink/contents/Spots");
-        let inner = find(&group.children, "contents");
-        assert_eq!(inner.children.len(), 13);
-        assert_eq!(inner.children[12].name, "Paint");
-        let rot = group
-            .spec
-            .attrs
-            .values()
-            .find(|a| a.keyframes.len() == 2)
-            .unwrap();
-        assert_eq!(rot.expression.as_ref().unwrap().source, "value + 1");
-        assert!(st.has_prim(&prim_path("/comps/Scene/layers/Ink/contents/Spots/Dot0")));
-    }
-
-    #[test]
-    fn mixed_shape_names_keep_the_expression_target() {
-        use crate::aep;
-        use serde_json::json;
-        let dot = |width: i32| {
-            json!({"name":"Dot","prim_type":"Ellipse",
-            "attrs":{"size":{"value":{"type":"vec2","value":[width,12]}}}})
-        };
-        let expr = r#"content("Spots").content("Dot").size"#;
-        let items = json!([dot(18), {"name":"contents","prim_type":"Folder","children":[dot(44)]},
-            {"name":"Probe","prim_type":"Ellipse","attrs":{"size":{
-                "value":{"type":"vec2","value":[10,10]},"expression":{"source":expr}}}}]);
-        let st = stage(json!([{"name":"comps","prim_type":"Folder","children":[
-            {"name":"Scene","prim_type":"Comp","children":[{"name":"layers","children":[
-                {"name":"Ink","prim_type":"Layer","attrs":{"kind":{"value":{"type":"enum","value":"shape"}}},
-                 "children":[{"name":"contents","children":[
-                    {"name":"Spots","prim_type":"ShapeGroup","children":items}
-                 ]}]}
-            ]}]}
-        ]}]));
-        let doc = aep::with_ids(export(&st, &Default::default()), None);
-        let bytes = aep::encode(&doc, &|_: &str| None).unwrap();
-        let back = aep::read_aep(&bytes, "mixed.aep").unwrap();
-        let group = find(
-            &back.prims,
-            "/comps/Scene/layers/Ink/contents/Spots/contents",
-        );
-        assert_eq!(group.children.len(), 3);
-        let shown = |i: usize| {
-            static_value(&group.children[i], "name")
-                .unwrap()
-                .as_str()
-                .unwrap()
-        };
-        assert_ne!(shown(0), "Dot");
-        assert_eq!(shown(1), "Dot");
-        assert!(
-            group.children[1]
-                .spec
-                .attrs
-                .values()
-                .any(|a| a.value == Some(Value::Vec2([44., 12.])))
-        );
-        assert!(
-            group.children[2]
-                .spec
-                .attrs
-                .values()
-                .any(|a| a.expression.as_ref().is_some_and(|e| e.source == expr))
         );
     }
 

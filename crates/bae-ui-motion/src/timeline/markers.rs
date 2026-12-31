@@ -710,7 +710,7 @@ pub(super) fn marker_body(ui: &mut Ui, d: &mut MarkerDialog, prefs: &bae_prefs::
             .map(|i| bae_ui::settings::label_name(prefs, i))
             .collect();
         let names: Vec<_> = names.iter().map(String::as_str).collect();
-        widgets::label_dropdown(ui, "marker_label", &mut d.label, &names, 160.0);
+        widgets::dropdown(ui, "marker_label", &mut d.label, &names, 160.0);
     });
     if on_comp {
         widgets::checkbox(ui, &mut d.protected_region, tr("Protected Region"));

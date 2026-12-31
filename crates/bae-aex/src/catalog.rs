@@ -439,7 +439,6 @@ impl Drop for SaveOnExit {
 /// What the searches found.
 #[derive(Clone, Default)]
 pub struct Known {
-    pub(crate) startup: Option<Arc<crate::startup::Startup>>,
     /// The effects registered: which file each is from, and the file as it was then.
     effects: Arc<Mutex<BTreeMap<String, Source>>>,
     /// What was found and is not used, by the last search.
@@ -450,46 +449,13 @@ pub struct Known {
 type Source = (PathBuf, u32, (u64, u64));
 
 impl Known {
-    pub(crate) fn with_startup(startup: Arc<crate::startup::Startup>) -> Self {
-        Self {
-            startup: Some(startup),
-            ..Self::default()
-        }
-    }
-
-    fn scan(&self, folders: &[PathBuf]) -> Found {
-        let Some(startup) = &self.startup else {
-            return scan(folders);
-        };
-        startup.begin();
-        bae_aex_host::scan::scan_if(folders, |path| startup.enabled(path))
-    }
-
-    fn failure(&self, unused: Unused, notices: &Notices, detail: Option<String>) {
-        if let Some(startup) = &self.startup {
-            startup.failed(&unused.path, &unused.why, &unused.effects);
-        } else if let Some(detail) = detail {
-            notices.post(Notice {
-                detail,
-                ..unused.notice()
-            });
-        }
-        self.unused.lock().push(unused);
-    }
-
     fn source(of: &Installed) -> Source {
         (of.path.clone(), of.effect, stamp(&of.path))
     }
 
     /// What the last search found and BAE does not use, as far as it is.
     pub fn unused(&self) -> Vec<Unused> {
-        let mut unused = self.unused.lock().clone();
-        if let Some(startup) = &self.startup {
-            let disabled = startup.disabled();
-            unused.retain(|file| !disabled.iter().any(|d| d.path == file.path));
-            unused.extend(disabled);
-        }
-        unused
+        self.unused.lock().clone()
     }
 
     /// Takes the effects that are not in `found` any more out of the registries; how many.
@@ -551,15 +517,12 @@ pub(crate) fn search_again(
         notices,
         runner_exe,
         cache_file,
-        known.scan(folders),
+        scan(folders),
         registering,
         describe,
         known,
         true,
     );
-    if let Some(startup) = &known.startup {
-        crate::stay::retry(&done.general, startup);
-    }
     Changes {
         found: done.effects,
         gone,
@@ -615,7 +578,7 @@ pub(crate) fn register_first(
         notices,
         runner_exe,
         cache_file,
-        known.scan(folders),
+        scan(folders),
         registering,
         describe,
         known,
@@ -784,8 +747,10 @@ fn register_known(
                     why,
                     effects: Vec::new(),
                 };
-                let detail = new.then(|| unused.why.clone());
-                known.failure(unused, notices, detail);
+                if new {
+                    notices.post(unused.notice());
+                }
+                known.unused.lock().push(unused);
             }
         }
     }
@@ -1208,7 +1173,13 @@ impl Scan {
             why,
             effects: lacking,
         };
-        self.known.failure(unused, &self.notices, not_loaded);
+        if let Some(detail) = not_loaded {
+            self.notices.post(Notice {
+                detail,
+                ..unused.notice()
+            });
+        }
+        self.known.unused.lock().push(unused);
         false
     }
 
@@ -1493,6 +1464,7 @@ mod tests {
                     params: Vec::new(),
                     options_button: None,
                     idle: false,
+                    commands: Vec::new(),
                 })])
             });
             let list = || -> Vec<[String; 2]> {
@@ -1571,6 +1543,7 @@ mod tests {
                     params: Vec::new(),
                     options_button: None,
                     idle: false,
+                    commands: Vec::new(),
                 })])
             };
             let (done, gone) = register_known(
@@ -1666,6 +1639,7 @@ mod tests {
                             params: Vec::new(),
                             options_button: None,
                             idle: false,
+                            commands: Vec::new(),
                         })])
                     }),
                 );
@@ -1741,6 +1715,7 @@ mod tests {
                     params: Vec::new(),
                     options_button: None,
                     idle: false,
+                    commands: Vec::new(),
                 })])
             });
             let registries = AppEffectRegistries {
@@ -2091,6 +2066,7 @@ mod tests {
             params: Vec::new(),
             options_button: None,
             idle: false,
+            commands: Vec::new(),
         }
     }
 
@@ -2195,6 +2171,7 @@ mod tests {
                         params: Vec::new(),
                         options_button: None,
                         idle: false,
+                        commands: Vec::new(),
                     })])
                 }),
             );
@@ -2315,6 +2292,7 @@ mod tests {
                         params: Vec::new(),
                         options_button: None,
                         idle: false,
+                        commands: Vec::new(),
                     })])
                 }
             });

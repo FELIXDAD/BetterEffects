@@ -714,17 +714,14 @@ impl RenderLayer {
         self.effects.len().hash(h);
         for e in &self.effects {
             e.hash_into(h);
-            if e.enabled
-                && let Some(library) = effects
-            {
-                // A missing implementation must differ even from a built-in
-                // with revision zero. Disabled effects draw no pixels.
-                let effect = library.get(&e.effect);
-                effect.map(|fx| fx.variant()).hash(h);
-                if let Some(plugin) = effect.and_then(|fx| fx.def().plugin.as_ref()) {
-                    plugin.id.hash(h);
-                    plugin.version.hash(h);
-                }
+            // A plug-in's picture of an effect BAE has too is another one.
+            let effect = effects.and_then(|all| all.get(&e.effect));
+            if let Some(plugin) = effect.and_then(|e| e.def().plugin.as_ref()) {
+                plugin.id.hash(h);
+                plugin.version.hash(h);
+            }
+            if let Some(variant) = effect.map(|e| e.variant()).filter(|v| *v != 0) {
+                variant.hash(h);
             }
         }
         for limit in &self.effect_limits {

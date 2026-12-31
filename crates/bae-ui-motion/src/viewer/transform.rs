@@ -4,7 +4,7 @@
 //! The drag is previewed by overriding the evaluated transforms and becomes one
 //! `attr.set_many` on release (one undo step). Arrow-key nudging is here too.
 
-use bae_anim::glam::{DMat3, DMat4, DVec2, DVec3, EulerRot};
+use bae_anim::glam::{DMat4, DVec2, DVec3};
 use bae_anim::{EvaluatedComp, EvaluatedLayer, Transform};
 use bae_model::{LayerKind, PrimPath, Stage, Time, Value};
 use bae_motion::query::{self, CompInfo};
@@ -92,51 +92,6 @@ impl LayerEdit {
         out
     }
 
-    /// A ring turns the whole layer about its displayed axis. Pull that
-    /// direction back through parenting and auto-orient, then compose it
-    /// with Orientation. The separate X/Y/Z Rotation tracks stay untouched.
-    fn spun(&self, world_axis: DVec3, degrees: f64) -> DVec3 {
-        let start = self.start.orientation;
-        if degrees == 0.0 {
-            return start;
-        }
-        let auto = Transform {
-            auto_orient: self.start.auto_orient,
-            ..Transform::default()
-        };
-        let basis = DMat3::from_mat4(self.parent * auto.camera_matrix());
-        let determinant = basis.determinant();
-        if determinant.abs() < 1e-12 {
-            return start;
-        }
-        let Some(axis) = (basis.inverse() * world_axis).try_normalize() else {
-            return start;
-        };
-        let [x, y, z] = start.to_array().map(f64::to_radians);
-        // A mirrored parent reverses the sense of a world-space turn.
-        let m = DMat3::from_axis_angle(axis, degrees.to_radians() * determinant.signum())
-            * DMat3::from_euler(EulerRot::XYZ, x, y, z);
-        // Same XYZ convention as bae_anim's orientation interpolation:
-        // at the Y pole put the remaining angle in Z.
-        let (x, y, z) = if m.z_axis.x.abs() > 1.0 - 1e-12 {
-            (
-                0.0,
-                std::f64::consts::FRAC_PI_2 * m.z_axis.x.signum(),
-                m.x_axis.y.atan2(m.y_axis.y),
-            )
-        } else {
-            m.to_euler(EulerRot::XYZ)
-        };
-        DVec3::from_array([x, y, z].map(|a| {
-            let v = a.to_degrees().rem_euclid(360.0);
-            if !(1e-10..360.0 - 1e-10).contains(&v) {
-                0.0
-            } else {
-                v
-            }
-        }))
-    }
-
     /// A comp-space vector in parent space.
     fn to_parent(&self, d: DVec2) -> DVec3 {
         self.parent
@@ -171,23 +126,6 @@ fn handle_point(bounds: (DVec2, DVec2), handle: Handle) -> (DVec2, bool, bool) {
 
 /// The screen positions of a layer's handles (see [`Handle`]).
 pub(super) fn handles(l: &EvaluatedLayer, view: &View) -> Option<[Pos2; 8]> {
-    if render::is_3d(l)
-        && let Some((camera, size)) = view.camera
-    {
-        // Under perspective the projected midpoint need not bisect the
-        // projected edge. Draw and hit the same local-space handles.
-        let bounds = render::layer_bounds(l)?;
-        let h = camera.plane_homography(&l.world_matrix, size);
-        let mut out = [Pos2::ZERO; 8];
-        for (i, p) in out.iter_mut().enumerate() {
-            let q = h * handle_point(bounds, i).0.extend(1.0);
-            if q.z < bae_render::camera::NEAR {
-                return None;
-            }
-            *p = view.to_screen(q.truncate() / q.z);
-        }
-        return Some(out);
-    }
     let q = render::bounds_quad(l, view, &Affine::new(DMat4::IDENTITY))?;
     let mut out = [Pos2::ZERO; 8];
     for i in 0..4 {
@@ -243,8 +181,8 @@ pub(crate) enum Kind {
         dir: DVec3,
         camera: Box<Camera>,
         size: DVec2,
-        /// Start along the axis, or None for a head seen end-on.
-        start: Option<f64>,
+        /// Where along the axis the drag started.
+        start: f64,
         /// The press (comp pixels): Shift moves 10 times as far from it.
         press: DVec2,
     },
@@ -260,12 +198,15 @@ pub(crate) enum Kind {
         start: DVec3,
     },
     /// A 3D layer's scale square or triangle edge (`part`): Scale the axes
-    /// in `scale` by how far along the projected axis the pointer is,
+    /// in `scale` by how far along `dir` the pointer is from `origin`,
     /// relative to where it started.
     AxisScale {
         part: Part,
         scale: [bool; 3],
-        line: super::gizmo3d::ScaleAxis,
+        origin: DVec3,
+        dir: DVec3,
+        camera: Box<Camera>,
+        size: DVec2,
         start: f64,
     },
     /// The Scale gizmo's centre knob: all three axes, twice as large for a
@@ -277,14 +218,13 @@ pub(crate) enum Kind {
     /// A 3D layer's rotation ring: X / Y / Z Rotation (or Orientation) `axis`.
     Spin {
         axis: usize,
-        turn: super::gizmo3d::Turn,
-        world_axis: DVec3,
-        /// Signed readout, independent of Euler decompositions.
-        turned: f64,
+        center: DVec2,
         start: DVec2,
         /// The pointer now.
         now: DVec2,
         last: f64,
+        /// +1 or −1: a clockwise drag turns this way about the axis.
+        sign: f64,
         orientation: bool,
     },
 }
@@ -564,17 +504,10 @@ impl TransformDrag {
                 } else {
                     p
                 };
-                let distance = if let Some(t0) = *start {
-                    let Some(t) = super::gizmo3d::along(camera, *size, q, *origin, *dir) else {
-                        return;
-                    };
-                    t - t0
-                } else {
-                    // Seen end-on the arrow has no projected length. Horizontal
-                    // motion controls depth, even for a diagonal drag.
-                    (q.x - press.x) * camera.direction().dot(*dir).signum()
+                let Some(t) = super::gizmo3d::along(camera, *size, q, *origin, *dir) else {
+                    return;
                 };
-                let w = *dir * distance;
+                let w = *dir * (t - *start);
                 for e in &mut self.edits {
                     e.now.position = e.start.position + e.parent.inverse().transform_vector3(w);
                 }
@@ -596,12 +529,18 @@ impl TransformDrag {
                 }
             }
             Kind::AxisScale {
-                scale, line, start, ..
+                scale,
+                origin,
+                dir,
+                camera,
+                size,
+                start,
+                ..
             } => {
-                let Some(t) = line.at(p) else {
+                let Some(t) = super::gizmo3d::along(camera, *size, p, *origin, *dir) else {
                     return;
                 };
-                if start.abs() < 1e-12 {
+                if start.abs() < 1e-6 {
                     return;
                 }
                 let ratio = t / *start;
@@ -622,19 +561,20 @@ impl TransformDrag {
             }
             Kind::Spin {
                 axis,
-                turn,
-                world_axis,
-                turned,
+                center,
                 start,
                 now,
                 last,
+                sign,
                 orientation,
             } => {
-                let Some(mut delta) = turn.degrees(*start, p, *last) else {
-                    return;
-                };
                 *now = p;
+                let a0 = (*start - *center).to_angle().to_degrees();
+                let a1 = (p - *center).to_angle().to_degrees();
+                let mut delta = a1 - a0;
+                delta += ((*last - delta) / 360.0).round() * 360.0;
                 *last = delta;
+                delta *= *sign;
                 let i = *axis;
                 let pick = |t: &Transform| {
                     if *orientation {
@@ -647,10 +587,9 @@ impl TransformDrag {
                     let r0 = pick(&e0.start);
                     delta = ((r0 + delta) / SPIN_STEP).round() * SPIN_STEP - r0;
                 }
-                *turned = delta;
                 for e in &mut self.edits {
                     if *orientation {
-                        e.now.orientation = e.spun(*world_axis, delta);
+                        e.now.orientation[i] = e.start.orientation[i] + delta;
                     } else {
                         e.now.rotation[i] = e.start.rotation[i] + delta;
                     }
@@ -856,11 +795,17 @@ impl TransformDrag {
             axis,
             start,
             now,
-            turned,
+            orientation,
             ..
         } = self.kind
         else {
             return None;
+        };
+        let e = self.edits.first()?;
+        let turned = if orientation {
+            e.now.orientation[axis] - e.start.orientation[axis]
+        } else {
+            e.now.rotation[axis] - e.start.rotation[axis]
         };
         Some((axis, [view.to_screen(start), view.to_screen(now)], turned))
     }

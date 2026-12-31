@@ -432,7 +432,7 @@ impl TimelinePanel {
                     .input(|i| i.pointer.press_origin())
                     .or(resp.interact_pointer_pos())
             {
-                self.begin_keys(ui, session, kr.clone(), pos);
+                self.begin_keys(session, kr.clone(), pos.x);
             }
             crate::common::context_menu(&resp, &mut |ui| {
                 if !session.lock().selected_keys.contains(&kr) {
@@ -456,19 +456,18 @@ impl TimelinePanel {
             && self.drag.is_none()
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
         {
-            self.begin_keys(ui, session, key, origin);
+            self.begin_keys(session, key, origin.x);
         }
     }
 
-    fn begin_keys(&mut self, ui: &Ui, session: &SharedSession, grabbed: KeyRef, origin: Pos2) {
+    fn begin_keys(&mut self, session: &SharedSession, grabbed: KeyRef, origin: f32) {
         let mut s = session.lock();
         if !s.selected_keys.contains(&grabbed) {
             s.selected_keys = vec![grabbed.clone()];
         }
-        crate::drag_feedback::keys(ui, grabbed.clone(), origin, s.selected_keys.len());
         // AE decides at mouse-down: Alt pressed later still moves.
         self.drag = Some(Drag::Keys {
-            origin: origin.x,
+            origin,
             keys: Arc::new(KeySelection::new(s.selected_keys.clone())),
             grabbed,
             scale: self.press_mods.alt,

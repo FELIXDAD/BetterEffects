@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::comp::{CompSwitch, SetCompSwitch, SetCompSwitchParams};
-use crate::query;
+use crate::query::{self, SOLIDS_FOLDER};
 use crate::reparent::{ParentSpace, keep_in_place};
 use crate::util::{
     child, composed_tree, create, ensure_folder, ensure_unlocked, fail, insert, map_refs,
@@ -82,7 +82,7 @@ fn add_solid(
     color: [f64; 4],
     pixel_aspect: f64,
 ) -> Result<PrimPath, CommandError> {
-    let solids = crate::solid::destination(tx)?;
+    let solids = PrimPath::new(SOLIDS_FOLDER).expect("valid");
     if !tx.stage().has_prim(&solids) {
         ensure_folder(tx, &solids)?;
         if let Some(name) = folder_name.filter(|n| !n.trim().is_empty()) {
@@ -1681,67 +1681,49 @@ impl Command for SlipLayers {
                 continue;
             }
             let t = query::layer_timing(tx.stage(), l);
+            let factor = if t.stretch.abs() < 1.0 {
+                1.0
+            } else {
+                t.stretch / 100.0
+            };
+            // Layer-time shift that keeps a keyframe's comp time.
+            let shift = Time(-(d.0 as f64 / factor).round() as i64);
             set(tx, l, "start_time", Value::Time(t.start_time + d))?;
-            for edit in slipped_keys(tx.stage(), l, d, &p.keys) {
-                write_attr(tx, &edit.prim, &edit.attr, edit.spec)?;
+            let mut stack = vec![l.clone()];
+            while let Some(path) = stack.pop() {
+                let names: Vec<String> = tx
+                    .stage()
+                    .prim(&path)
+                    .map(|v| v.attr_names().into_iter().map(str::to_owned).collect())
+                    .unwrap_or_default();
+                for attr in names {
+                    let Some(spec) = query::attr_spec(tx.stage(), &path, &attr).cloned() else {
+                        continue;
+                    };
+                    if spec.keyframes.is_empty() {
+                        continue;
+                    }
+                    let mut out = spec.clone();
+                    out.keyframes = spec
+                        .keyframes
+                        .into_iter()
+                        .map(|(kt, k)| {
+                            let kept = p
+                                .keys
+                                .iter()
+                                .any(|r| r.path == path && r.attr == attr && r.time == kt);
+                            (if kept { kt } else { kt + shift }, k)
+                        })
+                        .collect();
+                    write_attr(tx, &path, &attr, out)?;
+                }
+                if path.name() != query::MARKERS {
+                    stack.extend(tx.stage().children(&path));
+                }
             }
         }
         Ok(())
     }
-}
-
-/// Keyframes that stay at their comp times while the source slips by the
-/// already clamped offset `d`. Preview and commit use the same rounding.
-pub fn slipped_keys(
-    stage: &Stage,
-    l: &PrimPath,
-    d: Time,
-    keys: &[crate::keys::KeyRef],
-) -> Vec<bae_anim::AttrOverride> {
-    let t = query::layer_timing(stage, l);
-    let mut changed = Vec::new();
-    let factor = if t.stretch.abs() < 1.0 {
-        1.0
-    } else {
-        t.stretch / 100.0
-    };
-    // Layer-time shift that keeps a keyframe's comp time.
-    let shift = Time(-(d.0 as f64 / factor).round() as i64);
-
-    let mut stack = vec![l.clone()];
-    while let Some(path) = stack.pop() {
-        let names: Vec<String> = stage
-            .prim(&path)
-            .map(|v| v.attr_names().into_iter().map(str::to_owned).collect())
-            .unwrap_or_default();
-        for attr in names {
-            let Some(spec) = query::attr_spec(stage, &path, &attr) else {
-                continue;
-            };
-            if spec.keyframes.is_empty() {
-                continue;
-            }
-            let mut out = spec.clone();
-            out.keyframes = std::mem::take(&mut out.keyframes)
-                .into_iter()
-                .map(|(kt, k)| {
-                    let kept = keys
-                        .iter()
-                        .any(|r| r.path == path && r.attr == attr && r.time == kt);
-                    (if kept { kt } else { kt + shift }, k)
-                })
-                .collect();
-            changed.push(bae_anim::AttrOverride {
-                prim: path.clone(),
-                attr,
-                spec: out,
-            });
-        }
-        if path.name() != query::MARKERS {
-            stack.extend(stage.children(&path));
-        }
-    }
-    changed
 }
 
 // ---------------------------------------------------------------------------
@@ -2187,16 +2169,6 @@ impl Command for DeleteItems {
         let all: Vec<_> = p.paths.iter().chain(&showing).cloned().collect();
         let comps = crate::essential::comps_around(tx.stage(), &all);
         tx.allow_locked(|tx| delete_prims(tx, &showing, Time::ZERO))?;
-        if let Some(folder) = crate::solid::chosen_folder(tx.stage())
-            && p.paths
-                .iter()
-                .any(|path| folder.reparent(path, path).is_some())
-        {
-            tx.clear_attr(
-                &PrimPath::new(crate::project_settings::PROJECT).expect("valid"),
-                "ae:solidsFolder",
-            )?;
-        }
         delete_prims(tx, &p.paths, Time::ZERO)?;
         crate::essential::forget_deleted(tx, &comps)
     }
