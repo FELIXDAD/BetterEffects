@@ -1,0 +1,49 @@
+name: Compare link ranges for collaboration
+on:
+  push:
+    branches: ['tmp/collab-link-win-017-*']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+  BAE_HOME: ${{ github.workspace }}/.history-home
+  BAE_BUILD_SHA: 7623d141d53b90f88837e991daa88c9844c06c81
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - run: |
+          rustup toolchain install || rustup show
+          mkdir -p "$BAE_HOME" proof
+          git switch --detach "$BAE_BUILD_SHA"
+          git rev-parse HEAD > proof/revision.txt
+          sed -i '/^fn main() {/a\    println!("cargo:rustc-link-arg-bins=/MAP:{}/proof/bae.map", std::env::var("GITHUB_WORKSPACE").unwrap());' apps/bae/build.rs
+          grep /MAP apps/bae/build.rs
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Save executable, symbols and report from the same link
+        run: |
+          cargo xtask size --no-breakdown --json proof/size.json || test -s proof/size.json
+          bin=$(cygpath -u "$(jq -r .binary proof/size.json)")
+          cp "$bin" "$(dirname "$bin")/bae.pdb" proof/
+          wc -c proof/bae.*
+          test "$(wc -c < proof/bae.exe | tr -d ' ')" = 54137344
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: link-windows
+          path: proof/
+          if-no-files-found: warn
+          retention-days: 3
