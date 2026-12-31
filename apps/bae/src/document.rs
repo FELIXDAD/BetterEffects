@@ -2391,6 +2391,18 @@ impl Document {
         client: ClientId,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) {
+        self.link_server(address, project, token, client, wake, false);
+    }
+
+    pub(crate) fn link_server(
+        &mut self,
+        address: &str,
+        project: &str,
+        token: Option<String>,
+        client: ClientId,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        existing: bool,
+    ) {
         self.stop_sharing();
         #[cfg(any(windows, target_os = "macos"))]
         crate::secure_hub::install();
@@ -2400,8 +2412,9 @@ impl Document {
             "wss"
         };
         let address = &hub_address(address);
+        let suffix = if existing { "?existing=1" } else { "" };
         let target = Target::Hub {
-            url: format!("{scheme}://{address}/projects/{project}"),
+            url: format!("{scheme}://{address}/projects/{project}{suffix}"),
             token,
         };
         let place = SharedPlace::Hub {
@@ -2432,7 +2445,7 @@ impl Document {
 
     /// Only a private server cache may be a second writer. A regular
     /// project uploaded from disk must never receive the server's edits.
-    pub(crate) fn mirror_hub(&mut self, writable: bool) {
+    pub(crate) fn mirror_hub(&mut self, writable: bool, adopt: bool) {
         let path = self.location().expect("server cache").to_owned();
         let link = self.sharing.as_mut().expect("connected hub");
         debug_assert!(matches!(link.place, SharedPlace::Hub { .. }) && self.folder);
@@ -2441,6 +2454,7 @@ impl Document {
         } else {
             Access::Read
         };
+        link.layout.adopt = adopt;
         link.mirror_dir = Some(path);
         self.resume_mirror();
     }
@@ -2806,6 +2820,14 @@ impl Document {
     /// project on a hub go on sharing. `unsent_offline`: what working
     /// offline kept from the folder ([`Document::unsent_offline`]).
     fn leave_if_moved(&mut self, unsent_offline: bool) {
+        if let Some(dir) = self.sharing.as_ref().and_then(|s| s.mirror_dir.as_ref())
+            && self.location() != Some(dir.as_path())
+        {
+            self.close_link(false);
+            self.leave_place();
+            *self.local_events.lock().unwrap() = None;
+            return;
+        }
         let Some(SharedPlace::Folder(folder)) = self.sharing.as_ref().map(|s| &s.place) else {
             return;
         };

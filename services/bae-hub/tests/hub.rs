@@ -1069,3 +1069,21 @@ fn the_catalog_lists_more_than_one_page_without_duplicates() {
     assert_eq!(catalog.projects.len(), 501);
     assert_eq!(catalog.projects[500].id, "project0500");
 }
+
+#[test]
+fn the_recent_projects_list_must_not_recreate_a_deleted_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config(dir.path());
+    let root = cfg.projects_dir();
+    let hub = start(cfg);
+    let response = bae_sync::HubTransport::connect(
+        &format!("{}?existing=1", url(hub.local_addr(), PROJECT)),
+        Some(WRITE),
+        Duration::from_secs(5),
+    );
+    assert!(matches!(
+        response,
+        Err(bae_sync::SyncError::HubRefused { status: 404, .. })
+    ));
+    assert!(!root.join(PROJECT).exists());
+}

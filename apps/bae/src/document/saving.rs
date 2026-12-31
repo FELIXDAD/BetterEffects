@@ -1046,6 +1046,7 @@ impl Document {
         // folder under it), or something in it could not be read (it would
         // not be in the file).
         let upgrade = kind == Kind::Project
+            && !self.in_hub()
             && in_place
             && self.folder
             && self.unread.first().is_none()

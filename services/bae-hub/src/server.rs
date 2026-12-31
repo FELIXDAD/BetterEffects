@@ -513,7 +513,16 @@ fn sync(
     if shared.stopping.load(Ordering::Acquire) {
         return Err((stream, Reply::error(503, "hub is shutting down")));
     }
-    let project = match shared.registry.open(&id, access == Access::Write) {
+    // Older clients may still create a project on first connect. New
+    // clients reserve names explicitly, and must never resurrect a deletion.
+    let existing = req.query("existing") == Some("1");
+    if existing && !shared.config.projects_dir().join(id.as_str()).is_dir() {
+        return Err((stream, HubError::NoSuchProject(id.to_string()).into()));
+    }
+    let project = match shared
+        .registry
+        .open(&id, !existing && access == Access::Write)
+    {
         Ok(p) => p,
         Err(e) => return Err((stream, e.into())),
     };
