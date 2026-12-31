@@ -22,6 +22,6 @@ assert s.count(key)==1
 p.write_text(s.replace(key,key+'\n        if began.elapsed().as_millis()>=15 { eprintln!("CONNECTION {:?} us={}",sharing.client,began.elapsed().as_micros());}'))
 p=Path("apps/bae/src/document/endurance.rs")
 s=p.read_text()
-key="let dt = t.elapsed();"
+key="let dt = t.elapsed();\n            self.peak = self.peak.max(dt);"
 assert s.count(key)==1
 p.write_text(s.replace(key,key+'\n            if dt.as_millis()>=15 {eprintln!("PUMP artist{} us={}",i,dt.as_micros());}'))
