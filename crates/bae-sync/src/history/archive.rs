@@ -4,17 +4,27 @@
 use crate::SyncError;
 use bae_model::{
     Sublayer, SublayerId, Value,
-    effect::STATE_ATTR,
     loro::{ExportMode, LoroDoc, TreeID, VersionVector},
     project::ProjectDocs,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 #[derive(Serialize, Deserialize)]
 struct Entry {
     snapshot: String,
-    states: Vec<(u64, i32, Vec<String>)>,
+    states: Vec<Field>,
+}
+#[derive(Serialize, Deserialize)]
+struct Field {
+    peer: u64,
+    counter: i32,
+    attr: String,
+    binary: bool,
+    parts: Vec<String>,
 }
 pub(super) type Pack = BTreeMap<String, Vec<u8>>;
 fn digest(bytes: &[u8]) -> String {
@@ -54,12 +64,21 @@ fn blocks(mut bytes: &[u8], out: &mut Pack) -> Vec<String> {
     list
 }
 
-fn state(doc: &LoroDoc, id: TreeID, raw: Vec<u8>) -> Result<(), SyncError> {
-    let meta = doc.get_tree("prims").get_meta(id)?;
+fn state(doc: &LoroDoc, field: &Field, raw: Option<Vec<u8>>) -> Result<(), SyncError> {
+    let meta = doc
+        .get_tree("prims")
+        .get_meta(TreeID::new(field.peer, field.counter))?;
     let prop = meta
         .ensure_mergeable_map("attrs")?
-        .ensure_mergeable_map(STATE_ATTR)?;
-    let json = serde_json::to_string(&Value::Bytes(raw.into())).expect("bytes");
+        .ensure_mergeable_map(&field.attr)?;
+    let json = match raw {
+        None => String::new(),
+        Some(bytes) if field.binary => {
+            serde_json::to_string(&Value::Bytes(bytes.into())).expect("bytes")
+        }
+        Some(bytes) => String::from_utf8(bytes)
+            .map_err(|_| SyncError::Crdt("invalid checkpoint data".into()))?,
+    };
     prop.insert("value", json)?;
     Ok(())
 }
@@ -82,11 +101,29 @@ pub(super) fn save(
     let layer = Sublayer::from_snapshot(id.clone(), &bytes)?;
     let mut states = Vec::new();
     for path in layer.paths() {
-        if let Some(Value::Bytes(raw)) = layer.attr(path, STATE_ATTR).and_then(|a| a.value.as_ref())
-            && raw.len() >= 16 * 1024
-            && let Some(node) = layer.node_id(path)
-        {
-            states.push((node.peer, node.counter, blocks(raw, out)));
+        let Some(node) = layer.node_id(path) else {
+            continue;
+        };
+        let Some(spec) = layer.spec(path) else {
+            continue;
+        };
+        for (attr, a) in &spec.attrs {
+            // Tracker measurements change attribute names on every analysis.
+            // Deduplicate by the bytes themselves, never by name or node ID.
+            let (binary, parts) = match a.value.as_ref() {
+                Some(Value::Bytes(raw)) if raw.len() >= 16 * 1024 => (true, blocks(raw, out)),
+                Some(v @ Value::FloatList(values)) if values.len() >= 2048 => {
+                    (false, blocks(&serde_json::to_vec(v).expect("values"), out))
+                }
+                _ => continue,
+            };
+            states.push(Field {
+                peer: node.peer,
+                counter: node.counter,
+                attr: attr.to_string(),
+                binary,
+                parts,
+            });
         }
     }
     let snapshot = if states.is_empty() {
@@ -94,8 +131,8 @@ pub(super) fn save(
     } else {
         let scratch = LoroDoc::new();
         scratch.import(&bytes)?;
-        for &(peer, counter, _) in &states {
-            state(&scratch, TreeID::new(peer, counter), Vec::new())?;
+        for field in &states {
+            state(&scratch, field, None)?;
         }
         scratch.commit();
         put(out, &scratch.export(ExportMode::state_only(None))?)
@@ -129,9 +166,9 @@ fn inflate(
     }
     let doc = LoroDoc::new();
     doc.import(&bytes)?;
-    for (peer, counter, parts) in &entry.states {
+    for field in &entry.states {
         let mut raw = Vec::new();
-        for part in parts {
+        for part in &field.parts {
             let block = read(part)?;
             if block.len() > 256 * 1024 {
                 return Err(missing());
@@ -139,12 +176,58 @@ fn inflate(
             raw.try_reserve(block.len()).map_err(|_| missing())?;
             raw.extend(block);
         }
-        state(&doc, TreeID::new(*peer, *counter), raw)?;
+        state(&doc, field, Some(raw))?;
     }
     Ok(Sublayer::from_snapshot(
         id.clone(),
         &doc.export(ExportMode::state_only(None))?,
     )?)
+}
+
+/// Keep all blobs referenced by any live checkpoint. Never collect after
+/// an unreadable index, or guess from a block's age or its owning branch.
+pub(super) fn live_entries(
+    history: &super::History,
+    docs: &mut ProjectDocs,
+    out: &Pack,
+) -> Result<BTreeSet<String>, SyncError> {
+    let mut live = BTreeSet::new();
+    for line in history.lines() {
+        for checkpoint in history.checkpoints(&line) {
+            for (id, vv) in &checkpoint.version.sublayers {
+                if vv.is_empty() {
+                    continue;
+                }
+                let key = name(id, vv);
+                if live.contains(&key) {
+                    continue;
+                }
+                let stored;
+                let data = if let Some(new) = out.get(&key) {
+                    new
+                } else {
+                    stored = docs
+                        .read(&key)
+                        .map_err(|e| SyncError::Crdt(e.to_string()))?;
+                    let Some(old) = stored.as_ref() else { continue };
+                    old
+                };
+                let entry: Entry = serde_json::from_slice(data)
+                    .map_err(|_| SyncError::VersionNotAvailable(id.clone()))?;
+                live.insert(key);
+                live.insert(format!("checkpoints/data/{}", entry.snapshot));
+                for field in entry.states {
+                    live.extend(
+                        field
+                            .parts
+                            .into_iter()
+                            .map(|hash| format!("checkpoints/data/{hash}")),
+                    );
+                }
+            }
+        }
+    }
+    Ok(live)
 }
 
 pub(super) fn read(
