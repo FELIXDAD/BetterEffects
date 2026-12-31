@@ -854,3 +854,24 @@ mod tests {
         assert!(connect_any(&[], Duration::from_secs(1)).is_err());
     }
 }
+
+#[cfg(test)]
+mod transport_security {
+    use super::*;
+    #[test]
+    fn plaintext_is_limited_to_loopback() {
+        for url in [
+            "ws://example.invalid/projects/demo",
+            "ws://192.0.2.1/projects/demo",
+            "ws://[2001:db8::1]/projects/demo",
+        ] {
+            assert!(check_url(url, None).is_err());
+        }
+        for url in [
+            "ws://127.0.0.1/projects/demo",
+            "ws://[::1]:7341/projects/demo",
+        ] {
+            check_url(url, None).unwrap();
+        }
+    }
+}
