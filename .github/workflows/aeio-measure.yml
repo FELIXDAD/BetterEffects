@@ -1,0 +1,69 @@
+name: AEIO measured output linux
+on: { push: { branches: ['tmp/aeio-measured-linux-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 73
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers
+      - run: rustup toolchain install || rustup show
+      - name: Exercise the B3ow writer and output suite
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          export BAE_REQUIRE_GPU=1 BAE_GPU_BACKEND=vulkan XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          src=crates/bae-aex-runner/src
+          sed -i 's/match \&self.backend {/match self.backend {/' "$src/gpu.rs"
+          printf '\nmod app {\n    pub(super) fn begin(_: usize) {}\n    pub(super) fn wake() {}\n    pub(super) fn in_front() -> bool { true }\n    pub(super) fn hand_over() {}\n    pub(super) fn run() {}\n}\n' >> "$src/stay.rs"
+          printf '\nmod system {\n    use super::*;\n    pub(super) fn program(is: &Path) -> Program { Program { text: is.as_os_str().as_encoded_bytes().to_vec() } }\n    pub(super) unsafe fn lead(_: *const c_void) {}\n}\n' >> "$src/stay/program.rs"
+          export BAE_REQUIRE_GPU=1
+          mkdir -p "$RUNNER_TEMP/kit" "$RUNNER_TEMP/writer"
+          export BAE_AEX_RUNNER="$PWD/target/debug/bae-aex-runner" BAE_AEX_TEST_WRITER="$RUNNER_TEMP/writer/aeio_reader.plugin" BAE_EXAMINER="$RUNNER_TEMP/kit"
+          printf '%s\n' 'mod install;' '#[test]' 'fn install_writer_reader() {' '    let path = std::path::PathBuf::from(std::env::var_os("BAE_AEX_TEST_WRITER").unwrap());' '    assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some("WriterMain")),path);' '}' > crates/bae-aex-runner/tests/aeio_writer_fixture.rs
+          prod=(crates/bae-aex-host/src/ipc.rs crates/bae-aex-runner/src/aegp/output.rs crates/bae-aex-runner/src/aeio/writer.rs crates/bae-aex-runner/src/main.rs crates/bae-aex/src/writer.rs crates/bae-media/src/movie_file.rs crates/bae-media/src/pcm.rs crates/bae-render/src/export.rs crates/bae-render/src/export/audio_blocks.rs crates/bae-ui-motion/src/render_queue.rs)
+          printf '%s\n' '' '[profile.dev.package.bae-media]' 'opt-level=3' '[profile.dev.package.bae-anim]' 'opt-level=2' '[profile.dev.package.bae-render]' 'opt-level=2' >> Cargo.toml
+          function run_fixture() {
+            local where="$RUNNER_TEMP/kit/$1"
+            mkdir -p "$where"
+            export BAE_EXAMINER="$where"
+            cargo test --locked -p bae-aex --lib "$2" -- --ignored --nocapture --test-threads=1
+          }
+          function expect_old_failure() {
+            local logfile="$RUNNER_TEMP/kit/$1.log"
+            if run_fixture "$1" "$2" > "$logfile" 2>&1; then echo Unexpected old success; exit 1; fi
+            tail -20 "$logfile"
+            grep -q 'panicked at .*writer.tests.rs' "$logfile"
+            grep -q "$3" "$logfile"
+          }
+          git restore --source HEAD^2 --worktree -- "${prod[@]}"
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner
+          cargo test --locked -p bae-aex-runner --test aeio_writer_fixture -- --nocapture
+          expect_old_failure before-sound b3ow_accepts_the_layout 'changed the PCM layout'
+          expect_old_failure before-alpha b3ow_measured_rgb 'Opaque'
+          git restore --source HEAD --worktree -- "${prod[@]}"
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner
+          run_fixture sound b3ow_accepts_the_layout 2>&1 | tee "$RUNNER_TEMP/kit/sound.log"
+          run_fixture alpha b3ow_measured_rgb 2>&1 | tee "$RUNNER_TEMP/kit/alpha.log"
+          grep -q '1 passed; 0 failed' "$RUNNER_TEMP/kit/sound.log"
+          grep -q '1 passed; 0 failed' "$RUNNER_TEMP/kit/alpha.log"
+          cargo test --locked -p bae-media --lib negotiated_integer_bytes_cover_signed_and_unsigned_extremes
+          cargo test --locked -p bae-render --features media,bae-gpu/vulkan --lib movie_audio_matches_the_observed_one_second_blocks
+          printf '%s\n' '' '#[doc(hidden)]' 'pub fn time_audio_pass(mix: AudioMix, encoder: &mut dyn bae_media::Encoder) -> std::time::Duration {' '    assert!(!mix.is_empty());' '    let d = bae_model::FrameRate::FPS_24.frame_duration();' '    let writing = Arc::new(AtomicBool::new(false));' '    let mut track = ExportAudio {' '        mix, times: (0..(24*7200)).map(|i| Time(i * d.flicks())).collect(),' '        frame_duration: d, block_samples: 1, first: 0, next_movie_frame: 0, pcm: vec![], out: vec![],' '        rate: 48000, channels: 2, cancel: None, writing: Some(writing.clone())' '    };' '    let start = std::time::Instant::now();' '    track.push_ahead_of(0, encoder).unwrap();' '    let elapsed = start.elapsed();' '    assert!(!writing.load(Ordering::Relaxed));' '    elapsed' '}' >> crates/bae-render/src/export/audio_blocks.rs
+          printf '%s\n' '' '#[cfg(feature = "media")]' '#[doc(hidden)]' 'pub use audio_blocks::time_audio_pass;' >> crates/bae-render/src/export.rs
+          printf '%s\n' '' '#[test]' '#[ignore]' 'fn two_hour_audio_pass() {' '    use bae_model::{Stage,PrimPath,CommandRegistry,AuthorId,Time,Value};' '    use serde_json::json;' '    let (folder,set,mut settings) = measured_writer();' '    let marker = folder.join("audio-test-mode");' '    fs::File::create_new(&marker).unwrap();' '    fs::write(&marker, "normal").unwrap();' '    settings.audio = Some(bae_media::export::AudioEncodeSettings {' '        sample_rate: 48000, channels: 2, codec:"pcm_s16le".into()' '    });' '    let mut stage=Stage::new();' '    let commands = CommandRegistry::with_builtins();' '    let user = AuthorId::new("user:test").unwrap();' '    let mut run = |cmd:&str,args| { commands.execute(&mut stage, &user,cmd,args).unwrap(); };' '    for (path, ty) in [("/main","Comp"),("/main/layers","Folder"),("/main/layers/signal","Layer"),' '        ("/main/layers/signal/effects","Folder"),("/main/layers/signal/effects/tone","Effect")] {' '        run("prim.create", json!({"path":path,"prim_type":ty}));' '    }' '    run("attr.set", json!({"path":"/main", "attr":"duration", "value":Value::Time(Time::from_seconds(7200.0))}));' '    run("attr.set", json!({"path":"/main/layers/signal/effects/tone","attr":"match_name","value":Value::String("ADBE Aud Tone".into())}));' '    let mix = bae_media::mix::AudioMix::from_stage(&stage,&PrimPath::new("/main").unwrap());' '    let mut writer=set.create(&settings).unwrap();' '    let elapsed = bae_render::export::time_audio_pass(mix,&mut *writer);' '    let time = Instant::now();' '    let (_,alpha) = writer.input_format().unwrap();' '    assert!(writer.push_mapped_rows(PixelFormat::Rgba8,alpha,[64,34],256,&[128,0,0,128].repeat(64*34)).unwrap());' '    let frame = time.elapsed();' '    writer.finish().unwrap();' '    let text=fs::read_to_string(folder.join("answers.tsv")).unwrap();' '    let blocks:Vec<_>=text.lines().filter(|l| l.contains("\tBlock\t")).collect();' '    eprintln!("2h AUDIO {:?} first picture {:?} blocks={} first={:?} last={:?}",elapsed,frame,blocks.len(),blocks.first(),blocks.last());' '    assert_eq!(blocks.len(),7200);' '    assert!(blocks.last().unwrap().contains("start=7199/1 count=48000"));' '    assert!(text.rfind("\tBlock\t").unwrap()<text.find("\tAddFrame\t").unwrap());' '    fs::remove_file(settings.path).unwrap();' '    fs::remove_file(marker).unwrap();' '}' >> crates/bae-aex/src/writer/tests.rs
+          run_fixture long two_hour_audio_pass 2>&1 | tee "$RUNNER_TEMP/kit/long.log"
+          grep -q 'blocks=7200' "$RUNNER_TEMP/kit/long.log"
+          git restore --source HEAD --worktree -- crates/bae-aex/src/writer/tests.rs crates/bae-render/src/export/audio_blocks.rs crates/bae-render/src/export.rs
+          cargo clippy --locked -p bae-aex -p bae-aex-host -p bae-media -p bae-render -p bae-ui-motion --features bae-gpu/vulkan --lib --tests --keep-going --no-deps -- -D warnings
+          cargo clippy --locked -p bae-aex-runner --lib --bins --no-deps --message-format=short
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: measured-linux
+          path: ${{ runner.temp }}/kit/*
+          retention-days: 7
