@@ -746,3 +746,75 @@ fn unmult_white_background_in_a_saved_project_keeps_the_picture() {
         }
     }
 }
+
+#[test]
+fn numbers_reopen_legacy_attributes_once_and_leave_mixed_layouts_alone() {
+    use bae_model::{Keyframe, Value};
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let layer = fx.solid(&comp, [0.5; 3], [64, 32]);
+    let old = fx.apply(&layer, "ADBE Numbers2");
+    let mixed = fx.apply(&layer, "ADBE Numbers2");
+    let current = fx.apply(&layer, "ADBE Numbers2");
+    for path in [&old, &mixed] {
+        for (id, v) in [
+            (6, Value::Vec2([8., 10.])),
+            (7, Value::Int(2)),
+            (9, Value::Color([1., 0., 0., 1.])),
+            (10, Value::Float(2.5)),
+            (11, Value::Float(55.)),
+            (12, Value::Float(4.)),
+            (13, Value::Bool(false)),
+            (14, Value::Bool(true)),
+        ] {
+            fx.param(path, id, json!(v));
+        }
+    }
+    fx.param(&mixed, 7, json!(Value::Vec2([0., 0.])));
+    fx.param(&current, 6, json!(Value::Float(36.)));
+    fx.param(&current, 7, json!(Value::Vec2([4., 2.])));
+    fx.run(
+        "key.set",
+        json!({"path":old,"attr":"param:0011","time":0,"keyframe":Keyframe::linear(49.)}),
+    );
+    fx.run(
+        "attr.set_expression",
+        json!({"path":old,"attr":"param:0012","source":"2"}),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("numbers.bae");
+    let mut project = Project::from_stage(fx.stage);
+    project.save_as(&file).unwrap();
+    for _ in 0..2 {
+        project = Project::open(&file).unwrap();
+        let p = project.stage.prim(&old).unwrap();
+        assert_eq!(p.value("param:0007"), Some(&Value::Vec2([8., 10.])));
+        assert_eq!(p.value("param:0009"), Some(&Value::Bool(true)));
+        assert_eq!(p.value("param:0011"), Some(&Value::Bool(false)));
+        assert_eq!(p.value("param:0012"), Some(&Value::Int(2)));
+        assert_eq!(p.value("param:0013"), Some(&Value::Float(2.5)));
+        assert_eq!(p.value("param:0014"), Some(&Value::Color([1., 0., 0., 1.])));
+        assert_eq!(
+            p.attr("param:0006").unwrap().keyframes[&Time::ZERO].value,
+            Value::Float(49.)
+        );
+        assert_eq!(
+            p.attr("param:0010")
+                .unwrap()
+                .expression
+                .as_ref()
+                .unwrap()
+                .source,
+            "2"
+        );
+        assert_eq!(
+            project.stage.prim(&mixed).unwrap().value("param:0011"),
+            Some(&Value::Float(55.))
+        );
+        assert_eq!(
+            project.stage.prim(&current).unwrap().value("param:0006"),
+            Some(&Value::Float(36.))
+        );
+        project.save().unwrap();
+    }
+}

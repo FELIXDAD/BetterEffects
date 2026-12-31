@@ -683,6 +683,94 @@ fn restore_white_mattes(stage: &mut Stage) {
     }
 }
 
+// Native Numbers effects used panel order through 0.2.16. AE imports already
+// stored the suffix of each match name, even on a type mismatch. Require a
+// distinctive old value and reject mixed layouts, including weaker opinions.
+fn restore_numbers(stage: &mut Stage) {
+    use crate::effect::param_attr;
+    use crate::{AuthorId, Op, PrimType, Value};
+
+    let ids = [
+        (6, 7),
+        (7, 12),
+        (9, 14),
+        (10, 13),
+        (11, 6),
+        (12, 10),
+        (13, 11),
+        (14, 9),
+    ];
+    let mut fixes = Vec::new();
+    for layer in stage.sublayers() {
+        'effect: for path in layer.paths_with("match_name") {
+            if layer
+                .attr(path, "match_name")
+                .and_then(|a| a.value.as_ref())
+                .and_then(Value::as_str)
+                != Some("ADBE Numbers2")
+            {
+                continue;
+            }
+            let Some(prim) = stage.prim(path) else {
+                continue;
+            };
+            if !prim.is_a(&PrimType::EFFECT) || prim.attr_source("match_name") != Some(layer.id()) {
+                continue;
+            }
+            let mut legacy = false;
+            for l in stage.sublayers() {
+                for (id, _) in ids {
+                    let Some(a) = l.attr(path, &param_attr(id)) else {
+                        continue;
+                    };
+                    for v in a.value.iter().chain(a.keyframes.values().map(|k| &k.value)) {
+                        match (id, v) {
+                            (6, Value::Vec2(_)) | (9, Value::Color(_)) | (14, Value::Bool(_)) => {
+                                legacy = true
+                            }
+                            (7, Value::Int(_))
+                            | (10..=12, Value::Float(_))
+                            | (13, Value::Bool(_)) => (),
+                            _ => continue 'effect,
+                        }
+                    }
+                }
+            }
+            if legacy {
+                // Snapshot the whole permutation before replacing any opinion.
+                for l in stage.sublayers() {
+                    for (from, to) in ids {
+                        let spec = l.attr(path, &param_attr(from));
+                        let attr = param_attr(to);
+                        if spec != l.attr(path, &attr) {
+                            fixes.push((
+                                l.id().clone(),
+                                Op::SetAttr {
+                                    path: path.clone(),
+                                    attr,
+                                    spec: spec.cloned(),
+                                },
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if fixes.is_empty() {
+        return;
+    }
+    if let Err(error) = stage.transact(&AuthorId::system(), "Restore Numbers parameters", |tx| {
+        tx.allow_locked(|tx| {
+            fixes
+                .into_iter()
+                .try_for_each(|(layer, op)| tx.apply_to(&layer, op))
+        })
+    }) {
+        tracing::warn!("Restoring saved Numbers parameters: {error}");
+    }
+}
+
 fn open_inner(
     path: &Path,
     options: &OpenOptions,
@@ -746,6 +834,7 @@ fn open_inner(
         unfinished,
     };
     restore_white_mattes(&mut project.stage);
+    restore_numbers(&mut project.stage);
     if options.load_references && chain.len() < MAX_PROJECT_DEPTH {
         chain.push(fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
         let base = project.base_dir().map(Path::to_owned).unwrap_or_default();
