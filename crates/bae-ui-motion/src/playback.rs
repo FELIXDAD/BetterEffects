@@ -1631,6 +1631,16 @@ impl PlaybackPreview {
             .map_or(0, |s| state.cache.ram.cached_times(&s.path).len())
     }
 
+    #[cfg(test)]
+    pub(crate) fn ram_has(&self, time: Time) -> bool {
+        let state = self.shared.state.lock().unwrap();
+        state
+            .cache
+            .scene
+            .as_ref()
+            .is_some_and(|s| state.cache.ram.contains(&s.frame(time)))
+    }
+
     /// The green bar: how many frames are in RAM, and in how many pieces.
     #[cfg(test)]
     pub(crate) fn cached_runs(&self) -> (usize, usize) {
