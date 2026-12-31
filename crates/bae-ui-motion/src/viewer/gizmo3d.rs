@@ -72,9 +72,11 @@ const SCALE_END: f64 = 0.905;
 /// plane block side, bar thickness, knob radius (points at full size).
 const LINE: f32 = 3.0;
 const HEAD: f32 = 15.0;
-const HEAD_HALF: f32 = 5.5;
+const HEAD_HALF: f32 = 5.75;
 const DOT: f32 = 7.5;
 const SQUARE: f32 = 8.0;
+/// Universal's light blocks are 9 × 9 points at full size (AE 26.2.1).
+const UNIVERSAL_SQUARE: f32 = 9.0;
 const BLOCK: f32 = 16.0;
 const BAR: f32 = 9.0;
 const KNOB_RADIUS: f32 = 8.0;
@@ -186,7 +188,7 @@ impl Gizmo {
         (self.shown((i + 1) % 3), self.shown((i + 2) % 3))
     }
 
-    /// Map coordinates in a ring's plane to homogeneous comp pixels. Build
+    /// Map a plane or a single axis to homogeneous comp pixels. Build
     /// the camera transform once per curve, not once per sample.
     fn projection(&self, view: &View, u: DVec3, v: DVec3) -> Option<DMat3> {
         let (camera, size) = view.camera?;
@@ -206,8 +208,13 @@ impl Gizmo {
         };
         let r = radius * self.length;
         let mut points = Vec::with_capacity(segments + 1);
-        for j in 0..=segments {
-            let (sin, cos) = (j as f64 * (std::f64::consts::TAU / RING_SEGMENTS as f64)).sin_cos();
+        static DIRECTIONS: std::sync::LazyLock<[(f64, f64); RING_SEGMENTS + 1]> =
+            std::sync::LazyLock::new(|| {
+                std::array::from_fn(|j| {
+                    (j as f64 * (std::f64::consts::TAU / RING_SEGMENTS as f64)).sin_cos()
+                })
+            });
+        for &(sin, cos) in &DIRECTIONS[..=segments] {
             let p = h * DVec3::new(r * cos, r * sin, 1.0);
             if p.z >= bae_render::camera::NEAR {
                 points.push(view.to_screen(p.truncate() / p.z));
@@ -324,19 +331,19 @@ impl Gizmo {
                     }
                 }
                 for i in 0..3 {
-                    if self.shown(i).dot(self.toward).abs() < 1.0 - 1e-8
-                        && let Some(c) = self.square(view, style, i)
-                    {
-                        let on = active == Some(Part::Square(i));
-                        let r = Rect::from_center_size(c, Vec2::splat(SQUARE * k));
-                        painter.rect_filled(r, 0.0, Self::fill(i, on));
-                    }
-                }
-                for i in 0..3 {
                     // The quarter arcs are drawn whole, also edge-on and
                     // where they bend away from the viewer.
                     let arc = self.arc(view, i);
                     painter.add(Shape::line(arc, stroke(i)));
+                }
+                for i in 0..3 {
+                    if self.shown(i).dot(self.toward).abs() < 1.0 - 1e-8
+                        && let Some(c) = self.square(view, style, i)
+                    {
+                        let on = active == Some(Part::Square(i));
+                        let r = Rect::from_center_size(c, Vec2::splat(UNIVERSAL_SQUARE * k));
+                        painter.rect_filled(r, 0.0, Self::fill(i, on));
+                    }
                 }
                 self.knob(painter, view, active == Some(Part::Knob));
                 if let Some(i) = (0..3).find(|&i| self.end_on(i)) {
@@ -408,26 +415,40 @@ impl Gizmo {
         }
     }
 
-    /// Axis `i` with its light tip (a round end when it points at the viewer).
+    /// Project the tip and base separately. A cone facing the viewer has a
+    /// nearly circular base, which can hide the tip entirely.
+    fn cone(&self, view: &View, i: usize) -> Option<Cone> {
+        let axis = self.shown(i);
+        let h = self.projection(view, axis, DVec3::ZERO)?;
+        let origin = h.z_axis;
+        let tip = origin + h.x_axis * self.length;
+        let base = origin + h.x_axis * (self.length * f64::from(1.0 - HEAD / SIZE));
+        if tip.z < bae_render::camera::NEAR || base.z < bae_render::camera::NEAR {
+            return None;
+        }
+        let project = |p: DVec3| view.to_screen(p.truncate() / p.z);
+        Some(Cone {
+            start: project(origin),
+            base: project(base),
+            tip: project(tip),
+            radius: HEAD_HALF * self.k * (origin.z / base.z) as f32,
+            facing: axis.dot(self.toward).abs() as f32,
+        })
+    }
+
     fn paint_arrow(&self, painter: &Painter, view: &View, i: usize, on: bool) {
-        let Some([a, b]) = self.arrow(view, i) else {
+        let Some(cone) = self.cone(view, i) else {
             return;
         };
-        let k = self.k;
         let color = Self::fill(i, on);
-        if (b - a).length() > HEAD * k {
-            let d = (b - a).normalized();
-            let n = vec2(-d.y, d.x);
-            let base = b - d * HEAD * k;
-            painter.line_segment([a, base], Stroke::new(LINE * k, COLORS[i]));
-            painter.add(Shape::convex_polygon(
-                vec![b, base + n * HEAD_HALF * k, base - n * HEAD_HALF * k],
-                color,
-                Stroke::NONE,
-            ));
+        painter.line_segment(
+            [cone.start, cone.base],
+            Stroke::new(LINE * self.k, COLORS[i]),
+        );
+        if cone.round() {
+            painter.circle_filled(cone.base, cone.radius, color);
         } else {
-            painter.line_segment([a, b], Stroke::new(LINE * k, COLORS[i]));
-            painter.circle_filled(b, 6.0 * k, color);
+            painter.add(Shape::convex_polygon(cone.outline(), color, Stroke::NONE));
         }
     }
 
@@ -619,7 +640,7 @@ pub(super) fn paint_scale(
     if let Part::Square(i) = part
         && let Some(q) = gizmo.square(view, style, i)
     {
-        let r = Rect::from_center_size(q, Vec2::splat(SQUARE * gizmo.k));
+        let r = Rect::from_center_size(q, Vec2::splat(square_side(style) * gizmo.k));
         painter.rect_filled(r, 0.0, COLORS[i]);
     }
     const NAMES: [&str; 3] = ["X", "Y", "Z"];
@@ -710,8 +731,9 @@ impl Gizmo {
         if style != Style::Rings {
             let c = self.at(view, DVec3::ZERO)?;
             if matches!(style, Style::Universal | Style::Arrows)
-                && c.distance(pos) <= 6.0 * k
                 && let Some(i) = (0..3).find(|&i| self.end_on(i))
+                && let Some(cone) = self.cone(view, i)
+                && c.distance(pos) <= cone.radius
             {
                 return Some(Part::Arrow(i));
             }
@@ -758,19 +780,19 @@ impl Gizmo {
                 && matches!(style, Style::Universal | Style::Scale)
                 && let Some(c) = self.square(view, style, i)
             {
-                let d = (pos - c).abs() - Vec2::splat(SQUARE * k * 0.5);
+                let d = (pos - c).abs() - Vec2::splat(square_side(style) * k * 0.5);
                 let edge = d.max(Vec2::ZERO).length() + d.x.max(d.y).min(0.0);
                 consider(Part::Square(i), edge);
             }
-            if let Some([a, b]) = self.arrow(view, i) {
-                if style == Style::Scale {
+            if style == Style::Scale {
+                if let Some([a, b]) = self.arrow(view, i) {
                     consider(
                         Part::Square(i),
                         segment_distance(pos, a, a + (b - a) * SCALE_END as f32) - half,
                     );
-                } else {
-                    consider(Part::Arrow(i), arrow_distance(pos, a, b, k));
                 }
+            } else if let Some(cone) = self.cone(view, i) {
+                consider(Part::Arrow(i), cone.distance(pos, half));
             }
         }
         if style == Style::Arrows && best.is_none() {
@@ -787,24 +809,71 @@ impl Gizmo {
     }
 }
 
-fn arrow_distance(pos: Pos2, a: Pos2, b: Pos2, k: f32) -> f32 {
-    let d = (b - a).normalized();
-    let n = vec2(-d.y, d.x);
-    let base = b - d * HEAD * k;
-    let shaft = segment_distance(pos, a, base) - LINE * k * 0.5;
-    // Reflect the lower half of the head onto the upper one.
-    let p = Pos2::new((b - pos).dot(d), (pos - b).dot(n).abs());
-    let corner = Pos2::new(HEAD * k, HEAD_HALF * k);
-    let head = if p.x <= corner.x && p.y * HEAD <= p.x * HEAD_HALF {
-        0.0
+fn square_side(style: Style) -> f32 {
+    if style == Style::Universal {
+        UNIVERSAL_SQUARE
     } else {
-        segment_distance(p, Pos2::ZERO, corner).min(segment_distance(
-            p,
-            Pos2::new(corner.x, 0.0),
-            corner,
-        ))
-    };
-    shaft.min(head)
+        SQUARE
+    }
+}
+
+struct Cone {
+    start: Pos2,
+    base: Pos2,
+    tip: Pos2,
+    radius: f32,
+    facing: f32,
+}
+
+impl Cone {
+    fn round(&self) -> bool {
+        self.tip.distance(self.base) <= self.radius * self.facing
+    }
+
+    /// The visible rim between the two tangents from the tip.
+    fn outline(&self) -> Vec<Pos2> {
+        let d = self.tip - self.base;
+        let along = d.normalized();
+        let across = vec2(-along.y, along.x);
+        let minor = self.radius * self.facing;
+        if minor < 0.25 {
+            return vec![
+                self.tip,
+                self.base + across * self.radius,
+                self.base - across * self.radius,
+            ];
+        }
+        let angle = (minor / d.length()).clamp(0.0, 1.0).acos();
+        let mut points = Vec::with_capacity(14);
+        points.push(self.tip);
+        let mut unit = Vec2::angled(angle);
+        let step = egui::emath::Rot2::from_angle((std::f32::consts::TAU - 2.0 * angle) / 12.0);
+        for _ in 0..=12 {
+            points.push(self.base + along * (minor * unit.x) + across * (self.radius * unit.y));
+            unit = step * unit;
+        }
+        points
+    }
+
+    fn distance(&self, p: Pos2, half: f32) -> f32 {
+        let shaft = segment_distance(p, self.start, self.base) - half;
+        if self.round() {
+            return shaft.min(p.distance(self.base) - self.radius);
+        }
+        if p.distance(self.base) > self.tip.distance(self.base) + self.radius + PICK {
+            return shaft;
+        }
+        let shape = self.outline();
+        let mut prev = self.tip;
+        let mut distance = f32::INFINITY;
+        let mut inside = true;
+        for q in shape.into_iter().skip(1).chain([self.tip]) {
+            inside &= (q - prev).rot90().dot(p - prev) <= 0.0;
+            distance = distance.min(segment_distance(p, prev, q));
+            prev = q;
+        }
+        shaft.min(if inside { 0.0 } else { distance })
+    }
 }
 
 fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
