@@ -392,7 +392,7 @@ impl MemDocs {
         Ok(())
     }
 
-    fn entry(&mut self, doc: DocKey) -> &LoroDoc {
+    fn entry(&mut self, doc: DocKey) -> &mut LoroDoc {
         self.docs.entry(doc).or_default()
     }
 
