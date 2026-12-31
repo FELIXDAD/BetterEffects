@@ -1257,6 +1257,12 @@ mod directory_tests {
                 panic!()
             };
             assert_eq!(entries.len(), 3);
+            assert!(bae_ui::menu::MenuEntry::literal_submenu(entries));
+            let plugins = of_plugins(&defs);
+            let groups = menu_categories(&plugins);
+            let vendor = groups.iter().find(|g| g.contains(&"Vendor")).unwrap();
+            assert!(vendor.contains(&"Vendor  "));
+            assert_eq!(menu_effects(vendor, &plugins, Some(&defs))[1].len(), 3);
             defs.unregister(&registry_id(other));
         }
         let spec = menu.get(&id).unwrap();
