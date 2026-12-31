@@ -1145,7 +1145,7 @@ fn missing_text(missing: &aep::Missing) -> String {
             .collect::<Vec<_>>()
             .join(", ");
         if missing.names.len() > 10 {
-            names.push_str("…");
+            names.push('…');
         }
         return place
             + &line

@@ -1806,6 +1806,58 @@ mod tests {
     }
 
     #[test]
+    fn mixed_shape_names_keep_the_expression_target() {
+        use crate::aep;
+        use serde_json::json;
+        let dot = |width: i32| {
+            json!({"name":"Dot","prim_type":"Ellipse",
+            "attrs":{"size":{"value":{"type":"vec2","value":[width,12]}}}})
+        };
+        let expr = r#"content("Spots").content("Dot").size"#;
+        let items = json!([dot(18), {"name":"contents","prim_type":"Folder","children":[dot(44)]},
+            {"name":"Probe","prim_type":"Ellipse","attrs":{"size":{
+                "value":{"type":"vec2","value":[10,10]},"expression":{"source":expr}}}}]);
+        let st = stage(json!([{"name":"comps","prim_type":"Folder","children":[
+            {"name":"Scene","prim_type":"Comp","children":[{"name":"layers","children":[
+                {"name":"Ink","prim_type":"Layer","attrs":{"kind":{"value":{"type":"enum","value":"shape"}}},
+                 "children":[{"name":"contents","children":[
+                    {"name":"Spots","prim_type":"ShapeGroup","children":items}
+                 ]}]}
+            ]}]}
+        ]}]));
+        let doc = aep::with_ids(export(&st, &Default::default()), None);
+        let bytes = aep::encode(&doc, &|_: &str| None).unwrap();
+        let back = aep::read_aep(&bytes, "mixed.aep").unwrap();
+        let group = find(
+            &back.prims,
+            "/comps/Scene/layers/Ink/contents/Spots/contents",
+        );
+        assert_eq!(group.children.len(), 3);
+        let shown = |i: usize| {
+            static_value(&group.children[i], "name")
+                .unwrap()
+                .as_str()
+                .unwrap()
+        };
+        assert_ne!(shown(0), "Dot");
+        assert_eq!(shown(1), "Dot");
+        assert!(
+            group.children[1]
+                .spec
+                .attrs
+                .values()
+                .any(|a| a.value == Some(Value::Vec2([44., 12.])))
+        );
+        assert!(
+            group.children[2]
+                .spec
+                .attrs
+                .values()
+                .any(|a| a.expression.as_ref().is_some_and(|e| e.source == expr))
+        );
+    }
+
+    #[test]
     fn a_bae_project_in_ae_words() {
         let sec = Time::FLICKS_PER_SECOND;
         let st = stage(serde_json::json!([
