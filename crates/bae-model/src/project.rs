@@ -710,7 +710,7 @@ fn open_inner(
     let stamp = container::stamp(path);
     let container::Contents {
         manifest,
-        blobs,
+        mut blobs,
         id,
         holds_files,
         unfinished,
@@ -743,9 +743,9 @@ fn open_inner(
             continue;
         }
         let bytes = blobs
-            .get(id)
+            .remove(id)
             .ok_or_else(|| ProjectError::MissingSublayer(id.clone()))?;
-        let mut layer = Sublayer::from_snapshot(id.clone(), bytes)?;
+        let mut layer = Sublayer::from_snapshot_bytes(id.clone(), bytes.into())?;
         if layer.doc().is_shallow() {
             layer.use_checkpoint_archive(path);
         }

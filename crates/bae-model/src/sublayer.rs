@@ -302,7 +302,10 @@ impl std::fmt::Debug for Sublayer {
 impl Sublayer {
     /// An empty sublayer.
     pub fn new(id: SublayerId) -> Self {
-        let doc = LoroDoc::new();
+        Self::with_document(id, LoroDoc::new())
+    }
+
+    fn with_document(id: SublayerId, doc: LoroDoc) -> Self {
         // Commit timestamps make "the project at any time" and "when was this changed"
         // answerable from history (bae-sync). Runtime setting, so set on every load.
         doc.set_record_timestamp(true);
@@ -486,6 +489,19 @@ impl Sublayer {
     pub fn from_snapshot(id: SublayerId, bytes: &[u8]) -> Result<Self> {
         let mut layer = Sublayer::new(id);
         layer.doc.import(bytes)?;
+        layer.rebuild();
+        Ok(layer)
+    }
+
+    /// Reuse the buffer read from the project. Loro checks the checksum
+    /// before retaining slices for its history and state stores.
+    pub(crate) fn from_snapshot_bytes(id: SublayerId, bytes: loro::bytes::Bytes) -> Result<Self> {
+        // An older layer can hold an update stream. Only use the header to
+        // select the decoder, never to skip validation in either path.
+        if loro_internal::encoding::snapshot_state_size(&bytes, bytes.len() as u64).is_none() {
+            return Self::from_snapshot(id, &bytes);
+        }
+        let mut layer = Self::with_document(id, LoroDoc::from_snapshot_bytes(bytes)?);
         layer.rebuild();
         Ok(layer)
     }
@@ -3132,6 +3148,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn opened_snapshot_keeps_its_buffer_and_checks_the_payload() {
+        let id = SublayerId::root();
+        let mut layer = Sublayer::new(id.clone());
+        layer
+            .apply(&Op::SetMeta {
+                key: "note".into(),
+                value: Some("abc".repeat(8192)),
+            })
+            .unwrap();
+        layer.commit("note");
+        let mut raw = layer.export_snapshot().unwrap();
+        let bytes = loro::bytes::Bytes::from(raw.clone());
+        let opened = Sublayer::from_snapshot_bytes(id.clone(), bytes.clone()).unwrap();
+        assert_eq!(opened.meta("note"), layer.meta("note"));
+        assert!(
+            !bytes.is_unique(),
+            "the document must retain slices of the input"
+        );
+        drop(opened);
+        assert!(bytes.is_unique());
+
+        *raw.last_mut().unwrap() ^= 1;
+        assert!(Sublayer::from_snapshot_bytes(id.clone(), raw.into()).is_err());
+        let updates = layer.doc().export(ExportMode::all_updates()).unwrap();
+        let old = Sublayer::from_snapshot_bytes(id, updates.into()).unwrap();
+        assert_eq!(old.meta("note"), layer.meta("note"));
     }
 
     /// The sublayer's metadata is saved, loaded and synced like its prims,
