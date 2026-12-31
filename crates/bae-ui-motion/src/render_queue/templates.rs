@@ -335,7 +335,17 @@ fn pcm_by_default() -> bool {
 }
 
 impl Output {
+    pub(super) fn format_id(&self) -> &str {
+        match &self.format {
+            SavedFormat::Installed(writer) => &writer.id,
+            SavedFormat::Named(name) => name,
+        }
+    }
+
     pub fn capture(module: &QueueOutput) -> Self {
+        if let Some(original) = &module.unavailable {
+            return (**original).clone();
+        }
         Self {
             format: match module.format {
                 ExportFormat::Installed(_) => SavedFormat::Installed(Box::new(WriterData {
@@ -779,6 +789,9 @@ pub(super) fn output_name<'a>(
     module: &'a QueueOutput,
     library: Option<&Library>,
 ) -> Option<&'a str> {
+    if let Some(original) = &module.unavailable {
+        return Some(original.format_id());
+    }
     let saved = module.template.as_deref().filter(|n| {
         library
             .and_then(|l| l.outputs.get(*n))
