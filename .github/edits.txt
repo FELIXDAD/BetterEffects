@@ -1,0 +1,204 @@
++++ b/crates/bae-aex-host/src/canvas.rs
+@@ -0,0 +1,55 @@
++++ b/crates/bae-aex-host/src/general.rs
+@@ -21,0 +22,2 @@ pub enum Question {
+@@ -47 +49 @@ impl Question {
+@@ -146 +148 @@ impl General {
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -38 +38 @@ use crate::params::{ParamDescriptor, ParamValue};
+@@ -1811,0 +1812,4 @@ pub enum Request {
+@@ -1973 +1977 @@ pub enum Reply {
+@@ -2402,0 +2407 @@ pub struct Runner {
+@@ -2567,0 +2573 @@ impl Runner {
+@@ -2628,0 +2635,8 @@ impl Runner {
+@@ -3043,0 +3058,14 @@ impl Runner {
+@@ -3201,0 +3230,23 @@ impl Runner {
+@@ -3294,0 +3346,9 @@ impl Runner {
+@@ -3297 +3357 @@ impl Runner {
+@@ -3300,2 +3360,2 @@ impl Runner {
++++ b/crates/bae-aex-host/src/lib.rs
+@@ -74,0 +75 @@ pub mod binary;
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -110,0 +111,24 @@ pub struct MovieOutput {
+@@ -120,0 +145,3 @@ pub struct Stays {
++++ b/crates/bae-aex-runner/Cargo.toml
+@@ -157,0 +158,4 @@ crate-type = ["cdylib"]
++++ b/crates/bae-aex-runner/examples/artisan.rs
+@@ -0,0 +1,635 @@
++++ b/crates/bae-aex-runner/examples/offers_suite.rs
+@@ -71,0 +72,15 @@ pub unsafe extern "C" fn GeneralMain(
+@@ -93,0 +109,12 @@ pub unsafe extern "C" fn GeneralMain(
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -5,2 +5,3 @@ AEGP Register Suite	AEGP_RegisterUpdateMenuHook	part	通用插件的会叫；效
+@@ -150,0 +152,14 @@ AEGP IO In Suite	AEGP_SetInSpecStillSequenceNativeFPS	part	读入静帧序列时
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -28 +28 @@ use crate::host::{Call, OtherEffect, When, call, running, unsupported};
+@@ -65,0 +66 @@ const STUBBED_SUITES: [&[u8]; 37] = [
+@@ -492,0 +494 @@ static STUB_TABLES: [[Stub; STUB_SLOTS]; STUBBED_SUITES.len() + SPARE_TABLES] =
+@@ -1046,0 +1049 @@ mod application;
+@@ -1094,0 +1098 @@ pub(crate) use panels::float;
+@@ -1147,0 +1152 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
+@@ -1157,0 +1163,4 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
++++ b/crates/bae-aex-runner/src/aegp/artisan.rs
+@@ -0,0 +1,483 @@
++++ b/crates/bae-aex-runner/src/aegp/artisan/canvas.rs
+@@ -0,0 +1,528 @@
++++ b/crates/bae-aex-runner/src/aegp/comp.rs
+@@ -313,14 +313 @@ unsafe extern "C" fn shutter_range(
+@@ -330,0 +318,27 @@ unsafe extern "C" fn shutter_range(
++++ b/crates/bae-aex-runner/src/aegp/idle.rs
+@@ -137 +137,3 @@ pub(super) fn comp(id: u32) -> Option<CompInfo> {
++++ b/crates/bae-aex-runner/src/aegp/register.rs
+@@ -6 +6,2 @@
+@@ -10,0 +12 @@ use after_effects_sys as ae;
+@@ -33,0 +36 @@ pub fn over() {
+@@ -61,8 +64,47 @@ unsafe extern "C" fn about_hook(
+@@ -74 +116,62 @@ unsafe extern "C" fn artisan(
+@@ -180 +283 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
+@@ -184 +287 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
+@@ -333,0 +437,75 @@ mod tests {
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -141,0 +142,4 @@ fn ask(question: Question) -> Option<Answer> {
+@@ -581,0 +586,10 @@ fn of<T>(id: ae::AEGP_PluginID, read: impl FnOnce(&mut Numbered) -> T) -> Option
++++ b/crates/bae-aex-runner/src/lib.rs
+@@ -86,0 +87 @@ pub mod using;
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -778,0 +779 @@ struct State {
+@@ -831,0 +833,22 @@ impl State {
+@@ -900 +923 @@ impl State {
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -186,0 +187,5 @@ pub fn stay(
++++ b/crates/bae-aex-runner/tests/artisan.rs
+@@ -0,0 +1,91 @@
++++ b/crates/bae-aex/src/artisan.rs
+@@ -0,0 +1,73 @@
++++ b/crates/bae-aex/src/effect.rs
+@@ -2614,3 +2613,0 @@ impl AexEffect {
+@@ -2619 +2616 @@ impl AexEffect {
+@@ -2624,0 +2622 @@ impl AexEffect {
+@@ -4333,0 +4332,6 @@ fn working_colors(
++++ b/crates/bae-aex/src/lib.rs
+@@ -9,0 +10 @@
+@@ -398,0 +400,8 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
++++ b/crates/bae-aex/src/stay.rs
+@@ -22,2 +22,2 @@ use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
+@@ -86,0 +87,4 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
+@@ -560 +564,69 @@ static STARTS: OnceLock<Starts> = OnceLock::new();
+@@ -561,0 +634 @@ fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
+@@ -565 +637,0 @@ fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
+@@ -567 +639,9 @@ fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
+@@ -569,0 +650,23 @@ fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
+@@ -586 +689 @@ pub(crate) fn cached_readers(files: &[PathBuf], runner_exe: &Path, kept: &Path)
+@@ -605,0 +709 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -607 +711 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -610 +714 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -621 +725 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -624,2 +728,2 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -636,0 +741,2 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -638,6 +743,0 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -644,0 +745,2 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -647,2 +749,7 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -650 +756,0 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -941,0 +1048,87 @@ mod tests {
+@@ -967,0 +1161 @@ mod tests {
++++ b/crates/bae-app/src/installed.rs
+@@ -5 +5 @@
+@@ -29,0 +30 @@ struct Inner {
+@@ -41,0 +43 @@ impl InstalledEffects {
+@@ -45,0 +48,10 @@ impl InstalledEffects {
++++ b/crates/bae-interop-ae/src/aep.rs
+@@ -493,0 +494,2 @@ const KEPT_SOURCE: &str = "ae:footage_source";
+@@ -1483,10 +1485,13 @@ impl<'a> Reader<'a> {
++++ b/crates/bae-interop-ae/src/aep/write.rs
+@@ -910 +910 @@ impl<'a> Index<'a> {
+@@ -1690,0 +1691,38 @@ fn camera_defaults_left_out(t: &PrimTree, zoom: f64) -> PrimTree {
++++ b/crates/bae-interop-ae/src/export.rs
+@@ -502,0 +503,2 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
++++ b/crates/bae-interop-ae/tests/aep_layout.rs
+@@ -1349,10 +1349,10 @@ fn cameras_and_lights_are_laid_out_as_ae() {
+@@ -1359,0 +1360 @@ fn cameras_and_lights_are_laid_out_as_ae() {
+@@ -1361,6 +1362,35 @@ fn cameras_and_lights_are_laid_out_as_ae() {
++++ b/crates/bae-model/src/schema.rs
+@@ -724,0 +725,2 @@ pub static SCHEMAS: &[PrimSchema] = &[
++++ b/crates/bae-motion/src/comp.rs
+@@ -93,0 +94,4 @@ pub struct CreateCompParams {
+@@ -185,0 +190 @@ impl Command for CreateComp {
+@@ -299 +304 @@ pub struct CompSettingsParams {
+@@ -301,0 +307,4 @@ pub struct CompSettingsParams {
+@@ -420,0 +430,38 @@ fn keep_default_camera(
+@@ -518,2 +565,13 @@ impl Command for SetCompSettings {
++++ b/crates/bae-motion/src/layer.rs
+@@ -638 +638 @@ impl Command for CreateMesh {
++++ b/crates/bae-motion/src/precompose.rs
+@@ -337,0 +338 @@ impl Command for Precompose {
+@@ -462 +463,11 @@ impl Command for Precompose {
++++ b/crates/bae-motion/src/query.rs
+@@ -155,0 +156,16 @@ pub fn display_name_of(stage: &Stage, path: &PrimPath) -> String {
++++ b/crates/bae-motion/src/stereo_rig.rs
+@@ -233 +233,3 @@ impl Command for CreateStereoRig {
+@@ -236,3 +238,4 @@ impl Command for CreateStereoRig {
+@@ -264,0 +268 @@ impl Command for CreateStereoRig {
++++ b/crates/bae-motion/tests/commands.rs
+@@ -21,0 +22,61 @@ const SEC: i64 = Time::FLICKS_PER_SECOND;
++++ b/crates/bae-script/src/host.rs
+@@ -361 +361 @@ fn item(stage: &Stage, path: &PrimPath) -> R {
+@@ -1708 +1708,15 @@ impl RunState<'_, '_, '_> {
+@@ -2746,0 +2761 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
++++ b/crates/bae-script/src/lib.rs
+@@ -1396,0 +1397,38 @@ mod tests {
++++ b/crates/bae-script/src/prelude.js
+@@ -993,2 +993 @@
+@@ -996,3 +995,4 @@
+@@ -999,0 +1000 @@
++++ b/crates/bae-ui-motion/src/dialogs/comp_settings.rs
+@@ -122,0 +123,3 @@ pub struct Values {
+@@ -144,0 +148 @@ impl Default for Values {
+@@ -159,4 +163,4 @@ impl Values {
+@@ -178,0 +183,4 @@ impl Values {
+@@ -317,0 +326,2 @@ pub struct CompSettings {
+@@ -353,0 +364,2 @@ impl CompSettings {
+@@ -387,0 +400,2 @@ impl CompSettings {
+@@ -429 +443,15 @@ impl CompSettings {
+@@ -495,0 +524,3 @@ impl CompSettings {
+@@ -515 +546,3 @@ impl CompSettings {
+@@ -543,0 +577,6 @@ impl CompSettings {
+@@ -1031,4 +1070 @@ impl CompSettings {
+@@ -1037,0 +1074 @@ impl CompSettings {
+@@ -1039 +1076,12 @@ impl CompSettings {
+@@ -1048 +1096,14 @@ impl CompSettings {
+@@ -1052,5 +1113,19 @@ impl CompSettings {
+@@ -1057,0 +1133,9 @@ impl CompSettings {
+@@ -1514,0 +1599 @@ pub(crate) const STRINGS: &[&str] = &[
++++ b/crates/bae-ui-motion/src/dialogs/render_output.rs
+@@ -911 +911 @@ fn post_action(index: usize, target: impl FnOnce() -> PrimPath) -> PostRender {
+@@ -914 +914 @@ struct ReplyGuard {
+@@ -920,3 +920,2 @@ impl Drop for ReplyGuard {
+@@ -926,0 +926,19 @@ impl Drop for ReplyGuard {
+@@ -965 +983 @@ pub struct OutputModule {
+@@ -1338,5 +1355,0 @@ impl OutputModule {
+@@ -1344,8 +1357,4 @@ impl OutputModule {
++++ b/crates/bae-ui-motion/src/dialogs/zh.rs
+@@ -231,2 +231,2 @@ pub(crate) const ZH: &[(&str, &str)] = &[
+@@ -620,0 +621 @@ pub(crate) const ZH: &[(&str, &str)] = &[
++++ b/docs/reference/ae/plugin-interface.tsv
+@@ -3,6 +3,6 @@
+@@ -14,2 +14,2 @@
+@@ -18 +18 @@
+@@ -20 +20 @@
+@@ -24,4 +24,4 @@
+@@ -32 +32 @@
+@@ -36 +36 @@
+@@ -41,3 +41,3 @@
+@@ -62 +62 @@
+@@ -563 +563 @@
+@@ -567 +567 @@
++++ b/docs/spec/aex-compat.md
+@@ -26 +26 @@
+@@ -459 +459,7 @@ AE 的服务通过 suite 提供：按名字和版本获取的函数表，旧版
+@@ -528 +534,2 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面
++++ b/tools/aex-examiner/artisan.jsx
+@@ -0,0 +1,53 @@
++++ b/tools/aex-examiner/run.py
+@@ -12,0 +13 @@ and says where their answers differ.
+@@ -107,0 +109,12 @@ def pack_reader(library, destination, probe="reader"):
+@@ -308 +321 @@ if __name__ == "__main__":
