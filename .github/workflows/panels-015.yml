@@ -1,0 +1,78 @@
+name: Effect menu scripts and CEP 12 startup probes
+on:
+  push:
+    branches: [tmp/feedback-panels-015-b]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+      - name: CEP 12 startup and diagnostic callbacks
+        run: |
+          set -eo pipefail
+          node --test --test-name-pattern="everything After Effects|only diagnostic replies" crates/bae-cep/tests/node.test.cjs | tee "$RUNNER_TEMP/results/node.log" | tail -50
+      - name: Probe menu lookup before the script patch
+        if: always()
+        run: |
+          set -euo pipefail
+          trap 'git restore --source=HEAD -- apps crates' EXIT
+          git restore --source=148dd9834ac -- apps crates
+          python3 - <<'PY'
+          import pathlib, subprocess
+          def insert(name, start, end, prep=lambda s:s):
+              p = pathlib.Path('crates/bae-ui-motion/src/'+name+'.rs')
+              patched = subprocess.check_output(['git','show','HEAD:'+str(p)], text=True)
+              part = patched[patched.index(start):patched.index(end,patched.index(start))]
+              old = p.read_text()
+              assert end in old
+              p.write_text(old.replace(end,prep(part)+end,1))
+          insert('plugin_menus','    /// Real script session through','    /// The names in the menu at',
+              lambda s:s[:s.index('        let other = script_number')].replace('items(menus, &previous)','items(menus)')+'    }\n\n')
+          PY
+          if cargo test --locked -p bae-ui-motion --lib scripts_resolve_live 2>&1 | tee "$RUNNER_TEMP/results/old.log" | tail -60; then exit 1; fi
+          grep -E "test .*::scripts_resolve_live.*FAILED" "$RUNNER_TEMP/results/old.log"
+      - name: General and effect menu commands in a script session
+        if: always()
+        run: |
+          set -eo pipefail
+          cargo test --locked -p bae-ui-motion --lib plugin_menus::tests 2>&1 | tee "$RUNNER_TEMP/results/ui.log" | tail -80
+          grep -E "test .*::scripts_resolve_live.*ok" "$RUNNER_TEMP/results/ui.log"
+      - name: Lint the changed crates
+        if: always()
+        run: |
+          set -o pipefail
+          cargo clippy --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/lint.log" | tail -100
+      - name: Check Windows shell including CEP message dispatch
+        if: always()
+        run: |
+          set -eo pipefail
+          rustup target add x86_64-pc-windows-msvc
+          for v in CC CXX AR RANLIB; do export "${v}_x86_64_pc_windows_msvc=$PWD/tools/ci/no_cc.sh"; done
+          cargo clippy --locked --target x86_64-pc-windows-msvc -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/windows.log" | tail -100
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-checks
+          path: ${{ runner.temp }}/results
+          retention-days: 4

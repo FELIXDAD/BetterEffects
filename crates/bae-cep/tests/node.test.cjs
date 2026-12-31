@@ -798,7 +798,17 @@ test("everything After Effects' pages have is there", () => {
     ctx.window = ctx;
     for (const file of ["bridge.js", "cep.js"]) vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src", file), "utf8"), ctx);
     const load = page(platform, platform === "win32" ? "C:\\CEP" : "/CEP");
-    const roots = { "__adobe_cep__": ctx.__adobe_cep__, cep: ctx.cep };
+    const roots = { "__adobe_cep__": ctx.__adobe_cep__, cep: ctx.cep, cep_node: load.window.cep_node };
+    assert.equal(ctx.cep_node, undefined, "a page without Node");
+    const node = roots.cep_node;
+    for (const name of ["require", "process", "Buffer"]) {
+      assert.equal(node[name], node.global[name]);
+    }
+    assert.equal(node.require("path").sep, platform === "win32" ? "\\" : "/");
+    assert.equal(node.Buffer.from("CEP").toString("hex"), "434550");
+    assert.equal(node.process.platform, platform);
+    ctx.__adobe_cep__.requestOpenExtension("sample.dialog");
+    assert.deepEqual(posted.pop(), { op: "open", extension: "sample.dialog", params: "" });
     const missing = [];
     for (const line of names) {
       const [root, list] = line.split(": ");
@@ -807,7 +817,10 @@ test("everything After Effects' pages have is there", () => {
       const [, binding] = /^binding\((.*)\)$/.exec(of) || [];
       const api = binding ? load("process").binding(binding)
         : of.split(".").slice(1).reduce((o, key) => o && o[key], roots[of.split(".")[0]] || load(of.split(".")[0]));
-      for (const name of list.split(" ")) if (!api || !(name in api) && api[name] === undefined) missing.push(of + "." + name);
+      const host = Object.hasOwn(roots, of.split(".")[0]);
+      for (const name of list.split(" ")) {
+        if (!api || ((host || !(name in api)) && api[name] === undefined)) missing.push(of + "." + name);
+      }
     }
     assert.deepEqual(missing, [], platform);
   }
@@ -822,4 +835,32 @@ test("values are written out, and names of old packages answer, as in Node 17.7.
   for (const list in wanted) wanted[list].forEach((one, at) => assert.deepEqual(found[list][at], one, list + " " + at));
   // Packages ask whether these are there before they ask servers for Brotli, which BAE does not read.
   assert.equal(load("zlib").createBrotliDecompress, undefined);
+});
+
+test("only diagnostic replies report their outcome, without content or swallowing throws", () => {
+  const posted = [];
+  const ctx = { BAE_CONSTANTS: { extensionId: "test" }, setTimeout,
+    document: { addEventListener() {} }, addEventListener() {}, XMLHttpRequest: transport(posted) };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
+  function ask(fn) {
+    ctx.__adobe_cep__.evalScript("private source", fn);
+    return posted.pop().id;
+  }
+  const reply = ctx.__bae_cep.reply;
+  const got = [];
+  const normal = ask(value => got.push(value));
+  reply(normal, "normal");
+  const id = ask(value => got.push(value));
+  reply(id, "private result", true);
+  reply(id, "duplicate", true);
+  const error = new Error("private message");
+  const failed = ask(() => { throw error; });
+  assert.throws(() => reply(failed, "private result", true), e => e === error);
+  assert.deepEqual(got, ["normal", "private result"]);
+  assert.deepEqual(posted, [
+    { op: "callback", id, found: true, threw: false },
+    { op: "callback", id, found: false, threw: false },
+    { op: "callback", id: failed, found: true, threw: true },
+  ]);
 });
