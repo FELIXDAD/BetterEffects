@@ -1,9 +1,9 @@
 //! The 3D gizmo of a selected 3D, camera or light layer, as AE 26 draws its
 //! 3D Gizmo modes (measured on AE 26.2.1, 100 % zoom; sizes in points):
 //!
-//! - Universal (the default): red X, green Y and blue Z arrows (116 long, 3
+//! - Universal (the default): red X, green Y and blue Z arrows (115 long, 3
 //!   wide, light tips) move along one axis, a light square on each axis at
-//!   0.67 of that scales along it, and three quarter arcs through the squares
+//!   75/115 of that scales along it, and three quarter arcs through the squares
 //!   with a light dot in the middle turn about one axis (Orientation).
 //! - Position: the arrows, and in each axis plane a square outline 0.43 out in
 //!   the colour of the axis across it, with a light block at its outer corner,
@@ -15,13 +15,13 @@
 //!   arrowheads, axis lines to them, and a dark screen-facing ring on top.
 //!
 //! Hovering a part draws it in the full axis colour; hovering an arc draws
-//! its whole ring. Below 75 % zoom the gizmo shrinks with √(zoom / 0.75).
+//! its whole ring. Below 540 points the gizmo shrinks with √(height / 540).
 //! Moving, scaling and turning show only the part dragged, magenta guides
 //! and AE's readouts. Moving and turning use the toolbar's axis mode (the
 //! layer's axes, the comp's, or the view's); scaling always the layer's own.
 
 use bae_anim::EvaluatedLayer;
-use bae_anim::glam::{DVec2, DVec3};
+use bae_anim::glam::{DMat3, DMat4, DVec2, DVec3};
 use bae_model::LayerKind;
 use bae_render::camera::{Camera, Projection};
 use egui::{Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2, vec2};
@@ -57,10 +57,10 @@ pub(crate) enum Part {
     Knob,
 }
 
-/// Arrow length on screen at 75 % zoom and above (points).
-pub(super) const SIZE: f32 = 116.0;
+/// Arrow length on screen for comps at least 540 points tall (points).
+pub(super) const SIZE: f32 = 115.0;
 /// Universal's arcs and squares, as a fraction of the arrow length.
-const INNER: f64 = 0.672;
+const INNER: f64 = 75.0 / 115.0;
 /// The Rotation rings.
 const RING: f64 = 0.655;
 /// The outer corner of Position's plane squares.
@@ -71,15 +71,15 @@ const SCALE_END: f64 = 0.905;
 /// Line width, arrowhead length and half width, dot radius, square side,
 /// plane block side, bar thickness, knob radius (points at full size).
 const LINE: f32 = 3.0;
-const HEAD: f32 = 14.0;
-const HEAD_HALF: f32 = 5.0;
-const DOT: f32 = 6.5;
+const HEAD: f32 = 15.0;
+const HEAD_HALF: f32 = 5.5;
+const DOT: f32 = 7.5;
 const SQUARE: f32 = 8.0;
 const BLOCK: f32 = 16.0;
 const BAR: f32 = 9.0;
 const KNOB_RADIUS: f32 = 8.0;
 /// How close to a part a press picks it (points).
-const PICK: f32 = 6.0;
+const PICK: f32 = 6.5;
 const COLORS: [Color32; 3] = [
     Color32::from_rgb(0xe5, 0x2d, 0x2d),
     Color32::from_rgb(0x20, 0xbd, 0x02),
@@ -98,14 +98,15 @@ const VIEW_RING: Color32 = Color32::from_rgb(0x4b, 0x4b, 0x4b);
 /// Drag guides.
 const MAGENTA: Color32 = Color32::from_rgb(0xff, 0x40, 0xff);
 const RING_SEGMENTS: usize = 64;
-/// |cos| of the angle between an axis and the view below which the circle
-/// about it is edge-on (about 80°).
-const EDGE_ON: f64 = 0.17;
+/// A ring within 10° of edge-on turns by distance along its projected line.
+const EDGE_ON: f64 = 0.173_648_177_666_930_33; // sin(10°)
 
-/// The gizmo's size on screen: [`SIZE`], shrinking with √(zoom / 0.75) below
-/// 75 % (AE 26.2: 0.58 at 25 %, 0.82 at 50 %, 0.94 at 66.7 %).
+/// Use the full displayed comp height, even when cropped by the viewer.
 pub(super) fn screen_size(view: &View) -> f32 {
-    SIZE * (view.scale / 0.75).sqrt().min(1.0)
+    let height = view
+        .camera
+        .map_or(540.0, |(_, size)| size.y as f32 * view.scale);
+    SIZE * (height / 540.0).clamp(0.0, 1.0).sqrt()
 }
 
 pub(super) struct Gizmo {
@@ -185,41 +186,50 @@ impl Gizmo {
         (self.shown((i + 1) % 3), self.shown((i + 2) % 3))
     }
 
-    /// Points of the circle about axis `i`, `radius` lengths, over the angles
-    /// `from..=to` (radians from the next axis toward the one after), with
-    /// whether each faces the viewer.
-    fn circle(
-        &self,
-        view: &View,
-        i: usize,
-        radius: f64,
-        (from, to): (f64, f64),
-    ) -> Vec<(Pos2, bool)> {
+    /// Map coordinates in a ring's plane to homogeneous comp pixels. Build
+    /// the camera transform once per curve, not once per sample.
+    fn projection(&self, view: &View, u: DVec3, v: DVec3) -> Option<DMat3> {
+        let (camera, size) = view.camera?;
+        let world = DMat4::from_cols(
+            u.extend(0.0),
+            v.extend(0.0),
+            u.cross(v).extend(0.0),
+            self.origin.extend(1.0),
+        );
+        Some(camera.plane_homography(&world, size))
+    }
+
+    fn circle(&self, view: &View, i: usize, radius: f64, segments: usize) -> Vec<Pos2> {
         let (u, v) = self.plane_axes(i);
-        let n = ((to - from).abs() / std::f64::consts::TAU * RING_SEGMENTS as f64).ceil() as usize;
-        (0..=n.max(2))
-            .filter_map(|k| {
-                let t = from + (to - from) * k as f64 / n.max(2) as f64;
-                let d = (u * t.cos() + v * t.sin()) * radius;
-                Some((self.at(view, d)?, d.dot(self.toward) >= -1e-6))
-            })
-            .collect()
+        let Some(h) = self.projection(view, u, v) else {
+            return Vec::new();
+        };
+        let r = radius * self.length;
+        let mut points = Vec::with_capacity(segments + 1);
+        for j in 0..=segments {
+            let (sin, cos) = (j as f64 * (std::f64::consts::TAU / RING_SEGMENTS as f64)).sin_cos();
+            let p = h * DVec3::new(r * cos, r * sin, 1.0);
+            if p.z >= bae_render::camera::NEAR {
+                points.push(view.to_screen(p.truncate() / p.z));
+            }
+        }
+        points
     }
 
     /// The whole circle about axis `i`: the Rotation ring, or Universal's
     /// arc completed while hovered or turned.
-    fn ring(&self, view: &View, i: usize, style: Style) -> Vec<(Pos2, bool)> {
+    fn ring(&self, view: &View, i: usize, style: Style) -> Vec<Pos2> {
         let r = if style == Style::Universal {
             INNER
         } else {
             RING
         };
-        self.circle(view, i, r, (0.0, std::f64::consts::TAU))
+        self.circle(view, i, r, RING_SEGMENTS)
     }
 
     /// Universal's quarter arc about axis `i`, between the other two axes.
-    fn arc(&self, view: &View, i: usize) -> Vec<(Pos2, bool)> {
-        self.circle(view, i, INNER, (0.0, std::f64::consts::FRAC_PI_2))
+    fn arc(&self, view: &View, i: usize) -> Vec<Pos2> {
+        self.circle(view, i, INNER, RING_SEGMENTS / 4)
     }
 
     /// The grab dot in the middle of an arc.
@@ -298,8 +308,8 @@ impl Gizmo {
                     }
                 }
                 for i in 0..3 {
-                    let ring = self.ring(view, i, style).into_iter().map(|(p, _)| p);
-                    painter.add(Shape::line(ring.collect(), stroke(i)));
+                    let ring = self.ring(view, i, style);
+                    painter.add(Shape::line(ring, stroke(i)));
                     self.ring_arrowhead(painter, view, i, active == Some(Part::Ring(i)));
                 }
                 if let Some(c) = self.at(view, DVec3::ZERO) {
@@ -310,6 +320,9 @@ impl Gizmo {
             Style::Universal => {
                 self.knob(painter, view, active == Some(Part::Knob));
                 for i in 0..3 {
+                    self.paint_arrow(painter, view, i, active == Some(Part::Arrow(i)));
+                }
+                for i in 0..3 {
                     if let Some(c) = self.square(view, style, i) {
                         let on = active == Some(Part::Square(i));
                         let r = Rect::from_center_size(c, Vec2::splat(SQUARE * k));
@@ -319,18 +332,12 @@ impl Gizmo {
                 for i in 0..3 {
                     // The quarter arcs are drawn whole, also edge-on and
                     // where they bend away from the viewer.
-                    let arc = self.arc(view, i).into_iter().map(|(p, _)| p).collect();
+                    let arc = self.arc(view, i);
                     painter.add(Shape::line(arc, stroke(i)));
                 }
                 if let Some(Part::Ring(i)) = active {
                     let ring = self.ring(view, i, style);
-                    painter.add(Shape::line(
-                        ring.into_iter().map(|(p, _)| p).collect(),
-                        stroke(i),
-                    ));
-                }
-                for i in 0..3 {
-                    self.paint_arrow(painter, view, i, active == Some(Part::Arrow(i)));
+                    painter.add(Shape::line(ring, stroke(i)));
                 }
                 for i in 0..3 {
                     if let Some(d) = self.dot(view, i) {
@@ -461,14 +468,14 @@ impl Gizmo {
     ) {
         let ring = self.ring(view, axis, style);
         let stroke = Stroke::new(LINE * self.k, COLORS[axis]);
-        painter.add(Shape::line(ring.iter().map(|(p, _)| *p).collect(), stroke));
+        painter.add(Shape::line(ring.clone(), stroke));
         let Some(c) = self.at(view, DVec3::ZERO) else {
             return;
         };
         // The ring point in the pointer's direction from the centre.
         let on_ring = |p: Pos2| {
             let d = (p - c).normalized();
-            ring.iter().map(|(q, _)| *q).max_by(|a, b| {
+            ring.iter().copied().max_by(|a, b| {
                 (*a - c)
                     .normalized()
                     .dot(d)
@@ -657,8 +664,6 @@ fn bar(painter: &Painter, a: Pos2, b: Pos2, width: f32, color: Color32) {
 }
 
 impl Gizmo {
-    /// Whether the circle about axis `i` (and the plane across it) is seen
-    /// nearly edge-on: a line on screen, not something to grab.
     fn edge_on(&self, i: usize) -> bool {
         self.axes[i].dot(self.toward).abs() < EDGE_ON
     }
@@ -670,88 +675,116 @@ impl Gizmo {
             .is_some_and(|[a, b]| a.distance(b) >= 2.0 * PICK)
     }
 
-    /// The part under `pos`. Parts seen end-on or edge-on are left to the
-    /// layer below (a drag along them would not move).
+    /// Measure from the drawn outlines. Negative distances are inside the
+    /// handle. A collapsed arc covers the coincident shaft and square centre.
     pub fn hit(&self, view: &View, pos: Pos2, style: Style) -> Option<Part> {
-        let near = |p: Option<Pos2>, r: f32| p.is_some_and(|p| p.distance(pos) <= r);
-        let to_curve = |c: &[(Pos2, bool)]| {
-            c.windows(2)
-                .map(|w| segment_distance(pos, w[0].0, w[1].0))
-                .fold(f32::INFINITY, f32::min)
-        };
-        let to_arrow = |i: usize| {
-            self.arrow(view, i)
-                .map_or(f32::INFINITY, |[a, b]| segment_distance(pos, a, b))
-        };
-        let axes = || (0..3).filter(|&i| self.grabbable(view, i));
-        let nearest = |parts: &mut dyn Iterator<Item = (Part, f32)>| {
-            parts
-                .filter(|(_, d)| *d <= PICK)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(p, _)| p)
-        };
-        let square = || {
-            axes()
-                .filter(|_| self.scalable)
-                .find(|&i| near(self.square(view, style, i), PICK))
-        };
-        match style {
-            // A ring turns by the angle about the centre on screen: one seen
-            // edge-on still turns (nothing else is there to grab).
-            Style::Rings => {
-                nearest(&mut (0..3).map(|i| (Part::Ring(i), to_curve(&self.ring(view, i, style)))))
+        if style == Style::Scale && !self.scalable {
+            return None;
+        }
+        let k = self.k;
+        let half = LINE * k * 0.5;
+        let mut on_edge = false;
+        let mut best = None;
+        let mut distance = PICK;
+        let mut consider = |part, d: f32| {
+            if d <= PICK && (best.is_none() || d < distance - 1e-4) {
+                best = Some(part);
+                distance = d;
             }
-            Style::Universal | Style::Arrows
-                if near(self.at(view, DVec3::ZERO), KNOB_RADIUS * self.k) =>
-            {
-                Some(Part::Knob)
-            }
-            Style::Universal => {
-                let arcs = || (0..3).filter(|&i| !self.edge_on(i));
-                if let Some(i) = arcs().find(|&i| near(self.dot(view, i), DOT * self.k + 1.0)) {
-                    return Some(Part::Ring(i));
-                }
-                if let Some(i) = square() {
-                    return Some(Part::Square(i));
-                }
-                // An arrow before an arc it crosses.
-                nearest(
-                    &mut axes()
-                        .map(|i| (Part::Arrow(i), to_arrow(i)))
-                        .chain(arcs().map(|i| (Part::Ring(i), to_curve(&self.arc(view, i)) + 1.0))),
-                )
-            }
-            Style::Arrows => {
-                if let Some(i) = (0..3).filter(|&i| !self.edge_on(i)).find(|&i| {
-                    self.plane(view, i)
-                        .is_some_and(|q| render::quad_contains(&q, pos))
-                        && !(0..3).any(|a| to_arrow(a) <= PICK)
-                }) {
-                    return Some(Part::Plane(i));
-                }
-                nearest(&mut axes().map(|i| (Part::Arrow(i), to_arrow(i))))
-            }
-            Style::Scale if !self.scalable => None,
-            Style::Scale => {
-                if let Some(i) = square() {
-                    return Some(Part::Square(i));
-                }
-                if near(self.at(view, DVec3::ZERO), KNOB_RADIUS * self.k + 1.0) {
-                    return Some(Part::Center);
-                }
-                nearest(
-                    &mut (0..3)
-                        .map(|i| {
-                            let d = self
-                                .edge(view, i)
-                                .map_or(f32::INFINITY, |[a, b]| segment_distance(pos, a, b));
-                            (Part::Edge(i), d - BAR * self.k * 0.5)
-                        })
-                        .chain(axes().map(|i| (Part::Square(i), to_arrow(i)))),
-                )
+        };
+        if style != Style::Rings {
+            let c = self.at(view, DVec3::ZERO)?;
+            consider(
+                if style == Style::Scale {
+                    Part::Center
+                } else {
+                    Part::Knob
+                },
+                c.distance(pos) - KNOB_RADIUS * k,
+            );
+        }
+        if matches!(style, Style::Universal | Style::Rings) {
+            for i in 0..3 {
+                let curve = if style == Style::Universal {
+                    if let Some(dot) = self.dot(view, i) {
+                        consider(Part::Ring(i), dot.distance(pos) - DOT * k);
+                    }
+                    self.arc(view, i)
+                } else {
+                    self.ring(view, i, style)
+                };
+                let d = curve
+                    .windows(2)
+                    .map(|p| segment_distance(pos, p[0], p[1]))
+                    .fold(f32::INFINITY, f32::min);
+                on_edge |= self.edge_on(i) && d <= half;
+                consider(Part::Ring(i), d - half);
             }
         }
+        if style == Style::Rings {
+            return best;
+        }
+        for i in 0..3 {
+            if style == Style::Scale
+                && let Some([a, b]) = self.edge(view, i)
+            {
+                consider(Part::Edge(i), segment_distance(pos, a, b) - BAR * k * 0.5);
+            }
+            if !self.grabbable(view, i) {
+                continue;
+            }
+            if self.scalable
+                && !on_edge
+                && matches!(style, Style::Universal | Style::Scale)
+                && let Some(c) = self.square(view, style, i)
+            {
+                let d = (pos - c).abs() - Vec2::splat(SQUARE * k * 0.5);
+                let edge = d.max(Vec2::ZERO).length() + d.x.max(d.y).min(0.0);
+                consider(Part::Square(i), edge);
+            }
+            if let Some([a, b]) = self.arrow(view, i) {
+                if style == Style::Scale {
+                    consider(
+                        Part::Square(i),
+                        segment_distance(pos, a, a + (b - a) * SCALE_END as f32) - half,
+                    );
+                } else {
+                    consider(Part::Arrow(i), arrow_distance(pos, a, b, k));
+                }
+            }
+        }
+        if style == Style::Arrows && best.is_none() {
+            return (0..3)
+                .find(|&i| {
+                    !self.edge_on(i)
+                        && self
+                            .plane(view, i)
+                            .is_some_and(|q| render::quad_contains(&q, pos))
+                })
+                .map(Part::Plane);
+        }
+        best
     }
+}
+
+fn arrow_distance(pos: Pos2, a: Pos2, b: Pos2, k: f32) -> f32 {
+    let d = (b - a).normalized();
+    let n = vec2(-d.y, d.x);
+    let base = b - d * HEAD * k;
+    let shaft = segment_distance(pos, a, base) - LINE * k * 0.5;
+    // Reflect the lower half of the head onto the upper one.
+    let p = Pos2::new((b - pos).dot(d), (pos - b).dot(n).abs());
+    let corner = Pos2::new(HEAD * k, HEAD_HALF * k);
+    let head = if p.x <= corner.x && p.y * HEAD <= p.x * HEAD_HALF {
+        0.0
+    } else {
+        segment_distance(p, Pos2::ZERO, corner).min(segment_distance(
+            p,
+            Pos2::new(corner.x, 0.0),
+            corner,
+        ))
+    };
+    shaft.min(head)
 }
 
 fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
@@ -801,12 +834,43 @@ pub(super) fn on_plane(
     (den.abs() > 1e-6).then(|| o + r * ((origin - o).dot(normal) / den))
 }
 
-/// The sign that turns a clockwise drag on screen into the rotation about
-/// `axis` (positive when the axis points away from the viewer).
-pub(super) fn spin_sign(camera: &Camera, origin: DVec3, axis: DVec3) -> f64 {
-    let view_dir = match camera.projection {
-        Projection::Perspective => origin - camera.position(),
-        Projection::Orthographic { .. } => camera.direction(),
-    };
-    if axis.dot(view_dir) >= 0.0 { 1.0 } else { -1.0 }
+/// Frozen on press, so the preview's own changing transform cannot
+/// change how far the pointer has turned.
+#[derive(Clone, Debug)]
+pub(crate) enum Turn {
+    Line(DVec2),
+    Plane(DMat3),
 }
+
+impl Turn {
+    pub(super) fn of(g: &Gizmo, view: &View, axis: usize) -> Option<Self> {
+        if g.edge_on(axis) {
+            let tangent = g.axes[axis].cross(g.toward).try_normalize()?;
+            let d = (g.at(view, tangent)? - g.at(view, DVec3::ZERO)?).normalized();
+            let degrees = view.scale * 360.0 / (300.0 * g.k);
+            let along =
+                DVec2::new(f64::from(d.x * view.aspect), f64::from(d.y)) * f64::from(degrees);
+            return (along.is_finite() && along != DVec2::ZERO).then_some(Self::Line(along));
+        }
+        let h = g.projection(view, g.axes[(axis + 1) % 3], g.axes[(axis + 2) % 3])?;
+        (h.determinant().abs() > 1e-12).then(|| Self::Plane(h.inverse()))
+    }
+
+    pub(super) fn degrees(&self, from: DVec2, to: DVec2, last: f64) -> Option<f64> {
+        match self {
+            Self::Line(along) => Some((to - from).dot(*along)),
+            Self::Plane(inverse) => {
+                let angle = |p: DVec2| {
+                    let q = *inverse * p.extend(1.0);
+                    (q.z > 0.0 && q.truncate().length_squared() > 1e-24)
+                        .then(|| q.y.atan2(q.x).to_degrees())
+                };
+                let delta = angle(to)? - angle(from)?;
+                Some(delta + ((last - delta) / 360.0).round() * 360.0)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

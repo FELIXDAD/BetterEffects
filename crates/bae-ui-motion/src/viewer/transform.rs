@@ -218,13 +218,11 @@ pub(crate) enum Kind {
     /// A 3D layer's rotation ring: X / Y / Z Rotation (or Orientation) `axis`.
     Spin {
         axis: usize,
-        center: DVec2,
+        turn: super::gizmo3d::Turn,
         start: DVec2,
         /// The pointer now.
         now: DVec2,
         last: f64,
-        /// +1 or −1: a clockwise drag turns this way about the axis.
-        sign: f64,
         orientation: bool,
     },
 }
@@ -561,20 +559,17 @@ impl TransformDrag {
             }
             Kind::Spin {
                 axis,
-                center,
+                turn,
                 start,
                 now,
                 last,
-                sign,
                 orientation,
             } => {
+                let Some(mut delta) = turn.degrees(*start, p, *last) else {
+                    return;
+                };
                 *now = p;
-                let a0 = (*start - *center).to_angle().to_degrees();
-                let a1 = (p - *center).to_angle().to_degrees();
-                let mut delta = a1 - a0;
-                delta += ((*last - delta) / 360.0).round() * 360.0;
                 *last = delta;
-                delta *= *sign;
                 let i = *axis;
                 let pick = |t: &Transform| {
                     if *orientation {
