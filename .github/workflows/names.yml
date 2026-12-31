@@ -1,0 +1,52 @@
+name: Check the bundled Sapphire labels and compressed dictionary
+on:
+  push:
+    branches: ['tmp/icons-names-sapphire2']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - shell: bash
+        run: |
+          file=dictionaries/locales/zh-CN/boris-fx.json
+          cp "$file" "$RUNNER_TEMP/new.rs"
+          git show HEAD~4:"$file" > "$file"
+          cp crates/bae-ui-motion/build.rs "$RUNNER_TEMP/build.rs"
+          git show HEAD~4:crates/bae-ui-motion/build.rs > crates/bae-ui-motion/build.rs
+          code=crates/bae-ui-motion/src/effects/dictionary.rs
+          cp "$code" "$RUNNER_TEMP/loader.rs"
+          git show HEAD~2:"$code" > "$code"
+          if cargo test --locked -p bae-ui-motion --lib -- sapphire_labels_are_specific_to_the_control_and_its_context deep_glow_keeps_the_brand_and_the_two_view_menus_distinct > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -45 "$RUNNER_TEMP/red"
+          grep 'bundled Shake' "$RUNNER_TEMP/red"
+          grep 'bundled PEDG2' "$RUNNER_TEMP/red"
+          find target/debug/build/bae-ui-motion-* -name dictionary.deflate -printf 'base %s bytes\n'
+          cp "$RUNNER_TEMP/build.rs" crates/bae-ui-motion/build.rs
+          cp "$RUNNER_TEMP/loader.rs" "$code"
+          cp "$RUNNER_TEMP/new.rs" "$file"
+          cargo test --locked -p bae-ui-motion --lib -- effects::dictionary::tests:: --test-threads=1
+          find target/debug/build/bae-ui-motion-* -name dictionary.deflate -printf 'new %s bytes\n'
+      - run: |
+          python3 -m pip install --quiet jsonschema
+          python3 -c 'import jsonschema,json; [jsonschema.validate(json.load(open("dictionaries/locales/zh-CN/"+name+".json")),json.load(open("dictionaries/schema/dictionary.v1.schema.json"))) for name in ("boris-fx","plugin-everything")]'
+      - run: cargo clippy --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings
+        if: '!cancelled()'
