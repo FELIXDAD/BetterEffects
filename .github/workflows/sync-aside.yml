@@ -1,0 +1,38 @@
+name: Verify interactive exports and time first handoff
+on:
+  push:
+    branches: [tmp/feedback-sync-export-017]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 9
+      - run: |
+          mkdir -p "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/sync-build" >> "$GITHUB_ENV"
+      - name: Interactive updates
+        run: |
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-sync --test segmented -- background_export
+      - name: Clippy
+        if: "!cancelled()"
+        run: cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-sync --all-targets --features hub -- -D warnings
+      - name: Measure 400 MiB first send
+        if: "!cancelled()"
+        run: cargo run --release --locked -p bae-sync --example pump_clock
