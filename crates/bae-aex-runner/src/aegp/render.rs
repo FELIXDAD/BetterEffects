@@ -38,10 +38,10 @@ impl PartialEq for Options {
             && self.alone == other.alone
             && self.layer == other.layer
             && self.effects == other.effects
-            && self.time == other.time.value
-            && self.time == other.time.scale
-            && self.step == other.step.value
-            && self.step == other.step.scale
+            && self.time.value == other.time.value
+            && self.time.scale == other.time.scale
+            && self.step.value == other.step.value
+            && self.step.scale == other.step.scale
             && self.world == other.world
             && self.downsample == other.downsample
             && self.matte == other.matte
