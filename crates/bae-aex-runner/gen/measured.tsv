@@ -112,6 +112,20 @@ suite	AEGP IO In Suite	AEGP_SetInSpecSoundChannels	tests/aeio_sound.rs: BAE Puls
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundEncoding	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 48000
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundSampleSize	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO Out Suite	AEGP_GetOutSpecAlphaLabel	aex-compat 3.14: B3ow v9 options, output change and start, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_GetOutSpecDepth	aex-compat 3.14: B3ow v9 options, output change and start, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_GetOutSpecDimensions	aex-compat 3.14: B3ow v9 options, output change and start, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_GetOutSpecDuration	aex-compat 3.14: B3ow v9 options, output change and start, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_GetOutSpecFPS	aex-compat 3.14: B3ow v9 options, output change and start, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_GetOutSpecFilePath	aex-compat 3.14: B3ow v9 options, output change and start, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_GetOutSpecOptionsHandle	aex-compat 3.14: B3ow v9 options, output change and start, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_GetOutSpecSoundChannels	aegp/output.rs: B3ow v9 audio layout before and after renegotiation, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_GetOutSpecSoundEncoding	aegp/output.rs: B3ow v9 audio layout before and after renegotiation, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_GetOutSpecSoundRate	aegp/output.rs: B3ow v9 audio layout before and after renegotiation, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_GetOutSpecSoundSampleSize	aegp/output.rs: B3ow v9 audio layout before and after renegotiation, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_SetOutSpecOptionsHandle	aex-compat 3.14: B3ow v9 options, output change and start, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_SetOutSpecSoundChannels	aegp/output.rs: B3ow v9 audio layout before and after renegotiation, AE 26.2.1
+suite	AEGP IO Out Suite	AEGP_SetOutSpecSoundRate	aegp/output.rs: B3ow v9 audio layout before and after renegotiation, AE 26.2.1
 suite	AEGP Item Suite	AEGP_GetItemComment	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Item Suite	AEGP_GetItemDimensions	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Item Suite	AEGP_GetItemFlags	20-aex-compat: what the comp, its layers and saved values answer

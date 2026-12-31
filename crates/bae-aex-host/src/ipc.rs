@@ -1763,6 +1763,16 @@ pub enum MovieAlpha {
     Premultiplied,
 }
 
+/// Exact output timeline, independent of the legacy 16.16 rate and of
+/// the zero-based frame and sample indices passed to the encoder.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct MovieTiming {
+    /// Number of the first frame requested by the queue.
+    pub first: i64,
+    /// Original rational rate before fixed-point conversion.
+    pub rate: bae_model::FrameRate,
+}
+
 /// Plain settings shared by the separate editor and encoder processes.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MovieSpec {
@@ -1774,6 +1784,8 @@ pub struct MovieSpec {
     pub size: [u32; 2],
     /// Signed 16.16 frame rate.
     pub fps: i32,
+    /// Time queries on both the settings and render copies.
+    pub timing: MovieTiming,
     /// Same association for the output label and the mapped pixels.
     pub alpha: MovieAlpha,
     /// None for a silent movie.

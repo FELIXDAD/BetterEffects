@@ -350,7 +350,11 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
         assert!(log.contains(&expected), "{log}");
     }
     assert!(log.contains("start=0/1 count=2002 "), "{log}");
-    assert!(log.contains("\tAddFrame\t"), "{log}");
+    assert!(
+        log.lines()
+            .any(|line| line.contains("\tAddFrame\t") && line.contains("0/1 64x34")),
+        "{log}"
+    );
 }
 
 #[test]

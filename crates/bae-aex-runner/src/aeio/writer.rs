@@ -93,6 +93,7 @@ impl Formats {
                 path,
                 size.map(|v| v as i32),
                 setup.fps,
+                setup.timing,
                 restore(std::mem::take(&mut setup.options)),
             ),
             size,
@@ -164,7 +165,13 @@ impl Formats {
             return Err("AEIO writer does not support requested 32-bit alpha".into());
         }
         if let Some(flat) = movie.flatten()? {
-            let render = Spec::new(path, setup.size.map(|v| v as i32), setup.fps, flat.cast());
+            let render = Spec::new(
+                path,
+                setup.size.map(|v| v as i32),
+                setup.fps,
+                setup.timing,
+                flat.cast(),
+            );
             render.set_alpha(movie.alpha);
             if let Some(s) = movie.sound {
                 render.set_sound(s);

@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use super::{STUB_SLOTS, Stub, bad, by_name, fresh, ok, script};
 use after_effects_sys as ae;
-use bae_aex_host::ipc::MovieAlpha;
+use bae_aex_host::ipc::{MovieAlpha, MovieTiming};
 
 fn alpha_label(mode: MovieAlpha) -> ae::AEIO_AlphaLabel {
     let premul = mode != MovieAlpha::Straight;
@@ -52,6 +52,7 @@ struct State {
     path: String,
     size: [i32; 2],
     fps: i32,
+    timing: MovieTiming,
     options: usize,
 }
 
@@ -63,7 +64,13 @@ fn live() -> std::sync::MutexGuard<'static, BTreeMap<usize, State>> {
 pub(crate) struct Spec(usize);
 
 impl Spec {
-    pub(crate) fn new(path: &str, size: [i32; 2], fps: i32, options: Options) -> Self {
+    pub(crate) fn new(
+        path: &str,
+        size: [i32; 2],
+        fps: i32,
+        timing: MovieTiming,
+        options: Options,
+    ) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         live().insert(
@@ -75,6 +82,7 @@ impl Spec {
                 path: path.into(),
                 size,
                 fps,
+                timing,
                 options: options as usize,
             },
         );
@@ -208,12 +216,19 @@ unsafe extern "C" fn dimensions(h: Handle, w: *mut i32, height: *mut i32) -> Err
 
 macro_rules! getter {
     ($name:ident, $ty:ty, |$s:ident| $value:expr) => {
+        getter!(checked $name, $ty, |$s| Some($value));
+    };
+    (checked $name:ident, $ty:ty, |$s:ident| $value:expr) => {
         unsafe extern "C" fn $name(h: Handle, out: *mut $ty) -> Err {
             // SAFETY: the caller supplies a writable slot of the exact suite type.
-            let Some(out) = (unsafe { out.as_mut() }) else {
+            let Some(out) = (unsafe { fresh(out) }) else {
                 return bad();
             };
-            access(h, |$s| *out = $value)
+            let Some(value) = live().get(&(h as usize)).and_then(|$s| $value) else {
+                return bad();
+            };
+            *out = value;
+            ok()
         }
     };
 }
@@ -235,6 +250,37 @@ sound_access!(bytes, i16, set_bytes, |b| matches!(b, 1 | 2 | 4));
 sound_access!(channels, i16, set_channels, |c| matches!(c, 1 | 2));
 
 getter!(fps, i32, |s| s.fps);
+// Only movie writers receive an OutSpec, including for a one-frame movie.
+getter!(movie_is_still, ae::A_Boolean, |_s| 0);
+getter!(checked movie_first, i32, |s| i32::try_from(s.timing.first).ok());
+getter!(checked movie_start, ae::A_Time, |s| movie_time(s.timing, s.timing.first));
+getter!(checked movie_step, ae::A_Time, |s| movie_time(s.timing, 1));
+
+fn movie_time(timing: MovieTiming, frame: i64) -> Option<ae::A_Time> {
+    let rate = timing.rate;
+    if rate.num == 0 || rate.den == 0 {
+        return None;
+    }
+    let mut ticks = i128::from(frame) * i128::from(rate.den);
+    let mut scale = rate.num;
+    // Keep the original time base whenever possible. Long NTSC exports
+    // may still fit the ABI after cancelling a common factor.
+    if i32::try_from(ticks).is_err() {
+        let mut a = ticks.unsigned_abs();
+        let mut b = u128::from(scale);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        let factor = u32::try_from(a).ok()?;
+        ticks /= i128::from(factor);
+        scale /= factor;
+    }
+    Some(ae::A_Time {
+        value: ticks.try_into().ok()?,
+        scale,
+    })
+}
+
 getter!(depth, i16, |s| s.depth);
 unsafe extern "C" fn set_depth(h: Handle, v: i16) -> Err {
     if !matches!(v, 24 | 32) {
@@ -282,91 +328,202 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_GetOutSpecAlphaLabel", alpha, *mut ae::AEIO_AlphaLabel),
         f!("AEGP_GetOutSpecDuration", duration, *mut ae::A_Time),
         f!("AEGP_GetOutSpecDimensions", dimensions, *mut i32, *mut i32),
+        f!("AEGP_GetOutSpecIsStill", movie_is_still, *mut ae::A_Boolean),
+        f!("AEGP_GetOutSpecStartFrame", movie_first, *mut i32),
+        f!("AEGP_GetOutSpecStartTime", movie_start, *mut ae::A_Time),
+        f!("AEGP_GetOutSpecFrameTime", movie_step, *mut ae::A_Time),
     ];
     by_name(NAME, version, &given, &TABLES)
 }
 
-#[test]
-fn output_v9_keeps_options_and_filenames_with_their_own_spec() {
-    let file = "镜头/cells.b3o";
-    let saved = restore(vec![42]);
-    let spec = Spec::new(file, [64, 34], 24 << 16, saved);
-    let second = Spec::new("other.b3o", [2, 3], 12 << 16, restore(vec![]));
-    let h = spec.handle();
-    // SAFETY: this is the v9 layout used by B3ow. The last call uses a
-    // retired ID to check rejection without dereferencing any plug-in memory.
-    unsafe {
-        let io = &*crate::aegp::suite(NAME, 9)
-            .unwrap()
-            .cast::<ae::AEGP_IOOutSuite6>();
-        let (mut width, mut height, mut rate, mut bits) = (0, 0, 0, 0);
-        assert_eq!(io.AEGP_SetOutSpecSoundRate.unwrap()(h, 48000.0), 0);
-        assert_eq!(io.AEGP_SetOutSpecSoundEncoding.unwrap()(h, 2), 0);
-        assert_eq!(io.AEGP_SetOutSpecSoundSampleSize.unwrap()(h, 2), 0);
-        assert_eq!(io.AEGP_SetOutSpecSoundChannels.unwrap()(h, 2), 0);
-        assert_ne!(io.AEGP_SetOutSpecSoundRate.unwrap()(h, f64::NAN), 0);
-        let sound = bae_aex_host::ipc::MovieSound {
-            encoding: 2,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bae_model::FrameRate;
+    use std::ptr::null_mut;
+
+    #[test]
+    fn movie_queries_keep_fractional_times_and_reject_invalid_outputs() {
+        let timing = MovieTiming {
+            first: -24,
+            rate: FrameRate::FPS_23_976,
+        };
+        let open = |t| Spec::new("clock.b3o", [2, 2], 1_571_293, t, null_mut());
+        let movie = open(timing);
+        let id = movie.handle();
+        // SAFETY: v9 callback slots, with locals, explicit nulls and an
+        // expired opaque ID to exercise the error paths.
+        unsafe {
+            let io = &*crate::aegp::suite(NAME, 9)
+                .unwrap()
+                .cast::<ae::AEGP_IOOutSuite6>();
+            let first = io.AEGP_GetOutSpecStartFrame.unwrap();
+            let start = io.AEGP_GetOutSpecStartTime.unwrap();
+            let step = io.AEGP_GetOutSpecFrameTime.unwrap();
+            let still = io.AEGP_GetOutSpecIsStill.unwrap();
+            let mut value = ae::A_Time { value: 0, scale: 0 };
+            let mut frame = 0;
+            let mut flag = 1;
+            assert_eq!(first(id, &mut frame), 0);
+            assert_eq!(frame, -24);
+            assert_eq!(start(id, &mut value), 0);
+            assert_eq!((value.value, value.scale), (-24_024, 24_000));
+            assert_eq!(step(id, &mut value), 0);
+            assert_eq!((value.value, value.scale), (1001, 24_000));
+            assert_eq!(still(id, &mut flag), 0);
+            assert_eq!(flag, 0);
+            assert_ne!(first(id, null_mut()), 0);
+            let long = open(MovieTiming {
+                first: 2_400_000,
+                ..timing
+            });
+            assert_eq!(start(long.handle(), &mut value), 0);
+            assert_eq!((value.value, value.scale), (100_100, 1));
+            let huge = open(MovieTiming {
+                first: i64::MAX,
+                ..timing
+            });
+            assert_ne!(first(huge.handle(), &mut frame), 0);
+            assert_eq!(frame, 0);
+            assert_ne!(start(huge.handle(), &mut value), 0);
+            assert_eq!((value.value, value.scale), (0, 0));
+            drop(movie);
+            assert_ne!(step(id, &mut value), 0);
+            assert_ne!(still(id, &mut flag), 0);
+        }
+    }
+
+    // AE 26.2.1, B3ow OutputInfoChanged. The four getters returned
+    // 48000, 2, 2, 2 before the change, then 44100, 1, 2, 2.
+    #[test]
+    fn movie_sound_layout_roundtrips_on_the_active_spec() {
+        let timing = MovieTiming {
+            first: 0,
+            rate: FrameRate::FPS_24,
+        };
+        let spec = Spec::new("sound.b3o", [64, 34], 24 << 16, timing, null_mut());
+        let h = spec.handle();
+        spec.set_sound(bae_aex_host::ipc::MovieSound {
             rate: 48000,
             channels: 2,
+            encoding: 2,
             bytes: 2,
+        });
+        // SAFETY: the live spec and all scalar slots match the v9 suite.
+        unsafe {
+            let io = &*crate::aegp::suite(NAME, 9)
+                .unwrap()
+                .cast::<ae::AEGP_IOOutSuite6>();
+            let read = || {
+                let (mut hz, mut count, mut kind, mut bytes) = (0., 0, 0, 0);
+                assert_eq!(io.AEGP_GetOutSpecSoundRate.unwrap()(h, &mut hz), 0);
+                assert_eq!(io.AEGP_GetOutSpecSoundChannels.unwrap()(h, &mut count), 0);
+                assert_eq!(io.AEGP_GetOutSpecSoundEncoding.unwrap()(h, &mut kind), 0);
+                assert_eq!(io.AEGP_GetOutSpecSoundSampleSize.unwrap()(h, &mut bytes), 0);
+                (hz, count, kind, bytes)
+            };
+            assert_eq!(read(), (48_000., 2, 2, 2));
+            assert_eq!(io.AEGP_SetOutSpecSoundRate.unwrap()(h, 44_100.), 0);
+            assert_eq!(io.AEGP_SetOutSpecSoundChannels.unwrap()(h, 1), 0);
+            assert_eq!(read(), (44_100., 1, 2, 2));
+        }
+    }
+
+    #[test]
+    fn output_v9_keeps_options_and_filenames_with_their_own_spec() {
+        let file = "镜头/cells.b3o";
+        let saved = restore(vec![42]);
+        let timing = MovieTiming {
+            first: 0,
+            rate: bae_model::FrameRate::FPS_24,
         };
-        assert!(spec.accepts(sound));
-        assert!(!second.accepts(sound));
-        let mut time = ae::A_Time {
-            value: 3,
-            scale: 24,
-        };
-        let mut label: ae::AEIO_AlphaLabel = std::mem::zeroed();
-        assert_eq!(
-            io.AEGP_GetOutSpecDimensions.unwrap()(h, &mut width, &mut height),
-            0
+        let spec = Spec::new(file, [64, 34], 24 << 16, timing, saved);
+        let second = Spec::new(
+            "other.b3o",
+            [2, 3],
+            12 << 16,
+            MovieTiming {
+                first: 0,
+                rate: bae_model::FrameRate::new(12, 1),
+            },
+            restore(vec![]),
         );
-        assert_eq!(io.AEGP_GetOutSpecFPS.unwrap()(h, &mut rate), 0);
-        assert_eq!(io.AEGP_GetOutSpecDepth.unwrap()(h, &mut bits), 0);
-        assert_eq!(io.AEGP_GetOutSpecDuration.unwrap()(h, &mut time), 0);
-        assert_eq!(io.AEGP_GetOutSpecAlphaLabel.unwrap()(h, &mut label), 0);
-        assert_eq!((width, height, rate, bits), (64, 34, 1572864, 24));
-        assert_eq!(
-            (time.value, time.scale, label.flags, label.alpha),
-            (0, 0, 1, 1)
-        );
-        assert_eq!(io.AEGP_SetOutSpecDepth.unwrap()(h, 32), 0);
-        assert_ne!(io.AEGP_SetOutSpecDepth.unwrap()(h, 48), 0);
-        assert_ne!(
-            io.AEGP_SetOutSpecAlphaLabel.unwrap()(h, std::ptr::null()),
-            0
-        );
-        let straight = alpha_label(MovieAlpha::Straight);
-        assert_eq!(io.AEGP_SetOutSpecAlphaLabel.unwrap()(h, &straight), 0);
-        assert!(spec.matches_alpha(MovieAlpha::Straight));
-        assert!(second.matches_alpha(MovieAlpha::Rgb));
-        let mut out = std::ptr::null_mut();
-        let mut reserved = 1;
-        assert_eq!(
-            io.AEGP_GetOutSpecFilePath.unwrap()(h, &mut out, &mut reserved),
-            0
-        );
-        assert_eq!(reserved, 0);
-        assert_eq!(
-            script::taken_block(out),
-            script::taken_block(script::utf16_handle(file))
-        );
-        let get = io.AEGP_GetOutSpecOptionsHandle.unwrap();
-        let mut slot = std::ptr::null_mut();
-        assert_eq!(get(h, &mut slot), 0);
-        assert_eq!(slot, saved);
-        assert_eq!(spec.live_options(), Some(saved));
-        assert_eq!(
-            io.AEGP_SetOutSpecOptionsHandle.unwrap()(h, second.options(), &mut slot),
-            0
-        );
-        assert_eq!(script::taken_block(slot.cast()), [42]);
-        assert!(spec.options().is_null());
-        let stale = Spec::new(file, [1, 1], 1, saved);
-        assert_eq!(stale.live_options(), None);
-        drop(spec);
-        assert_ne!(get(h, &mut slot), 0);
-        assert!(slot.is_null());
+        let h = spec.handle();
+        // SAFETY: this is the v9 layout used by B3ow. The last call uses a
+        // retired ID to check rejection without dereferencing any plug-in memory.
+        unsafe {
+            let io = &*crate::aegp::suite(NAME, 9)
+                .unwrap()
+                .cast::<ae::AEGP_IOOutSuite6>();
+            let (mut width, mut height, mut rate, mut bits) = (0, 0, 0, 0);
+            assert_eq!(io.AEGP_SetOutSpecSoundRate.unwrap()(h, 48000.0), 0);
+            assert_eq!(io.AEGP_SetOutSpecSoundEncoding.unwrap()(h, 2), 0);
+            assert_eq!(io.AEGP_SetOutSpecSoundSampleSize.unwrap()(h, 2), 0);
+            assert_eq!(io.AEGP_SetOutSpecSoundChannels.unwrap()(h, 2), 0);
+            assert_ne!(io.AEGP_SetOutSpecSoundRate.unwrap()(h, f64::NAN), 0);
+            let sound = bae_aex_host::ipc::MovieSound {
+                encoding: 2,
+                rate: 48000,
+                channels: 2,
+                bytes: 2,
+            };
+            assert!(spec.accepts(sound));
+            assert!(!second.accepts(sound));
+            let mut time = ae::A_Time {
+                value: 3,
+                scale: 24,
+            };
+            let mut label: ae::AEIO_AlphaLabel = std::mem::zeroed();
+            assert_eq!(
+                io.AEGP_GetOutSpecDimensions.unwrap()(h, &mut width, &mut height),
+                0
+            );
+            assert_eq!(io.AEGP_GetOutSpecFPS.unwrap()(h, &mut rate), 0);
+            assert_eq!(io.AEGP_GetOutSpecDepth.unwrap()(h, &mut bits), 0);
+            assert_eq!(io.AEGP_GetOutSpecDuration.unwrap()(h, &mut time), 0);
+            assert_eq!(io.AEGP_GetOutSpecAlphaLabel.unwrap()(h, &mut label), 0);
+            assert_eq!((width, height, rate, bits), (64, 34, 1572864, 24));
+            assert_eq!(
+                (time.value, time.scale, label.flags, label.alpha),
+                (0, 0, 1, 1)
+            );
+            assert_eq!(io.AEGP_SetOutSpecDepth.unwrap()(h, 32), 0);
+            assert_ne!(io.AEGP_SetOutSpecDepth.unwrap()(h, 48), 0);
+            assert_ne!(
+                io.AEGP_SetOutSpecAlphaLabel.unwrap()(h, std::ptr::null()),
+                0
+            );
+            let straight = alpha_label(MovieAlpha::Straight);
+            assert_eq!(io.AEGP_SetOutSpecAlphaLabel.unwrap()(h, &straight), 0);
+            assert!(spec.matches_alpha(MovieAlpha::Straight));
+            assert!(second.matches_alpha(MovieAlpha::Rgb));
+            let mut out = std::ptr::null_mut();
+            let mut reserved = 1;
+            assert_eq!(
+                io.AEGP_GetOutSpecFilePath.unwrap()(h, &mut out, &mut reserved),
+                0
+            );
+            assert_eq!(reserved, 0);
+            assert_eq!(
+                script::taken_block(out),
+                script::taken_block(script::utf16_handle(file))
+            );
+            let get = io.AEGP_GetOutSpecOptionsHandle.unwrap();
+            let mut slot = std::ptr::null_mut();
+            assert_eq!(get(h, &mut slot), 0);
+            assert_eq!(slot, saved);
+            assert_eq!(spec.live_options(), Some(saved));
+            assert_eq!(
+                io.AEGP_SetOutSpecOptionsHandle.unwrap()(h, second.options(), &mut slot),
+                0
+            );
+            assert_eq!(script::taken_block(slot.cast()), [42]);
+            assert!(spec.options().is_null());
+            let stale = Spec::new(file, [1, 1], 1, timing, saved);
+            assert_eq!(stale.live_options(), None);
+            drop(spec);
+            assert_ne!(get(h, &mut slot), 0);
+            assert!(slot.is_null());
+        }
     }
 }

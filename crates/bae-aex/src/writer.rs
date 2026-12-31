@@ -83,6 +83,10 @@ impl Writer {
             path: s.path.clone(),
             size: [s.width, s.height],
             fps,
+            timing: bae_aex_host::ipc::MovieTiming {
+                first: s.start_number,
+                rate: s.frame_rate,
+            },
             sound: s.audio.as_ref().map(|a| MovieSound {
                 rate: a.sample_rate,
                 channels: a.channels,

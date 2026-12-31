@@ -247,40 +247,40 @@
 接口函数	AEGP IO In Suite	6 7 8	AEGP_SetInSpecStillSequenceNativeFPS	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	7 8	AEGP_SetInSpecColorSpaceFromCICP	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	8	AEGP_SetInSpecColorSpaceFromCICP2	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecOptionsHandle	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecOptionsHandle	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecFilePath	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecFPS	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecOptionsHandle	一半	仅第 9 版。取当前写入器的私有选项句柄	aegp/output.rs:191	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecOptionsHandle	一半	仅第 9 版。替换选项并交还原句柄	aegp/output.rs:180	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecFilePath	一半	仅第 9 版。返回可释放的输出路径，保留位为零	aegp/output.rs:199	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecFPS	一半	仅第 9 版。返回输出帧率的 16.16 定点数	aegp/output.rs	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecNativeFPS	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDepth	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecDepth	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDepth	一半	仅第 9 版。读取当前 RGB 或 RGBA 位深	aegp/output.rs	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecDepth	一半	仅第 9 版。只接受 24 位或 32 位	aegp/output.rs:285	有	
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecInterlaceLabel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecInterlaceLabel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecAlphaLabel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecAlphaLabel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDuration	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecAlphaLabel	一半	仅第 9 版。读取当前透明标签	aegp/output.rs	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecAlphaLabel	一半	仅第 9 版。保存写入器协商的透明标签	aegp/output.rs:291	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDuration	一半	仅第 9 版。设置变化时按 AE 实测答 0/0，其他阶段未区分	aegp/output.rs	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecDuration	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDimensions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecDimensions	一半	仅第 9 版。取缩放和裁剪后的宽高	aegp/output.rs:209	有	量过
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecHSF	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecHSF	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundRate	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundRate	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundEncoding	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundEncoding	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundSampleSize	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundSampleSize	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundChannels	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundChannels	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecIsStill	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundRate	一半	仅第 9 版。读取协商的采样率	aegp/output.rs	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundRate	一半	仅第 9 版。允许调整采样率，仍需通过写出格式校验	aegp/output.rs	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundEncoding	一半	仅第 9 版。读取协商的声音编码	aegp/output.rs	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundEncoding	一半	仅第 9 版。保存声音编码，仍需通过写出格式校验	aegp/output.rs	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundSampleSize	一半	仅第 9 版。读取每个声音样本的字节数	aegp/output.rs	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundSampleSize	一半	仅第 9 版。允许 1、2、4 字节，仍需通过写出格式校验	aegp/output.rs	有	
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecSoundChannels	一半	仅第 9 版。读取声道数	aegp/output.rs	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_SetOutSpecSoundChannels	一半	仅第 9 版。允许单声道或双声道	aegp/output.rs	有	量过
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecIsStill	一半	仅第 9 版。视频写入器即使只写一帧也按影片处理	aegp/output.rs	有	
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecPosterTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecStartFrame	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecStartFrame	一半	仅第 9 版。取输出首帧号，超出 32 位范围时报错	aegp/output.rs	有	
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecPullDown	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecIsMissing	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecShouldEmbedICCProfile	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetNewOutSpecColorProfile	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO Out Suite	7 8 9	AEGP_GetOutSpecOutputModule	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	8 9	AEGP_GetOutSpecStartTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO Out Suite	8 9	AEGP_GetOutSpecFrameTime	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO Out Suite	8 9	AEGP_GetOutSpecStartTime	一半	仅第 9 版。由输出首帧号和原始帧率计算，不能精确表示时报错	aegp/output.rs	有	
+接口函数	AEGP IO Out Suite	8 9	AEGP_GetOutSpecFrameTime	一半	仅第 9 版。按原始分数帧率返回一帧时长	aegp/output.rs	有	
 接口函数	AEGP IO Out Suite	8 9	AEGP_GetOutSpecIsDropFrame	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO Out Suite	9	AEGP_GetOutSpecColorSpaceAsCICPIfCompatible	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Item Suite	3 4 5 6 7	AEGP_GetNextItem	做了		aegp/project.rs:397	有	量过
