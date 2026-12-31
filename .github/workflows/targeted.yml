@@ -1,0 +1,45 @@
+name: Panel switch 3653 first Properties display
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: '0', CARGO_PROFILE_DEV_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: panel-3653, cache-on-failure: true }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers >/dev/null'
+      - run: |
+          set -eo pipefail
+          mkdir results
+          export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=0
+          export BAE_HOME="$RUNNER_TEMP/3653" XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          git fetch origin --depth 1 6293902b54164057d024ef7569bd9843b9d41b78 476c34c25f81a618b5366fd034d227c3fc5a1646
+          for variant in next v14 v15; do
+            ref=HEAD
+            if [[ "$variant" = v14 ]];then ref=6293902b54164057d024ef7569bd9843b9d41b78;fi
+            if [[ "$variant" = v15 ]];then ref=476c34c25f81a618b5366fd034d227c3fc5a1646;fi
+            git restore --source="$ref" -- . ':!.github' ':!checks'
+            python3 checks/probe.py
+            unset RUNNER3653
+            if cargo build --release -p bae-aex-runner --bin bae-aex-runner --example takes_memory 2>results/runner-$variant.txt; then
+              export RUNNER3653="$PWD/target/release/bae-aex-runner"
+            else
+              tail -30 results/runner-$variant.txt
+            fi
+            cargo test --release -p bae-ui-motion --features bae-ui/profile-panels,bae-gpu/vulkan --lib --no-run --message-format=json-render-diagnostics > target-files.json 2>results/build-$variant.txt || { tail -80 results/build-$variant.txt;exit 1; }
+            binary=$(python3 -c 'import json;print(next(o["executable"] for o in map(json.loads,open("target-files.json")) if o.get("executable") and o["target"]["name"]=="bae_ui_motion"))')
+            for n in 300;do
+              export BAE_TAKES_MEMORY_LOG="$PWD/results/plugin-$variant-$n.txt"
+              touch "$BAE_TAKES_MEMORY_LOG"
+              COMPS=$n timeout 480 "$binary" panel_switch_3653 --nocapture --test-threads=1 2>&1 |tee results/$variant-$n.txt
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: panel-cold, path: results/*.txt, retention-days: 3}
