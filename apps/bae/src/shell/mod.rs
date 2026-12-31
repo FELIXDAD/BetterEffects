@@ -3954,10 +3954,19 @@ impl Shell {
         for (panel, loaded, message) in self.cep.take(posted.unwrap_or_default()) {
             match message {
                 Message::Eval { id, script } => {
-                    let result = self.cep_eval(event_loop, &panel, &loaded, &script);
+                    let result = self.cep_eval(event_loop, &panel, &loaded, id, &script);
                     if id != 0 {
-                        self.cep.run(&panel, &bridge::reply(id, &result));
+                        let reply = if tracing::enabled!(target: "bae_cep_calls", tracing::Level::DEBUG)
+                        {
+                            bridge::traced_reply(id, &result)
+                        } else {
+                            bridge::reply(id, &result)
+                        };
+                        self.cep.run(&panel, &reply);
                     }
+                }
+                Message::Callback { id, found, threw } => {
+                    tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(), id, found, threw, "CEP callback");
                 }
                 Message::Event { event } => self.dispatch_cep_event(&extensions, event),
                 Message::Stored { items } => {
@@ -4091,8 +4100,11 @@ impl Shell {
         event_loop: &ActiveEventLoop,
         panel: &bae_ui::PanelId,
         loaded: &crate::cep::Loaded,
+        id: u64,
         code: &str,
     ) -> String {
+        // BAE_LOG=info,bae_cep_calls=debug. No script, result or exception text.
+        tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(), id, "CEP eval started");
         let session = self.cep_session(event_loop, panel, loaded);
         let params = serde_json::json!({
             "session": session,
@@ -4107,6 +4119,21 @@ impl Shell {
                 menu.set_undo_state(self.document.undo_state());
             }
             self.request_redraw();
+        }
+        if tracing::enabled!(target: "bae_cep_calls", tracing::Level::DEBUG) {
+            let outcome = match &report {
+                Err(_) => "host error",
+                Ok(r) if r.error.is_some() => "script error",
+                Ok(r) if r.error_at.is_some() => "caught",
+                Ok(_) => "returned",
+            };
+            let property_type = report.as_ref().is_ok_and(|r| {
+                r.error
+                    .iter()
+                    .chain(&r.error_at)
+                    .any(|s| s.contains("propertyType"))
+            });
+            tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(), id, outcome, property_type, changed, "CEP eval finished");
         }
         match report.ok() {
             Some(report) if report.error.is_none() => {

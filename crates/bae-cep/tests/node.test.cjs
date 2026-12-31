@@ -823,3 +823,31 @@ test("values are written out, and names of old packages answer, as in Node 17.7.
   // Packages ask whether these are there before they ask servers for Brotli, which BAE does not read.
   assert.equal(load("zlib").createBrotliDecompress, undefined);
 });
+
+test("only diagnostic replies report their outcome, without content or swallowing throws", () => {
+  const posted = [];
+  const ctx = { BAE_CONSTANTS: { extensionId: "test" }, setTimeout,
+    document: { addEventListener() {} }, addEventListener() {}, XMLHttpRequest: transport(posted) };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../src/bridge.js"), "utf8"), ctx);
+  function ask(fn) {
+    ctx.__adobe_cep__.evalScript("private source", fn);
+    return posted.pop().id;
+  }
+  const reply = ctx.__bae_cep.reply;
+  const got = [];
+  const normal = ask(value => got.push(value));
+  reply(normal, "normal");
+  const id = ask(value => got.push(value));
+  reply(id, "private result", true);
+  reply(id, "duplicate", true);
+  const error = new Error("private message");
+  const failed = ask(() => { throw error; });
+  assert.throws(() => reply(failed, "private result", true), e => e === error);
+  assert.deepEqual(got, ["normal", "private result"]);
+  assert.deepEqual(posted, [
+    { op: "callback", id, found: true, threw: false },
+    { op: "callback", id, found: false, threw: false },
+    { op: "callback", id: failed, found: true, threw: true },
+  ]);
+});
