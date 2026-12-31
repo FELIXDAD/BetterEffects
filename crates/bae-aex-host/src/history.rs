@@ -27,6 +27,7 @@ impl<K, V> Default for Windows<K, V> {
 }
 
 impl<K: Eq, V> Windows<K, V> {
+    /// Begin a request for this document revision. Zero disables reuse.
     pub fn open(&mut self, document: u64) {
         if document != self.document || document == 0 {
             self.entries.clear();
@@ -34,6 +35,7 @@ impl<K: Eq, V> Windows<K, V> {
         }
     }
 
+    /// Borrow an instance's last window and mark it as recently used.
     pub fn get(&mut self, key: &K) -> Option<&V> {
         let i = self.entries.iter().position(|(k, ..)| k == key)?;
         let entry = self.entries.remove(i)?;
@@ -41,6 +43,8 @@ impl<K: Eq, V> Windows<K, V> {
         Some(&self.entries.back()?.1)
     }
 
+    /// Replace the window, evicting older entries to fit both budgets.
+    /// A window larger than the entire byte budget is never retained.
     pub fn put(&mut self, key: K, value: V, bytes: usize) {
         self.entries.retain(|(k, ..)| *k != key);
         if self.document == 0 || bytes > BYTES {
@@ -88,6 +92,7 @@ pub fn weight(samples: &[Arc<Moment>]) -> usize {
         .fold(0usize, |n, m| n.saturating_add(m.bytes))
 }
 
+/// The transport's per-instance windows and the serial of its last send.
 #[derive(Default)]
 pub struct History {
     next: u64,
