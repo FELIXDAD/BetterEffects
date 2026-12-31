@@ -17,6 +17,9 @@ use crate::{aegp, gaps, general};
 const INPUT: u32 = ae::AEIO_MFlag_INPUT as _;
 const OUTPUT: u32 = ae::AEIO_MFlag_OUTPUT as _;
 const ALPHA_CONVERTED: i32 = ae::AEIO_DFlags_DID_ALPHA_CONV as _;
+const VIDEO: u32 = ae::AEIO_MFlag_VIDEO as _;
+const FILE: u32 = ae::AEIO_MFlag_FILE as _;
+const STILL: u32 = ae::AEIO_MFlag_STILL as _;
 
 struct Module {
     id: ae::AEGP_PluginID,
@@ -99,7 +102,25 @@ fn describe(info: &ae::AEIO_ModuleInfo) -> Option<FileFormat> {
         } else {
             None
         },
+        movie: None,
         flags: [info.flags, info.flags2],
+    })
+}
+
+// A create suffix alone also describes still, audio-only and incomplete
+// registrations. Never publish callback addresses.
+fn movie_output(
+    info: &ae::AEIO_ModuleInfo,
+    calls: &ae::AEIO_FunctionBlock4,
+) -> Option<bae_aex_host::stay::MovieOutput> {
+    const VIDEO_FILE: u32 = OUTPUT | VIDEO | FILE;
+    (info.flags & (VIDEO_FILE | STILL) == VIDEO_FILE
+        && calls.AEIO_StartAdding.is_some()
+        && calls.AEIO_AddFrame.is_some()
+        && calls.AEIO_EndAdding.is_some())
+    .then_some(bae_aex_host::stay::MovieOutput {
+        max_size: [info.max_width, info.max_height],
+        dialog: calls.AEIO_UserOptionsDialog.is_some(),
     })
 }
 
@@ -122,6 +143,9 @@ pub(crate) fn register(
         });
         return aegp::ok();
     };
+    if format.creates.is_some() {
+        format.movie = movie_output(info, calls);
+    }
     let mut all = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
     format.index = all.len();
     if all.iter().any(|m| m.format.signature == format.signature) {
@@ -462,6 +486,62 @@ mod tests {
             report(27, c"Invalid movie header".as_ptr());
             report(28, std::ptr::null());
         }
+    }
+
+    #[test]
+    fn movie_output_needs_all_three_frame_callbacks() {
+        unsafe extern "C" fn boundary(
+            _: *mut ae::AEIO_BasicData,
+            _: ae::AEIO_OutSpecH,
+            _: i32,
+        ) -> i32 {
+            0
+        }
+        unsafe extern "C" fn add(
+            _: *mut ae::AEIO_BasicData,
+            _: ae::AEIO_OutSpecH,
+            _: i32,
+            _: i32,
+            _: *const ae::PF_EffectWorld,
+            _: *const ae::A_LPoint,
+            _: u8,
+            _: *mut ae::AEIO_InterruptFuncs,
+        ) -> i32 {
+            0
+        }
+        // SAFETY: blank descriptor and optional function table, never invoked.
+        let (mut info, mut calls): (ae::AEIO_ModuleInfo, ae::AEIO_FunctionBlock4) =
+            unsafe { std::mem::zeroed() };
+        info.flags = OUTPUT | FILE | VIDEO;
+        info.max_width = 512;
+        info.max_height = 128;
+        calls.AEIO_StartAdding = Some(boundary);
+        calls.AEIO_EndAdding = Some(boundary);
+        assert!(movie_output(&info, &calls).is_none());
+        calls.AEIO_AddFrame = Some(add);
+        assert_eq!(
+            movie_output(&info, &calls),
+            Some(bae_aex_host::stay::MovieOutput {
+                max_size: [512, 128],
+                dialog: false
+            }),
+            "writer limits not recorded"
+        );
+        for flags in [
+            INPUT | FILE | VIDEO,
+            OUTPUT | FILE,
+            OUTPUT | VIDEO,
+            OUTPUT | FILE | VIDEO | STILL,
+        ] {
+            info.flags = flags;
+            assert!(movie_output(&info, &calls).is_none());
+        }
+        info.flags = OUTPUT | FILE | VIDEO;
+        calls.AEIO_StartAdding = None;
+        assert!(movie_output(&info, &calls).is_none());
+        calls.AEIO_StartAdding = Some(boundary);
+        calls.AEIO_EndAdding = None;
+        assert!(movie_output(&info, &calls).is_none());
     }
 
     #[test]
