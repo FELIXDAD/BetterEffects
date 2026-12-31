@@ -100,6 +100,9 @@ pub struct MovieOutput {
     pub max_size: [i32; 2],
     /// The module registered a format-options callback.
     pub dialog: bool,
+    /// The live depth mask can change with the codec and is never cached.
+    #[serde(default)]
+    pub depths: bool,
     /// The module advertises audio and accepts chunks of interleaved samples.
     #[serde(default)]
     pub audio: bool,
@@ -271,6 +274,7 @@ mod tests {
             max_size: [256, 128],
             dialog: false,
             audio: false,
+            depths: false,
         };
         for [w, h] in [[1, 1], [64, 34], [65, 33], [256, 128]] {
             assert_eq!(

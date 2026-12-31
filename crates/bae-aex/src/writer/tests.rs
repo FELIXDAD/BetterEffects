@@ -180,7 +180,47 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
     fs::remove_file(folder.join("no-flush")).unwrap();
     assert!(format.carries_audio() && format.only_pcm());
     check_movie_sound(&set, &settings, header);
+    assert!(format.carries_alpha());
+    check_movie_alpha(&set, &settings, header, &folder);
     check_movie_stop(&set, &settings, &folder);
+}
+
+fn check_movie_alpha(set: &MediaEncoders, settings: &EncodeSettings, header: &[u8], folder: &Path) {
+    let mut s = settings.clone();
+    for (mode, red, kind) in [
+        (AlphaMode::Straight, 255, 0),
+        (AlphaMode::Premultiplied, 128, 1),
+    ] {
+        let record = folder.join("answers.tsv");
+        let offset = fs::read(&record).unwrap().len();
+        s.alpha = mode;
+        let mut writer = set.create(&s).unwrap();
+        assert_eq!(writer.input_format(), Some((PixelFormat::Rgba8, mode)));
+        let pixels = [red, 0, 0, 128].repeat(64 * 34);
+        assert!(
+            writer
+                .push_mapped_rows(PixelFormat::Rgba8, mode, [64, 34], 256, &pixels)
+                .unwrap()
+        );
+        writer.finish().unwrap();
+        let data = fs::read(&s.path).unwrap();
+        assert_eq!(&data[..16], header);
+        assert_eq!(&data[28..], [128, red, 0, 0].repeat(64 * 34));
+        let log = fs::read_to_string(record).unwrap();
+        assert!(log[offset..].contains("AEGP_GetOutSpecDepth\tOutputInfoChanged\t0\t(32,)"));
+        assert!(log[offset..].contains(&format!(
+            "flags: {kind}, red: 0, green: 0, blue: 0, alpha: {kind}"
+        )));
+        fs::remove_file(&s.path).unwrap();
+    }
+    let marker = folder.join("rgb-only");
+    fs::File::create_new(&marker).unwrap();
+    fs::File::create_new(&s.path).unwrap();
+    fs::write(&s.path, b"original").unwrap();
+    assert!(set.create(&s).is_err());
+    assert_eq!(fs::read(&s.path).unwrap(), b"original");
+    fs::remove_file(marker).unwrap();
+    fs::remove_file(&s.path).unwrap();
 }
 
 fn check_movie_sound(set: &MediaEncoders, settings: &EncodeSettings, header: &[u8]) {

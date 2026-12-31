@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bae_aex_host::ipc::{
-    FILE_SOUND_BLOCK, MovieEncoder, MovieSound, MovieSpec, Runner, RunnerError,
+    FILE_SOUND_BLOCK, MovieAlpha, MovieEncoder, MovieSound, MovieSpec, Runner, RunnerError,
 };
 use bae_aex_host::stay::FileFormat;
 use bae_media::export::{MovieWriter, convert_frame_cow};
@@ -16,6 +16,8 @@ use bae_media::{
 
 const FLUSH: &str = "The {name} plug-in failed to finish the output sequence (AEIO_Flush). Any previous file has been kept.";
 const FAILED: &str = "The {name} plug-in could not write the movie. {reason}";
+const ALPHA: &str =
+    "The {name} plug-in does not support this RGB + Alpha output. Choose RGB or another codec.";
 const TIMEOUT: &str =
     "The {name} plug-in did not finish writing the file. Any previous file has been kept.";
 
@@ -45,6 +47,10 @@ pub(super) fn publish(exe: &Path, found: &[(PathBuf, FileFormat)]) {
                 "“{name}”插件刷新输出序列失败（AEIO_Flush）。已有的文件会保留。",
             ),
             (FAILED, "“{name}”插件未能写出影片。{reason}"),
+            (
+                ALPHA,
+                "“{name}”插件不支持当前的 RGB + Alpha 输出。请选择 RGB 或改用其他编码器。",
+            ),
             (TIMEOUT, "“{name}”插件没有把文件写完。已有的文件会保留。"),
         ]);
         MediaEncoders::install_writers(writers);
@@ -65,6 +71,11 @@ impl Writer {
     fn spec(&self, s: &EncodeSettings, fps: i32) -> MovieSpec {
         MovieSpec {
             format: self.format.clone(),
+            alpha: match s.alpha {
+                AlphaMode::Straight => MovieAlpha::Straight,
+                AlphaMode::Premultiplied => MovieAlpha::Premultiplied,
+                _ => MovieAlpha::Rgb,
+            },
             path: s.path.clone(),
             size: [s.width, s.height],
             fps,
@@ -78,6 +89,10 @@ impl Writer {
     }
 }
 impl MovieWriter for Writer {
+    fn carries_alpha(&self) -> bool {
+        self.format.movie.is_some_and(|m| m.depths)
+    }
+
     fn carries_audio(&self) -> bool {
         self.format.movie.is_some_and(|m| m.audio)
     }
@@ -116,6 +131,9 @@ fn failed(name: &str, e: RunnerError) -> MediaError {
     let message = if matches!(&e, RunnerError::Failed(s) if s.starts_with("AEIO_Flush failed (")) {
         tracing::warn!("{name}: {e}");
         bae_i18n::tr(FLUSH).to_owned()
+    } else if matches!(&e,RunnerError::Failed(s) if s=="AEIO writer does not support requested 32-bit alpha")
+    {
+        bae_i18n::tr(ALPHA).to_owned()
     } else {
         bae_i18n::tr(FAILED).replace("{reason}", &e.to_string())
     };
@@ -130,7 +148,7 @@ impl EncoderFormat for Writer {
     fn supports(&self, s: &EncodeSettings) -> bool {
         s.codec == VideoCodec::Installed
             && s.bit_depth == 8
-            && !s.has_alpha()
+            && (!s.has_alpha() || self.carries_alpha())
             && s.audio.as_ref().is_none_or(|a| {
                 self.carries_audio()
                     && matches!(a.channels, 1 | 2)
@@ -197,7 +215,7 @@ impl Encoder for Encoding {
         self.frames
     }
     fn input_format(&self) -> Option<(PixelFormat, AlphaMode)> {
-        Some((PixelFormat::Rgba8, AlphaMode::Opaque))
+        Some((PixelFormat::Rgba8, self.settings.alpha))
     }
     fn push_mapped_rows(
         &mut self,
@@ -214,7 +232,7 @@ impl Encoder for Encoding {
         Ok(true)
     }
     fn push_frame(&mut self, frame: &CpuFrame) -> Result<(), MediaError> {
-        let rows = convert_frame_cow(frame, PixelFormat::Rgba8, AlphaMode::Opaque);
+        let rows = convert_frame_cow(frame, PixelFormat::Rgba8, self.settings.alpha);
         self.append(
             [rows.width, rows.height],
             rows.bytes_per_row() as usize,

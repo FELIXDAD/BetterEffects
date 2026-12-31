@@ -1,6 +1,6 @@
 //! The RGB movie sequence recorded with B3ow in AE 26.2.1. All callbacks
 //! here run on the plug-in thread. A frame crosses the process boundary once.
-use bae_aex_host::ipc::{MovieSound, MovieSpec};
+use bae_aex_host::ipc::{MovieAlpha, MovieSound, MovieSpec};
 use std::ptr::{null, null_mut};
 
 use super::{Depth, Formats, Module, WORLD_SLACK, World, ae, file_name};
@@ -15,6 +15,7 @@ pub struct Movie {
     len: usize,
     frame: i32,
     started: bool,
+    alpha: MovieAlpha,
     sound: Option<MovieSound>,
     samples: i32,
 }
@@ -98,8 +99,10 @@ impl Formats {
             frame: 0,
             started: false,
             samples: 0,
+            alpha: setup.alpha,
             sound: setup.sound,
         };
+        movie.spec.set_alpha(movie.alpha);
         if let Some(s) = movie.sound {
             if !module.format.movie.is_some_and(|m| m.audio) || s.len_for(1).is_none() {
                 return Err("unsupported AEIO audio".into());
@@ -156,14 +159,21 @@ impl Formats {
         query!(movie, AEIO_SetOutputFile, path = wide.as_ptr());
         query!(movie, AEIO_OutputInfoChanged);
         movie.check_sound()?;
+        if movie.alpha != MovieAlpha::Rgb && !movie.spec.matches_alpha(movie.alpha) {
+            return Err("AEIO writer does not support requested 32-bit alpha".into());
+        }
         if let Some(flat) = movie.flatten()? {
             let render = Spec::new(path, setup.size.map(|v| v as i32), setup.fps, flat.cast());
+            render.set_alpha(movie.alpha);
             if let Some(s) = movie.sound {
                 render.set_sound(s);
             }
             movie.settings = Some(std::mem::replace(&mut movie.spec, render));
             movie.init()?;
             movie.check_sound()?;
+        }
+        if movie.alpha != MovieAlpha::Rgb {
+            movie.check_depth()?;
         }
         let module = &movie.module;
         let start = module
@@ -286,6 +296,24 @@ impl Movie {
         Ok(())
     }
 
+    fn check_depth(&self) -> Result<(), String> {
+        const RGB: i32 = ae::AEIO_SupportedDepthFlags_DEPTH_24 as _;
+        const ARGB: i32 = ae::AEIO_SupportedDepthFlags_DEPTH_32 as _;
+        let mut depths = RGB;
+        query!(self, AEIO_GetDepths, bits = &mut depths);
+        let with_alpha = self.alpha != MovieAlpha::Rgb;
+        let requested = if with_alpha { ARGB } else { RGB };
+        if depths & requested == 0 || !self.spec.matches_alpha(self.alpha) {
+            return Err(if with_alpha {
+                "AEIO writer does not support requested 32-bit alpha"
+            } else {
+                "AEIO writer does not support 24-bit RGB"
+            }
+            .into());
+        }
+        Ok(())
+    }
+
     /// Append exactly one frame. A rejected frame poisons this sequence.
     pub fn append(&mut self, mapping: &mut [u8]) -> Result<(), String> {
         if self.frame < 0 {
@@ -299,12 +327,7 @@ impl Movie {
             self.sizes()?;
         }
         self.sizes()?;
-        const RGB: i32 = ae::AEIO_SupportedDepthFlags_DEPTH_24 as _;
-        let mut depths = RGB;
-        query!(self, AEIO_GetDepths, bits = &mut depths);
-        if depths & RGB == 0 {
-            return Err("AEIO writer does not support 24-bit RGB".into());
-        }
+        self.check_depth()?;
         let (signal, mapping) = mapping.split_last_mut().unwrap();
         let world = World {
             width: self.size[0],

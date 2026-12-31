@@ -6,6 +6,24 @@ use std::sync::{Mutex, PoisonError};
 
 use super::{STUB_SLOTS, Stub, bad, by_name, fresh, ok, script};
 use after_effects_sys as ae;
+use bae_aex_host::ipc::MovieAlpha;
+
+fn alpha_label(mode: MovieAlpha) -> ae::AEIO_AlphaLabel {
+    let premul = mode != MovieAlpha::Straight;
+    ae::AEIO_AlphaLabel {
+        // B3ow RGB output in AE 26.2.1 reports version zero, premultiplied.
+        version: if mode == MovieAlpha::Rgb {
+            0
+        } else {
+            ae::AEIO_AlphaLabel_VERSION as _
+        },
+        flags: u32::from(premul),
+        red: 0,
+        green: 0,
+        blue: 0,
+        alpha: u8::from(premul),
+    }
+}
 
 type Handle = ae::AEIO_OutSpecH;
 type Err = ae::A_Err;
@@ -36,6 +54,8 @@ impl From<bae_aex_host::ipc::MovieSound> for Sound {
 }
 
 struct State {
+    depth: i16,
+    label: ae::AEIO_AlphaLabel,
     sound: Sound,
     path: String,
     size: [i32; 2],
@@ -58,6 +78,8 @@ impl Spec {
             id,
             State {
                 sound: Sound::default(),
+                depth: 24,
+                label: alpha_label(MovieAlpha::Rgb),
                 path: path.into(),
                 size,
                 fps,
@@ -73,6 +95,27 @@ impl Spec {
 
     pub(crate) fn accepts(&self, s: bae_aex_host::ipc::MovieSound) -> bool {
         live()[&self.0].sound == s.into()
+    }
+
+    pub(crate) fn set_alpha(&self, mode: MovieAlpha) {
+        let mut specs = live();
+        let s = specs.get_mut(&self.0).unwrap();
+        s.depth = if mode == MovieAlpha::Rgb { 24 } else { 32 };
+        s.label = alpha_label(mode);
+    }
+
+    pub(crate) fn matches_alpha(&self, mode: MovieAlpha) -> bool {
+        let specs = live();
+        let s = &specs[&self.0];
+        if mode == MovieAlpha::Rgb {
+            return s.depth == 24;
+        }
+        let label = alpha_label(mode);
+        let got = s.label;
+        s.depth == 32
+            && got.alpha == label.alpha
+            && got.flags == label.flags
+            && (mode == MovieAlpha::Straight || [got.red, got.green, got.blue] == [0; 3])
     }
 
     pub(crate) fn handle(&self) -> Handle {
@@ -188,17 +231,25 @@ sound_access!(bytes, i16, set_bytes, |b| matches!(b, 1 | 2 | 4));
 sound_access!(channels, i16, set_channels, |c| matches!(c, 1 | 2));
 
 getter!(fps, i32, |s| s.fps);
-// OutputInfoChanged for an RGB movie in AE 26.2.1, before the first frame.
-getter!(depth, i16, |_s| 24);
+getter!(depth, i16, |s| s.depth);
+unsafe extern "C" fn set_depth(h: Handle, v: i16) -> Err {
+    if !matches!(v, 24 | 32) {
+        return bad();
+    }
+    access(h, |s| s.depth = v)
+}
+unsafe extern "C" fn set_alpha(h: Handle, label: *const ae::AEIO_AlphaLabel) -> Err {
+    // SAFETY: copy the caller's packed label before returning.
+    let Some(&v) = (unsafe { label.as_ref() }) else {
+        return bad();
+    };
+    if v.alpha > 3 {
+        return bad();
+    }
+    access(h, |s| s.label = v)
+}
 getter!(duration, ae::A_Time, |_s| ae::A_Time { value: 0, scale: 0 });
-getter!(alpha, ae::AEIO_AlphaLabel, |_s| ae::AEIO_AlphaLabel {
-    version: 0,
-    flags: 1,
-    red: 0,
-    green: 0,
-    blue: 0,
-    alpha: 1,
-});
+getter!(alpha, ae::AEIO_AlphaLabel, |s| s.label);
 
 pub(super) fn suite(version: i32) -> Option<*const c_void> {
     static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
@@ -222,6 +273,8 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_GetOutSpecSoundChannels", channels, *mut i16),
         f!("AEGP_SetOutSpecSoundChannels", set_channels, i16),
         f!("AEGP_GetOutSpecDepth", depth, *mut i16),
+        f!("AEGP_SetOutSpecDepth",set_depth,i16),
+        f!("AEGP_SetOutSpecAlphaLabel",set_alpha,*const ae::AEIO_AlphaLabel),
         f!("AEGP_GetOutSpecAlphaLabel", alpha, *mut ae::AEIO_AlphaLabel),
         f!("AEGP_GetOutSpecDuration", duration, *mut ae::A_Time),
         f!("AEGP_GetOutSpecDimensions", dimensions, *mut i32, *mut i32),
@@ -273,6 +326,16 @@ fn output_v9_keeps_options_and_filenames_with_their_own_spec() {
             (time.value, time.scale, label.flags, label.alpha),
             (0, 0, 1, 1)
         );
+        assert_eq!(io.AEGP_SetOutSpecDepth.unwrap()(h, 32), 0);
+        assert_ne!(io.AEGP_SetOutSpecDepth.unwrap()(h, 48), 0);
+        assert_ne!(
+            io.AEGP_SetOutSpecAlphaLabel.unwrap()(h, std::ptr::null()),
+            0
+        );
+        let straight = alpha_label(MovieAlpha::Straight);
+        assert_eq!(io.AEGP_SetOutSpecAlphaLabel.unwrap()(h, &straight), 0);
+        assert!(spec.matches_alpha(MovieAlpha::Straight));
+        assert!(second.matches_alpha(MovieAlpha::Rgb));
         let mut out = std::ptr::null_mut();
         let mut reserved = 1;
         assert_eq!(
