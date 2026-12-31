@@ -61,7 +61,9 @@ pub(super) fn show(ui: &mut Ui, draft: &mut Preferences, installed: &[(String, S
                 1 => EffectTranslations::defaults(id),
                 _ => [true; 4],
             };
-            let current = vendors().all(|(id, _)| prefs.row(id) == preset(id));
+            // With CC alone, Parameters Only matches All Original. Highlight just the latter.
+            let current = (i != 1 || !installed.is_empty())
+                && vendors().all(|(id, _)| prefs.row(id) == preset(id));
             if dialog::pill(ui, tr(label), current, prefs.enabled).clicked() {
                 for (id, _) in vendors() {
                     prefs.vendors.insert(id.into(), preset(id));

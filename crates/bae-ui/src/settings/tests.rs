@@ -425,6 +425,28 @@ fn skins_duplicate_export_import_and_delete() {
 }
 
 #[test]
+fn cc_alone_highlights_only_the_original_preset() {
+    let ctx = crate::testing::ctx_with_fonts();
+    let mut draft = Preferences::default();
+    let mut out = ctx.run_ui(Default::default(), |ui| {
+        translations::show(ui, &mut draft, &[]);
+    });
+    out.textures_delta.clear();
+    let highlights: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == dialog::OK_FILL => Some(r.rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(highlights.len(), 1);
+    assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Text(t) if t.galley.text() == tr("All Original") && highlights[0].contains(t.pos)
+    )));
+}
+
+#[test]
 fn plugin_translation_page_follows_the_ui_language() {
     const CHILD: &str = "BAE_TEST_TRANSLATION_PAGE";
     if std::env::var_os(CHILD).is_none() {
