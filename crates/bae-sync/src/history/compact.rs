@@ -138,7 +138,9 @@ pub fn compact_file(path: &Path, now_seconds: i64) -> Result<bool, SyncError> {
     };
     let readers = history.readers();
     let mut docs = ProjectDocs::open(path).map_err(file_error)?;
-    rewrite.expire_backup(&mut docs);
+    if !history.keep_original() {
+        rewrite.expire_backup(&mut docs);
+    }
     let mut edits = archive::Pack::new();
     for name in docs.names() {
         let Some(DocKey::Sublayer(id)) = crate::document_of(&name) else {

@@ -11,6 +11,8 @@ use bae_model::{
 const SETTINGS: &str = "edit-history";
 const READERS: &str = "edit-readers";
 const RECEIPTS: &str = "edit-receipts";
+const MODERN: &str = "edit-modern";
+const KEEP: &str = "keep-original";
 const RELEASED: &str = "edit-released";
 
 /// How much individual editing history the project keeps between checkpoints.
@@ -75,6 +77,34 @@ impl History {
         }
         Ok(())
     }
+    /// Store the last observed capability, including a return on an old build.
+    /// Missing capability is treated conservatively as a legacy editor.
+    pub fn observe_editor(
+        &mut self,
+        author: &AuthorId,
+        client: &ClientId,
+        name: &str,
+        modern: bool,
+    ) -> Result<(), SyncError> {
+        self.note_reader(author, client, name)?;
+        if self.legacy_editor(client.as_str()) == modern {
+            self.doc().get_map(MODERN).insert(client.as_str(), modern)?;
+            self.commit(author, "history.capability");
+        }
+        Ok(())
+    }
+    pub fn legacy_editor(&self, id: &str) -> bool {
+        !matches!(
+            self.doc().get_map(MODERN).get(id),
+            Some(ValueOrContainer::Value(LoroValue::Bool(true)))
+        )
+    }
+    pub fn released(&self, id: &str) -> bool {
+        self.doc().get_map(RELEASED).get(id).is_some()
+    }
+    pub(super) fn keep_original(&self) -> bool {
+        self.doc().get_map(SETTINGS).get(KEEP).is_some()
+    }
     pub fn confirm_read(
         &mut self,
         author: &AuthorId,
@@ -95,7 +125,13 @@ impl History {
         {
             ack.insert(key, data)?;
         }
-        if release.get(key).is_some() {
+        // Reconnecting alone does not mean the editor received the
+        // missing edits. Keep their release until they cross that revision.
+        if let Some(ValueOrContainer::Value(LoroValue::String(raw))) = release.get(key)
+            && let Ok(json) = serde_json::from_str::<VersionJson>(&raw)
+            && let Ok(at) = ProjectVersion::from_json(&json)
+            && version.includes(&at)
+        {
             release.delete(key)?;
         }
         self.commit(author, "history.receipt");
@@ -110,10 +146,7 @@ impl History {
         let release = self.doc().get_map(RELEASED);
         let mut waiting = Vec::new();
         for (id, display) in readers.iter() {
-            if matches!(
-                release.get(id),
-                Some(ValueOrContainer::Value(LoroValue::Bool(true)))
-            ) {
+            if release.get(id).is_some() {
                 continue;
             }
             let version = match ack.get(id) {
@@ -152,7 +185,11 @@ impl History {
         if !self.blockers(wanted).iter().any(|(key, _)| key == id) {
             return Ok(false);
         }
-        self.doc().get_map(RELEASED).insert(id, true)?;
+        self.doc().get_map(RELEASED).insert(
+            id,
+            serde_json::to_string(&wanted.to_json()).expect("version"),
+        )?;
+        self.doc().get_map(SETTINGS).insert(KEEP, true)?;
         self.commit(author, "history.stop_waiting");
         Ok(true)
     }
