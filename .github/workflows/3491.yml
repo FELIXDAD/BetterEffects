@@ -1,0 +1,83 @@
+name: Seek transfers, live bar slips, ruler, GPU pressure
+on:
+  push:
+    branches: ['tmp/feedback-3491-check*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 86
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+
+      - name: Before
+        run: |
+          set -euxo pipefail
+          mkdir results
+          git restore --source=0a85d674816 -- crates apps
+          cat .github/ruler_eval.rs >> crates/bae-ui-motion/src/viewer/tests/continuity.rs
+          cargo test --locked -p bae-media --lib -- unchanged_card_use the_crowded_card_notice --test-threads=1 |& tee results/before-media.txt || true
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- feedback_ruler_timing the_ruler_uses live_update_slips scrubbing_past_a_shown_picture --test-threads=1 --nocapture |& tee results/before-ui.txt || true
+          grep -q 'the first cut reclaimed nothing' results/before-media.txt
+          grep -q 'plug-ins are not other programs' results/before-media.txt
+          grep -q 'RAM copy after seek' results/before-ui.txt
+          grep -q 'ruler drag evaluated' results/before-ui.txt
+          grep -q 'slip before release' results/before-ui.txt
+      - name: After
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          git restore -- crates apps
+          cat .github/ruler_eval.rs >> crates/bae-ui-motion/src/viewer/tests/continuity.rs
+          cargo test --locked -p bae-media --lib -- memory::tests --test-threads=1 |& tee results/media.txt
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- viewer::tests::continuity live_update_ scrubbing_past_a_shown_picture timeline::tests::layer_bars timeline::tests::graph --test-threads=1 --nocapture |& tee results/ui.txt
+          cargo test --locked -p bae-anim --lib |& tee results/anim.txt
+          cargo test --locked -p bae-motion --lib -- slip |& tee results/slip.txt
+      - name: Clippy
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          git restore -- crates apps
+          cargo clippy --locked -p bae-media -p bae-anim -p bae-motion -p bae-ui-motion --tests --lib --features bae-gpu/vulkan --no-deps -- -D warnings |& tee results/clippy.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seek-tests
+          path: results
+          retention-days: 2
+      - name: Timings
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          for rev in 6293902b541 39f93c60e51 "$GITHUB_SHA"; do
+            git restore --source="$rev" -- crates/bae-anim/src/eval.rs
+            cat .github/drag_eval.rs >> crates/bae-anim/src/eval.rs
+            cargo test --locked -p bae-anim --lib --release -- feedback_drag_evaluation --nocapture |& tee "results/drag-$rev.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drag-timings
+          path: results/drag-*.txt
+          retention-days: 2

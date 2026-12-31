@@ -5,9 +5,9 @@
 //! ([`gpu_memory`]) with the limit twice a second. Over it, the caches of
 //! decoded and rendered frames shrink: [`cache_scale`] halves (at most every
 //! 2 s, down to 1/16) and [`epoch`] changes, which tells every cache to apply
-//! its budget times the scale. The scale grows back only after the use stayed
-//! well under the limit for 10 s, so caches are not emptied and refilled over
-//! and over. While the scale is below 1 ([`under_pressure`]), media libraries
+//! its budget times the scale. On a discrete card, stop repeating an
+//! ineffective cut. Grow back after sustained headroom, more cautiously on
+//! shared memory. While the scale is below 1 ([`under_pressure`]), media libraries
 //! close idle movie decoders and open no extra ones.
 //!
 //! Where the GPU's memory is the system's (a Mac), the system may have nothing left
@@ -424,10 +424,23 @@ fn note_if_crowded(memory: GpuMemory) {
     if memory.used <= memory.limit() || memory.limit() >= own_limit {
         return;
     }
-    if SAID.swap(true, Ordering::Relaxed) {
+    if SAID.load(Ordering::Relaxed) {
         return;
     }
+    // Reading process counters takes tens of milliseconds. Retry later
+    // if it was our plug-ins, leaving the one notice for a real conflict.
+    static CHECKED: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
+    {
+        let mut last = CHECKED.lock();
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(10)) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
     let crowded = crowded(memory);
+    if crowded.others <= crowded.total / 8 || SAID.swap(true, Ordering::Relaxed) {
+        return;
+    }
     tracing::warn!(
         used_mib = memory.used >> 20,
         limit_mib = memory.limit() >> 20,
@@ -444,12 +457,22 @@ pub fn crowded_now() -> Option<Crowded> {
     Some(crowded(memory)).filter(|now| now.others > now.total / 8)
 }
 
+// The same live PID list as Preferences. Query it only for attribution,
+// never to raise the amount of memory the card has available.
+static RUNNERS: std::sync::OnceLock<fn() -> Vec<u32>> = std::sync::OnceLock::new();
+
+/// Registers the host's source of plug-in processes for GPU memory notices.
+pub fn set_plugin_processes(list: fn() -> Vec<u32>) {
+    let _ = RUNNERS.set(list);
+}
+
 fn crowded(memory: GpuMemory) -> Crowded {
+    let plugins = RUNNERS.get().map_or_else(Vec::new, |list| list());
     crowded_by(
         memory,
         &system::graphics_card_users(),
         system::graphics_card_used().unwrap_or_default(),
-        (std::process::id(), &[]),
+        (std::process::id(), &plugins),
         bae_platform::process::program_name,
     )
 }
@@ -458,22 +481,19 @@ fn crowded_by(
     memory: GpuMemory,
     users: &[(u32, u64)],
     used: u64,
-    (ours, _plugins): (u32, &[u32]),
+    own: (u32, &[u32]),
     name: impl Fn(u32) -> Option<String>,
 ) -> Crowded {
-    let users: Vec<_> = users
+    let shares = shares_of(memory, users, used, own, name);
+    // Not all adapters report totals. Keep the largest outside process
+    // as a lower bound when the reported total is too small.
+    let other = users
         .iter()
-        .copied()
-        .filter(|&(pid, bytes)| pid != ours && bytes <= memory.total)
-        .collect();
+        .find(|&&(pid, bytes)| pid != own.0 && !own.1.contains(&pid) && bytes <= memory.total);
     Crowded {
         total: memory.total,
-        others: used
-            .saturating_sub(memory.used)
-            .max(users.first().map_or(0, |user| user.1)),
-        most: users
-            .iter()
-            .find_map(|&(pid, bytes)| Some((name(pid)?, bytes))),
+        others: shares.others.max(other.map_or(0, |user| user.1)),
+        most: shares.most,
     }
 }
 
@@ -702,10 +722,9 @@ const TICK: Duration = Duration::from_millis(500);
 /// Shortest time between two cuts of the scale (the caches need a moment to
 /// give the memory back).
 const CUT_EVERY: Duration = Duration::from_secs(2);
-/// How long the use must stay under [`RECOVER_PERCENT`] of the limit before
-/// the scale grows again.
-const RECOVER_AFTER: Duration = Duration::from_secs(10);
-const RECOVER_PERCENT: u64 = 85;
+/// Minimum headroom and quiet time before doubling the scale.
+const CARD_RECOVERY: (u64, Duration) = (5, Duration::from_secs(4));
+const SHARED_RECOVERY: (u64, Duration) = (15, Duration::from_secs(10));
 /// [`TIGHT`] from which on it is [`still_tight`]: a second after the first look.
 const STILL_TIGHT: u32 = 3;
 /// And from which on the caches shrink because the system has nothing left, two seconds
@@ -1032,6 +1051,8 @@ pub fn watch() {
 struct Watcher {
     /// When the scale last changed.
     changed: Option<Instant>,
+    /// Dedicated memory used and overrun when the last cut was made.
+    last_cut: Option<(u64, u64)>,
     /// Since when the use has been well under the limit.
     calm: Option<Instant>,
     /// [`TIGHT`].
@@ -1061,11 +1082,28 @@ impl Watcher {
                 "memory is tight: exports have fewer frames under way"
             );
         }
+        let (headroom, wait) = if memory.beside.is_none() {
+            CARD_RECOVERY
+        } else {
+            SHARED_RECOVERY
+        };
         if over || short {
             self.calm = None;
-            let give = over || self.tight >= TIGHT_FOR_LONG;
+            let excess = memory.used.saturating_sub(limit);
+            // Cutting the caches again won't release allocations held by
+            // something else. Try again if the cut helped or the card came
+            // under substantially more pressure. OOM still cuts immediately.
+            let give = if memory.beside.is_none() {
+                self.last_cut.is_none_or(|(used, overrun)| {
+                    used.saturating_sub(memory.used) >= 1 << 20
+                        || excess.saturating_sub(overrun) > limit / 20
+                })
+            } else {
+                over || self.tight >= TIGHT_FOR_LONG
+            };
             if give && since(self.changed) >= CUT_EVERY && cut() {
                 self.changed = Some(now);
+                self.last_cut = Some((memory.used, excess));
                 // (That it is kept to is no news where somebody asked for it.)
                 if MOST.load(Ordering::Relaxed) == 0 {
                     tracing::warn!(
@@ -1079,13 +1117,11 @@ impl Watcher {
                     );
                 }
             }
-        } else if memory.used < limit / 100 * RECOVER_PERCENT {
+        } else if memory.used < limit / 100 * (100 - headroom) {
             let calm = *self.calm.get_or_insert(now);
-            if under_pressure()
-                && now - calm >= RECOVER_AFTER
-                && since(self.changed) >= RECOVER_AFTER
-            {
+            if under_pressure() && now - calm >= wait && since(self.changed) >= wait {
                 grow();
+                self.last_cut = None;
                 self.changed = Some(now);
                 self.calm = Some(now);
                 tracing::info!(
@@ -1408,7 +1444,7 @@ mod tests {
     }
 
     #[test]
-    fn the_scale_halves_over_the_limit_and_grows_back_slowly() {
+    fn the_scale_halves_while_releasing_memory_then_grows_with_headroom() {
         let _alone = limits();
         let gib = 1u64 << 30;
         set_max_percent(80);
@@ -1450,17 +1486,24 @@ mod tests {
         // Not again within 2 s.
         w.look(over, false, at(1.0));
         assert_eq!(cache_scale(), 0.5);
-        w.look(over, false, at(2.5));
+        w.look(
+            GpuMemory {
+                used: 25 * gib,
+                ..over
+            },
+            false,
+            at(2.5),
+        );
         assert_eq!(cache_scale(), 0.25);
         assert_eq!(epoch(), epoch0 + 2);
         assert_eq!(scaled(1000), 250);
-        // Calm for less than 10 s: stays.
+        // Calm for less than 4 s: stays.
         w.look(calm, false, at(3.0));
-        w.look(calm, false, at(12.0));
+        w.look(calm, false, at(6.0));
         assert_eq!(cache_scale(), 0.25);
-        w.look(calm, false, at(13.5));
+        w.look(calm, false, at(7.5));
         assert_eq!(cache_scale(), 0.5);
-        w.look(calm, false, at(24.0));
+        w.look(calm, false, at(12.0));
         assert_eq!(cache_scale(), 1.0);
         assert!(!under_pressure());
         // A failed allocation cuts at once and leaves a notice, shown once.
