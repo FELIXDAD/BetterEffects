@@ -1,0 +1,58 @@
+name: Check gradient bounds and partial coverage
+on: { push: { branches: ['tmp/effects-3532-bands-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 4, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+
+      - name: Check the real curve extrema and capture the gradients
+        run: |
+          set -eo pipefail
+          mkdir -p output/{before,after}
+          (cd output && python3 ../.github/generate_psd.py)
+          cargo fmt -p bae-interop-psd -- --check
+          generated=crates/bae-interop-psd/src/generated.rs
+          lib=crates/bae-interop-psd/src/lib.rs
+          git restore --source HEAD~2 --worktree -- "$generated"
+          if cargo test --locked -p bae-interop-psd --test decoder aep_gradient_uses_curve_ > output/curve-red.log 2>&1;then exit 1;fi
+          tail -20 output/curve-red.log
+          grep -q '1 failed' output/curve-red.log
+          git restore --source HEAD~3 --worktree -- "$generated" "$lib"
+          OUTPUT="$PWD/output/before" cargo test --locked -p bae-interop-psd --test psd_capture -- --nocapture | tee output/old-psd.log
+          git restore --source HEAD --worktree -- "$generated" "$lib"
+          OUTPUT="$PWD/output/after" cargo test --locked -p bae-interop-psd --test psd_capture -- --nocapture | tee output/new-psd.log
+          cargo test --locked -p bae-interop-psd --test decoder -- aep_gradient_uses_curve_ aep_linear_gradient_ --nocapture 2>&1 | tee output/decoder.log
+          cargo clippy --locked -p bae-interop-psd --all-targets -- -D warnings
+      - name: Render straight alpha bands before and after
+        if: always()
+        run: |
+          set -eo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          shader=crates/bae-effects/src/categories/layer_styles/stack.wgsl
+          git restore --source HEAD^ --worktree -- "$shader"
+          OUTPUT="$PWD/output/before" cargo test --locked -p bae-effects --features bae-gpu/vulkan --test band_capture -- --nocapture | tee output/old-bands.log
+          git restore --source HEAD --worktree -- "$shader"
+          OUTPUT="$PWD/output/after" cargo test --locked -p bae-effects --features bae-gpu/vulkan --test band_capture -- --nocapture | tee output/new-bands.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bands
+          path: |
+            output/*.log
+            output/before/
+            output/after/
+          retention-days: 1
