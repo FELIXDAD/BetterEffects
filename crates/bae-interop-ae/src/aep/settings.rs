@@ -1,4 +1,4 @@
-//! Settings of AE that BAE keeps for its files and does not go by: those of
+//! Settings of AE that BAE keeps for its files: those of
 //! File ▸ Project Settings and of Interpret Footage. They have the names AE's
 //! scripts have for them, after `ae:`; one that is as AE sets it at first is
 //! not kept (`tests/aep/build_settings.jsx` sets each).
@@ -53,6 +53,7 @@ const TEXTS: [(&str, &[u8; 4], &str); 2] = [
 
 const GAMMA: &str = "ae:workingGamma";
 const REFERRED: &str = "ae:compensateForSceneReferredProfiles";
+const TIME_BASE: &str = "ae:timeDisplayBase";
 const SAMPLE_RATE: &str = "ae:audioSampleRate";
 /// Video Rendering and Effects, Use: AE has an id for each. AE's own is kept
 /// whatever it is.
@@ -69,7 +70,15 @@ const GPUS: [(&str, &str); 3] = [
 pub(crate) fn is_kept(attr: &str) -> bool {
     HEADERS.iter().any(|h| h.0 == attr)
         || TEXTS.iter().any(|t| t.0 == attr)
-        || [GAMMA, REFERRED, SAMPLE_RATE, GPU, super::packet::PACKET].contains(&attr)
+        || [
+            GAMMA,
+            REFERRED,
+            SAMPLE_RATE,
+            TIME_BASE,
+            GPU,
+            super::packet::PACKET,
+        ]
+        .contains(&attr)
 }
 
 fn read_byte(byte: u8, names: Names) -> Option<Value> {
@@ -92,6 +101,12 @@ fn byte_of(v: &Value, names: Names) -> Option<u8> {
 pub(super) fn project(root: &[Chunk<'_>]) -> Vec<(&'static str, Value)> {
     let mut out = Vec::new();
     let leaf = |id: &[u8; 4]| root.iter().find(|c| c.is(id)).map(|c| Fields(c.data));
+    if let Some(base) = leaf(b"nnhd")
+        .and_then(|h| h.u32(12))
+        .filter(|n| (1..=999).contains(n) && *n != 30)
+    {
+        out.push((TIME_BASE, Value::Int(i64::from(base))));
+    }
     for (attr, _, at, names, usual) in HEADERS {
         let byte = leaf(b"nnhd").and_then(|h| h.u8(at));
         if let Some(v) = byte
@@ -134,6 +149,11 @@ pub(super) fn project(root: &[Chunk<'_>]) -> Vec<(&'static str, Value)> {
 
 /// The settings of `project` (`None`: it has no settings) in both headers.
 pub(super) fn headers(project: Option<&PrimTree>, nhed: &mut [u8], nnhd: &mut [u8]) {
+    if let Some(Value::Int(base @ 1..=999)) = project.and_then(|p| value(p, TIME_BASE)) {
+        // The legacy header holds one byte. Modern AE reads the 32-bit field.
+        nhed[12] = u8::try_from(*base).unwrap_or(30);
+        nnhd[12..16].copy_from_slice(&(*base as u32).to_be_bytes());
+    }
     for (attr, a, b, names, usual) in HEADERS {
         let set = project.and_then(|p| value(p, attr));
         let byte = set.and_then(|v| byte_of(v, names)).unwrap_or(usual);

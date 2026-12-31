@@ -718,7 +718,16 @@ impl Panel for LayerPanel {
             })
         });
         let drawn = self.bar(
-            ui, bar_rect, &info, time, &names, in_out, &mut opts, mag, freeze,
+            ui,
+            bar_rect,
+            &info,
+            time,
+            &names,
+            in_out,
+            &mut opts,
+            mag,
+            freeze,
+            crate::common::TimeStyle::read(cx.stage),
         );
         if let Some(edit) = drawn.edit {
             trim(cx, &layer, edit);

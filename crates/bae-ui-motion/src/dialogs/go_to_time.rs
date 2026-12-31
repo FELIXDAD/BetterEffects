@@ -46,6 +46,7 @@ pub struct GoToTime {
     current: i64,
     pub text: String,
     focused: bool,
+    format: Option<bae_ui::widgets::TimeFormat>,
 }
 
 impl GoToTime {
@@ -54,9 +55,17 @@ impl GoToTime {
         let comp = s.active_comp.clone()?;
         let info = query::comp_info(stage, &comp)?;
         let current = info.frame_rate.time_to_frame(s.time(&comp));
+        let style = crate::common::TimeStyle::read(stage);
+        let format = style.frames.then(|| {
+            style.frame_format(
+                info.frame_rate.as_f64(),
+                Some(info.frame_rate.time_to_frame(info.display_start)),
+            )
+        });
         Some(GoToTime {
             of: Of::Now,
-            text: shown(&info, current),
+            format,
+            text: format.map_or_else(|| shown(&info, current), |fmt| fmt.format(current)),
             comp,
             current,
             focused: false,
@@ -70,12 +79,18 @@ impl GoToTime {
             of,
             comp: info.path.clone(),
             text: shown(info, current),
+            format: None,
             current,
             focused: false,
         }
     }
 
     fn target(&self, info: &CompInfo) -> Option<i64> {
+        if let Some(fmt) = self.format
+            && !self.text.trim().starts_with(['+', '-'])
+        {
+            return fmt.parse(&self.text);
+        }
         target(info, self.current, &self.text)
     }
 
@@ -143,7 +158,10 @@ impl GoToTime {
                 }
                 ui.add_space(4.0);
                 let base = bae_ui::widgets::timecode_base(info.frame_rate.as_f64());
-                let is = target.map_or_else(String::new, |f| shown(info, f));
+                let is = target.map_or_else(String::new, |f| {
+                    self.format
+                        .map_or_else(|| shown(info, f), |fmt| fmt.format(f))
+                });
                 ui.label(
                     tr("is {time}  Base {base}")
                         .replace("{time}", &is)
@@ -198,6 +216,7 @@ mod tests {
             current: 30,
             text: String::new(),
             focused: true,
+            format: None,
         };
         let mut at = |text: &str| {
             g.text = text.into();
