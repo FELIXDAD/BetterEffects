@@ -1,5 +1,6 @@
 //! Paint the native top-level menu in the workbench palette. Windows still
-//! measures and operates the menu, including its mnemonics and accessibility.
+//! operates the menu. Only popups with column breaks need owner-drawn rows.
+mod columns;
 use bae_ui::theme::{self, color};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
@@ -58,13 +59,13 @@ fn fit_menu(hwnd: HWND, menu: HMENU) {
         let dpi = GetDpiForWindow(hwnd);
         let edge = 2 * (GetSystemMetricsForDpi(SM_CYEDGE, dpi) + 3);
         let room = monitor.rcWork.bottom - monitor.rcWork.top - edge;
-        let row = GetSystemMetricsForDpi(SM_CYMENU, dpi);
+        let row = GetSystemMetricsForDpi(SM_CYMENU, dpi) + 2;
         if count <= 0 || row <= 0 || room <= 0 {
             return;
         }
         let mut item = MENUITEMINFOW {
             cbSize: size_of::<MENUITEMINFOW>() as u32,
-            fMask: MIIM_FTYPE,
+            fMask: MIIM_FTYPE | MIIM_DATA,
             ..Default::default()
         };
         let mut kinds = Vec::with_capacity(count as usize);
@@ -72,22 +73,15 @@ fn fit_menu(hwnd: HWND, menu: HMENU) {
             if GetMenuItemInfoW(menu, i as u32, true, &mut item).is_err() {
                 return;
             }
+            if item.dwItemData != 0 || item.fType.contains(MFT_OWNERDRAW) {
+                return;
+            }
             kinds.push(item.fType);
         }
         let separator = |i: usize| kinds[i].contains(MFT_SEPARATOR);
         let heights = (0..kinds.len()).map(|i| {
             let line = separator(i);
-            let mut r = RECT::default();
-            // The very first opening may have no measured rows yet.
-            let known = GetMenuItemRect(None, menu, i as u32, &mut r).is_ok();
-            let h = if known && r.bottom > r.top {
-                r.bottom - r.top
-            } else if line {
-                row / 2
-            } else {
-                row + 2
-            };
-            (h as f32, line)
+            ((if line { row / 3 } else { row }) as f32, line)
         });
         let mut starts = bae_ui::menu_bar::column_starts(heights, room as f32);
         if starts.len() == 1 {
@@ -107,81 +101,16 @@ fn fit_menu(hwnd: HWND, menu: HMENU) {
                 starts[0] = i;
             }
         }
-        if !starts.is_empty()
-            && !fits_width(
+        if !starts.is_empty() {
+            columns::open(
                 hwnd,
                 menu,
+                &kinds,
                 &starts,
-                count as usize,
                 monitor.rcWork.right - monitor.rcWork.left,
-            )
-        {
-            starts.clear(); // Let Windows scroll instead of clipping the rightmost columns.
+                row,
+            );
         }
-        for (i, was) in kinds.into_iter().enumerate() {
-            item.fType = was & !MFT_MENUBARBREAK;
-            if starts.binary_search(&i).is_ok() {
-                item.fType |= MFT_MENUBARBREAK;
-            }
-            if item.fType != was {
-                let _ = SetMenuItemInfoW(menu, i as u32, true, &item);
-            }
-        }
-    }
-}
-
-fn fits_width(hwnd: HWND, menu: HMENU, starts: &[usize], count: usize, room: i32) -> bool {
-    use windows::Win32::Foundation::SIZE;
-    use windows::Win32::UI::HiDpi::SystemParametersInfoForDpi;
-    // SAFETY: measure only labels from this popup, restoring the DC before releasing it.
-    unsafe {
-        let dpi = GetDpiForWindow(hwnd);
-        let mut metrics = NONCLIENTMETRICSW {
-            cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
-            ..Default::default()
-        };
-        if SystemParametersInfoForDpi(
-            SPI_GETNONCLIENTMETRICS.0,
-            metrics.cbSize,
-            Some(std::ptr::from_mut(&mut metrics).cast()),
-            0,
-            dpi,
-        )
-        .is_err()
-        {
-            return false;
-        }
-        let dc = GetDC(Some(hwnd));
-        if dc.is_invalid() {
-            return false;
-        }
-        let font = CreateFontIndirectW(&metrics.lfMenuFont);
-        let old = SelectObject(dc, font.into());
-        let mut left = room;
-        let mut from = 0;
-        let mut text = Vec::new();
-        for end in starts.iter().copied().chain([count]) {
-            let mut widest = 0;
-            for i in from..end {
-                let n = GetMenuStringW(menu, i as u32, None, MF_BYPOSITION);
-                if n <= 0 {
-                    continue;
-                }
-                text.resize(n as usize + 1, 0);
-                let used = GetMenuStringW(menu, i as u32, Some(&mut text), MF_BYPOSITION);
-                let mut size = SIZE::default();
-                if GetTextExtentPoint32W(dc, &text[..used as usize], &mut size).as_bool() {
-                    widest = widest.max(size.cx);
-                }
-            }
-            // Check gutter, submenu arrow and borders.
-            left -= widest + 3 * metrics.iMenuHeight;
-            from = end;
-        }
-        SelectObject(dc, old);
-        let _ = DeleteObject(font.into());
-        ReleaseDC(Some(hwnd), dc);
-        left >= 0
     }
 }
 
@@ -222,6 +151,7 @@ pub(super) fn popup_owner(hwnd: HWND) {
 pub(super) fn detach(hwnd: HWND) {
     // SAFETY: removal uses the same callback and ID as attachment.
     unsafe {
+        columns::close(hwnd, None);
         let _ = RemoveWindowSubclass(hwnd, Some(paint_menu), 1);
     }
 }
@@ -235,13 +165,29 @@ unsafe extern "system" fn paint_menu(
     _: usize,
 ) -> LRESULT {
     // SAFETY: Windows supplies these structures for the duration of its
-    // synchronous menu paint. The callback owns no GDI objects or Rust pointers.
+    // synchronous menu paint. Only registered menu rows are handled here.
     unsafe {
         match message {
             WM_INITMENUPOPUP if l.0 >> 16 == 0 => {
                 let result = DefSubclassProc(hwnd, message, w, l);
                 fit_menu(hwnd, HMENU(w.0 as _));
                 return result;
+            }
+            WM_UNINITMENUPOPUP => columns::close(hwnd, Some(HMENU(w.0 as _))),
+            WM_MEASUREITEM if w.0 == 0 && l.0 != 0 => {
+                if columns::measure(&mut *(l.0 as *mut _)) {
+                    return LRESULT(1);
+                }
+            }
+            WM_DRAWITEM if w.0 == 0 && l.0 != 0 => {
+                if columns::draw(&*(l.0 as *const _)) {
+                    return LRESULT(1);
+                }
+            }
+            WM_MENUCHAR => {
+                if let Some(result) = columns::key(HMENU(l.0 as _), w.0 as u16) {
+                    return result;
+                }
             }
             WM_NCPAINT | WM_NCACTIVATE => {
                 let result = DefSubclassProc(hwnd, message, w, l);
