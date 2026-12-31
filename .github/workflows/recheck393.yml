@@ -1,0 +1,65 @@
+---
+name: train 393found
+'on':
+  push:
+    branches:
+    - tmp/train-393found
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  BAE_BUILD_SHA: 4add2a7ba2ade6ffb803ffb257c7dbf964d9e416
+defaults:
+  run:
+    shell: bash
+jobs:
+  window:
+    name: window / ${{ matrix.test }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+        - found_not_used
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+        run-id: 52960959906
+        github-token: "${{ github.token }}"
+    - shell: pwsh
+      run: |
+        $zip = (Get-ChildItem package -Recurse -Filter 'BAE-*-x86_64-windows.zip')[0].FullName
+        Expand-Archive -LiteralPath $zip -DestinationPath program
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        pip install pillow comtypes --quiet
+        $env:BAE_PACKAGE = $zip
+        $exe = (Get-ChildItem program -Recurse -Filter bae.exe -File)[0].FullName
+        if (!$exe) { throw "No packaged executable" }
+        $test = "${{ matrix.test }}"
+        if ($test.StartsWith("probe_")) {
+          $env:PYTHONUTF8 = "1"
+          New-Item -ItemType Directory -Force "out/$test" | Out-Null
+          python -u "tools/windows/$test.py" "$exe" 1080 2>&1 | Tee-Object -FilePath "out/$test/out.txt"
+          exit $LASTEXITCODE
+        }
+        python tools/windows/run_all.py "$exe" out ${{ matrix.test }}
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: window-tests-${{ matrix.test }}
+        path: |-
+          out/**/*.png
+          out/**/*.txt
+        if-no-files-found: error
+        retention-days: 14
+    if: "${{ !cancelled() && needs.pack.result != 'skipped' }}"
