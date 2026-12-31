@@ -730,11 +730,10 @@ impl Gizmo {
             {
                 consider(Part::Edge(i), segment_distance(pos, a, b) - BAR * k * 0.5);
             }
-            if !self.grabbable(view, i) {
+            if on_edge || !self.grabbable(view, i) {
                 continue;
             }
             if self.scalable
-                && !on_edge
                 && matches!(style, Style::Universal | Style::Scale)
                 && let Some(c) = self.square(view, style, i)
             {
