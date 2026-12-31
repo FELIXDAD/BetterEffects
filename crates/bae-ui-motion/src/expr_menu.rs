@@ -10,6 +10,102 @@ pub(crate) use field::height as field_height;
 use egui::Ui;
 
 use crate::common;
+use crate::session::{Session, SharedSession};
+use bae_model::{PrimPath, Stage};
+
+/// The viewer may be closed or playing cached frames. Check just the property
+/// that lost focus once its command has reached the stage.
+#[derive(Debug, Default)]
+pub(crate) struct Checks {
+    pub(crate) confirmed: u64,
+    pending: Option<(PrimPath, String, String)>,
+    checked: Vec<Checked>,
+}
+
+#[derive(Debug)]
+struct Checked {
+    path: PrimPath,
+    attr: String,
+    comp: PrimPath,
+    time: bae_model::Time,
+    revision: u64,
+    error: Option<bae_anim::AttrError>,
+}
+
+impl Session {
+    pub(crate) fn expression_error(
+        &self,
+        stage: &Stage,
+        path: &PrimPath,
+        attr: &str,
+    ) -> Option<&bae_anim::AttrError> {
+        if let Some(check) = self.expression_checks.checked.iter().find(|c| {
+            c.path == *path
+                && c.attr == attr
+                && c.revision == stage.revision()
+                && self.indicator(&c.comp) == c.time
+        }) {
+            return check.error.as_ref();
+        }
+        self.expr_errors
+            .iter()
+            .find(|e| e.prim == *path && e.attr == attr)
+    }
+}
+
+pub(crate) fn check_committed(ctx: &egui::Context, stage: &Stage, session: &SharedSession) {
+    let (path, attr, source) = {
+        let mut s = session.lock();
+        let Some(pending) = s.expression_checks.pending.take() else {
+            return;
+        };
+        pending
+    };
+    let Some(expr) =
+        bae_motion::query::attr_spec(stage, &path, &attr).and_then(|s| s.expression.as_ref())
+    else {
+        return;
+    };
+    if !expr.enabled || expr.source != source {
+        return;
+    }
+    let Some(comp) = bae_motion::query::owning_comp(stage, &path) else {
+        return;
+    };
+    let revision = stage.revision();
+    let (project, confirmed, time) = {
+        let mut s = session.lock();
+        s.expression_checks
+            .checked
+            .retain(|c| c.revision == revision && (c.path != path || c.attr != attr));
+        (s.project, s.expression_checks.confirmed, s.indicator(&comp))
+    };
+    let snapshot = crate::preview_snapshot::PreviewSnapshot::take(stage);
+    let weak = session.downgrade();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let Ok(stage) = snapshot.restore() else {
+            return;
+        };
+        let error = bae_anim::Evaluator::new().expression_diagnostic(&stage, &path, &attr, time);
+        let Some(session) = weak.upgrade() else {
+            return;
+        };
+        let mut s = session.lock();
+        if s.project == project && s.expression_checks.confirmed == confirmed {
+            s.expression_checks.checked.push(Checked {
+                path,
+                attr,
+                comp,
+                time,
+                revision,
+                error,
+            });
+            drop(s);
+            ctx.request_repaint();
+        }
+    });
+}
 
 /// Both expression editors lose focus on Escape. Completion consumes its
 /// own Escape first. A cancelled draft must never enter project history. An
@@ -23,7 +119,18 @@ pub(crate) fn finish_edit(
     expr: &bae_model::Expression,
     draft: String,
 ) {
-    if draft != expr.source && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return;
+    }
+    {
+        let session = common::session(cx.resources);
+        let mut s = session.lock();
+        s.expression_checks.confirmed += 1;
+        s.expression_checks.pending = (expr.enabled && !draft.trim().is_empty())
+            .then(|| (path.clone(), attr.to_owned(), draft.clone()));
+        ui.ctx().request_repaint();
+    }
+    if draft != expr.source {
         let source = (!draft.trim().is_empty()).then_some(draft);
         cx.invoke_with(
             "attr.set_expression",
@@ -36,11 +143,13 @@ pub(crate) fn finish_edit(
 pub(crate) fn inline_error(
     ui: &egui::Ui,
     resources: &bae_app::Resources,
+    stage: &Stage,
     path: &bae_model::PrimPath,
     attr: &str,
     source: &str,
     stored: &str,
-) -> Option<String> {
+) -> Option<crate::viewer::errors::Diagnostic> {
+    use crate::viewer::errors::{Diagnostic, message};
     if !crate::prefs::current(resources).bool("scripting_expressions.expr_inline_errors") {
         return None;
     }
@@ -52,24 +161,57 @@ pub(crate) fn inline_error(
                 source.clone_into(&mut previous.0);
                 previous.1 = bae_anim::expression_syntax_error(source);
             }
-            previous.1.clone()
+            let error = previous.1.as_ref()?;
+            let (line, body) = error
+                .strip_prefix("SyntaxError at line ")?
+                .split_once(": ")?;
+            Some(Diagnostic {
+                line: line.parse().ok(),
+                message: message(&format!("SyntaxError: {body}")),
+            })
         });
     }
-    resources
-        .get::<crate::SharedSession>()?
+    common::session(resources)
         .lock()
-        .expr_errors
-        .iter()
-        .find(|e| e.prim == *path && e.attr == attr)
-        .map(|e| crate::viewer::errors::message(&e.message))
+        .expression_error(stage, path, attr)
+        .map(|e| Diagnostic::new(stage, e))
 }
 
 /// One row of the editor, with the complete diagnostic available on hover.
-pub(crate) fn error_line(ui: &mut egui::Ui, area: egui::Rect, message: &str) {
-    let text = egui::RichText::new(message.lines().next().unwrap_or(message))
-        .color(crate::viewer::errors::YELLOW);
-    ui.put(area, egui::Label::new(text).truncate())
-        .on_hover_text(message);
+pub(crate) fn error_line(ui: &egui::Ui, area: egui::Rect, message: &str) {
+    if !area.is_positive() || !ui.is_rect_visible(area) {
+        return;
+    }
+    let ink = egui::Color32::from_gray(225);
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        message.lines().next().unwrap_or(message).to_owned(),
+        bae_ui::theme::small(),
+        ink,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width((area.width() - 8.).max(1.));
+    let g = ui.painter().layout_job(job);
+    let rect = egui::Rect::from_min_size(
+        area.min,
+        egui::vec2((g.size().x + 8.).min(area.width()), area.height()),
+    );
+    let p = ui.painter_at(rect);
+    p.rect_stroke(
+        rect,
+        0.,
+        egui::Stroke::new(1., egui::Color32::from_gray(155)),
+        egui::StrokeKind::Inside,
+    );
+    p.galley(
+        egui::pos2(rect.left() + 4., rect.center().y - g.size().y / 2.),
+        g,
+        ink,
+    );
+    ui.interact(
+        rect,
+        ui.next_auto_id().with("expr-note"),
+        egui::Sense::hover(),
+    )
+    .on_hover_text(message);
 }
 
 enum Group {

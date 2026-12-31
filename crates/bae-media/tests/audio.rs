@@ -162,6 +162,100 @@ fn standalone_pcm_keeps_every_sample() {
     }
 }
 
+// A render reads successive blocks. Preserve even the last complete stereo
+// frame in a partial packet, then mix silence up to the end of the layer.
+fn check_short_mix(path: &Path, samples: &[f32]) {
+    let (stage, comp) = footage_comp(path, &[], &[]);
+    let mut mix = bae_media::mix::AudioMix::from_stage(&stage, &comp);
+    let mut out = vec![[1.; 2]; 3 * RATE as usize + 32];
+    for (i, block) in out.chunks_mut(RATE as usize).enumerate() {
+        mix.render(i as i64 * i64::from(RATE), RATE, block).unwrap();
+    }
+    let (heard, tail) = out.as_flattened().split_at(samples.len());
+    assert_samples_close(heard, samples, 0.);
+    assert!(tail.iter().all(|&s| s == 0.));
+    let mut again = [[0.; 2]; 16];
+    mix.render(0, RATE, &mut again).unwrap();
+    assert_eq!(again, out[..16]);
+}
+
+fn short_pcm(kind: &str) {
+    use bae_media::{pcm::Pcm, wav::SoundWriter};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(format!("short.{kind}"));
+    let frames = 3 * RATE as usize;
+    let samples = quantized(&signal(frames));
+    for missing in [8, 4 * RATE as usize, 2] {
+        let mut writer = SoundWriter::create(&path, kind, RATE, 2, Pcm::Int16, None).unwrap();
+        writer.write_interleaved(&samples).unwrap();
+        let len = writer.finish().unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(len - missing as u64)
+            .unwrap();
+        assert_eq!(audio::probe(&path)[0].frame_count, Some(frames as u64));
+        check_short_mix(&path, &samples[..2 * (frames - missing.div_ceil(4))]);
+    }
+}
+
+#[test]
+fn truncated_wav() {
+    short_pcm("wav");
+}
+
+#[test]
+fn truncated_aiff() {
+    short_pcm("aiff");
+}
+
+#[test]
+fn truncated_mp3() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("short.mp3");
+    let mut audio = std::fs::read(fixture("no-length.mp3")).unwrap();
+    audio.truncate(audio.len() - 8);
+    // The mono MPEG-2 fixture has 169 frames of 576 samples. Also try a
+    // Xing header declaring 256 frames, and seek straight into the gap.
+    let mut tag = [0; 36];
+    tag[..4].copy_from_slice(&audio[..4]);
+    tag[13..25].copy_from_slice(b"Xing\0\0\0\x01\0\0\x01\0");
+    for prefix in [&[][..], &tag[..]] {
+        std::fs::write(&path, [prefix, &audio].concat()).unwrap();
+        let mut file = FileAudio::open(&path).unwrap();
+        if !prefix.is_empty() {
+            assert_eq!(file.info().frame_count, Some(256 * 576));
+            assert_eq!(file.read(255 * 576, 100).unwrap().frames(), 0);
+        }
+        let valid = file.read(0, 256 * 576).unwrap();
+        assert_eq!(valid.frames(), 168 * 576);
+        assert!(valid.samples.iter().any(|v| v.abs() > 0.05));
+    }
+}
+
+#[test]
+#[ignore = "requires a CAF decoder"]
+fn truncated_caf() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("short.caf");
+    let samples = quantized(&signal(3 * RATE as usize));
+    let mut bytes = b"caff\0\x01\0\0desc".to_vec();
+    bytes.extend(32_u64.to_be_bytes());
+    bytes.extend(f64::from(RATE).to_be_bytes());
+    bytes.extend(b"lpcm");
+    for field in [2_u32, 4, 1, 2, 16] {
+        bytes.extend(field.to_be_bytes());
+    }
+    bytes.extend(b"data");
+    bytes.extend((4 + 2 * samples.len() as u64).to_be_bytes());
+    bytes.extend([0; 4]);
+    let valid = &samples[..samples.len() - 4];
+    bae_media::pcm::Pcm::Int16.write(valid, &mut bytes);
+    std::fs::write(&path, bytes).unwrap();
+    check_short_mix(&path, valid);
+}
+
 #[test]
 fn waveform_from_file_matches_memory() {
     let dir = tempfile::tempdir().unwrap();

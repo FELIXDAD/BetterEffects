@@ -1389,3 +1389,214 @@ fn an_error_is_found_wherever_it_is() {
         assert_eq!(shown(&tl), (1, false));
     }
 }
+
+fn diagnostic_panel(source: &str) -> (H, TimelinePanel) {
+    let mut h = H::new();
+    h.run(
+        "attr.set_expression",
+        json!({"path":h.layer,"attr":POS,"source":source}),
+    );
+    h.session()
+        .lock()
+        .open_expressions
+        .insert((h.layer.clone(), POS.to_owned()));
+    h.painted_text = Some(Vec::new());
+    let tl = h.bars();
+    (h, tl)
+}
+
+#[test]
+fn expression_diagnostic_sits_below_the_faulty_line() {
+    let source = "var x = 1;\nvar y = Math.sin(x;\n[x,y]";
+    let (mut h, mut tl) = diagnostic_panel(source);
+    h.session().lock().expr_errors = bae_anim::evaluate_comp(&h.stage, &h.comp, Time::ZERO)
+        .unwrap()
+        .all_errors();
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let text = h.painted_text.as_ref().unwrap();
+    let line = |part: &str| {
+        text.iter()
+            .find(|(t, _)| t.starts_with(part))
+            .map(|(_, r)| r.top())
+    };
+    let at = line("Line 2:").unwrap_or_else(|| panic!("missing line 2: {text:?}"));
+    let number = |n: &str| {
+        text.iter()
+            .find(|(t, r)| {
+                t == n
+                    && r.left() > tl.last_axis.unwrap().left
+                    && r.top() < at + 50.
+                    && r.top() > at - 50.
+            })
+            .unwrap()
+            .1
+    };
+    assert!(number("2").bottom() <= at + 1.0 && number("3").top() > at);
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set("scripting_expressions.expr_inline_errors", false);
+    h.resources
+        .insert(std::sync::Arc::new(bae_prefs::PrefsStore::new(prefs)));
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(
+        !h.painted_text
+            .unwrap()
+            .iter()
+            .any(|(t, _)| t.contains("Line 2:"))
+    );
+}
+
+#[test]
+fn expression_diagnostic_without_viewer() {
+    let (mut h, mut tl) = diagnostic_panel("value");
+    let row = tl.last_expr.iter().find(|e| e.1 == POS).unwrap().2;
+    let at = pos2(tl.last_axis.unwrap().left + 50.0, row.y);
+    h.click(&mut tl, at, Modifiers::NONE);
+    let all = Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: cmd(),
+    };
+    h.frame(
+        &mut tl,
+        vec![all, Event::Text("42".into())],
+        Modifiers::NONE,
+    );
+    let r = h.click(&mut tl, at + vec2(0., 300.), Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(h.spec(POS).expression.as_ref().unwrap().source, "42");
+    let start = std::time::Instant::now();
+    loop {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let text = h.painted_text.as_ref().unwrap();
+        if text
+            .iter()
+            .any(|(t, _)| t.contains("Line 1:") && t.contains("dimension 2, not 1"))
+        {
+            break;
+        }
+        assert!(start.elapsed().as_secs() < 2, "{text:?}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let warned = |h: &mut H, tl: &mut TimelinePanel| {
+        h.labels(tl)
+            .iter()
+            .any(|s| s.contains("Indicates there is an error"))
+    };
+    assert!(warned(&mut h, &mut tl));
+    h.undo();
+    assert!(!warned(&mut h, &mut tl));
+}
+
+/// CPU cost, including the text, line markers and tessellation.
+#[test]
+#[ignore = "manual timing on the same machine before and after the edit"]
+fn expression_editor_frame_cost() {
+    for source in ["value", "var x = 1;\nvar y = Math.sin(x;\n[x,y]"] {
+        let (mut h, mut tl) = diagnostic_panel(source);
+        h.session().lock().expr_errors = bae_anim::evaluate_comp(&h.stage, &h.comp, Time::ZERO)
+            .unwrap()
+            .all_errors();
+        h.tessellate = true;
+        h.painted_text = None;
+        for _ in 0..10 {
+            h.frame(&mut tl, vec![], Modifiers::NONE);
+        }
+        let start = std::time::Instant::now();
+        for i in 0..500 {
+            h.frame(
+                &mut tl,
+                vec![Event::PointerMoved(pos2(800. + (i % 80) as f32, 500.))],
+                Modifiers::NONE,
+            );
+        }
+        eprintln!(
+            "PERF valid={} {:.3}ms/frame",
+            source == "value",
+            start.elapsed().as_secs_f64() * 2.
+        );
+    }
+}
+
+#[test]
+fn whip_target_highlights_only_the_name_and_line_draws_last() {
+    let mut h = H::new();
+    h.keys(ROT, &[(0.0, float(0.0)), (1.0, float(90.0))]);
+    h.keys(
+        POS,
+        &[(0.0, json!({"type":"vec3","value":[10.0,10.0,0.0]}))],
+    );
+    let mut tl = h.bars();
+    let link = |name| tl.last_links.iter().find(|e| e.1 == name).unwrap().2;
+    let a = link(POS);
+    let b = link(ROT) - vec2(185., 0.);
+    let m = Modifiers::NONE;
+    h.painted_text = Some(Vec::new());
+    h.frame(&mut tl, vec![Event::PointerMoved(a)], m);
+    h.frame(&mut tl, vec![button(a, true, m)], m);
+    h.frame(&mut tl, vec![Event::PointerMoved(b)], m);
+    h.frame(&mut tl, vec![Event::PointerMoved(b)], m);
+    let frame = h.painted_shapes.iter().any(|s| {
+        matches!(&s.shape,egui::Shape::Rect(r)
+        if r.rect.contains(b) && r.stroke.width==2. && r.rect.right()<a.x-100.)
+    });
+    assert!(frame, "only the name cell gets a border");
+    let line = h
+        .painted_shapes
+        .iter()
+        .rposition(|s| {
+            matches!(&s.shape,
+        egui::Shape::LineSegment{points,..} if *points==[a,b])
+        })
+        .unwrap();
+    assert!(
+        h.painted_shapes[line + 1..]
+            .iter()
+            .all(|s| matches!(s.shape, egui::Shape::Noop))
+    );
+}
+
+#[test]
+fn whip_dropdown_leaves_the_arrow_clear_with_long_labels() {
+    let mut h = H::new();
+    super::reveal::with_effects(&mut h);
+    let layer = h.layer.clone();
+    let popup = h.effect(&layer, "ADBE Dropdown Control");
+    h.run("attr.set",json!({"path":popup,"attr":"menu_items",
+        "value":{"type":"string","value":r#"["A menu item much wider than the column","Second"]"#}}));
+    let mut state = TimelinePanel::default().save_state().unwrap();
+    state["columns"]["widths"][crate::timeline::Column::Switches as usize] = json!(120.);
+    let mut tl = TimelinePanel::from_state(Some(&state));
+    tl.expanded.extend([
+        layer.to_string(),
+        format!("{layer}#effects"),
+        format!("{layer}#{popup}"),
+    ]);
+    h.painted_text = Some(Vec::new());
+    h.width = 820.;
+    for scale in [1.25, 1.5] {
+        h.ctx.set_pixels_per_point(scale);
+        for _ in 0..3 {
+            h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        }
+        let whip = tl
+            .last_links
+            .iter()
+            .find(|e| e.0 == popup && e.1 == "param:0001")
+            .unwrap()
+            .2;
+        let field = h
+            .painted_fills
+            .iter()
+            .map(|(r, _)| r)
+            .find(|r| {
+                (r.center().y - whip.y).abs() < 1.
+                    && (80.0..=161.0).contains(&r.width())
+                    && r.left() < whip.x - 80.
+                    && r.right() > whip.x - 35.
+            })
+            .unwrap();
+        assert!(field.right() <= whip.x - 10., "{scale}: {field:?} {whip:?}");
+    }
+}

@@ -139,6 +139,16 @@ fn ask(question: Question) -> Option<Answer> {
     }
 }
 
+/// Only a host that advertises progress understands this question.
+pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_PROGRESS").is_some()) {
+        crate::gaps::not_yet("progress windows");
+        return false;
+    }
+    matches!(ask(Question::Progress(op)), Some(Answer::Cancelled))
+}
+
 /// Every effect BAE has: match name, name and category, and whether it is its own.
 pub(crate) fn effects() -> Vec<([String; 3], bool)> {
     let chinese = crate::aegp::is_chinese();
@@ -588,6 +598,11 @@ pub(crate) fn is_guest(id: ae::AEGP_PluginID) -> bool {
     of(id, |p| p.guest).unwrap_or(false)
 }
 
+/// A general plug-in started in its own right, not an effect or a guest.
+pub(crate) fn is_primary(id: ae::AEGP_PluginID) -> bool {
+    of(id, |p| !p.guest && p.library.is_some()).unwrap_or(false)
+}
+
 /// The code of general plug-in `id`.
 pub(crate) fn library_of(id: ae::AEGP_PluginID) -> Option<PathBuf> {
     of(id, |p| p.library.clone())?
@@ -606,6 +621,12 @@ pub(crate) fn stay(plugin: &Path) -> Result<(), String> {
     started_as(plugin, false)
 }
 
+/// This copy owns commands and panels. Rendering remains in the original runner.
+pub(crate) fn stay_effect(plugin: &Path, effect: u32) -> Result<crate::host::Module, String> {
+    STAYS.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::host::Module::load(plugin, effect as usize).map_err(|e| e.to_string())
+}
+
 static STAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether this process is that of plug-ins that stay.
@@ -615,10 +636,23 @@ pub(crate) fn stays() -> bool {
 
 /// Starts the general plug-ins of the file `plugin` for their suites, unless they are.
 fn start(plugin: &Path) -> Result<(), String> {
-    started_as(plugin, true)
+    let outer = GUEST.replace(true);
+    let started = started_as(plugin, true);
+    GUEST.set(outer);
+    started
 }
 
-fn started_as(plugin: &Path, guest: bool) -> Result<(), String> {
+thread_local! {
+    static GUEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// InsertMenuCommand has no plug-in id. A borrowed suite must not add
+/// another copy of its menus to the effect that asked for it.
+pub(crate) fn starting_guest() -> bool {
+    GUEST.get()
+}
+
+pub(crate) fn started_as(plugin: &Path, guest: bool) -> Result<(), String> {
     {
         let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
         if started.iter().any(|p| p == plugin) {

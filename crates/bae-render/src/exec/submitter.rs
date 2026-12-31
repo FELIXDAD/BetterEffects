@@ -50,6 +50,8 @@ const THREADS: usize = 3;
 const LONGEST_WAIT: Duration = Duration::from_secs(2);
 
 struct Part {
+    /// Foreign pool leases released after queue submission, not GPU completion.
+    _reads: Vec<Arc<u64>>,
     /// Parts are submitted in this order.
     number: u64,
     encoder: wgpu::CommandEncoder,
@@ -147,6 +149,7 @@ impl Submitter {
         encoder: wgpu::CommandEncoder,
         nodes: usize,
         paced: bool,
+        reads: Vec<Arc<u64>>,
     ) {
         let (parts, shared) = self.started(gpu);
         let number = {
@@ -155,6 +158,7 @@ impl Submitter {
             state.sent - 1
         };
         let part = Part {
+            _reads: reads,
             number,
             encoder,
             writes: gpu.later_writes().take(),
@@ -364,7 +368,7 @@ mod tests {
         let faults = bae_gpu::Faults::begin();
         for (nodes, errors) in [(1, 0), (WRONG, 1), (1, 1)] {
             let encoder = gpu.device().create_command_encoder(&Default::default());
-            submitter.send(&gpu, encoder, nodes, false);
+            submitter.send(&gpu, encoder, nodes, false, Vec::new());
             submitter.wait().unwrap();
             assert_eq!(faults.count(), errors);
         }
@@ -403,7 +407,7 @@ mod tests {
         for paced in [false, true] {
             let mut submitter = Submitter::default();
             for v in 1..=9 {
-                submitter.send(&gpu, copy(v), 3, paced);
+                submitter.send(&gpu, copy(v), 3, paced, Vec::new());
             }
             submitter.wait().unwrap();
             let slice = end.slice(..);
@@ -442,7 +446,7 @@ mod tests {
                 gpu.later_writes().push(&place, 0, &v.to_ne_bytes());
                 let mut encoder = gpu.device().create_command_encoder(&Default::default());
                 encoder.copy_buffer_to_buffer(&place, 0, &read, u64::from(v) * 4, 4);
-                submitter.send(&gpu, encoder, 3, paced);
+                submitter.send(&gpu, encoder, 3, paced, Vec::new());
             }
             submitter.wait().unwrap();
             read.slice(..)

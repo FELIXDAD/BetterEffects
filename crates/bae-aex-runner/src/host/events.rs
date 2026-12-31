@@ -631,14 +631,15 @@ unsafe extern "C" fn layer_to_comp_matrix(
     give_matrix(out, matrix_to_comp(refcon))
 }
 
-/// What the plug-in wrote into the Info panel during the event that is going on.
+/// What the plug-in wrote during one interaction, including its UI update.
 static INFO: std::sync::Mutex<Option<Info>> = std::sync::Mutex::new(None);
 
-/// Changes that ([`UiAnswer::info`]). Between events there is nowhere to show it.
+/// Writes from the plug-in can come from its own threads.
 pub(crate) fn tell(change: impl FnOnce(&mut Info)) -> ae::PF_Err {
     let mut info = INFO.lock().unwrap_or_else(|e| e.into_inner());
-    if !IN_EVENT.load(Ordering::Relaxed) {
-        crate::gaps::not_yet("text in the Info panel outside of events");
+    if !CAPTURING.load(Ordering::Relaxed) {
+        drop(info);
+        crate::gaps::not_yet("text in the Info panel outside of interactions");
         return ae::PF_Err_NONE as ae::PF_Err;
     }
     change(info.get_or_insert_default());
@@ -647,9 +648,11 @@ pub(crate) fn tell(change: impl FnOnce(&mut Info)) -> ae::PF_Err {
 
 /// Lines for the Info panel: those that are not empty.
 pub(crate) fn tell_lines(lines: &[*const ae::A_char]) -> ae::PF_Err {
-    let lines = lines.iter().filter(|l| !l.is_null()).map(|l| c_str(*l));
-    let lines: Vec<String> = lines.collect();
-    tell(|info| info.lines = lines)
+    tell(|info| {
+        info.lines.clear();
+        info.lines
+            .extend(lines.iter().filter(|l| !l.is_null()).map(|l| c_str(*l)));
+    })
 }
 
 pub(crate) fn tell_color(c: ae::PF_Pixel) -> ae::PF_Err {
@@ -668,8 +671,7 @@ unsafe extern "C" fn info_text(
     tell_lines(&[one, two])
 }
 
-/// An event goes on.
-static IN_EVENT: AtomicBool = AtomicBool::new(false);
+static CAPTURING: AtomicBool = AtomicBool::new(false);
 
 /// The pointer the plug-in set with PF_SetCursor during it (0: none).
 static CURSOR: AtomicI32 = AtomicI32::new(0);
@@ -678,15 +680,30 @@ pub(crate) fn set_cursor(to: ae::PF_CursorType) {
     CURSOR.store(to as i32, Ordering::Relaxed);
 }
 
-/// [`IN_EVENT`] until this is dropped.
-struct During;
+/// A runner handles one interaction at a time, including on early return.
+pub(super) struct During {
+    #[cfg(test)]
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
 
 impl During {
-    fn begin() -> Self {
-        IN_EVENT.store(true, Ordering::Relaxed);
+    pub(super) fn begin() -> Self {
+        // Only tests run several plug-ins in the same process concurrently.
+        #[cfg(test)]
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let during = Self {
+            #[cfg(test)]
+            _guard: ONE.lock().unwrap_or_else(|e| e.into_inner()),
+        };
         CURSOR.store(0, Ordering::Relaxed);
-        *INFO.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        During
+        CAPTURING.store(true, Ordering::Relaxed);
+        during
+    }
+
+    pub(super) fn take_info(self) -> Option<Info> {
+        let mut info = INFO.lock().unwrap_or_else(|e| e.into_inner());
+        CAPTURING.store(false, Ordering::Relaxed);
+        info.take()
     }
 
     /// What the plug-in wants of the panel and the pointer.
@@ -695,13 +712,17 @@ impl During {
         if set != 0 {
             answer.cursor = set;
         }
-        answer.info = INFO.lock().unwrap_or_else(|e| e.into_inner()).take();
+        answer.info = self.take_info();
     }
 }
 
 impl Drop for During {
     fn drop(&mut self) {
-        IN_EVENT.store(false, Ordering::Relaxed);
+        if CAPTURING.load(Ordering::Relaxed) {
+            let mut info = INFO.lock().unwrap_or_else(|e| e.into_inner());
+            CAPTURING.store(false, Ordering::Relaxed);
+            *info = None;
+        }
     }
 }
 
@@ -905,6 +926,20 @@ pub(super) mod tests {
                                 return 0;
                             }
                             set(f64::from(click.screen_point.h));
+                            e.cbs.info_draw_text.unwrap()(
+                                e.cbs.refcon,
+                                c"Bar".as_ptr(),
+                                std::ptr::null(),
+                            );
+                            e.cbs.info_draw_color.unwrap()(
+                                e.cbs.refcon,
+                                ae::PF_Pixel {
+                                    red: 255,
+                                    green: 127,
+                                    blue: 0,
+                                    alpha: 255,
+                                },
+                            );
                             click.continue_refcon[0] = 42;
                             click.send_drag = 1;
                         }
@@ -1398,7 +1433,11 @@ pub(super) mod tests {
         let (values, ui) = ask(1, UiEventKind::Click, 70, 1, 30.0);
         assert_eq!(values, [(1, Value::Float(70.0))]);
         assert!(ui.drag && wide(&ui) == 70.0);
+        let info = ui.info.unwrap();
+        assert_eq!(info.lines, ["Bar"]);
+        assert_eq!(info.color, Some([255, 127, 0, 255]));
         let (values, ui) = ask(1, UiEventKind::Drag { last: false }, 80, 1, 70.0);
+        assert!(ui.info.is_none());
         assert_eq!(values, [(1, Value::Float(80.0))]);
         assert!(ui.drag);
         let (values, ui) = ask(1, UiEventKind::Drag { last: true }, 90, 1, 80.0);

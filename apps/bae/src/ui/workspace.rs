@@ -488,11 +488,12 @@ pub struct Workspace {
     /// Home waits for Crash Repair Options.
     start_after_crash_repair: bool,
     /// Home's Recent list, read when Home opens.
-    home_rows: Option<Vec<super::home::Row>>,
+    home_rows: Option<Arc<std::sync::OnceLock<Vec<super::home::Row>>>>,
     /// The After Effects whose settings Home offers to import, once looked for.
     ae_to_offer: Option<Option<super::home::Offer>>,
     /// A project is open or being opened / imported: Home no longer shows.
     project_requested: bool,
+    pub(crate) plugin_choices: Option<crate::plugin_failures::Choices>,
     /// AE's Clear Disk Cache / Clear 3D Cache question before a purge.
     clear_cache: Option<super::clear_cache::ClearCache>,
     /// Import from After Effects.
@@ -596,6 +597,7 @@ impl Workspace {
             home_rows: None,
             ae_to_offer: None,
             project_requested: false,
+            plugin_choices: None,
             clear_cache: None,
             ae_import: None,
             ae_import_asked: false,
@@ -638,6 +640,7 @@ impl Workspace {
                     super::downloads::BUTTONS[1],
                     crate::folders::ADD,
                     crate::folders::AGAIN,
+                    crate::plugin_failures::MANAGE,
                 ])
                 .with_row_buttons(crate::folders::ROW_BUTTONS)
                 .without_buttons(&super::downloads::unused_buttons())
@@ -811,6 +814,7 @@ impl Workspace {
         self.home
             || !self.alerts.is_empty()
             || self.crash_repair.is_some()
+            || self.plugin_choices.is_some()
             || self.clear_cache.is_some()
             || self.ae_import.is_some()
             || self.workbench.modal_open(resources)
@@ -1025,6 +1029,7 @@ impl Workspace {
             && bae_gpu::level::machine().is_some()
             && self.crash_repair.is_none()
             && self.alerts.is_empty()
+            && self.plugin_choices.is_none()
             && self.clear_cache.is_none()
             && self.ae_import.is_none()
             && !self.settings.is_open()
@@ -1104,6 +1109,7 @@ impl Workspace {
                     || self.settings.is_open()
                     || !self.alerts.is_empty()
                     || self.crash_repair.is_some()
+                    || self.plugin_choices.is_some()
                     || self.clear_cache.is_some()
                     || self.ae_import.is_some(),
             );
@@ -1382,6 +1388,7 @@ impl Workspace {
                 || self.settings.is_open()
                 || !self.alerts.is_empty()
                 || self.crash_repair.is_some()
+                || self.plugin_choices.is_some()
                 || self.clear_cache.is_some()
                 || self.ae_import.is_some(),
         );
@@ -1439,14 +1446,21 @@ impl Workspace {
             }
         } else if self.home {
             use super::home::{self, Choice};
+            // Existence checks, upgrade recovery and file sizes can each
+            // block on a disconnected drive. Use the recent-project worker.
             let rows = self.home_rows.get_or_insert_with(|| {
-                home::rows(
-                    resources
-                        .get::<bae_platform::AppDirs>()
-                        .map(crate::recent::load)
-                        .unwrap_or_default(),
-                )
+                let found = Arc::new(std::sync::OnceLock::new());
+                if let Some(dirs) = resources.get::<bae_platform::AppDirs>().cloned() {
+                    let result = found.clone();
+                    let ctx = ui.ctx().clone();
+                    crate::recent::aside(move || {
+                        let _ = result.set(home::rows(crate::recent::load(&dirs)));
+                        ctx.request_repaint();
+                    });
+                }
+                found
             });
+            let rows = rows.get().map_or(&[][..], Vec::as_slice);
             let screen = ui.ctx().content_rect();
             let area = egui::Rect::from_min_max(
                 egui::pos2(screen.left(), screen.top() + bae_ui::titlebar::height()),
@@ -1505,6 +1519,14 @@ impl Workspace {
         self.show_ae_import(ui.ctx(), resources);
         // Over Preferences when a button there opened it: drawn first, it
         // takes Enter and Esc before the Preferences window sees them.
+        if let Some(choices) = &mut self.plugin_choices
+            && let Some(changed) = choices.show(ui.ctx())
+        {
+            self.plugin_choices = None;
+            if changed {
+                self.host_requests.push(crate::folders::AGAIN.to_owned());
+            }
+        }
         if let Some(dialog) = &mut self.clear_cache
             && let Some(ok) = dialog.show(ui.ctx(), resources)
         {
@@ -1739,7 +1761,7 @@ impl Workspace {
         all.map(|(_, w)| w.title.clone()).collect()
     }
 
-    /// English title of the active workspace.
+    /// Display title of the active workspace.
     pub fn active_workspace_title(&self) -> &str {
         self.workspace_title(self.workbench.active_workspace())
             .unwrap_or("")
@@ -1749,7 +1771,7 @@ impl Workspace {
         self.workbench
             .workspaces()
             .find(|(id, _)| *id == workspace)
-            .map(|(_, p)| p.title.as_str())
+            .map(|(id, p)| p.display_title(id))
     }
 
     /// Workspace ids and English titles in bar order (Window menu).

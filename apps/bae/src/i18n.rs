@@ -485,6 +485,7 @@ const ZH: &[(&str, &str)] = &[
         "将“{name}”重置为已保存的布局",
     ),
     ("Workspace", "工作区"),
+    ("Could not open the template.", "模板没能打开"),
     ("Minimize", "最小化"),
     ("Settings...", "设置..."),
     (
@@ -693,8 +694,22 @@ const ZH: &[(&str, &str)] = &[
     ),
     (crate::misplaced::OPEN, "打开文件夹"),
     // Plug-ins that could not be loaded: the line and the box behind it
-    (crate::plugin_failures::ONE, "1 个插件没能载入"),
-    (crate::plugin_failures::MANY, "{n} 个插件没能载入"),
+    ("You disabled it.", "你停用了"),
+    ("Plug-in Startup", "插件启动"),
+    ("Disable All", "全部禁用"),
+    ("Enable All", "全部启用"),
+    ("No plug-ins failed to start.", "没有启动失败的插件。"),
+    ("It showed its own message.", "它自己弹过提示"),
+    (
+        "Unchecked plug-ins stay off until their files change or you enable them here.",
+        "取消勾选后，插件更新或在这里重新勾选才会再试。",
+    ),
+    (
+        "Could not save plug-in choices. {error}",
+        "无法保存插件选择。{error}",
+    ),
+    (crate::plugin_failures::ONE, "有 1 个插件启动不了"),
+    (crate::plugin_failures::MANY, "有 {n} 个插件启动不了"),
     (crate::plugin_failures::DETAILS, "查看原因"),
     (
         crate::plugin_failures::INTRO,
@@ -730,7 +745,7 @@ const ZH: &[(&str, &str)] = &[
     ),
     (
         crate::plugin_failures::FILES,
-        "它要用的这些文件不在：{files}。如果插件是拷过来的，把原来和它放在一起的文件也拷过来，或者用它的安装程序装。然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
+        "缺少文件：{files}。如果插件是拷过来的，把原来和它放在一起的文件也拷过来，或者用它的安装程序装。然后到“首选项 > 插件和脚本文件夹”里点“重新查找”，或者重新打开 BAE。",
     ),
     (
         crate::plugin_failures::OUTDATED,
