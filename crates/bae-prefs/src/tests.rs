@@ -299,6 +299,29 @@ fn file_roundtrip_and_corrupt_fallback() {
 }
 
 #[test]
+fn automatic_disk_space_uses_quarter_gib_steps_and_leaves_three_gib() {
+    let mut p = Preferences::default();
+    for (mib, expected) in [
+        (2048, 0.),
+        (3072, 0.),
+        (3500, 0.25),
+        (4096, 1.),
+        (8192, 2.),
+        (9216, 2.25),
+        (20480, 5.),
+        (102400, 25.),
+        (512000, 100.),
+    ] {
+        p.set_cache_free_space(mib << 20);
+        assert_eq!(p.float(keys::DISK_LIMIT_GB), expected);
+        assert_eq!(p.explicit_disk_limit_gb(), None);
+    }
+    p.set(keys::DISK_LIMIT_GB, 150);
+    p.set_cache_free_space(8 << 30);
+    assert_eq!(p.explicit_disk_limit_gb(), Some(150));
+}
+
+#[test]
 fn measured_limits_follow_the_machine_until_the_user_sets_a_value() {
     let mut p = Preferences::default();
     p.set_installed_ram(128 << 30);
