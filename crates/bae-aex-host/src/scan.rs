@@ -55,6 +55,7 @@ struct AfterEffects {
 /// of AE's folders changes, not which plug-ins qualify or their version rank.
 static PREFERRED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
+/// Set the preferred installation and report whether the search order needs refreshing.
 pub fn prefer_ae(version: &str) -> bool {
     let mut current = PREFERRED.lock().unwrap();
     if current.as_str() == version {
