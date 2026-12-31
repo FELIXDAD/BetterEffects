@@ -6119,6 +6119,60 @@ fn the_legacy_puppet_engine_deforms_as_in_ae() {
     }
 }
 
+#[test]
+fn puppet_files_omit_350_triangles_but_keep_50() {
+    fn puppets(r: &Run) -> Vec<PrimPath> {
+        r.stage
+            .traverse()
+            .into_iter()
+            .filter(|p| {
+                r.value(p.as_str(), "match_name")
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    == Some("ADBE FreePin3")
+            })
+            .collect()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("mesh.aep");
+    for (name, meshes) in [("puppet_legacy", 1), ("puppet", 4)] {
+        let defs = ae_defs(&fixture_bytes(name));
+        let mut r = Run::new();
+        import_aep(&mut r, name);
+        // Re-save the omitted value too. A reader and writer sharing the wrong
+        // default could agree while changing the value in AE, so check the field.
+        for (step, count) in [50.0, 350.0, 350.0].into_iter().enumerate() {
+            if step == 1 {
+                for path in puppets(&r) {
+                    let edit = serde_json::json!({
+                        "path": path, "attr": "param:0008", "value": Value::Float(count)
+                    });
+                    r.reg
+                        .execute(&mut r.stage, &r.author, "attr.set", edit)
+                        .unwrap();
+                }
+            }
+            let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
+            let bytes = bae_interop_ae::aep::encode(&doc, &defs).unwrap();
+            let field = b"ADBE FreePin3 Mesh Tri Count";
+            let written = bytes.windows(field.len()).filter(|w| *w == field).count();
+            assert_eq!(written, if step == 0 { meshes } else { 0 }, "{name}");
+            std::fs::write(&file, bytes).unwrap();
+            r = Run::new();
+            r.import(&file);
+            let back = puppets(&r);
+            assert_eq!(back.len(), meshes, "{name}");
+            for path in back {
+                assert_eq!(
+                    r.value(path.as_str(), "param:0008"),
+                    Some(Value::Float(count)),
+                    "{name}"
+                );
+            }
+        }
+    }
+}
+
 /// Puppet effects as BAE writes them: AE's meshes go back byte for byte, with
 /// the pins, their keyframes and the settings (puppet_layers: a tall layer and
 /// a shape layer, put together from AE's chunks and saved by AE). With a pin

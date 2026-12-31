@@ -1,0 +1,49 @@
+name: Check both AE mesh file defaults
+on:
+  push:
+    branches: [tmp/train-rc016-4-puppet]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  puppet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+        persist-credentials: false
+    - run: rustup toolchain install || rustup show
+    - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: x86_64-unknown-linux-gnu-build
+        save-if: false
+    - name: Check that the missing 50 is caught
+      run: |
+        set -euo pipefail
+        mkdir proof
+        git rev-parse HEAD^ > proof/parent
+        src=crates/bae-interop-ae/src/aep/puppet.rs
+        git show HEAD^:"$src" > "$src"
+        if cargo test --locked -p bae-interop-ae --test import -- puppet_files_omit_350_triangles_but_keep_50 >proof/before.log 2>&1; then exit 1; fi
+        tail -20 proof/before.log
+        grep -q '^test puppet_files_omit_350_triangles_but_keep_50 .*FAILED' proof/before.log
+    - name: Test the exact change
+      if: always()
+      run: |
+        set -euo pipefail
+        git restore --source=HEAD -- crates/bae-interop-ae/src/aep/puppet.rs
+        cargo fmt -p bae-interop-ae -- --check
+        cargo test --locked -p bae-interop-ae --test import -- puppet 2>&1 |tee proof/after.log
+        grep -q '^test puppet_files_omit_350_triangles_but_keep_50 .*ok' proof/after.log
+        cargo clippy --locked -p bae-interop-ae --all-targets -- -D warnings 2>&1 |tee proof/clippy.log
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: puppet-aep
+        path: proof/
+        retention-days: 3
