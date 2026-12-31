@@ -255,7 +255,7 @@ mod tests {
     use std::ptr::{null, null_mut};
 
     #[test]
-    fn import_slots_reject_stale_options_and_keep_footage_when_comp_also_registers() {
+    fn import_slots_reject_stale_options_and_keep_footage_after_refusing_comp() {
         let suite = super::super::register::import_suite(4)
             .unwrap()
             .cast::<ae::AEGP_FIMSuite4>();
@@ -278,6 +278,8 @@ mod tests {
             );
             assert_ne!(kinds(0, 0, null(), 1, &ext), 0);
             assert_ne!(kinds(id, 0, null(), 1, null()), 0);
+            let unsupported = ae::PF_Err_INVALID_CALLBACK as i32;
+            assert_eq!(kinds(id, 1, &ext, 0, null()), unsupported);
             assert_eq!(kinds(id, 0, null(), 1, &ext), 0);
             let mut calls = ae::AE_FIM_ImportCallbacks {
                 refcon: null_mut(),
@@ -286,7 +288,7 @@ mod tests {
             };
             assert_eq!(set(id, 0, &calls), 0);
             calls.refcon = std::ptr::dangling_mut();
-            assert_eq!(set(id, 2, &calls), 0);
+            assert_eq!(set(id, 2, &calls), unsupported);
             let flavors = registered(4);
             assert_eq!(flavors[0].format.index, 4);
             let request = FileImport {
