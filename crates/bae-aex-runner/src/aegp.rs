@@ -1147,6 +1147,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
     let v = |n: u32| version == n as i32;
     let found: *const c_void = match name {
         n if n == ae::kAEGPPFInterfaceSuite => padded_suite!(name, *PF_INTERFACE_SUITE),
+        n if n == ae::kAEGPCanvasSuite => artisan::canvas::suite(version)?,
         n if n == ae::kAEGPLayerSuite => layers::suite(version)?,
         n if n == ae::kAEGPCollectionSuite => collections::suite(version)?,
         n if n == ae::kAEGPColorSettingsSuite => color_settings_suite(version)?,

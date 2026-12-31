@@ -1,11 +1,11 @@
 类	属于	AE 26 给的版本	名字	BAE	怎么回应	在哪（crates/bae-aex-runner/src）	测试	和 AE 26.2.1 比过
 接口函数	AE Plugin Helper Suite	1	PF_GetCurrentTool	和 AE 不同	永远答“选取工具”	host/events.rs:83		
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalContextFromInstanceContext	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:69	有	
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromRenderContext	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:74	有	
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromQueryContext	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:79	有	
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalData	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:84	有	
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceData	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:89	有	
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetRenderData	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:94	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalContextFromInstanceContext	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:71	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromRenderContext	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:76	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromQueryContext	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:81	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalData	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:86	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceData	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:91	有	
+接口函数	AEGP Artisan Util Suite	1	AEGP_GetRenderData	一半	可在渲染器回调内查父级上下文和插件私有数据。合成接入和 AE 行为对照待补。	aegp/artisan.rs:96	有	
 接口函数	AEGP Camera Suite	1 2	AEGP_GetCamera	做了	不用做事：只有三维渲染器问得着，别人问 AE 也拒绝	aegp/camera.rs:338		
 接口函数	AEGP Camera Suite	1 2	AEGP_GetCameraType	做了		aegp/camera.rs:291		量过
 接口函数	AEGP Camera Suite	1 2	AEGP_GetDefaultCameraDistanceToImagePlane	做了		aegp/camera.rs:377		量过
@@ -22,14 +22,14 @@
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderTexture	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_DisposeTexture	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetFieldRender	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_ReportArtisanProgress	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_ReportArtisanProgress	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:101	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetRenderDownsampleFactor	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_IsBlankCanvas	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetRenderLayerToWorldXform	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetRenderLayerBounds	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetRenderOpacity	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_IsRenderLayerActive	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_SetArtisanLayerProgress	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_SetArtisanLayerProgress	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:101	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetTopLayerFromLayerContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderLayerPlus	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetTrackMatteContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -38,9 +38,9 @@
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_RenderLayerPlusWithReceipt	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_DisposeRenderReceipt	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_CheckRenderReceipt	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetNumBinsToRender	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_SetNthBin	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetBinType	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetNumBinsToRender	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:71	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_SetNthBin	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:76	有	
+接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetBinType	一半	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。	aegp/artisan/canvas.rs:87	有	
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetRenderLayerToWorldXform2D3D	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetPlatformWindowRef	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Canvas Suite	9 10 11 13 14	AEGP_GetViewportScale	没做	接口给，调用时返回错误，指针清零，日志写函数名			

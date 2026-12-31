@@ -469,6 +469,14 @@ unsafe extern "C" fn draw(
             let t = slot!(io.AEGP_GetCompRenderTime)(r, &mut time, &mut step);
             let e = slot!(io.AEGP_GetROI)(r, &mut roi);
             event(role, "Bins", b, bins);
+            let mut initial = -1;
+            let code = slot!(io.AEGP_GetBinType)(r, &mut initial);
+            event(role, "InitialBinType", code, initial);
+            let work = slot!(io.AEGP_ReportArtisanProgress)(r, 0, 1);
+            event(role, "Progress", work, 0);
+            if work == ae::PF_Interrupt_CANCEL as i32 {
+                return work;
+            }
             event(role, "Layers", n, count);
             event(role, "Time", t, format!("{time:?} {step:?}"));
             event(role, "ROI", e, format!("{roi:?}"));
@@ -513,7 +521,38 @@ unsafe extern "C" fn draw(
             if world.is_null() {
                 return BAD;
             }
-            suite::<ae::AEGP_WorldSuite3>(basic, ae::kAEGPWorldSuite, 3, |w| paint(w, world, role))
+            let drawn = suite::<ae::AEGP_WorldSuite3>(basic, ae::kAEGPWorldSuite, 3, |w| {
+                paint(w, world, role)
+            });
+            // Inspect other bins only after sampling and drawing the initial one.
+            if b == 0 {
+                for index in 0..bins {
+                    let chosen = slot!(io.AEGP_SetNthBin)(r, index);
+                    event(role, "SelectBin", chosen, index);
+                    if chosen == 0 {
+                        let mut kind = -1;
+                        let code = slot!(io.AEGP_GetBinType)(r, &mut kind);
+                        event(role, "BinType", code, kind);
+                        let mut layers = 0;
+                        let code = slot!(io.AEGP_GetNumLayersToRender)(r, &mut layers);
+                        event(role, "BinLayers", code, layers);
+                    }
+                }
+            }
+            if n == 0 && count > 0 {
+                let code = slot!(io.AEGP_SetArtisanLayerProgress)(r, count, count);
+                event(role, "LayerProgress", code, count);
+                if code == ae::PF_Interrupt_CANCEL as i32 {
+                    return code;
+                }
+            }
+            let work = slot!(io.AEGP_ReportArtisanProgress)(r, 1, 1);
+            event(role, "Progress", work, 1);
+            if work == ae::PF_Interrupt_CANCEL as i32 {
+                work
+            } else {
+                drawn
+            }
         });
         event(role, "Rendered", result, number(r));
         result

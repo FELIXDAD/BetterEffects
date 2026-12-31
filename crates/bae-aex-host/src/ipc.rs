@@ -2404,6 +2404,7 @@ pub struct Runner {
     patience: Patience,
     /// Last progress update acknowledged without cancellation.
     progress_at: Option<std::time::Instant>,
+    on_render: Option<Box<dyn Fn(crate::canvas::Progress) + Send + Sync>>,
     /// How long a question no window belongs to may take, its plug-in's start
     /// included.
     answer_within: Duration,
@@ -2569,6 +2570,7 @@ impl Runner {
             cpu: None,
             patience: Patience::FRAME,
             progress_at: None,
+            on_render: None,
             answer_within: Duration::from_secs(60),
             wanted: None,
             asked: Vec::new(),
@@ -2628,6 +2630,14 @@ impl Runner {
     /// With `None` (an export) wait for every frame.
     pub fn set_wanted(&mut self, wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) {
         self.wanted = wanted;
+    }
+
+    /// Listen to renderer progress without opening a progress window.
+    pub fn on_render_progress(
+        &mut self,
+        notify: impl Fn(crate::canvas::Progress) + Send + Sync + 'static,
+    ) {
+        self.on_render = Some(Box::new(notify));
     }
 
     /// It was started for something the user clicked on ([`Runner::start_for_user`]).
@@ -3045,6 +3055,20 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if let Asked::Rendering(progress) = question {
+            // Polling for cancellation is not proof of forward progress.
+            // In particular, do not move the frame deadline on each poll.
+            let reply = if self.wanted.as_ref().is_some_and(|wanted| !wanted()) {
+                Answer::Cancelled
+            } else {
+                if let Some(notify) = &self.on_render {
+                    notify(progress);
+                }
+                Answer::Noted
+            };
+            self.send(&Request::Answer(reply))?;
+            return Ok(None);
+        }
         if let Asked::Progress(progress) = question {
             let tick = matches!(progress, crate::windows::Progress::Tick(..));
             let reply = crate::windows::update(self.pid(), progress);

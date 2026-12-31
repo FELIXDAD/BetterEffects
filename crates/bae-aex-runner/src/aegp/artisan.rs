@@ -1,6 +1,8 @@
 //! An external 3D renderer in its own runner. Contexts are opaque,
 //! process-local tokens. Only the current callback can resolve them.
 
+pub(super) mod canvas;
+
 use std::cell::Cell;
 use std::path::Path;
 use std::ptr::null_mut;
@@ -258,7 +260,15 @@ impl Session {
 
     /// The caller decides which drawing operations belong to this frame.
     /// Always retire a successfully initialized frame, including on errors.
-    pub fn frame(&mut self, visit: impl FnOnce(&Frame<'_>) -> i32) -> i32 {
+    pub fn frame(
+        &mut self,
+        scene: bae_aex_host::canvas::Scene,
+        visit: impl FnOnce(&Frame<'_>) -> i32,
+    ) -> i32 {
+        if scene.bins.get(scene.current).is_none() {
+            return bad();
+        }
+        let _canvas = canvas::Scope::install(scene);
         let _doing = crate::crash::doing("renderer frame");
         let mut c = Context {
             r: token(),
@@ -456,10 +466,17 @@ mod tests {
             calls,
         };
         let mut session = Session::start(renderer, Vec::new()).unwrap();
-        assert_eq!(session.frame(|f| f.draw()), 42);
+        let scene = || bae_aex_host::canvas::Scene {
+            bins: vec![bae_aex_host::canvas::Bin {
+                three_d: true,
+                layers: vec![0],
+            }],
+            ..Default::default()
+        };
+        assert_eq!(session.frame(scene(), |f| f.draw()), 42);
         let failed = ENDED.get();
         assert!(!failed.is_null());
-        assert_eq!(session.frame(|_| 0), 43);
+        assert_eq!(session.frame(scene(), |_| 0), 43);
         assert_ne!(failed, ENDED.get());
         assert!(ACTIVE.get().r.is_null());
     }

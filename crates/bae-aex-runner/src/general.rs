@@ -139,6 +139,10 @@ fn ask(question: Question) -> Option<Answer> {
     }
 }
 
+pub(crate) fn render_progress(value: bae_aex_host::canvas::Progress) -> bool {
+    matches!(ask(Question::Rendering(value)), Some(Answer::Cancelled))
+}
+
 /// Only a host that advertises progress understands this question.
 pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

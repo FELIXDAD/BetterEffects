@@ -149,3 +149,8 @@ AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	当场画好再给，不是先给旧的
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	当场画好再给，不是先给旧的
 AEGP IO In Suite	AEGP_SetInSpecStillSequenceNativeFPS	part	读入静帧序列时采用首个文件声明的帧率，未指定就沿用导入偏好。限已支持的八位图像
+AEGP Canvas Suite	AEGP_ReportArtisanProgress	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_SetArtisanLayerProgress	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_GetNumBinsToRender	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_SetNthBin	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_GetBinType	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。
