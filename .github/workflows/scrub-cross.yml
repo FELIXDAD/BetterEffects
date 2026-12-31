@@ -1,7 +1,7 @@
 name: Cross-check packaged ruler drags
 on:
   push:
-    branches: ['tmp/feedback-scrub-cross*']
+    branches: ['tmp/feedback-scrub-cross2']
 permissions:
   contents: read
   actions: read
@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         lane: [left,right]
-    timeout-minutes: 18
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,6 +30,12 @@ jobs:
           name: bae-x86_64-pc-windows-msvc
           run-id: 52895069116
           path: package
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          name: bae-x86_64-pc-windows-msvc
+          run-id: 52885870127
+          path: candidate1
       - shell: pwsh
         run: |
           Set-DisplayResolution -Width 1920 -Height 1080 -Force
@@ -38,13 +44,13 @@ jobs:
         run: |
           set -euxo pipefail
           echo '0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385  package/target/dist/BAE-0.2.14-x86_64-windows.zip' | sha256sum --check -
-          python -u tools/windows/scrub_cross.py ${{ matrix.lane }}
+          python -u tools/windows/rc_mouse.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: scrub-${{ matrix.lane }}
           path: |
-            log/*/*.txt
-            log/*/*.png
-            log/*/*.jsonl
+            results/*/*.txt
+            results/*/*.png
+            results/*/*.jsonl
           retention-days: 2

@@ -5,6 +5,7 @@ import os
 import sys
 import time
 import threading
+import datetime
 import hashlib
 import tempfile
 from pathlib import Path
@@ -79,6 +80,7 @@ def observe(d,rect):
                 move(2,z,y)
                 moves.append(clock()-start)
         start=clock()+.15
+        print("drag_clock",time.time()+start-clock(),flush=True)
         th=threading.Thread(target=drag)
         th.start()
         try:
@@ -98,24 +100,50 @@ def observe(d,rect):
         summary=dict(release=release,samples=len(rows),during=seen,per_second=counts,max_gap=float(max_gap),
                      final_time=final,final_x=rows[-1][1],after_release=[item for item in changed if item[0]>=release])
         (out/"drag.txt").write_text(json.dumps(summary))
+        d.key("Home")
+        time.sleep(2.5)
+        print("at home",d.js("app.project.activeItem.time"))
+        d.key("Space")
+        start=clock()
+        print("play_clock",time.time(),flush=True)
+        play=collect(5)
+        d.key("Space")
+        playing=save(play,"play")
+        d.shot("play-after")
+        print("play changes",playing)
+        (out/"play.txt").write_text(json.dumps(playing))
+
+def loadpkg(src,expected,folder):
+    pkg,=Path(src).rglob("BAE-0.2.14-"+OLD[0])
+    assert hashlib.sha256(pkg.read_bytes()).hexdigest()==expected
+    return unpack(pkg.resolve(),folder)
 with tempfile.TemporaryDirectory() as tmp:
+    from seal_package import earlier
     root=Path(tmp)
-    cand,=Path("package").rglob("BAE-0.2.14-"+OLD[0])
-    sha=hashlib.sha256(cand.read_bytes()).hexdigest()
-    exe=unpack(cand.resolve(),root/"now")
-    assert os.environ["BAE_BUILD_SHA"].encode() in exe.read_bytes()
-    os.environ["HOME"]=str(root/"user")
-    (root/"user"/"Documents").mkdir(parents=True)
-    d=Desktop(exe,out)
-    (out/"commit.txt").write_text(os.environ["BAE_BUILD_SHA"]+" "+sha)
-    try:
-        d.open()
-        d.key("Esc")
-        if d.find("^New project$"):
-            d.tap("^New project$")
-        print(d.js('var c=app.project.items.addComp("Scrub",640,360,1,12,30);var l=c.layers.addSolid([1,0,0],"Block",58,115,1,12);l.transform.position.setValueAtTime(0,[50,180]);l.transform.position.setValueAtTime(12,[590,180]);l.selected=false;c.openInViewer();"ok"'))
-        time.sleep(4)
-        d.shot("initial")
-        observe(d,d.box("^Time Ruler$"))
-    finally:
-        d.stop()
+    ca=loadpkg("package","0b80e81208970202f1cd7aa45c59801cb8a70368d430f01f0000a903d257f385",root/"cand2")
+    cb=loadpkg("candidate1","e49ea06c916163748007ca3770ce0e61cf6cd33abe9e18cc3349aef0183d8bcc",root/"cand1")
+    old=earlier(root)
+    for name,exe in [('oldA',old),('newA',ca),('oldB',old),('newB',ca),('rc1',cb)]:
+        out=Path('results',name).resolve()
+        os.environ['HOME']=str(root/name)
+        (root/name/'Documents').mkdir(parents=True)
+        d=Desktop(exe,out)
+        stdout=sys.stdout
+        sys.stdout=(out/'stdout.txt').open('w',encoding='utf-8')
+        try:
+            d.open()
+            d.key("Esc")
+            if d.find("^New project$"):
+                d.tap("^New project$")
+            print(d.js('var c=app.project.items.addComp("Scrub",640,360,1,12,30);var l=c.layers.addSolid([1,0,0],"Block",58,115,1,12);l.transform.position.setValueAtTime(0,[50,180]);l.transform.position.setValueAtTime(12,[590,180]);l.selected=false;c.openInViewer();"ok"'))
+            time.sleep(4)
+            d.shot("initial")
+            observe(d,d.box("^Time Ruler$"))
+        except Exception:
+            import traceback
+            traceback.print_exc(file=sys.stdout)
+        finally:
+            d.stop()
+            sys.stdout.close()
+            sys.stdout=stdout
+            print(name,(out/'stdout.txt').read_text()[-720:])

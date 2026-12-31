@@ -48,7 +48,7 @@ class Mac:
         self.log = (folder / "bae.txt").open("ab")
         self.session = None
         self.n = 0
-        self.process = subprocess.Popen([exe, "--log", "info,bae_ui_motion::viewer=debug,bae_ui_motion::playback=debug"], stdout=self.log, stderr=self.log,
+        self.process = subprocess.Popen([exe, "--log", "info,bae_frame=debug,bae_gpu::surface=debug,bae_shell::shell=debug,bae_ui_motion::viewer=debug,bae_ui_motion::playback=debug"], stdout=self.log, stderr=self.log,
                                         env={**os.environ, "BAE_HOME": str(home)})
         apple.ours.pid = self.process.pid
 
@@ -115,7 +115,7 @@ class Desktop:
         if MAC:
             self.app = Mac(exe, self.out, self.home)
         else:
-            self.app = Bae(str(exe), str(self.out), home=str(self.home),log="info,bae_ui_motion::viewer=debug,bae_ui_motion::playback=debug")
+            self.app = Bae(str(exe), str(self.out), home=str(self.home),log="info,bae_frame=debug,bae_gpu::surface=debug,bae_shell::shell=debug,bae_ui_motion::viewer=debug,bae_ui_motion::playback=debug")
         wait(self.app.endpoint, "desktop agent", 65)
         if MAC:
             apple.osa(f"""tell application "System Events" to tell (first process whose unix id is {self.app.process.pid})
