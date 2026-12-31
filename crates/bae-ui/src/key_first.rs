@@ -21,6 +21,7 @@ pub struct HeldKey {
 struct State {
     /// Who, and in which frame it said so last.
     who: Option<(Id, u64)>,
+    clicked: bool,
     keys: Vec<HeldKey>,
 }
 
@@ -32,17 +33,41 @@ fn state<R>(ctx: &Context, f: impl FnOnce(&mut State, u64) -> R) -> R {
 /// `who` wants to hear of the keys first, for as long as it says so in every frame. The ones
 /// pressed since the last frame.
 pub fn claim(ctx: &Context, who: Id) -> Vec<HeldKey> {
+    claim_for(ctx, who, true)
+}
+
+/// A selection alone should not delay playback or any other bound key.
+pub fn claim_unbound(ctx: &Context, who: Id) -> Vec<HeldKey> {
+    claim_for(ctx, who, false)
+}
+
+fn claim_for(ctx: &Context, who: Id, clicked: bool) -> Vec<HeldKey> {
     state(ctx, |s, now| {
         let mine = s.who.is_some_and(|(id, _)| id == who);
         s.who = Some((who, now));
+        s.clicked = clicked;
         let keys = std::mem::take(&mut s.keys);
         if mine { keys } else { Vec::new() }
     })
 }
 
-/// Whether anybody does.
-pub(crate) fn is_claimed(ctx: &Context) -> bool {
-    state(ctx, |s, now| s.who.is_some_and(|(_, at)| at + 1 >= now))
+/// Snapshot before egui locks the event queue.
+pub(crate) fn priority(ctx: &Context) -> impl Fn(bool) -> bool + use<> {
+    state(ctx, |s, now| {
+        let current = s.who.is_some_and(|(_, at)| at + 1 >= now);
+        let clicked = s.clicked;
+        move |bound: bool| current && (clicked || !bound)
+    })
+}
+
+#[cfg(test)]
+fn takes(ctx: &Context, bound: bool) -> bool {
+    priority(ctx)(bound)
+}
+
+#[cfg(test)]
+fn is_claimed(ctx: &Context) -> bool {
+    takes(ctx, false)
 }
 
 pub(crate) fn hold(ctx: &Context, keys: Vec<HeldKey>) {
@@ -132,6 +157,31 @@ mod tests {
         ] {
             assert_eq!(ae_code(key), Some(code), "{key:?}");
         }
+    }
+
+    #[test]
+    fn a_selected_effect_leaves_shortcuts_alone_until_clicked() {
+        let ctx = Context::default();
+        let id = Id::new("selected");
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            let ctx = ui.ctx();
+            assert!(claim_unbound(ctx, id).is_empty());
+            assert!(takes(ctx, false));
+            assert!(!takes(ctx, true));
+            hold(
+                ctx,
+                vec![HeldKey {
+                    key: Key::A,
+                    modifiers: Modifiers::NONE,
+                    then: None,
+                }],
+            );
+            assert_eq!(claim_unbound(ctx, id)[0].key, Key::A);
+            assert!(claim(ctx, id).is_empty());
+            assert!(takes(ctx, true));
+            assert!(claim_unbound(ctx, id).is_empty());
+            assert!(!takes(ctx, true));
+        });
     }
 
     #[test]

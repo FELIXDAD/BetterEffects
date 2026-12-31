@@ -86,6 +86,8 @@ pub trait Serves: Send + 'static {
     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome;
     /// Its commands in the menus are others now.
     fn commands(&mut self, all: Vec<MenuCommand>);
+    /// A menu process checked its own windows between commands.
+    fn menu_window(&mut self, _open: bool) {}
     /// On Windows: brings `window` of process `process` in front of BAE's.
     fn in_front(&mut self, process: u32, window: usize);
     /// It is no longer there: it crashed, or was stopped.
@@ -103,6 +105,7 @@ enum Event {
     Now(Box<Now>),
     /// The user chose a command of its.
     Command(i32),
+    CheckMenuWindow,
     /// [`Resident`] is gone.
     End,
 }
@@ -139,6 +142,7 @@ impl Resident {
                         Ok(Event::Said(message)) => said_by(&mut runner, message, &mut serves),
                         Ok(Event::Now(now)) => runner.tell(&Request::Now(*now)),
                         Ok(Event::Command(id)) => runner.tell(&Request::Command(id)),
+                        Ok(Event::CheckMenuWindow) => runner.tell(&Request::CheckMenuWindow),
                         Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return,
                         Err(RecvTimeoutError::Timeout) => runner.looked_at(&mut watch),
                     };
@@ -169,6 +173,10 @@ impl Resident {
         }
     }
 
+    pub fn check_menu_window(&self) {
+        let _ = self.tell.send(Event::CheckMenuWindow);
+    }
+
     /// Its process.
     pub fn process(&self) -> u32 {
         self.process
@@ -197,6 +205,10 @@ fn said_by(
         }
         Reply::Commands(all) => {
             serves.commands(all);
+            Ok(())
+        }
+        Reply::MenuWindow(open) => {
+            serves.menu_window(open);
             Ok(())
         }
         Reply::InFront(window) => {

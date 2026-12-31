@@ -79,6 +79,7 @@ static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 static FRONT: AtomicBool = AtomicBool::new(true);
 /// BAE said something new.
 static NEW: AtomicBool = AtomicBool::new(false);
+static CHECK_WINDOW: AtomicBool = AtomicBool::new(false);
 /// BAE is gone.
 static OVER: AtomicBool = AtomicBool::new(false);
 static END: OnceLock<fn(u8) -> !> = OnceLock::new();
@@ -95,10 +96,20 @@ fn bae_rests() -> bool {
     now.as_ref().is_some_and(|now| now.rests)
 }
 
+thread_local! {
+    static EFFECT: std::cell::RefCell<Option<crate::host::Module>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Starts `plugin` and goes on until BAE ends: what BAE says comes through `input`, and what
 /// is said to it goes where [`general::Turn::through`] sends it. `owner` is BAE's main window
 /// on Windows; `end` ends the process.
-pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> ! {
+pub fn stay(
+    plugin: &Path,
+    effect: Option<u32>,
+    owner: usize,
+    mut input: File,
+    end: fn(u8) -> !,
+) -> ! {
     let _ = END.set(end);
     let (answers, answered) = channel();
     let mut turn = general::turn();
@@ -116,6 +127,10 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
                     keys::keep(&now.kept);
                     *NOW.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
                     NEW.store(true, Ordering::Relaxed);
+                    app::wake();
+                }
+                Ok(Request::CheckMenuWindow) => {
+                    CHECK_WINDOW.store(true, Ordering::Release);
                     app::wake();
                 }
                 Ok(Request::Command(id)) => {
@@ -140,15 +155,6 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
         end(1);
     });
     aegp::answers_for_several(true);
-    let started = general::stay(plugin);
-    let reply = match started {
-        Ok(()) => Reply::Stays(Stays {
-            idle: aegp::has_idle_hooks(),
-            commands: aegp::commands(),
-        }),
-        Err(e) => Reply::Failed(e),
-    };
-    general::turn().say(&reply);
     let mut script = |source: &str| {
         if general::asks() {
             return Err("the plug-in waits for another script".into());
@@ -163,6 +169,20 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
             None => Err("BAE is gone".into()),
         }
     };
+    // The entry point itself may run a script before registering any hooks.
+    // It is not idle time: it needs the answer to finish starting.
+    let started = aegp::with_scripts(&mut script, || match effect {
+        None => general::stay(plugin),
+        Some(index) => general::stay_effect(plugin, index).map(|module| EFFECT.set(Some(module))),
+    });
+    let reply = match started {
+        Ok(()) => Reply::Stays(Stays {
+            idle: effect.is_none() && aegp::has_idle_hooks(),
+            commands: aegp::commands(),
+        }),
+        Err(e) => Reply::Failed(e),
+    };
+    general::turn().say(&reply);
     // All of it is idle time: AE's functions are there for the plug-in's windows too.
     aegp::with_idle(None, 0, &mut script, app::run);
     finish()
@@ -171,6 +191,7 @@ pub fn stay(plugin: &Path, owner: usize, mut input: File, end: fn(u8) -> !) -> !
 /// BAE is gone: the plug-in's hooks for the end run.
 fn finish() -> ! {
     aegp::over();
+    drop(EFFECT.take());
     match END.get() {
         Some(end) => end(0),
         None => std::process::exit(0),
@@ -217,6 +238,15 @@ fn tick() -> Next {
     if let Some(all) = aegp::changed() {
         general::turn().say(&Reply::Commands(all));
     }
+    if CHECK_WINDOW.swap(false, Ordering::Acquire) {
+        #[cfg(windows)]
+        let open = app::has_window() || bae_aex_host::windows::editor_open();
+        #[cfg(target_os = "macos")]
+        let open = app::has_window(true);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let open = true;
+        general::turn().say(&Reply::MenuWindow(open));
+    }
     let front = bae_in_front() || app::in_front();
     if FRONT.swap(front, Ordering::Relaxed) != front {
         aegp::float(front);
@@ -239,7 +269,10 @@ fn tick() -> Next {
     };
     drop(quiet);
     if front {
-        aegp::hooks();
+        // The effect's own runner already services its idle hooks.
+        if EFFECT.with(|module| module.borrow().is_none()) {
+            aegp::hooks();
+        }
         app::hand_over();
     }
     RUNS.store(false, Ordering::Relaxed);

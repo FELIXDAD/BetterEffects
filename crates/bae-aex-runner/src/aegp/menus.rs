@@ -17,7 +17,6 @@ use after_effects_sys as ae;
 use bae_aex_host::stay::MenuCommand;
 
 use super::{STUB_SLOTS, Stub, bad, idle, ok, stubs_of, table};
-use crate::gaps::not_yet;
 use crate::general;
 
 /// The commands the plug-ins here put into the menus.
@@ -47,7 +46,7 @@ fn all() -> MutexGuard<'static, Vec<MenuCommand>> {
 }
 
 /// The commands the plug-ins here have in AE's menus.
-pub(crate) fn commands() -> Vec<MenuCommand> {
+pub fn commands() -> Vec<MenuCommand> {
     CHANGED.store(false, Ordering::Relaxed);
     all().clone()
 }
@@ -92,7 +91,6 @@ pub(crate) fn chosen(command: i32) {
     asked();
     let mut hooks = HOOKS.lock().unwrap_or_else(PoisonError::into_inner).clone();
     hooks.retain(|h| h.command == 0 || h.command == command);
-    hooks.sort_by_key(|h| h.priority);
     let _doing = crate::crash::doing("a menu command");
     let mut done = false;
     for h in hooks {
@@ -119,15 +117,6 @@ pub(crate) fn chosen(command: i32) {
     asked();
 }
 
-/// The commands are there for a general plug-in: an effect's process comes and goes.
-fn is_shown() -> bool {
-    let shown = general::stays();
-    if !shown {
-        not_yet("menu commands of effects");
-    }
-    shown
-}
-
 pub(super) unsafe extern "C" fn command_hook(
     plugin: ae::AEGP_PluginID,
     priority: ae::AEGP_HookPriority,
@@ -138,16 +127,22 @@ pub(super) unsafe extern "C" fn command_hook(
     let Some(hook) = hook else {
         return bad();
     };
-    HOOKS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(Hook {
+    if general::is_guest(plugin) {
+        return ok();
+    }
+    let mut hooks = HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+    // Keep registration order among hooks of the same priority.
+    let at = hooks.partition_point(|h| h.priority <= priority);
+    hooks.insert(
+        at,
+        Hook {
             plugin,
             priority,
             command: command as i32,
             hook: hook as usize,
             refcon: refcon as usize,
-        });
+        },
+    );
     ok()
 }
 
@@ -159,6 +154,9 @@ pub(super) unsafe extern "C" fn menu_hook(
     let Some(hook) = hook else {
         return bad();
     };
+    if general::is_guest(plugin) {
+        return ok();
+    }
     let mut hooks = MENU_HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
     hooks.push((plugin, hook as usize, refcon as usize));
     ok()
@@ -188,7 +186,7 @@ unsafe extern "C" fn insert(
     let Some(name) = (unsafe { idle::name(name.cast(), false) }) else {
         return bad();
     };
-    if is_shown() {
+    if !general::starting_guest() {
         all().push(MenuCommand {
             id: command as i32,
             name,
@@ -243,14 +241,14 @@ unsafe extern "C" fn check(id: ae::AEGP_Command, on: ae::A_Boolean) -> ae::A_Err
 
 /// AEGP_DoCommand: one of the plug-ins' own, or one of AE's by its number.
 unsafe extern "C" fn act(id: ae::AEGP_Command) -> ae::A_Err {
+    if super::draws() {
+        return super::locked();
+    }
     let id = id as i32;
     let own = all().iter().any(|c| c.id == id);
     if own {
         chosen(id);
         return ok();
-    }
-    if super::draws() {
-        return super::locked();
     }
     idle::run(&format!("app.executeCommand({id})")).map_or_else(|e| e, |_| ok())
 }
@@ -324,19 +322,15 @@ mod tests {
             let early = ae::AEGP_HP_BeforeAE as ae::AEGP_HookPriority;
             command_hook(0, late, 0, Some(hook), 1 as _);
             command_hook(0, early, one, Some(hook), 2 as _);
-            all().extend([one, two].map(|id| MenuCommand {
-                id: id as i32,
-                name: "x".into(),
-                menu: 7,
-                after: -1,
-                enabled: true,
-                checked: false,
-            }));
+            for id in [one, two] {
+                assert_eq!(insert(id, c"x".as_ptr(), 7, -1), ok());
+            }
             menu_hook(0, Some(menus), two as usize as _);
-            chosen(one as i32);
+            assert_eq!(commands().len(), 2);
+            assert_eq!(act(one), ok());
             let seen = std::mem::take(&mut *SEEN.lock().unwrap());
             assert_eq!(seen, [format!("2 {one} 0"), format!("1 {one} 1")]);
-            chosen(two as i32);
+            assert_eq!(act(two), ok());
             assert_eq!(SEEN.lock().unwrap()[..], [format!("1 {two} 0")]);
             set_name(two, c"Two".as_ptr());
             check(two, 1);
@@ -347,6 +341,9 @@ mod tests {
             assert!(changed().is_none());
             remove(one);
             remove(two);
+            assert!(commands().is_empty());
+            HOOKS.lock().unwrap().clear();
+            MENU_HOOKS.lock().unwrap().clear();
         }
     }
 }
