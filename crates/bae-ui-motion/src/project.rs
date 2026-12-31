@@ -1807,7 +1807,7 @@ impl ProjectPanel {
                                             tr("Label"),
                                         ]),
                                     );
-                                crate::timeline::label_popup(swatch, cx, || {
+                                crate::timeline::label_popup(swatch, label, cx, || {
                                     if !selected {
                                         session.lock().selected_items = vec![row.path.clone()];
                                     }

@@ -479,7 +479,7 @@ fn puppet_options(
     layers: &[PrimPath],
     o: &mut ToolOptions,
 ) {
-    use bae_effects::effects::puppet::{DENSITY, EXPANSION};
+    use bae_effects::effects::puppet::{DENSITY, EXPANSION, TRIANGLES};
     let param = bae_model::effect::param_attr;
     let stage = cx.stage;
     let now = session.lock().active_time();
@@ -512,6 +512,13 @@ fn puppet_options(
         .on_hover_text(tr("Show the underlying structure used by the Puppet tool"));
     let expansion = param(EXPANSION);
     let density = param(DENSITY);
+    let triangles = param(TRIANGLES);
+    // Do not write a triangle count to the Advanced layers in a mixed selection.
+    let mesh_effects: Vec<_> = effects
+        .iter()
+        .filter(|e| !legacy || bae_motion::puppet::is_legacy(stage, e))
+        .cloned()
+        .collect();
     type Number<'a> = (
         &'a mut f64,
         &'a [PrimPath],
@@ -564,13 +571,23 @@ fn puppet_options(
                 ],
                 0.0..=100.0,
             ),
-            (
-                &mut o.puppet_density,
-                &effects,
-                (&density, 10.0),
-                ["Density:", "Target mesh triangle density"],
-                1.0..=100.0,
-            ),
+            if legacy {
+                (
+                    &mut o.puppet_triangles,
+                    &mesh_effects,
+                    (&triangles, 50.0),
+                    ["Triangles:", "Target number of mesh triangles"],
+                    2.0..=1500.0,
+                )
+            } else {
+                (
+                    &mut o.puppet_density,
+                    &effects,
+                    (&density, 10.0),
+                    ["Density:", "Target mesh triangle density"],
+                    0.0..=12.0,
+                )
+            },
         ],
     };
     for (new, of, (attr, unset), [label, tip], range) in numbers {
@@ -579,6 +596,8 @@ fn puppet_options(
         let held = ui.data(|d| d.get_temp::<f64>(id));
         let mut v = match (held, of.first()) {
             (Some(v), _) => v,
+            (None, Some(p)) if attr == triangles => number(p, attr)
+                .unwrap_or_else(|| (number(p, &density).unwrap_or(10.) * 35.).round()),
             (None, Some(p)) => number(p, attr).unwrap_or(unset),
             (None, None) => *new,
         };
@@ -587,6 +606,7 @@ fn puppet_options(
             .add(
                 egui::DragValue::new(&mut v)
                     .range(range)
+                    .clamp_existing_to_range(false)
                     .speed(if whole { 0.25 } else { 0.01 })
                     .max_decimals(if whole { 0 } else { 2 })
                     .suffix(if attr == "in_front" { "%" } else { "" }),

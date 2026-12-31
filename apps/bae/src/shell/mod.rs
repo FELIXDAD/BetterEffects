@@ -1655,6 +1655,10 @@ impl Shell {
             bae_ui::settings::ACTION => self
                 .workspace
                 .show_settings(inv.params.get("page").and_then(|p| p.as_str())),
+            crate::plugin_failures::MANAGE => {
+                self.set_notice(String::new());
+                self.show_startup_choices();
+            }
             crate::plugin_failures::SHOW => {
                 self.set_notice(String::new());
                 if let Some(alert) = self.plugin_failures.take_alert() {
@@ -3201,9 +3205,18 @@ impl Shell {
         let draft = self.workspace.settings_draft();
         let changed = match request {
             LIST => None,
+            crate::plugin_failures::MANAGE => {
+                self.show_startup_choices();
+                return true;
+            }
             AGAIN => {
-                searcher.search(folders::added(draft));
-                self.folders_tried = true;
+                self.folders_tried = self.workspace.preferences_open();
+                let added = if self.folders_tried {
+                    folders::added(draft)
+                } else {
+                    folders::added(&self.prefs.current())
+                };
+                searcher.search(added);
                 return true;
             }
             OPEN => {
@@ -3376,6 +3389,12 @@ impl Shell {
         self.request_redraw();
     }
 
+    fn show_startup_choices(&mut self) {
+        if let Some(startup) = self.app.resource::<Arc<bae_aex::startup::Startup>>() {
+            self.workspace.plugin_choices = Some(crate::plugin_failures::Choices::new(startup));
+        }
+    }
+
     /// Plugin problems (a plugin failed to load, crashed or was disabled) in
     /// the status bar; the latest wins. All that failed to load share a line.
     fn show_plugin_notices(&mut self) {
@@ -3390,8 +3409,17 @@ impl Shell {
         {
             market.read_again();
         }
-        if self.plugin_failures.collect(&mut notices) {
-            let (text, action) = self.plugin_failures.notice();
+        let ordinary = self.plugin_failures.collect(&mut notices);
+        let count = self
+            .app
+            .resource::<Arc<bae_aex::startup::Startup>>()
+            .map_or(0, |s| s.take_new_count());
+        if count > 0 || ordinary {
+            let (text, action) = if count > 0 {
+                crate::plugin_failures::PluginFailures::line(count, crate::plugin_failures::MANAGE)
+            } else {
+                self.plugin_failures.notice()
+            };
             self.set_notice(text);
             if let Some(view) = &mut self.view {
                 view.status.notice_action = Some(action);
@@ -4313,7 +4341,7 @@ impl Shell {
                 {
                     let changed = report.changed_footage.clone();
                     bae_ui_motion::check_opened_footage(self.app.resources(), changed);
-                    shared.ae_project_opened(report);
+                    shared.ae_project_opened(report, self.app.resources());
                 }
             }
             Err(error) => {
@@ -4726,6 +4754,15 @@ impl Shell {
             .viewports
             .insert(egui::ViewportId::ROOT, view.viewport_info.clone());
         let native_floating = view.native;
+        let watching = bae_ui::dock::gesture::watching(&view.egui_ctx);
+        let pointer = (watching || (native_floating && bae_ui::dock::dragging(&view.egui_ctx)))
+            .then(|| floating::os_pointer(&view.window, view.egui_ctx.zoom_factor()))
+            .flatten();
+        if watching
+            && bae_ui::dock::gesture::sample(&view.egui_ctx, pointer, self.pressed_in.is_some())
+        {
+            self.pressed_in = None;
+        }
         if native_floating {
             carry_drag(view, &self.floats, self.pressed_in, &mut input);
             let mut floats = self.floats.borrow_mut();
@@ -4734,9 +4771,6 @@ impl Shell {
             drop(floats);
             // A panel being dragged between windows: where the pointer is on
             // the screen (the window it started in may not hear it).
-            let pointer = bae_ui::dock::dragging(&view.egui_ctx)
-                .then(|| floating::os_pointer(&view.window, view.egui_ctx.zoom_factor()))
-                .flatten();
             bae_ui::dock::set_pointer(&view.egui_ctx, pointer);
             bae_ui::dock::set_screens(
                 &view.egui_ctx,
@@ -4800,7 +4834,7 @@ impl Shell {
         if let Some(frame) = &cep_frame {
             frame.begin();
         }
-        let output = view.egui_ctx.run_ui(input, |ui| {
+        let mut output = view.egui_ctx.run_ui(input, |ui| {
             invocations = workspace.ui(ui, status, document, resources);
             // A project dropped where no panel took it opens (#866).
             if let Some(path) = bae_ui_motion::import::untaken_project_drop(ui.ctx()) {
@@ -4826,11 +4860,17 @@ impl Shell {
             tracing::info!("{told}");
         }
         // The floating windows' passes (run inside the main one).
-        let (float_passes, float_textures) = {
+        let (mut float_passes, float_textures) = {
             let mut floats = self.floats.borrow_mut();
             invocations.extend(open_files_invocation(&floats.take_dropped()));
             (floats.take_drawn(), floats.take_deltas())
         };
+        if native_floating && let Some(line) = bae_ui::dock::gesture::Guide::take(&view.egui_ctx) {
+            line.append(&view.egui_ctx, egui::ViewportId::ROOT, &mut output.shapes);
+            for pass in &mut float_passes {
+                line.append(&view.egui_ctx, pass.id, &mut pass.shapes);
+            }
+        }
         self.native_menus
             .extend(bae_ui::native_menu::take_requests(&view.egui_ctx));
         #[cfg(target_os = "macos")]
@@ -6053,10 +6093,17 @@ impl ApplicationHandler<UserEvent> for Shell {
         let Some(view) = self.view.as_mut() else {
             return;
         };
-        if view.native
-            && let WindowEvent::MouseInput { state, .. } = &event
+        if let WindowEvent::MouseInput {
+            state,
+            button: winit::event::MouseButton::Left,
+            ..
+        } = &event
         {
             self.pressed_in = state.is_pressed().then_some(id);
+        } else if matches!(event, WindowEvent::Focused(false)) && self.pressed_in == Some(id) {
+            // Clear before carry_drag can synthesize a drop in a different window.
+            egui::DragAndDrop::clear_payload(&view.egui_ctx);
+            self.pressed_in = None;
         }
         #[cfg(any(windows, target_os = "macos"))]
         if let WindowEvent::MouseInput {

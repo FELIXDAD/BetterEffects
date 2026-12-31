@@ -1386,6 +1386,7 @@ impl Panel for CompositionViewer {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
         common::sync_session(cx, &session);
+        self.select.check_capture(ui, &session);
         if let Some((safe, grid)) = self.restore.take() {
             let mut s = session.lock();
             s.view_options.safe = safe;
@@ -1880,9 +1881,17 @@ impl Panel for CompositionViewer {
                 Vec::new()
             };
         }
-        let scrub = session.lock().scrub.clone();
-        let editing = scrub.is_some()
-            || session.lock().remote_editing()
+        // The overlay and the rendered image must use the same uncommitted
+        // values, even if the current time already has a cached frame.
+        let (scrub, editing) = {
+            let s = session.lock();
+            (
+                s.scrub.clone(),
+                s.key_preview.is_some() || s.remote_editing(),
+            )
+        };
+        let editing = editing
+            || scrub.is_some()
             || self.nudge.is_some()
             || self.select.drag.is_some()
             || self.select.path_dragging()

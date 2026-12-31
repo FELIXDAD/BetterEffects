@@ -383,11 +383,13 @@ impl FlowchartPanel {
             ui.close();
         }
         ui.separator();
-        for (index, (name, _)) in theme::LABELS.iter().enumerate() {
+        for index in 0..theme::LABELS.len() {
             if index == 1 {
                 ui.separator();
             }
-            if ui.radio(current == index, tr(name)).clicked() {
+            if bae_ui::widgets::label_choice(ui, index, Some(current), &theme::label_name(index))
+                .clicked()
+            {
                 cx.invoke_with("attr.set", serde_json::json!({"path":node.item,"attr":"label","value":{"type":"int","value":index}}));
                 ui.close();
             }
