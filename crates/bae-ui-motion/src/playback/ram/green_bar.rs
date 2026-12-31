@@ -160,9 +160,25 @@ fn idle_revisits_a_transient_miss_without_input() {
     assert_eq!(time, at(11));
     // A cold source retired the request without a picture or a hard failure.
     p.shared.state.lock().unwrap().queued.clear();
-    assert_eq!(next(&p).1, at(12));
-    let (_, retry, _) = next(&p);
-    assert_eq!(retry, at(11));
+    let (scene, later, epoch) = next(&p);
+    assert_eq!(later, at(12));
+    failed(&p.shared, epoch, &scene, later, "permanent");
+    let mut m = p.shared.state.lock().unwrap();
+    // Advance only the retry deadline. A hard failure must never reappear.
+    for delay in [100, 200] {
+        if delay == 200 {
+            assert!(
+                matches!(m.next_frame(), Work::Later(left) if left == Duration::from_millis(delay))
+            );
+        }
+        let pending = &mut m.demand.as_mut().unwrap().idle_pending[0];
+        assert_eq!(pending.time, at(11));
+        assert!(pending.after.is_some());
+        pending.after = Some(Instant::now());
+        assert!(matches!(m.next_frame(), Work::Render(_, t, _) if t == at(11)));
+    }
+    assert!(matches!(m.next_frame(), Work::Wait));
+    assert!(m.demand.as_ref().unwrap().idle_pending.is_empty());
 }
 
 /// Measure unchanged UI passes separately from a full rebuild on the same

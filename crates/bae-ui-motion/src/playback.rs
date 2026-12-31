@@ -345,6 +345,7 @@ struct Demand {
     /// Background range and ordering, used after visible frames are ready.
     idle: Option<idle::Plan>,
     idle_index: i64,
+    idle_pending: Vec<IdleFrame>,
     /// A visible viewer renews this allowance on repaint. Hidden tabs stop requesting work.
     idle_allowance: usize,
     range: TimeRange,
@@ -353,6 +354,14 @@ struct Demand {
     skip: u32,
     rate: FrameRate,
     repaint: egui::Context,
+}
+
+/// At most DEPTH idle jobs whose RAM outcome is not known yet. A retry
+/// belongs to the same plan, never to the next seek or edit.
+struct IdleFrame {
+    time: Time,
+    retries: u8,
+    after: Option<Instant>,
 }
 
 /// `frame` in the loop from `first` to before `end`. A comp shorter than a frame (a command or a
@@ -1046,39 +1055,83 @@ impl Mailbox {
         let Some(plan) = d.idle else {
             return self.next_missing(false);
         };
-        if d.idle_allowance == 0 {
-            return Work::Wait;
+        let d = self.demand.as_mut().expect("idle demand");
+        let missing = |t| {
+            !self.cache.ram.contains(&d.scene.key.frame(t))
+                && !self.cache.uncached.contains(&t)
+                && !self.failed.contains(&t)
+        };
+        // A temporary miss (warming source, failed disk read) retires the
+        // queue entry without a frame. Keep scanning while its timer runs.
+        let mut wait = None::<Duration>;
+        let pending = &mut d.idle_pending;
+        pending.retain(|f| {
+            if self.queued.contains(&f.time) {
+                return true;
+            }
+            if !missing(f.time) {
+                return false;
+            }
+            if f.retries >= 2 {
+                // No completion to renew the allowance for the next batch.
+                d.repaint.request_repaint();
+                return false;
+            }
+            true
+        });
+        if !pending.is_empty() {
+            let now = Instant::now();
+            for f in pending
+                .iter_mut()
+                .filter(|f| !self.queued.contains(&f.time))
+            {
+                let delay = Duration::from_millis(100 << f.retries);
+                let due = *f.after.get_or_insert(now + delay);
+                if due <= now {
+                    f.retries += 1;
+                    f.after = None;
+                    return Work::Render(d.scene.clone(), f.time, 1);
+                }
+                wait = Some(wait.map_or(due - now, |left| left.min(due - now)));
+            }
+        }
+        let rest = || wait.map_or(Work::Wait, Work::Later);
+        if d.idle_allowance == 0 || pending.len() >= DEPTH {
+            return rest();
         }
         let stats = self.cache.ram.stats();
         // Frames that repeat a picture take none.
         let average = (stats.bytes - stats.aside).checked_div(stats.entries as u64);
         let bytes = average.or_else(|| self.ready.back().map(|s| s.bytes));
         let Some(bytes) = bytes.filter(|b| *b > 0) else {
-            return Work::Wait;
+            return rest();
         };
         let capacity = self.cache.ram.capacity() / bytes;
         // Check long runs of already-cached frames in batches. The UI shares
         // this lock to post immediate requests, which always take precedence.
-        let (mut index, mut allowance) = (d.idle_index, d.idle_allowance);
-        let mut work = Work::CheckMore;
         for _ in 0..64 {
-            let frame = Some(index).filter(|i| (*i as u64) < capacity);
-            let Some(frame) = frame.and_then(|i| plan.frame(i)) else {
-                work = Work::Wait;
-                break;
+            let index = d.idle_index;
+            let Some(frame) = plan.frame(index).filter(|_| (index as u64) < capacity) else {
+                return rest();
             };
-            index += 1;
             let time = d.rate.frame_to_time(frame);
-            if needed(time, false) {
-                allowance -= 1;
-                work = Work::Render(d.scene.clone(), time, 1);
-                break;
+            d.idle_index += 1;
+            if missing(time) {
+                pending.push(IdleFrame {
+                    time,
+                    retries: 0,
+                    after: None,
+                });
+                if !self.queued.contains(&time) {
+                    d.idle_allowance -= 1;
+                    return Work::Render(d.scene.clone(), time, 1);
+                }
+                if pending.len() >= DEPTH {
+                    return rest();
+                }
             }
         }
-        if let Some(d) = &mut self.demand {
-            (d.idle_index, d.idle_allowance) = (index, allowance);
-        }
-        work
+        Work::CheckMore
     }
 }
 
@@ -1398,6 +1451,7 @@ impl PlaybackPreview {
             if changed {
                 d.idle = plan;
                 d.idle_index = 0;
+                d.idle_pending.clear();
             }
             let resume = plan.is_some() && d.idle_allowance == 0;
             d.idle_allowance = if plan.is_some() { DEPTH } else { 0 };
@@ -2002,6 +2056,8 @@ impl PlaybackPreview {
             });
             let d = state.demand.as_mut().expect("just looked at");
             d.scene = scene;
+            d.idle_pending.clear();
+            d.idle_index = 0;
             // RAM has frames now that are to be drawn again.
             (d.fill_index, d.passed, d.settled) = (0, None, false);
             self.shared.changed.notify_all();
@@ -2039,6 +2095,7 @@ impl PlaybackPreview {
                 present_on_submit,
                 idle: None,
                 idle_index: 0,
+                idle_pending: Vec::new(),
                 idle_allowance: 0,
                 range,
                 looping,
@@ -2167,6 +2224,7 @@ impl PlaybackPreview {
                 // new epoch. Completed frames inside the new horizon are reusable.
                 d.idle = None;
                 d.idle_index = 0;
+                d.idle_pending.clear();
                 if scrubbed && !dragging_time {
                     state.epoch += 1;
                 } else {
@@ -2781,8 +2839,11 @@ fn render_worker(
                 Box::new(move |frame| {
                     let Some((target, rect, pixels)) = frame else {
                         // Unreadable: render it after all.
-                        shared.state.lock().unwrap().queued.retain(|t| *t != time);
-                        shared.changed.notify_all();
+                        let mut state = shared.state.lock().unwrap();
+                        if state.epoch == epoch {
+                            state.queued.retain(|t| *t != time);
+                            shared.changed.notify_all();
+                        }
                         return;
                     };
                     spares.lock().unwrap().follow(&target);
