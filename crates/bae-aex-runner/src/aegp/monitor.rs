@@ -23,7 +23,7 @@ struct Listener {
 
 thread_local! {
     static STARTING: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
-    static ALL: RefCell<Rc<Vec<Listener>>> = RefCell::default();
+    static ALL: RefCell<Rc<[Listener]>> = RefCell::default();
     static BATCH: RefCell<Option<Arc<QueueEvent>>> = const { RefCell::new(None) };
     static FRAME: std::cell::Cell<Option<(Id,Id,usize)>> = const {std::cell::Cell::new(None)};
 }
@@ -54,11 +54,13 @@ unsafe extern "C" fn register(plugin: ae::AEGP_PluginID, data: Ref, hooks: *cons
         if all.iter().any(|l| (l.plugin, l.data) == (plugin, data)) {
             return bad();
         }
-        Rc::make_mut(all).push(Listener {
+        // Change the snapshot only on registration or removal, never per frame.
+        let listener = Listener {
             plugin,
             data,
             hooks,
-        });
+        };
+        *all = all.iter().copied().chain([listener]).collect();
         ok()
     })
 }
@@ -71,7 +73,7 @@ unsafe extern "C" fn remove(plugin: ae::AEGP_PluginID, data: Ref) -> E {
         else {
             return bad();
         };
-        Rc::make_mut(all).remove(i);
+        *all = all[..i].iter().chain(&all[i + 1..]).copied().collect();
         ok()
     })
 }
