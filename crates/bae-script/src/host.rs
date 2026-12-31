@@ -13,11 +13,70 @@ use bae_interop_ae::mapping::Conv;
 use bae_model::effect::param_attr;
 use bae_model::layer_styles;
 use bae_model::{AttrSpec, Change, PrimPath, PrimType, PrimView, Stage, Time, Transaction, Value};
+use bae_motion::keys::KeyRef;
 use bae_motion::query;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value as Json, json};
 
 use crate::convert::{from_js, to_js, zero_of};
 use crate::{ScriptEnv, ScriptReport};
+
+type KeyTimes = FxHashMap<PrimPath, FxHashMap<String, FxHashSet<Time>>>;
+
+/// Keep the timeline order for selection lists and writeback. Property and key
+/// reads share a lazy index. Only membership is cached: the script can remove
+/// or recreate a keyframe without changing the selection.
+#[derive(Default)]
+pub(crate) struct SelectedKeys {
+    ordered: Vec<KeyRef>,
+    index: std::cell::OnceCell<KeyTimes>,
+}
+
+impl From<Vec<KeyRef>> for SelectedKeys {
+    fn from(ordered: Vec<KeyRef>) -> Self {
+        Self {
+            ordered,
+            index: Default::default(),
+        }
+    }
+}
+
+impl SelectedKeys {
+    pub fn into_ordered(self) -> Vec<KeyRef> {
+        self.ordered
+    }
+
+    fn times(&self, path: &PrimPath, attr: &str) -> Option<&FxHashSet<Time>> {
+        if self.ordered.is_empty() {
+            return None;
+        }
+        let by_path = self.index.get_or_init(|| {
+            let mut rows = KeyTimes::default();
+            for key in &self.ordered {
+                rows.entry(key.path.clone())
+                    .or_default()
+                    .entry(key.attr.clone())
+                    .or_default()
+                    .insert(key.time);
+            }
+            rows
+        });
+        by_path.get(path)?.get(attr)
+    }
+
+    fn retain(&mut self, keep: impl FnMut(&KeyRef) -> bool) {
+        let old = self.ordered.len();
+        self.ordered.retain(keep);
+        if self.ordered.len() != old {
+            self.index.take();
+        }
+    }
+
+    fn push(&mut self, key: KeyRef) {
+        self.index.take();
+        self.ordered.push(key);
+    }
+}
 
 /// State of one run, reachable from the host function.
 pub(crate) struct RunState<'a, 'e, 't> {
@@ -45,7 +104,7 @@ pub(crate) struct RunState<'a, 'e, 't> {
     pub selected_groups: Vec<PrimPath>,
     /// Items selected in the Project panel.
     pub selected_items: Vec<PrimPath>,
-    pub selected_keys: Vec<bae_motion::keys::KeyRef>,
+    pub selected_keys: SelectedKeys,
     /// The run changed the selection: the view gets it when the run ends.
     pub selection_changed: bool,
     /// The installed effects (`app.effects`), those of plug-ins still to be read included.
@@ -1076,9 +1135,9 @@ impl RunState<'_, '_, '_> {
             }
             of
         };
+        let times = self.selected_keys.times(path, attr);
         crate::lists::some(&all, asked, |(t, k)| {
-            let selected = (self.selected_keys.iter())
-                .any(|key| key.path == *path && key.attr == attr && key.time == **t);
+            let selected = times.is_some_and(|times| times.contains(*t));
             let f = k.flags;
             json!({
                 "selected": selected,
@@ -1112,7 +1171,12 @@ impl RunState<'_, '_, '_> {
         let selected = self
             .selected_props
             .iter()
-            .any(|(p, a)| p == path && a == attr);
+            .any(|(p, a)| p == path && a == attr)
+            || spec.is_some_and(|s| {
+                self.selected_keys
+                    .times(path, attr)
+                    .is_some_and(|times| times.iter().any(|time| s.keyframes.contains_key(time)))
+            });
         // (A place is one without a keyframe, too.)
         let place = bae_anim::schema::is_place(attr) && spec.is_none_or(|s| !s.is_animated());
         let spatial = place
@@ -1621,7 +1685,12 @@ impl RunState<'_, '_, '_> {
         self.selected_groups.iter_mut().for_each(go);
         self.selected_items.iter_mut().for_each(go);
         (self.selected_props.iter_mut()).for_each(|(p, _)| go(p));
-        (self.selected_keys.iter_mut()).for_each(|k| go(&mut k.path));
+        for key in &mut self.selected_keys.ordered {
+            if let Some(now) = key.path.reparent(from, to) {
+                key.path = now;
+                self.selected_keys.index.take();
+            }
+        }
     }
 
     /// The selected layers still there; `comp`: only its.
@@ -1635,6 +1704,40 @@ impl RunState<'_, '_, '_> {
             })
             .cloned()
             .collect()
+    }
+
+    /// The timeline and graph keep explicit rows and selected keys separately.
+    /// Only join them for a read: writing this union back after e.g. a project
+    /// item selection would leave rows selected after the last key is toggled off.
+    fn context_selection(&self) -> crate::ScriptSelection {
+        let mut rows = crate::ScriptSelection {
+            layers: self.selection(None),
+            props: self.selected_props.clone(),
+            ..Default::default()
+        };
+        if self.selected_keys.ordered.is_empty() {
+            return rows;
+        }
+        let mut layers: FxHashSet<_> = rows.layers.iter().cloned().collect();
+        let explicit: FxHashSet<_> = self.selected_props.iter().map(|(p, a)| (p, a)).collect();
+        let mut seen = FxHashSet::default();
+        for key in &self.selected_keys.ordered {
+            let prop = (&key.path, &key.attr);
+            if !seen.contains(&prop)
+                && query::attr_spec(self.stage(), &key.path, &key.attr)
+                    .is_some_and(|s| s.keyframes.contains_key(&key.time))
+                && let Some(layer) = query::owning_layer(self.stage(), &key.path)
+            {
+                seen.insert(prop);
+                if !explicit.contains(&prop) {
+                    rows.props.push((key.path.clone(), key.attr.clone()));
+                }
+                if layers.insert(layer.clone()) {
+                    rows.layers.push(layer);
+                }
+            }
+        }
+        rows
     }
 
     /// The comp `app.project.activeItem` returns.
@@ -2164,17 +2267,20 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             os => os,
         })),
         "locale" => Ok(json!(s.application.map_or("en_US", |app| app.locale()))),
-        "context" => Ok(json!({
-            "activeComp": s.active_comp().map(PrimPath::as_str),
-            "selected": s.selection(None).iter().map(PrimPath::as_str).collect::<Vec<_>>(),
-            "selectedProps": s.selected_props.iter().map(|(p, a)| json!([p, a])).collect::<Vec<_>>(),
-            "selectedGroups": s.selected_groups.iter().map(PrimPath::as_str).collect::<Vec<_>>(),
-            "selectedItems": s.selected_items.iter().filter(|i| s.stage().has_prim(i)).map(PrimPath::as_str).collect::<Vec<_>>(),
-            "version": env!("CARGO_PKG_VERSION"),
-            "file": s.file,
-            "changed": !s.tx.changes().is_empty(),
-            "revision": s.stage().revision() + s.tx.changes().len() as u64,
-        })),
+        "context" => {
+            let rows = s.context_selection();
+            Ok(json!({
+                "activeComp": s.active_comp().map(PrimPath::as_str),
+                "selected": rows.layers,
+                "selectedProps": rows.props,
+                "selectedGroups": s.selected_groups.iter().map(PrimPath::as_str).collect::<Vec<_>>(),
+                "selectedItems": s.selected_items.iter().filter(|i| s.stage().has_prim(i)).map(PrimPath::as_str).collect::<Vec<_>>(),
+                "version": env!("CARGO_PKG_VERSION"),
+                "file": s.file,
+                "changed": !s.tx.changes().is_empty(),
+                "revision": s.stage().revision() + s.tx.changes().len() as u64,
+            }))
+        }
         // `$.evalFile` / `#include`: a script file's text as JavaScript
         // (JSXBIN decoded in memory).
         "scriptText" => Ok(json!(crate::engine::script_text(&string(args, "source")?)?)),
@@ -2632,7 +2738,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if s.active_comp() != Some(&comp) {
                 s.selected.clear();
                 s.selected_props.clear();
-                s.selected_keys.clear();
+                s.selected_keys = SelectedKeys::default();
             }
             s.generation += 1;
             s.opened = Some(comp);
