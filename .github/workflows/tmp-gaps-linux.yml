@@ -56,6 +56,11 @@ jobs:
           git switch --detach 9dcdde5e7e8
           old old-plain -p bae-sync --features hub --lib -- plaintext_is_limited_to_loopback
           git switch --detach "$GITHUB_SHA"
+          git switch --detach 688911954f3
+          old old-mirror -p bae-shell --lib -- server_log_survives_an_offline_restart
+          grep -q "offline edit missing after restart" "$out/old-mirror.log" || failures=1
+          git switch --detach "$GITHUB_SHA"
+          check mirror -p bae-shell --lib -- server_log_survives_an_offline_restart server_project::tests two_documents_share_a_project_through_a_hub || failures=1
           check duplex -p bae-hub --lib -- simultaneous_twenty the_header_deadline || failures=1
           check private -p bae-hub --test private -- the_hub_protects encrypted_routing publishing_a_new_secret || failures=1
           check service -p bae-hub --test hub -- the_catalog_distinguishes the_catalog_lists_more_than the_desktop_catalog_round_trips http_endpoints_and_tokens clients_converge_and_the_hub_keeps_the_project read_only_clients_see_but_cannot_edit || failures=1
