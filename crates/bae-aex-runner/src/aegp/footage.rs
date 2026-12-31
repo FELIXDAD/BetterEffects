@@ -831,3 +831,44 @@ mod tests {
         assert_eq!(at("/a/v2/shot.png", 1), None);
     }
 }
+
+#[test]
+fn footage_interpretation_reports_source_fields_and_pixel_depth() {
+    // The movie in settings.aep has 24 bits per pixel and, for the high
+    // quality example, lower fields first. A proxy may have other settings.
+    let mut script = |source: &str| {
+        if source.contains("pixelAspect") {
+            return Ok("1".to_string());
+        }
+        let picture = if source.contains("i.proxySource") {
+            "32,false,false"
+        } else {
+            "24,true,true"
+        };
+        Ok(format!(
+            r#"["movie",[],30,0,0,false,[0,0,0],1,32,32,1,false,false,{picture}]"#
+        ))
+    };
+    super::script::with_scripts(&mut script, || {
+        let item = item_handle(18771);
+        for (proxy, depth, order, motion) in [
+            (0, 24, ae::FIEL_Order_LOWER_FIRST, 1),
+            (1, 32, ae::FIEL_Order_UPPER_FIRST, 0),
+        ] {
+            // SAFETY: all fields are numeric and the out pointer is valid.
+            let mut answer: ae::AEGP_FootageInterp = unsafe { std::mem::zeroed() };
+            // SAFETY: a live item and a writable result.
+            assert_eq!(unsafe { interpretation(item, proxy, &mut answer) }, 0);
+            let got = (
+                answer.depthL,
+                answer.il.type_,
+                answer.il.order,
+                answer.motion_dB,
+            );
+            assert_eq!(
+                got,
+                (depth, ae::FIEL_Type_INTERLACED as _, order as _, motion)
+            );
+        }
+    });
+}
