@@ -424,7 +424,6 @@ fn hit_text(
     for l in comp.layers.iter() {
         if let Some(doc) = l.text.as_deref()
             && l.visible
-            && !l.switches.guide
             && !query::is_locked(stage, &l.path)
             && let Some(layout) = crate::ae_panels::character::hit_layout(doc)
         {
