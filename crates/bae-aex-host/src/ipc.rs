@@ -1800,6 +1800,12 @@ pub struct MovieSpec {
     /// Display metadata shared by both specs.
     #[serde(default)]
     pub picture: MoviePicture,
+    /// Optional RGB output code points including full-range flag.
+    #[serde(default)]
+    pub cicp: Option<[u8; 4]>,
+    /// ICC bytes for the output plug-in. Never a runner profile handle.
+    #[serde(default, with = "bae_model::base64_bytes")]
+    pub icc: Vec<u8>,
     /// Same association for the output label and the mapped pixels.
     pub alpha: MovieAlpha,
     /// None for a silent movie.

@@ -1337,6 +1337,11 @@ impl OutputModule {
             options: self.o.writer_options.clone(),
             ..Default::default()
         }));
+        export.preserve_rgb = self.preserve_rgb;
+        export.embed_profile = self.embed_profile;
+        export.output_profile.clone_from(&self.output_profile);
+        export.linear_light = self.linear_light;
+        export.tag_movie(stage, &mut settings);
         bae_render::export::writer_picture(stage, &self.comp, &mut settings);
         let reply = WriterReply::default();
         let guard = ReplyGuard {

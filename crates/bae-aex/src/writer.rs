@@ -83,6 +83,15 @@ impl Writer {
             path: s.path.clone(),
             size: [s.width, s.height],
             fps,
+            cicp: s.color.coded.then(|| {
+                [
+                    s.color.primaries.to_cicp(),
+                    s.color.transfer.to_cicp(),
+                    s.color.matrix.to_cicp(),
+                    u8::from(s.color.range == bae_media::ColorRange::Full),
+                ]
+            }),
+            icc: s.color.icc_profile.as_deref().unwrap_or_default().to_vec(),
             picture: bae_aex_host::ipc::MoviePicture {
                 aspect: Some([s.pixel_aspect.num, s.pixel_aspect.den]),
                 poster: s.writer.as_ref().map(|w| w.poster).unwrap_or_default(),
