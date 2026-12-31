@@ -28,6 +28,12 @@ pub unsafe extern "C" fn ImportMain(
                 extension: b"b3i".map(|b| b as _),
             },
         };
+        let legacy = [*b"B3L1", *b"B3L2"].map(|v| ae::AEIO_FileKind {
+            mac: ae::PFILE_FileKind {
+                type_: i32::from_be_bytes(v),
+                creator: i32::from_be_bytes(*b"BAET"),
+            },
+        });
         let calls = ae::AE_FIM_ImportCallbacks {
             refcon: basic.cast(),
             verify_cb: Some(verify_import),
@@ -36,7 +42,8 @@ pub unsafe extern "C" fn ImportMain(
         let io = s.table;
         if io.AEGP_RegisterImportFlavor.unwrap()(c"BAE Link".as_ptr(), &mut flavor) != 0
             || flavor <= 0
-            || io.AEGP_RegisterImportFlavorFileTypes.unwrap()(flavor, 0, null(), 1, &kind) != 0
+            || io.AEGP_RegisterImportFlavorFileTypes.unwrap()(flavor, 2, legacy.as_ptr(), 1, &kind)
+                != 0
             || io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 0, &calls) != 0
         {
             return BAD;

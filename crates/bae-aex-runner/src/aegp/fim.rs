@@ -293,7 +293,14 @@ mod tests {
             assert_ne!(kinds(0, 0, null(), 1, &ext), 0);
             assert_ne!(kinds(id, 0, null(), 1, null()), 0);
             let unsupported = ae::PF_Err_INVALID_CALLBACK as i32;
-            assert_eq!(kinds(id, 1, &ext, 0, null()), unsupported);
+            let classic = ae::AEIO_FileKind {
+                mac: ae::PFILE_FileKind {
+                    type_: 5,
+                    creator: 3,
+                },
+            };
+            assert_eq!(kinds(id, 1, &classic, 0, null()), 0);
+            assert_ne!(kinds(id, 257, &classic, 0, null()), 0);
             assert_eq!(kinds(id, 0, null(), 1, &ext), 0);
             let mut calls = ae::AE_FIM_ImportCallbacks {
                 refcon: null_mut(),
