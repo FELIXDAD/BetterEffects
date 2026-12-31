@@ -544,7 +544,7 @@ fn sorted_together(
 /// from `view`, with layers that pass through each other split
 /// along their intersection. Degenerate plates (zero area) are left out.
 pub fn depth_order(plates: &[Plate], view: &View) -> Vec<Fragment> {
-    let polys: Vec<Poly> = plates
+    let mut polys: Vec<Poly> = plates
         .iter()
         .enumerate()
         .filter(|(_, p)| !p.rect.is_empty() && plane_of(p).is_some())
@@ -575,6 +575,22 @@ pub fn depth_order(plates: &[Plate], view: &View) -> Vec<Fragment> {
     // (A few are sorted as fast as that is found out.)
     if polys.len() > 32 && in_one_plane(polys.iter().map(|p| &plates[p.item])) {
         return polys.into_iter().map(whole).collect();
+    }
+    if view.advanced {
+        // Which plane cuts the other affects antialiasing at their edges.
+        // Pick splitters by geometry, independently of the layer stack.
+        polys.sort_unstable_by(|a, b| {
+            a.points
+                .iter()
+                .zip(&b.points)
+                .map(|(p, q)| {
+                    p.z.total_cmp(&q.z)
+                        .then_with(|| p.x.total_cmp(&q.x))
+                        .then_with(|| p.y.total_cmp(&q.y))
+                })
+                .find(|c| !c.is_eq())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
     }
     let tree = build(polys, plates, view);
     in_order(tree, view.eye).into_iter().map(whole).collect()
@@ -718,6 +734,10 @@ fn divide(
                 back.extend(b);
             }
         }
+    }
+    if view.advanced && node.on.len() > 1 {
+        // Coplanar pieces still paint in their original stacking order.
+        node.on.sort_unstable_by_key(|p| p.item);
     }
     (node, front, back)
 }
@@ -995,6 +1015,21 @@ mod tests {
             order.iter().map(|f| f.item).collect::<Vec<_>>(),
             vec![0, 1, 2]
         );
+    }
+
+    #[test]
+    fn advanced_coplanar_layers_keep_stack_order_even_with_different_corners() {
+        let mut shifted = plate(0., 0.);
+        shifted.matrix.w_axis.x += 5.;
+        let plates = [shifted, plate(0., 0.)];
+        let order = depth_order(
+            &plates,
+            &View {
+                advanced: true,
+                ..view()
+            },
+        );
+        assert_eq!(order.iter().map(|p| p.item).collect::<Vec<_>>(), [0, 1]);
     }
 
     #[test]
