@@ -154,6 +154,27 @@ fn waiting_for_sam() -> Ui {
 }
 
 #[test]
+fn history_retention_waiting_names_start_at_the_label_and_fit_before_the_button() {
+    let mut h = waiting_for_sam();
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    let long = "Alexandra".repeat(12);
+    blocker(&h.state().doc, "laptop", &long);
+    open_menu(&mut h);
+    let short = find_text(&h, "Waiting for Sam to sync").unwrap();
+    let long = find_text(&h, &format!("Waiting for {long} to sync")).unwrap();
+    let labels = find_texts(&h, |t| t == LABEL);
+    assert!(
+        labels
+            .iter()
+            .any(|label| (label.left() - short.left()).abs() < 1.0)
+    );
+    assert!((short.left() - long.left()).abs() < 1.0);
+    let buttons = find_texts(&h, |t| t == "Stop Waiting");
+    assert_eq!(buttons.len(), 2);
+    assert!(buttons.iter().all(|button| long.right() < button.left()));
+}
+
+#[test]
 fn history_retention_needs_confirmation_and_checks_for_a_late_sync() {
     let mut h = waiting_for_sam();
     let stop = "Stop Waiting";

@@ -304,11 +304,11 @@ impl Editor {
                             let width = ui.available_width()
                                 - dialog::widest(ui, &[tr(STOP), tr("Undo")])
                                 - 52.0;
-                            ui.add_sized(
-                                [width, dialog::CONTROL_H],
-                                egui::Label::new(waiting).truncate(),
-                            )
-                            .on_hover_text(format!("{name}\n{id}"));
+                            ui.allocate_ui(egui::vec2(width, dialog::CONTROL_H), |ui| {
+                                ui.set_width(width);
+                                ui.add(egui::Label::new(waiting).truncate())
+                                    .on_hover_text(format!("{name}\n{id}"));
+                            });
                             if dialog::pill(ui, tr(label), false, writable).clicked() {
                                 if pending {
                                     self.release.retain(|pair| pair != client);
