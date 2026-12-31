@@ -68,8 +68,11 @@ def run(exe, out, portable, blocked):
             bae.shot(f"open-{n}")
             actual = opened.read_text()
             assert actual == str(n), f"expected opening {n}, got {actual}"
-            case.closes("WM_CLOSE", lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))
-            assert not case.page(), "panel stayed open"
+            # Use the floating frame's own close button. The 0.2.14 main
+            # window interprets WM_CLOSE as quitting the whole application.
+            _, top, right, _ = box
+            case.mouse.hand.click((right - 10 * bae.scale(), top - 42 * bae.scale()))
+            assert until(lambda: not case.page(), 15, "closed page")
             assert bae.process.poll() is None
             bae.shot(f"closed-{n}")
             print(f"Opened, read and closed panel {n} at {box}")
