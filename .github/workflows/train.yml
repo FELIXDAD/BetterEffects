@@ -1,0 +1,98 @@
+---
+name: Check each visible row in the candidate dialogs
+'on':
+  push:
+    branches:
+    - tmp/train-seal014-1f
+env:
+  BAE_BUILD_SHA: e5a555602c5fe70ef42854b7cbd6cbc69ed3d7b0
+  PYTHONUTF8: '1'
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  walk:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - lane: bar
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--menus bar"
+        - lane: dialogs-win
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--dialogs"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 55
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: package
+        run-id: 52890227790
+        github-token: "${{ github.token }}"
+      if: runner.os == 'macOS'
+    - if: runner.os == 'Windows'
+      uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        run-id: 52885870127
+        github-token: "${{ github.token }}"
+        path: package
+    - name: Match the actual local packages
+      run: |-
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        if [ "$RUNNER_OS" = macOS ]; then
+          echo '903452d3f80fce93ff177efda17d147eac4c62bc1c0361baea6eb3daf54bd474  package/BAE-0.2.14-aarch64-macos.dmg' | shasum -a 256 --check -
+        else
+          test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+          echo 'e49ea06c916163748007ca3770ce0e61cf6cd33abe9e18cc3349aef0183d8bcc  package/target/dist/BAE-0.2.14-x86_64-windows.zip' | sha256sum --check -
+        fi
+      id: packages
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        python -m pip install --quiet comtypes
+    - name: Walk
+      env:
+        BAE_GPU_VALIDATION: "${{ runner.os == 'Windows' && '0' || '' }}"
+      timeout-minutes: 37
+      run: |
+        python -m pip install --quiet pillow
+        export SEAL_REV="${BAE_BUILD_SHA:-$(git rev-parse HEAD^)}"
+        python -u tools/windows/seal_package.py package results/${{ matrix.lane }} ${{ matrix.args }}
+      if: "!cancelled() && steps.packages.outcome == 'success'"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: evidence-${{ matrix.lane }}
+        path: |
+          results/${{ matrix.lane }}/result.md
+          results/${{ matrix.lane }}/*/*.png
+          results/${{ matrix.lane }}/*/step.json
+          results/${{ matrix.lane }}/*/*readback.json
+          results/${{ matrix.lane }}/*/walk.log
+          results/${{ matrix.lane }}/menus.md
+          results/${{ matrix.lane }}/*/menus.jsonl
+          results/${{ matrix.lane }}/*/lines.md
+          results/${{ matrix.lane }}/dialogs.md
+          results/${{ matrix.lane }}/*/dialogs.jsonl
+        if-no-files-found: error
+        retention-days: 1
+    permissions:
+      contents: read
+      actions: read
