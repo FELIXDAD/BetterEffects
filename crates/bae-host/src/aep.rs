@@ -2134,9 +2134,10 @@ mod tests {
             let mut set: Attrs = Vec::new();
             for p in &def.params {
                 // BAE's own menus of a layer parameter (Source, Masks …) and
-                // switches have no place in AE; Puppet's Expansion and Density
-                // are each mesh's.
-                if p.id >= 1000 || def.match_name == "ADBE FreePin3" && matches!(p.id, 4 | 5) {
+                // switches have no place in AE. Puppet stores Expansion, Density
+                // and Triangles on each mesh. This fixture has no pins or meshes.
+                // The mesh round trip is covered by puppet_effects_go_back_to_ae.
+                if p.id >= 1000 || def.match_name == "ADBE FreePin3" && matches!(p.id, 4 | 5 | 8) {
                     continue;
                 }
                 let default = p.default.as_ref().and_then(number).unwrap_or(0.0);
