@@ -37,6 +37,7 @@ mod project_drops;
 mod project_list;
 mod project_rows;
 mod says_why;
+mod toolbar;
 mod track_survey;
 mod unprecompose;
 mod unread_sounds;
