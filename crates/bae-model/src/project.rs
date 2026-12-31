@@ -631,6 +631,69 @@ pub fn sublayer_file(id: &SublayerId) -> String {
     format!("{SUBLAYERS}/{}.{SUBLAYER_EXT}", id.as_str())
 }
 
+// Remove Grain once exposed AE's fractional Clean Solid Areas as a checkbox.
+// Keep both ends of a saved switch and the steps between its keyframes.
+fn restore_grain_amounts(stage: &mut Stage) {
+    use crate::{AuthorId, Interpolation, Op, PrimType, Value};
+
+    let attr = "param:0063";
+    let mut fixes = Vec::new();
+    for layer in stage.sublayers() {
+        for path in layer.paths_with(attr) {
+            let Some(spec) = layer.attr(path, attr) else {
+                continue;
+            };
+            if !matches!(spec.value, Some(Value::Bool(_)))
+                && !spec
+                    .keyframes
+                    .values()
+                    .any(|k| matches!(k.value, Value::Bool(_)))
+            {
+                continue;
+            }
+            let Some(prim) = stage.prim(path) else {
+                continue;
+            };
+            if !prim.is_a(&PrimType::EFFECT)
+                || prim.value("match_name").and_then(Value::as_str) != Some("VISINF Grain Removal")
+            {
+                continue;
+            }
+            let mut spec = spec.clone();
+            let amount = |b: bool| Value::Float(f64::from(u8::from(b)));
+            if let Some(Value::Bool(b)) = spec.value {
+                spec.value = Some(amount(b));
+            }
+            for k in spec.keyframes.values_mut() {
+                if let Value::Bool(b) = k.value {
+                    k.value = amount(b);
+                    k.interp_out = Interpolation::Hold;
+                }
+            }
+            fixes.push((
+                layer.id().clone(),
+                Op::SetAttr {
+                    path: path.clone(),
+                    attr: attr.into(),
+                    spec: Some(spec),
+                },
+            ));
+        }
+    }
+    if !fixes.is_empty()
+        && let Err(error) =
+            stage.transact(&AuthorId::system(), "Restore Remove Grain amounts", |tx| {
+                tx.allow_locked(|tx| {
+                    fixes
+                        .into_iter()
+                        .try_for_each(|(layer, op)| tx.apply_to(&layer, op))
+                })
+            })
+    {
+        tracing::warn!("Restoring Remove Grain amounts: {error}");
+    }
+}
+
 // Older BAE projects stored distance from white. Only the exact static
 // white/zero pair is unambiguous enough to repair. AE imports do not pass
 // through the native project reader. Nothing is written to disk until Save.
@@ -754,6 +817,7 @@ fn open_inner(
         skipped,
         unfinished,
     };
+    restore_grain_amounts(&mut project.stage);
     restore_white_mattes(&mut project.stage);
     if options.load_references && chain.len() < MAX_PROJECT_DEPTH {
         chain.push(fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));

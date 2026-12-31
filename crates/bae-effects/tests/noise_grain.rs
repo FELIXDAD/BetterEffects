@@ -754,3 +754,44 @@ fn ae_generator_turbulent_dodge_preserves_translucent_black() {
     );
     assert_eq!(out.get(8, 8), [0., 0., 0., 0.5]);
 }
+
+#[test]
+fn grain_amount_interpolates_between_the_original_switch_values() {
+    let fx = builtin("VISINF Grain Removal");
+    let p = fx.def().param(63).unwrap();
+    assert!(matches!(
+        p.kind,
+        ParamKind::Slider {
+            valid_min: 0.,
+            valid_max: 1.,
+            precision: 3,
+            integer: false,
+            ..
+        }
+    ));
+    assert_eq!(p.default, Some(Value::Float(0.)));
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(12, 12);
+    let input = Pixels::new(rect, |x, y| {
+        let red = if (x + y) % 2 == 0 { 0.25 } else { 0.75 };
+        [red, 0.5, 0.125, 1.]
+    });
+    let render = |v| {
+        run(
+            &gpu,
+            F16,
+            fx,
+            vec![(62, Value::Float(0.)), (63, v)],
+            &input,
+            rect,
+            1.,
+        )
+    };
+    let low = render(Value::Float(0.));
+    let high = render(Value::Float(1.));
+    assert_eq!(low.data, render(Value::Bool(false)).data);
+    assert_eq!(high.data, render(Value::Bool(true)).data);
+    let mid = render(Value::Float(0.5));
+    assert_ne!(low.data, mid.data);
+    assert_ne!(high.data, mid.data);
+}
