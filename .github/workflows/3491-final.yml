@@ -45,7 +45,8 @@ jobs:
         run: |
           set -euxo pipefail
           git restore -- crates apps
-          cargo test --locked -p bae-media --lib -- memory::tests --test-threads=1 |& tee results/pressure.txt
+          sed -i '/let count = cuts.len();/a\        eprintln!("pressure cuts on ticks {cuts:?}");' crates/bae-media/src/memory.rs
+          cargo test --locked -p bae-media --lib -- memory::tests --test-threads=1 --nocapture |& tee results/pressure.txt
           cargo test --locked -p bae-plugin --lib -- same_shader_with_different_manifest_settings |& tee results/decl.txt
           f=crates/bae-ui-motion/src/playback.rs
           cat .github/copy_worker.rs >> "$f"
