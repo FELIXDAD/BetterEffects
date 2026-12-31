@@ -2,6 +2,18 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn startup_choices_can_be_reopened_after_the_notice_is_gone() {
+    let folders = PAGES.iter().find(|p| p.id == "folders").unwrap();
+    assert!(
+        folders
+            .items
+            .iter()
+            .any(|i| matches!(i, schema::Item::Button("folders.failures", _))),
+        "no way to re-enable a disabled plug-in"
+    );
+}
+
+#[test]
 fn pages_in_ae_order() {
     let titles: Vec<_> = PAGES.iter().map(|p| p.title).collect();
     assert_eq!(

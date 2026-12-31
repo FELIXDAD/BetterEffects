@@ -1,6 +1,4 @@
-//! Plug-ins that could not be loaded: one short line in the corner however
-//! many they are, whose link opens a box with which ones and why. Preferences has
-//! them all with the same reasons (`crate::folders`).
+//! Startup choices for AE plug-ins, and diagnostics for other plug-in failures.
 
 use bae_aex::catalog::NotLoaded;
 use bae_plugin::{Notice, NoticeKind};
@@ -63,13 +61,17 @@ impl PluginFailures {
 
     /// The line for all of them, and its link.
     pub fn notice(&self) -> (String, NoticeAction) {
-        let text = match self.0.len() {
+        Self::line(self.0.len(), SHOW)
+    }
+
+    pub fn line(count: usize, action: &str) -> (String, NoticeAction) {
+        let text = match count {
             1 => tr(ONE).to_owned(),
             n => tr(MANY).replace("{n}", &n.to_string()),
         };
         let action = NoticeAction {
             label: tr(DETAILS).to_owned(),
-            invocation: Invocation::new(SHOW),
+            invocation: Invocation::new(action),
         };
         (text, action)
     }
@@ -90,6 +92,106 @@ impl PluginFailures {
         }
         Some(Alert::ok(AlertKind::Warning, text))
     }
+}
+
+pub const MANAGE: &str = "folders.failures";
+
+pub struct Choices {
+    source: std::sync::Arc<bae_aex::startup::Startup>,
+    rows: Vec<bae_aex::startup::Failure>,
+    error: Option<String>,
+}
+
+impl Choices {
+    pub fn new(source: &std::sync::Arc<bae_aex::startup::Startup>) -> Self {
+        Self {
+            source: source.clone(),
+            rows: source.rows(),
+            error: None,
+        }
+    }
+
+    /// The close button, Escape and OK all remember the current checkmarks.
+    pub fn show(&mut self, ctx: &egui::Context) -> bool {
+        use bae_ui::dialog;
+        let id = egui::Id::new(MANAGE);
+        let done = dialog::window(ctx, id, tr("Plug-in Startup"), |ui| {
+            ui.set_width(528.0);
+            if self.rows.is_empty() {
+                ui.label(tr("No plug-ins failed to start."));
+            } else {
+                ui.horizontal(|ui| {
+                    for (label, enabled) in [("Disable All", false), ("Enable All", true)] {
+                        if dialog::button(ui, tr(label), 112.0).clicked() {
+                            for row in &mut self.rows {
+                                row.enabled = enabled;
+                            }
+                        }
+                    }
+                });
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height(330.0)
+                    .show(ui, |ui| {
+                        for row in &mut self.rows {
+                            ui.horizontal(|ui| show_row(ui, row));
+                        }
+                    });
+            }
+            if let Some(error) = &self.error {
+                ui.label(error);
+            }
+            ui.add_space(8.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 26.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| dialog::pill(ui, tr("OK"), true, true).clicked(),
+            )
+            .inner
+                || dialog::keys(ctx, true) != dialog::Outcome::None
+        });
+        if !done.unwrap_or_else(|| dialog::closed_by_title_bar(ctx, id)) {
+            return false;
+        }
+        if !self.rows.is_empty()
+            && let Err(e) = self.source.save(&self.rows)
+        {
+            self.error = Some(
+                tr("Could not save plug-in choices. {error}").replace("{error}", &e.to_string()),
+            );
+            return false;
+        }
+        true
+    }
+}
+
+fn show_row(ui: &mut egui::Ui, row: &mut bae_aex::startup::Failure) {
+    let name = row.path.file_name().unwrap_or_default().to_string_lossy();
+    let detail = reason(&row.why);
+    let brief = if row.asked {
+        tr("It showed its own message.")
+    } else {
+        detail
+            .split_once(". ")
+            .map_or(detail.as_str(), |(why, _)| why)
+            .split('。')
+            .next()
+            .unwrap_or_default()
+    };
+    let hint = tr("Unchecked plug-ins stay off until their files change or you enable them here.");
+    bae_ui::widgets::checkbox_named(ui, &mut row.enabled, "", &name, 0.0).on_hover_text(hint);
+    let label = egui::Label::new(name.as_ref())
+        .truncate()
+        .sense(egui::Sense::click());
+    if ui
+        .add_sized([185.0, 22.0], label)
+        .on_hover_text(row.path.display().to_string())
+        .clicked()
+    {
+        row.enabled = !row.enabled;
+    }
+    ui.add(egui::Label::new(brief).truncate())
+        .on_hover_text(detail.as_str());
 }
 
 /// Why, in the user's language where BAE knows the cause; otherwise what the

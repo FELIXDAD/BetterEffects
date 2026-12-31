@@ -439,6 +439,7 @@ impl Drop for SaveOnExit {
 /// What the searches found.
 #[derive(Clone, Default)]
 pub struct Known {
+    pub(crate) startup: Option<Arc<crate::startup::Startup>>,
     /// The effects registered: which file each is from, and the file as it was then.
     effects: Arc<Mutex<BTreeMap<String, Source>>>,
     /// What was found and is not used, by the last search.
@@ -449,6 +450,33 @@ pub struct Known {
 type Source = (PathBuf, u32, (u64, u64));
 
 impl Known {
+    pub(crate) fn with_startup(startup: Arc<crate::startup::Startup>) -> Self {
+        Self {
+            startup: Some(startup),
+            ..Self::default()
+        }
+    }
+
+    fn scan(&self, folders: &[PathBuf]) -> Found {
+        let Some(startup) = &self.startup else {
+            return scan(folders);
+        };
+        startup.begin();
+        bae_aex_host::scan::scan_if(folders, |path| startup.enabled(path))
+    }
+
+    fn failure(&self, unused: Unused, notices: &Notices, detail: Option<String>) {
+        if let Some(startup) = &self.startup {
+            startup.failed(&unused.path, &unused.why);
+        } else if let Some(detail) = detail {
+            notices.post(Notice {
+                detail,
+                ..unused.notice()
+            });
+        }
+        self.unused.lock().push(unused);
+    }
+
     fn source(of: &Installed) -> Source {
         (of.path.clone(), of.effect, stamp(&of.path))
     }
@@ -517,7 +545,7 @@ pub(crate) fn search_again(
         notices,
         runner_exe,
         cache_file,
-        scan(folders),
+        known.scan(folders),
         registering,
         describe,
         known,
@@ -578,7 +606,7 @@ pub(crate) fn register_first(
         notices,
         runner_exe,
         cache_file,
-        scan(folders),
+        known.scan(folders),
         registering,
         describe,
         known,
@@ -743,10 +771,8 @@ fn register_known(
                     why,
                     effects: Vec::new(),
                 };
-                if new {
-                    notices.post(unused.notice());
-                }
-                known.unused.lock().push(unused);
+                let detail = new.then(|| unused.why.clone());
+                known.failure(unused, notices, detail);
             }
         }
     }
@@ -1143,13 +1169,7 @@ impl Scan {
             why,
             effects: lacking,
         };
-        if let Some(detail) = not_loaded {
-            self.notices.post(Notice {
-                detail,
-                ..unused.notice()
-            });
-        }
-        self.known.unused.lock().push(unused);
+        self.known.failure(unused, &self.notices, not_loaded);
         false
     }
 
