@@ -819,7 +819,12 @@ fn every_english_ui_string_has_chinese() {
     // The language is process-global, so check the table instead of switching it.
     let zh = crate::i18n::all();
     for (_, en) in crate::actions::ACTIONS {
-        assert!(zh.iter().any(|(e, _)| e == en), "missing zh for {en}");
+        assert!(
+            zh.iter()
+                .chain(crate::catalog::menu_zh())
+                .any(|(e, _)| e == en),
+            "missing zh for {en}"
+        );
     }
     assert!(zh.contains(&("Easy Ease", "缓动")));
     let mut seen = std::collections::HashSet::new();

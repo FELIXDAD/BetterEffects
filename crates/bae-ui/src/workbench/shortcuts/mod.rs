@@ -651,7 +651,7 @@ impl Workbench {
         // dialog's (Cancel / OK) otherwise.
         let mut outcome = self.shortcut_keys(ctx, s);
         block_background(ctx, id);
-        let screen = ctx.content_rect();
+        let screen = crate::dialog::work_area(ctx);
         let size = vec2(
             AE_SIZE.x.min(screen.width() - 24.0),
             AE_SIZE.y.min(screen.height() - 24.0),
@@ -674,6 +674,7 @@ impl Workbench {
             .fade_in(false)
             .fade_out(false)
             .resizable(true)
+            .constrain_to(screen)
             .default_size(size)
             .min_size([560.0, 360.0])
             .pivot(Align2::CENTER_CENTER)
