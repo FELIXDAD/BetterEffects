@@ -315,6 +315,15 @@ fn measured_writer() -> (PathBuf, MediaEncoders, EncodeSettings) {
 fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
     let (folder, set, mut s) = measured_writer();
     fs::write(folder.join("audio-test-mode"), "timing").unwrap();
+    s.color = bae_media::ColorInfo::from_cicp(1, 13, 0, true);
+    s.color.icc_profile = Some(
+        bae_model::icc::rgb_profile(
+            "Test",
+            [[0.4, 0.2, 0.1], [0.3, 0.7, 0.1], [0.2, 0.1, 0.7]],
+            &[],
+        )
+        .into(),
+    );
     s.start_number = 37;
     s.pixel_aspect = bae_media::PixelAspect { num: 4, den: 3 };
     s.frame_rate = FrameRate::FPS_23_976;
@@ -353,6 +362,10 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
     assert!(
         log.lines()
             .any(|l| l.contains("PictureReadback") && l.ends_with("\tmatch")),
+        "{log}"
+    );
+    assert!(
+        log.contains("icc=1 rgb=1 cicp=1/13/0/1 valid=1 errors=0,0,0,0,0"),
         "{log}"
     );
     for stage in ["changed", "start"] {

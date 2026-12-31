@@ -233,6 +233,43 @@ fn mode() -> Option<String> {
     .then(|| value.to_owned())
 }
 
+unsafe fn output_color(data: Basic, io: &Output, spec: Out) -> Option<()> {
+    // SAFETY: all results are local. Dispose each returned profile exactly
+    // once using the same host's Color Settings suite.
+    unsafe {
+        let cs = acquire::<ae::AEGP_ColorSettingsSuite6>(
+            &*(*data).pica_basicP,
+            c"PF Color Settings Suite",
+            7,
+        )?;
+        let dispose = cs.table.AEGP_DisposeColorProfile?;
+        let (mut embed, mut valid, mut rgb) = (0, 0, 0);
+        let (mut p, mut t, mut m, mut full) = (-1, -1, -1, -1);
+        let mut profile = null_mut();
+        let c = io.AEGP_GetOutSpecColorSpaceAsCICPIfCompatible?(
+            spec, &mut p, &mut t, &mut m, &mut full, &mut valid,
+        );
+        let e = io.AEGP_GetOutSpecShouldEmbedICCProfile?(spec, &mut embed);
+        let n = io.AEGP_GetNewOutSpecColorProfile?((*data).aegp_plug_id, spec, &mut profile);
+        let (r, d) = if n == 0 && !profile.is_null() {
+            let r = cs
+                .table
+                .AEGP_IsRGBColorProfile
+                .map_or(BAD, |query| query(profile, &mut rgb));
+            (r, dispose(profile))
+        } else {
+            (-1, -1)
+        };
+        event(
+            "OutputColor",
+            &format!(
+                "icc={embed} rgb={rgb} cicp={p}/{t}/{m}/{full} valid={valid} errors={c},{e},{n},{r},{d}"
+            ),
+        );
+    }
+    Some(())
+}
+
 unsafe fn picture(io: &Output, spec: Out) -> Option<()> {
     // SAFETY: all writable records live for the callback. Only our private
     // test host is asked to change them, and we restore the initial values.
@@ -731,6 +768,7 @@ unsafe extern "C" fn start(data: Basic, spec: Out, flags: i32) -> i32 {
                         "different"
                     },
                 );
+                let _ = output_color(data, io, spec);
                 let same = revisions(data, spec, mem, &path).is_some();
                 event("OutRevisions", if same { "match" } else { "different" });
             }
