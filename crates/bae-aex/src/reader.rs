@@ -335,7 +335,7 @@ impl MediaSource for Movie {
         } else {
             AlphaMode::Opaque
         };
-        FramePasses::get(ctx).from_movie(
+        FramePasses::get(ctx).import_movie(
             ctx,
             &mut encoder,
             buffers.frames.target(),
@@ -478,7 +478,7 @@ mod tests {
             let reference = gpu.read_back(&frame).unwrap();
             frame.texture = gpu.create_frame_texture(3, 1).unwrap();
             let mut encoder = ctx.device().create_command_encoder(&Default::default());
-            FramePasses::get(&ctx).from_movie(
+            FramePasses::get(&ctx).import_movie(
                 &ctx,
                 &mut encoder,
                 &src,

@@ -453,7 +453,7 @@ impl FramePasses {
         self.import(gpu, encoder, src, offset, size, depth, dst, origin, [0; 3]);
     }
 
-    pub(super) fn from_movie(
+    pub(super) fn import_movie(
         &self,
         gpu: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
