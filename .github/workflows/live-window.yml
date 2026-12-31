@@ -1,0 +1,76 @@
+name: Updated graph preview and timeline drags
+on:
+  push:
+    branches: ['tmp/feedback-live-window*']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      PYTHONUTF8: '1'
+      BAE_GPU_VALIDATION: '0'
+      BAE_AEX_ONLY_PLUGIN_PATH: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 28
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install -q comtypes pillow numpy mss==10.1.0
+          "PHYSICAL=$((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Retention before and after the change
+        run: |
+          set -euxo pipefail
+          for commit in 476c34c25f8 cfbda103171; do
+            git restore --source="$commit" -- crates
+            touch crates/bae-ui-motion/src/playback.rs
+            cargo xtask size --no-breakdown |& tee -a sizes.txt
+            echo "$commit $(wc -c < target/release/bae.exe)" | tee -a sizes.txt
+            python -u tools/windows/hold_copy.py target/release/bae.exe "$commit" | tee -a measure.txt || echo "incomplete playback for $commit"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: space-copy
+          path: |
+            results/*/bae.txt
+            results/*/lap.json
+            results/*/*.png
+            measure.txt
+            sizes.txt
+          retention-days: 2
+      - name: Graph handles and Live Update
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          git restore -- crates
+          touch crates/bae-ui-motion/src/graph.rs
+          cargo xtask size --no-breakdown |& tee -a sizes.txt
+          echo "$GITHUB_SHA $(wc -c < target/release/bae.exe)" | tee -a sizes.txt
+          python -u tools/windows/graph_drag.py target/release/bae.exe | tee check.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: graph-drag
+          path: |
+            results/*/*.png
+            results/*/bae.txt
+            results/*/*.json
+            results/*/*.csv
+            check.txt
+            sizes.txt
+          retention-days: 2

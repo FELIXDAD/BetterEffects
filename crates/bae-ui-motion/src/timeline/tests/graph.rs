@@ -938,3 +938,37 @@ fn a_point_of_the_speed_graph_dragged_up_changes_the_speed_of_its_side() {
 }
 
 mod linked;
+
+#[test]
+fn live_update_off_defers_graph_and_timeline_keys_until_release() {
+    for graph in [true, false] {
+        let mut h = H::new();
+        h.keys(ROT, &[(0.0, float(0.0)), (1.0, float(90.0))]);
+        let k = h.key(ROT, 1.);
+        h.session().lock().selected_keys = vec![k.clone()];
+        let mut tl = if graph { h.graph() } else { h.bars() };
+        tl.display.live = false;
+        let from = if graph {
+            key_pos(&mut tl, &k, 0)
+        } else {
+            bar_key(&tl, &k)
+        };
+        let to = pos2(x_of(&tl, 2.), from.y);
+        let mods = Modifiers::NONE;
+        h.frame(&mut tl, vec![Event::PointerMoved(from)], mods);
+        h.frame(&mut tl, vec![button(from, true, mods)], mods);
+        for i in 1..=4 {
+            h.frame(
+                &mut tl,
+                vec![Event::PointerMoved(from.lerp(to, i as f32 / 4.0))],
+                mods,
+            );
+            assert!(
+                h.session().lock().key_preview.is_none(),
+                "live disabled, graph={graph}"
+            );
+        }
+        let r = h.frame(&mut tl, vec![button(to, false, mods)], mods);
+        assert_eq!(r.invocations.len(), 1);
+    }
+}

@@ -1750,6 +1750,7 @@ impl GraphEditor {
         axis: &TimeAxis,
         rect: Rect,
         now: Time,
+        live: bool,
         waveform: &mut dyn FnMut(&Ui, &PrimPath, Rect),
     ) -> GraphOut {
         let mut out = GraphOut::default();
@@ -1847,19 +1848,23 @@ impl GraphEditor {
                         .collect();
                     if !mine.is_empty() {
                         p.spec = bae_motion::apply_key_edits(&p.attr, &p.spec, &mine).0;
-                        specs.push(bae_anim::AttrOverride {
-                            prim: p.path.clone(),
-                            attr: p.attr.clone(),
-                            spec: p.spec.clone(),
-                        });
+                        if live {
+                            specs.push(bae_anim::AttrOverride {
+                                prim: p.path.clone(),
+                                attr: p.attr.clone(),
+                                spec: p.spec.clone(),
+                            });
+                        }
                     }
                 }
                 // The comp follows the drag (#593).
-                session.lock().key_preview = Some(crate::session::KeyPreview {
-                    owner: "graph",
-                    specs,
-                    committed: None,
-                });
+                if live {
+                    session.lock().key_preview = Some(crate::session::KeyPreview {
+                        owner: "graph",
+                        specs,
+                        committed: None,
+                    });
+                }
                 let moved: Vec<KeyRef> = selected
                     .iter()
                     .map(|k| {
@@ -2249,7 +2254,7 @@ impl GraphEditor {
         }
 
         // A drag that ended without an edit (or was cancelled) shows nothing.
-        if self.drag.is_none() {
+        if self.drag.is_none() || !live || edits.is_empty() {
             let mut s = session.lock();
             if s.key_preview
                 .as_ref()
