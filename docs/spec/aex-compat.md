@@ -531,6 +531,8 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面�
 
 ### 3.16 全表：AE 给插件的每一样，BAE 有没有、和 AE 量过没有
 
+插件私有参数没有默认句柄时，宿主请求新建。编辑默认值前先请求独立副本，复制无效时尝试从保存的字节还原。无动画的参数即使比较相等，也要保留新写入的不同字节。文本转入和转出仍未实现。
+
 [`plugin-interface.tsv`](../reference/ae/plugin-interface.tsv) 是总表：接口里的每一样（suite 的每个函数、回调、命令、参数类型和标志、`out_flags`、事件、传来传去的结构里的每个字段）一行，写明 BAE 怎么回应（做了、一半、和 AE 不同、假装成功、没做、AE 自己也不给）、代码在哪、有没有测试、和 AE 26.2.1 比过没有。[`aex-interface.tsv`](aex-interface.tsv) 只有 AE 的名字，分到每个版本，SDK 不换就不变。
 
 AE 26.2.1 中，一个普通图层参数和一个带 `PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE` 的参数选择同一个 64 × 64 纯色层，`checkout_layer` 都返回 0，尺寸相同，`solid` 均为 1。BAE 按图层参数选中的原始来源回答。含遮罩、效果和其他素材的组合以及 Premiere 未测。
