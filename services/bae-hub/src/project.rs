@@ -1174,6 +1174,87 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hub_imports_a_large_frame_before_reading_the_next() {
+        use bae_sync::{MemDocs, MemoryTransport, Message, SyncSession};
+
+        let mut session = SyncSession::new(client_config(&Relay::new(hub_client()), 16 << 20));
+        let mut source = MemDocs::new();
+        let mut docs = MemDocs::new();
+        let (mut client, mut link) = MemoryTransport::pair();
+        let keys = ["root", "anim/a"].map(|s| DocKey::parse(s).unwrap());
+        for key in &keys {
+            source.load(key.clone(), &base()).unwrap();
+            let d = source.get(key).unwrap();
+            d.get_map("m").insert("large", "a".repeat(5 << 20)).unwrap();
+            d.commit();
+            client
+                .send(Message::Updates {
+                    doc: key.clone(),
+                    version: d.oplog_vv(),
+                    data: source.export_updates(key, &Default::default()).unwrap(),
+                })
+                .unwrap();
+        }
+        for key in &keys {
+            let out = session.pump(&mut docs, &mut link).unwrap();
+            assert!(out.errors.is_empty());
+            assert_eq!(out.received, 1);
+            assert_eq!(docs.version(key), source.version(key));
+        }
+    }
+
+    #[test]
+    fn hub_skips_large_automatic_snapshots_but_still_repairs_a_lost_log() {
+        use bae_sync::{MemDocs, Message};
+
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = DirTransport::open(temp.path(), hub_client(), store_dir_config()).unwrap();
+        while store.recv().unwrap().is_some() {}
+        let key = DocKey::parse("root").unwrap();
+        let mut source = MemDocs::new();
+        source.load(key.clone(), &base()).unwrap();
+        let d = source.get(&key).unwrap();
+        let update = |size, before| {
+            d.get_map("m").insert("value", "x".repeat(size)).unwrap();
+            d.commit();
+            Message::Updates {
+                doc: key.clone(),
+                version: d.oplog_vv(),
+                data: source.export_updates(&key, &before).unwrap(),
+            }
+        };
+        // A small log can still ask. By the time the worker answers the
+        // live document may have grown well past the compaction budget.
+        store.send(update(2 << 20, Default::default())).unwrap();
+        assert!(matches!(
+            store.recv().unwrap(),
+            Some(Message::SnapshotRequest { .. })
+        ));
+        assert!(!store.send_snapshot_of(&key, d));
+        let large = update(6 << 20, d.oplog_vv());
+        assert!(store.send_snapshot_of(&key, d));
+        store.send(large).unwrap();
+        assert!(store.recv().unwrap().is_none());
+        assert_eq!(store.stats().records_written, 2);
+        fs::remove_file(store.log_path(&key)).unwrap();
+        store.send(update(100, d.oplog_vv())).unwrap();
+        assert!(matches!(
+            store.recv().unwrap(),
+            Some(Message::SnapshotRequest { .. })
+        ));
+        assert!(!store.send_snapshot_of(&key, d));
+        store
+            .send(Message::Snapshot {
+                doc: key.clone(),
+                version: d.oplog_vv(),
+                data: source.export_snapshot(&key).unwrap(),
+            })
+            .unwrap();
+        assert!(store.log_path(&key).exists());
+        assert!(store.not_written().is_empty());
+    }
+
+    #[test]
     fn project_ids() {
         assert!(ProjectId::new("film-a_01").is_ok());
         for bad in ["", "a b", "../x", "a/b", "a.b", "é", &"x".repeat(65)] {
