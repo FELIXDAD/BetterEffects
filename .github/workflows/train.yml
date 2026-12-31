@@ -1,0 +1,35 @@
+name: train 392 scene timings
+on:
+  push:
+    branches: [tmp/train-392-scenes]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: bae-x86_64-pc-windows-msvc
+          path: candidate
+          github-token: ${{ github.token }}
+          run-id: 52950054842
+      - shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 -o old.zip https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.15/BAE-0.2.15-x86_64-windows.zip
+          python -m pip install --quiet pillow
+          python -u tools/windows/speed_392.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scenes-392
+          path: |
+            results/**/*.log
+            results/**/*.json
+          retention-days: 7
