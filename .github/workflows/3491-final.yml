@@ -65,21 +65,23 @@ jobs:
           name: preview-check
           path: results
           retention-days: 2
-      - name: Application wiring and clippy
+      - name: Linux preview libraries and clippy
         if: always() && !cancelled()
         run: |
           set -euxo pipefail
           git restore -- crates apps
-          cargo clippy --locked -p bae-media -p bae-render -p bae-ui-motion -p bae-plugin -p bae-aex -p bae-shell --lib --tests --features bae-gpu/vulkan --no-deps -- -D warnings |& tee results/lint.txt
-      - name: Teardown with and without the seek change
+          cargo clippy --locked -p bae-media -p bae-render -p bae-ui-motion -p bae-plugin -p bae-aex --lib --tests --features bae-gpu/vulkan --no-deps -- -D warnings |& tee results/lint.txt
+      - name: Does an outstanding GPU callback retain the preview after close
         if: always() && !cancelled()
         run: |
           set -euxo pipefail
-          for rev in 476c34c25f8 cfbda103171; do
-            git restore --source="$rev" -- crates
-            for n in 1 2 3; do
-              cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- frames_are_prepared_side_by_side --test-threads=1 --nocapture |& tee "results/$rev-$n.txt" || grep -q 'a thread stays' "results/$rev-$n.txt"
-            done
+          git restore -- crates
+          f=crates/bae-ui-motion/src/playback.rs
+          sed -i '/let publish_frame = move || {/i\                    let shared = Arc::downgrade(\&shared);' "$f"
+          sed -i '/let publish_frame = move || {/a\                        let Some(shared) = shared.upgrade() else { return };' "$f"
+          git diff "$f"
+          for n in 1 2 3; do
+            cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- frames_are_prepared_side_by_side --test-threads=1 --nocapture |& tee "results/weak-$n.txt" || grep -q 'a thread stays' "results/weak-$n.txt"
           done
       - uses: actions/upload-artifact@v4
         if: always()
