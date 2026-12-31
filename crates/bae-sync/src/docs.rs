@@ -27,6 +27,12 @@ pub enum Imported {
 /// Implemented for [`Stage`] (its sublayers), [`MemDocs`] (plain documents, used by
 /// the hub relay) and by [`crate::history`] wrappers that add the history document.
 pub trait DocSet {
+    /// An editor who was explicitly released cannot publish edits made
+    /// against an incompatible base, even during the last flush on close.
+    fn offline_fork(&self, _client: &crate::ClientId) -> bool {
+        false
+    }
+
     /// Keys of the documents this set synchronizes.
     fn doc_keys(&self) -> Vec<DocKey>;
     /// Version of `doc`, or `None` if the set does not hold it.

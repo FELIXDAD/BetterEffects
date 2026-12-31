@@ -99,6 +99,14 @@ impl History {
             Some(ValueOrContainer::Value(LoroValue::Bool(true)))
         )
     }
+    pub(super) fn released_at(&self, id: &str) -> Option<ProjectVersion> {
+        let ValueOrContainer::Value(LoroValue::String(raw)) =
+            self.doc().get_map(RELEASED).get(id)?
+        else {
+            return None;
+        };
+        ProjectVersion::from_json(&serde_json::from_str::<VersionJson>(&raw).ok()?).ok()
+    }
     pub fn released(&self, id: &str) -> bool {
         self.doc().get_map(RELEASED).get(id).is_some()
     }

@@ -120,3 +120,130 @@ impl Document {
         }
     }
 }
+
+/// Publish the whole recovered project without ever replacing another writer's
+/// file. The temporary file lives beside the destination, including on a NAS.
+fn save_offline(
+    contents: bae_model::ProjectContents,
+    dir: &std::path::Path,
+    stem: &str,
+) -> anyhow::Result<std::path::PathBuf> {
+    let tmp = dir.join(format!(
+        ".offline-{}.tmp",
+        bae_sync::ClientId::random().as_str()
+    ));
+    let result = (|| {
+        contents.write(&tmp, bae_model::WriteJob::default())?;
+        bae_model::Project::open(&tmp)?;
+        for n in 1..=999 {
+            let suffix = if n == 1 {
+                String::new()
+            } else {
+                format!(" {n}")
+            };
+            let path = dir.join(format!("{stem}{suffix}.bae"));
+            match std::fs::hard_link(&tmp, &path) {
+                Ok(()) => return Ok(path),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        anyhow::bail!("no free offline copy name")
+    })();
+    let _ = std::fs::remove_file(tmp);
+    result
+}
+
+impl Document {
+    /// Separate incompatible edits before any future save. Dropping the
+    /// connection here deliberately avoids the normal final upload.
+    pub(super) fn keep_offline_edits(&mut self) {
+        let Some(link) = self.sharing.take() else {
+            return;
+        };
+        *self.local_events.lock().unwrap() = None;
+        let dir = self
+            .location()
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_owned);
+        let who = if self.display_name.trim().is_empty() {
+            self.author.as_str().trim_start_matches("user:")
+        } else {
+            &self.display_name
+        };
+        let safe: String = who
+            .chars()
+            .take(50)
+            .map(|c| {
+                if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let name = tr("{name}'s offline edits").replace("{name}", &safe);
+        let contents = self.contents();
+        self.recovered = Some(super::Recovered {
+            name: name.clone(),
+            dir: dir.clone(),
+        });
+        let Some(dir) = dir else {
+            self.notices.push(super::SharingNotice::OfflineCopy(None));
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.offline_copies.push(rx);
+        let wake = link.wake;
+        let _ = std::thread::Builder::new()
+            .name("offline-copy".into())
+            .spawn(move || {
+                let result = save_offline(contents, &dir, &name);
+                if let Err(e) = &result {
+                    tracing::warn!("offline copy: {e:#}");
+                }
+                let _ = tx.send(result.ok());
+                wake();
+            });
+    }
+
+    pub(super) fn poll_offline_copies(&mut self) {
+        self.offline_copies.retain(|rx| {
+            match rx.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+                result => self
+                    .notices
+                    .push(super::SharingNotice::OfflineCopy(result.ok().flatten())),
+            }
+            false
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn offline_copy_keeps_the_edited_stage_and_does_not_replace_a_namesake() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = bae_model::Project::new();
+        let cmd = bae_model::CommandRegistry::with_builtins();
+        cmd.execute(
+            &mut p.stage,
+            &bae_model::AuthorId::system(),
+            "prim.create",
+            serde_json::json!({"path":"/Offline","prim_type":"Comp"}),
+        )
+        .unwrap();
+        let occupied = dir.path().join("Bob.bae");
+        std::fs::write(&occupied, b"existing").unwrap();
+        let path = super::save_offline(p.contents(), dir.path(), "Bob").unwrap();
+        assert_eq!(std::fs::read(occupied).unwrap(), b"existing");
+        assert!(
+            bae_model::Project::open(&path)
+                .unwrap()
+                .stage
+                .prim(&"/Offline".parse().unwrap())
+                .is_some()
+        );
+    }
+}

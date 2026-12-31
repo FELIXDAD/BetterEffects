@@ -194,3 +194,64 @@ fn an_excused_legacy_editor_can_recover_against_the_original_even_after_expiry()
         assert!(original.stage.prim(&path.parse().unwrap()).is_some());
     }
 }
+
+#[test]
+fn reconnecting_with_edits_after_release_never_uploads_or_clears_the_warning() {
+    use bae_sync::{
+        DocSet, MemoryTransport, Message, ProjectDocs, SessionConfig, SyncSession, Transport,
+    };
+    let cmd = CommandRegistry::with_builtins();
+    let mut hub = Stage::new();
+    let mut other = Stage::new();
+    let user = AuthorId::system();
+    let id = ClientId::new("Bob").unwrap();
+    let mut history = History::new();
+    for (stage, name) in [(&mut hub, "/A"), (&mut other, "/B")] {
+        cmd.execute(
+            stage,
+            &user,
+            "prim.create",
+            json!({"path":name,"prim_type":"Comp"}),
+        )
+        .unwrap();
+    }
+    history.note_reader(&user, &id, "Bob").unwrap();
+    history
+        .stop_waiting(&user, id.as_str(), &ProjectVersion::current(&hub))
+        .unwrap();
+    history
+        .confirm_read(&user, &id, "Bob", &ProjectVersion::current(&other))
+        .unwrap();
+    assert!(history.released(id.as_str()));
+    let mut session = SyncSession::new(SessionConfig::new(id));
+    let (mut link, mut peer) = MemoryTransport::pair();
+    let mut target = ProjectDocs::new(&mut other, &mut history);
+    let versions = hub
+        .doc_keys()
+        .into_iter()
+        .map(|k| {
+            let v = hub.version(&k).unwrap();
+            (k, v)
+        })
+        .collect();
+    peer.send(Message::Hello {
+        protocol: 3,
+        client: ClientId::new("hub").unwrap(),
+        versions,
+        seq: 1,
+        ack: None,
+    })
+    .unwrap();
+    let out = session.pump(&mut target, &mut link).unwrap();
+    assert!(out.errors.iter().any(|e| matches!(
+        e,
+        bae_sync::SyncError::Model(bae_model::ModelError::OfflineHistory)
+    )));
+    session.flush(&target, &mut link).unwrap();
+    while let Some(m) = peer.recv().unwrap() {
+        assert!(!matches!(
+            m,
+            Message::Updates { .. } | Message::Snapshot { .. }
+        ));
+    }
+}

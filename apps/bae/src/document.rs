@@ -204,6 +204,7 @@ pub struct Document {
     catch_up: std::time::Duration,
     /// What to tell the user about sharing ([`Document::take_sharing_notices`]).
     notices: Vec<SharingNotice>,
+    offline_copies: Vec<std::sync::mpsc::Receiver<Option<PathBuf>>>,
     /// What the last command's step says to its author
     /// ([`Document::take_edit_notes`]).
     edit_notes: Vec<bae_model::EditNote>,
@@ -230,18 +231,28 @@ pub struct AgentTouch {
 pub enum SharingNotice {
     /// A link closing in the background failed: the last edits to the
     /// project shared at `place` may not have arrived.
-    CloseFailed { place: String },
+    CloseFailed {
+        place: String,
+    },
     /// Edits of a closed project did not get into its file `place`: they are
     /// in the hidden folder next to it.
-    NotPutAway { place: String, why: NotPutAway },
+    NotPutAway {
+        place: String,
+        why: NotPutAway,
+    },
     /// Edits that were not saved when BAE ended without closing the project
     /// are back.
     Recovered,
+    OfflineCopy(Option<PathBuf>),
     /// The project's file has this name now.
-    Renamed { to: String },
+    Renamed {
+        to: String,
+    },
     /// Next to the project's file were edits of another project that was
     /// there before; they are in the folder `aside` now.
-    SetAside { aside: String },
+    SetAside {
+        aside: String,
+    },
     /// The file with the project's footage was gone: this one is without it.
     FootageLeftBehind,
     /// The project's file was moved away: it was saved into a new one in its
@@ -253,7 +264,10 @@ pub enum SharingNotice {
     /// through: it is not shared any more, the others go on in `place`.
     /// `unsent`: some edits did not reach `place` (they are in the saved
     /// project).
-    LeftFolder { place: String, unsent: bool },
+    LeftFolder {
+        place: String,
+        unsent: bool,
+    },
     /// A collaborator's sublayer `layer` was not added: its ID differs from
     /// `existing`'s only in case or Unicode normalization form, so the two
     /// would share their files (spec sync 4.1). Its edits are not shown.
@@ -265,7 +279,9 @@ pub enum SharingNotice {
     /// the files of a sublayer listed before it (an earlier version let IDs
     /// that differ only in case or Unicode form stand side by side;
     /// [`bae_model::Project::skipped_sublayers`]).
-    NotLoaded { layers: Vec<SublayerId> },
+    NotLoaded {
+        layers: Vec<SublayerId>,
+    },
 }
 
 /// The named versions and branches of a history, to tell whether somebody
@@ -741,6 +757,7 @@ impl Document {
             lost_on_close: false,
             catch_up: CATCH_UP_TIMEOUT,
             notices: Vec::new(),
+            offline_copies: Vec::new(),
             edit_notes: Vec::new(),
             showing: std::time::Duration::ZERO,
             refresh: std::time::Duration::from_secs(1) / 60,
@@ -2814,6 +2831,7 @@ impl Document {
     /// ([`SharingNotice::CloseFailed`]); if it was the open project's own,
     /// the project has unsaved changes until it is saved.
     pub fn poll_closing_links(&mut self) {
+        self.poll_offline_copies();
         let failed = self.closing.poll();
         for done in self.closing.take_put_away_results() {
             if let Some(why) = done.failed {
@@ -2956,6 +2974,22 @@ impl Document {
         connection.set_import_budget(Some(budget));
         let began = Instant::now();
         let mut outcome = connection.pump(&mut docs);
+        if outcome.errors.iter().any(|e| {
+            matches!(
+                e,
+                bae_sync::SyncError::Model(bae_model::ModelError::OfflineHistory)
+            )
+        }) {
+            drop(guard);
+            self.keep_offline_edits();
+            outcome.status_changed = true;
+            return Some(SyncPump {
+                outcome,
+                notices,
+                merge: None,
+                branch_gone: false,
+            });
+        }
         if !outcome.events.is_empty() {
             let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
             // `BAE_LOG=bae_frame=debug`: each step, next to the time of the

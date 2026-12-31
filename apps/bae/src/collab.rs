@@ -1579,6 +1579,13 @@ pub fn notice_text(notice: &crate::document::SharingNotice, file: &str) -> Strin
             NotPutAway::Unreadable => NOT_PUT_AWAY_UNREADABLE,
         })
         .replace("{place}", place),
+        SharingNotice::OfflineCopy(Some(path)) => {
+            tr("The shared history has changed. Your offline edits are saved in {file}.")
+                .replace("{file}", &path.display().to_string())
+        }
+        SharingNotice::OfflineCopy(None) => {
+            tr("Your offline edits could not be merged. Save a copy before closing.").to_owned()
+        }
         SharingNotice::Recovered => tr(RECOVERED).to_owned(),
         SharingNotice::Renamed { to } => tr(RENAMED).replace("{file}", to),
         SharingNotice::SetAside { aside } => tr(SET_ASIDE).replace("{folder}", aside),
@@ -1590,6 +1597,15 @@ pub fn notice_text(notice: &crate::document::SharingNotice, file: &str) -> Strin
 
 /// Chinese strings.
 pub const ZH: &[(&str, &str)] = &[
+    ("{name}'s offline edits", "{name} 的离线修改"),
+    (
+        "The shared history has changed. Your offline edits are saved in {file}.",
+        "共享工程的历史已精简，你的离线修改已另存到 {file}。",
+    ),
+    (
+        "Your offline edits could not be merged. Save a copy before closing.",
+        "你的离线修改无法合并，请在关闭前另存一份。",
+    ),
     ("Collaborate", "协作"),
     ("Show Changes", "查看修改"),
     (

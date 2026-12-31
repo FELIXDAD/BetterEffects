@@ -983,6 +983,18 @@ impl SyncSession {
             || (incoming.snapshot_requests.iter()).any(|doc| docs.version(doc).is_none());
         let budget = self.config.import_budget.filter(|_| !whole);
         self.import(docs, budget, out);
+        if docs.offline_fork(self.client()) {
+            out.errors
+                .push(bae_model::ModelError::OfflineHistory.into());
+            return hello.and(received);
+        }
+        if out
+            .errors
+            .iter()
+            .any(|e| matches!(e, SyncError::Model(bae_model::ModelError::OfflineHistory)))
+        {
+            return hello.and(received);
+        }
         self.forget_retired(docs, transport);
         // Keep every request taken off the transport that `send_snapshot`
         // answers (a request taken here is in no queue any more, and the
@@ -1063,6 +1075,11 @@ impl SyncSession {
         now: Instant,
     ) -> Result<PumpOutcome, SyncError> {
         let mut out = PumpOutcome::default();
+        if docs.offline_fork(self.client()) {
+            out.errors
+                .push(bae_model::ModelError::OfflineHistory.into());
+            return Ok(out);
+        }
         let mut answered = Ok(());
         while self.arrived.is_empty()
             && let Some(doc) = self.snapshot_requests.pop_front()

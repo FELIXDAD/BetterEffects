@@ -2382,6 +2382,19 @@ impl<'a> ProjectDocs<'a> {
 }
 
 impl DocSet for ProjectDocs<'_> {
+    fn offline_fork(&self, client: &crate::ClientId) -> bool {
+        let Some(at) = self.history.released_at(client.as_str()) else {
+            return false;
+        };
+        let here = ProjectVersion::current(
+            self.lines
+                .as_ref()
+                .and_then(|(_, l)| l.stage(&Line::Main))
+                .unwrap_or(self.stage),
+        );
+        !here.includes(&at) && !at.includes(&here)
+    }
+
     fn retired(&self, doc: &DocKey) -> bool {
         matches!(doc.line_sublayer(), Some((Line::Branch(id), _)) if self.history.is_deleted_branch(&id))
     }
