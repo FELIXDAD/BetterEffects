@@ -23,6 +23,7 @@ use crate::error::HubError;
 use crate::link::PeerLink;
 use crate::project::{PeerInfo, ProjectId};
 use crate::registry::Registry;
+use crate::wire::Wire;
 
 /// Path prefix of the WebSocket sync endpoint: `/projects/<id>`.
 pub const SYNC_PREFIX: &str = "/projects/";
@@ -35,6 +36,7 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PENDING: usize = 128;
 
 pub(crate) struct Shared {
+    pub tls: Option<Arc<rustls::ServerConfig>>,
     pub config: Arc<HubConfig>,
     pub auth: Auth,
     pub registry: Registry,
@@ -176,29 +178,29 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Peek until the whole request head (up to the blank line) has arrived.
-fn peek_head(stream: &TcpStream) -> io::Result<Option<Vec<u8>>> {
-    stream.set_read_timeout(Some(HEAD_TIMEOUT))?;
+/// Keep the head and any over-read bytes for the WebSocket handshake.
+fn peek_head(stream: &mut Wire) -> io::Result<Option<Vec<u8>>> {
     let deadline = Instant::now() + HEAD_TIMEOUT;
     let mut buf = vec![0u8; MAX_HEAD];
-    loop {
-        let n = stream.peek(&mut buf)?;
-        if n == 0 {
-            return Ok(None);
-        }
-        if let Some(end) = buf[..n].windows(4).position(|w| w == b"\r\n\r\n") {
-            buf.truncate(end + 4);
-            return Ok(Some(buf));
-        }
-        if n == buf.len() {
-            return Err(io::Error::other("request head too large"));
-        }
+    let mut used = 0usize;
+    while used < MAX_HEAD {
         if Instant::now() >= deadline {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        // Part of the head is here; wait for the rest.
-        std::thread::sleep(Duration::from_millis(2));
+        let n = stream.read(&mut buf[used..])?;
+        if n == 0 {
+            return Ok(None);
+        }
+        let start = used.saturating_sub(3);
+        used += n;
+        if let Some(end) = buf[start..used].windows(4).position(|w| w == b"\r\n\r\n") {
+            buf.truncate(used);
+            let head = buf[..start + end + 4].to_vec();
+            stream.replay = io::Cursor::new(buf);
+            return Ok(Some(head));
+        }
     }
+    Err(io::Error::other("request head too large"))
 }
 
 /// An HTTP response: status, body (JSON or text).
@@ -229,7 +231,7 @@ impl Reply {
         }
     }
 
-    fn write(&self, stream: &mut TcpStream) -> io::Result<()> {
+    fn write(&self, stream: &mut Wire) -> io::Result<()> {
         let reason = match self.status {
             200 => "OK",
             400 => "Bad Request",
@@ -281,7 +283,22 @@ impl From<HubError> for Reply {
 
 fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
     let _ = stream.set_nodelay(true);
-    let head = match peek_head(&stream) {
+    if stream.set_read_timeout(Some(HEAD_TIMEOUT)).is_err()
+        || stream.set_write_timeout(Some(HEAD_TIMEOUT)).is_err()
+    {
+        return;
+    }
+    // Docker's loopback liveness probe has no credentials, routes or upgrades.
+    let mut first = [0];
+    let probe = shared.tls.is_some()
+        && addr.ip().is_loopback()
+        && matches!(stream.peek(&mut first), Ok(1))
+        && first[0] == b'G';
+    let tls = if probe { None } else { shared.tls.clone() };
+    let Ok(mut stream) = Wire::new(stream, tls) else {
+        return;
+    };
+    let head = match peek_head(&mut stream) {
         Ok(Some(h)) => h,
         Ok(None) => return,
         Err(e) => {
@@ -292,6 +309,9 @@ fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
     let Some(req) = Request::parse(&head) else {
         return answer(stream, head.len(), Reply::error(400, "malformed request"));
     };
+    if probe && (req.path != "/healthz" || req.is_websocket()) {
+        return;
+    }
     if req.method != "GET" {
         return answer(stream, req.head_len, Reply::error(405, "only GET"));
     }
@@ -314,13 +334,13 @@ fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
 }
 
 /// Consume the request head, write `reply`, close.
-fn answer(mut stream: TcpStream, head_len: usize, reply: Reply) {
+fn answer(mut stream: Wire, head_len: usize, reply: Reply) {
     let mut head = vec![0u8; head_len];
     // Read what was only peeked, so closing does not reset the connection
     // before the client has read the reply.
     let _ = stream.read_exact(&mut head);
     let _ = reply.write(&mut stream);
-    let _ = stream.shutdown(std::net::Shutdown::Write);
+    stream.finish();
 }
 
 fn authenticate(req: &Request, shared: &Shared) -> Result<Grant, Reply> {
@@ -392,12 +412,12 @@ fn projects(req: &Request, shared: &Shared) -> Reply {
 /// not exist creates it (write access only). On refusal the stream comes back
 /// with the reply to send.
 fn sync(
-    stream: TcpStream,
+    stream: Wire,
     addr: SocketAddr,
     req: &Request,
     id: &str,
     shared: &Shared,
-) -> Result<(), (TcpStream, Reply)> {
+) -> Result<(), (Wire, Reply)> {
     if !req.is_websocket() {
         return Err((stream, Reply::error(426, "connect with a WebSocket client")));
     }

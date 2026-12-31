@@ -22,10 +22,12 @@ pub mod auth;
 pub mod config;
 mod error;
 mod link;
+pub mod private;
 pub mod probe;
 mod project;
 mod registry;
 mod server;
+mod wire;
 
 use std::fs::{File, OpenOptions};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
@@ -118,6 +120,14 @@ fn wake_addr(addr: SocketAddr) -> SocketAddr {
 
 /// Bind `config.listen` and start serving on background threads.
 pub fn start(config: HubConfig) -> Result<RunningHub, HubError> {
+    start_with_tls(config, None)
+}
+
+/// Serve TLS, or delegate it to an explicitly configured reverse proxy.
+pub fn start_with_tls(
+    config: HubConfig,
+    tls: Option<Arc<rustls::ServerConfig>>,
+) -> Result<RunningHub, HubError> {
     config.validate()?;
     std::fs::create_dir_all(&config.data_dir).map_err(HubError::io(&config.data_dir))?;
     let lock = lock_data_dir(&config)?;
@@ -125,6 +135,7 @@ pub fn start(config: HubConfig) -> Result<RunningHub, HubError> {
     let addr = listener.local_addr().map_err(HubError::Network)?;
     let config = Arc::new(config);
     let shared = Arc::new(Shared {
+        tls,
         auth: Auth::new(&config.tokens, config.anonymous),
         registry: Registry::new(config.clone())?,
         stopping: AtomicBool::new(false),

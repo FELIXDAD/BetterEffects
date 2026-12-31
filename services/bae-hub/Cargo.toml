@@ -28,6 +28,9 @@ tracing-subscriber.workspace = true
 clap = { workspace = true, features = ["derive", "env"] }
 uuid.workspace = true
 blake3.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
@@ -35,3 +38,6 @@ libc.workspace = true
 [dev-dependencies]
 bae-model.workspace = true
 tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }

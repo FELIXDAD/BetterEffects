@@ -78,7 +78,7 @@ pub use history::{
     Retention, RetentionTier, RevertScope, VersionJson, VersionView,
 };
 #[cfg(feature = "hub")]
-pub use hub::{ACCESS_HEADER, HubLimits, HubTransport, MAX_INCOMING_HEADER};
+pub use hub::{ACCESS_HEADER, HubLimits, HubStream, HubTransport, MAX_INCOMING_HEADER};
 pub use lines::{BRANCHES_DIR, Lines, Refreshed, fork};
 pub use merge::{
     ConflictId, ConflictKind, MergeChoices, MergeConflict, MergeReport, Prefer, PreparedMerge,

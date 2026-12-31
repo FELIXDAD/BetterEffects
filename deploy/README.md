@@ -4,13 +4,17 @@ bae-hub 让团队在局域网里实时协作：大家连到同一台常开的机
 
 > 不想装服务也可以协作：把工程目录直接放在 NAS 的共享文件夹里（共享目录模式，延迟在秒级）。Hub 只是让同步更快，并且多了令牌权限控制。
 
+默认启用 WSS。首次启动在数据目录创建仅本人可读写的 `identity.pem`，包含证书和私钥，请勿分发。通过 Docker、域名或多网卡访问时，首次启动前将 `BAE_HUB_NAME` 或 `--name` 设成团队实际连接的域名或 IP。连接时请和管理员核对屏幕上的 SHA-256 指纹。重启沿用原证书，改地址后需换用匹配新地址的证书。
+
+已有正式证书时传 `--cert 证书链.pem --key 私钥.pem`。仅在受保护的反向代理后端使用 `--no-tls`，对外仍须提供 WSS。Docker 仅在本机回环允许明文健康检查。
+
 ## 你需要知道的三件事
 
 | 项 | 说明 |
 |---|---|
-| **端口** | `7341`（TCP）。客户端连接 `ws://<NAS 地址>:7341/projects/<工程 ID>`。 |
+| **端口** | `7341`（TCP）。客户端连接 `wss://<NAS 地址>:7341/projects/<工程 ID>`。 |
 | **数据目录** | 工程和配置都在这里，容器里是 `/data`，请挂到 NAS 的一个共享文件夹上。备份这个目录就是备份全部工程。 |
-| **团队令牌** | 第一次启动时自动生成一个**可写令牌**，写进数据目录的 `hub.toml`，同时在日志里显示一次。把它发给团队成员，在 BAE 里连接 Hub 时填写。 |
+| **团队令牌** | 第一次启动时自动生成一个**可写令牌**，写进数据目录的 `hub.toml`，同时只在日志里显示文件位置。把它发给团队成员，在 BAE 里连接 Hub 时填写。 |
 
 体积与资源：程序是一个约 5–6 MB 的静态单文件。空闲时内存只有几 MB，CPU 几乎为零；10 个人同时编辑时，局域网内的同步延迟在毫秒级。
 
@@ -39,15 +43,16 @@ deploy/scripts/build-image.sh --tar arm64     # ARM（aarch64）的 NAS、树莓
 **运行。** 用 `deploy/docker/compose.yaml`（把数据目录改成 NAS 上的路径）：
 
 ```sh
+export BAE_HUB_NAME='团队访问的域名或IP'
 docker compose -f deploy/docker/compose.yaml up -d
-docker logs bae-hub          # 第一次启动时这里会显示团队令牌
+docker logs bae-hub          # 核对证书指纹和令牌文件的位置
 ```
 
 或者不用 compose：
 
 ```sh
 docker run -d --name bae-hub --restart unless-stopped \
-  -p 7341:7341 -v /volume1/docker/bae-hub:/data bae-hub:latest
+  -e BAE_HUB_NAME='团队访问的域名或IP' -p 7341:7341 -v /volume1/docker/bae-hub:/data bae-hub:latest
 ```
 
 镜像说明：
@@ -71,7 +76,7 @@ sudo install -m 755 bae-hub /usr/local/bin/bae-hub
 sudo useradd --system --home /var/lib/bae-hub --shell /usr/sbin/nologin bae-hub
 sudo cp bae-hub.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now bae-hub
-sudo journalctl -u bae-hub              # 第一次启动时这里会显示团队令牌
+sudo journalctl -u bae-hub              # 核对证书指纹和令牌文件的位置
 ```
 
 数据目录是 `/var/lib/bae-hub`。
@@ -89,7 +94,7 @@ access = "write"
 
 [[token]]
 name = "client-review"
-token = "…用 bae-hub gen-token 生成…"
+token = "…用 bae-hub gen-token --output new-token.txt 生成…"
 access = "read"
 projects = ["film-a"]      # 只能打开这个工程
 ```
@@ -97,7 +102,7 @@ projects = ["film-a"]      # 只能打开这个工程
 | 需求 | 怎么做 |
 |---|---|
 | 增加一个只读令牌（给客户、审阅的人） | 加一段 `[[token]]`，`access = "read"`。只读的人看得到所有修改，自己改的不会传出去 |
-| 生成新令牌 | `bae-hub gen-token`（Docker：`docker run --rm bae-hub gen-token`） |
+| 生成新令牌 | `bae-hub gen-token --output new-token.txt`（只写新文件，不能覆盖） |
 | 某个令牌泄露了 | 从 `hub.toml` 删掉或改掉它，重启服务 |
 | 不想写配置文件 | 用环境变量 `BAE_HUB_TOKEN`（可写）、`BAE_HUB_READ_TOKEN`（只读） |
 | 局域网完全可信，不想要令牌 | `anonymous = "read"` 或 `"write"`（不推荐） |
@@ -114,9 +119,9 @@ projects = ["film-a"]      # 只能打开这个工程
 在团队的任意一台电脑上：
 
 ```sh
-curl http://<NAS 地址>:7341/healthz                       # ok
-curl http://<NAS 地址>:7341/v1/info                       # 版本、协议
-curl -H "Authorization: Bearer <令牌>" http://<NAS 地址>:7341/v1/projects   # 工程和在线的人
+curl https://<NAS 地址>:7341/healthz                       # ok
+curl https://<NAS 地址>:7341/v1/info                       # 版本、协议
+curl -H "Authorization: Bearer <令牌>" https://<NAS 地址>:7341/v1/projects   # 工程和在线的人
 ```
 
 ## 5. 备份、升级、迁移
@@ -138,13 +143,13 @@ curl -H "Authorization: Bearer <令牌>" http://<NAS 地址>:7341/v1/projects   
 | 客户端报 401 | 令牌不对或没填。核对 `hub.toml`；令牌前后不要带空格 |
 | 客户端报 404 | 用只读令牌打开了一个 Hub 上还不存在的工程。先用可写令牌连一次（会新建工程） |
 | 客户端报 403 | 这个令牌的 `projects` 里没有这个工程 |
-| 连不上 | 防火墙或端口映射。NAS 的防火墙要放行 TCP 7341；`curl http://<NAS 地址>:7341/healthz` 应该返回 ok |
+| 连不上 | 防火墙或端口映射。NAS 的防火墙要放行 TCP 7341；`curl https://<NAS 地址>:7341/healthz` 应该返回 ok |
 | 日志里 `another bae-hub is already using the data directory` | 两个容器或进程用了同一个数据目录。停掉其中一个 |
 | 日志里 `project directory failed` | 数据目录写不进去（满了、权限、卷没挂好）。服务 5 秒后重新打开工程目录，打不开时（日志里 `cannot reopen project directory`）之后每 30 秒再试，修好后自动恢复。卸载工程或退出时打的（`project directory failed while closing`）不重试，下次加载这个工程时再打开 |
 | 日志里 `is being rewritten from a snapshot`（WARN） | Hub 自己的某个工程层的日志缺修改（被删、被截短、被换掉），正在用快照重写，这期间这个工程层的修改不保存。重写完会打一条 `was rewritten: their edits are saved again`（INFO）。重写用的快照也超过 1 GiB 时变成下一行。一直重写不完、反复打 `skipped a message` 的，见 `services/bae-hub/README.md`"消息大小与内存"里的已知问题（一个工程层的历史或内容超过 4 GiB 时导不出快照） |
 | 日志里 `the snapshot to rewrite it with is larger than a log record`（WARN） | 这个工程层太大，Hub 存不下（重写日志用的快照超过 1 GiB，或者要写的一段增量超过 1 GiB，快照包含它，一样超过）：修改照常在客户端之间转发，但只在 Hub 的内存里，工程卸载（默认 10 分钟没人连接）或 Hub 重启之后就没了；`/v1/projects` 的 `not_saved` 列出它。能不能自己补上要看起因，见 `services/bae-hub/README.md` 的"消息大小与内存"；分不清时，趁工程还没卸载，让还连着的人把内容移到新的、更小的工程层（`@history` 移不走） |
 | 日志里 `saved but not compacted`（WARN） | 这个工程层的快照超过 1 GiB，这个版本不压缩它的日志：修改照常保存，但日志随编辑一直变长，重新加载越来越慢、越占内存；`/v1/projects` 的 `not_compacted` 列出它。可以把内容移到新的、更小的工程层（`@history` 移不走）。有这种工程层时不要换回旧版本（见第 5 节） |
 | 日志里 `closed the project directory; edits to these documents are not saved in it`（ERROR） | 卸载工程或退出时，列出的工程层有修改没保存。不是磁盘的问题，修好磁盘也补不上。每个工程层后面的括号里写着原因：`larger than a log record`、`was not rewritten yet` 按上面几行处理；`newer format version` 是这个数据目录被更新版本的 bae-hub 用过，换回那个版本 |
-| 容器启动后马上退出 | `docker logs bae-hub` 查看原因，常见的是 `hub.toml` 写错（会指出哪一行） |
+| 容器启动后马上退出 | `docker logs bae-hub` 查看原因，常见的是 `hub.toml` 写错 |
 
 **目前不支持**：公网访问和 HTTPS（只用于局域网）。需要远程协作时，请用 VPN（例如群晖 VPN Server、Tailscale、ZeroTier）连回办公室局域网。

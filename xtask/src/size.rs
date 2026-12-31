@@ -194,6 +194,37 @@ pub fn run(args: Vec<String>) -> Result<()> {
         bail!("--breakdown needs cargo-bloat: cargo install cargo-bloat");
     }
     let target = Target::resolve(args.build.target)?;
+    // Server TLS must not be linked into the desktop application, even
+    // indirectly. The test-only hub is not part of a release build.
+    let tree = ws
+        .cargo()
+        .args([
+            "tree",
+            "--locked",
+            "-p",
+            APP_PACKAGE,
+            "--target",
+            &target.triple,
+            "--edges",
+            "normal,build",
+            "--prefix",
+            "none",
+        ])
+        .output()?;
+    ensure!(
+        tree.status.success(),
+        "cannot inspect desktop dependencies: {}",
+        String::from_utf8_lossy(&tree.stderr)
+    );
+    for name in String::from_utf8_lossy(&tree.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+    {
+        ensure!(
+            !matches!(name, "rustls" | "rcgen" | "ring") && !name.starts_with("aws-lc"),
+            "server-only TLS dependency in {APP_BIN}: {name}"
+        );
+    }
     let version = ws.package(APP_PACKAGE)?.version.as_str();
 
     if !args.build.no_build {
