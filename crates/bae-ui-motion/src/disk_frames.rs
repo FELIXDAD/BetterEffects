@@ -819,17 +819,46 @@ mod tests {
         assert!(!speed.prefer_disk(entry, FRAME, later));
     }
 
-    /// A save that arrives while another is written waits instead of being
-    /// dropped; a full queue lets the oldest go, and a frame waits once.
     #[test]
-    fn saves_queue_up_to_a_limit() {
-        let mut q = std::collections::VecDeque::new();
-        for key in 1..=MAX_PENDING_SAVES as u64 {
-            assert!(enqueue(&mut q, key, |k| *k));
+    fn a_full_write_queue_preserves_every_slow_frame() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let mut prefs = Preferences::default();
+        prefs.set(bae_prefs::keys::DISK_LIMIT_GB, 1);
+        let cache = DiskFrames::new(tmp.path().to_owned(), &PrefsStore::new(prefs));
+        refresh(&cache.state);
+        let image = Arc::new(transfer::ImageData {
+            width: 1,
+            height: 1,
+            bytes_per_row: 4,
+            data: vec![1, 2, 3, 255],
+            format: wgpu::TextureFormat::Rgba8Unorm,
+        });
+        let send = |key| {
+            cache.save(
+                key,
+                SaveImage::Pixels(image.clone()),
+                IRect::from_size(1, 1),
+                SLOW,
+                FRAME,
+            )
+        };
+        for key in 0..MAX_PENDING_SAVES as u64 {
+            assert!(send(key));
         }
-        assert!(!enqueue(&mut q, 2, |k| *k));
-        assert!(enqueue(&mut q, 9, |k| *k));
-        assert_eq!(q, [2, 3, 4, 9]);
+        assert!(!send(1));
+        let (sent, received) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| sent.send(send(9)).unwrap());
+            let early = received.recv_timeout(Duration::from_millis(100));
+            cache.run(&gpu).unwrap();
+            assert!(early.is_err(), "the fifth save displaced another frame");
+            assert!(received.recv_timeout(Duration::from_secs(5)).unwrap());
+        });
+        wait(|| (cache.stored() == MAX_PENDING_SAVES + 1).then_some(()));
+        assert!(cache.worth_reading(0, FRAME));
     }
 
     fn wait<T>(mut f: impl FnMut() -> Option<T>) -> T {
