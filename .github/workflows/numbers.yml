@@ -1,0 +1,49 @@
+name: Numbers saved streams
+on: { push: { branches: ['tmp/effects-numbers-*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+      - name: Compare original and corrected controls
+        run: |
+          set -eo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP" BAE_HOME="$RUNNER_TEMP/home"
+          mkdir output
+          git rev-parse HEAD^1 HEAD^2 | tee output/commits.txt
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+          export OUT="$PWD/output"
+          cat .github/compare.rs >> crates/bae-effects/tests/stack/main.rs
+          files=(crates/bae-model/src/project.rs crates/bae-effects/definitions.tsv crates/bae-effects/src/categories/text/glyphs/{definitions,format,mod}.rs)
+          git restore --source=HEAD^2 -- "${files[@]}"
+          RUN_OLD=1 cargo test --locked -p bae-effects --features bae-gpu/vulkan --test stack -- original_and_new_defaults --nocapture 2>&1 | tee output/old.log
+          git restore --source=HEAD -- "${files[@]}"
+          failed=0
+          cargo test --locked -p bae-effects --features bae-gpu/vulkan --no-fail-fast --test stack --test text --test inventory -- numbers original_and_new_defaults --nocapture --test-threads=1 2>&1 | tee output/after.log || failed=1
+          cp crates/bae-effects/catalog.json output/after.json
+          rm -f output/old.rgba output/old.bae
+          git restore crates/bae-effects/tests/stack/main.rs
+          sed -i '/let saved = std::fs::read(\&path).unwrap();/a\            if let Ok(o)=std::env::var("OUT") {std::fs::write(std::path::Path::new(\&o).join("saved.aep"), \&saved).unwrap();}' crates/bae-host/src/aep.rs
+          cargo test --locked -p bae-host --features bae-gpu/vulkan --lib -- numbers_edits_only_change --nocapture 2>&1 | tee output/roundtrip.log || failed=1
+          git restore crates/bae-host/src/aep.rs
+          cargo clippy --locked -p bae-host -p bae-effects -p bae-model --all-targets --features bae-gpu/vulkan -- -D warnings 2>&1 | tee output/clippy.log || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: numbers
+          path: output/
+          retention-days: 3
