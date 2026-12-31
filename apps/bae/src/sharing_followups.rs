@@ -178,7 +178,10 @@ fn the_toolbar_notes_follow_the_state() {
     use crate::collab::{HISTORY_TOO_LARGE, TOO_LARGE};
     let mut denied = view(false, false, false, false, None);
     denied.read_only = true;
-    assert_eq!(sync_notes(&denied), [WRITE_WARNING]);
+    assert_eq!(
+        sync_notes(&denied),
+        ["You can only read this shared folder. Others can't see your edits."]
+    );
     denied.place = crate::document::SharedPlace::Hub {
         address: "localhost".into(),
         project: "film".into(),
@@ -210,8 +213,12 @@ fn the_folder_write_warning_lasts_until_the_edit_arrives() {
         .unwrap();
     let comp = |name| serde_json::json!({"path": name, "prim_type": "Comp"});
     run(&mut doc, "prim.create", comp("/First"));
+    let on_disk = |name: &str| {
+        Document::load_with_logs(&path)
+            .is_ok_and(|opened| opened.project.stage.has_prim(&name.parse().unwrap()))
+    };
     pump_until(&mut [&mut doc], |d| {
-        online(d[0]) && log.is_file() && d[0].nothing_unconfirmed()
+        online(d[0]) && log.is_file() && on_disk("/First")
     });
     let original = log.metadata().unwrap().permissions();
     let mut denied = original.clone();
@@ -229,9 +236,12 @@ fn the_folder_write_warning_lasts_until_the_edit_arrives() {
     std::fs::set_permissions(&log, original).unwrap();
     assert_eq!(notes, [WRITE_WARNING]);
     pump_until(&mut [&mut doc], |d| {
-        online(d[0]) && d[0].nothing_unconfirmed()
+        online(d[0]) && sync_notes(&sync_view(d[0]).unwrap()).is_empty()
     });
-    assert!(sync_notes(&sync_view(&doc).unwrap()).is_empty());
+    assert!(
+        on_disk("/Next"),
+        "the warning cleared before the edit was written"
+    );
     stop(&mut doc);
 }
 
