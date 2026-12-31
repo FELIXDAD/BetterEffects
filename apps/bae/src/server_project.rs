@@ -102,12 +102,8 @@ pub fn reconnect(
     }
     let b: Binding = serde_json::from_slice(&std::fs::read(path.with_file_name("server.json"))?)?;
     anyhow::ensure!(b.path(state) == path, "Invalid local copy");
-    if b.publish {
-        doc.share_hub(&b.address, &b.id, None, client.clone(), wake.clone());
-    } else {
-        doc.join_hub(&b.address, &b.id, None, client.clone(), wake.clone());
-    }
-    doc.mirror_hub(b.writable);
+    doc.link_server(&b.address, &b.id, None, client.clone(), wake.clone(), true);
+    doc.mirror_hub(b.writable, !b.publish);
     Ok(true)
 }
 

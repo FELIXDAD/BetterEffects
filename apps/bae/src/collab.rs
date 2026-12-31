@@ -1262,7 +1262,9 @@ pub fn failure_text(failure: Failure, hub: bool) -> &'static str {
         }
         Failure::BadToken => tr("The hub did not accept the token."),
         Failure::NoAccess => tr("This token cannot open this project."),
-        Failure::NoSuchProject => tr("The hub has no such project."),
+        Failure::NoSuchProject => tr(
+            "Project not found on the server. Your local copy is still here. Use Save As to keep a separate copy.",
+        ),
         Failure::Refused(_) => tr("The hub refused the connection."),
         Failure::BadTarget if hub => tr("The hub address cannot be used."),
         Failure::BadTarget | Failure::NotShared => tr("The shared folder cannot be used."),
@@ -1659,7 +1661,10 @@ pub const ZH: &[(&str, &str)] = &[
         "This token cannot open this project.",
         "此令牌无法打开此项目。",
     ),
-    ("The hub has no such project.", "服务器上没有此项目。"),
+    (
+        "Project not found on the server. Your local copy is still here. Use Save As to keep a separate copy.",
+        "服务器上找不到了，本机这份还在。可以另存为独立工程。",
+    ),
     ("The hub refused the connection.", "服务器拒绝了连接。"),
     (
         "The shared folder cannot be used.",
