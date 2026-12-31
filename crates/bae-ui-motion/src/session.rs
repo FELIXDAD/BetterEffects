@@ -528,7 +528,7 @@ pub struct KeyPreview {
 
 /// Copied keyframes (of one or more layers), or values of one layer's
 /// properties without keyframes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct KeyClipboard {
     pub props: Vec<CopiedProp>,
     /// Values (one key at offset 0 each), not keyframes: Paste sets them, or
@@ -537,7 +537,7 @@ pub struct KeyClipboard {
 }
 
 /// One property's part of a [`KeyClipboard`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CopiedProp {
     /// Which copied layer it is from, in selection order: Paste puts the
     /// first copied layer's keys on the first selected layer, and so on (AE).

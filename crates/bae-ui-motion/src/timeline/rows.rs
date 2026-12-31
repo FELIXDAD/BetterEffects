@@ -945,7 +945,18 @@ impl TimelinePanel {
                 {
                     // Effect rows select like Effect Controls (one selection).
                     let mods = ui.input(|i| i.modifiers);
-                    session.lock().click_effect(stage, effect, mods);
+                    let mut s = session.lock();
+                    let styles: Vec<_> = s
+                        .selected_groups
+                        .iter()
+                        .filter(|g| {
+                            (mods.command || mods.shift)
+                                && g.starts_with(&format!("{layer}#styles"))
+                        })
+                        .cloned()
+                        .collect();
+                    s.click_effect(stage, effect, mods);
+                    s.selected_groups.extend(styles);
                 } else if name.clicked()
                     && query::locked_layer_of(stage, layer).is_none()
                     && id.ends_with("#effects")
@@ -999,12 +1010,14 @@ impl TimelinePanel {
                     p.as_str()
                         .starts_with(&format!("{layer}/{}/", query::CONTENTS))
                 });
-                if name.secondary_clicked() && (mask || shape_item) && !selected {
+                let style = id.contains("#styles");
+                if name.secondary_clicked() && (mask || shape_item || style) && !selected {
                     let mut s = session.lock();
                     s.selected_groups = vec![id.clone()];
                     s.selected_layers = vec![layer.clone()];
                     s.selected_props.clear();
                     s.selected_keys.clear();
+                    s.sync_effects_from_groups();
                 }
                 if query::locked_layer_of(stage, layer).is_none() && !mask_locked {
                     if mask {
@@ -1022,6 +1035,20 @@ impl TimelinePanel {
                             self.rename_group =
                                 Some((id.clone(), query::display_name_of(stage, p)));
                         }
+                    } else if style {
+                        crate::common::context_menu(&name, &mut |ui| {
+                            for (action, label) in [
+                                (ids::CUT, "Cut"),
+                                (ids::COPY, "Copy"),
+                                (ids::PASTE, "Paste"),
+                                (ids::DUPLICATE, "Duplicate"),
+                            ] {
+                                if ui.button(tr(label)).clicked() {
+                                    cx.invoke(action);
+                                    ui.close();
+                                }
+                            }
+                        });
                     } else if shape_item {
                         crate::common::context_menu(&name, &mut |ui| {
                             menus::shape_content_menu(ui, cx);

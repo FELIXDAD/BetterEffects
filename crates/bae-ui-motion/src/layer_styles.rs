@@ -1,3 +1,5 @@
+pub(crate) mod clipboard;
+
 use bae_model::{
     PrimPath, Stage, Value,
     effect::{param_attr, param_id},
