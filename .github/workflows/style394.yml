@@ -1,0 +1,36 @@
+name: Verify the old WARP preview and queue warning
+on: { push: { branches: ['tmp/effects-style394-guard*'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  BAE_GPU_BACKEND: vulkan
+  BAE_GPU_VALIDATION: '0'
+  BAE_AEX_RUNNERS: '1'
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers libvulkan1
+      - name: Check layer evaluation and queue confirmation
+        run: |
+          set -eo pipefail
+          mkdir results
+          git rev-parse HEAD^ | tee results/head.log
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/;s/features = \["rwh_06"\] }/features = ["rwh_06", "x11"] }/' Cargo.toml
+          cargo test --locked -p bae-ui-motion --lib --features bae-gpu/vulkan -- styles_lacking::tests:: --nocapture 2>&1 | tee results/queue.log
+          grep -q '^test result: ok. 2 passed' results/queue.log
+      - name: Lint the changed crates
+        run: |
+          set -eo pipefail
+          cargo clippy --locked -p bae-effects -p bae-ui-motion -p bae-gpu --all-targets --features bae-gpu/vulkan -- -D warnings 2>&1 | tee results/lint.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: style-guard, path: results/, retention-days: 3}
