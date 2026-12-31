@@ -37,6 +37,30 @@ impl Page {
 /// The scheme BAE answers pages through (`crate::cep::PAGE_ORIGIN`).
 const SCHEME: &str = "bae-cep";
 
+/// Keep a portable installation's existing logins. Ask Windows for the
+/// rights to create files and subdirectories without touching profile data.
+#[cfg(windows)]
+fn cep_profile(cache: &std::path::Path) -> std::path::PathBuf {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_FLAG_BACKUP_SEMANTICS,
+    };
+
+    if let Ok(exe) = std::env::current_exe() {
+        let legacy = exe.with_added_extension("WebView2");
+        if legacy.is_dir()
+            && std::fs::OpenOptions::new()
+                .access_mode(FILE_ADD_FILE.0 | FILE_ADD_SUBDIRECTORY.0)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+                .open(&legacy)
+                .is_ok()
+        {
+            return legacy;
+        }
+    }
+    cache.join("cep")
+}
+
 /// The address of `loaded`'s page.
 fn page_url(loaded: &Loaded) -> String {
     let page = loaded.extension.main_path.as_deref();
@@ -203,7 +227,7 @@ impl CepViews {
                 Some(Ok(())) => {}
             }
             let panel = PanelId::new(loaded.key.clone());
-            match self.create(window, &loaded, pages, None, &panel) {
+            match self.create(window, &loaded, pages, None, &panel, cache) {
                 Ok(webview) => {
                     self.views.insert(
                         panel,
@@ -269,8 +293,15 @@ impl CepViews {
             }
             if !self.views.contains_key(&placement.panel) {
                 let created = if let Some(loaded) = pages.extensions.by_key(&placement.key) {
-                    self.create(&host, loaded, pages, Some(shown.bounds), &placement.panel)
-                        .map(|w| (w, Page::Cep(loaded.clone())))
+                    self.create(
+                        &host,
+                        loaded,
+                        pages,
+                        Some(shown.bounds),
+                        &placement.panel,
+                        cache,
+                    )
+                    .map(|w| (w, Page::Cep(loaded.clone())))
                 } else {
                     let Some(page) = frame.pages.lock().unwrap().get(&placement.key).cloned()
                     else {
@@ -496,6 +527,7 @@ impl CepViews {
         pages: &crate::cep::PageInfo,
         bounds: Option<[f64; 4]>,
         panel: &PanelId,
+        #[cfg_attr(not(windows), expect(unused_variables))] cache: &std::path::Path,
     ) -> wry::Result<wry::WebView> {
         let folder = loaded.bundle.folder.clone();
         let file_access = loaded.extension.file_access();
@@ -503,17 +535,21 @@ impl CepViews {
         let [r, g, b, _] = bae_ui::theme::color::PANEL.to_array();
         let [x, y, w, h] = bounds.unwrap_or_default();
         cep_cut::before_the_first();
-        let builder = wry::WebViewBuilder::new();
         #[cfg(target_os = "macos")]
         let builder = {
             use wry::WebViewBuilderExtMacos as _;
-            builder.with_webview_configuration(reading_other_sites())
+            wry::WebViewBuilder::new().with_webview_configuration(reading_other_sites())
         };
+        // WebView2 defaults to a folder beside the executable (read-only in
+        // Program Files). CEP and BAE panels use different browser options,
+        // so WebView2 needs a separate user data folder for each.
+        #[cfg(windows)]
+        let mut context = wry::WebContext::new(Some(cep_profile(cache)));
         #[cfg(windows)]
         let builder = {
             use wry::WebViewBuilderExtWindows as _;
             // wry's own, and what module scripts and drawn pictures of file: pages need.
-            builder
+            wry::WebViewBuilder::new_with_web_context(&mut context)
                 .with_additional_browser_args(
                     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
                      --autoplay-policy=no-user-gesture-required --allow-file-access-from-files",

@@ -110,6 +110,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Paste Keyframes", "粘贴关键帧"),
     ("Caching frames", "正在缓存帧"),
     ("Range cached", "已缓存整个范围"),
+    (
+        "Green frames are in memory. Blue frames are on disk.",
+        "绿色表示帧已缓存在内存中，蓝色表示帧已缓存在磁盘上。",
+    ),
     ("RAM cache full", "RAM 缓存已满"),
     ("Frame unavailable", "帧不可用"),
     ("Dropped frames", "丢帧"),

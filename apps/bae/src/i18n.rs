@@ -12,6 +12,23 @@ pub const LANG_ENV: &str = "BAE_LANG";
 
 const ZH: &[(&str, &str)] = &[
     ("Import from After Effects", "从 After Effects 导入"),
+    (
+        "Import from After Effects (found {versions})...",
+        "从 After Effects 导入（找到 {versions}）…",
+    ),
+    (
+        "No preferences file was found for this version.",
+        "没找到这个版本的首选项文件。",
+    ),
+    (
+        "Preferred for scripts and presets",
+        "脚本和预设优先用这个版本",
+    ),
+    (
+        "No recognizable settings in this preferences file.",
+        "首选项文件里没有能识别的设置。",
+    ),
+    ("After Effects Version", "After Effects 版本"),
     ("Settings of:", "从:"),
     (
         "The folder of an After Effects' settings, copied from another computer",
