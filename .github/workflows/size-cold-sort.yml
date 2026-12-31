@@ -1,0 +1,106 @@
+name: Compare cold sorting on matching Windows releases
+on: { push: { branches: ['tmp/size-cold-sort-0215-1'] } }
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  BAE_BUILD_SHA: 6df58415b3bceee06ffe552ed92a7aff85efba25
+  OLD_VERSION: 6df58415b3bceee06ffe552ed92a7aff85efba25
+  NEW_VERSION: 66e6b2897c93c7b3b661000ec2536b79942ebdee
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
+          echo "R=$RUNNER_TEMP/report" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bae" "$RUNNER_TEMP/report"
+          cp ranktest.py "$RUNNER_TEMP"
+          echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
+          echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev mesa-vulkan-drivers > /dev/null
+          rustup show
+      - name: Preset rank count on both versions
+        run: |
+          for version in "$OLD_VERSION" "$NEW_VERSION"; do
+            git checkout --detach "$version"
+            python3 "$RUNNER_TEMP/ranktest.py"
+            if cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-motion --lib preset_ranks_are_made_at_most_once_per_part 2>&1 | tee "$R/$version.log"; then
+              test "$version" = "$NEW_VERSION" && grep -q '1 passed' "$R/$version.log" || exit 1
+            else
+              test "$version" = "$OLD_VERSION" && grep -q 'too many preset ranks:' "$R/$version.log" || exit 1
+            fi
+            git restore --worktree -- crates/bae-motion/src/preset_save.rs
+          done
+      - name: Focused tests
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --worktree -- crates/bae-motion/src/preset_save.rs
+          git checkout --detach "$NEW_VERSION"
+          function check_case() {
+            cargo --config "$RUNNER_TEMP/fast.toml" test --locked "$@" 2>&1 | tee -a "$R/checks.log"
+          }
+          check_case -p bae-model --lib cold_sort
+          check_case -p bae-motion --test ffx what_is_selected_is_what_is_saved
+          check_case -p bae-package --lib who_and_when_go_what_scripts_keep_stays
+          check_case -p bae-interop-ae --test import -- essential_graphics_round_trip_through_a_new_aep text_markers_and_offline_footage_round_trip_through_a_new_aep
+          check_case -p bae-sync --test conflicts -- is_caught_up_waits_for_the_updates_after_the_hello a_folder_reconnect_rereads_the_folder_before_it_is_caught_up
+          check_case -p bae-sync --test branches a_branch_made_while_its_base_is_not_here_yet_is_filled_by_the_sync
+          check_case -p bae-sync --test single_file the_last_one_to_close_the_project_leaves_just_its_file
+          check_case -p bae-plugin --test manifest panel_kind_uses_the_market_1_1_rules
+          check_case -p bae-aex -p bae-import -p bae-ui-motion -p bae-shell --features bae-gpu/vulkan --lib -- early_exit_saves_project_effects_and_cache_hits_register_first searching_again_touches_only_what_changed unlabeled_alpha_follows_the_preference guides_are_kept_as_a_template svg_styles_and_partial_import plugin_effects_join_the_effect_menu_under_their_category folders::tests photoshop_files_are_layered_and_every_format_is_acceptable
+      - name: Check lints
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout --detach "$NEW_VERSION"
+          cargo --config "$RUNNER_TEMP/fast.toml" clippy -p bae-motion -p bae-interop-ae -p bae-package -p bae-plugin -p bae-sync -p bae-aex -p bae-import -p bae-ui-motion -p bae-shell --all-targets --locked -- -D warnings 2>&1 | tee "$R/lint.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux-sort, path: '${{ runner.temp }}/report', retention-days: 7 }
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      BAE_GPU_VALIDATION: '0'
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          cp measure.sh probe.py "$RUNNER_TEMP"
+          echo "BAE_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/home"
+          rustup show
+          python -m pip install --quiet pillow
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Release before
+        run: bash "$RUNNER_TEMP/measure.sh" old "$OLD_VERSION"
+      - name: Release after
+        run: bash "$RUNNER_TEMP/measure.sh" new "$NEW_VERSION"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-sort, path: '${{ runner.temp }}/report', retention-days: 7 }
+      - name: Three alternating rounds
+        run: |
+          mkdir -p "$RUNNER_TEMP/probe"
+          python -u "$RUNNER_TEMP/probe.py" old new 2>&1 | tee "$RUNNER_TEMP/benchmark.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-performance
+          path: |
+            ${{ runner.temp }}/benchmark.log
+            ${{ runner.temp }}/probe/data.json
+            ${{ runner.temp }}/probe/*/bae.txt
+            ${{ runner.temp }}/probe/*/*_play.png
+          retention-days: 7
