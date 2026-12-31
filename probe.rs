@@ -11,12 +11,14 @@ fn slow_disk_rounds() {
     let cost: u64 = std::env::var("COST_MS").unwrap().parse().unwrap();
     let disk_on = std::env::var("DISK_ON").unwrap() == "1";
     let count: i64 = std::env::var("N").unwrap().parse().unwrap();
+    let height: i64=std::env::var("HEIGHT").unwrap().parse().unwrap();
+    let slow=std::env::var("SLOW_DISK").is_ok();
     let rate = FrameRate::FPS_30;
     let range = TimeRange::new(Time::ZERO, rate.frame_to_time(count));
     let comp = PrimPath::new(
         h.run(
             "comp.create",
-            json!({"width":1920,"height":1080,"fps":30,"duration":range.end}),
+            json!({"width":height*16/9,"height":height,"fps":30,"duration":range.end}),
         )["path"]
             .as_str()
             .unwrap(),
@@ -46,11 +48,18 @@ fn slow_disk_rounds() {
         assert!(Instant::now() < deadline, "disk cache not ready");
         std::thread::sleep(Duration::from_millis(10));
     }
-    for lap in 1..=if NEW_VERSION && disk_on { 3 } else { 1 } {
-        // Cold RAM on each repeat so nothing missing on disk is hidden by RAM.
+    let make = || {
         let registry = Arc::new(ViewportTextureRegistry::new());
         let mut worker = PlaybackPreview::new(gpu.clone(), registry.clone());
-        worker.set_ram_budget(3072 << 20);
+        if slow {worker.set_ram_budget(3072 << 20);}
+        else {worker.simulate_memory(total,10<<30,false,Duration::ZERO);}
+        (worker,registry)
+    };
+    let (mut worker,mut registry)=make();
+    for lap in 1..=if NEW_VERSION && disk_on && (slow || count==9000) { 3 } else { 1 } {
+        if slow && lap>1 { (worker,registry)=make(); }
+        let before=worker.frames_rendered();
+        eprintln!("START {lap}");
         let start = Instant::now();
         for f in 0..count {
             let time = rate.frame_to_time(f);
@@ -86,18 +95,18 @@ fn slow_disk_rounds() {
             }
         }
         let elapsed = start.elapsed().as_secs_f64()*1000.0/count as f64;
-        worker.stop();
-        let rendered=worker.frames_rendered();
+        if slow || lap==3 || count!=9000 {worker.stop();}
+        let rendered=worker.frames_rendered()-before;
         let queued=disk.stored();
-        drop(worker);
+
         let mut stable = 0;
         let mut last = queued;
-        while stable < 5 {
+        while slow && stable < 5 {
             std::thread::sleep(Duration::from_millis(105));
             let have=disk.stored();
             if have==last { stable+=1; } else { stable=0; last=have; }
         }
-        eprintln!("RESULT new={} cost={cost} disk={disk_on} n={count} lap={lap} ms={elapsed:.4} rendered={rendered} stored_at_stop={queued} drained={last} read={}", NEW_VERSION, disk.reads());
-        if lap==3 { assert_eq!(rendered,0); assert_eq!(last as i64,count); }
+        eprintln!("RESULT new={} height={height} slow={slow} bytes={} cost={cost} disk={disk_on} n={count} lap={lap} ms={elapsed:.4} rendered={rendered} stored_at_stop={queued} drained={last} read={}", NEW_VERSION, disk.stored_bytes(), disk.reads());
+        if slow && lap==3 { assert_eq!(rendered,0); assert_eq!(last as i64,count); }
     }
 }

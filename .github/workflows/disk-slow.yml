@@ -57,11 +57,27 @@ jobs:
             cd crates/bae-ui-motion/src
             python ../../../probe.py
             cd ../../..
+            probe() {
+              cargo test --config 'profile.test.package.miniz_oxide.opt-level=3' --config 'profile.test.package.flate2.opt-level=3' --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- slow_disk_rounds --test-threads=1 --nocapture |& tee -a report/$rev.txt |grep -v '^DRAW '
+            }
+            export N=144 COST_MS=50 DISK_ON=1 HEIGHT=1080
             for d in 1 0 0 1 1 0; do
               if [ "$rev" != HEAD ] && [ "$d" == 0 ]; then continue; fi
-              N=144 COST_MS=50 DISK_ON=$d cargo test --config 'profile.test.package.miniz_oxide.opt-level=3' --config 'profile.test.package.flate2.opt-level=3' --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- slow_disk_rounds --test-threads=1 --nocapture |& tee -a report/$rev.txt
+              SLOW_DISK=1 DISK_ON=$d probe || echo FAIL >>report/errors
             done
+            for h in 1080 2160 2160 1080 1080 2160; do N=72 HEIGHT=$h probe; done
           done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: disk-short
+          path: report
+          retention-days: 2
+      - name: Five minute 30ms loop three times
+        run: |
+          set -euxo pipefail
+          N=9000 HEIGHT=1080 COST_MS=30 DISK_ON=1 cargo test --config 'profile.test.package.miniz_oxide.opt-level=3' --config 'profile.test.package.flate2.opt-level=3' --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- slow_disk_rounds --test-threads=1 --nocapture |& tee report/long.txt |grep -v '^DRAW '
+          test ! -f report/errors
       - uses: actions/upload-artifact@v4
         if: always()
         with:
