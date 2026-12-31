@@ -2408,3 +2408,145 @@ fn a_late_copy_only_displaces_a_more_distant_frame() {
         assert_eq!(p.worker.shown_time(), Some(at(to)));
     }
 }
+/// Only the first half has the effect. Each pass opens the saved project
+/// with a new player, a fresh disk index and a different registry.
+#[test]
+fn disk_frames_follow_the_effects_in_each_picture_after_reopen() {
+    use bae_gpu::WarmUp;
+    use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
+    use serde_json::json;
+    struct Revision(bae_model::EffectDef, u64);
+    impl Effect for Revision {
+        fn def(&self) -> &bae_model::EffectDef {
+            &self.0
+        }
+        fn variant(&self) -> u64 {
+            self.1
+        }
+        fn render(
+            &self,
+            _: &mut EncodeContext<'_>,
+            _: &EffectParams<'_>,
+            input: &GpuImage,
+            _: IRect,
+        ) -> Result<GpuImage, RenderError> {
+            Ok(input.clone())
+        }
+    }
+
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 8);
+    let _colors = stay_as_in(&p.h.stage);
+    p.resolution = [4; 2];
+    let mut builder = bae_app::AppBuilder::new();
+    builder
+        .add_module(bae_render::RenderModule)
+        .add_module(bae_effects::EffectsModule);
+    let mut app = builder.build();
+    bae_motion::effect::register_effect_commands(&mut p.h.reg, app.registry());
+    let effects = app.registry::<dyn Effect>();
+    p.h.resources
+        .insert(crate::gpu_preview::PreviewEffects(effects.clone()));
+    let name = "ADBE Gaussian Blur 2";
+    let id = bae_render::effect::registry_id(name);
+    let def = effects.get(&id).unwrap().def().clone();
+    let top = p.h.run(
+        "layer.create",
+        json!({"comp":p.path,"kind":"solid","color":[0.,1.,0.,1.]}),
+    )["path"]
+        .clone();
+    p.h.run(
+        "layer.trim",
+        json!({"layers":[top],"in_point":Time::ZERO,"out_point":p.rate.frame_to_time(4)}),
+    );
+    p.h.run("effect.apply", json!({"layers":[top],"match_name":name}));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("test.bae");
+    let mut project = bae_model::Project::from_stage(std::mem::take(&mut p.h.stage));
+    project.save_as(&file).unwrap();
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set(bae_prefs::keys::DISK_LIMIT_GB, 1);
+    let prefs = bae_prefs::PrefsStore::new(prefs);
+    let range = TimeRange::new(Time::ZERO, p.rate.frame_to_time(p.frames));
+    let mut results = Vec::new();
+    let mut saved = 0;
+    for (case, version, revision) in [
+        ("initial", Some("1"), 1),
+        ("unrelated", Some("1"), 1),
+        ("updated", Some("2"), 1),
+        ("replaced", Some("2"), 2),
+        ("removed", None, 0),
+        ("built-in", None, 1),
+        ("same app", None, 1),
+        ("new app", None, 1),
+    ] {
+        p.worker.stop();
+        if case == "unrelated" {
+            let mut other = def.clone();
+            other.match_name = "unused".into();
+            effects
+                .replace(
+                    bae_app::Owner::plugin("vendor"),
+                    "vendor.unused",
+                    Arc::new(Revision(other, 1)),
+                )
+                .unwrap();
+        }
+        let mut current = def.clone();
+        current.plugin = version.map(|v| bae_model::effect::PluginRef {
+            id: "vendor".into(),
+            version: v.into(),
+        });
+        if revision == 0 {
+            effects.unregister(&id).unwrap();
+        } else {
+            effects
+                .replace(
+                    bae_app::Owner::plugin("vendor"),
+                    id.clone(),
+                    Arc::new(Revision(current, revision)),
+                )
+                .unwrap();
+        }
+        p.h.stage = bae_model::Project::open(&file).unwrap().stage;
+        p.worker = PlaybackPreview::new(gpu.clone(), p.registry.clone());
+        p.worker.set_ram_budget(4 << 30);
+        let disk = crate::disk_frames::DiskFrames::new(dir.path().join("cache"), &prefs);
+        disk.set_test_binary_stamp(if case == "new app" { 2 } else { 1 });
+        disk.assume_slow_renders();
+        disk.run(&gpu).unwrap();
+        p.h.resources.insert(disk.clone());
+        let deadline = crate::tests::hang_deadline();
+        while !disk.enabled() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        p.settles(0, range);
+        let drawn = p.worker.frames_rendered();
+        results.push((case, drawn, disk.reads()));
+        saved += drawn as usize;
+        while disk.stored() < saved {
+            assert!(
+                Instant::now() < deadline,
+                "{results:?}, saved {}",
+                disk.stored()
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    assert_eq!(
+        results,
+        [
+            ("initial", 8, 0),
+            ("unrelated", 0, 8),
+            ("updated", 4, 4),
+            ("replaced", 4, 4),
+            ("removed", 4, 4),
+            ("built-in", 4, 4),
+            ("same app", 0, 8),
+            ("new app", 8, 0)
+        ]
+    );
+}

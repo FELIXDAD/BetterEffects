@@ -1985,3 +1985,15 @@ fn a_shader_the_driver_does_not_take_fails_its_effect() {
         assert!(matches!(error, RenderError::Pipeline(_)), "{error}");
     }
 }
+
+#[test]
+fn same_shader_with_different_manifest_settings_is_a_new_picture() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/vignette");
+    let mut package = Package::load(&crate::DirSource::new(path)).unwrap();
+    let fx = &mut package.effects[0];
+    let version = DeclarativeEffect::new(fx).variant();
+    assert_eq!(version, DeclarativeEffect::new(fx).variant());
+    fx.decl.identity_when = None;
+    assert_ne!(version, DeclarativeEffect::new(fx).variant());
+}
