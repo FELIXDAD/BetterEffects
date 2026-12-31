@@ -109,7 +109,7 @@ AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	part	画帧时只能要自己
 event	PF_Event_KEYDOWN	part	点过插件自己画的控件或手柄以后，按键先给它，它不要的才是 BAE 的快捷键；AE 只要选中效果就给
 event	PF_Event_IDLE	part	一秒 20 次，连着 8 次没反应改成两次，再 6 次没反应就停，动一下它又开始；AE 一直一秒 30 次
 event out_flags	PF_EO_ALWAYS_UPDATE	nothing	拖的时候 BAE 每次都重画
-event out_flags	PF_EO_HANDLED_EVENT	part	按键看；点画面里的手柄不看（离手柄近的都算插件的）
+event out_flags	PF_EO_HANDLED_EVENT	part	按键和合成面板的手柄按下时看。插件未处理、未改值、未开窗口且未请求拖动的按下交还选择工具，手势已结束或已拖过的不重放
 out_flags	PF_OutFlag_REFRESH_UI	part	点控件、改参数、弹窗口时看；画帧时不看
 out_flags	PF_OutFlag_AUDIO_FLOAT_ONLY	nothing	一律给 32 位浮点立体声，AE 也这样
 out_flags	PF_OutFlag_AUDIO_IIR	nothing	和别的声音效果一样给，AE 也这样

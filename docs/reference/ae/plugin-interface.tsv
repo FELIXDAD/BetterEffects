@@ -1195,7 +1195,7 @@
 事件	PF_Event		PF_Event_ADJUST_CURSOR	做了				
 事件	PF_Event		PF_Event_KEYDOWN	一半	点过插件自己画的控件或手柄以后，按键先给它，它不要的才是 BAE 的快捷键；AE 只要选中效果就给		有	
 事件	PF_Event		PF_Event_MOUSE_EXITED	做了			有	
-事件	PF_EO		PF_EO_HANDLED_EVENT	一半	按键看；点画面里的手柄不看（离手柄近的都算插件的）		有	
+事件	PF_EO		PF_EO_HANDLED_EVENT	一半	按键和合成面板的手柄按下时看。插件未处理、未改值、未开窗口且未请求拖动的按下交还选择工具，手势已结束或已拖过的不重放		有	
 事件	PF_EO		PF_EO_ALWAYS_UPDATE	做了	拖的时候 BAE 每次都重画			
 事件	PF_EO		PF_EO_NEVER_UPDATE	做了			有	
 事件	PF_EO		PF_EO_UPDATE_NOW	做了			有	

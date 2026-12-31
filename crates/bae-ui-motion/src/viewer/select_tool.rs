@@ -696,6 +696,7 @@ pub(super) fn frame(
     view: &View,
     tool: Tool,
     painter: &Painter,
+    returned: Option<Pos2>,
 ) -> Option<Cursor> {
     if !matches!(tool, Tool::Selection | Tool::Rotation | Tool::PanBehind) {
         state.press = None;
@@ -1039,9 +1040,10 @@ pub(super) fn frame(
         }
     };
 
-    if pressed
-        && resp.hovered()
-        && let Some(pos) = hover
+    // Use the original press, never the current pointer, for a handle
+    // that the selected effect declined before the gesture ended.
+    if resp.hovered()
+        && let Some(pos) = returned.or_else(|| hover.filter(|_| pressed))
     {
         let on_box = match state.free.as_mut() {
             Some(f) => f.press(view, pos),

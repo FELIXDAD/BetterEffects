@@ -80,6 +80,8 @@ pub(crate) struct Own {
     info: Option<drawn::Info>,
     /// The button is down on it.
     held: bool,
+    /// A press the plug-in declined while it is still down.
+    pub(crate) returned: Option<Pos2>,
     /// Where, when and how often it was clicked last.
     clicked: Option<(Pos2, f64, u32)>,
     step: Option<UndoGroup>,
@@ -363,6 +365,7 @@ impl Own {
     ) {
         let panel = panel_id(cx);
         let now = ui.input(|i| i.time);
+        self.returned = None;
         match drawn::new_answer(asked.effect, asked.param, panel, &mut self.seen) {
             Some(Ok(answer)) => {
                 if let Some((key, _)) = self.key.take()
@@ -527,6 +530,30 @@ impl Own {
     fn answered(&mut self, ui: &Ui, answer: &std::sync::Arc<UiAnswer>) {
         self.waiting = None;
         let asked = self.asked.as_ref().map(|(_, request)| request.action);
+        if self.held
+            && !answer.handled
+            && !answer.drag
+            && !answer.holds_picture
+            && !answer.changed
+            && !answer.window
+            && matches!(
+                asked,
+                Some(DialogAction::Event(UiEvent {
+                    kind: UiEventKind::Click,
+                    param: drawn::HANDLES,
+                    ..
+                }))
+            )
+            && self
+                .asked
+                .as_ref()
+                .is_some_and(|(_, r)| r.step == self.step)
+        {
+            self.returned = self.clicked.take().map(|(pos, ..)| pos);
+            self.held = false;
+            self.follows = false;
+            self.keyed = false;
+        }
         let elsewhere = matches!(
             asked,
             Some(DialogAction::Event(UiEvent {
@@ -1267,6 +1294,60 @@ mod tests {
         ] {
             assert_eq!(own.is_near(at.into()), near, "{at:?}");
         }
+    }
+
+    #[test]
+    fn only_a_declined_handle_press_goes_back_to_selection() {
+        let ctx = egui::Context::default();
+        let at = pos2(77.0, 33.0);
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            for (handled, drag, changed, window, released) in [
+                (false, false, false, false, false),
+                (true, false, false, false, false),
+                (false, true, false, false, false),
+                (false, false, true, false, false),
+                (false, false, false, true, false),
+                (false, false, false, false, true),
+            ] {
+                let request = Request {
+                    effect: PrimPath::new("/Comp/Layer/Effect").unwrap(),
+                    time: Time::ZERO,
+                    step: Some(UndoGroup::new()),
+                    action: DialogAction::Event(UiEvent {
+                        param: drawn::HANDLES,
+                        panel: 1,
+                        over: None,
+                        kind: UiEventKind::Click,
+                        frame: [0; 4],
+                        scale: 1.0,
+                        interface: Interface::DARK,
+                        point: [77, 33],
+                        clicks: 1,
+                        modifiers: Modifiers::default(),
+                    }),
+                };
+                let mut own = Own {
+                    held: !released,
+                    step: request.step,
+                    clicked: Some((at, 0.0, 1)),
+                    asked: Some((Pass::now(ui.ctx()), request)),
+                    ..Default::default()
+                };
+                own.answered(
+                    ui,
+                    &std::sync::Arc::new(UiAnswer {
+                        handled,
+                        drag,
+                        changed,
+                        window,
+                        ..Default::default()
+                    }),
+                );
+                let give_back = !(handled || drag || changed || window || released);
+                assert_eq!(own.returned, give_back.then_some(at));
+                assert_eq!(own.held, !released && !give_back);
+            }
+        });
     }
 
     /// A question asked in a pass egui throws away is asked in the next one.

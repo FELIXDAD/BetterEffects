@@ -67,7 +67,12 @@ pub struct Writeback {
 impl Changes {
     /// The effect, and what became of its own control ([`super::drawn`]).
     pub fn take_ui(&mut self) -> Option<(PrimPath, u32, u64, UiAnswer)> {
-        let ((param, panel), answer) = self.ui.take()?;
+        let ((param, panel), mut answer) = self.ui.take()?;
+        answer.changed = !self.parameters.is_empty()
+            || !self.controls.is_empty()
+            || !self.message.is_empty()
+            || self.asks_dialog
+            || self.refresh;
         Some((self.effect.clone(), param, panel, answer))
     }
 
