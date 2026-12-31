@@ -3,8 +3,8 @@
 //!
 //! The directory uses the shared-folder format of `bae-sync` (`docs/spec/sync.md`
 //! §4): the hub is client `hub` and appends to `updates/<doc>/hub.log`, compacted
-//! into a snapshot when it grows, unless that snapshot is larger than a log
-//! record (`ProjectStatus::not_compacted`: the log keeps growing). On start the
+//! into a snapshot for small logs only. Large logs keep their independent
+//! update records instead of encoding a full snapshot on upload. On start the
 //! relay reads it back through the same transport, so loading, saving and crash
 //! repair are `bae-sync`'s code.
 //! Like any shared-folder peer it is written at most every few hundred
@@ -301,10 +301,16 @@ fn hub_client() -> ClientId {
     ClientId::new(HUB_CLIENT).expect("valid client ID")
 }
 
+// Half the target update size: import one large frame before reading
+// another. Keep the same headroom for optional compaction so a segmented
+// upload does not freeze a second copy of the live document into tables.
+const LARGE_UPDATE: usize = 4 << 20;
+
 /// Settings of the project directory's `DirTransport`.
 fn store_dir_config() -> DirConfig {
     DirConfig {
         poll_interval: STORE_POLL,
+        compact_max_bytes: LARGE_UPDATE,
         watch: false,
         // The cleanup of departed clients (spec 4.7) is off by default. A
         // project directory of the hub normally holds only the hub's own logs,
@@ -653,6 +659,7 @@ fn size(n: usize) -> String {
 fn client_config(relay: &Relay, max_backlog: usize) -> SessionConfig {
     let mut config = relay.peer_config();
     config.max_backlog = Some(max_backlog);
+    config.receive_bytes_per_pump = LARGE_UPDATE as u64;
     config
 }
 

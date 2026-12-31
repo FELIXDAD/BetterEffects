@@ -223,6 +223,9 @@ pub struct SessionConfig {
     /// At most this many received messages are handled per [`SyncSession::pump`],
     /// so one pump never stalls the thread that owns the stage for long.
     pub max_messages_per_pump: usize,
+    /// Start importing once this many bytes of document data arrived in
+    /// this pump. Always take the entire last message. Unlimited by default.
+    pub receive_bytes_per_pump: u64,
     /// About how long one [`SyncSession::pump`] imports what arrived
     /// (measured, not a limit: at least one block of an update is imported
     /// each time). A large update, hundreds of layers somebody pasted, is
@@ -310,6 +313,7 @@ impl SessionConfig {
             client,
             hello_interval: Some(Duration::from_secs(5)),
             max_messages_per_pump: 256,
+            receive_bytes_per_pump: u64::MAX,
             import_budget: None,
             max_snapshots_per_pump: 2,
             min_send_interval: Duration::ZERO,
@@ -1106,6 +1110,7 @@ impl SyncSession {
         now: Instant,
         out: &mut PumpOutcome,
     ) -> Result<(), SyncError> {
+        let start = self.stats.bytes_received;
         for _ in 0..self.config.max_messages_per_pump {
             let Some(msg) = transport.recv()? else {
                 break;
@@ -1113,6 +1118,9 @@ impl SyncSession {
             out.received += 1;
             self.stats.messages_received += 1;
             self.handle(docs, msg, incoming, now, out);
+            if self.stats.bytes_received - start >= self.config.receive_bytes_per_pump {
+                break;
+            }
         }
         Ok(())
     }

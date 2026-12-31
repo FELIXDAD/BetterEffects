@@ -103,6 +103,9 @@ pub struct DirConfig {
     pub poll_interval: Duration,
     /// Own logs smaller than this are never compacted.
     pub compact_min_bytes: u64,
+    /// Stop optional compaction above this log size or estimated history
+    /// size. Does not limit writes, repairs or takeover of departed logs.
+    pub compact_max_bytes: usize,
     /// Compact when the own log is this many times larger than right after the
     /// last compaction.
     pub compact_ratio: u64,
@@ -274,6 +277,7 @@ impl Default for DirConfig {
             live: false,
             poll_interval: Duration::from_secs(1),
             compact_min_bytes: 1 << 20,
+            compact_max_bytes: usize::MAX,
             compact_ratio: 4,
             full_check_every: 30,
             watch: true,
@@ -1946,7 +1950,7 @@ impl DirTransport {
             .config
             .compact_min_bytes
             .max(own.compacted_len.saturating_mul(self.config.compact_ratio));
-        if own.len > threshold {
+        if own.len > threshold && own.len <= self.config.compact_max_bytes as u64 {
             self.request_snapshot(doc);
         }
         Ok(())
@@ -3215,6 +3219,27 @@ impl Transport for DirTransport {
                 .folder
                 .get(doc)
                 .is_some_and(|v| v.includes_vv(&version));
+        // A queued compaction holds a live document. An upload may have
+        // raced ahead of the append that requested it. The session sends
+        // missing updates independently, even when we skip the snapshot.
+        let cap = self.config.compact_max_bytes;
+        if cap != usize::MAX
+            && !self.behind.contains_key(doc)
+            && !self.too_large.contains_key(doc)
+            && !self.absorbed.contains_key(doc)
+            && self
+                .own
+                .get(doc)
+                .is_some_and(|log| log.snapshot_requested.is_some())
+            && crate::batches::exceeds(
+                source,
+                &VersionVector::new().get_missing_span(&version),
+                cap,
+            )
+        {
+            self.awaited.remove(doc);
+            return true;
+        }
         // A repair replaces the whole log atomically. Above 200 MiB bounded
         // updates also load faster, without a single long import on the reader.
         // Leave routine compaction of an up-to-date log on its own policy.
