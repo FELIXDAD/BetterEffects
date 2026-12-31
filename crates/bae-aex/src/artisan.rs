@@ -20,7 +20,39 @@ pub fn scene(segments: &[Segment], first_layer: usize, current: usize) -> Option
             }
         })
         .collect();
-    Some(Scene { bins, current })
+    Some(Scene {
+        bins,
+        current,
+        ..Scene::default()
+    })
+}
+
+/// Attach the same frame and composition facts as an effect checkout.
+pub fn set_target(
+    scene: &mut Scene,
+    comp: &bae_render::RenderComp,
+    facts: &bae_render::effect::CompFacts,
+    roi: bae_render::IRect,
+    scale: f64,
+    field: bae_aex_host::canvas::Field,
+    blank: bool,
+) -> Option<()> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let info = crate::effect::comp_info(facts, scale);
+    scene.downsample = [info.downsample.try_into().ok()?; 2];
+    scene.time = crate::effect::comp_ticks(comp.time, comp.frame_rate, info.frame_rate[1]);
+    scene.comp = info;
+    scene.field = field;
+    scene.blank = blank;
+    scene.roi = bae_aex_host::ipc::Rect {
+        left: roi.x0,
+        top: roi.y0,
+        right: roi.x1,
+        bottom: roi.y1,
+    };
+    Some(())
 }
 
 #[test]

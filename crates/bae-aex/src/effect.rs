@@ -2611,17 +2611,15 @@ impl AexEffect {
 
     fn at(params: &EffectParams<'_>) -> FrameTime {
         let ([scale, step], stretch) = (ae_time_base(params.frame_rate), params.layer_time_scale);
-        // A frame is `step`, whatever becomes of 1000/1001.
-        let rate = f64::from(params.frame_rate.num) / f64::from(params.frame_rate.den.max(1));
-        let mut seconds = params.time.as_seconds();
         if stretch == 1.0 {
             return FrameTime {
-                time: (seconds * rate * f64::from(step)).round() as i32,
+                time: comp_ticks(params.time, params.frame_rate, step),
                 step: step as i32,
                 scale,
             };
         }
         let [scale, step] = stretched([scale, step], stretch);
+        let mut seconds = params.time.as_seconds();
         if stretch < 0.0 {
             seconds -= bae_aex_host::ipc::BACKWARDS;
         }
@@ -4329,6 +4327,12 @@ fn working_colors(
             ),
         },
     })
+}
+
+/// A frame is exactly `step` even at fractional rates such as 30000/1001.
+pub(crate) fn comp_ticks(time: bae_model::Time, rate: bae_model::FrameRate, step: u32) -> i32 {
+    let fps = f64::from(rate.num) / f64::from(rate.den.max(1));
+    (time.as_seconds() * fps * f64::from(step)).round() as i32
 }
 
 /// AE's units of time in a comp at `rate`: how many are a second, and how many

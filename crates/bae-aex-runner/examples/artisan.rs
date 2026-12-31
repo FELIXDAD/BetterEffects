@@ -480,6 +480,30 @@ unsafe extern "C" fn draw(
             event(role, "Layers", n, count);
             event(role, "Time", t, format!("{time:?} {step:?}"));
             event(role, "ROI", e, format!("{roi:?}"));
+            let (mut field, mut blank) = (-1, 0);
+            let f = slot!(io.AEGP_GetFieldRender)(r, &mut field);
+            event(role, "Field", f, field);
+            let empty = slot!(io.AEGP_IsBlankCanvas)(r, &mut blank);
+            event(role, "Blank", empty, blank);
+            let shutter = slot!(io.AEGP_GetCompShutterTime)(r, &mut time, &mut step);
+            event(role, "Shutter", shutter, format!("{time:?} {step:?}"));
+            let mut ds = std::mem::zeroed();
+            let code = slot!(io.AEGP_GetRenderDownsampleFactor)(r, &mut ds);
+            event(role, "Downsample", code, format!("{ds:?}"));
+            if code == 0 {
+                let mut other = ae::AEGP_DownsampleFactor { xS: 3, yS: 2 };
+                let changed = slot!(io.AEGP_SetRenderDownsampleFactor)(r, &mut other);
+                event(role, "SetDownsample", changed, format!("{other:?}"));
+                if changed == 0 {
+                    let check = slot!(io.AEGP_GetRenderDownsampleFactor)(r, &mut other);
+                    event(role, "ChangedDownsample", check, format!("{other:?}"));
+                    let restored = slot!(io.AEGP_SetRenderDownsampleFactor)(r, &mut ds);
+                    event(role, "RestoreDownsample", restored, format!("{ds:?}"));
+                    if restored != 0 {
+                        return restored;
+                    }
+                }
+            }
             if n == 0 {
                 for index in 0..count {
                     let mut layer = null_mut();

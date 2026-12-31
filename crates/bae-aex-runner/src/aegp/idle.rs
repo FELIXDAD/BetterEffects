@@ -134,7 +134,9 @@ pub(super) fn ratio(fps: f64) -> [u32; 2] {
 /// What comp `id` is: the active comp as BAE said while the project is as
 /// it was then, otherwise read through a script.
 pub(super) fn comp(id: u32) -> Option<CompInfo> {
-    let stamp = idle_stamp()?;
+    let Some(stamp) = idle_stamp() else {
+        return super::artisan::canvas::comp_info(id);
+    };
     if let Some(c) = idle_comp().filter(|c| c.id == id && stamp.given == stamp.now) {
         return Some(c);
     }

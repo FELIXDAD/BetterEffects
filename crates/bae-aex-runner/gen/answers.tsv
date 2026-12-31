@@ -154,3 +154,12 @@ AEGP Canvas Suite	AEGP_SetArtisanLayerProgress	part	按合成器分组查数量�
 AEGP Canvas Suite	AEGP_GetNumBinsToRender	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。
 AEGP Canvas Suite	AEGP_SetNthBin	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。
 AEGP Canvas Suite	AEGP_GetBinType	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_GetCompToRender	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_GetNumLayersToRender	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_GetCompRenderTime	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_GetROI	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_GetFieldRender	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_GetRenderDownsampleFactor	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_IsBlankCanvas	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_SetRenderDownsampleFactor	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。
+AEGP Canvas Suite	AEGP_GetCompShutterTime	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。待接绘制和 AE 对照。

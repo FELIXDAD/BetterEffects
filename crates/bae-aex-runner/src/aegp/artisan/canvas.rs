@@ -130,6 +130,141 @@ unsafe extern "C" fn progress<const LAYER: bool>(r: Render, done: i32, total: i3
     })
 }
 
+pub(in crate::aegp) fn comp_info(id: u32) -> Option<bae_aex_host::ipc::CompInfo> {
+    if ACTIVE.get().r.is_null() {
+        return None;
+    }
+    CURRENT.with(|state| {
+        let state = state.try_borrow().ok()?;
+        let comp = &state.as_ref()?.scene.comp;
+        (comp.id == id).then(|| comp.clone())
+    })
+}
+
+unsafe extern "C" fn composition(r: Render, out: *mut ae::AEGP_CompH) -> i32 {
+    // SAFETY: the suite's writable composition handle.
+    unsafe {
+        output(r, out, |c| {
+            Some(super::super::script::item_handle(c.scene.comp.id).cast())
+        })
+    }
+}
+
+unsafe extern "C" fn layer_count(r: Render, out: *mut i32) -> i32 {
+    // SAFETY: the suite's writable layer count.
+    unsafe {
+        output(r, out, |c| {
+            c.scene
+                .bins
+                .get(c.scene.current)?
+                .layers
+                .len()
+                .try_into()
+                .ok()
+        })
+    }
+}
+
+unsafe extern "C" fn times<const SHUTTER: bool>(
+    r: Render,
+    start: *mut ae::A_Time,
+    length: *mut ae::A_Time,
+) -> i32 {
+    if start.is_null() || length.is_null() || start == length {
+        return bad();
+    }
+    with(r, |c| {
+        let scene = &c.scene;
+        let [scale, step] = scene.comp.frame_rate;
+        if scale == 0 || step == 0 {
+            return bad();
+        }
+        let [time, duration] = if SHUTTER {
+            let at = f64::from(scene.time) / f64::from(scale);
+            super::super::comp::shutter_times(&scene.comp, at)
+        } else {
+            [
+                ae::A_Time {
+                    value: scene.time,
+                    scale,
+                },
+                ae::A_Time {
+                    value: step as i32,
+                    scale,
+                },
+            ]
+        };
+        // SAFETY: distinct writable outputs supplied by the plug-in.
+        unsafe {
+            start.write(time);
+            length.write(duration);
+        }
+        ok()
+    })
+}
+
+unsafe extern "C" fn region(r: Render, out: *mut ae::A_LegacyRect) -> i32 {
+    // SAFETY: the suite's rectangle has signed 16-bit coordinates.
+    unsafe {
+        output(r, out, |c| {
+            let roi = c.scene.roi;
+            Some(ae::A_LegacyRect {
+                left: roi.left.try_into().ok()?,
+                top: roi.top.try_into().ok()?,
+                right: roi.right.try_into().ok()?,
+                bottom: roi.bottom.try_into().ok()?,
+            })
+        })
+    }
+}
+
+unsafe extern "C" fn field(r: Render, out: *mut ae::PF_Field) -> i32 {
+    use bae_aex_host::canvas::Field;
+    // SAFETY: the suite's field output.
+    unsafe {
+        output(r, out, |c| {
+            Some(match c.scene.field {
+                Field::Frame => ae::PF_Field_FRAME as i32,
+                Field::Upper => ae::PF_Field_UPPER as i32,
+                Field::Lower => ae::PF_Field_LOWER as i32,
+            })
+        })
+    }
+}
+
+unsafe extern "C" fn blank(r: Render, out: *mut ae::A_Boolean) -> i32 {
+    // SAFETY: the suite's Boolean output.
+    unsafe { output(r, out, |c| Some(c.scene.blank.into())) }
+}
+
+unsafe extern "C" fn reduction<const SET: bool>(
+    r: Render,
+    p: *mut ae::AEGP_DownsampleFactor,
+) -> i32 {
+    if SET {
+        // SAFETY: Set reads this pair, Get writes it.
+        let Some(value) = (unsafe { p.as_ref() }) else {
+            return bad();
+        };
+        let next = [value.xS, value.yS];
+        if next.iter().any(|&v| v < 1) {
+            return bad();
+        }
+        with(r, |c| {
+            c.scene.downsample = next;
+            ok()
+        })
+    } else {
+        // SAFETY: writable pair for Get.
+        unsafe {
+            output(r, p, |c| {
+                let [x, y] = c.scene.downsample;
+                Some(ae::AEGP_DownsampleFactor { xS: x, yS: y })
+            })
+        }
+    }
+}
+
 static TABLES: Mutex<Vec<(i32, &'static [Stub; STUB_SLOTS])>> = Mutex::new(Vec::new());
 
 macro_rules! callback {
@@ -140,6 +275,33 @@ macro_rules! callback {
 
 pub(crate) fn suite(version: i32) -> Option<*const c_void> {
     let functions = [
+        callback!("AEGP_GetCompToRender", composition, *mut ae::AEGP_CompH),
+        callback!("AEGP_GetNumLayersToRender", layer_count, *mut i32),
+        callback!(
+            "AEGP_GetCompRenderTime",
+            times::<false>,
+            *mut ae::A_Time,
+            *mut ae::A_Time
+        ),
+        callback!(
+            "AEGP_GetCompShutterTime",
+            times::<true>,
+            *mut ae::A_Time,
+            *mut ae::A_Time
+        ),
+        callback!("AEGP_GetROI", region, *mut ae::A_LegacyRect),
+        callback!("AEGP_GetFieldRender", field, *mut ae::PF_Field),
+        callback!("AEGP_IsBlankCanvas", blank, *mut ae::A_Boolean),
+        callback!(
+            "AEGP_GetRenderDownsampleFactor",
+            reduction::<false>,
+            *mut ae::AEGP_DownsampleFactor
+        ),
+        callback!(
+            "AEGP_SetRenderDownsampleFactor",
+            reduction::<true>,
+            *mut ae::AEGP_DownsampleFactor
+        ),
         callback!("AEGP_GetNumBinsToRender", count, *mut i32),
         callback!("AEGP_SetNthBin", select, i32),
         callback!("AEGP_GetBinType", kind, *mut i32),
@@ -168,7 +330,101 @@ mod tests {
                 },
             ],
             current: 1,
+            ..Scene::default()
         }
+    }
+
+    #[test]
+    fn current_bin_and_target_share_the_comp_suite_handle_and_time_units() {
+        let _alone = crate::gaps::alone();
+        let mut scene = sample();
+        scene.comp.id = 42;
+        scene.comp.frame_rate = [24000, 1001];
+        scene.comp.motion_blur = true;
+        scene.comp.shutter = [180.0, -90.0];
+        scene.time = -1001;
+        scene.roi = bae_aex_host::ipc::Rect {
+            left: -7,
+            top: 3,
+            right: 65,
+            bottom: 33,
+        };
+        scene.field = bae_aex_host::canvas::Field::Lower;
+        scene.blank = true;
+        let r = token();
+        let active = Context {
+            r,
+            ..Context::default()
+        };
+        let _scope = Scope::install(scene);
+        let mut handle = std::ptr::null_mut();
+        // SAFETY: active fixture, local outputs and a handle obtained in this call.
+        active.enter(|| unsafe {
+            let mut count = 0;
+            assert_eq!(layer_count(r, &mut count), 0);
+            assert_eq!(count, 1);
+            assert_eq!(composition(r, &mut handle), 0);
+            let info = super::super::super::comp::info(handle).unwrap();
+            assert_eq!(info.id, 42);
+            let mut now = ae::A_Time { value: 0, scale: 0 };
+            let mut step = now;
+            assert_eq!(times::<false>(r, &mut now, &mut step), 0);
+            assert_eq!((now.value, now.scale), (-1001, 24000));
+            assert_eq!((step.value, step.scale), (1001, 24000));
+            assert_eq!(times::<true>(r, &mut now, &mut step), 0);
+            assert_eq!((now.value, now.scale), (-1001 * 450, 24000 * 360));
+            assert_eq!((step.value, step.scale), (1001 * 180, 24000 * 360));
+            let mut roi = std::mem::zeroed();
+            assert_eq!(region(r, &mut roi), 0);
+            assert_eq!((roi.left, roi.top, roi.right, roi.bottom), (-7, 3, 65, 33));
+            let mut mode = -1;
+            let mut empty = 0;
+            assert_eq!(field(r, &mut mode), 0);
+            assert_eq!(mode, ae::PF_Field_LOWER as i32);
+            assert_eq!(blank(r, &mut empty), 0);
+            assert_eq!(empty, 1);
+            ok()
+        });
+        assert!(comp_info(42).is_none());
+    }
+
+    #[test]
+    fn sampling_is_local_and_bad_factors_or_unrepresentable_rois_fail() {
+        let _alone = crate::gaps::alone();
+        let mut scene = sample();
+        scene.comp.frame_rate = [30000, 1001];
+        scene.time = 30000 * 600;
+        scene.comp.motion_blur = true;
+        scene.comp.shutter = [180.0, 0.0];
+        scene.downsample = [2, 2];
+        scene.roi.right = 40_000;
+        let r = token();
+        let active = Context {
+            r,
+            ..Context::default()
+        };
+        // SAFETY: local C output pairs, valid for each callback below.
+        active.enter(|| unsafe {
+            let mut d = ae::AEGP_DownsampleFactor { xS: 3, yS: 4 };
+            {
+                let _scope = Scope::install(scene.clone());
+                let mut roi = std::mem::zeroed();
+                assert_ne!(region(r, &mut roi), 0);
+                let mut t = ae::A_Time { value: 0, scale: 0 };
+                let mut duration = t;
+                assert_eq!(times::<true>(r, &mut t, &mut duration), 0);
+                assert_eq!(i64::from(t.value), 600 * i64::from(t.scale));
+                assert_eq!(reduction::<true>(r, &mut d), 0);
+                d.yS = 0;
+                assert_ne!(reduction::<true>(r, &mut d), 0);
+                assert_eq!(reduction::<false>(r, &mut d), 0);
+                assert_eq!((d.xS, d.yS), (3, 4));
+            }
+            let _scope = Scope::install(scene);
+            assert_eq!(reduction::<false>(r, &mut d), 0);
+            assert_eq!((d.xS, d.yS), (2, 2));
+            ok()
+        });
     }
 
     #[test]
