@@ -665,6 +665,8 @@ pub struct TextStyleChange {
     pub hanging_punctuation: Option<bool>,
     pub top_leading: Option<bool>,
     pub every_line: Option<bool>,
+    /// Base direction, independently per selected paragraph.
+    pub right_to_left: Option<bool>,
     pub left_indent: Option<f64>,
     pub right_indent: Option<f64>,
     pub first_line_indent: Option<f64>,
@@ -827,8 +829,11 @@ impl TextStyleChange {
             if let Some(v) = self.every_line {
                 p.every_line = v;
             }
+            if let Some(rtl) = self.right_to_left {
+                p.right_to_left = rtl;
+            }
             if let Some(v) = &self.justification {
-                p.justification.clone_from(v);
+                p.justification = p.side(v).to_owned();
             }
             if let Some(v) = self.left_indent {
                 p.left_indent = v;
@@ -981,6 +986,28 @@ mod style_tests {
             (doc.text_box.align, doc.text_box.inset),
             (BoxAlign::Top, 12.5)
         );
+    }
+
+    #[test]
+    fn paragraph_direction_respects_carets_and_preserves_logical_alignment() {
+        let mut doc = TextDocument::new("One\rTwo", "ArialMT", 44.);
+        doc.paragraph.justification = "center".into();
+        doc.edit_paragraphs(4..7, |p| p.justification = "justify_last_left".into());
+        let change = |v| serde_json::from_value::<TextStyleChange>(v).unwrap();
+        let rtl = change(serde_json::json!({"right_to_left":true}));
+        rtl.apply(&mut doc, 5..5);
+        assert!(!doc.paragraph.right_to_left);
+        assert!(doc.paragraph_at(4).right_to_left);
+        assert_eq!(doc.paragraph_at(4).justification, "justify_last_left");
+        rtl.apply(&mut doc, 0..usize::MAX);
+        assert!(doc.paragraph.right_to_left);
+        assert_eq!(doc.paragraph.justification, "center");
+        let before = doc.clone();
+        rtl.apply(&mut doc, 0..usize::MAX);
+        assert_eq!(doc, before);
+        change(serde_json::json!({"justification":"left"})).apply(&mut doc, 4..5);
+        assert!(doc.paragraph_at(4).right_to_left);
+        assert_eq!(doc.paragraph_at(4).justification, "right");
     }
 
     #[test]

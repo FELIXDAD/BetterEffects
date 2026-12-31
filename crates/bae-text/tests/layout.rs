@@ -1032,3 +1032,32 @@ fn pair_kerning_is_what_the_font_has() {
     let off = (own.chars[1].origin.x - by_hand.chars[1].origin.x).abs();
     assert!(off < 0.06, "{off}");
 }
+
+#[test]
+fn paragraph_direction_moves_punctuation_without_reversing_digits() {
+    let mut fonts = FontSystem::new();
+    let Some(font) = latin(&mut fonts) else {
+        return;
+    };
+    let mut d = doc("ABC 12 مرحبا!", &font);
+    let at = |layout: &bae_text::TextLayout, i: usize| {
+        layout
+            .chars
+            .iter()
+            .find(|c| c.source.contains(&i))
+            .unwrap()
+            .origin
+            .x
+    };
+    let left = layout_text(&mut fonts, &d);
+    assert!(at(&left, 0) < at(&left, 12));
+    d.paragraph.right_to_left = true;
+    let right = layout_text(&mut fonts, &d);
+    assert!(at(&right, 12) < at(&right, 0));
+    assert!(at(&right, 4) < at(&right, 5));
+    assert!(right.lines[0].x < 0.);
+    d.paragraph.justification = "right".into();
+    let aligned = layout_text(&mut fonts, &d);
+    assert_eq!(aligned.lines[0].x, 0.);
+    assert!(at(&aligned, 12) < at(&aligned, 0));
+}

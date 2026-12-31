@@ -137,7 +137,7 @@ fn paragraph_to_js(p: &ParagraphStyle) -> serde_json::Map<String, Json> {
         "leadingType": if p.top_leading { TOP_LEADING } else { 10812 },
         "everyLineComposer": p.every_line,
         "hangingRoman": p.hanging_punctuation,
-        "direction": 10212,
+        "direction": if p.right_to_left {10213} else {10212},
         "composerEngine": 10413,
         "autoHyphenate": false,
     });
@@ -230,9 +230,7 @@ pub(crate) fn text_from_js(doc: &TextDocument, o: &serde_json::Map<String, Json>
         first_line_indent: number("firstLineIndent"),
         space_before: number("spaceBefore"),
         space_after: number("spaceAfter"),
-        justification: number("justification")
-            .and_then(|n| of_ae_number(&JUSTIFICATIONS, n))
-            .map(str::to_owned),
+        right_to_left: number("direction").map(|n| n == 10213.),
         box_inset: number("boxInsetSpacing"),
         box_align: number("boxVerticalAlignment").and_then(|n| of_ae_number(&BOX_ALIGNS, n)),
         first_baseline: number("boxFirstBaselineAlignment")
@@ -241,6 +239,10 @@ pub(crate) fn text_from_js(doc: &TextDocument, o: &serde_json::Map<String, Json>
         ..TextStyleChange::default()
     }
     .apply(&mut doc, range.clone());
+    // Scripts use the logical enum even where the panel shows the other side.
+    if let Some(token) = number("justification").and_then(|n| of_ae_number(&JUSTIFICATIONS, n)) {
+        doc.edit_paragraphs(range.clone(), |p| p.justification = token.to_owned());
+    }
     kerning.apply(&mut doc, range.start.saturating_sub(1)..range.end);
     let color = |key: &str| match o.get(key).and_then(numbers).as_deref() {
         Some([r, g, b, ..]) => Some([*r, *g, *b]),

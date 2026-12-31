@@ -4505,7 +4505,7 @@ fn text_documents_take_every_setting() {
             write("fauxBold", 1), write("fauxItalic", true), write("noBreak", true), write("ligature", true)];
         var numbers = [["fontCapsOption", 11014], ["fontCapsOption", 11013], ["fontBaselineOption", 11214], ["digitSet", 12014],
             ["leadingType", 10813], ["lineOrientation", 13213], ["autoKernType", 11412], ["lineJoinType", 11813],
-            ["baselineDirection", 11614], ["justification", 7415], ["startIndent", 7], ["endIndent", 8], ["firstLineIndent", -9],
+            ["baselineDirection", 11614], ["direction", 10213], ["justification", 7416], ["direction", 10212], ["justification", 7415], ["startIndent", 7], ["endIndent", 8], ["firstLineIndent", -9],
             ["spaceBefore", 4], ["spaceAfter", 5]], other = [];
         for (var i = 0; i < numbers.length; i++) if (write(numbers[i][0], numbers[i][1]) !== numbers[i][1]) other.push(numbers[i][0]);
         write("everyLineComposer", true); write("hangingRoman", true);
@@ -4516,7 +4516,7 @@ fn text_documents_take_every_setting() {
         var reset = [d.text, d.tracking, d.fontSize, d.applyFill, d.applyStroke, d.justification === ParagraphJustification.LEFT_JUSTIFY, d.spaceAfter];
         var no = [refused("tracking", 50.5), refused("tracking", -2000), refused("fontSize", 0), refused("leading", 6000),
             refused("horizontalScale", 150), refused("fillColor", [2, 0, 0]), refused("fontCapsOption", 5), refused("fontCapsOption", 11015),
-            refused("kerning", 1001), refused("kerning", 0), refused("direction", 10213), refused("boxTextSize", [9, 9]), refused("allCaps", true),
+            refused("kerning", 1001), refused("kerning", 0), refused("boxTextSize", [9, 9]), refused("allCaps", true),
             refused("fontObject", 1)];
         [was, took, other, flags, stroke, reset, no]
     "#,
@@ -4532,7 +4532,6 @@ fn text_documents_take_every_setting() {
         "TextDocument.fontCapsOption = 11015 is not supported by BAE scripting yet",
         "After Effects error: Unable to set “kerning”. Value 1001 out of range -1000 to 1000.",
         "taken",
-        "TextDocument.direction = 10213 is not supported by BAE scripting yet",
         "After Effects error: Unable to set “boxTextSize”. The text is not box text.",
         "After Effects error: Unable to set “allCaps”. It is a readOnly attribute.",
         "After Effects error: Unable to set “fontObject”. 1 is not of the correct type.",
