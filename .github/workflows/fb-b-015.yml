@@ -38,7 +38,7 @@ jobs:
           sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
           fail=0
           cargo test --locked -q -p bae-shell --lib -- modal_dialog_extensions_open_as_modal_dialogs page_keys_run_shortcuts --test-threads=1 --format pretty 2>&1 |tee results/cep-test.txt |tail -c 1500 || fail=1
-          cargo test --locked -q -p bae-ui-motion --lib -- tracker_panel_ text_stroke_in_properties_keeps_color_and_edits_width_and_order --test-threads=1 --format pretty 2>&1 |tee results/text-test.txt |tail -c 1500 || fail=1
+          cargo test --locked -q -p bae-ui-motion --lib -- guide_layers_ tracker_panel_ text_stroke_in_properties_keeps_color_and_edits_width_and_order --test-threads=1 --format pretty 2>&1 |tee results/text-test.txt |tail -c 1500 || fail=1
           cargo clippy --locked -q -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 |tee results/lint.txt |tail -c 1500 || fail=1
           git restore Cargo.toml
           echo "$fail" > results/checks.txt
@@ -50,6 +50,7 @@ jobs:
           fail=$(cat results/checks.txt)
           python -u tools/windows/stroke_zh.py target/release/bae.exe results/text 2>&1 |tee results/stroke.txt || fail=1
           python -u tools/windows/track_real.py target/release/bae.exe results/tracker 2>&1 |tee results/tracker.txt || fail=1
+          python -u tools/windows/pick_real.py target/release/bae.exe results/guide 2>&1 |tee results/guide.txt || fail=1
           python -u tools/windows/cep_probe.py target/release/bae.exe results 2>&1 |tee results/cep.txt || fail=1
           exit "$fail"
       - uses: actions/upload-artifact@v4
@@ -68,7 +69,7 @@ jobs:
         run: |
           set -eo pipefail
           test -s results/size.json
-          for rev in ab2488d11b4 1eeb45f73a0 13583afe38f; do
+          for rev in bf574a5ee27 ab2488d11b4 1eeb45f73a0 13583afe38f; do
             git switch --detach "$rev"
             cargo xtask size --no-breakdown --json "results/$rev.json" 2>&1 |tee "results/$rev.txt"|tail -c 700 || test -s "results/$rev.json"
           done
