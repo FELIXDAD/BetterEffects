@@ -1,0 +1,842 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index e7e7901bee3..6b6b16b3887 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1813,6 +1813,8 @@ pub enum Request {
+     CheckMenuWindow,
+     /// The user chose this command ([`MenuCommand::id`]) of a plug-in that stays. No reply.
+     Command(i32),
++    /// Progress of a queue the plug-in monitors. No reply.
++    Queue(std::sync::Arc<crate::stay::QueueEvent>),
+     /// What the script a plug-in asked to run (a [`Reply::Script`]) gave: its
+     /// result as text, or its error.
+     ScriptDone {
+diff --git a/crates/bae-aex-host/src/stay.rs b/crates/bae-aex-host/src/stay.rs
+index accdc9d715c..dc5d037c373 100644
+--- a/crates/bae-aex-host/src/stay.rs
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -7,6 +7,7 @@
+ //! nothing of BAE's ever waits for them. ([`crate::general`] has the other kind of them,
+ //! those that are there for the suites they offer.)
+ 
++use std::sync::Arc;
+ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+ use std::time::Duration;
+ 
+@@ -92,6 +93,9 @@ pub struct FileFormat {
+ /// What a general plug-in asked for when it was started.
+ #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+ pub struct Stays {
++    /// There is a queue listener, even if the plug-in has no idle hook.
++    #[serde(default)]
++    pub monitors: Option<bool>,
+     /// Idle time.
+     pub idle: bool,
+     /// Its commands in the menus.
+@@ -101,6 +105,69 @@ pub struct Stays {
+     pub formats: Option<Vec<FileFormat>>,
+ }
+ 
++impl Stays {
++    /// An idle hook or a listener keeps the general plug-in alive.
++    pub fn resident(&self) -> bool {
++        self.idle || self.monitors == Some(true)
++    }
++}
++
++/// Queue progress in order, as seen by a resident plug-in. Never sends frame pixels.
++#[derive(Debug, Serialize, Deserialize)]
++pub enum QueueEvent {
++    /// The snapshot taken at the beginning of a batch.
++    Begin {
++        /// Unique within this application process.
++        session: u64,
++        /// Name of the project file when the user chose Render.
++        project: String,
++        /// Queued items in render order.
++        items: Vec<u64>,
++    },
++    /// A job in this batch began rendering.
++    Started(u64),
++    /// An update from the renderer. Progress updates can be coalesced.
++    Frame {
++        /// Queue item ID.
++        item: u64,
++        /// Number of completed frames.
++        done: usize,
++        /// Number of frames expected by the renderer.
++        total: usize,
++    },
++    /// This job has a final status.
++    Finished {
++        /// Queue item ID.
++        item: u64,
++        /// How it ended.
++        status: End,
++    },
++    /// No more events belong to this batch.
++    End,
++}
++
++/// Final state of one queue item.
++#[derive(Debug, Serialize, Deserialize)]
++pub enum End {
++    /// Rendered successfully.
++    Done,
++    /// The user stopped rendering.
++    Stopped,
++    /// The renderer reported this failure.
++    Failed(String),
++}
++
++/// The queue thread sends to the relay without waiting for a plug-in or the UI.
++#[derive(Clone)]
++pub struct Listener(Sender<Event>);
++
++impl Listener {
++    /// Relay one notification in order, unless this process has exited.
++    pub fn send(&self, event: Arc<QueueEvent>) {
++        let _ = self.0.send(Event::Queue(event));
++    }
++}
++
+ /// What BAE does for one of them, on a thread of its own.
+ pub trait Serves: Send + 'static {
+     /// Runs a script of its (AEGP_ExecuteScript).
+@@ -122,6 +189,7 @@ pub struct Resident {
+ }
+ 
+ enum Event {
++    Queue(Arc<QueueEvent>),
+     Said(std::io::Result<Vec<u8>>),
+     Now(Box<Now>),
+     /// The user chose a command of its.
+@@ -162,6 +230,7 @@ impl Resident {
+                     let done = match events.recv_timeout(LOOKS) {
+                         Ok(Event::Said(message)) => said_by(&mut runner, message, &mut serves),
+                         Ok(Event::Now(now)) => runner.tell(&Request::Now(*now)),
++                        Ok(Event::Queue(event)) => runner.tell(&Request::Queue(event)),
+                         Ok(Event::Command(id)) => runner.tell(&Request::Command(id)),
+                         Ok(Event::CheckMenuWindow) => runner.tell(&Request::CheckMenuWindow),
+                         Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return,
+@@ -199,6 +268,11 @@ impl Resident {
+         let _ = self.tell.send(Event::CheckMenuWindow);
+     }
+ 
++    /// A relay for a plug-in that registered a queue listener.
++    pub fn listener(&self) -> Listener {
++        Listener(self.tell.clone())
++    }
++
+     /// Its process.
+     pub fn process(&self) -> u32 {
+         self.process
+diff --git a/crates/bae-aex-runner/src/aegp.rs b/crates/bae-aex-runner/src/aegp.rs
+index ceacfe774f2..48455c22e34 100644
+--- a/crates/bae-aex-runner/src/aegp.rs
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1066,6 +1066,7 @@ mod markers;
+ mod masks;
+ mod math;
+ mod menus;
++pub(crate) mod monitor;
+ mod panels;
+ mod pictures;
+ mod places;
+@@ -1227,6 +1228,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
+         }
+         n if n == ae::kAEGPItemSuite => items::suite(version)?,
+         n if n == ae::kAEGPRenderQueueSuite => queue::queue_suite(version)?,
++        n if n == ae::kAEGPRenderQueueMonitorSuite && v(1) => (&raw const monitor::SUITE).cast(),
+         n if n == ae::kAEGPRQItemSuite => queue::item_suite(version)?,
+         n if n == ae::kAEGPOutputModuleSuite => queue::module_suite(version)?,
+         n if n == ae::kAEGPFootageSuite => footage::suite(version)?,
+diff --git a/crates/bae-aex-runner/src/aegp/monitor.rs b/crates/bae-aex-runner/src/aegp/monitor.rs
+new file mode 100644
+index 00000000000..92284853101
+--- /dev/null
++++ b/crates/bae-aex-runner/src/aegp/monitor.rs
+@@ -0,0 +1,218 @@
++//! Ordered queue events on the resident plug-in's main thread. All reads
++//! are from the batch announced to it, never from a later project.
++use after_effects_sys as ae;
++use bae_aex_host::stay::{End, QueueEvent};
++use std::cell::RefCell;
++use std::rc::Rc;
++use std::sync::Arc;
++
++use super::{bad, fresh, ok, script::utf16_handle};
++
++type E = ae::A_Err;
++type Id = ae::AEGP_RQM_SessionId;
++type Ref = ae::AEGP_RQM_Refcon;
++type Mem = ae::AEGP_MemHandle;
++type Callbacks = ae::AEGP_RQM_FunctionBlock1;
++
++#[derive(Clone, Copy)]
++struct Listener {
++    plugin: ae::AEGP_PluginID,
++    data: Ref,
++    hooks: Callbacks,
++}
++
++thread_local! {
++    static STARTING: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
++    static ALL: RefCell<Rc<Vec<Listener>>> = RefCell::default();
++    static BATCH: RefCell<Option<Arc<QueueEvent>>> = const { RefCell::new(None) };
++}
++
++pub(crate) fn starting<T>(f: impl FnOnce() -> T) -> T {
++    STARTING.set(true);
++    let result = f();
++    STARTING.set(false);
++    result
++}
++
++pub(crate) fn listening() -> bool {
++    ALL.with_borrow(|all| !all.is_empty())
++}
++
++unsafe extern "C" fn register(plugin: ae::AEGP_PluginID, data: Ref, hooks: *const Callbacks) -> E {
++    // SAFETY: the plug-in supplies its table for this call. Copy it now.
++    let Some(&hooks) = (unsafe { hooks.as_ref() }) else {
++        return bad();
++    };
++    if !STARTING.get() || !crate::general::is_primary(plugin) {
++        return crate::gaps::unavailable("AEGP_RegisterListener");
++    }
++    ALL.with_borrow_mut(|all| {
++        if all.iter().any(|l| (l.plugin, l.data) == (plugin, data)) {
++            return bad();
++        }
++        Rc::make_mut(all).push(Listener {
++            plugin,
++            data,
++            hooks,
++        });
++        ok()
++    })
++}
++
++unsafe extern "C" fn remove(plugin: ae::AEGP_PluginID, data: Ref) -> E {
++    ALL.with_borrow_mut(|all| {
++        let Some(i) = all
++            .iter()
++            .position(|l| (l.plugin, l.data) == (plugin, data))
++        else {
++            return bad();
++        };
++        Rc::make_mut(all).remove(i);
++        ok()
++    })
++}
++
++pub(crate) fn notify(event: Arc<QueueEvent>) {
++    if matches!(*event, QueueEvent::Begin { .. }) {
++        BATCH.set(Some(event.clone()));
++    }
++    let Some(session) = batch(|s, _, _| s) else {
++        return;
++    };
++    let listeners = ALL.with_borrow(Rc::clone);
++    for l in listeners.iter() {
++        // A previous listener can remove this one.
++        if !ALL.with_borrow(|all| {
++            Rc::ptr_eq(all, &listeners)
++                || all.iter().any(|x| (x.plugin, x.data) == (l.plugin, l.data))
++        }) {
++            continue;
++        }
++        let mut data = ae::AEGP_RQM_BasicData {
++            pica_basicP: crate::host::suites(),
++            aegp_plug_id: l.plugin,
++            aegp_refconPV: l.data,
++        };
++        let h = &l.hooks;
++        let _doing = crate::crash::doing("render queue listener");
++        // SAFETY: hooks are owned by the resident library and called on
++        // its thread. No mutable borrow is held across plug-in code.
++        let result = unsafe {
++            match &*event {
++                QueueEvent::Begin { .. } => {
++                    h.AEGP_RQM_RenderJobStarted.map(|f| f(&mut data, session))
++                }
++                QueueEvent::Started(i) => h
++                    .AEGP_RQM_RenderJobItemStarted
++                    .map(|f| f(&mut data, session, *i)),
++                QueueEvent::Frame { item, done, .. } => h
++                    .AEGP_RQM_RenderJobItemUpdated
++                    .map(|f| f(&mut data, session, *item, *done as Id)),
++                QueueEvent::Finished { item, status } => {
++                    let end = match status {
++                        End::Done => ae::AEGP_RQM_FinishedStatus_AEGP_RQM_FinishedStatus_SUCCEEDED,
++                        End::Stopped => ae::AEGP_RQM_FinishedStatus_AEGP_RQM_FinishedStatus_ABORTED,
++                        End::Failed(_) => ae::AEGP_RQM_FinishedStatus_AEGP_RQM_FinishedStatus_ERRED,
++                    };
++                    h.AEGP_RQM_RenderJobItemEnded
++                        .map(|f| f(&mut data, session, *item, end))
++                }
++                QueueEvent::End => h.AEGP_RQM_RenderJobEnded.map(|f| f(&mut data, session)),
++            }
++        };
++        if let Some(e) = result
++            && e != 0
++        {
++            eprintln!("bae-aex-runner: queue listener failed ({e})");
++        }
++    }
++    if matches!(*event, QueueEvent::End) {
++        BATCH.set(None);
++    }
++}
++
++fn batch<T>(read: impl FnOnce(Id, &str, &[Id]) -> T) -> Option<T> {
++    BATCH.with_borrow(|active| {
++        let QueueEvent::Begin {
++            session,
++            project,
++            items,
++        } = active.as_deref()?
++        else {
++            return None;
++        };
++        Some(read(*session, project, items))
++    })
++}
++
++fn get<T>(s: Id, out: *mut T, read: impl FnOnce(&str, &[Id]) -> Option<T>) -> E {
++    // SAFETY: the suite callers provide their out parameters or null.
++    let Some(out) = (unsafe { fresh(out) }) else {
++        return bad();
++    };
++    match batch(|id, project, items| if id == s { read(project, items) } else { None }).flatten() {
++        Some(value) => {
++            *out = value;
++            ok()
++        }
++        None => bad(),
++    }
++}
++
++unsafe extern "C" fn project(s: Id, out: *mut Mem) -> E {
++    get(s, out, |name, _| Some(utf16_handle(name)))
++}
++unsafe extern "C" fn version(s: Id, out: *mut Mem) -> E {
++    get(s, out, |_, _| Some(utf16_handle(env!("CARGO_PKG_VERSION"))))
++}
++unsafe extern "C" fn count(s: Id, out: *mut ae::A_long) -> E {
++    get(s, out, |_, items| items.len().try_into().ok())
++}
++unsafe extern "C" fn item(s: Id, index: ae::A_long, out: *mut Id) -> E {
++    get(s, out, |_, items| items.get(index as usize).copied())
++}
++
++pub(super) static SUITE: ae::AEGP_RenderQueueMonitorSuite1 = ae::AEGP_RenderQueueMonitorSuite1 {
++    AEGP_RegisterListener: Some(register),
++    AEGP_DeregisterListener: Some(remove),
++    AEGP_GetProjectName: Some(project),
++    AEGP_GetAppVersion: Some(version),
++    AEGP_GetNumJobItems: Some(count),
++    AEGP_GetJobItemID: Some(item),
++    AEGP_GetNumJobItemRenderSettings: missing!(
++        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemRenderSettings
++    ),
++    AEGP_GetJobItemRenderSetting: missing!(
++        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemRenderSetting
++    ),
++    AEGP_GetNumJobItemOutputModules: missing!(
++        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemOutputModules
++    ),
++    AEGP_GetNumJobItemOutputModuleSettings: missing!(
++        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemOutputModuleSettings
++    ),
++    AEGP_GetJobItemOutputModuleSetting: missing!(
++        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemOutputModuleSetting
++    ),
++    AEGP_GetNumJobItemOutputModuleWarnings: missing!(
++        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemOutputModuleWarnings
++    ),
++    AEGP_GetJobItemOutputModuleWarning: missing!(
++        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemOutputModuleWarning
++    ),
++    AEGP_GetNumJobItemFrameProperties: missing!(
++        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemFrameProperties
++    ),
++    AEGP_GetJobItemFrameProperty: missing!(
++        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemFrameProperty
++    ),
++    AEGP_GetNumJobItemOutputModuleProperties: missing!(
++        AEGP_RenderQueueMonitorSuite1.AEGP_GetNumJobItemOutputModuleProperties
++    ),
++    AEGP_GetJobItemOutputModuleProperty: missing!(
++        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemOutputModuleProperty
++    ),
++    AEGP_GetJobItemFrameThumbnail: missing!(
++        AEGP_RenderQueueMonitorSuite1.AEGP_GetJobItemFrameThumbnail
++    ),
++};
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index 0807c7f5957..116e5dfbb42 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -1112,6 +1112,7 @@ impl State {
+             | Request::Now(_)
+             | Request::CheckMenuWindow
+             | Request::Command(_)
++            | Request::Queue(_)
+             | Request::ScriptDone { .. } => {
+                 Reply::Failed("idle time is served by the runner's loop".into())
+             }
+diff --git a/crates/bae-aex-runner/src/stay.rs b/crates/bae-aex-runner/src/stay.rs
+index 33eaee14a67..a7ddf82d213 100644
+--- a/crates/bae-aex-runner/src/stay.rs
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -11,11 +11,11 @@ use std::fs::File;
+ use std::path::Path;
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::mpsc::channel;
+-use std::sync::{Mutex, OnceLock, PoisonError};
++use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+ use std::time::{Duration, Instant};
+ 
+ use bae_aex_host::ipc::{Reply, Request};
+-use bae_aex_host::stay::{Now, Stays};
++use bae_aex_host::stay::{Now, QueueEvent, Stays};
+ use bae_ipc::read_message;
+ 
+ use crate::{aegp, general};
+@@ -75,6 +75,66 @@ const PANEL: [i32; 2] = [420, 520];
+ static NOW: Mutex<Option<Now>> = Mutex::new(None);
+ /// The commands the user chose that did not run yet.
+ static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
++static QUEUE: Mutex<Vec<Arc<QueueEvent>>> = Mutex::new(Vec::new());
++
++fn enqueue(queue: &mut Vec<Arc<QueueEvent>>, event: Arc<QueueEvent>) {
++    if let QueueEvent::Frame { item, .. } = &*event
++        && let Some(last) = queue.last_mut()
++        && matches!(&**last, QueueEvent::Frame {item: previous, ..} if previous == item)
++    {
++        *last = event;
++    } else {
++        queue.push(event);
++    }
++}
++
++#[test]
++fn only_consecutive_updates_of_the_same_job_are_coalesced() {
++    let frame = |item, done| QueueEvent::Frame {
++        item,
++        done,
++        total: 10,
++    };
++    let mut pending = Vec::new();
++    for event in [
++        frame(2, 1),
++        frame(2, 3),
++        frame(3, 4),
++        QueueEvent::Started(3),
++        frame(3, 5),
++        frame(3, 7),
++        QueueEvent::End,
++    ] {
++        enqueue(&mut pending, Arc::new(event));
++    }
++    assert_eq!(pending.len(), 5);
++    assert!(matches!(
++        *pending[0],
++        QueueEvent::Frame {
++            item: 2,
++            done: 3,
++            ..
++        }
++    ));
++    assert!(matches!(
++        *pending[1],
++        QueueEvent::Frame {
++            item: 3,
++            done: 4,
++            ..
++        }
++    ));
++    assert!(matches!(*pending[2], QueueEvent::Started(3)));
++    assert!(matches!(
++        *pending[3],
++        QueueEvent::Frame {
++            item: 3,
++            done: 7,
++            ..
++        }
++    ));
++    assert!(matches!(*pending[4], QueueEvent::End));
++}
+ /// BAE or the plug-in was in front at the last tick.
+ static FRONT: AtomicBool = AtomicBool::new(true);
+ /// BAE said something new.
+@@ -133,6 +193,13 @@ pub fn stay(
+                     CHECK_WINDOW.store(true, Ordering::Release);
+                     app::wake();
+                 }
++                Ok(Request::Queue(event)) => {
++                    enqueue(
++                        &mut QUEUE.lock().unwrap_or_else(PoisonError::into_inner),
++                        event,
++                    );
++                    app::wake();
++                }
+                 Ok(Request::Command(id)) => {
+                     let mut chosen = CHOSEN.lock().unwrap_or_else(PoisonError::into_inner);
+                     chosen.push(id);
+@@ -172,11 +239,12 @@ pub fn stay(
+     // The entry point itself may run a script before registering any hooks.
+     // It is not idle time: it needs the answer to finish starting.
+     let started = aegp::with_scripts(&mut script, || match effect {
+-        None => general::stay(plugin),
++        None => aegp::monitor::starting(|| general::stay(plugin)),
+         Some(index) => general::stay_effect(plugin, index).map(|module| EFFECT.set(Some(module))),
+     });
+     let reply = match started {
+         Ok(()) => Reply::Stays(Stays {
++            monitors: Some(aegp::monitor::listening()),
+             idle: effect.is_none() && aegp::has_idle_hooks(),
+             commands: aegp::commands(),
+             formats: Some(crate::aeio::registered().descriptions()),
+@@ -231,6 +299,10 @@ fn tick() -> Next {
+         }
+         aegp::by_itself(aegp::asked);
+     }
++    let messages = std::mem::take(&mut *QUEUE.lock().unwrap_or_else(PoisonError::into_inner));
++    for event in messages {
++        aegp::monitor::notify(event);
++    }
+     let chosen = std::mem::take(&mut *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner));
+     for command in chosen {
+         aegp::called();
+diff --git a/crates/bae-aex-runner/tests/stays.rs b/crates/bae-aex-runner/tests/stays.rs
+index 2b3f2550c28..1db551f42d4 100644
+--- a/crates/bae-aex-runner/tests/stays.rs
++++ b/crates/bae-aex-runner/tests/stays.rs
+@@ -163,10 +163,67 @@ fn a_queue_listener_stays_without_an_idle_hook() {
+     let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+     let stays = runner.stay(&plugin, 0).unwrap();
+     assert!(!stays.idle && stays.commands.is_empty());
++    assert_eq!(stays.monitors, Some(true));
++    assert!(stays.resident());
+     let log = folder.path().join("answers.tsv");
+     let text = std::fs::read_to_string(&log).unwrap();
+     assert_eq!(text.matches("AEGP_RegisterListener\t").count(), 2);
+     assert!(text.contains("AEGP_DeregisterListener\tqueue\tstart\t0"));
++    use bae_aex_host::stay::{End, QueueEvent};
++    let (tell, _ended) = channel();
++    let (tx, _commands) = channel();
++    let resident = Resident::new(
++        runner,
++        Bae {
++            ended: tell,
++            commands: tx,
++        },
++    )
++    .unwrap();
++    let target = resident.listener();
++    for event in [
++        QueueEvent::Begin {
++            session: 41,
++            project: "試験.bae".into(),
++            items: vec![93],
++        },
++        QueueEvent::Started(93),
++        QueueEvent::Frame {
++            item: 93,
++            done: 1,
++            total: 1,
++        },
++        QueueEvent::Finished {
++            item: 93,
++            status: End::Done,
++        },
++        QueueEvent::End,
++    ] {
++        target.send(std::sync::Arc::new(event));
++    }
++    until("queue ended", || {
++        std::fs::read_to_string(&log).is_ok_and(|s| s.contains("listener\tfinish\tcallback"))
++    });
++    let text = std::fs::read_to_string(&log).unwrap();
++    let heard: Vec<_> = text
++        .lines()
++        .filter_map(|line| line.strip_prefix("listener\t"))
++        .collect();
++    assert_eq!(
++        heard,
++        [
++            "start\tcallback\t0\t41",
++            "item\tcallback\t0\t41 93",
++            "frame\tcallback\t0\t41 93 1",
++            "done\tcallback\t0\t41 93 1",
++            "finish\tcallback\t0\t41"
++        ]
++    );
++    assert!(text.contains("AEGP_GetNumJobItemRenderSettings\tqueue\titem\t0\t"));
++    assert!(
++        text.contains("試験.bae") && text.contains("AEGP_GetJobItemID\tqueue\tstart\t0\t0 93"),
++        "{text}"
++    );
+ }
+ 
+ /// An effect can offer the same sort of menu item as a general plug-in.
+diff --git a/crates/bae-aex/src/stay.rs b/crates/bae-aex/src/stay.rs
+index 1e6edd95d7b..59e62634756 100644
+--- a/crates/bae-aex/src/stay.rs
++++ b/crates/bae-aex/src/stay.rs
+@@ -19,6 +19,7 @@ use std::sync::{Arc, OnceLock};
+ use std::time::{Duration, Instant};
+ 
+ use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
++pub use bae_aex_host::stay::{End, Listener, QueueEvent};
+ pub use bae_aex_host::stay::{Keys, MenuCommand};
+ use bae_aex_host::stay::{Now, Resident, Serves, Stays};
+ use bae_plugin::{Notice, NoticeKind, Notices};
+@@ -78,12 +79,13 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
+     };
+     let wants = match &known.stays {
+         Ok(stays) => {
+-            stays.idle
++            stays.resident()
+                 || (known.runner != runner
+-                    && stays
+-                        .formats
+-                        .as_ref()
+-                        .is_none_or(|formats| !formats.is_empty()))
++                    && (stays.monitors.is_none()
++                        || stays
++                            .formats
++                            .as_ref()
++                            .is_none_or(|formats| !formats.is_empty())))
+         }
+         Err(why) => why != ADOBES,
+     };
+@@ -300,6 +302,7 @@ struct Bae {
+     residents: Vec<(u64, PathBuf, Option<u32>, Resident)>,
+     /// Registry id and first check without a layer or a window.
+     usage: BTreeMap<(PathBuf, u32), (String, Option<Instant>)>,
++    listeners: Vec<(u64, Listener)>,
+ }
+ 
+ static BAE: Mutex<Bae> = Mutex::new(Bae {
+@@ -315,6 +318,7 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
+         rests: false,
+     },
+     residents: Vec::new(),
++    listeners: Vec::new(),
+     usage: BTreeMap::new(),
+ });
+ 
+@@ -367,6 +371,14 @@ fn count_menus(bae: &Bae) {
+     tracing::info!("AE effect menu processes: {count}");
+ }
+ 
++/// Only residents already present at the start receive this batch.
++pub fn listeners() -> Vec<Listener> {
++    BAE.lock()
++        .listeners
++        .iter()
++        .map(|(_, l)| l.clone())
++        .collect()
++}
+ /// BAE's window is there.
+ static THERE: Condvar = Condvar::new();
+ /// There are plug-ins that stay, or that may: they want to know what [`tell`] says.
+@@ -487,6 +499,8 @@ fn end_fx_console() {
+         let mut bae = BAE.lock();
+         let is_it = |(_, path, _, _): &mut (u64, PathBuf, Option<u32>, Resident)| is_replaced(path);
+         let gone: Vec<_> = bae.residents.extract_if(.., is_it).collect();
++        bae.listeners
++            .retain(|(n, _)| !gone.iter().any(|(id, ..)| id == n));
+         (gone, bae.owner)
+     };
+     if gone.is_empty() {
+@@ -615,7 +629,7 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+         if !is_started(known, runner) {
+             return false;
+         }
+-        if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.idle)) {
++        if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.resident())) {
+             probes.push(std::mem::take(path));
+             return false;
+         }
+@@ -684,7 +698,7 @@ impl Starts {
+         // What one opens that stays is for the user. (Of those not known yet most do not.)
+         let known = command.is_some()
+             || (kept.lock().files.get(&path))
+-                .is_some_and(|k| k.stays.as_ref().is_ok_and(|s| s.idle));
++                .is_some_and(|k| k.stays.as_ref().is_ok_and(Stays::resident));
+         let started = started(&self.runner_exe, &path, effect, owner, known);
+         // A shutdown during an entry script is not a plug-in crash.
+         if crate::effect::scripts::closing() {
+@@ -703,7 +717,8 @@ impl Starts {
+             ),
+             Err(e) => tracing::warn!("AE plug-in {name} did not start: {e}"),
+         }
+-        let stays_on = command.is_some() || stays.as_ref().is_ok_and(|s| s.idle);
++        let monitors = stays.as_ref().is_ok_and(|s| s.monitors == Some(true));
++        let stays_on = command.is_some() || stays.as_ref().is_ok_and(Stays::resident);
+         if let Ok(stays) = &stays {
+             show(&path, effect, stays.commands.clone());
+             if effect.is_some()
+@@ -752,6 +767,9 @@ impl Starts {
+                 if let Some(id) = command {
+                     resident.choose(id);
+                 }
++                if monitors {
++                    bae.listeners.push((number, resident.listener()));
++                }
+                 bae.residents.push((number, path, effect, resident));
+                 if effect.is_some() {
+                     count_menus(&bae);
+@@ -787,7 +805,7 @@ fn started(
+         Ok((stays, runner))
+     };
+     match start(known) {
+-        Ok((stays, runner)) if stays.idle && runner.is_unseen() => {
++        Ok((stays, runner)) if stays.resident() && runner.is_unseen() => {
+             drop(runner);
+             start(true)
+         }
+@@ -841,6 +859,7 @@ impl Serves for Host {
+         let owner = {
+             let mut bae = BAE.lock();
+             bae.residents.retain(|(n, ..)| *n != self.number);
++            bae.listeners.retain(|(n, _)| *n != self.number);
+             bae.owner
+         };
+         // (It may have had a window open that BAE's waited for.)
+@@ -945,6 +964,7 @@ mod tests {
+         };
+         let idle = |idle| {
+             Ok(Stays {
++                monitors: Some(false),
+                 idle,
+                 commands: Vec::new(),
+                 formats: Some(Vec::new()),
+@@ -957,6 +977,13 @@ mod tests {
+         // Another BAE: what failed is tried again, what it asks for stays known.
+         assert!(is_started(Some(&known(idle(true), (2, 2), 3)), bae));
+         assert!(!is_started(Some(&known(idle(false), (2, 2), 0)), bae));
++        // An older scan could not see a listener with no idle hook.
++        let old: Stays =
++            serde_json::from_str(r#"{"idle":false,"commands":[],"formats":[]}"#).unwrap();
++        assert!(is_started(Some(&known(Ok(old), (2, 2), 0)), bae));
++        let mut listener = idle(false).unwrap();
++        listener.monitors = Some(true);
++        assert!(is_started(Some(&known(Ok(listener), bae, 0)), bae));
+         // A pre-AEIO cache has no record of the file formats. Probe it once.
+         let cached: Stays = serde_json::from_str(r#"{"idle":false,"commands":[]}"#).unwrap();
+         assert!(is_started(Some(&known(Ok(cached), (2, 2), 0)), bae));
+diff --git a/crates/bae-ui-motion/src/render_queue.rs b/crates/bae-ui-motion/src/render_queue.rs
+index 3d0f884b0fe..33e3809d21e 100644
+--- a/crates/bae-ui-motion/src/render_queue.rs
++++ b/crates/bae-ui-motion/src/render_queue.rs
+@@ -1225,6 +1225,8 @@ pub struct RenderQueue {
+     /// Items of the running render (queued when Render was pressed; later ones
+     /// wait for the next Render, the snapshot does not have their edits).
+     batch: Vec<u64>,
++    /// Just the name of the file, as it was when Render was pressed.
++    monitor_project: String,
+     sequence_files_per_folder: Option<usize>,
+     audio_block: Option<[u32; 4]>,
+     render_threads: Option<usize>,
+@@ -3024,6 +3026,11 @@ pub fn start(
+             let evaluator = AnimEvaluator::new(None)
+                 .with_assets(bae_render::AssetFiles::open(project.as_deref()))
+                 .only_seen();
++            worker_queue.lock().monitor_project = project
++                .as_deref()
++                .and_then(Path::file_name)
++                .map(|s| s.to_string_lossy().into_owned())
++                .unwrap_or_default();
+             run_worker(
+                 &worker_queue,
+                 &snapshot,
+@@ -3086,6 +3093,23 @@ pub(crate) fn run_worker(
+     let mut completed = 0usize;
+     let mut succeeded = true;
+     let count = queue.lock().batch.len().max(1);
++    use bae_aex::stay::{self, End, QueueEvent};
++    let listeners = stay::listeners();
++    let notify = |new: QueueEvent| {
++        let event = Arc::new(new);
++        for listener in &listeners {
++            listener.send(event.clone());
++        }
++    };
++    if !listeners.is_empty() {
++        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
++        let q = queue.lock();
++        notify(QueueEvent::Begin {
++            session: NEXT.fetch_add(1, Ordering::Relaxed),
++            project: q.monitor_project.clone(),
++            items: q.batch.clone(),
++        });
++    }
+     report(RenderEvent::Progress(0));
+     let stage = snapshot.restore();
+     let mut renderer = Renderer::with_config(
+@@ -3114,6 +3138,9 @@ pub(crate) fn run_worker(
+         let Some(job) = queue.lock().take_next(&comp_frames) else {
+             break;
+         };
++        if !listeners.is_empty() {
++            notify(QueueEvent::Started(job.id));
++        }
+         let mut log = RenderLog::new(&job);
+         if let Some(error) = &log.failed {
+             // (The panel shows it; it renders all the same.)
+@@ -3132,6 +3159,13 @@ pub(crate) fn run_worker(
+             }
+             Ok(stage) => {
+                 let mut progress = |done: usize, total: usize| {
++                    if done != 0 && !listeners.is_empty() {
++                        notify(QueueEvent::Frame {
++                            item: job.id,
++                            done,
++                            total,
++                        });
++                    }
+                     let percent = ((100 * completed + done.saturating_mul(100) / total.max(1))
+                         / count)
+                         .min(100) as u8;
+@@ -3215,6 +3249,25 @@ pub(crate) fn run_worker(
+             tracing::warn!("rendering {} failed: {cause}", job.comp);
+         }
+         let log_file = log.finish(&job, &status, cause.as_deref());
++        if !listeners.is_empty() {
++            let status = match &status {
++                ItemStatus::Done { .. } => End::Done,
++                ItemStatus::Stopped { .. } => End::Stopped,
++                ItemStatus::Failed(message) => End::Failed(message.clone()),
++                other => {
++                    tracing::warn!(
++                        item = job.id,
++                        ?other,
++                        "unexpected final queue status, reporting stopped"
++                    );
++                    End::Stopped
++                }
++            };
++            notify(QueueEvent::Finished {
++                item: job.id,
++                status,
++            });
++        }
+         let mut q = queue.lock();
+         if let Some(it) = q.worker_item(job.id) {
+             it.log_file = log_file;
+@@ -3230,6 +3283,9 @@ pub(crate) fn run_worker(
+         }
+         q.set_status(job.id, status);
+     }
++    if !listeners.is_empty() {
++        notify(QueueEvent::End);
++    }
+     let mut q = queue.lock();
+     let finished = succeeded && completed == count;
+     report(RenderEvent::Finished {
