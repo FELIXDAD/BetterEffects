@@ -403,9 +403,8 @@ impl Own {
         let event = |kind, at: Pos2, clicks| UiEvent {
             screen_origin: ui.input(|i| {
                 i.viewport().inner_rect.map(|r| {
-                    (r.min + asked.rect.min.to_vec2())
-                        .to_array()
-                        .map(|x| x.round() as i32)
+                    let origin = r.min + asked.rect.min.to_vec2();
+                    [origin.x, origin.y].map(|x| x.round() as i32)
                 })
             }),
             param: asked.param,
