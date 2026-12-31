@@ -87,9 +87,11 @@ impl LastInput {
         if self.times.is_empty() || keys.len() < 2 || keys.iter().any(|k| k.size != keys[0].size) {
             return;
         }
-        let mut slots: std::collections::HashMap<_, _> = self
-            .times
-            .iter()
+        // An uncropped main input may participate, too. Its physical
+        // region is the only one starting at zero.
+        let first = self.held.iter().filter(|_| keys[0].at.0 == 0);
+        let mut slots: std::collections::HashMap<_, _> = first
+            .chain(&self.times)
             .zip(keys.iter())
             .enumerate()
             .filter_map(|(i, ((old, _), new))| (old.at == new.at).then_some((old.content, i)))
@@ -237,6 +239,33 @@ mod tests {
         }));
         last.forget();
         assert!(!last.holds(&earlier));
+    }
+
+    #[test]
+    fn current_and_neighbours_change_roles_without_moving_pixels() {
+        let mut last = LastInput::default();
+        let slot = |i: usize, content| InputKey {
+            content,
+            at: (i * 512, i * 512 + 256),
+            ..key()
+        };
+        // Current, preceding and following picture. On each step only
+        // the one at the end of the window has not already been packed.
+        for (i, n) in [5, 4, 6].into_iter().enumerate() {
+            last.hold(slot(i, n), n);
+        }
+        for current in 6..14 {
+            let mut ids = [current, current - 1, current + 1];
+            let mut keys = std::array::from_fn::<_, 3, _>(|i| slot(i, ids[i]));
+            last.align(&mut keys, |a, b| ids.swap(a, b));
+            let mut next = LastInput::default();
+            for (i, k) in keys.into_iter().enumerate() {
+                assert_eq!(k, slot(i, ids[i]));
+                assert_eq!(last.holds(&k), k.content != current + 1);
+                next.hold(k, k.content);
+            }
+            last = next;
+        }
     }
 
     #[test]

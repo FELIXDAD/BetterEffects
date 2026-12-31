@@ -2177,6 +2177,7 @@ impl AexEffect {
             comp: params.comp.map(|c| comp_info(c, params.scale)),
             masks: masks(params),
             same: Vec::new(),
+            input_slot: None,
             apart: self.own_layers(params).iter().map(|(i, _)| *i).collect(),
             kept: Self::kept(params),
             shutter: {
@@ -3554,13 +3555,13 @@ impl AexEffect {
             };
             (o, Some(image))
         };
+        let at = LayerTime {
+            time: now.time,
+            scale: now.scale,
+        };
         for (param, dep) in self.param_layers(params) {
             let Some(image) = ctx.effect_layer(&dep).cloned() else {
                 continue;
-            };
-            let at = LayerTime {
-                time: now.time,
-                scale: now.scale,
             };
             others.push(other(at, param, None, image));
         }
@@ -3621,7 +3622,7 @@ impl AexEffect {
             let (frames, frame_memory) = memory_buffer(ctx, runner, memory, layout.len)?;
             // The same input as the frame memory holds (dragging a
             // parameter) is not converted again.
-            let key = input
+            let mut key = input
                 .content_key()
                 .filter(|_| !writes_input)
                 .map(|content| crate::input_reuse::InputKey {
@@ -3637,23 +3638,6 @@ impl AexEffect {
                 });
             // Leave no stale identities on a failed conversion or render.
             let previous = std::mem::take(last);
-            let held = key.as_ref().and_then(|k| previous.sample_for(k));
-            let kept = held.is_some();
-            if !kept {
-                // The frame's pixels into the frame memory, on the GPU; the
-                // plug-in renders once they are there.
-                passes.to_ae(
-                    ctx.gpu,
-                    ctx.encoder(),
-                    &input.texture,
-                    (from_texel(origin, input), texels),
-                    [w, h],
-                    (input.alpha, params.hidden_colors),
-                    depth,
-                    frames.target(),
-                    layout.input.start as u64,
-                );
-            }
             // Only reorder checkouts looked up by time. Render requests
             // and aliases can refer to a particular position in this list.
             let mut times = Vec::new();
@@ -3682,10 +3666,63 @@ impl AexEffect {
                     times.clear();
                 }
             }
-            previous.align(&mut times, |a, b| {
-                others.swap(a, b);
-                meta.swap(a, b);
-            });
+            // Keep the GPU writes, dirty ranges and write checks in physical
+            // order. Only the runner exchanges the two slice references.
+            let mut first = None;
+            if let Some(main) = key
+                && !times.is_empty()
+                && main.from == [0, 0]
+                && main.size == texels
+                && times.iter().all(|k| k.size == main.size)
+            {
+                times.insert(0, main);
+                others.insert(0, other(at, 0, None, input.clone()));
+                let mut slot = 0;
+                previous.align(&mut times, |a, b| {
+                    others.swap(a, b);
+                    if slot == a {
+                        slot = b;
+                    } else if slot == b {
+                        slot = a;
+                    }
+                });
+                key = Some(times.remove(0));
+                let (zero, image) = others.remove(0);
+                first = image;
+                for (m, (o, _)) in meta.iter_mut().zip(&others) {
+                    *m = *o;
+                }
+                if slot != 0 {
+                    meta[slot - 1] = zero;
+                    context.input_slot = Some(slot);
+                }
+            } else {
+                previous.align(&mut times, |a, b| {
+                    others.swap(a, b);
+                    meta.swap(a, b);
+                });
+            }
+            let input = first.as_ref().unwrap_or(input);
+            let held = key.as_ref().and_then(|k| previous.sample_for(k));
+            let kept = held.is_some();
+            if !kept {
+                // The frame's pixels into the frame memory, on the GPU; the
+                // plug-in renders once they are there.
+                passes.to_ae(
+                    ctx.gpu,
+                    ctx.encoder(),
+                    &input.texture,
+                    (
+                        key.map_or_else(|| from_texel(origin, input), |k| k.from),
+                        texels,
+                    ),
+                    [w, h],
+                    (input.alpha, params.hidden_colors),
+                    depth,
+                    frames.target(),
+                    layout.input.start as u64,
+                );
+            }
             let mut spans = Vec::new();
             let mut start = if kept { layout.input.end } else { 0 };
             for (i, ((o, image), r)) in others.iter().zip(&layout.others).enumerate() {
