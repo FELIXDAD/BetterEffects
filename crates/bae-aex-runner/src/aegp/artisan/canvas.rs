@@ -436,6 +436,11 @@ mod tests {
             r,
             ..Context::default()
         };
+        // All versions advertised by the host must have their own named
+        // slots, even before a plug-in has requested the latest version.
+        for version in [9, 10, 11, 13, 14] {
+            assert!(suite(version).is_some());
+        }
         // SAFETY: this is the version represented by the typed bindings.
         let canvas = unsafe {
             &*suite(ae::kAEGPCanvasSuiteVersion8 as i32)
