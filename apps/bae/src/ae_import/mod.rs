@@ -164,13 +164,25 @@ pub fn run(
         at: now.map_or(0, |d| d.as_secs()),
         ..Import::default()
     };
-    let preferences = window.chosen_preferences();
+    let mut preferences = window.chosen_preferences();
+    let count = preferences.len();
+    let source = window.new_source(&store.current());
+    if let Some(version) = source {
+        preferences.push((bae_prefs::keys::AE_VERSION, version.into()));
+    }
     if !preferences.is_empty() {
-        let said = counted("{n} changed", preferences.len());
         match take_preferences(store, preferences, &mut import) {
             Ok(()) => {
-                done.moved(Kind::Preferences, said);
-                left_out(&contents.values, &mut done);
+                if count > 0 {
+                    done.moved(Kind::Preferences, counted("{n} changed", count));
+                    left_out(&contents.values, &mut done);
+                }
+                if source.is_some() {
+                    done.moved(
+                        Kind::Scripts,
+                        tr("Preferred for scripts and presets").to_owned(),
+                    );
+                }
             }
             Err(error) => done.left(tr("Preferences").to_owned(), &error.to_string()),
         }

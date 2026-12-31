@@ -88,6 +88,10 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                 folders.into_iter().map(|(_, folder)| folder).collect()
             }),
             plugged,
+            #[cfg(windows)]
+            crate::shell::preset_shortcut,
+            #[cfg(not(windows))]
+            |_| None,
         );
         let tools = plugged_tools(&app);
         app.insert_resource(tools);
@@ -125,7 +129,12 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     let added = crate::folders::added(&prefs.current());
     let menus = app.resource::<bae_ui_motion::scripts::ScriptMenus>();
     let menus = menus.filter(|_| !is_subcommand).cloned();
-    crate::folders::begin(menus, dirs.clone(), added);
+    crate::folders::begin(
+        menus,
+        dirs.clone(),
+        added,
+        prefs.current().str(bae_prefs::keys::AE_VERSION),
+    );
     if !global.safe_mode && cli::loads_plugins(&invocation, &registry) {
         bae_plugin::load_installed(&app);
         let reading = match cli::asks_for_plugins(&invocation, &registry) {
