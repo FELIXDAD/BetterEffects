@@ -289,13 +289,14 @@ pub unsafe extern "C" fn EffectMain(
             c if c == ae::PF_Cmd_EVENT as u32 => {
                 let e = &mut *extra.cast::<ae::PF_EventExtra>();
                 match e.e_type {
-                    t if t == ae::PF_Event_DO_CLICK as ae::PF_EventType => {
-                        return preset::ask(i, false);
-                    }
                     t if t == ae::PF_Event_DRAW as ae::PF_EventType => {
                         draw(i, e, (**params.add(1)).u.fs_d.value as f32);
                     }
                     t if t == ae::PF_Event_DO_CLICK as ae::PF_EventType => {
+                        let code = preset::ask(i, false);
+                        if code != 0 {
+                            return code;
+                        }
                         PRESSED.store(true, Ordering::Relaxed);
                         say("press");
                         e.u.do_click.send_drag = 1;
