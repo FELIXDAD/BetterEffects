@@ -725,7 +725,11 @@ fn check_outer_glow(gpu: &bae_gpu::GpuContext) -> bool {
     if gpu.adapter_info().backend == bae_gpu::wgpu::Backend::Dx12
         && gpu.adapter_info().vendor == 0x1414
         && gpu.is_software()
-        && bae_gpu::software_card::system_version() == Some([10, 0, 26100, 33648])
+        // The same DLL reports 10.0 in PowerShell but 6.2 in the test process.
+        && matches!(
+            bae_gpu::software_card::system_version(),
+            Some([10, 0, 26100, 33648] | [6, 2, 26100, 33648])
+        )
     {
         eprintln!("Skipping outer glow pixels on system WARP 10.0.26100.33648 (invalid readback)");
         return false;
