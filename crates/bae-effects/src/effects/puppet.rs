@@ -237,7 +237,7 @@ pub fn rig<'a>(
     let mut h = FxHasher::default();
     [bounds.x0, bounds.y0, bounds.x1, bounds.y1].hash(&mut h);
     [signature, expansion].map(f64::to_bits).hash(&mut h);
-    (legacy && triangles.is_some()).hash(&mut h);
+    triangles.is_some().hash(&mut h);
     legacy.hash(&mut h);
     for pin in pins {
         pin.kind.deforms().hash(&mut h);
