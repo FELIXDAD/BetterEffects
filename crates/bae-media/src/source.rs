@@ -61,6 +61,9 @@ pub enum MediaError {
     /// The external file reader supplied a localized recovery action.
     #[error("{0}")]
     Reader(String),
+    /// Localized file writer failure, including the failing stage.
+    #[error("{0}")]
+    Writer(String),
     /// The file is recognized but broken or uses an unsupported variant.
     #[error("cannot decode {path}: {message}")]
     Decode {

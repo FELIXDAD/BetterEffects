@@ -775,6 +775,7 @@ fn scan_cli() -> u8 {
 /// The loaded effect, its instances and the frame memory.
 #[derive(Default)]
 struct State {
+    movie: Option<bae_aex_runner::aeio::Movie>,
     files: Option<bae_aex_runner::aeio::Formats>,
     module: Option<Module>,
     instances: HashMap<u64, Instance>,
@@ -874,6 +875,52 @@ impl State {
                 };
                 match files.draw(id, size, at, map) {
                     Ok(()) => Reply::Rendered,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::BeginMovie {
+                format,
+                path,
+                size,
+                fps,
+                options,
+            } => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                if self.movie.is_some() {
+                    return Reply::Failed("movie already open".into());
+                }
+                match files.begin_movie(&format, &path, size, fps, options) {
+                    Ok(movie) => {
+                        self.movie = Some(movie);
+                        Reply::Done
+                    }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::WriteMovieFrame { shm } => {
+                // Consume an accompanying Unix descriptor even for a stale movie.
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(m) => self.shm = Some(m),
+                        Err(e) => return Reply::Failed(format!("cannot map output memory: {e}")),
+                    }
+                }
+                let (Some(movie), Some(map)) = (&mut self.movie, &mut self.shm) else {
+                    return Reply::Failed("no movie or output memory".into());
+                };
+                match movie.append(map) {
+                    Ok(()) => Reply::Rendered,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::FinishMovie => {
+                let Some(movie) = self.movie.take() else {
+                    return Reply::Failed("no movie to finish".into());
+                };
+                match movie.finish() {
+                    Ok(()) => Reply::Done,
                     Err(e) => Reply::Failed(e),
                 }
             }
