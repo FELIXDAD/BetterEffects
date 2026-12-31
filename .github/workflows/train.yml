@@ -1,0 +1,196 @@
+---
+name: Windows candidate 2
+'on':
+  push:
+    branches:
+    - tmp/train-rc014-2
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  BAE_BUILD_SHA: 6293902b54164057d024ef7569bd9843b9d41b78
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+jobs:
+  pack:
+    runs-on: windows-latest
+    timeout-minutes: 125
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 6293902b54164057d024ef7569bd9843b9d41b78
+        persist-credentials: false
+    - run: |
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        rustup toolchain install || rustup show
+        cargo metadata --locked --no-deps --format-version 1 > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: x86_64-pc-windows-msvc-build
+        save-if: false
+    - name: Build once and check this archive
+      run: |
+        set -euo pipefail
+        echo "$BAE_BUILD_SHA" > commit.txt
+        cargo xtask size --json size-report.json 2>&1 | tee size.log
+        bin=$(cygpath -u "$(jq -r .binary size-report.json)")
+        test "$(wc -c < "$bin" | tr -d ' ')" = "$(jq -r .bytes size-report.json)"
+        test "$(jq -r .bytes size-report.json)" -le 53477376
+        grep -aFq "$BAE_BUILD_SHA" "$bin"
+        mkdir -p target/symbols
+        cp "$(dirname "$bin")/bae.pdb" "$bin" target/symbols/
+        cargo xtask dist --no-build --official
+        zip=target/dist/BAE-0.2.14-x86_64-windows.zip
+        cargo xtask list --check "$zip"
+        python -m zipfile -e "$zip" packed
+        exe=$(find packed -type f -name bae.exe -print -quit)
+        test -n "$exe"
+        cmp "$bin" "$exe"
+        python tools/ci/system_libraries.py "$exe" "$(dirname "$exe")/bae-aex-runner.exe"
+        sha256sum "$zip" "$exe" > candidate.sha256
+        cat candidate.sha256
+        "$exe" --version || true
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: |
+          target/dist/BAE-0.2.14-x86_64-windows.zip
+          size-report.json
+          commit.txt
+          candidate.sha256
+        if-no-files-found: error
+        retention-days: 14
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: candidate-size
+        path: |
+          size.log
+          size-report.json
+          commit.txt
+        if-no-files-found: warn
+        retention-days: 14
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-x86_64-pc-windows-msvc
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 14
+  window:
+    name: window / ${{ matrix.test }}
+    needs: pack
+    runs-on: windows-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+        - docked_panel
+        - close_one_panel
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+    - run: |-
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA" && (cd package && head -1 candidate.sha256 | sha256sum --check -)
+    - shell: pwsh
+      run: |
+        $zip = (Get-ChildItem package -Recurse -Filter 'BAE-*-x86_64-windows.zip')[0].FullName
+        Expand-Archive -LiteralPath $zip -DestinationPath program
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        pip install pillow comtypes --quiet
+        $env:BAE_PACKAGE = $zip
+        $exe = (Get-ChildItem program -Recurse -Filter bae.exe -File)[0].FullName
+        if (!$exe) { throw "No packaged executable" }
+        $test = "${{ matrix.test }}"
+        if ($test.StartsWith("probe_")) {
+          $env:PYTHONUTF8 = "1"
+          New-Item -ItemType Directory -Force "out/$test" | Out-Null
+          python -u "tools/windows/$test.py" "$exe" 1080 2>&1 | Tee-Object -FilePath "out/$test/out.txt"
+          exit $LASTEXITCODE
+        }
+        python tools/windows/run_all.py "$exe" out ${{ matrix.test }}
+        $first = $LASTEXITCODE
+        if ($test -eq "close_one_panel") {
+          $env:BAE_NATIVE_FLOATING = "0"
+          python tools/windows/run_all.py "$exe" out/embedded close_one_panel
+          if ($first) { exit $first }
+        }
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: window-tests-${{ matrix.test }}
+        path: |-
+          out/**/*.png
+          out/**/*.txt
+        if-no-files-found: error
+        retention-days: 14
+  against:
+    name: against / ${{ matrix.what }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+        - projects
+        - effects
+        - scenes
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 6293902b54164057d024ef7569bd9843b9d41b78
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+    - run: test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA" && (cd package && head
+        -1 candidate.sha256 | sha256sum --check -)
+    - env:
+        GH_TOKEN: "${{ github.token }}"
+      run: |
+        last=v0.2.13; gh release download "$last" --repo "$GITHUB_REPOSITORY" -p "BAE-${last#v}-x86_64-windows.zip" -D last # (Not the update beside it.)
+        python - <<'P'
+        import glob, zipfile
+        for where, to in (("package/**/BAE-*-x86_64-windows.zip", "now"), ("last/*.zip", "before")):
+            zipfile.ZipFile(glob.glob(where, recursive=True)[0]).extractall(to)
+        P
+        echo "NOW=$(find now -name bae.exe | head -1)" >> "$GITHUB_ENV"; echo "BEFORE=$(find before -name bae.exe | head -1)" >> "$GITHUB_ENV"; pip install pillow --quiet
+    - env:
+        PYTHONUTF8: '1'
+      run: |
+        mkdir -p out; "$NOW" --version || true; "$BEFORE" --version || true; powershell -c "(Get-CimInstance Win32_Processor).Name"
+        case ${{ matrix.what }} in
+          projects) python tools/versions/versions.py check "$NOW" "$BEFORE" --out "$(pwd -W)/out/projects" 2>&1 | tee out/said.txt;;
+          effects) python tools/windows/shipped_shaders.py "$NOW" out/effects --own --than "$BEFORE" 2>&1 | tee out/said.txt;;
+          scenes) python tools/windows/shipped_shaders.py "$NOW" out/scenes --own --than "$BEFORE" --scenes tools/windows/shipped_scenes.jsx 2>&1 | tee out/said.txt;;
+          itself) # (One program beside itself: what differs then says nothing about a new version. The layer styles without a graphics card, 12-29.)
+            only=("style bevel down" "style inner bevel smooth" "style inner glow" "style inner glow from the centre" "style inner shadow" "style satin" "style satin not inverted" "style emboss smooth" "style pillow emboss smooth")
+            ! grep -q '"far "' tools/windows/shipped_scenes.jsx || only+=("style outer glow precise" "style far 12 0 2 without" "style far 12 0 2 with" "style far 12 40 1 without" "style far 12 40 1 with" "style far 12 100 2 without" "style far 12 100 2 with" "style far 60 0 1 without" "style far 60 0 1 with" "style far 60 40 2 without" "style far 60 40 2 with")
+            for n in 1 2; do echo "== the last release twice, $n"; python tools/windows/shipped_shaders.py "$BEFORE" out/last-$n --own --than "$BEFORE" --scenes tools/windows/shipped_scenes.jsx --only "${only[@]}"; done 2>&1 | tee out/said.txt
+            echo "== the candidate twice" | tee -a out/said.txt; python tools/windows/shipped_shaders.py "$NOW" out/new --own --than "$NOW" --scenes tools/windows/shipped_scenes.jsx --only "${only[@]}" 2>&1 | tee -a out/said.txt;;
+        esac; exit "${PIPESTATUS[0]}"
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: against-${{ matrix.what }}
+        path: |-
+          out/said.txt
+          out/*/sheet.png
+          out/projects/**
+        if-no-files-found: warn
+        retention-days: 14
+    needs: pack
