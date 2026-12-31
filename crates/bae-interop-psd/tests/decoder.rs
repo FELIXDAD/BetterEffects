@@ -179,10 +179,10 @@ fn aep_adjustments_cover_the_canvas_without_painting_empty_layers() {
 }
 
 #[test]
-fn aep_empty_fills_use_descriptors_and_raster_gradients_keep_their_pixels() {
+fn aep_empty_fills_use_descriptors_and_unreadable_gradients_keep_saved_pixels() {
     use bae_interop_psd::format::{
         Descriptor, LayerRecord, PsdBuilder, TaggedBlock, VersionedDescriptor,
-        descriptor::Value as D,
+        descriptor::{Id, Value as D},
     };
     let mut file = PsdBuilder::new(8, 4).build().unwrap();
     let sel = LayerImage {
@@ -224,7 +224,7 @@ fn aep_empty_fills_use_descriptors_and_raster_gradients_keep_their_pixels() {
     let desc = Descriptor::new("null")
         .with("Angl", D::Double(90.))
         .with("Grad", D::Descriptor(gradient));
-    file.layers_mut()[0] = fill(*b"GdFl", desc);
+    file.layers_mut()[0] = fill(*b"GdFl", desc.clone());
     let p = decode(&file, Some(sel)).unwrap();
     assert_eq!(p.rgba[0], [1., 0., 1., 1.]);
     assert_eq!(p.rgba[8], [0.796875, 0., 1., 1.]);
@@ -235,12 +235,26 @@ fn aep_empty_fills_use_descriptors_and_raster_gradients_keep_their_pixels() {
         ..sel
     };
     let before = decode(&art, Some(sel)).unwrap();
-    art.layers_mut()
+    let radial = desc.with(
+        "Type",
+        D::Enumerated {
+            type_id: Id::new("GrdT"),
+            value: Id::new("Rdl "),
+        },
+    );
+    let layer = art
+        .layers_mut()
         .iter_mut()
         .find(|l| l.layer_id() == Some(2))
-        .unwrap()
-        .blocks
-        .extend(file.layers()[0].blocks.clone());
+        .unwrap();
+    layer.blocks.extend(fill(*b"GdFl", radial).blocks);
+    assert_eq!(decode(&art, Some(sel)).unwrap().rgba, before.rgba);
+    let layer = art
+        .layers_mut()
+        .iter_mut()
+        .find(|l| l.layer_id() == Some(2))
+        .unwrap();
+    *layer.blocks.last_mut().unwrap() = TaggedBlock::new(*b"GdFl", vec![]);
     assert_eq!(decode(&art, Some(sel)).unwrap().rgba, before.rgba);
 }
 
@@ -310,4 +324,175 @@ fn aep_solid_fill_covers_the_document_with_or_without_a_vector_mask() {
     file.layers_mut()[0].blocks[0] = TaggedBlock::new(*b"SoCo", vec![]);
     let raster = select(PixelMask::AfterEffects, false);
     assert_eq!(decode(&file, raster).unwrap().rgba, fallback.rgba);
+}
+
+fn gradient_with_preview() -> PsdFile {
+    use bae_interop_psd::format::{
+        Compression, Descriptor, LayerRecord, PsdBuilder, TaggedBlock, VersionedDescriptor,
+        descriptor::Value as D,
+        layer::{ChannelData, Rect},
+    };
+    let stop = |position, red, green| {
+        let color = Descriptor::new("RGBC")
+            .with("Rd  ", D::Double(red))
+            .with("Grn ", D::Double(green))
+            .with("Bl  ", D::Double(90.));
+        D::Descriptor(
+            Descriptor::new("Clrt")
+                .with("Clr ", D::Descriptor(color))
+                .with("Lctn", D::Integer(position)),
+        )
+    };
+    let gradient = Descriptor::new("Grdn").with(
+        "Clrs",
+        D::List(vec![stop(0, 10., 20.), stop(4096, 255., 210.)]),
+    );
+    let fill = Descriptor::new("null")
+        .with("Angl", D::Double(90.))
+        .with("Grad", D::Descriptor(gradient));
+    let mut file = PsdBuilder::new(256, 128).build().unwrap();
+    file.layers_mut().push(LayerRecord {
+        rect: Rect::from_xywh(104, 48, 48, 32),
+        channels: [(-1, 255), (0, 238), (1, 75), (2, 127)]
+            .into_iter()
+            .map(|(id, v)| ChannelData {
+                id,
+                compression: Some(Compression::Raw),
+                data: vec![v; 48 * 32],
+            })
+            .collect(),
+        blocks: vec![TaggedBlock::new(
+            *b"GdFl",
+            VersionedDescriptor::new(fill).to_bytes(),
+        )],
+        ..Default::default()
+    });
+    file
+}
+
+#[test]
+fn aep_linear_gradient_ignores_saved_pixels_and_keeps_its_alignment() {
+    use bae_interop_psd::format::{
+        TaggedBlock,
+        path::{PathData, PsdKnot, PsdSubpath, VectorMaskBlock},
+    };
+    let mut file = gradient_with_preview();
+    let rect = PsdSubpath {
+        closed: true,
+        operation: 1,
+        knots: [(104., 48.), (152., 48.), (152., 80.), (104., 80.)]
+            .into_iter()
+            .map(|(x, y)| {
+                let anchor = (x / 256., y / 128.);
+                PsdKnot {
+                    linked: true,
+                    pre: anchor,
+                    anchor,
+                    post: anchor,
+                }
+            })
+            .collect(),
+    };
+    let mask = VectorMaskBlock {
+        version: 3,
+        flags: 0,
+        path: PathData::from_subpaths(&[rect], false),
+    }
+    .to_bytes();
+    let select = |mask, canvas| {
+        Some(LayerImage {
+            key: LayerKey::Index(0),
+            mask,
+            canvas,
+        })
+    };
+    for tag in [None, Some(*b"vmsk"), Some(*b"vsms")] {
+        file.layers_mut()[0].blocks.truncate(1);
+        if let Some(key) = tag {
+            file.layers_mut()[0]
+                .blocks
+                .push(TaggedBlock::new(key, mask.clone()));
+        }
+        let native = decode(&file, select(PixelMask::AsSaved, false)).unwrap();
+        assert_eq!((native.width, native.height), (48, 32));
+        assert_eq!(native.rgba[0], [238. / 255., 75. / 255., 127. / 255., 1.]);
+        for canvas in [false, true] {
+            let layer = select(PixelMask::AfterEffects, canvas);
+            let (shown, offset) = decode_shown(&file, layer).unwrap();
+            assert_eq!((shown.width, shown.height, offset), (256, 128, [0, 0]));
+            let Samples::Floats(pixels) = shown.rgba else {
+                panic!("expected a generated gradient")
+            };
+            assert!(pixels == decode(&file, layer).unwrap().rgba);
+            let row = |y: usize| pixels[y * 256 + 128].map(|v| (v * 255.).round() as u8);
+            assert!(pixels.iter().all(|p| p[3] == 1.));
+            assert_eq!(row(0), [255, 210, 90, 255]);
+            assert_eq!(row(64), [133, 115, 90, 255]);
+            let colors = 1 + (1..128).filter(|&y| row(y) != row(y - 1)).count();
+            if tag.is_some() {
+                assert_eq!(colors, 33);
+                assert_eq!(row(48), row(0));
+                assert_eq!(row(80), [10, 20, 90, 255]);
+                assert_eq!(row(127), row(80));
+            } else {
+                assert_eq!(colors, 128);
+                assert_eq!(row(127), [11, 21, 90, 255]);
+            }
+        }
+    }
+}
+
+#[test]
+fn aep_gradient_uses_curve_extrema_including_the_closing_segment() {
+    use bae_interop_psd::format::{
+        TaggedBlock,
+        path::{PathData, PsdKnot, PsdSubpath, VectorMaskBlock},
+    };
+    let mut file = gradient_with_preview();
+    // AE 26.2.1: anchors span rows 40..88, handles 8..104, saved pixels
+    // 48..80. Both curve extrema are at t=0.5. Close on the upper arc.
+    let point = |x: f64, y: f64| (x / 256., y / 128.);
+    let knot = |pre, anchor, post| PsdKnot {
+        linked: false,
+        pre,
+        anchor,
+        post,
+    };
+    let path = PsdSubpath {
+        closed: true,
+        operation: 1,
+        knots: vec![
+            knot(point(152., 8.), point(184., 40.), point(184., 40.)),
+            knot(point(184., 88.), point(184., 88.), point(152., 104.)),
+            knot(point(104., 104.), point(72., 88.), point(72., 88.)),
+            knot(point(72., 40.), point(72., 40.), point(104., 8.)),
+        ],
+    };
+    let mask = VectorMaskBlock {
+        version: 3,
+        flags: 0,
+        path: PathData::from_subpaths(&[path], false),
+    }
+    .to_bytes();
+    for tag in [*b"vmsk", *b"vsms"] {
+        let blocks = &mut file.layers_mut()[0].blocks;
+        blocks.truncate(1);
+        blocks.push(TaggedBlock::new(tag, mask.clone()));
+        for canvas in [false, true] {
+            let layer = LayerImage {
+                key: LayerKey::Index(0),
+                mask: PixelMask::AfterEffects,
+                canvas,
+            };
+            let pixels = decode(&file, Some(layer)).unwrap();
+            assert_eq!((pixels.width, pixels.height), (256, 128));
+            let row = |y: usize| pixels.rgba[y * 256 + 128].map(|v| (v * 255.).round() as u8);
+            assert_eq!(row(16), [255, 210, 90, 255]);
+            assert_eq!(row(17), [253, 209, 90, 255]);
+            assert_eq!(row(64), [111, 98, 90, 255]);
+            assert_eq!(row(100), [10, 20, 90, 255]);
+            let colors = 1 + (1..128).filter(|&y| row(y) != row(y - 1)).count();
+            assert_eq!(colors, 85);
+        }
+    }
 }
