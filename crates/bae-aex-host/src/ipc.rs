@@ -1644,6 +1644,8 @@ pub struct FileInfo {
     pub duration: (i32, u32),
     /// Absent until the reader supplies an alpha label.
     pub alpha: Option<FileAlpha>,
+    /// A signed 16-bit, 48 kHz stereo track with a sound callback.
+    pub stereo_pcm: bool,
 }
 
 impl FileInfo {
@@ -1668,6 +1670,18 @@ pub struct FileTime {
     pub duration: (i32, u32),
 }
 
+/// Stereo pairs per transfer, matching a conformer's read window.
+pub const FILE_SOUND_BLOCK: u32 = 32768;
+
+/// One media read into the shared area. Only the request crosses the pipe.
+#[derive(Debug, Serialize, Deserialize)]
+pub enum FileRead {
+    /// Dimensions expected by the consumer and the frame's two clocks.
+    Picture([i32; 2], FileTime),
+    /// Absolute starting sample and number of stereo pairs to return.
+    Sound(u32, u32),
+}
+
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
@@ -1677,14 +1691,12 @@ pub enum Request {
     VerifyFile(usize, i32, PathBuf),
     /// Keep a file open in the registered reader.
     OpenFile(usize, i32, PathBuf),
-    /// Draw an input into the same shared mapping as effect renders.
-    ReadFileFrame {
+    /// Read into the same shared mapping as effect renders.
+    ReadFile {
         /// Live input in this runner.
         id: usize,
-        /// Dimensions expected by the consumer.
-        size: [i32; 2],
-        /// Source time and duration.
-        at: FileTime,
+        /// Frame or sound window.
+        read: FileRead,
         /// Present only on the first use of a mapping.
         shm: Option<ShmSpec>,
     },
@@ -2768,7 +2780,7 @@ impl Runner {
         if let (
             Request::Render { shm: Some(_), .. }
             | Request::DialogPixels { shm: Some(_), .. }
-            | Request::ReadFileFrame { shm: Some(_), .. },
+            | Request::ReadFile { shm: Some(_), .. },
             Some(shm),
         ) = (request, &self.shm)
             && let Err(e) = shm.send_fd(self.stdin.as_ref().expect("open until dropped"))
@@ -3005,10 +3017,28 @@ impl Runner {
             .argb_bytes()
             .ok_or_else(|| RunnerError::Failed("invalid AEIO frame dimensions".into()))?;
         self.frame_memory(len + WORLD_SLACK)?;
-        let ask = Request::ReadFileFrame {
+        self.read_file(id, FileRead::Picture(info.size, at), len)
+    }
+
+    /// Borrow interleaved native-endian signed 16-bit stereo samples. Reserve
+    /// a whole block once, even when the first request is a one-sample seek.
+    pub fn read_file_sound(
+        &mut self,
+        id: usize,
+        first: u32,
+        count: u32,
+    ) -> Result<&[u8], RunnerError> {
+        if !(1..=FILE_SOUND_BLOCK).contains(&count) || first.checked_add(count).is_none() {
+            return Err(RunnerError::Failed("invalid AEIO sample range".into()));
+        }
+        self.frame_memory((FILE_SOUND_BLOCK as usize + 1) * 4)?;
+        self.read_file(id, FileRead::Sound(first, count), count as usize * 4)
+    }
+
+    fn read_file(&mut self, id: usize, read: FileRead, len: usize) -> Result<&[u8], RunnerError> {
+        let ask = Request::ReadFile {
             id,
-            size: info.size,
-            at,
+            read,
             shm: (!self.mapped).then(|| self.shm.as_ref().unwrap().spec()),
         };
         self.told_where = true;

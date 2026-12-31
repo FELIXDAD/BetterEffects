@@ -98,12 +98,20 @@ suite	AEGP Effect Suite	AEGP_GetLayerEffectByIndex	20-aex-compat: what the comp,
 suite	AEGP Effect Suite	AEGP_GetLayerNumEffects	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP IO In Suite	AEGP_GetInSpecFilePath	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_GetInSpecOptionsHandle	tests/aeio_open.rs: BAE Three v3, AE 26.2.1 / IO In v8 during FlattenOptions and DrawSparseFrame
+suite	AEGP IO In Suite	AEGP_GetInSpecSoundChannels	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_GetInSpecSoundEncoding	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_GetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 48000
+suite	AEGP IO In Suite	AEGP_GetInSpecSoundSampleSize	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP IO In Suite	AEGP_SetInSpecAlphaLabel	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecDepth	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecDimensions	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecDuration	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecNativeFPS	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
 suite	AEGP IO In Suite	AEGP_SetInSpecOptionsHandle	tests/aeio_open.rs: BAE Three v2, AE 26.2.1 / IO In v8 during InitInSpecFromFile
+suite	AEGP IO In Suite	AEGP_SetInSpecSoundChannels	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_SetInSpecSoundEncoding	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO In Suite	AEGP_SetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 48000
+suite	AEGP IO In Suite	AEGP_SetInSpecSoundSampleSize	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP Item Suite	AEGP_GetItemComment	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Item Suite	AEGP_GetItemDimensions	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Item Suite	AEGP_GetItemFlags	20-aex-compat: what the comp, its layers and saved values answer

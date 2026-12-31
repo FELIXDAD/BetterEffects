@@ -14,9 +14,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use bae_aex_host::ipc::{
-    CompInfo, CompLayer, Depth, DialogAction, EffectInfo, FrameContext, FrameLayout, FrameTime,
-    IDENTITY, Kept, KeptData, LayerFacts, LayerInfo, LayerKind, LayerStream, Pcm, Rect, Reply,
-    Request, Sound, SoundAsk, SourceItem, WORLD_SLACK,
+    CompInfo, CompLayer, Depth, DialogAction, EffectInfo, FileRead, FrameContext, FrameLayout,
+    FrameTime, IDENTITY, Kept, KeptData, LayerFacts, LayerInfo, LayerKind, LayerStream, Pcm, Rect,
+    Reply, Request, Sound, SoundAsk, SourceItem, WORLD_SLACK,
 };
 use bae_aex_host::params::ParamValue;
 use bae_aex_host::pipl::PluginKind;
@@ -858,7 +858,7 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
-            Request::ReadFileFrame { id, size, at, shm } => {
+            Request::ReadFile { id, read, shm } => {
                 // Consume the accompanying descriptor even on a stale input.
                 if let Some(spec) = shm {
                     match spec.open() {
@@ -872,7 +872,11 @@ impl State {
                 let Some(map) = self.shm.as_mut() else {
                     return Reply::Failed("no frame memory".into());
                 };
-                match files.draw(id, size, at, map) {
+                let result = match read {
+                    FileRead::Picture(size, at) => files.draw(id, size, at, map),
+                    FileRead::Sound(first, count) => files.sound(id, first, count, map),
+                };
+                match result {
                     Ok(()) => Reply::Rendered,
                     Err(e) => Reply::Failed(e),
                 }
