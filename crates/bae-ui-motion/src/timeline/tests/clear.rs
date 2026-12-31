@@ -791,6 +791,18 @@ fn tracker_panel_clear_only_the_chosen_tracker_and_undo() {
             json!({"layer":layer, "center":[110.,90.]}),
         ))
     });
+    let mut panel = crate::tracker::panel_for_test(&mut h.resources);
+    crate::tracker::show_for_test(&mut h.resources, second.clone());
+    let source = query::display_name_of(&h.stage, &layer);
+    let name = query::display_name_of(&h.stage, &second);
+    let mut check_panel = |h: &mut H, current: &str| {
+        h.painted_text = Some(Vec::new());
+        h.frame(&mut panel, vec![], Modifiers::NONE);
+        let text = h.painted_text.as_ref().unwrap();
+        assert!(text.iter().any(|(t, _)| t == &source), "{text:?}");
+        assert!(text.iter().any(|(t, _)| t == current), "{text:?}");
+    };
+    check_panel(&mut h, &name);
     let points = bae_motion::tracker::points(&h.stage, &second);
     assert!(!points.is_empty());
     assert!(group(&mut h, &layer, &["trackers"], second.as_str()));
@@ -799,7 +811,11 @@ fn tracker_panel_clear_only_the_chosen_tracker_and_undo() {
         [first.clone()]
     );
     assert!(!h.stage.has_prim(&points[0]));
+    check_panel(&mut h, bae_ui::tr("None"));
+    assert!(!clear(&mut h, &mut TimelinePanel::default(), &layer));
     h.undo();
+    check_panel(&mut h, &name);
+    assert_eq!(h.session().lock().selected_groups, [second.to_string()]);
     assert_eq!(
         bae_motion::tracker::trackers(&h.stage, &layer),
         [first, second.clone()]
