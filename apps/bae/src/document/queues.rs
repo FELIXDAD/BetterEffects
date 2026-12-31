@@ -460,4 +460,234 @@ mod tests {
         assert!(saved.stage.has_prim(&"/StillSaved".parse().unwrap()));
         assert!(doc.is_dirty());
     }
+
+    #[test]
+    fn queue_progress_alone_does_not_dirty_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut doc, queue) = owner("user:first", dir.path());
+        create(&mut doc, "/Comp1");
+        doc.save_as(&dir.path().join("solo.bae")).unwrap();
+        let id = add(&doc, &queue, dir.path());
+        assert!(doc.is_dirty());
+        queue.lock().item_mut(id).unwrap().status =
+            bae_ui_motion::render_queue::ItemStatus::Rendering { done: 0, total: 10 };
+        doc.save().unwrap();
+        let state = doc.state();
+        queue.lock().report_progress(id, 1, 10);
+        queue.lock().report_progress(id, 2, 10);
+        assert_eq!(doc.state(), state);
+        assert!(!doc.is_dirty());
+        queue.lock().clear();
+        assert!(doc.is_dirty());
+    }
+
+    #[test]
+    fn queue_opening_an_old_project_by_another_author_is_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.bae");
+        let mut old = Document::new(None);
+        create(&mut old, "/Comp1");
+        old.save_as(&path).unwrap();
+        let (mut doc, queue) = owner("user:other", dir.path());
+        doc.open(&path).unwrap();
+        doc.pump_sync();
+        assert!(queue.lock().items().is_empty());
+        assert!(!doc.is_dirty());
+    }
+
+    #[test]
+    fn queue_opaque_record_and_new_edits_both_survive_two_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("future.bae");
+        let mut old = Document::new(None);
+        create(&mut old, "/Comp1");
+        let opaque = serde_json::json!({"version":99, "blob":[0,1,0]});
+        old.project
+            .manifest
+            .extra
+            .insert(FIELD.into(), opaque.clone());
+        old.save_as(&path).unwrap();
+        let (mut doc, queue) = owner("user:other", dir.path());
+        doc.open(&path).unwrap();
+        assert!(queue.lock().items().is_empty());
+        for n in 1..=2 {
+            add(&doc, &queue, dir.path());
+            doc.save().unwrap();
+            doc.open(&path).unwrap();
+            assert!(queue.lock().items().is_empty());
+            doc.pump_sync();
+            assert_eq!(queue.lock().items().len(), n);
+            assert_eq!(doc.project.manifest.extra[FIELD], opaque);
+            assert!(!doc.is_dirty());
+        }
+        let moved = tempfile::tempdir().unwrap();
+        let target = moved.path().join("moved.bae");
+        std::fs::copy(path, &target).unwrap();
+        doc.open(&target).unwrap();
+        doc.pump_sync();
+        assert!(Path::new(&queue.lock().items()[0].outputs[0].output).starts_with(moved.path()));
+    }
+
+    #[test]
+    fn queue_first_owner_keeps_their_jobs_and_save_as_makes_them_portable() {
+        handoff(true);
+    }
+
+    #[test]
+    fn queue_second_person_saved_first_and_the_original_owner_closed_without_saving() {
+        handoff(false);
+    }
+
+    fn handoff(save_original_owner: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("team.bae");
+        let (mut a, qa) = owner("user:alice", dir.path());
+        create(&mut a, "/Comp1");
+        add(&a, &qa, &dir.path().join("alice-only"));
+        a.save_as(&path).unwrap();
+        let (mut b, qb) = owner("user:bob", dir.path());
+        b.open(&path).unwrap();
+        b.pump_sync();
+        assert_eq!(qb.lock().items().len(), 1);
+        a.share(ClientId::new("alice").unwrap(), Arc::new(|| {}))
+            .unwrap();
+        sync_until(&mut a, &mut b, |a, _| {
+            a.sharing()
+                .unwrap()
+                .connection()
+                .is_some_and(|c| c.is_online())
+        });
+        b.open(&path).unwrap();
+        b.share(ClientId::new("bob").unwrap(), Arc::new(|| {}))
+            .unwrap();
+        sync_until(&mut a, &mut b, |a, b| {
+            [a, b].iter().all(|doc| {
+                let queues = doc.queues.as_ref().unwrap();
+                queues.personal.is_some() && queues.loading.is_none()
+            })
+        });
+        assert_eq!(qa.lock().items().len(), 1);
+        assert!(qb.lock().items().is_empty());
+        add(&b, &qb, &dir.path().join("bob-only"));
+        let original = Project::open(&path).unwrap().manifest.extra[FIELD].clone();
+        b.save().unwrap();
+        assert_eq!(
+            Project::open(&path).unwrap().manifest.extra[FIELD],
+            original
+        );
+        if save_original_owner {
+            add(&a, &qa, &dir.path().join("another"));
+            a.save().unwrap();
+            b.save().unwrap();
+        }
+        let project = Project::open(&path).unwrap();
+        assert!(project.manifest.extra.contains_key(PERSONAL));
+        assert_eq!(project.manifest.extra[FIELD], original);
+        assert!(stop(&mut a));
+        assert!(stop(&mut b));
+        for (doc, queue, name) in [(&mut a, qa, "alice-only"), (&mut b, qb, "bob-only")] {
+            doc.open(&path).unwrap();
+            sync_until(doc, &mut Document::new(None), |d, _| {
+                let queues = d.queues.as_ref().unwrap();
+                queues.loading.is_none() && queues.waiting.is_none()
+            });
+            let expected = 1 + usize::from(save_original_owner && name == "alice-only");
+            assert_eq!(queue.lock().items().len(), expected);
+            assert!(queue.lock().items()[0].outputs[0].output.contains(name));
+            let out = dir.path().join(name).join("single.bae");
+            std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+            doc.save_as(&out).unwrap();
+            let solo = Project::open(out).unwrap();
+            assert!(!solo.manifest.extra.contains_key(PERSONAL));
+            assert_eq!(
+                solo.manifest.extra[FIELD]["items"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn queue_still_loading_keeps_the_file_and_the_unsaved_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut doc, queue, path) = fixture(dir.path());
+        let original = doc.project.manifest.extra[FIELD].clone();
+        let (send, receive) = mpsc::channel();
+        let queues = doc.queues.as_mut().unwrap();
+        let previous = queues.waiting.take().unwrap();
+        queues.loading = Some(receive);
+        add(&doc, &queue, dir.path());
+        create(&mut doc, "/StillSaved");
+        doc.save().unwrap();
+        let saved = Project::open(&path).unwrap();
+        assert!(saved.stage.has_prim(&"/StillSaved".parse().unwrap()));
+        assert_eq!(saved.manifest.extra[FIELD], original);
+        assert!(doc.is_dirty());
+        let local = Local {
+            id: 1,
+            path: dir.path().join("user.json"),
+            written: Arc::default(),
+        };
+        send.send((local, Some(*previous))).unwrap();
+        doc.pump_sync();
+        assert_eq!(queue.lock().items().len(), 2);
+        assert!(doc.is_dirty());
+        doc.save().unwrap();
+        assert!(!doc.is_dirty());
+    }
+
+    #[test]
+    fn queue_offline_by_choice_or_timeout_delivers_the_existing_rows() {
+        for manual in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut doc, queue, path) = fixture(dir.path());
+            doc.share(ClientId::new("one").unwrap(), Arc::new(|| {}))
+                .unwrap();
+            if manual {
+                doc.work_offline();
+            } else {
+                doc.queues.as_mut().unwrap().since -= Duration::from_secs(3);
+                assert!(doc.queue_deadline().unwrap() <= Instant::now());
+            }
+            doc.pump_sync();
+            assert_eq!(queue.lock().items().len(), 1);
+            assert!(doc.queue_deadline().is_none());
+            add(&doc, &queue, dir.path());
+            doc.save().unwrap();
+            doc.stop_sharing();
+            let saved = Project::open(path).unwrap();
+            assert_eq!(
+                saved.manifest.extra[FIELD]["items"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+        }
+    }
+
+    #[test]
+    fn queue_corrupt_personal_file_and_stale_autosave_are_safe() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("user.json");
+        std::fs::write(&path, b"incomplete").unwrap();
+        let local = Local {
+            id: 1,
+            path: path.clone(),
+            written: Arc::default(),
+        };
+        let (local, loaded) = local.read();
+        assert!(loaded.is_none());
+        let mut restored = RenderQueue::default();
+        let empty = restored.snapshot();
+        let (mut doc, queue, _) = fixture(dir.path());
+        restored.receive(*doc.queues.take().unwrap().waiting.unwrap());
+        local.write(&restored.snapshot(), 2).unwrap();
+        local.write(&empty, 1).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"incomplete");
+        assert!(queue.lock().items().is_empty());
+        assert_eq!(local.read().1.unwrap().items().len(), 1);
+    }
 }
