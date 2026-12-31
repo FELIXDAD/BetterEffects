@@ -379,7 +379,15 @@ fn exr_image_is_the_root_rgba_like_ae() {
     };
     // Blender's multilayer EXR has no root RGBA: AE shows opaque black, the
     // Combined pass only comes through EXtractoR.
-    let mut source = open(&write("blender.exr", false));
+    let path = write("blender.exr", false);
+    let channels = bae_media::still::ExrChannels::open(&path).unwrap();
+    let red = channels.info.find(&["Combined.R"]).unwrap();
+    let blue = channels.info.find(&["Combined.B"]).unwrap();
+    let planes = channels.planes(&[red, blue]).unwrap();
+    for (plane, v) in planes.iter().zip([0.25, 0.75]) {
+        assert_eq!(plane, &f16::from_f32(v).to_ne_bytes().repeat(4));
+    }
+    let mut source = open(&path);
     assert_eq!(
         source.info().video.as_ref().unwrap().alpha,
         AlphaMode::Opaque
