@@ -1,0 +1,48 @@
+name: Check personal labels and time expanded effects
+on:
+  push:
+    branches: ['tmp/icons-names-checks']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo test --locked -p bae-ui-motion -p bae-prefs -p bae-ui -p bae-ui-market --lib -- plugin_effects_join_the_effect_menu_under_their_category scripts_panels_are_last_in_the_window_menu effects::dictionary effect_translation_switch_and_tooltip menu_follows_the_effect_registry panel_menus_match_chinese_and_selection effect_dictionary_tips keys_unique_and_defaults_valid every_english_ui_string_has_chinese --test-threads=1
+      - run: cargo fmt -p bae-effects -p bae-prefs -p bae-ui -p bae-ui-market -p bae-shell -p bae-ui-motion --check
+        if: '!cancelled()'
+      - run: cargo clippy --locked -p bae-effects -p bae-prefs -p bae-ui -p bae-ui-market -p bae-ui-motion --all-targets --no-deps -- -D warnings
+        if: '!cancelled()'
+      - name: Time the same expanded effect rows before and after
+        if: '!cancelled()'
+        run: |
+          path=crates/bae-ui-motion/src/effects/tests.rs
+          build() {
+            cat bench.rs >> "$path"
+            cargo test --locked -p bae-ui-motion --lib --no-run --message-format json > "$RUNNER_TEMP/objects" || { tail -5 "$RUNNER_TEMP/objects" |cut -c1-500; exit 1; }
+            cp "$(jq -r 'select(.target.name=="bae_ui_motion" and .executable!=null)|.executable' "$RUNNER_TEMP/objects"|tail -1)" "$RUNNER_TEMP/$1"
+          }
+          build after
+          git restore -- "$path"
+          git apply --reverse outer.patch
+          build before
+          for i in before after after before before after; do
+            echo "$i"
+            "$RUNNER_TEMP/$i" measure_expanded_effects --nocapture
+          done
