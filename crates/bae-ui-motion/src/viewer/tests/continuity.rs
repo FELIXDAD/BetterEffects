@@ -219,3 +219,43 @@ fn a_heavy_comp_does_not_hold_the_interface_up_in_another_3d_view() {
     }
     assert!(frames > 8);
 }
+
+#[test]
+fn live_update_replaces_the_cached_picture_while_dragging_a_graph_handle() {
+    let Some(gpu) = shared_context() else { return };
+    let mut h = H::new();
+    let registry = Arc::new(ViewportTextureRegistry::new());
+    h.resources.insert(gpu);
+    h.resources.insert(registry.clone());
+    h.resources
+        .insert(Arc::new(bae_prefs::PrefsStore::default()));
+    h.viewer = CompositionViewer::new(None);
+    let solid = h.layer("solid");
+    let deadline = crate::tests::hang_deadline();
+    while !shows_picture(&h, &registry) {
+        register(&registry);
+        h.frame(Vec::new(), Modifiers::NONE);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let live = |h: &H| h.viewer.gpu.as_ref().unwrap().live_frames();
+    for x in [125.0, 275.0] {
+        let before = live(&h);
+        h.session().lock().key_preview = Some(crate::session::KeyPreview {
+            owner: "graph",
+            specs: vec![bae_anim::AttrOverride {
+                prim: solid.clone(),
+                attr: "transform:position".into(),
+                spec: bae_model::AttrSpec::with_value(Value::Vec3([x, 150., 0.])),
+            }],
+            committed: None,
+        });
+        let until = Instant::now() + Duration::from_secs(5);
+        while live(&h) == before {
+            register(&registry);
+            h.frame(Vec::new(), Modifiers::NONE);
+            assert!(Instant::now() < until, "the viewer kept its cached picture");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
