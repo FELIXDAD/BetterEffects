@@ -13,7 +13,7 @@ use bae_media::{
     SampleType, VideoInfo,
 };
 
-use crate::gpu_frame::{FrameBuffers, FramePasses};
+use crate::gpu_frame::{FrameBuffers, FramePasses, MovieAlpha};
 
 struct Readers {
     runner: PathBuf,
@@ -89,17 +89,36 @@ impl MediaFormat for Readers {
     }
 }
 
-fn video(input: FileInfo, name: &str) -> Option<VideoInfo> {
-    input.argb_bytes()?;
-    let (ticks, scale) = input.duration;
-    // This path requests an 8-bit world with a straight alpha label.
-    if input.depth != 32 || input.alpha?.kind != 0 || input.fps <= 0 || ticks <= 0 || scale == 0 {
-        return None;
+fn video(input: FileInfo, name: &str) -> Result<VideoInfo, String> {
+    if input.argb_bytes().is_none() {
+        return Err(format!("invalid AEIO frame size {:?}", input.size));
     }
+    let (ticks, scale) = input.duration;
+    if input.fps <= 0 || ticks <= 0 || scale == 0 {
+        return Err(format!(
+            "invalid AEIO timing: {} at {ticks}/{scale}",
+            input.fps
+        ));
+    }
+    // Both RGB and ARGB are delivered in 8-bit ARGB worlds. Do not rely
+    // on the spare byte being initialized for a source without alpha.
+    let (alpha, matte) = match (input.depth, input.alpha) {
+        (24, _) | (32, None) => (AlphaMode::Opaque, [0; 3]),
+        (32, Some(label)) => match label.kind {
+            2 | 3 => (AlphaMode::Opaque, [0; 3]),
+            0 if label.flags & 1 == 0 => (AlphaMode::Straight, [0; 3]),
+            0 | 1 => (AlphaMode::Premultiplied, label.color),
+            other => return Err(format!("unknown AEIO alpha type {other}")),
+        },
+        (d @ (34 | 36 | 40 | -16 | -32), _) => {
+            return Err(format!("unsupported AEIO grayscale depth {d}"));
+        }
+        (d, _) => return Err(format!("unsupported AEIO input depth {d}")),
+    };
     let rate = FrameRate::from_fps(f64::from(input.fps) / 65536.0);
     let count =
         (ticks as u64 * u64::from(rate.num)).div_ceil(u64::from(scale) * u64::from(rate.den));
-    Some(VideoInfo {
+    Ok(VideoInfo {
         width: input.size[0] as u32,
         height: input.size[1] as u32,
         pixel_aspect: PixelAspect::SQUARE,
@@ -108,9 +127,9 @@ fn video(input: FileInfo, name: &str) -> Option<VideoInfo> {
         bit_depth: 8,
         sample_type: SampleType::UInt,
         color: Default::default(),
-        alpha: AlphaMode::Straight,
+        alpha,
         alpha_unlabeled: false,
-        matte: [0; 3],
+        matte,
         codec: name.into(),
     })
 }
@@ -138,13 +157,10 @@ impl Movie {
             return Err(MediaError::decode(path, "AEIO registration changed"));
         }
         let (id, input) = runner.open_file(reader, path).map_err(failed)?;
-        let Some(video) = video(input, &reader.name) else {
+        let video = video(input, &reader.name).map_err(|why| {
             let _ = runner.close_file(id);
-            return Err(MediaError::decode(
-                path,
-                "unsupported AEIO input description",
-            ));
-        };
+            MediaError::decode(path, why)
+        })?;
         Ok(Self {
             buffers: None,
             runner,
@@ -184,6 +200,27 @@ impl Movie {
             .read_file_frame(self.id, self.input, at)
             .map_err(|e| MediaError::decode(&self.info.path, e))
     }
+
+    fn alpha(&self, request: &FrameRequest) -> MovieAlpha {
+        let video = self.info.video.as_ref().unwrap();
+        let mode = if video.alpha.has_alpha() {
+            request.alpha_override.unwrap_or(video.alpha)
+        } else {
+            AlphaMode::Opaque
+        };
+        let matte = request.matte.unwrap_or_else(|| {
+            if request.alpha_override.is_some() {
+                [0; 3]
+            } else {
+                video.matte.map(|c| u16::from(c) * 257)
+            }
+        });
+        MovieAlpha {
+            mode,
+            inverted: self.input.alpha.is_some_and(|a| a.flags & 2 != 0),
+            matte,
+        }
+    }
 }
 
 impl Drop for Movie {
@@ -218,12 +255,18 @@ impl Buffers {
     }
 }
 
-fn rgba(pixels: &[u8], width: u32) -> Vec<u8> {
+fn rgba(pixels: &[u8], width: u32, mode: AlphaMode, inverted: bool) -> Vec<u8> {
     let stride = Depth::Eight.row_bytes(width);
     let mut out = Vec::<[u8; 4]>::with_capacity(pixels.len() / stride * width as usize);
     for row in pixels.chunks_exact(stride) {
         let (pixels, _) = row[..width as usize * 4].as_chunks::<4>();
-        out.extend(pixels.iter().map(|&[a, r, g, b]| [r, g, b, a]));
+        let mask = if inverted { 255 } else { 0 };
+        let force = if mode.has_alpha() { 0 } else { 255 };
+        out.extend(
+            pixels
+                .iter()
+                .map(|&[a, r, g, b]| [r, g, b, (a ^ mask) | force]),
+        );
     }
     out.into_flattened()
 }
@@ -235,12 +278,14 @@ impl MediaSource for Movie {
 
     fn decode_cpu(&mut self, request: &FrameRequest) -> Result<CpuFrame, MediaError> {
         let [width, height] = self.input.size.map(|v| v as u32);
+        let alpha = self.info.video.as_ref().unwrap().alpha;
+        let inverted = self.input.alpha.is_some_and(|a| a.flags & 2 != 0);
         Ok(CpuFrame {
             width,
             height,
             format: PixelFormat::Rgba8,
-            data: rgba(self.read(request.index)?, width),
-            alpha: AlphaMode::Straight,
+            data: rgba(self.read(request.index)?, width, alpha, inverted),
+            alpha,
             color: Default::default(),
             pixel_aspect: PixelAspect::SQUARE,
         })
@@ -251,15 +296,14 @@ impl MediaSource for Movie {
         request: &FrameRequest,
         gpu: &MediaGpu,
     ) -> Result<GpuFrame, MediaError> {
+        let alpha = self.alpha(request);
         if request.downscale > 1
             || request.alpha_output != AlphaOutput::Premultiplied
-            || request
-                .alpha_override
-                .is_some_and(|a| a != AlphaMode::Straight)
             || request.invert_alpha
-            || request.matte.is_some()
         {
-            return gpu.upload(&self.decode_cpu(request)?, request);
+            let mut effective = *request;
+            effective.matte = (alpha.matte != [0; 3]).then_some(alpha.matte);
+            return gpu.upload(&self.decode_cpu(request)?, &effective);
         }
         let ctx = gpu.context();
         let [width, height] = self.input.size.map(|v| v as u32);
@@ -286,15 +330,18 @@ impl MediaSource for Movie {
             .frames
             .fetch(ctx, &mut encoder, memory, 0..len)
             .map_err(MediaError::Unsupported)?;
-        FramePasses::get(ctx).from_ae(
+        let output = if alpha.mode.has_alpha() {
+            AlphaMode::Premultiplied
+        } else {
+            AlphaMode::Opaque
+        };
+        FramePasses::get(ctx).from_movie(
             ctx,
             &mut encoder,
             buffers.frames.target(),
-            0,
             [width, height],
-            Depth::Eight,
             &texture,
-            [0, 0],
+            alpha,
         );
         let index = ctx.queue().submit([encoder.finish()]);
         if matches!(buffers.frames, FrameBuffers::Direct(_)) {
@@ -302,7 +349,7 @@ impl MediaSource for Movie {
         }
         Ok(GpuFrame {
             texture,
-            alpha: AlphaMode::Premultiplied,
+            alpha: output,
             color: Default::default(),
             pixel_aspect: PixelAspect::SQUARE,
             channels: None,
@@ -340,13 +387,38 @@ mod tests {
         assert_eq!(info.frame_count, Some(3));
         assert_eq!(info.alpha, AlphaMode::Straight);
         input.duration.1 = 0;
-        assert!(video(input, "Reader").is_none());
+        assert!(video(input, "Reader").is_err());
         input = clip();
         input.alpha = None;
-        assert!(video(input, "Reader").is_none());
-        input = clip();
+        assert_eq!(video(input, "Reader").unwrap().alpha, AlphaMode::Opaque);
         input.fps = 0;
-        assert!(video(input, "Reader").is_none());
+        assert!(video(input, "Reader").is_err());
+    }
+
+    #[test]
+    fn rgb_and_labeled_argb_describe_eight_bit_worlds() {
+        let mut input = clip();
+        input.depth = 24;
+        let rgb = video(input, "Reader").unwrap();
+        assert_eq!((rgb.bit_depth, rgb.alpha), (8, AlphaMode::Opaque));
+        input.depth = 32;
+        for kind in [2, 3] {
+            input.alpha.as_mut().unwrap().kind = kind;
+            assert_eq!(video(input, "Reader").unwrap().alpha, AlphaMode::Opaque);
+        }
+        for (kind, flags) in [(1, 0), (0, 1)] {
+            let label = input.alpha.as_mut().unwrap();
+            label.kind = kind;
+            label.flags = flags;
+            label.color = [128, 23, 45];
+            let tagged = video(input, "Reader").unwrap();
+            assert_eq!(tagged.alpha, AlphaMode::Premultiplied);
+            assert_eq!(tagged.matte, [128, 23, 45]);
+        }
+        for (depth, why) in [(16, "depth 16"), (40, "grayscale"), (-16, "grayscale")] {
+            input.depth = depth;
+            assert!(video(input, "Reader").unwrap_err().contains(why));
+        }
     }
 
     #[test]
@@ -355,7 +427,82 @@ mod tests {
         pixels[0..4].copy_from_slice(&[128, 255, 0, 0]);
         let row = Depth::Eight.row_bytes(1);
         pixels[row..row + 4].copy_from_slice(&[64, 0, 255, 0]);
-        assert_eq!(rgba(&pixels, 1), [255, 0, 0, 128, 0, 255, 0, 64]);
+        assert_eq!(
+            rgba(&pixels, 1, AlphaMode::Straight, false),
+            [255, 0, 0, 128, 0, 255, 0, 64]
+        );
+        assert_eq!(
+            rgba(&pixels, 1, AlphaMode::Opaque, false),
+            [255, 0, 0, 255, 0, 255, 0, 255]
+        );
+        assert_eq!(
+            rgba(&pixels, 1, AlphaMode::Premultiplied, true),
+            [255, 0, 0, 127, 0, 255, 0, 191]
+        );
+    }
+
+    #[test]
+    fn shared_argb_matches_media_upload_with_coloured_matte_and_missing_alpha() {
+        use bae_gpu::BufferInit as _;
+
+        let Some(ctx) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let gpu = MediaGpu::new(ctx.clone());
+        let mut pixels = vec![0; Depth::Eight.world_bytes(3, 1)];
+        pixels[..12].copy_from_slice(&[0, 76, 80, 95, 128, 45, 93, 87, 255, 7, 9, 20]);
+        let src = ctx.device().buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: &pixels,
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        for (mode, inverted) in [
+            (AlphaMode::Straight, false),
+            (AlphaMode::Opaque, false),
+            (AlphaMode::Premultiplied, false),
+            (AlphaMode::Straight, true),
+        ] {
+            let matte = [19532, 20560, 24415];
+            let mut request = FrameRequest::new(0);
+            request.matte = Some(matte);
+            let cpu = CpuFrame {
+                width: 3,
+                height: 1,
+                format: PixelFormat::Rgba8,
+                data: rgba(&pixels, 3, mode, inverted),
+                alpha: mode,
+                color: Default::default(),
+                pixel_aspect: PixelAspect::SQUARE,
+            };
+            let mut frame = gpu.upload(&cpu, &request).unwrap();
+            let reference = gpu.read_back(&frame).unwrap();
+            frame.texture = gpu.create_frame_texture(3, 1).unwrap();
+            let mut encoder = ctx.device().create_command_encoder(&Default::default());
+            FramePasses::get(&ctx).from_movie(
+                &ctx,
+                &mut encoder,
+                &src,
+                [3, 1],
+                &frame.texture,
+                MovieAlpha {
+                    mode,
+                    inverted,
+                    matte,
+                },
+            );
+            ctx.queue().submit([encoder.finish()]);
+            let actual = gpu.read_back(&frame).unwrap();
+            for x in 0..3 {
+                let expected = reference.pixel_f32(x, 0);
+                let pixel = actual.pixel_f32(x, 0);
+                for c in 0..4 {
+                    assert!(
+                        (expected[c] - pixel[c]).abs() < 0.001,
+                        "{mode:?} {x} {expected:?} {pixel:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -374,7 +521,7 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         publish(&exe, vec![(plugin, module)]);
         let mut source = formats.open(&path, &Default::default()).unwrap();
-        assert_eq!(source.info().video, video(clip(), "BAE Three"));
+        assert_eq!(source.info().video, video(clip(), "BAE Three").ok());
         let cpu = source.decode_cpu(&FrameRequest::new(0)).unwrap();
         assert_eq!(cpu.pixel(56, 16), &[255, 0, 0, 128]);
         let gpu = MediaGpu::new(GpuContext::new_headless(Default::default()).unwrap());
