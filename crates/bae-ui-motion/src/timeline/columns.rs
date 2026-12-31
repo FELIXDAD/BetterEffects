@@ -356,6 +356,63 @@ impl Columns {
         self.menu(ui);
     }
 
+    fn switch_tip(ui: &Ui, header: &egui::Response, cols: &Cols, x: Option<f32>) {
+        const TIPS: [&str; 12] = [
+            "Video – Hide this layer’s picture in the composition",
+            "Audio – Mute this layer",
+            "Solo – Hide layers that are not soloed",
+            "Lock – Prevent edits to this layer",
+            "Shy – Hide this layer in the timeline",
+            "Collapse Transformations for precomps or Continuously Rasterize vector layers",
+            "Quality and Sampling",
+            "Effect – Turn off all effects on this layer",
+            "Frame Blending – Blend neighboring frames to create intermediate frames",
+            "Motion Blur – Simulate the camera’s exposure time",
+            "Adjustment Layer – Apply effects to the layers below",
+            "3D Layer – Position and rotate this layer in three dimensions",
+        ];
+        let id = header.id.with("switch_tip");
+        let hit = x
+            .filter(|_| header.hovered() && ui.style().interaction.tooltip_delay.is_finite())
+            .and_then(|x| {
+                [(Column::Av, 0, 4), (Column::Switches, 4, 8)]
+                    .into_iter()
+                    .find_map(|(column, start, count)| {
+                        let dx = x - cols.x(column);
+                        (cols.visible(column)
+                            && dx >= 0.
+                            && x < cols.right(column)
+                            && dx < SW * count as f32)
+                            .then(|| (start + (dx / SW) as usize, x - dx % SW))
+                    })
+            });
+        let Some((index, cell_x)) = hit else {
+            ui.data_mut(|d| d.remove::<(usize, f64)>(id));
+            return;
+        };
+        let now = ui.input(|i| i.time);
+        let since = ui.data_mut(|d| {
+            let item = d.get_temp_mut_or_insert_with(id, || (index, now));
+            if item.0 != index {
+                *item = (index, now);
+            }
+            item.1
+        });
+        let wait = 0.8 - (now - since);
+        if wait > 0.0 {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+            return;
+        }
+        let left = header.rect.left() + cell_x;
+        let anchor = Rect::from_x_y_ranges(left..=left + SW, header.rect.y_range());
+        egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), id.with(index), anchor).show(
+            |ui| {
+                ui.label(tr(TIPS[index]));
+            },
+        );
+    }
+
     /// `whole`: the render times have the graphics card's in them.
     pub(super) fn header_controls(&mut self, ui: &Ui, row: Rect, cols: &Cols, whole: bool) {
         let outline = Rect::from_min_max(row.min, pos2(row.left() + cols.end, row.bottom()));
@@ -366,6 +423,7 @@ impl Columns {
             .ctx
             .input(|i| i.pointer.interact_pos())
             .map(|p| p.x - row.left());
+        Self::switch_tip(ui, &header, cols, on);
         let time = Column::RenderTime;
         let header = match on {
             Some(x)
