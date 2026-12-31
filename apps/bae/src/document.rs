@@ -530,6 +530,7 @@ fn connect(
     config.folder.first = first;
     // Who is here (names and colors come with the collaborator list).
     config.presence = Some(bae_sync::PresenceState {
+        extra: serde_json::Map::from_iter([("historyFloor".to_owned(), true.into())]),
         user: Some(author.clone()),
         name: author.as_str().trim_start_matches("user:").to_owned(),
         ..Default::default()

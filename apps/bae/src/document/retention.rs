@@ -54,6 +54,10 @@ impl Document {
         Ok(())
     }
 
+    pub(crate) fn legacy_editor(&self, id: &str) -> bool {
+        self.versions.lock().history.legacy_editor(id)
+    }
+
     pub(crate) fn stop_waiting_for(&mut self, id: &str) -> Result<(), String> {
         let status = self.retention_status();
         if !status.writable {
@@ -89,7 +93,16 @@ impl Document {
             return;
         }
         for peer in c.presence() {
-            if let Err(e) = h.note_reader(&self.author, &peer.client, &peer.state.name) {
+            if let Err(e) = h.observe_editor(
+                &self.author,
+                &peer.client,
+                &peer.state.name,
+                peer.state
+                    .extra
+                    .get("historyFloor")
+                    .and_then(|v| v.as_bool())
+                    == Some(true),
+            ) {
                 tracing::warn!("recording an editor: {e}");
             }
         }

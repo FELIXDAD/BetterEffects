@@ -139,6 +139,7 @@ pub(crate) struct Applied {
 
 /// One sublayer: prim specs keyed by path, backed by a Loro document.
 pub struct Sublayer {
+    archive: Option<std::path::PathBuf>,
     id: SublayerId,
     doc: LoroDoc,
     tree: LoroTree,
@@ -307,6 +308,7 @@ impl Sublayer {
         doc.set_record_timestamp(true);
         let tree = doc.get_tree(TREE);
         Sublayer {
+            archive: None,
             id,
             doc,
             tree,
@@ -347,6 +349,7 @@ impl Sublayer {
                 false => doc.fork_at(&version)?,
             };
             let mut layer = Self {
+                archive: None,
                 tree: doc.get_tree(TREE),
                 doc,
                 id,
@@ -390,6 +393,7 @@ impl Sublayer {
     pub fn from_mirror(mirror: SublayerMirror) -> Self {
         let doc = LoroDoc::new();
         Self {
+            archive: None,
             tree: doc.get_tree(TREE),
             doc,
             id: mirror.id,
@@ -467,6 +471,15 @@ impl Sublayer {
         self.by_path = mirror.by_path;
         self.kids = mirror.kids;
         changes
+    }
+
+    /// Entries containing past states are read only when visiting a checkpoint.
+    pub fn checkpoint_archive(&self) -> Option<&std::path::Path> {
+        self.archive.as_deref()
+    }
+
+    pub fn use_checkpoint_archive(&mut self, path: &std::path::Path) {
+        self.archive = Some(path.to_owned());
     }
 
     /// Load from a Loro snapshot (or any update blob).

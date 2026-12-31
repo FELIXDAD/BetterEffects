@@ -1,0 +1,196 @@
+//! Checkpoints older than the retained log. Each sublayer has an independent
+//! state, including the original tree IDs used by diff and revert. Only the
+//! scratch document is edited, never the active stage or a synchronized log.
+use crate::SyncError;
+use bae_model::{
+    Sublayer, SublayerId, Value,
+    effect::STATE_ATTR,
+    loro::{ExportMode, LoroDoc, TreeID, VersionVector},
+    project::ProjectDocs,
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::Path};
+
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    snapshot: String,
+    states: Vec<(u64, i32, Vec<String>)>,
+}
+pub(super) type Pack = BTreeMap<String, Vec<u8>>;
+fn digest(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+fn name(id: &SublayerId, vv: &VersionVector) -> String {
+    let peers: BTreeMap<_, _> = vv.iter().collect();
+    let hash = digest(&serde_json::to_vec(&(id, peers)).expect("version"));
+    format!("checkpoints/nodes/{hash}")
+}
+
+fn put(out: &mut Pack, bytes: &[u8]) -> String {
+    let hash = digest(bytes);
+    out.entry(format!("checkpoints/data/{hash}"))
+        .or_insert_with(|| bytes.to_vec());
+    hash
+}
+
+// A gear hash forgets a changed byte after 64 shifts. Cut on content so
+// insertion near the beginning does not replace every later block.
+fn blocks(mut bytes: &[u8], out: &mut Pack) -> Vec<String> {
+    let mut list = Vec::new();
+    while !bytes.is_empty() {
+        let mut size = bytes.len().min(256 * 1024);
+        let mut h = 0_u64;
+        for (i, &byte) in bytes[..size].iter().enumerate().skip(16 * 1024 - 64) {
+            let x = (u64::from(byte) + 1).wrapping_mul(0x9e3779b97f4a7c15);
+            h = h.wrapping_mul(2).wrapping_add(x ^ (x >> 29));
+            if i + 1 >= 16 * 1024 && h & 0xffff == 0 {
+                size = i + 1;
+                break;
+            }
+        }
+        list.push(put(out, &bytes[..size]));
+        bytes = &bytes[size..];
+    }
+    list
+}
+
+fn state(doc: &LoroDoc, id: TreeID, raw: Vec<u8>) -> Result<(), SyncError> {
+    let meta = doc.get_tree("prims").get_meta(id)?;
+    let prop = meta
+        .ensure_mergeable_map("attrs")?
+        .ensure_mergeable_map(STATE_ATTR)?;
+    let json = serde_json::to_string(&Value::Bytes(raw.into())).expect("bytes");
+    prop.insert("value", json)?;
+    Ok(())
+}
+
+pub(super) fn save(
+    doc: &LoroDoc,
+    id: &SublayerId,
+    vv: &VersionVector,
+    out: &mut Pack,
+) -> Result<(), SyncError> {
+    let key = name(id, vv);
+    if out.contains_key(&key) || vv.is_empty() {
+        return Ok(());
+    }
+    let f = doc.try_vv_to_frontiers(vv)?;
+    if doc.try_frontiers_to_vv(&f)?.as_ref() != Some(vv) {
+        return Err(SyncError::VersionNotAvailable(id.clone()));
+    }
+    let bytes = doc.export(ExportMode::state_only(Some(&f)))?;
+    let layer = Sublayer::from_snapshot(id.clone(), &bytes)?;
+    let mut states = Vec::new();
+    for path in layer.paths() {
+        if let Some(Value::Bytes(raw)) = layer.attr(path, STATE_ATTR).and_then(|a| a.value.as_ref())
+            && raw.len() >= 16 * 1024
+            && let Some(node) = layer.node_id(path)
+        {
+            states.push((node.peer, node.counter, blocks(raw, out)));
+        }
+    }
+    let snapshot = if states.is_empty() {
+        put(out, &bytes)
+    } else {
+        let scratch = LoroDoc::new();
+        scratch.import(&bytes)?;
+        for &(peer, counter, _) in &states {
+            state(&scratch, TreeID::new(peer, counter), Vec::new())?;
+        }
+        scratch.commit();
+        put(out, &scratch.export(ExportMode::state_only(None))?)
+    };
+    let entry = Entry { snapshot, states };
+    let check = inflate(id, &entry, |k| out.get(k).cloned())?;
+    if check.doc().get_deep_value() != layer.doc().get_deep_value() {
+        return Err(SyncError::VersionNotAvailable(id.clone()));
+    }
+    out.insert(key, serde_json::to_vec(&entry).expect("checkpoint"));
+    Ok(())
+}
+
+fn inflate(
+    id: &SublayerId,
+    entry: &Entry,
+    mut get: impl FnMut(&str) -> Option<Vec<u8>>,
+) -> Result<Sublayer, SyncError> {
+    let missing = || SyncError::VersionNotAvailable(id.clone());
+    let mut read = |hash: &str| {
+        if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(missing());
+        }
+        get(&format!("checkpoints/data/{hash}"))
+            .filter(|blob| digest(blob) == hash)
+            .ok_or_else(missing)
+    };
+    let bytes = read(&entry.snapshot)?;
+    if entry.states.is_empty() {
+        return Ok(Sublayer::from_snapshot(id.clone(), &bytes)?);
+    }
+    let doc = LoroDoc::new();
+    doc.import(&bytes)?;
+    for (peer, counter, parts) in &entry.states {
+        let mut raw = Vec::new();
+        for part in parts {
+            let block = read(part)?;
+            if block.len() > 256 * 1024 {
+                return Err(missing());
+            }
+            raw.try_reserve(block.len()).map_err(|_| missing())?;
+            raw.extend(block);
+        }
+        state(&doc, TreeID::new(*peer, *counter), raw)?;
+    }
+    Ok(Sublayer::from_snapshot(
+        id.clone(),
+        &doc.export(ExportMode::state_only(None))?,
+    )?)
+}
+
+pub(super) fn read(
+    path: &Path,
+    id: &SublayerId,
+    vv: &VersionVector,
+) -> Result<Sublayer, SyncError> {
+    let missing = || SyncError::VersionNotAvailable(id.clone());
+    let mut docs = ProjectDocs::open(path).map_err(|_| missing())?;
+    let bytes = docs
+        .read(&name(id, vv))
+        .ok()
+        .flatten()
+        .ok_or_else(missing)?;
+    let entry = serde_json::from_slice(&bytes).map_err(|_| missing())?;
+    inflate(id, &entry, |k| docs.read(k).ok().flatten())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn small_edits_to_large_states_share_unchanged_bytes() {
+        let mut n = 197u64;
+        let mut data = vec![0; 4 << 20];
+        for b in data.chunks_exact_mut(8) {
+            n ^= n << 13;
+            n ^= n >> 7;
+            n ^= n << 17;
+            b.copy_from_slice(&n.to_le_bytes());
+        }
+        let mut pack = Pack::new();
+        let mut refs = 0;
+        for i in 0..86 {
+            data[(i * 47911) % (4 << 20)] ^= 1;
+            let ids = blocks(&data, &mut pack);
+            refs += serde_json::to_vec(&ids).unwrap().len();
+            assert_eq!(
+                ids.iter()
+                    .map(|hash| pack[&format!("checkpoints/data/{hash}")].len())
+                    .sum::<usize>(),
+                data.len()
+            );
+        }
+        let total = pack.values().map(Vec::len).sum::<usize>();
+        eprintln!("86 states: {total} raw block bytes + {refs} index bytes");
+        assert!(total < 30 << 20);
+    }
+}

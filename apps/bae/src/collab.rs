@@ -513,6 +513,7 @@ pub fn local_presence(
         name: name.to_owned(),
         color: [color.r(), color.g(), color.b()],
         panel,
+        extra: serde_json::Map::from_iter([("historyFloor".to_owned(), true.into())]),
         workspace: Some(workspace.to_owned()),
         property: edited.map(|(path, attr)| PropertyRef { path, attr }),
         ..Default::default()
