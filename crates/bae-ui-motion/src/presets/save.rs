@@ -148,18 +148,7 @@ pub(crate) fn dropped(stage: &Stage, session: &SharedSession, dragged: &[Part]) 
     if !included {
         return of_parts(stage, dragged, &[]);
     }
-    let (mut parts, keys) = selected(session);
-    // Name a multi-selection for the row under the pointer. Serialization
-    // still orders the layer's items by their own indices.
-    let grabbed = dragged.first()?;
-    let same = |p: &Part| match (p, grabbed) {
-        (Part::Group(id), Part::Effect(effect)) => group_prim(id).as_ref() == Some(effect),
-        _ => p == grabbed,
-    };
-    if let Some(i) = parts.iter().position(same) {
-        parts[..=i].rotate_right(1);
-    }
-    of_parts(stage, &parts, &keys)
+    to_save(stage, session)
 }
 
 /// What of a layer is being dragged from the Timeline or Effect Controls.
@@ -176,7 +165,7 @@ pub(crate) fn dragged(ctx: &egui::Context) -> Option<Vec<Part>> {
         return Some(vec![(*part).clone()]);
     }
     match &*egui::DragAndDrop::payload::<EffectDrag>(ctx)? {
-        EffectDrag::Existing(_, effect) => Some(vec![Part::Effect(effect.clone())]),
+        EffectDrag::Existing(effects) => Some(effects.iter().cloned().map(Part::Effect).collect()),
         _ => None,
     }
 }
@@ -284,7 +273,7 @@ fn usual_folder(cx: &PanelContext<'_>) -> Option<PathBuf> {
 }
 
 /// Asks for a file and saves `what` there.
-pub(crate) fn save(cx: &PanelContext<'_>, what: &ToSave, dragged: bool) {
+pub(crate) fn save(cx: &PanelContext<'_>, what: &ToSave) {
     let title = tr("Save Animation Preset");
     let Some(write) = cx.resources.get::<Writer>().map(|w| w.0.clone()) else {
         return;
@@ -297,14 +286,6 @@ pub(crate) fn save(cx: &PanelContext<'_>, what: &ToSave, dragged: bool) {
     if let Some(d) = &directory {
         let _ = std::fs::create_dir_all(d);
     }
-    let name = what
-        .selected
-        .first()
-        .filter(|_| dragged)
-        .map(|p| p.name.as_str())
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| tr("Untitled"));
-    let name = crate::render_queue::sanitize(name);
     let request = SaveRequest {
         title: tr("Save Animation Preset As:").to_owned(),
         filters: vec![(
@@ -312,7 +293,8 @@ pub(crate) fn save(cx: &PanelContext<'_>, what: &ToSave, dragged: bool) {
             vec![AE_EXTENSION.to_owned()],
         )],
         directory,
-        file_name: format!("{name}.{AE_EXTENSION}"),
+        // (AE's, whatever is selected.)
+        file_name: format!("{}.{AE_EXTENSION}", tr("Untitled")),
     };
     let Some(mut path) = SharedFilePicker::save(cx.resources, &request) else {
         return;

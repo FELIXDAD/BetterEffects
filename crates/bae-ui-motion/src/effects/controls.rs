@@ -1049,7 +1049,7 @@ fn header(
             // above it); onto another layer to copy them there.
             let drag = super::EffectDrag::existing(stage, &session, effect);
             let count = match &drag {
-                super::EffectDrag::Existing(e, _) => e.len(),
+                super::EffectDrag::Existing(e) => e.len(),
                 _ => 1,
             };
             crate::drag_feedback::source(

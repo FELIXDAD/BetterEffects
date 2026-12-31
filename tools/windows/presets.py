@@ -158,7 +158,7 @@ def steps(bae, project, picture, own, saved, results):
     to = header[0] + 80, header[3] + 110 * bae.scale()
     left, top, right, bottom = d.show("Green", "R", "Rotation$")[0]
     d.hand.drag((left + 20, (top + bottom) / 2), to, hold=0.8)
-    check("a property dragged onto the panel, a file is asked for", lambda n: n.startswith("Rotation"), keep("拖出来的 BAE"))
+    check("a property dragged onto the panel, a file is asked for", lambda n: n.startswith("Untitled"), keep("拖出来的 BAE"))
     d.ready(picked("Blue"))
     d.hand.click(row("拖出来的 BAE"), times=2)
     d.settle()

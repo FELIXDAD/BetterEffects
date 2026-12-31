@@ -896,7 +896,7 @@ impl TimelinePanel {
                 if let Some(effect) = &effect {
                     let drag = crate::effects::EffectDrag::existing(stage, session, effect);
                     let count = match &drag {
-                        crate::effects::EffectDrag::Existing(e, _) => e.len(),
+                        crate::effects::EffectDrag::Existing(e) => e.len(),
                         _ => 1,
                     };
                     crate::drag_feedback::source(

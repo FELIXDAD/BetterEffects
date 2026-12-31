@@ -531,9 +531,8 @@ pub fn presets_changed(
 /// Animation ▸ Save Animation Preset...: a file for what is selected.
 pub(crate) fn save(cx: &PanelContext<'_>, session: &SharedSession) {
     let dropped = session.lock().preset_to_save.take();
-    let dragged = dropped.is_some();
     match dropped.or_else(|| save::to_save(cx.stage, session)) {
-        Some(what) => save::save(cx, &what, dragged),
+        Some(what) => save::save(cx, &what),
         None => why::say(cx, crate::actions::ids::SAVE_PRESET, why::NO_PROPERTIES),
     }
 }
