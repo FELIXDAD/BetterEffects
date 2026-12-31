@@ -74,9 +74,9 @@ out_flags2	PF_OutFlag2_PPRO_DO_NOT_CLONE_SEQUENCE_DATA_FOR_RENDER	nothing	停用
 arbitrary data function	PF_Arbitrary_COMPARE_FUNC	part	不问，按字节比
 arbitrary data function	PF_Arbitrary_COPY_FUNC	part	不问，按压平的字节复制
 arbitrary data function	PF_Arbitrary_NEW_FUNC	part	不问，按压平的字节复制
-arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	none	不问：复制成文字时没有这个参数
-arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	不问：复制成文字时没有这个参数
-arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	不问：复制成文字时没有这个参数
+arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	none	等复制关键帧成文字
+arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	等复制关键帧成文字
+arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	等复制关键帧成文字
 parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	pretends	读了没用上（Premiere 用）
 parameter flag	PF_ParamFlag_unused1	nothing	
 parameter type	PF_Param_CUSTOM	none	停用的
@@ -124,3 +124,28 @@ AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完了就画，画好叫它；不是另外同时画
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	当场画好再给，不是先给旧的
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	当场画好再给，不是先给旧的
+field	comp_ui_width	none	当前按合成视图实际显示区域发送事件，登记尺寸是否生效待量
+field	comp_ui_height	none	当前按合成视图实际显示区域发送事件，登记尺寸是否生效待量
+field	comp_ui_alignment	unused	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，保持合成视图原位
+field	layer_ui_width	none	当前按图层视图实际显示区域发送事件，登记尺寸是否生效待量
+field	layer_ui_height	none	当前按图层视图实际显示区域发送事件，登记尺寸是否生效待量
+field	layer_ui_alignment	unused	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，保持图层视图原位
+field	preview_ui_width	none	没有独立的预览自绘区域，待核实 AE 是否用这个尺寸
+field	preview_ui_height	none	没有独立的预览自绘区域，待核实 AE 是否用这个尺寸
+field	preview_ui_alignment	unused	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，不按对齐标志移动位置
+field	value_str	none	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测
+field	value_desc	none	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测
+field	useExponent	none	改数值时保留插件登记的指数，控件尚未用它，等 AE 实测
+field	exponent	none	改数值时保留插件登记的指数，控件尚未用它，等 AE 实测
+field	evt_in_flags	none	目前传零，等待 AE 的禁止绘图标志实测
+field	stylus_tiltxF	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_tiltyF	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_pressureF	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_wheelF	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	when_secondsF	unused	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo
+field	num_clicksS	unused	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo
+field	mod_keysL	unused	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo
+field	stylus_tool	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_extra_dataB	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_extra_data	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	horiz_offset	none	目前传零，等待 AE 标题区坐标实测

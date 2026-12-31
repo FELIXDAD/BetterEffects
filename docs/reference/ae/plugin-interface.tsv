@@ -1207,9 +1207,9 @@
 自定义数据	PF_Arbitrary		PF_Arbitrary_UNFLATTEN_FUNC	做了			有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_INTERP_FUNC	做了			有	量过
 自定义数据	PF_Arbitrary		PF_Arbitrary_COMPARE_FUNC	一半	不问，按字节比			
-自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_SIZE_FUNC	没做	不问：复制成文字时没有这个参数			
-自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_FUNC	没做	不问：复制成文字时没有这个参数			
-自定义数据	PF_Arbitrary		PF_Arbitrary_SCAN_FUNC	没做	不问：复制成文字时没有这个参数			
+自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_SIZE_FUNC	没做	等复制关键帧成文字			
+自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_FUNC	没做	等复制关键帧成文字			
+自定义数据	PF_Arbitrary		PF_Arbitrary_SCAN_FUNC	没做	等复制关键帧成文字			
 回调	PF_Callback		PF_Callback_BEGIN_SAMPLING	做了				
 回调	PF_Callback		PF_Callback_SUBPIXEL_SAMPLE	做了			有	
 回调	PF_Callback		PF_Callback_AREA_SAMPLE	做了			有	
@@ -1437,16 +1437,16 @@
 结构字段	PF_ParamDef		flags	做了			有	
 结构字段	PF_ParamDef		u	做了			有	
 结构字段	PF_SliderDef		value	做了			有	
-结构字段	PF_SliderDef		value_str	没做	不填、不读			
-结构字段	PF_SliderDef		value_desc	没做	不填、不读			
+结构字段	PF_SliderDef		value_str	没做	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测			
+结构字段	PF_SliderDef		value_desc	没做	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测			
 结构字段	PF_SliderDef		valid_min	做了			有	
 结构字段	PF_SliderDef		valid_max	做了			有	
 结构字段	PF_SliderDef		slider_min	做了			有	
 结构字段	PF_SliderDef		slider_max	做了			有	
 结构字段	PF_SliderDef		dephault	做了			有	
 结构字段	PF_FixedSliderDef		value	做了			有	
-结构字段	PF_FixedSliderDef		value_str	没做	不填、不读			
-结构字段	PF_FixedSliderDef		value_desc	没做	不填、不读			
+结构字段	PF_FixedSliderDef		value_str	没做	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测			
+结构字段	PF_FixedSliderDef		value_desc	没做	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测			
 结构字段	PF_FixedSliderDef		valid_min	做了			有	
 结构字段	PF_FixedSliderDef		valid_max	做了			有	
 结构字段	PF_FixedSliderDef		slider_min	做了			有	
@@ -1456,7 +1456,7 @@
 结构字段	PF_FixedSliderDef		display_flags	做了				
 结构字段	PF_FloatSliderDef		value	做了			有	
 结构字段	PF_FloatSliderDef		phase	做了			有	
-结构字段	PF_FloatSliderDef		value_desc	没做	不填、不读			
+结构字段	PF_FloatSliderDef		value_desc	没做	改数值时保留插件登记的文字，控件尚未用它，等 AE 实测			
 结构字段	PF_FloatSliderDef		valid_min	做了			有	
 结构字段	PF_FloatSliderDef		valid_max	做了			有	
 结构字段	PF_FloatSliderDef		slider_min	做了			有	
@@ -1466,8 +1466,8 @@
 结构字段	PF_FloatSliderDef		display_flags	做了				
 结构字段	PF_FloatSliderDef		fs_flags	做了				
 结构字段	PF_FloatSliderDef		curve_tolerance	做了				
-结构字段	PF_FloatSliderDef		useExponent	没做	不填、不读			
-结构字段	PF_FloatSliderDef		exponent	没做	不填、不读			
+结构字段	PF_FloatSliderDef		useExponent	没做	改数值时保留插件登记的指数，控件尚未用它，等 AE 实测			
+结构字段	PF_FloatSliderDef		exponent	没做	改数值时保留插件登记的指数，控件尚未用它，等 AE 实测			
 结构字段	PF_AngleDef		value	做了			有	
 结构字段	PF_AngleDef		dephault	做了			有	
 结构字段	PF_AngleDef		valid_min	做了			有	
@@ -1537,7 +1537,7 @@
 结构字段	PF_EventExtra		u	做了			有	
 结构字段	PF_EventExtra		effect_win	做了			有	
 结构字段	PF_EventExtra		cbs	做了			有	
-结构字段	PF_EventExtra		evt_in_flags	没做	不填、不读			
+结构字段	PF_EventExtra		evt_in_flags	没做	目前传零，等待 AE 的禁止绘图标志实测			
 结构字段	PF_EventExtra		evt_out_flags	做了			有	
 结构字段	PF_DoClickEventInfo		when	做了			有	
 结构字段	PF_DoClickEventInfo		screen_point	做了			有	
@@ -1555,17 +1555,17 @@
 结构字段	PF_AdjustCursorEventInfo		screen_point	做了			有	
 结构字段	PF_AdjustCursorEventInfo		modifiers	做了			有	
 结构字段	PF_AdjustCursorEventInfo		set_cursor	做了				
-结构字段	PF_StylusEventInfo		stylus_tiltxF	没做	不填、不读			
-结构字段	PF_StylusEventInfo		stylus_tiltyF	没做	不填、不读			
-结构字段	PF_StylusEventInfo		stylus_pressureF	没做	不填、不读			
-结构字段	PF_StylusEventInfo		stylus_wheelF	没做	不填、不读			
-结构字段	PF_PointerEventInfo		when_secondsF	没做	不填、不读			
+结构字段	PF_StylusEventInfo		stylus_tiltxF	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
+结构字段	PF_StylusEventInfo		stylus_tiltyF	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
+结构字段	PF_StylusEventInfo		stylus_pressureF	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
+结构字段	PF_StylusEventInfo		stylus_wheelF	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
+结构字段	PF_PointerEventInfo		when_secondsF	不用	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo			
 结构字段	PF_PointerEventInfo		screen_point	做了			有	
-结构字段	PF_PointerEventInfo		num_clicksS	没做	不填、不读			
-结构字段	PF_PointerEventInfo		mod_keysL	没做	不填、不读			
-结构字段	PF_PointerEventInfo		stylus_tool	没做	不填、不读			
-结构字段	PF_PointerEventInfo		stylus_extra_dataB	没做	不填、不读			
-结构字段	PF_PointerEventInfo		stylus_extra_data	没做	不填、不读			
+结构字段	PF_PointerEventInfo		num_clicksS	不用	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo			
+结构字段	PF_PointerEventInfo		mod_keysL	不用	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo			
+结构字段	PF_PointerEventInfo		stylus_tool	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
+结构字段	PF_PointerEventInfo		stylus_extra_dataB	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
+结构字段	PF_PointerEventInfo		stylus_extra_data	不用	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔			
 结构字段	PF_Context		magic	做了				
 结构字段	PF_Context		w_type	做了			有	
 结构字段	PF_Context		plugin_state	做了			有	
@@ -1573,7 +1573,7 @@
 结构字段	PF_EffectWindowInfo		area	做了			有	
 结构字段	PF_EffectWindowInfo		current_frame	做了			有	
 结构字段	PF_EffectWindowInfo		param_title_frame	做了				
-结构字段	PF_EffectWindowInfo		horiz_offset	没做	不填、不读			
+结构字段	PF_EffectWindowInfo		horiz_offset	没做	目前传零，等待 AE 标题区坐标实测			
 结构字段	PF_ItemWindowInfo		port_rect	做了			有	
 结构字段	PF_UserChangedParamExtra		param_index	做了			有	
 结构字段	PF_ArbParamsExtra		which_function	做了			有	
@@ -1637,15 +1637,15 @@
 结构字段	PF_SampPB		fcm_table	没做	不填、不读			
 结构字段	PF_SampPB		fcd_table	没做	不填、不读			
 结构字段	PF_CustomUIInfo		events	做了			有	
-结构字段	PF_CustomUIInfo		comp_ui_width	没做	不填、不读			
-结构字段	PF_CustomUIInfo		comp_ui_height	没做	不填、不读			
-结构字段	PF_CustomUIInfo		comp_ui_alignment	没做	不填、不读			
-结构字段	PF_CustomUIInfo		layer_ui_width	没做	不填、不读			
-结构字段	PF_CustomUIInfo		layer_ui_height	没做	不填、不读			
-结构字段	PF_CustomUIInfo		layer_ui_alignment	没做	不填、不读			
-结构字段	PF_CustomUIInfo		preview_ui_width	没做	不填、不读			
-结构字段	PF_CustomUIInfo		preview_ui_height	没做	不填、不读			
-结构字段	PF_CustomUIInfo		preview_ui_alignment	没做	不填、不读			
+结构字段	PF_CustomUIInfo		comp_ui_width	没做	当前按合成视图实际显示区域发送事件，登记尺寸是否生效待量			
+结构字段	PF_CustomUIInfo		comp_ui_height	没做	当前按合成视图实际显示区域发送事件，登记尺寸是否生效待量			
+结构字段	PF_CustomUIInfo		comp_ui_alignment	不用	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，保持合成视图原位		有	
+结构字段	PF_CustomUIInfo		layer_ui_width	没做	当前按图层视图实际显示区域发送事件，登记尺寸是否生效待量			
+结构字段	PF_CustomUIInfo		layer_ui_height	没做	当前按图层视图实际显示区域发送事件，登记尺寸是否生效待量			
+结构字段	PF_CustomUIInfo		layer_ui_alignment	不用	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，保持图层视图原位		有	
+结构字段	PF_CustomUIInfo		preview_ui_width	没做	没有独立的预览自绘区域，待核实 AE 是否用这个尺寸			
+结构字段	PF_CustomUIInfo		preview_ui_height	没做	没有独立的预览自绘区域，待核实 AE 是否用这个尺寸			
+结构字段	PF_CustomUIInfo		preview_ui_alignment	不用	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，不按对齐标志移动位置		有	
 结构字段	PF_PathVertex		x	做了			有	
 结构字段	PF_PathVertex		y	做了			有	
 结构字段	PF_PathVertex		tan_in_x	做了			有	

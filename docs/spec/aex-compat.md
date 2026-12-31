@@ -507,6 +507,10 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面�
 - BAE：每个效果一个进程，指针过不去。所以被叫的那个插件在叫它的进程里也载入一份，BAE 把它的参数、关键帧和插件自己存的数据一起送过去（`FrameContext::beside`，`bae-aex-runner` 的 `host/beside.rs`）；它答的和它自己画的时候是同一套数值。第一次有人叫时，那一帧重画一遍，之后每帧都带着；从来不叫别人的插件没有任何多余的工作。
 - 只能叫 AE 插件；叫到 BAE 自己画的效果时报错误。
 
+[交互回调文档](https://ae-plugins.docsforadobe.dev/effect-details/interaction-callback-functions/)明确说明登记自绘界面时不采用 `PF_UIAlignment`。合成和图层窗口继续按画面在面板中的实际位置绘制和命中。登记宽高对 AE 的影响待测，不能据此调整插件的坐标或裁剪区域。
+
+[自绘事件](https://ae-plugins.docsforadobe.dev/effect-ui-events/PF_EventUnion/)的点击和拖动传 `PF_DoClickEventInfo`，包含时间、位置、连击数、修饰键和拖动状态。Mac 的 Control 和 Command 分开上报。现用 Mac 和 Windows 绑定中 `PF_EventUnion` 均无 `PF_PointerEventInfo` 成员，数位笔结构只出现在这个未接入的结构中。总表的“不用”仅指这两份绑定的事件入口，不表示 AE 或设备不支持数位笔。
+
 ### 3.15 第三方插件的实际依赖与兼容分级
 
 | 级别 | 插件特征 | 宿主需要 | 例子（类型） |
