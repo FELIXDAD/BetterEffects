@@ -180,13 +180,9 @@ fn percent_decode(s: &str) -> String {
 
 /// Keep the head and any over-read bytes for the WebSocket handshake.
 fn peek_head(stream: &mut Wire) -> io::Result<Option<Vec<u8>>> {
-    let deadline = Instant::now() + HEAD_TIMEOUT;
     let mut buf = vec![0u8; MAX_HEAD];
     let mut used = 0usize;
     while used < MAX_HEAD {
-        if Instant::now() >= deadline {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
         let n = stream.read(&mut buf[used..])?;
         if n == 0 {
             return Ok(None);
@@ -282,6 +278,7 @@ impl From<HubError> for Reply {
 }
 
 fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
+    let deadline = Instant::now() + HEAD_TIMEOUT;
     let _ = stream.set_nodelay(true);
     if stream.set_read_timeout(Some(HEAD_TIMEOUT)).is_err()
         || stream.set_write_timeout(Some(HEAD_TIMEOUT)).is_err()
@@ -298,6 +295,7 @@ fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
     let Ok(mut stream) = Wire::new(stream, tls) else {
         return;
     };
+    stream.deadline = Some(deadline);
     let head = match peek_head(&mut stream) {
         Ok(Some(h)) => h,
         Ok(None) => return,
@@ -306,6 +304,7 @@ fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
             return;
         }
     };
+    stream.deadline = None;
     let Some(req) = Request::parse(&head) else {
         return answer(stream, head.len(), Reply::error(400, "malformed request"));
     };

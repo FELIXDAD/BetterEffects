@@ -109,3 +109,13 @@ fn encrypted_routing_checks_access_and_replays_the_upgrade() {
     assert_eq!(status("/projects/film", upgrade), 401);
     assert_eq!(status("/projects/film", &(auth + upgrade)), 101);
 }
+
+#[test]
+fn publishing_a_new_secret_never_replaces_an_existing_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("token");
+    bae_hub::private::write(&path, b"first").unwrap();
+    assert!(bae_hub::private::write(&path, b"second").is_err());
+    assert_eq!(std::fs::read(path).unwrap(), b"first");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}

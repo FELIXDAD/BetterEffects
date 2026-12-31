@@ -152,4 +152,4 @@ curl -H "Authorization: Bearer <令牌>" https://<NAS 地址>:7341/v1/projects  
 | 日志里 `closed the project directory; edits to these documents are not saved in it`（ERROR） | 卸载工程或退出时，列出的工程层有修改没保存。不是磁盘的问题，修好磁盘也补不上。每个工程层后面的括号里写着原因：`larger than a log record`、`was not rewritten yet` 按上面几行处理；`newer format version` 是这个数据目录被更新版本的 bae-hub 用过，换回那个版本 |
 | 容器启动后马上退出 | `docker logs bae-hub` 查看原因，常见的是 `hub.toml` 写错 |
 
-**目前不支持**：公网访问和 HTTPS（只用于局域网）。需要远程协作时，请用 VPN（例如群晖 VPN Server、Tailscale、ZeroTier）连回办公室局域网。
+**远程访问**可以直接用 WSS。请在防火墙和路由器上放行团队连接的端口，使用正式证书，或先向管理员核对自签证书指纹。不想开放端口时，可以通过 Tailscale 等网络连接，再用证书对应的地址打开工程。
