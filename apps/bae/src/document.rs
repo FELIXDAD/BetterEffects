@@ -35,6 +35,7 @@ pub use links::{NotPutAway, PuttingAway};
 #[cfg(test)]
 mod package_tests;
 pub mod put_away;
+pub(crate) mod remote_test;
 mod retention;
 pub(crate) use retention::RetentionStatus;
 mod saving;
