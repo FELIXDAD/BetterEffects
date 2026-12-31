@@ -1113,6 +1113,26 @@ impl Mailbox {
             }
             f.retries < 2
         });
+        let stats = self.cache.ram.stats();
+        // Frames that repeat a picture take none.
+        let average = (stats.bytes - stats.aside).checked_div(stats.entries as u64);
+        let bytes = average.or_else(|| self.ready.back().map(|s| s.bytes));
+        let Some(bytes) = bytes.filter(|b| *b > 0) else {
+            return Work::Wait;
+        };
+        let capacity = self.cache.ram.capacity() / bytes;
+        // A sequential plan can start far outside the retained neighbourhood.
+        // Reserve a slot per outstanding frame, and wait without advancing.
+        let slots = if plan.sequential() {
+            capacity
+                .saturating_sub(stats.entries as u64)
+                .min(DEPTH as u64) as usize
+        } else {
+            DEPTH
+        };
+        if slots == 0 {
+            return Work::Wait;
+        }
         for f in pending
             .iter_mut()
             .filter(|f| !self.queued.contains(&f.time))
@@ -1128,17 +1148,9 @@ impl Mailbox {
             wait = Some(wait.map_or(due - now, |left| left.min(due - now)));
         }
         let rest = || wait.map_or(Work::Wait, Work::Later);
-        if d.idle_allowance == 0 || pending.len() >= DEPTH {
+        if d.idle_allowance == 0 || pending.len() >= slots {
             return rest();
         }
-        let stats = self.cache.ram.stats();
-        // Frames that repeat a picture take none.
-        let average = (stats.bytes - stats.aside).checked_div(stats.entries as u64);
-        let bytes = average.or_else(|| self.ready.back().map(|s| s.bytes));
-        let Some(bytes) = bytes.filter(|b| *b > 0) else {
-            return rest();
-        };
-        let capacity = self.cache.ram.capacity() / bytes;
         // Check long runs of already-cached frames in batches. The UI shares
         // this lock to post immediate requests, which always take precedence.
         for _ in 0..64 {
@@ -1158,7 +1170,7 @@ impl Mailbox {
                     d.idle_allowance -= 1;
                     return Work::Render(d.scene.clone(), time, 1);
                 }
-                if pending.len() >= DEPTH {
+                if pending.len() >= slots {
                     return rest();
                 }
             }
