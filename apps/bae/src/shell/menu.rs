@@ -929,20 +929,20 @@ impl AppMenu {
     }
 
     /// Names the active workspace in Window ▸ Workspace ▸ Reset “<name>” to Saved
-    /// Layout, as AE does (`title`: its English title).
+    /// Layout, as AE does.
     pub fn sync_workspace_titles(&mut self, workspace: &crate::ui::Workspace) {
         let Some((id, shown)) = &mut self.reset else {
             return;
         };
         let title = workspace.active_workspace_title();
-        let text = tr("Reset “{name}” to Saved Layout").replace("{name}", tr(title));
+        let text = tr("Reset “{name}” to Saved Layout").replace("{name}", title);
         if text != *shown {
             if let Some(c) = self.contributed.get(id.as_str()) {
                 c.item.set_text(&native_text(&text));
             }
             if let Some(sub) = &self.assign {
                 sub.set_text(native_text(
-                    &tr("Assign Shortcut to “{name}” Workspace").replace("{name}", tr(title)),
+                    &tr("Assign Shortcut to “{name}” Workspace").replace("{name}", title),
                 ));
             }
             *shown = text;
@@ -960,7 +960,7 @@ impl AppMenu {
             let label = match target {
                 Some(name) => tr("{key} (replaces “{name}”)")
                     .replace("{key}", key)
-                    .replace("{name}", tr(name)),
+                    .replace("{name}", name),
                 None => (*key).to_owned(),
             };
             if c.label.as_ref() != Some(&label) {
@@ -1233,6 +1233,7 @@ fn append_entries(
                     && c.spec.is_checkable() == spec.is_checkable()
                     && c.spec.title == spec.title
                     && c.spec.title_zh == spec.title_zh
+                    && c.spec.literal_title == spec.literal_title
                     && c.spec.mnemonic == spec.mnemonic
                     && c.label.is_none()
                 {
@@ -1277,6 +1278,12 @@ fn append_entries(
                 );
             }
             MenuEntry::Submenu { title, entries } => {
+                if MenuEntry::literal_submenu(entries) {
+                    let sub = Submenu::new(native_text(title), true);
+                    append_entries(&sub, entries, items, special)?;
+                    menu.append(&sub)?;
+                    continue;
+                }
                 // AE shows a submenu with nothing in it (History) greyed.
                 let sub = Submenu::new(
                     menu_text(tr(title), menu_mnemonic(title)),

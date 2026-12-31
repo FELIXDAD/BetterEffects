@@ -439,7 +439,20 @@ impl Workbench {
     pub fn command_title(&self, id: &str, params: &serde_json::Value) -> String {
         let (base, arg) = self.command_title_parts(id, params);
         match arg {
-            Some(arg) => format!("{}: {}", tr(&base), tr(&arg)),
+            Some(arg) => {
+                let key = params["id"].as_str().or_else(|| {
+                    let i = params["index"].as_u64()?;
+                    self.workspaces.get(i as usize).map(|(id, _)| id.as_str())
+                });
+                let literal = key.is_some_and(|k| {
+                    self.state.custom.contains_key(k)
+                        || self
+                            .menus
+                            .get(&format!("menu.window.{k}"))
+                            .is_some_and(|m| m.literal_title)
+                });
+                format!("{}: {}", tr(&base), if literal { &arg } else { tr(&arg) })
+            }
             None => tr(&base).to_owned(),
         }
     }
@@ -851,12 +864,12 @@ impl Workbench {
             let (text, ok) = match &confirm {
                 Confirm::Overwrite(name) => (
                     tr("A custom shortcut set named “{name}” already exists. Do you want to overwrite it?")
-                        .replace("{name}", tr(name)),
+                        .replace("{name}", name),
                     tr("OK"),
                 ),
                 Confirm::Delete(name) => (
                     tr("Are you sure you want to delete the keyboard layout set “{name}”?")
-                        .replace("{name}", tr(name)),
+                        .replace("{name}", name),
                     tr("Delete"),
                 ),
             };
@@ -955,11 +968,17 @@ impl Workbench {
         ui.horizontal(|ui| {
             right_label(ui, label_w, tr("Preset:"));
             let names = s.presets.names();
-            let current = tr(&s.preset).to_owned();
+            fn preset_name(name: &str) -> &str {
+                match name {
+                    DEFAULT_PRESET | CUSTOM_PRESET => tr(name),
+                    _ => name,
+                }
+            }
+            let current = preset_name(&s.preset).to_owned();
             let mut picked = None;
             combo(ui, "preset", tr("Preset:"), &current, 258.0, |ui| {
                 for n in &names {
-                    if check_item(ui, tr(n), *n == s.preset, true).clicked() {
+                    if check_item(ui, preset_name(n), *n == s.preset, true).clicked() {
                         picked = Some(n.clone());
                     }
                 }
@@ -970,12 +989,12 @@ impl Workbench {
             ui.add_space(14.0);
             if ui.add(button(tr("Save As..."))).clicked() {
                 let name = if s.preset == DEFAULT_PRESET {
-                    presets::UNTITLED
+                    tr(presets::UNTITLED)
                 } else {
                     &s.preset
                 };
                 s.save_as = Some(SaveAs {
-                    name: tr(name).to_owned(),
+                    name: name.to_owned(),
                     error: None,
                     fresh: true,
                 });

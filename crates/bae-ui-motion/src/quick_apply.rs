@@ -328,12 +328,19 @@ fn command(id: &str, spec: &bae_ui::MenuItemSpec, mcx: &bae_ui::MenuContext<'_>)
     } else {
         (
             spec.title.as_str(),
-            spec.title_zh.as_deref().unwrap_or_else(|| zh(&spec.title)),
+            spec.title_zh.as_deref().unwrap_or_else(|| {
+                if spec.literal_title {
+                    &spec.title
+                } else {
+                    zh(&spec.title)
+                }
+            }),
         )
     };
     let path = |tr: &dyn Fn(&str) -> String| {
-        let names = spec.path.iter().map(|p| match p.as_str() {
+        let names = spec.path.iter().enumerate().map(|(i, p)| match p.as_str() {
             "App" => bae_platform::APP_NAME.to_owned(),
+            p if spec.literal_parent && i + 1 == spec.path.len() => p.to_owned(),
             p => tr(p),
         });
         names.collect::<Vec<_>>().join(" > ")

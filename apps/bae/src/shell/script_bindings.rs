@@ -43,6 +43,7 @@ impl ScriptBindings for Bindings {
                     &title,
                     bae_ui::action::ids::OPEN_PANEL,
                 )
+                .literal()
                 .params(serde_json::json!({"id": key, "float":[636,453]}))
                 .workspace(bae_ui_motion::menus::WORKSPACE);
                 if let Err(error) = tx.register(owner.clone(), format!("menu.window.{key}"), menu) {
@@ -53,7 +54,7 @@ impl ScriptBindings for Bindings {
                 let Some(path) = &entry.menu else { continue };
                 let action = &entry.info.id;
                 let parts: Vec<_> = path.split('/').collect();
-                let mut item = MenuItemSpec::new(&parts, &entry.info.title, action);
+                let mut item = MenuItemSpec::new(&parts, &entry.info.title, action).literal();
                 item.title_zh = entry.name_zh.clone();
                 if let Err(error) = tx.register(owner.clone(), action.as_str(), item) {
                     tracing::warn!("{error}");
@@ -63,6 +64,7 @@ impl ScriptBindings for Bindings {
                 let new = bae_ui::action::ids::NEW_PROJECT;
                 let path = ["File", "New", "From Template"];
                 let mut item = MenuItemSpec::new(&path, &template.name, new)
+                    .literal()
                     .params(serde_json::json!({ "template": template.path }));
                 item.title_zh = template.name_zh.clone();
                 let key = format!("template.{id}.{}", template.id);
@@ -115,7 +117,9 @@ impl ScriptBindings for Bindings {
                     category => category,
                 };
                 let title = format!("{} (too slow here, switched off)", effect.name);
-                let mut item = MenuItemSpec::new(&["Effect", category], &title, &id).params(params);
+                let mut item = MenuItemSpec::new(&["Effect", category], &title, &id)
+                    .literal_in_group(bae_ui_motion::effects::standard_category(category))
+                    .params(params);
                 let zh = effect.name_zh.as_ref();
                 item.title_zh = zh.map(|zh| format!("{zh}（在这张显卡上太慢，已停用）"));
                 let key = format!("switched-off.{}", effect.effect);

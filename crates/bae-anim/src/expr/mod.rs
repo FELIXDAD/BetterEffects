@@ -3434,6 +3434,7 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                 note_read(|| ExprRead::prim(e.path.clone(), ReadKind::Subtree, None));
                 let o = Object::new(ctx.clone())?;
                 o.set("legacy", legacy_puppet(e))?;
+                o.set("hasCount", e.params.iter().any(|(id, _)| id == "0008"))?;
                 let pins = Array::new(ctx.clone())?;
                 let of_type = |p: &&Arc<crate::eval::CompiledPrim>| {
                     p.prim_type.as_ref() == Some(&bae_model::PrimType::PUPPET_PIN)

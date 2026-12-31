@@ -332,6 +332,7 @@ fn menu_item(whose: Whose, path: &Path, order: i32) -> (String, MenuItemSpec) {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let spec = MenuItemSpec::new(&["File", "Scripts"], title.clone(), RUN_INSTALLED)
+        .literal()
         .params(json!({ "path": path }))
         .workspace(crate::menus::WORKSPACE)
         .at(vec![MenuPos::new(i32::MAX, i32::MAX), place]);
@@ -435,6 +436,7 @@ impl RecentScripts {
                         path.display().to_string(),
                         RUN_INSTALLED,
                     )
+                    .literal()
                     .params(json!({"path": path}))
                     .enabled_when(move |_| available.load(Ordering::Relaxed))
                     .workspace(crate::menus::WORKSPACE)

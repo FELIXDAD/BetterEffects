@@ -474,7 +474,9 @@ impl Gui {
                 .workspace
                 .show_settings(inv.params.get("page").and_then(|p| p.as_str())),
             id if files::is_file_command(id) => {
-                // As `Shell::dispatch`.
+                // As Shell::dispatch, completing the template read immediately.
+                let prefs = self.prefs.current();
+                let template = files::template_path(&prefs);
                 let Gui {
                     app,
                     doc,
@@ -484,14 +486,22 @@ impl Gui {
                 } = self;
                 let outcome = if self.alerts {
                     let mut asking = files::Asking::new(dialogs, &inv);
-                    let outcome =
-                        crate::view_state::run_file_command(app, doc, workspace, &mut asking, &inv);
+                    let outcome = crate::view_state::run_file_command(
+                        app,
+                        doc,
+                        workspace,
+                        &mut asking,
+                        &inv,
+                        template,
+                    );
                     for alert in asking.alerts(&inv) {
                         workspace.alert(alert);
                     }
                     outcome
                 } else {
-                    crate::view_state::run_file_command(app, doc, workspace, dialogs, &inv)
+                    crate::view_state::run_file_command(
+                        app, doc, workspace, dialogs, &inv, template,
+                    )
                 };
                 // As `Shell::start_read` and `finish_read`, read at once.
                 if let Some(files::FileOutcome::Read(path)) = outcome {

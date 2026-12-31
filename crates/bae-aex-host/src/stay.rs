@@ -71,6 +71,24 @@ pub struct MenuCommand {
     pub checked: bool,
 }
 
+/// File formats in registration order. No addresses from the registering process.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileFormat {
+    /// Zero-based index among the modules kept from this plug-in.
+    #[serde(default)]
+    pub index: usize,
+    /// The module's four-byte ID. Multiple modules can share one.
+    pub signature: i32,
+    /// The plug-in's name for this format.
+    pub name: String,
+    /// Lowercase input suffixes without a dot.
+    pub extensions: Vec<String>,
+    /// The output suffix, if any.
+    pub creates: Option<String>,
+    /// The two words of module capabilities, preserved separately.
+    pub flags: [u32; 2],
+}
+
 /// What a general plug-in asked for when it was started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
@@ -78,6 +96,9 @@ pub struct Stays {
     pub idle: bool,
     /// Its commands in the menus.
     pub commands: Vec<MenuCommand>,
+    /// None in the cache from before runners reported file formats.
+    #[serde(default)]
+    pub formats: Option<Vec<FileFormat>>,
 }
 
 /// What BAE does for one of them, on a thread of its own.
@@ -86,6 +107,8 @@ pub trait Serves: Send + 'static {
     fn script(&mut self, asked: &PluginScript) -> ScriptOutcome;
     /// Its commands in the menus are others now.
     fn commands(&mut self, all: Vec<MenuCommand>);
+    /// A menu process checked its own windows between commands.
+    fn menu_window(&mut self, _open: bool) {}
     /// On Windows: brings `window` of process `process` in front of BAE's.
     fn in_front(&mut self, process: u32, window: usize);
     /// It is no longer there: it crashed, or was stopped.
@@ -103,6 +126,7 @@ enum Event {
     Now(Box<Now>),
     /// The user chose a command of its.
     Command(i32),
+    CheckMenuWindow,
     /// [`Resident`] is gone.
     End,
 }
@@ -139,6 +163,7 @@ impl Resident {
                         Ok(Event::Said(message)) => said_by(&mut runner, message, &mut serves),
                         Ok(Event::Now(now)) => runner.tell(&Request::Now(*now)),
                         Ok(Event::Command(id)) => runner.tell(&Request::Command(id)),
+                        Ok(Event::CheckMenuWindow) => runner.tell(&Request::CheckMenuWindow),
                         Ok(Event::End) | Err(RecvTimeoutError::Disconnected) => return,
                         Err(RecvTimeoutError::Timeout) => runner.looked_at(&mut watch),
                     };
@@ -169,6 +194,11 @@ impl Resident {
         }
     }
 
+    /// Ask whether the resident still has a window before retiring its menu process.
+    pub fn check_menu_window(&self) {
+        let _ = self.tell.send(Event::CheckMenuWindow);
+    }
+
     /// Its process.
     pub fn process(&self) -> u32 {
         self.process
@@ -197,6 +227,10 @@ fn said_by(
         }
         Reply::Commands(all) => {
             serves.commands(all);
+            Ok(())
+        }
+        Reply::MenuWindow(open) => {
+            serves.menu_window(open);
             Ok(())
         }
         Reply::InFront(window) => {

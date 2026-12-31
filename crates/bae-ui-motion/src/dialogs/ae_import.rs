@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+use bae_aex::startup::DISABLED;
 use bae_interop_ae::{EntryKind, ImportAe, ImportReport};
 use bae_ui::PanelContext;
 use bae_ui::files::{OpenRequest, SharedFilePicker};
@@ -122,9 +123,10 @@ pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
             return true;
         }
         import.discard();
-        let Ok(report) = report.try_recv() else {
+        let Ok(mut report) = report.try_recv() else {
             return false;
         };
+        explain_disabled(&mut report, cx.resources);
         if !cx.stage.has_prim(&report.folder) {
             return false;
         }
@@ -217,6 +219,20 @@ fn not_here(detail: &str, alike: &[String]) -> String {
     }
 }
 
+/// Only annotate genuinely missing effects: an enabled alternate file may have supplied one.
+fn explain_disabled(report: &mut ImportReport, resources: &bae_app::Resources) {
+    if let Some(startup) = resources.get::<std::sync::Arc<bae_aex::startup::Startup>>() {
+        let disabled = startup.disabled();
+        for entry in &mut report.entries {
+            if entry.kind == EntryKind::Effect
+                && disabled.iter().any(|f| f.effects.contains(&entry.what))
+            {
+                entry.detail = DISABLED.to_owned();
+            }
+        }
+    }
+}
+
 /// How many missing effects AE names before "…" ("等").
 const NAMED_EFFECTS: usize = 5;
 
@@ -227,8 +243,14 @@ fn open_warnings(report: &ImportReport) -> Option<String> {
         .of(EntryKind::Footage)
         .map(|e| e.what.as_str())
         .collect();
+    let disabled: std::collections::BTreeSet<_> = report
+        .of(EntryKind::Effect)
+        .filter(|e| e.detail == DISABLED)
+        .map(|e| e.what.as_str())
+        .collect();
     let shown: Vec<String> = report
         .of(EntryKind::Effect)
+        .filter(|e| e.detail != DISABLED)
         .map(|e| match &alike(&e.what)[..] {
             [] => e.what.clone(),
             several => several.join(" / "),
@@ -240,12 +262,16 @@ fn open_warnings(report: &ImportReport) -> Option<String> {
             effects.push(name);
         }
     }
-    if files.is_empty() && effects.is_empty() {
+    if files.is_empty() && effects.is_empty() && disabled.is_empty() {
         return None;
     }
     let mut lines = vec![tr(super::missing_footage::WARNINGS).to_owned()];
     if !files.is_empty() {
         lines.push(super::missing_footage::text(&files));
+    }
+    if !disabled.is_empty() {
+        let names = disabled.into_iter().collect::<Vec<_>>().join(", ");
+        lines.push(format!("{} ({names})", tr(DISABLED)));
     }
     if !effects.is_empty() {
         let key = match (effects.len(), effects.len() > NAMED_EFFECTS) {
@@ -274,7 +300,8 @@ impl super::SharedDialogs {
     /// warnings about missing footage and effects, then the report of what
     /// did not map, when there is any (missing fonts come from the font check
     /// every opened project gets).
-    pub fn ae_project_opened(&self, report: ImportReport) {
+    pub fn ae_project_opened(&self, mut report: ImportReport, resources: &bae_app::Resources) {
+        explain_disabled(&mut report, resources);
         let mut d = self.lock();
         if d.open.is_none()
             && let Some(message) = open_warnings(&report)
@@ -348,6 +375,7 @@ pub fn text(report: &ImportReport) -> String {
             out.push_str(&e.what);
             out.push_str(": ");
             match kind {
+                EntryKind::Effect if e.detail == DISABLED => out.push_str(tr(DISABLED)),
                 EntryKind::Effect => out.push_str(&not_here(&e.detail, &alike(&e.what))),
                 _ => out.push_str(tr(&e.detail)),
             }
@@ -419,6 +447,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "导入已失效，请重新选择工程。",
     ),
     ("Open Project", "打开项目"),
+    (
+        DISABLED,
+        "你停用了这个插件，请到“首选项 ▸ 插件和脚本文件夹 ▸ 插件启动”重新启用。",
+    ),
     (
         "{comps} comps, {layers} layers, {keys} keyframes, {expressions} expressions and {effects} effects opened.",
         "已打开 {comps} 个合成、{layers} 个图层、{keys} 个关键帧、{expressions} 个表达式和 {effects} 个效果。",
@@ -582,4 +614,25 @@ fn open_project_resolves_an_installed_effect_before_the_scan_finishes() {
         (vec!["Unrelated".into()], read),
         (vec![name.into()], Box::new(register)),
     ]);
+}
+
+#[test]
+fn disabled_effects_are_not_reported_as_uninstalled() {
+    let report = ImportReport {
+        folder: bae_model::PrimPath::root(),
+        comps: vec![],
+        assets: vec![],
+        counts: Default::default(),
+        changed_footage: vec![],
+        entries: vec![bae_interop_ae::ReportEntry {
+            kind: EntryKind::Effect,
+            location: String::new(),
+            what: "BAE Mint".into(),
+            detail: DISABLED.into(),
+        }],
+    };
+    let message = open_warnings(&report).unwrap();
+    assert!(message.contains("BAE Mint") && message.contains(tr(DISABLED)));
+    assert!(!message.contains("Please install"));
+    assert!(text(&report).contains(tr(DISABLED)));
 }

@@ -152,6 +152,66 @@ impl TimelinePanel {
         Some(plan)
     }
 
+    /// Use the same stored span as layer.shift_time and the same source
+    /// bounds as layer.trim. Only the release writes to the stage.
+    pub(super) fn bar_preview(
+        &self,
+        stage: &Stage,
+        info: &CompInfo,
+        session: &crate::session::SharedSession,
+    ) -> Vec<bae_anim::AttrOverride> {
+        let mut out = Vec::new();
+        let Some(plan) = self.bar_plan.filter(|p| p.delta != Time::ZERO) else {
+            return out;
+        };
+        let mut put = |layer: &PrimPath, attr: &str, time: Time| {
+            out.push(bae_anim::AttrOverride {
+                prim: layer.clone(),
+                attr: attr.into(),
+                spec: bae_model::AttrSpec::with_value(bae_model::Value::Time(time)),
+            });
+        };
+        match &self.drag {
+            Some(Drag::Move { layers, .. }) => {
+                for layer in layers {
+                    let t = query::stored_timing(stage, layer);
+                    put(layer, "start_time", t.start_time + plan.delta);
+                    put(layer, "in_point", t.in_point + plan.delta);
+                    put(layer, "out_point", t.out_point + plan.delta);
+                }
+            }
+            Some(Drag::TrimIn { layers, .. } | Drag::TrimOut { layers, .. }) => {
+                let end = matches!(self.drag, Some(Drag::TrimOut { .. }));
+                for layer in layers {
+                    let t = query::layer_timing(stage, layer);
+                    let span = (t.in_point.min(t.out_point), t.in_point.max(t.out_point));
+                    let to =
+                        Self::trimmed(info, span, Self::trim_bounds(stage, layer), end, plan.delta);
+                    put(layer, if end { "out_point" } else { "in_point" }, to);
+                }
+            }
+            Some(Drag::Slip { layers, .. }) => {
+                let keys = session.lock().selected_keys.clone();
+                for layer in layers {
+                    let d = slip_limit(stage, layer, plan.delta);
+                    if d != Time::ZERO {
+                        let t = query::layer_timing(stage, layer);
+                        out.push(bae_anim::AttrOverride {
+                            prim: layer.clone(),
+                            attr: "start_time".into(),
+                            spec: bae_model::AttrSpec::with_value(bae_model::Value::Time(
+                                t.start_time + d,
+                            )),
+                        });
+                        out.extend(bae_motion::layer::slipped_keys(stage, layer, d, &keys));
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
     /// Release of a bar drag: one `layer.shift_time`, `layer.trim` or `layer.slip`.
     pub(super) fn commit_bar_drag(
         &self,
@@ -166,6 +226,14 @@ impl TimelinePanel {
             return;
         }
         let stage = cx.stage;
+        if let Some(k) = session
+            .lock()
+            .key_preview
+            .as_mut()
+            .filter(|k| k.owner == "bars")
+        {
+            k.committed = Some((stage.revision(), std::time::Instant::now()));
+        }
         match drag {
             Drag::Move { layers, .. } => {
                 cx.invoke_with("layer.shift_time", json!({"layers": layers, "delta": d}));

@@ -68,7 +68,7 @@
 接口函数	AEGP Collection Suite	1 2	AEGP_CollectionPushBack	做了		aegp/collections.rs:112	有	量过
 接口函数	AEGP Collection Suite	1 2	AEGP_CollectionErase	做了		aegp/collections.rs:170	有	量过
 接口函数	AEGP Command Suite	1	AEGP_GetUniqueCommand	做了		aegp/menus.rs:169	有	
-接口函数	AEGP Command Suite	1	AEGP_InsertMenuCommand	一半	通用插件的命令在 BAE 同一个菜单里；效果自己加的不显示（日志说一次）	aegp/menus.rs:180	有	
+接口函数	AEGP Command Suite	1	AEGP_InsertMenuCommand	一半	支持常驻通用插件和已加载的效果。首次载入前不扫描效果菜单，借用套件的副本不重复登记	aegp/menus.rs:179	有	
 接口函数	AEGP Command Suite	1	AEGP_RemoveMenuCommand	做了		aegp/menus.rs:217	有	
 接口函数	AEGP Command Suite	1	AEGP_SetMenuCommandName	做了		aegp/menus.rs:227	有	
 接口函数	AEGP Command Suite	1	AEGP_EnableCommand	做了		aegp/menus.rs:235		
@@ -180,9 +180,9 @@
 接口函数	AEGP Effect Suite	4 5	AEGP_RemoveEffectMask	做了		aegp/idle_effects.rs:367	有	量过
 接口函数	AEGP Effect Suite	4 5	AEGP_SetEffectMask	一半	BAE 的效果只能限在一张蒙版里；不给那个属性的流	aegp/idle_effects.rs:379	有	量过
 接口函数	AEGP Effect Suite	5	AEGP_GetIsInternalEffect	做了		aegp.rs:1821	有	量过
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	假装成功	收下，这种文件导入不了（日志写一句）	aegp/register.rs:189	有	量过
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	假装成功	收下，这种文件导入不了	aegp/register.rs:211		
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	假装成功	收下，这种文件导入不了，回调永远不会被叫	aegp/register.rs:221		
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	假装成功	收下，这种文件导入不了（日志写一句）	aegp/register.rs:213	有	量过
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	假装成功	收下，这种文件导入不了	aegp/register.rs:235		
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	假装成功	收下，这种文件导入不了，回调永远不会被叫	aegp/register.rs:245		
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_SetImportedItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Footage Suite	11	AEGP_GetMainFootageFromItem	做了		aegp/footage.rs:188	有	量过
@@ -208,34 +208,34 @@
 接口函数	AEGP Footage Suite	11	AEGP_GetFootageSequenceImportOptions	做了		aegp/footage.rs:338	有	
 接口函数	AEGP Hash Suite	1	AEGP_CreateHashFromPtr	做了		aegp/hash.rs:37	有	
 接口函数	AEGP Hash Suite	1	AEGP_HashMixInPtr	做了		aegp/hash.rs:53	有	
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecOptionsHandle	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecOptionsHandle	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecFilePath	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecOptionsHandle	做了		aegp/input.rs:171	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecOptionsHandle	做了		aegp/input.rs:161	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecFilePath	做了		aegp/input.rs:153	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecNativeFPS	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecNativeFPS	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecNativeFPS	做了		aegp/input.rs:102	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecDepth	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecDepth	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecDepth	做了		aegp/input.rs:98	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSize	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSize	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecInterlaceLabel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecInterlaceLabel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecAlphaLabel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecAlphaLabel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecAlphaLabel	做了		aegp/input.rs:138	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecDuration	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecDuration	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecDuration	做了		aegp/input.rs:130	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecDimensions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecDimensions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecDimensions	做了		aegp/input.rs:94	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_InSpecGetRationalDimensions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecHSF	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecHSF	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSoundRate	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSoundRate	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSoundEncoding	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSoundEncoding	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSoundSampleSize	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSoundSampleSize	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSoundChannels	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSoundChannels	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSoundRate	做了		aegp/input.rs	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSoundRate	做了		aegp/input.rs	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSoundEncoding	做了		aegp/input.rs	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSoundEncoding	做了		aegp/input.rs	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSoundSampleSize	做了		aegp/input.rs	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSoundSampleSize	做了		aegp/input.rs	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_GetInSpecSoundChannels	做了		aegp/input.rs	有	量过
+接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecSoundChannels	做了		aegp/input.rs	有	量过
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_AddAuxExtMap	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecEmbeddedColorProfile	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP IO In Suite	5 6 7 8	AEGP_SetInSpecAssignedColorProfile	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -554,18 +554,18 @@
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryUnprepareForLineDrawing	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryGetData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP QueryXform Suite	4	AEGP_QuerySetData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	一半	通用插件的会叫；效果自己登记的不叫（日志说一次）	aegp/menus.rs:130	有	
-接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	一半	通用插件的会叫；效果自己登记的不叫（日志说一次）	aegp/menus.rs:153	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	一半	常驻通用插件和效果自有命令按优先级执行，点击效果菜单时单独启动常驻进程。借用套件的副本不重复登记	aegp/menus.rs:120	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	一半	效果菜单首次使用后在常驻进程更新状态，执行效果自己的命令前后也更新。渲染进程和面板不共享全局数据	aegp/menus.rs:149	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterDeathHook	做了		aegp/register.rs:37		
 接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
-接口函数	AEGP Register Suite	6	AEGP_RegisterIO	假装成功	收下，它认识的文件格式导入不了、导不出（日志写一句）	aegp/register.rs:82		
+接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。	aegp/register.rs:80	有	量过
 接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑	aegp/script.rs:191	有	
-接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:95		
+接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:98		
 接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
-接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:111		
+接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:114		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/dynamic.rs:26		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/render.rs:505	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_NewFromItem	做了		aegp/dynamic.rs:26	有	量过
@@ -694,7 +694,7 @@
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_EndUndoGroup	做了		aegp.rs:3248		
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_RegisterWithAEGP	做了		aegp.rs:3265		量过
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetMainHWND	做了		host/dialog.rs:122		
-接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_ShowHideAllFloaters	假装成功	面板不隐藏（日志说一次 BAE 还没有）	aegp/application.rs:247		
+接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_ShowHideAllFloaters	假装成功	面板不隐藏（日志说一次 BAE 还没有）	aegp/application.rs:247	有	
 接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalGetForeColor	做了		aegp/application.rs:77	有	量过
 接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalGetBackColor	做了		aegp/application.rs:77	有	量过
 接口函数	AEGP Utility Suite	5 7 10 11 13	AEGP_PaintPalSetForeColor	一半	插件自己记得住，绘画和字符面板里的颜色不变（日志说一次）	aegp/application.rs:92	有	量过
@@ -707,17 +707,17 @@
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_ConvertFpLongToHSFRatio	做了		aegp/application.rs:190	有	量过
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_ConvertHSFRatioToFpLong	做了		aegp/application.rs:206	有	量过
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_CauseIdleRoutinesToBeCalled	做了		aegp/application.rs:225	有	量过
-接口函数	AEGP Utility Suite	7 10 11 13	AEGP_GetSuppressInteractiveUI	做了		aegp/register.rs:323	有	量过
+接口函数	AEGP Utility Suite	7 10 11 13	AEGP_GetSuppressInteractiveUI	做了		aegp/register.rs:347	有	量过
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_WriteToOSConsole	做了		aegp/application.rs:230	有	量过
 接口函数	AEGP Utility Suite	7 10 11 13	AEGP_WriteToDebugLog	做了		aegp/application.rs:235	有	量过
 接口函数	AEGP Utility Suite	10 11 13	AEGP_GetLastErrorMessage	做了		aegp/application.rs:49	有	量过
 接口函数	AEGP Utility Suite	10 11 13	AEGP_IsScriptingAvailable	做了		aegp/application.rs:124	有	量过
 接口函数	AEGP Utility Suite	10 11 13	AEGP_ExecuteScript	做了		aegp/script.rs:419	有	量过
 接口函数	AEGP Utility Suite	10 11 13	AEGP_HostIsActivated	做了		aegp/application.rs:140	有	量过
-接口函数	AEGP Utility Suite	10 11 13	AEGP_GetPluginPlatformRef	做了		aegp/register.rs:301		
+接口函数	AEGP Utility Suite	10 11 13	AEGP_GetPluginPlatformRef	做了		aegp/register.rs:325		
 接口函数	AEGP Utility Suite	11 13	AEGP_UpdateFontList	做了	不用做事：BAE 自己会看到新装的字体	aegp/application.rs:252	有	量过
 接口函数	AEGP Utility Suite	13	AEGP_ReportInfoUnicode	做了		aegp/application.rs:41		
-接口函数	AEGP Utility Suite	13	AEGP_GetPluginPaths	做了		aegp/register.rs:266		
+接口函数	AEGP Utility Suite	13	AEGP_GetPluginPaths	做了		aegp/register.rs:290		
 接口函数	AEGP World Suite	1 2 3	AEGP_New	做了			有	量过
 接口函数	AEGP World Suite	1 2 3	AEGP_Dispose	做了		aegp/pictures.rs:104	有	量过
 接口函数	AEGP World Suite	1 2 3	AEGP_GetType	做了			有	
@@ -733,15 +733,15 @@
 接口函数	AEGP World Suite	3	AEGP_GetBaseAddr32	做了				
 接口函数	PF AE Adv App Suite	1 2	PF_SetProjectDirty	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:18		
 接口函数	PF AE Adv App Suite	1 2	PF_SaveProject	一半	报错；AE 存盘	aegp/adv_app.rs:23		
-接口函数	PF AE Adv App Suite	1 2	PF_SaveBackgroundState	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34		
-接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34		
-接口函数	PF AE Adv App Suite	1 2	PF_RestoreBackgroundState	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34		
+接口函数	PF AE Adv App Suite	1 2	PF_SaveBackgroundState	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:34	有	
+接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:39	有	
+接口函数	PF AE Adv App Suite	1 2	PF_RestoreBackgroundState	假装成功	不把 BAE 带到前面（日志说一次 BAE 还没有）	aegp/adv_app.rs:44	有	
 接口函数	PF AE Adv App Suite	1 2	PF_RefreshAllWindows	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:40		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:47		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawColor	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:51		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:55		
-接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3Plus	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:65		
-接口函数	PF AE Adv App Suite	2	PF_AppendInfoText	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	aegp/adv_app.rs:86		
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:47	有	
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawColor	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:51	有	
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:55	有	
+接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3Plus	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:65	有	
+接口函数	PF AE Adv App Suite	2	PF_AppendInfoText	一半	自绘事件、参数变更、按钮、选项和更新界面时传到信息面板，渲染期间不显示	aegp/adv_app.rs:88	有	
 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStep	做了		host.rs:683		
 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStepActiveItem	做了		host.rs:693		
 接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	做了		host.rs:714		
@@ -764,8 +764,8 @@
 接口函数	PF AE App Suite	1 6 7	PF_InvalidateRect	做了		aegp.rs:3594		
 接口函数	PF AE App Suite	1 6 7	PF_ConvertLocalToGlobal	做了		aegp.rs:3614		
 接口函数	PF AE App Suite	1 6 7	PF_GetColorAtGlobalPoint	没做	接口给，调用时返回错误，指针清零，日志写函数名			量过
-接口函数	PF AE App Suite	1	PF_CreateNewAppProgressDialog	假装成功	进度窗口不出现，插件照样往下做（日志说一次 BAE 还没有）	aegp/dialogs.rs:66	有	量过
-接口函数	PF AE App Suite	1	PF_AppProgressDialogUpdate	假装成功	进度窗口不出现，永远答“没有取消”	aegp/dialogs.rs:88	有	量过
+接口函数	PF AE App Suite	1	PF_CreateNewAppProgressDialog	一半	在状态栏显示最近创建的进度及取消按钮。单独运行辅助进程时仍能创建和释放句柄	aegp/dialogs.rs:61	有	量过
+接口函数	PF AE App Suite	1	PF_AppProgressDialogUpdate	一半	状态栏显示百分比或不定长进度，用户取消后在更新时通知插件。无界面时不取消	aegp/dialogs.rs:88	有	量过
 接口函数	PF AE App Suite	1	PF_DisposeAppProgressDialog	做了		aegp/dialogs.rs:97	有	量过
 接口函数	PF AngleParamSuite	1	PF_GetFloatingPointValueFromAngleDef	做了		param_utils.rs:560	有	
 接口函数	PF Background Frame Suite		AddSupportedBackgroundTransferMode	不用	AE 26 也不给（Premiere 才有），BAE 照样不给			
@@ -1079,12 +1079,12 @@
 命令	PF_Cmd		PF_Cmd_AUDIO_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_SETUP	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_SETDOWN	做了			有	
-命令	PF_Cmd		PF_Cmd_ARBITRARY_CALLBACK	一半	六样里会问：释放、压平、还原、插值；不问：新建、复制、比较、转文字、读文字（BAE 直接复制字节）		有	
+命令	PF_Cmd		PF_Cmd_ARBITRARY_CALLBACK	一半	新建、复制、释放、压平、还原、插值和比较。没有转文字、读文字		有	
 命令	PF_Cmd		PF_Cmd_SMART_PRE_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_SMART_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	做了			有	量过
 命令	PF_Cmd		PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	做了	手册写明停用			
-命令	PF_Cmd		PF_Cmd_SMART_RENDER_GPU	一半	Metal、CUDA 有；DirectX 12、OpenCL 没有，那样的插件走处理器			
+命令	PF_Cmd		PF_Cmd_SMART_RENDER_GPU	一半	Metal、CUDA、DirectX 12 可用，DirectX 需插件声明。设备未接受或本帧不支持时用处理器，不提供 OpenCL		有	
 命令	PF_Cmd		PF_Cmd_GPU_DEVICE_SETUP	做了				
 命令	PF_Cmd		PF_Cmd_GPU_DEVICE_SETDOWN	做了				
 参数类型	PF_Param		PF_Param_LAYER	做了			有	
@@ -1110,11 +1110,11 @@
 参数标志	PF_ParamFlag		PF_ParamFlag_SUPERVISE	做了			有	
 参数标志	PF_ParamFlag		PF_ParamFlag_START_COLLAPSED	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_USE_VALUE_FOR_OLD_PROJECTS	做了				
-参数标志	PF_ParamFlag		PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	假装成功	读了没用上（Premiere 用）			
+参数标志	PF_ParamFlag		PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	一半	保留标志，指向同一纯色源的两种参数均按源返回 solid。含遮罩、效果和其他素材的组合未测		有	量过
 参数标志	PF_ParamFlag		PF_ParamFlag_EXCLUDE_FROM_HAVE_INPUTS_CHANGED	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_SKIP_REVEAL_WHEN_UNHIDDEN	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_unused1	做了				
-参数界面标志	PF_PUI		PF_PUI_TOPIC	做了				
+参数界面标志	PF_PUI		PF_PUI_TOPIC	做了			有	
 参数界面标志	PF_PUI		PF_PUI_CONTROL	做了			有	
 参数界面标志	PF_PUI		PF_PUI_STD_CONTROL_ONLY	做了				
 参数界面标志	PF_PUI		PF_PUI_NO_ECW_UI	做了				
@@ -1141,7 +1141,7 @@
 输出标志	PF_OutFlag		PF_OutFlag_I_SHRINK_BUFFER	做了				
 输出标志	PF_OutFlag		PF_OutFlag_WORKS_IN_PLACE	做了	不看也对：BAE 总是按“要压平”处理			
 输出标志	PF_OutFlag		PF_OutFlag_CUSTOM_UI	做了			有	
-输出标志	PF_OutFlag		PF_OutFlag_REFRESH_UI	一半	点控件、改参数、弹窗口时看；画帧时不看		有	
+输出标志	PF_OutFlag		PF_OutFlag_REFRESH_UI	一半	点控件、按键、空闲、改参数和弹窗可请求重画。事件里已重画的控件直接用本次结果，其他控件仍刷新。画帧时不看		有	
 输出标志	PF_OutFlag		PF_OutFlag_NOP_RENDER	做了				
 输出标志	PF_OutFlag		PF_OutFlag_I_USE_SHUTTER_ANGLE	做了				
 输出标志	PF_OutFlag		PF_OutFlag_I_USE_AUDIO	做了				
@@ -1181,7 +1181,7 @@
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_GPU_RENDER_F32	做了				
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_THREADED_RENDERING	做了				
 输出标志	PF_OutFlag2		PF_OutFlag2_MUTABLE_RENDER_SEQUENCE_DATA_SLOWER	做了				
-输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING	假装成功	读了没用上：没有 DirectX 12			
+输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_DIRECTX_RENDERING	做了			有	
 输入标志	PF_InFlag		PF_InFlag_PROJECT_IS_RENDER_ONLY	做了				量过
 事件	PF_Event		PF_Event_NEW_CONTEXT	做了			有	
 事件	PF_Event		PF_Event_ACTIVATE	做了			有	
@@ -1193,20 +1193,20 @@
 事件	PF_Event		PF_Event_IDLE	一半	一秒 20 次，连着 8 次没反应改成两次，再 6 次没反应就停，动一下它又开始；AE 一直一秒 30 次		有	
 事件	PF_Event		PF_Event_KEYDOWN_OBSOLETE	做了	手册写明停用			
 事件	PF_Event		PF_Event_ADJUST_CURSOR	做了				
-事件	PF_Event		PF_Event_KEYDOWN	一半	点过插件自己画的控件或手柄以后，按键先给它，它不要的才是 BAE 的快捷键；AE 只要选中效果就给		有	
+事件	PF_Event		PF_Event_KEYDOWN	一半	只选一个效果时，画面面板把未绑定的按键交给它。点过自绘控件或手柄后先给它，再执行未处理的快捷键。Ctrl、Cmd 由 BAE 处理		有	
 事件	PF_Event		PF_Event_MOUSE_EXITED	做了			有	
 事件	PF_EO		PF_EO_HANDLED_EVENT	一半	按键看；点画面里的手柄不看（离手柄近的都算插件的）		有	
 事件	PF_EO		PF_EO_ALWAYS_UPDATE	做了	拖的时候 BAE 每次都重画			
 事件	PF_EO		PF_EO_NEVER_UPDATE	做了			有	
 事件	PF_EO		PF_EO_UPDATE_NOW	做了			有	
-自定义数据	PF_Arbitrary		PF_Arbitrary_NEW_FUNC	一半	不问，按压平的字节复制			
+自定义数据	PF_Arbitrary		PF_Arbitrary_NEW_FUNC	一半	缺少默认句柄时询问插件新建，已有非空数据沿用原来的还原路径		有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_DISPOSE_FUNC	做了			有	
-自定义数据	PF_Arbitrary		PF_Arbitrary_COPY_FUNC	一半	不问，按压平的字节复制			
+自定义数据	PF_Arbitrary		PF_Arbitrary_COPY_FUNC	一半	取流值和编辑默认值时让插件复制，不支持时压平再还原。工程内复制保留原始字节		有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_FLAT_SIZE_FUNC	做了			有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_FLATTEN_FUNC	做了			有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_UNFLATTEN_FUNC	做了			有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_INTERP_FUNC	做了			有	量过
-自定义数据	PF_Arbitrary		PF_Arbitrary_COMPARE_FUNC	一半	不问，按字节比			
+自定义数据	PF_Arbitrary		PF_Arbitrary_COMPARE_FUNC	一半	编辑无动画的值时调用。插件说相同且保存字节也相同才略过，不能比较仍保留编辑		有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_SIZE_FUNC	没做	不问：复制成文字时没有这个参数			
 自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_FUNC	没做	不问：复制成文字时没有这个参数			
 自定义数据	PF_Arbitrary		PF_Arbitrary_SCAN_FUNC	没做	不问：复制成文字时没有这个参数			
@@ -1271,7 +1271,7 @@
 回调	in_data->inter		checkout_param	做了			有	
 回调	in_data->inter		checkin_param	做了			有	
 回调	in_data->inter		add_param	做了			有	
-回调	in_data->inter		abort	和 AE 不同	永远答“继续”：用户取消时插件不会停（BAE 直接不要这一帧）			
+回调	in_data->inter		abort	一半	渲染时可收到宿主的取消信号，其他命令仍答继续		有	量过
 回调	in_data->inter		progress	做了	BAE 没有单帧的进度条			
 回调	in_data->inter		register_ui	做了			有	
 回调	in_data->inter		checkout_layer_audio	做了			有	量过
@@ -1358,8 +1358,8 @@
 回调	PF_EventExtra->cbs		get_layer2comp_xform	做了		host/events.rs:583	有	
 回调	PF_EventExtra->cbs		source_to_frame	做了		host/events.rs:540	有	
 回调	PF_EventExtra->cbs		frame_to_source	做了		host/events.rs:548	有	
-回调	PF_EventExtra->cbs		info_draw_color	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	host/events.rs:618		
-回调	PF_EventExtra->cbs		info_draw_text	一半	点、拖、悬停自绘控件时显示在信息面板里；别的时候日志说一次还没有	host/events.rs:622		
+回调	PF_EventExtra->cbs		info_draw_color	一半	自绘控件事件期间写入信息面板，按本次交互返回，其他时段不提供事件回调	host/events.rs:662	有	
+回调	PF_EventExtra->cbs		info_draw_text	一半	自绘控件事件期间写入信息面板，按本次交互返回，其他时段不提供事件回调	host/events.rs:666	有	
 回调	AEGP Compute Cache		generate_key	做了			有	
 回调	AEGP Compute Cache		compute	做了			有	
 回调	AEGP Compute Cache		approx_size_value	做了			有	
