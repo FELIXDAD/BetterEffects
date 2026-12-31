@@ -227,6 +227,22 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("a layer of kind {kind}", "{kind} 类型的图层"),
     (
+        "One layer could not be saved: {names}",
+        "有 1 个图层写不进去：{names}",
+    ),
+    (
+        "{n} layers could not be saved: {names}",
+        "有 {n} 个图层写不进去：{names}",
+    ),
+    (
+        "One shape item could not be saved: {names}",
+        "有 1 个形状内容项写不进去：{names}",
+    ),
+    (
+        "{n} shape items could not be saved: {names}",
+        "有 {n} 个形状内容项写不进去：{names}",
+    ),
+    (
         "Not all of the project would be in the AE file, so it was not saved ({what}). Save it as a .bae project.",
         "AE 项目文件里会缺少内容，所以没有保存（{what}）。请存成 .bae 项目。",
     ),
