@@ -717,12 +717,33 @@ fn an_overlay_leaves_no_rim_of_the_layers_own_colour() {
     }
 }
 
+// These tests construct RenderComp directly, bypassing the application's old-WARP
+// fallback. This specific WARP returns zeros or NaNs for the full style shader
+// even when run serially. Keep the controls and test every other driver normally.
+fn check_outer_glow(gpu: &bae_gpu::GpuContext) -> bool {
+    #[cfg(windows)]
+    if gpu.adapter_info().backend == bae_gpu::wgpu::Backend::Dx12
+        && gpu.adapter_info().vendor == 0x1414
+        && gpu.is_software()
+        && bae_gpu::software_card::system_version() == Some([10, 0, 26100, 33648])
+    {
+        eprintln!("Skipping outer glow pixels on system WARP 10.0.26100.33648 (invalid readback)");
+        return false;
+    }
+    #[cfg(not(windows))]
+    let _ = gpu;
+    true
+}
+
 #[test]
 fn outer_glow_at_a_partial_edge_is_concealed_only_once() {
     use bae_model::Value;
     use bae_render::BlendMode;
 
     let Some(gpu) = context() else { return };
+    if !check_outer_glow(&gpu) {
+        return;
+    }
     // AE 26.2.1: input alpha (8-bit) and premultiplied alpha (16-bit)
     // at 100% and 50% fill. Sample far enough from any change in coverage
     // to isolate compositing from the shape of the blur kernel.
@@ -820,6 +841,7 @@ fn styled_3d_layer_with_offset_track_matte() {
     };
     use glam::{DAffine2, DMat4, DVec2};
     let Some(gpu) = context() else { return };
+    let check_glow = check_outer_glow(&gpu);
     let mut renderer = Renderer::new(gpu);
     renderer
         .effects_mut()
@@ -871,6 +893,9 @@ fn styled_3d_layer_with_offset_track_matte() {
         assert!(hidden.iter().all(|&v| v == 0));
     }
     for glow in [false, true] {
+        if glow && !check_glow {
+            continue;
+        }
         let original = draw(true, true, glow, None, 100.);
         assert_eq!(original[4 * (128 * 32 + 64) + 3], 255);
         for mode in [Alpha, Luma, AlphaInverted, LumaInverted] {
