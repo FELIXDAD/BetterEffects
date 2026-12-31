@@ -118,15 +118,13 @@ impl Kept {
         all.iter().map(|view| view.frames.stats().bytes).sum()
     }
 
-    /// The frames that are there of the comp of `now` at another `resolution`.
-    pub(super) fn times(&self, now: &SceneKey, resolution: [u32; 2]) -> Option<Vec<Time>> {
-        let key = SceneKey {
-            resolution,
-            ..now.clone()
-        };
+    /// An absent playback view has no green frames, regardless of the viewer's size.
+    pub(super) fn times(&self, key: &SceneKey) -> Vec<Time> {
         let all = self.all.lock().unwrap();
-        let is = |v: &&View| v.viewer == self.viewer && v.key.same_view(&key);
-        Some(all.iter().find(is)?.frames.ready_times(&now.path))
+        let is = |v: &&View| v.viewer == self.viewer && v.key.same_view(key);
+        all.iter().find(is).map_or_else(Vec::new, |v| {
+            v.frames.preview_times(&key.frame(Time::ZERO), &[]).0
+        })
     }
 
     /// What `event` is about was made anew.
