@@ -2553,9 +2553,14 @@ fn angle_dial(ui: &mut Ui, v: f64) -> Option<Edit> {
     );
     let pointer = resp.interact_pointer_pos()?;
     let d = pointer - c;
-    let deg = (f64::from(d.y).atan2(f64::from(d.x)).to_degrees() + 90.0).rem_euclid(360.0);
-    let revs = (v / 360.0).floor();
-    let value = Value::Float(revs * 360.0 + deg);
+    // Unwrap each sample against the previous one, including on release.
+    // At the center there is no direction, so keep the last angle.
+    let value = if d == egui::Vec2::ZERO {
+        Value::Float(v)
+    } else {
+        let deg = f64::from(d.y).atan2(f64::from(d.x)).to_degrees() + 90.0;
+        Value::Float(deg + 360.0 * ((v - deg) / 360.0).round())
+    };
     if resp.drag_stopped_by(egui::PointerButton::Primary) || resp.clicked() {
         Some(Edit::Commit(value))
     } else if resp.dragged_by(egui::PointerButton::Primary) {
@@ -3126,6 +3131,55 @@ mod tests {
                 drag_step(span)
             );
         }
+    }
+
+    #[test]
+    fn dragging_the_angle_dial_across_north_counts_turns_in_both_directions() {
+        let ctx = egui::Context::default();
+        let center = std::cell::Cell::new(egui::Pos2::ZERO);
+        let frame = |v, events| {
+            let mut edit = None;
+            let mut out = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    center.set(ui.cursor().min + vec2(22., 22.));
+                    edit = angle_dial(ui, v);
+                },
+            );
+            out.textures_delta.clear();
+            edit
+        };
+        frame(0., vec![]);
+        let c = center.get();
+        let north = c - vec2(0., 18.);
+        let button = |pressed| Event::PointerButton {
+            pos: north,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(0., vec![Event::PointerMoved(north), button(true)]);
+        let mut v = 0.;
+        let points = [
+            north,
+            c + vec2(18., 0.),
+            c + vec2(0., 18.),
+            c - vec2(18., 0.),
+        ];
+        for step in (1_i32..=8).chain((-4_i32..8).rev()) {
+            let at = points[step.rem_euclid(4) as usize];
+            let edit = frame(v, vec![Event::PointerMoved(at)]);
+            v = f64::from(step) * 90.;
+            assert_eq!(edit, Some(Edit::Live(Value::Float(v))));
+            assert_eq!(frame(v, vec![]), edit);
+        }
+        assert_eq!(
+            frame(v, vec![button(false)]),
+            Some(Edit::Commit(Value::Float(-360.)))
+        );
     }
 
     /// Dragging a parameter whose valid range is far wider than its slider
