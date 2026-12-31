@@ -1739,6 +1739,48 @@ mod tests {
     }
 
     #[test]
+    fn direct_shape_items_survive_aep_save() {
+        use crate::aep;
+        use serde_json::json;
+        let mut items: Vec<_> = (0..12)
+            .map(|i| {
+                json!({
+                    "name": format!("Dot{i}"), "prim_type": "Ellipse",
+                    "attrs": {"size": {"value": {"type": "vec2", "value": [10, 10]}}}
+                })
+            })
+            .collect();
+        items.push(json!({"name":"Paint","prim_type":"Fill"}));
+        let group = json!({"name":"Spots","prim_type":"ShapeGroup","children":items,
+            "attrs":{"transform:rotation":{"keyframes":{
+                "0":{"value":{"type":"float","value":0}},
+                (Time::FLICKS_PER_SECOND.to_string()):{"value":{"type":"float","value":90}}
+            },"expression":{"source":"value + 1"}}}});
+        let st = stage(json!([{"name":"comps","prim_type":"Folder","children":[
+            {"name":"Scene","prim_type":"Comp","children":[{"name":"layers","children":[
+                {"name":"Ink","prim_type":"Layer","attrs":{"kind":{"value":{"type":"enum","value":"shape"}}},
+                 "children":[{"name":"contents","prim_type":"ShapeGroup","children":[group]}]}
+            ]}]}
+        ]}]));
+        let doc = aep::with_ids(export(&st, &Default::default()), None);
+        let bytes = aep::encode(&doc, &|_: &str| None).unwrap();
+        assert_eq!(aep::missing(&doc, &bytes, true), None);
+        let back = aep::read_aep(&bytes, "dots.aep").unwrap();
+        let group = find(&back.prims, "/comps/Scene/layers/Ink/contents/Spots");
+        let inner = find(&group.children, "contents");
+        assert_eq!(inner.children.len(), 13);
+        assert_eq!(inner.children[12].name, "Paint");
+        let rot = group
+            .spec
+            .attrs
+            .values()
+            .find(|a| a.keyframes.len() == 2)
+            .unwrap();
+        assert_eq!(rot.expression.as_ref().unwrap().source, "value + 1");
+        assert!(st.has_prim(&prim_path("/comps/Scene/layers/Ink/contents/Spots/Dot0")));
+    }
+
+    #[test]
     fn a_bae_project_in_ae_words() {
         let sec = Time::FLICKS_PER_SECOND;
         let st = stage(serde_json::json!([
