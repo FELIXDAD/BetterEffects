@@ -643,7 +643,7 @@ fn square_mesh_probe() {
     let bounds = [DVec2::ZERO, DVec2::splat(200.0)];
     for legacy in [false,true] {
         let grow = reach(3.0,legacy);
-        for amount in [0.0,1.0,2.0,10.0,12.0,50.0,100.0,1500.0] {
+        for amount in [0.0,1.0,2.0,4.0,6.0,8.0,10.0,11.0,12.0,50.0,100.0,1500.0] {
             let density = if legacy {amount/35.0} else {amount};
             let square = mesh_of(None, bounds, grow,density);
             let traced = mesh_of(Some(&source),bounds,grow,density);
