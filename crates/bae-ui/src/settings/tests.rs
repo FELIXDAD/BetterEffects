@@ -423,3 +423,38 @@ fn skins_duplicate_export_import_and_delete() {
     assert!(draft.custom_skin(&second).is_none());
     assert!(draft.custom_skin(&id).is_some());
 }
+
+#[test]
+fn plugin_translation_page_follows_the_ui_language() {
+    const CHILD: &str = "BAE_TEST_TRANSLATION_PAGE";
+    if std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "plugin_translation_page_follows_the_ui_language",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    crate::i18n::set_lang(crate::Lang::En);
+    let prefs = Preferences::default();
+    let mut english = harness("plugin_translations", &prefs);
+    assert_eq!(english.state().dialog.page(), "startup_repair");
+    assert!(english.query_by_label("Plugin Translation").is_none());
+    english.get_by_label("Appearance").click();
+    english.run();
+    english.get_by_label("Next").click();
+    english.run();
+    assert_eq!(english.state().dialog.page(), "grids_guides");
+    crate::i18n::set_lang(crate::Lang::Zh);
+    let zh = harness("plugin_translations", &prefs);
+    assert_eq!(zh.state().dialog.page(), "plugin_translations");
+}
