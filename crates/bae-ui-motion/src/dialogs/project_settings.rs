@@ -44,6 +44,7 @@ const GAMMAS: [(f64, &str); 2] = [(2.2, "2.2 (sRGB)"), (2.4, "2.4 (Rec. 709)")];
 #[derive(Clone, Debug)]
 pub struct ProjectSettings {
     tab: usize,
+    pub(super) history: Option<super::retention::Editor>,
     software: bool,
     audio_rate: u32,
     time: crate::common::TimeStyle,
@@ -141,6 +142,7 @@ impl ProjectSettings {
         let colors = bae_motion::project_settings::management(stage);
         ProjectSettings {
             tab: 0,
+            history: None,
             audio_rate: bae_model::project::audio_rate(stage),
             software: bae_motion::project_settings::software_only(stage),
             time: crate::common::TimeStyle::read(stage),
@@ -163,7 +165,11 @@ impl ProjectSettings {
     pub(crate) fn ui(&mut self, ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
         let id = Id::new("bae-ui-motion.project-settings");
         // Over the dialog: drawn first, it takes Enter and Esc before the dialog does.
-        let answer = self.asked(ctx, id);
+        let answer = self.asked(ctx, id)
+            || self
+                .history
+                .as_mut()
+                .is_some_and(|h| h.confirmation(ctx, id));
         let shown = dialog::window(ctx, id, tr("Project Settings"), |ui| self.body(ui, cx));
         if answer {
             return true;
@@ -177,34 +183,44 @@ impl ProjectSettings {
             Outcome::None => true,
             Outcome::Cancel => false,
             Outcome::Ok => {
-                let mut settings = json!({
-                    "gpu_acceleration": !self.software,
-                    "time_display": if self.time.frames { "frames" } else { "timecode" },
-                    "footage_start": if self.time.zero_media { "start_0" } else { "use_source_media" },
-                    "default_base": self.time.base,
-                    "feet_frames": self.time.feet,
-                    "film_type": if self.time.mm16 { "mm16" } else { "mm35" },
-                    "frame_count": (["timecode_conversion", "start_0", "start_1"][self.time.count]),
-                    "bit_depth": self.depth,
-                    "color_engine": if self.colors.is_ocio() { "ocio" } else { "adobe" },
-                    "working_space": self.space,
-                    "expression_engine": self.engine,
-                });
-                if self.audio_rate != bae_model::project::audio_rate(cx.stage) {
-                    settings["audio_sample_rate"] = json!(self.audio_rate);
-                }
-                if self.colors.is_ocio() {
-                    settings["ocio_configuration"] = json!(self.colors.configuration());
-                    settings["display_color_space"] = json!(self.view);
-                } else {
-                    settings["working_gamma"] = json!(self.gamma);
-                    settings["linearize"] = json!(self.linearize);
-                    settings["blend_colors_using_gamma_1"] = json!(self.gamma_1);
+                let settings = self.settings(cx);
+                let changed = self.history.as_mut().is_some_and(|h| h.submit(cx));
+                if changed && settings == Self::new(cx.stage).settings(cx) {
+                    // A retention-only change must not create project properties or an undo step.
+                    return false;
                 }
                 cx.invoke_with("project.set_settings", settings);
                 false
             }
         }
+    }
+
+    fn settings(&self, cx: &PanelContext<'_>) -> serde_json::Value {
+        let mut settings = json!({
+            "gpu_acceleration": !self.software,
+            "time_display": if self.time.frames { "frames" } else { "timecode" },
+            "footage_start": if self.time.zero_media { "start_0" } else { "use_source_media" },
+            "default_base": self.time.base,
+            "feet_frames": self.time.feet,
+            "film_type": if self.time.mm16 { "mm16" } else { "mm35" },
+            "frame_count": (["timecode_conversion", "start_0", "start_1"][self.time.count]),
+            "bit_depth": self.depth,
+            "color_engine": if self.colors.is_ocio() { "ocio" } else { "adobe" },
+            "working_space": self.space,
+            "expression_engine": self.engine,
+        });
+        if self.audio_rate != bae_model::project::audio_rate(cx.stage) {
+            settings["audio_sample_rate"] = json!(self.audio_rate);
+        }
+        if self.colors.is_ocio() {
+            settings["ocio_configuration"] = json!(self.colors.configuration());
+            settings["display_color_space"] = json!(self.view);
+        } else {
+            settings["working_gamma"] = json!(self.gamma);
+            settings["linearize"] = json!(self.linearize);
+            settings["blend_colors_using_gamma_1"] = json!(self.gamma_1);
+        }
+        settings
     }
 
     fn body(&mut self, ui: &mut Ui, cx: &PanelContext<'_>) -> Outcome {
@@ -259,6 +275,11 @@ impl ProjectSettings {
                 }
             }
         });
+        if let Some(history) = &mut self.history {
+            ui.separator();
+            let status = super::shared(cx.resources).lock().history.status.clone();
+            history.fields(ui, &status);
+        }
         // (A custom configuration is not chosen yet.)
         let chosen = self.colors.configuration() != NO_FILE;
         fields::buttons(ui, !self.colors.is_ocio() || chosen)

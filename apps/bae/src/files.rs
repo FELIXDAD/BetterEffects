@@ -15,7 +15,7 @@ use bae_interop_ae::aep::Older;
 use bae_ui::Invocation;
 use bae_ui::action::ids;
 
-use crate::document::{AeRefused, Document};
+use crate::document::{AeRefused, Document, SeenSaved};
 use crate::i18n::tr;
 pub use bae_host::files::{
     SHARED_TARGET, is_ae_project, is_bae_project_dir, is_foreign_folder, left_out_text, open_error,
@@ -87,6 +87,55 @@ fn size_text(bytes: u64) -> String {
     }
 }
 
+/// The check box of File ▸ Save As, and what it says about itself.
+pub const SAYS_FOLDERS: &str = "These items still mention folders on this computer:";
+pub const WITHOUT_HISTORY: &str = "Without Edit History";
+pub const WITHOUT_HISTORY_TIP: &str = "Save a separate copy of the current project without history, versions, branches, authors or deleted items. The open project stays unchanged.";
+pub const SAVED_WITHOUT_HISTORY: &str =
+    "Saved “{file}” without edit history. You’re still editing the original.";
+pub const FAR_FOOTAGE: &str = "The paths of {n} footage item(s) still name folders of this computer. To give the project to somebody else, save it as .baez.";
+
+/// What the user is told of the copy without the edit history at `target`, and whether it is
+/// more than that it is there.
+pub fn seen_text(target: &Path, saved: &SeenSaved) -> (String, bool) {
+    const SHOWN: usize = 10;
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let mut text = tr(SAVED_WITHOUT_HISTORY).replace("{file}", &name);
+    let plain = text.len();
+    if saved.far > 0 {
+        text += "\n\n";
+        text += &tr(FAR_FOOTAGE).replace("{n}", &saved.far.to_string());
+    }
+    if !saved.says.is_empty() {
+        text += "\n\n";
+        text += tr(SAYS_FOLDERS);
+        for place in saved.says.iter().take(SHOWN) {
+            text += "\n• ";
+            text += place;
+        }
+        if saved.says.len() > SHOWN {
+            let more = (saved.says.len() - SHOWN).to_string();
+            text += "\n";
+            text += &tr("and {n} more").replace("{n}", &more);
+        }
+    }
+    if !saved.left_out.is_empty() {
+        text += "\n\n";
+        text += &left_out_text(target, &saved.left_out);
+    }
+    let more = text.len() > plain;
+    (text, more)
+}
+
+/// The output chosen in Save As. Only an explicit Save As may produce a separate copy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SaveMode {
+    #[default]
+    Project,
+    Ae25,
+    WithoutHistory,
+}
+
 /// How long a shared project's link gets to finish writing before the
 /// project goes away (and, together, every other link before quitting).
 pub const LINK_WAIT: Duration = Duration::from_secs(5);
@@ -100,9 +149,15 @@ pub trait FileDialogs {
     /// Choose where to save; `name` is the suggested file name, `dir` the folder
     /// to start in. `None` = cancelled.
     fn pick_save_path(&mut self, name: &str, dir: Option<&Path>) -> Option<PathBuf>;
-    /// Save As includes a choice of 25.x for the same .aep extension.
-    fn pick_save_as(&mut self, name: &str, dir: Option<&Path>) -> Option<(PathBuf, bool)> {
-        self.pick_save_path(name, dir).map(|path| (path, false))
+    /// Save As includes a choice of 25.x for the same .aep extension. A copy cannot satisfy Save or Close.
+    fn pick_save_as(
+        &mut self,
+        name: &str,
+        dir: Option<&Path>,
+        _allow_copy: bool,
+    ) -> Option<(PathBuf, SaveMode)> {
+        self.pick_save_path(name, dir)
+            .map(|path| (path, SaveMode::Project))
     }
     /// Ask whether to save the changes to project `name` before it is closed.
     fn ask_unsaved(&mut self, name: &str) -> UnsavedChoice;
@@ -201,6 +256,7 @@ pub enum Answer {
     /// A file dialog's path (`None`: cancelled).
     Picked(Option<PathBuf>),
     Picked25(PathBuf),
+    PickedWithoutHistory(PathBuf),
     Save,
     DontSave,
     Replace,
@@ -410,20 +466,29 @@ impl FileDialogs for Asking<'_> {
         self.pick(|d| d.pick_save_path(name, dir))
     }
 
-    fn pick_save_as(&mut self, name: &str, dir: Option<&Path>) -> Option<(PathBuf, bool)> {
+    fn pick_save_as(
+        &mut self,
+        name: &str,
+        dir: Option<&Path>,
+        allow_copy: bool,
+    ) -> Option<(PathBuf, SaveMode)> {
         if self.asked.is_some() {
             return None;
         }
         let picked = match self.replay.pop_front() {
-            Some(Answer::Picked25(path)) => Some((path, true)),
-            Some(Answer::Picked(path)) => path.map(|p| (p, false)),
+            Some(Answer::Picked25(path)) => Some((path, SaveMode::Ae25)),
+            Some(Answer::PickedWithoutHistory(path)) if allow_copy => {
+                Some((path, SaveMode::WithoutHistory))
+            }
+            Some(Answer::Picked(path)) => path.map(|p| (p, SaveMode::Project)),
             _ => {
                 self.replay.clear();
-                self.pickers.pick_save_as(name, dir)
+                self.pickers.pick_save_as(name, dir, allow_copy)
             }
         };
         self.answered.push(match &picked {
-            Some((path, true)) => Answer::Picked25(path.clone()),
+            Some((path, SaveMode::Ae25)) => Answer::Picked25(path.clone()),
+            Some((path, SaveMode::WithoutHistory)) => Answer::PickedWithoutHistory(path.clone()),
             _ => Answer::Picked(picked.as_ref().map(|(p, _)| p.clone())),
         });
         picked
@@ -670,7 +735,7 @@ pub fn run(
             open(doc, dialogs, path)
         }
         ids::SAVE => save(doc, dialogs),
-        ids::SAVE_AS => save_as(doc, dialogs),
+        ids::SAVE_AS => ask_save_as(doc, dialogs, true),
         ids::SAVE_A_COPY => match inv.params.get("for").map(|v| v.as_str()) {
             None => save_a_copy(doc, dialogs, None),
             Some(version) => {
@@ -998,12 +1063,29 @@ fn written(doc: &Document) -> FileOutcome {
 
 /// Ask where to save: a project file, or an AE project.
 pub fn save_as(doc: &mut Document, dialogs: &mut dyn FileDialogs) -> FileOutcome {
+    ask_save_as(doc, dialogs, false)
+}
+
+fn ask_save_as(doc: &mut Document, dialogs: &mut dyn FileDialogs, allow_copy: bool) -> FileOutcome {
     let (name, dir) = doc.save_name();
-    let Some((picked, as_25)) = dialogs.pick_save_as(&name, dir) else {
+    let Some((picked, mode)) = dialogs.pick_save_as(&name, dir, allow_copy) else {
         return FileOutcome::Cancelled;
     };
+    if mode == SaveMode::WithoutHistory && allow_copy && !is_ae_project(&picked) {
+        let path = save_target(&with_project_extension(picked));
+        if !may_copy_to(doc, dialogs, &path) {
+            return FileOutcome::Failed;
+        }
+        return saved_to(doc, dialogs, &path, |doc| doc.save_without_history(&path));
+    }
     let native_confirmed = dialogs.save_dialog_confirms_replace();
-    save_picked_as(doc, dialogs, picked, native_confirmed, as_25)
+    save_picked_as(
+        doc,
+        dialogs,
+        picked,
+        native_confirmed,
+        mode == SaveMode::Ae25,
+    )
 }
 
 pub(crate) fn save_picked(
@@ -1097,7 +1179,6 @@ pub fn save_a_copy(
     dialogs: &mut dyn FileDialogs,
     older: Option<Older>,
 ) -> FileOutcome {
-    let location = doc.location().map(Path::to_owned);
     let (name, dir) = doc.save_name();
     let stem = Path::new(&name).file_stem().unwrap_or_default();
     let stem = format!("{} {}", stem.to_string_lossy(), tr("copy"));
@@ -1114,28 +1195,33 @@ pub fn save_a_copy(
         Some(_) => PathBuf::from(format!("{}.{AEP_EXTENSION}", picked.display())),
         None => save_target(&with_project_extension(picked)),
     };
-    if location
-        .as_deref()
-        .is_some_and(|l| crate::document::same_path(l, &path))
-        || is_bae_project_dir(&path)
-        || (is_ae_project(&path) && path.exists())
-        || is_foreign_folder(&path)
-        || crate::collab::others_edit(&path)
-    {
-        // A copy never replaces a project (the open one or another, nor
-        // takes the place of a `.baez` others edit).
-        dialogs.error(&format!(
-            "{}\n\n{}",
-            tr("Could not save the project."),
-            tr("“{file}” already exists. Choose another name.")
-                .replace("{file}", &path.display().to_string())
-        ));
+    if !may_copy_to(doc, dialogs, &path) {
         return FileOutcome::Failed;
     }
     saved_to(doc, dialogs, &path, |doc| match older {
         Some(older) => doc.save_older_copy(&path, older),
         None => doc.save_a_copy(&path),
     })
+}
+
+/// Whether a copy may be written to `path`; says why not. It never replaces a project (the open
+/// one or another, nor takes the place of a `.baez` others edit).
+fn may_copy_to(doc: &Document, dialogs: &mut dyn FileDialogs, path: &Path) -> bool {
+    let open = doc.location();
+    let taken = open.is_some_and(|l| crate::document::same_path(l, path))
+        || is_bae_project_dir(path)
+        || (is_ae_project(path) && path.exists())
+        || is_foreign_folder(path)
+        || crate::collab::others_edit(path);
+    if taken {
+        dialogs.error(&format!(
+            "{}\n\n{}",
+            tr("Could not save the project."),
+            tr("“{file}” already exists. Choose another name.")
+                .replace("{file}", &path.display().to_string())
+        ));
+    }
+    !taken
 }
 
 /// Increment and Save (AE): save next to the project under its name with the
@@ -1270,9 +1356,23 @@ mod tests {
         asked_replace: Vec<String>,
         /// Answers to "revert to the last saved version?".
         revert: VecDeque<bool>,
+        without_history: bool,
     }
 
     impl FileDialogs for Script {
+        fn pick_save_as(
+            &mut self,
+            name: &str,
+            dir: Option<&Path>,
+            allow_copy: bool,
+        ) -> Option<(PathBuf, SaveMode)> {
+            let mode = if self.without_history && allow_copy {
+                SaveMode::WithoutHistory
+            } else {
+                SaveMode::Project
+            };
+            Some((self.pick_save_path(name, dir)?, mode))
+        }
         fn pick_project(&mut self) -> Option<PathBuf> {
             self.open.pop_front().expect("unexpected open dialog")
         }
@@ -1814,6 +1914,41 @@ mod tests {
         // A copy never replaces a project.
         d.save.push_back(Some(dir.path().join("Film.bae")));
         assert_eq!(cmd(&mut doc, &mut d, ids::SAVE_A_COPY), FileOutcome::Failed);
+    }
+
+    /// Save As with the box checked writes a copy; the open project keeps its location and stays
+    /// unsaved, and its own file is not taken. Where a project gets its first file there is no
+    /// box: it would still have none.
+    #[test]
+    fn save_as_without_history_keeps_the_open_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path().join("Film.bae");
+        let mut doc = Document::new(None);
+        let mut d = Script {
+            without_history: true,
+            ..Script::default()
+        };
+        edit(&mut doc, "/Comp1");
+        d.save.push_back(Some(dir.path().join("Film")));
+        assert_eq!(cmd(&mut doc, &mut d, ids::SAVE), FileOutcome::Saved);
+        assert_eq!(doc.location(), Some(film.as_path()));
+        assert_eq!(doc.take_seen(), None);
+        edit(&mut doc, "/Comp2");
+        d.save.push_back(Some(dir.path().join("Handoff")));
+        assert_eq!(cmd(&mut doc, &mut d, ids::SAVE_AS), FileOutcome::Saved);
+        assert_eq!(doc.location(), Some(film.as_path()));
+        assert!(doc.is_dirty(), "the copy does not save the open project");
+        let copy = dir.path().join("Handoff.bae");
+        let (text, more) = seen_text(&copy, &doc.take_seen().expect("said"));
+        assert!(!more && text.contains("Handoff.bae"), "{text}");
+        let mut other = Document::new(None);
+        other.open(&copy).unwrap();
+        assert!(has(&other, "/Comp1") && has(&other, "/Comp2"));
+
+        let before = fs::read(&film).unwrap();
+        d.save.push_back(Some(film.clone()));
+        assert_eq!(cmd(&mut doc, &mut d, ids::SAVE_AS), FileOutcome::Failed);
+        assert_eq!((d.errors.len(), fs::read(&film).unwrap()), (1, before));
     }
 
     #[test]

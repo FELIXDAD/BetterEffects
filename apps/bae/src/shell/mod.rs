@@ -2048,7 +2048,17 @@ impl Shell {
                     tracing::info!("saved {}", done.target.display());
                     self.after_file_command(!done.copy, before.as_deref());
                     let notes = self.document.take_save_notes();
-                    if !notes.is_empty() || !self.document.is_saving() {
+                    if let Some(seen) = self.document.take_seen() {
+                        self.saving = None;
+                        let (text, more) = files::seen_text(&done.target, &seen);
+                        if more {
+                            self.set_notice(String::new());
+                            self.workspace
+                                .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
+                        } else {
+                            self.set_notice(text);
+                        }
+                    } else if !notes.is_empty() || !self.document.is_saving() {
                         self.saving = None;
                         self.saved_notice(false, &notes);
                     }
@@ -2172,6 +2182,16 @@ impl Shell {
     /// they are kept for the hub and for tests.
     fn run_collab(&mut self, inv: &Invocation) {
         match inv.id.as_str() {
+            bae_ui_motion::dialogs::retention::APPLY => {
+                if let Err(message) =
+                    crate::collab::apply_retention(&mut self.document, self.app.resources())
+                {
+                    self.workspace
+                        .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, message)));
+                }
+                crate::collab::publish_retention(&self.document, self.app.resources(), false);
+                self.request_redraw();
+            }
             crate::collab::ids::SHARE => {
                 // By name: no disk access on the UI thread (#1056).
                 if !self
@@ -2414,6 +2434,10 @@ impl Shell {
         {
             s.lock()
                 .peer_edits(self.document.stage(), &outcome.events, Instant::now());
+        }
+        if pumped.team_changed {
+            crate::collab::publish_retention(&self.document, self.app.resources(), false);
+            self.request_redraw();
         }
         if outcome.presence_changed || outcome.status_changed {
             self.publish_collaborators();

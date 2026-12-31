@@ -39,12 +39,14 @@ mod retention;
 pub(crate) use retention::RetentionStatus;
 mod saving;
 use saving::Kind;
-pub use saving::SaveCanceled;
+pub use saving::{SaveCanceled, SeenSaved};
 #[cfg(test)]
 mod single_file_tests;
 pub(crate) mod stored;
 #[cfg(all(test, feature = "profile-sync"))]
 mod sync_perf;
+#[cfg(test)]
+mod without_history_tests;
 pub use aep::{AeRead, AepSource, save_ae};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -610,6 +612,8 @@ pub fn hub_address(typed: &str) -> String {
 /// What one [`Document::pump_sync`] brought.
 pub struct SyncPump {
     pub outcome: ConnectionOutcome,
+    /// The first collaborator arrived, the last left or the link's write access changed.
+    pub(crate) team_changed: bool,
     /// Our recent edits someone else's met.
     pub notices: Vec<ConcurrentEdit>,
     /// Back online and caught up after being offline: what merged, to
@@ -2264,6 +2268,21 @@ impl Document {
         self.begin_save(path, Kind::Copy)
     }
 
+    /// Save As without the edit history: what is seen now is written to `path`, a BAE project,
+    /// in new documents. The open project stays as and where it is
+    /// ([`Document::take_seen`]).
+    pub fn save_without_history(&mut self, path: &Path) -> anyhow::Result<()> {
+        self.leave_ae()?;
+        anyhow::ensure!(
+            !crate::files::is_ae_project(path)
+                && !self.location().is_some_and(|here| same_path(here, path)),
+            "{}",
+            tr("“{file}” already exists. Choose another name.")
+                .replace("{file}", &path.display().to_string())
+        );
+        self.begin_save(path, Kind::Seen)
+    }
+
     /// Save a Copy As 25.x, 24.x, 23.x: an AE project the older After Effects `to`
     /// opens; the open project stays what it is.
     pub fn save_older_copy(
@@ -2955,6 +2974,7 @@ impl Document {
             // Working offline: the edits wait for the summary.
             return Some(SyncPump {
                 outcome: ConnectionOutcome::default(),
+                team_changed: false,
                 notices,
                 merge: None,
                 branch_gone: false,
@@ -3006,6 +3026,7 @@ impl Document {
                 "took in"
             );
         }
+        let access_before = sharing.access;
         if connection.access() != Access::Unknown {
             sharing.access = connection.access();
         }
@@ -3032,7 +3053,7 @@ impl Document {
         }
         let hub = online && matches!(sharing.place, SharedPlace::Hub { .. });
         let file = connection.link_notes().file.clone();
-        let alone = !sharing.others_here;
+        let had_others = sharing.others_here;
         if online {
             let peers = connection.presence();
             sharing.others_here = !peers.is_empty();
@@ -3059,7 +3080,11 @@ impl Document {
             outcome.status_changed |= upgrade != sharing.upgrade_history;
             sharing.upgrade_history = upgrade;
         }
-        let first_came = alone && sharing.others_here;
+        let first_came = !had_others && sharing.others_here;
+        // A pointer or playhead update also changes presence. It must not enumerate receipts.
+        let team_changed = had_others != sharing.others_here
+            || (sharing.others_here || matches!(sharing.place, SharedPlace::Hub { .. }))
+                && (online != sharing.online || sharing.access != access_before);
         sharing.others_unsaved = file.others_unsaved;
         // The folder's edits are all here: is there something nobody saved?
         let recovered = sharing.recovering && online && connection.behind(&docs).is_empty();
@@ -3146,6 +3171,7 @@ impl Document {
         }
         Some(SyncPump {
             outcome,
+            team_changed,
             notices,
             merge,
             branch_gone,

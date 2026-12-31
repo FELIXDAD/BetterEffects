@@ -22,6 +22,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "“{file}”已保存，但下面这些没能放进去，在别的电脑上打开可能不一样。",
     ),
     ("and {n} more", "另外还有 {n} 个"),
+    (
+        bae_package::NOT_KEPT,
+        "新文件没有保存：里面还有不该带走的内容（{what}）。原来的文件没有动。请把这一句发给我们。",
+    ),
     ("Footage that is missing:", "找不到的素材："),
     (
         "Fonts that are not installed on this computer:",
