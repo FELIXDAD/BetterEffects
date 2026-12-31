@@ -9,7 +9,7 @@
 use bae_interop_ae::aep::FfxPart;
 use bae_interop_ae::{Interchange, export, names};
 use bae_model::layer_styles as styles;
-use bae_model::{PrimPath, PrimTree, PrimType, Stage, Time, Value};
+use bae_model::{ColdSort as _, PrimPath, PrimTree, PrimType, Stage, Time, Value};
 
 use crate::query;
 
@@ -103,7 +103,9 @@ pub fn to_write(stage: &Stage, layer: &PrimPath, selected: &[Selected]) -> Optio
         !all.iter().any(inside)
     });
     // The items of a list in their order, whatever was clicked first.
-    parts.sort_by_key(|p| rank(&p.path));
+    if parts.len() > 1 {
+        parts.cold_sort_by_cached_key(|p| rank(&p.path));
+    }
     only_these(tree, &mut parts);
     (!parts.is_empty()).then_some(ToWrite {
         doc,

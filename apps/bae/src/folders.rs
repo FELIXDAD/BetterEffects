@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use bae_aex::Whose;
 use bae_aex::catalog::Unused;
+use bae_model::ColdSort as _;
 use bae_platform::AppDirs;
 use bae_prefs::{Preferences, keys};
 use bae_ui::settings::{Note, TableRow};
@@ -192,7 +193,7 @@ pub fn notes(unused: &[Unused]) -> Vec<Note> {
             });
         }
     }
-    notes.sort_by_key(|n| n.name.to_lowercase());
+    notes.cold_sort_by_cached_key(|n| n.name.to_lowercase());
     notes
 }
 
@@ -280,6 +281,18 @@ impl Searcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unused_files_keep_their_order_for_equal_names() {
+        let files = ["one/Z.aex", "two/a.aex", "three/A.aex", "two/a.aex"].map(|path| Unused {
+            path: path.into(),
+            why: String::new(),
+            effects: Vec::new(),
+        });
+        let listed = notes(&files);
+        let paths: Vec<_> = listed.iter().map(|n| n.path.as_str()).collect();
+        assert_eq!(paths, ["two/a.aex", "three/A.aex", "one/Z.aex"]);
+    }
 
     #[test]
     fn folders_are_added_and_removed() {

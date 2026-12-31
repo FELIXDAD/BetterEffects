@@ -14,7 +14,7 @@ use std::sync::{Arc, OnceLock};
 use bae_i18n::tr;
 use bae_media::sequence::{ScannedItem, scan_directory};
 use bae_media::{MediaFormats, MediaLibrary, OpenOptions, SequenceInfo, SequenceMode};
-use bae_model::{ColdSort as _, Time};
+use bae_model::{ColdCollect as _, ColdSort as _, Time};
 use bae_motion::ImportFile;
 use bae_prefs::Preferences;
 
@@ -386,7 +386,7 @@ pub fn probe_file(
                 .asset_attributes()
                 .into_iter()
                 .map(|(k, v)| (k.to_owned(), v))
-                .collect();
+                .cold_map();
             if defaults.sequence_range.is_some() && info.sequence.is_some() {
                 attrs.insert("sequence:part".into(), bae_model::Value::Bool(true));
             }

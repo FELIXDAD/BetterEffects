@@ -10,7 +10,7 @@
 //! Logs of clients that left are deleted once another log holds everything in
 //! them (§4.7, [`DirTransport`]'s cleanup section below).
 
-use bae_model::ColdSort as _;
+use bae_model::{ColdCollect as _, ColdSort as _};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[cfg(not(feature = "test-nas"))]
 use std::fs::{self, File, OpenOptions};
@@ -1866,7 +1866,7 @@ impl DirTransport {
             // The first scan delivers everything anyway.
             return Ok(());
         }
-        let theirs: BTreeMap<DocKey, VersionVector> = versions.into_iter().collect();
+        let theirs: BTreeMap<DocKey, VersionVector> = versions.into_iter().cold_map();
         let missing: Vec<DocKey> = self
             .folder
             .iter()

@@ -73,7 +73,8 @@ pub fn acceptable_extensions(formats: &MediaFormats) -> Vec<String> {
             .map(|s| s.to_string()),
     );
     all.extend(bae_ui_motion::import::other_extensions().map(str::to_owned));
-    all.sort();
+    use bae_model::ColdSort as _;
+    all.cold_sort();
     all.dedup();
     all
 }

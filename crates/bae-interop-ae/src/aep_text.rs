@@ -15,8 +15,9 @@
 use std::borrow::Cow;
 
 use bae_model::{
-    AutoKern, BaselineDirection, BaselineOption, BoxAlign, DigitSet, FirstBaseline,
-    LineOrientation, ParagraphStyle, StyleRun, TextBox, TextDocument, TextJoin, TextStyle,
+    AutoKern, BaselineDirection, BaselineOption, BoxAlign, ColdCollect as _, DigitSet,
+    FirstBaseline, LineOrientation, ParagraphStyle, StyleRun, TextBox, TextDocument, TextJoin,
+    TextStyle,
 };
 
 /// One engine data value. Keys and names borrow from the data.
@@ -367,7 +368,7 @@ pub(crate) fn font_kinds(btdk: &[u8]) -> std::collections::BTreeMap<String, bae_
         .map_or(&[][..], Cos::array)
         .iter()
         .filter_map(said)
-        .collect()
+        .cold_map()
 }
 
 /// AE's text engine data with numbered keys (AE CS6 on).

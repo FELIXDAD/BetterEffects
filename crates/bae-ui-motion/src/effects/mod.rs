@@ -26,7 +26,7 @@ pub(crate) mod warp_grid;
 
 pub(crate) use plugin_ui::color_picker as plugin_color_picker;
 
-use bae_model::{EffectDef, EffectParamDef, PrimPath, PrimType, Stage};
+use bae_model::{ColdSort as _, EffectDef, EffectParamDef, PrimPath, PrimType, Stage};
 use bae_render::effect::registry_id;
 use bae_ui::i18n;
 use bae_ui::menu::{MenuItemSpec, MenuPos};
@@ -945,7 +945,7 @@ fn menu_categories(plugins: &[std::sync::Arc<bae_model::EffectDef>]) -> Vec<Stri
         .map(str::to_owned)
         .collect();
     all.extend(more);
-    all.sort_by_cached_key(|c| bae_ui::tr(c).to_owned());
+    all.cold_sort_by_cached_key(|c| bae_ui::tr(c).to_owned());
     all
 }
 
@@ -972,7 +972,7 @@ fn menu_effects(
     });
     let mut both = [own.collect::<Vec<_>>(), more.collect()];
     for part in &mut both {
-        part.sort_by_cached_key(|e| menu_sort_key(&e.title));
+        part.cold_sort_by_cached_key(|e| menu_sort_key(&e.title));
     }
     both
 }

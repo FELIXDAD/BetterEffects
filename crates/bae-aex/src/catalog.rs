@@ -18,6 +18,7 @@ use bae_aex_host::scan::{
     Found, Installed, LEADS_NOWHERE, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan,
 };
 use bae_app::Owner;
+use bae_model::{ColdCollect as _, ColdSort as _};
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
 use bae_render::effect::registry_id;
 use parking_lot::{Mutex, MutexGuard};
@@ -732,7 +733,7 @@ fn register_known(
     let effects = installed_effects(registries, registering.pending());
     let plugins = Arc::new(General::new(files.collect(), effects));
     plugins.install();
-    cache.general = general.into_iter().map(|(_, path, f)| (path, f)).collect();
+    cache.general = general.into_iter().map(|(_, path, f)| (path, f)).cold_map();
     for (path, in_ae) in unread {
         match says_itself(&path, in_ae, &mut cache, &describe, again) {
             Ok(effects) => found.extend(effects),
@@ -768,7 +769,9 @@ fn register_known(
         None if !again && cache.silent.get(path) == Some(&stamp(path)) => 3,
         None => 1,
     };
-    files.sort_by_cached_key(unread);
+    if files.len() > 1 {
+        files.cold_sort_by_cached_key(unread);
+    }
     // (One that is not tried again, since it did not start, is none.)
     let fails = |path: &PathBuf, effects: &[Installed], effect: &Installed| {
         let stamp = stamp(path);
