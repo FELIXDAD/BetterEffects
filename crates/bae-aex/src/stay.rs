@@ -933,6 +933,15 @@ mod tests {
         MENUS.lock().1.retain(|m| m.plugin != plugin);
     }
 
+    #[test]
+    fn empty_aeio_cache_needs_one_probe_for_file_importers() {
+        let cached: Known = serde_json::from_str(
+            r#"{"stamp":[1,1],"runner":[2,2],"stays":{"Ok":{"idle":false,"commands":[],"formats":[]}}}"#,
+        ).unwrap();
+        assert!(!is_started(Some(&cached), (2, 2)));
+        assert!(is_started(Some(&cached), (3, 3)));
+    }
+
     /// One is started to see what it asks for, then only if it asks for idle time, and not
     /// one that crashes every time.
     #[test]
