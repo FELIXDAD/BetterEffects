@@ -375,6 +375,10 @@ fn cameras_are_picked_and_dragged_in_3d_views() {
         h.session().lock().selected_layers,
         std::slice::from_ref(&camera)
     );
+    // The selected camera's end-on Y arrow covers its body in Top.
+    // Start on the body to test free movement in the view plane.
+    h.select(&[]);
+    h.frame(Vec::new(), Modifiers::NONE);
     let r = h.drag((at.x, at.y), (at.x + 50.0, at.y), Modifiers::NONE);
     h.apply(&r);
     let p = h.v3(&camera, "transform:position");
