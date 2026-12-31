@@ -155,5 +155,9 @@ crate-type = ["cdylib"]
 name = "scripts_at_start"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "field_answers"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true
