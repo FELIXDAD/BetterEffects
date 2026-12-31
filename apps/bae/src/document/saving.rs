@@ -66,6 +66,7 @@ enum Snapshot {
 
 /// A save, ready to run on any thread.
 pub(super) struct Job {
+    compact: bool,
     contents: ProjectContents,
     target: PathBuf,
     /// The target is where the project is already.
@@ -286,6 +287,20 @@ impl Job {
         // (Where it was renamed to while it was open.)
         let target = &saved.path.clone();
         let folder = target.is_dir();
+        if self.compact && !folder {
+            let time = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            match bae_sync::history::compact_file(target, time.as_secs() as i64) {
+                Ok(true) => {
+                    if let Some(rewrite) = bae_model::project::HistoryRewrite::begin(target) {
+                        tracing::info!("history backup: {}", rewrite.backup().display());
+                    }
+                }
+                Ok(false) => {}
+                Err(e) => tracing::warn!("kept the full editing history: {e}"),
+            }
+        }
         if folder {
             crate::file_association::mark_project_folder(target);
         }
@@ -1051,6 +1066,14 @@ impl Document {
             && self.unread.first().is_none()
             && self.alone();
         let job = Job {
+            compact: self
+                .versions
+                .lock()
+                .history
+                .retention()
+                .and_then(|r| r.seconds())
+                .is_some()
+                && self.unread.first().is_none(),
             contents: self.contents(),
             target: target.to_owned(),
             in_place,

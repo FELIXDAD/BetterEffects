@@ -1,0 +1,175 @@
+//! Compact only a detached copy of a completed save. A frontier can never
+//! advance past the intersection of the editors' durable receipts.
+use super::{History, archive};
+use crate::{DocKey, Line, SyncError};
+use bae_model::{
+    SublayerId,
+    loro::{ExportMode, ID, LoroDoc, VersionVector},
+    project::{HistoryRewrite, ProjectDocs},
+};
+use std::path::Path;
+
+fn boundary(doc: &LoroDoc, safe: &VersionVector, cutoff: i64) -> Result<VersionVector, SyncError> {
+    let mut floor = doc.shallow_since_vv().to_vv();
+    for (&peer, &end) in safe.iter() {
+        let mut cursor = end;
+        let first = floor.get(&peer).copied().unwrap_or_default();
+        while cursor > first {
+            let Some(c) = doc.try_get_change(ID::new(peer, cursor - 1))? else {
+                break;
+            };
+            if c.timestamp > 0 && c.timestamp <= cutoff {
+                floor.insert(peer, cursor);
+                break;
+            }
+            cursor = c.id.counter;
+        }
+    }
+    Ok(floor)
+}
+
+fn snapshot(doc: &LoroDoc, cut: &VersionVector) -> Result<Vec<u8>, SyncError> {
+    let f = doc.try_vv_to_frontiers(cut)?;
+    if doc.try_frontiers_to_vv(&f)?.as_ref() != Some(cut) {
+        return Err(SyncError::Crdt("incomplete checkpoint frontier".into()));
+    }
+    Ok(doc.export(ExportMode::shallow_snapshot(&f))?)
+}
+
+/// Choose a later cut only when the time window by itself exceeds the
+/// byte budget. Search by change, without ever cutting a transaction in two.
+fn compact(
+    doc: &LoroDoc,
+    safe: &VersionVector,
+    cutoff: i64,
+    size: usize,
+) -> Result<Option<LoroDoc>, SyncError> {
+    let floor = doc.shallow_since_vv().to_vv();
+    if safe.is_empty() || !safe.includes_vv(&floor) || safe == &floor {
+        return Ok(None);
+    }
+    let cut = boundary(doc, safe, cutoff)?;
+    let mut candidate = if cut == floor {
+        None
+    } else {
+        Some(snapshot(doc, &cut)?)
+    };
+    let kept = candidate.as_ref().map_or(size, Vec::len);
+    if kept > 20 << 20 {
+        let baseline = doc.export(ExportMode::state_only(None))?.len();
+        let limit = baseline + (baseline * 2).max(20 << 20);
+        if kept > limit {
+            let mut changes = Vec::new();
+            for (&peer, &end) in safe.iter() {
+                let start = cut.get(&peer).copied().unwrap_or_default();
+                let mut cursor = end;
+                while cursor > start {
+                    let Some(c) = doc.try_get_change(ID::new(peer, cursor - 1))? else {
+                        return Ok(None);
+                    };
+                    changes.push((c.lamport, peer, cursor));
+                    cursor = c.id.counter;
+                }
+            }
+            use bae_model::ColdSort as _;
+            changes.cold_sort();
+            let (mut lo, mut hi) = (0, changes.len());
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let mut next = cut.clone();
+                for &(_, peer, end) in &changes[..=mid] {
+                    next.insert(peer, end);
+                }
+                let bytes = snapshot(doc, &next)?;
+                if bytes.len() <= limit || mid + 1 == changes.len() {
+                    hi = mid;
+                    candidate = Some(bytes);
+                } else {
+                    lo = mid + 1;
+                }
+            }
+        }
+    }
+    let Some(bytes) = candidate else {
+        return Ok(None);
+    };
+    let lean = LoroDoc::new();
+    lean.import(&bytes)?;
+    if !safe.includes_vv(&lean.shallow_since_vv().to_vv())
+        || lean.oplog_vv() != doc.oplog_vv()
+        || lean.get_deep_value_with_id() != doc.get_deep_value_with_id()
+    {
+        return Err(SyncError::Crdt(
+            "compacted layer did not match its original".into(),
+        ));
+    }
+    Ok(Some(lean))
+}
+
+fn pack(
+    doc: &LoroDoc,
+    lean: &LoroDoc,
+    id: &SublayerId,
+    history: &History,
+    edits: &mut archive::Pack,
+) -> Result<(), SyncError> {
+    let root = lean
+        .try_frontiers_to_vv(&lean.shallow_since_frontiers())?
+        .ok_or_else(|| SyncError::VersionNotAvailable(id.clone()))?;
+    let old = doc.shallow_since_vv().to_vv();
+    for checkpoint in history.checkpoints(&Line::Main) {
+        let at = checkpoint.version.get(id);
+        if !at.includes_vv(&root) && at.includes_vv(&old) {
+            archive::save(doc, id, &at, edits)?;
+        }
+    }
+    Ok(())
+}
+
+/// On the saving thread. A refused cut leaves the successful full save intact.
+pub fn compact_file(path: &Path, now_seconds: i64) -> Result<bool, SyncError> {
+    let file_error = |e| crate::dir::file_error(path, e);
+    let Some(rewrite) = HistoryRewrite::begin(path) else {
+        return Ok(false);
+    };
+    let history = History::load(path)?;
+    let Some(seconds) = history.retention().and_then(|r| r.seconds()) else {
+        return Ok(false);
+    };
+    let readers = history.readers();
+    let mut docs = ProjectDocs::open(path).map_err(file_error)?;
+    rewrite.expire_backup(&mut docs);
+    let mut edits = archive::Pack::new();
+    for name in docs.names() {
+        let Some(DocKey::Sublayer(id)) = crate::document_of(&name) else {
+            continue;
+        };
+        let Some(bytes) = docs.read(&name).map_err(file_error)? else {
+            continue;
+        };
+        let doc = LoroDoc::new();
+        doc.import(&bytes)?;
+        let mut safe = doc.oplog_vv();
+        for (_, _, known) in &readers {
+            safe = safe.intersection(&known.get(&id));
+        }
+        // A live branch still uses its fork as the three-way merge base.
+        for b in history.branches() {
+            if b.from == Line::Main {
+                safe = safe.intersection(&b.base.get(&id));
+            }
+        }
+        if let Some(lean) = compact(
+            &doc,
+            &safe,
+            now_seconds.saturating_sub(seconds),
+            bytes.len(),
+        )? {
+            pack(&doc, &lean, &id, &history, &mut edits)?;
+            edits.insert(name, lean.export(ExportMode::Snapshot)?);
+        }
+    }
+    drop(docs);
+    let done = rewrite.replace(edits).map_err(file_error)?;
+    Ok(done)
+}

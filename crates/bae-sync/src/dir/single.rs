@@ -466,6 +466,11 @@ pub fn fold_with(file: &Path, job: WriteJob<'_>) -> Result<Folded, SyncError> {
         }
     }
     remove(&done);
+    if written && let Ok(now) = SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        // The entire log is safely in the file. Failure to compact never
+        // changes that fact or requires restoring the journal.
+        let _ = crate::history::compact_file(file, now.as_secs() as i64);
+    }
     Ok(Folded::Done { written })
 }
 
