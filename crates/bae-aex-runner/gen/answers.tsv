@@ -73,9 +73,9 @@ out_flags2	PF_OutFlag2_PPRO_DO_NOT_CLONE_SEQUENCE_DATA_FOR_RENDER	nothing	停用
 arbitrary data function	PF_Arbitrary_COMPARE_FUNC	part	不问，按字节比
 arbitrary data function	PF_Arbitrary_COPY_FUNC	part	不问，按压平的字节复制
 arbitrary data function	PF_Arbitrary_NEW_FUNC	part	不问，按压平的字节复制
-arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	none	不问：复制成文字时没有这个参数
-arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	不问：复制成文字时没有这个参数
-arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	不问：复制成文字时没有这个参数
+arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	none	等复制关键帧成文字
+arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	等复制关键帧成文字
+arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	等复制关键帧成文字
 parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	pretends	读了没用上（Premiere 用）
 parameter flag	PF_ParamFlag_unused1	nothing	
 parameter type	PF_Param_CUSTOM	unused	已停用的类型，现有自绘和自定义数据不走此类型
@@ -151,8 +151,6 @@ field	evt_in_flags	part	实测新建、激活、绘制、调整光标均为零�
 field	horiz_offset	part	效果控件新建上下文时为零，未核对实际标题区偏移
 field	my_version	part	启动时读取插件自报版本，同名效果按版本选用，未接磁盘帧缓存
 out_flags2	PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	part	自绘回调结束再取图，请求同一控件重绘，未接跨事件缓存和并行渲染
-AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	当场画好再给，不是先给旧的
-AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	当场画好再给，不是先给旧的
 AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	常驻通用插件启动时登记。按批次发开始、任务、输出进度、告警、完成和结束通知
 AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按插件和用户数据撤销，不影响其他监听器
 AEGP RenderQueue Monitor Suite	AEGP_GetProjectName	part	本批次启动时的工程文件名，未保存时是空串
@@ -171,3 +169,16 @@ AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameProperty	part	当前进度和
 AEGP RenderQueue Monitor Suite	AEGP_GetNumJobItemOutputModuleProperties	part	指定模块的文件属性条数
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemOutputModuleProperty	part	本批次输出模板的完整路径和文件名
 AEGP RenderQueue Monitor Suite	AEGP_GetJobItemFrameThumbnail	none	未证实 AE 返回的图像格式及实际插件需求，调用报错并清空输出
+field	comp_ui_alignment	unused	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，保持合成视图原位
+field	layer_ui_alignment	unused	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，保持图层视图原位
+field	preview_ui_alignment	unused	公开文档明确 PF_REGISTER_UI 忽略 PF_UIAlignment，不按对齐标志移动位置
+field	stylus_tiltxF	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_tiltyF	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_pressureF	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_wheelF	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	when_secondsF	unused	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo
+field	num_clicksS	unused	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo
+field	mod_keysL	unused	现有 Mac 和 Windows 的 PF_EventUnion 不含指针事件，点击拖动走 PF_DoClickEventInfo
+field	stylus_tool	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_extra_dataB	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔
+field	stylus_extra_data	unused	仅在未接入 PF_EventUnion 的指针结构中，不能用鼠标冒充数位笔

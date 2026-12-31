@@ -512,6 +512,9 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面�
 AEGP RenderQueue Monitor 的监听器可以在通用插件启动时登记。即使没有菜单和空闲回调，它也会常驻。开始渲染时记录本批次的工程名和任务号，按顺序向当时已登记的进程发送整批开始、单项开始、进度更新、单项结束及整批结束。回调在插件自己的主线程执行。队列线程不等插件，进度可能合并。读数只在该批次有效。
 
 渲染设置和输出模块设置沿用 BAE 队列的摘要，文件名、路径是这一批开始时的输出模板。只列出参与导出的模块，告警按模块去重后通知插件。当前帧只在进度通知中提供已输出和总帧数。设置键名、顺序及帧号与 AE 尚未逐项比过。还不提供帧缩略图。尚不清楚哪些第三方插件实际使用这个接口。
+[交互回调文档](https://ae-plugins.docsforadobe.dev/effect-details/interaction-callback-functions/)明确说明登记自绘界面时不采用 `PF_UIAlignment`。合成和图层窗口继续按画面在面板中的实际位置绘制和命中。登记宽高对 AE 的影响待测，不能据此调整插件的坐标或裁剪区域。
+
+[自绘事件](https://ae-plugins.docsforadobe.dev/effect-ui-events/PF_EventUnion/)的点击和拖动传 `PF_DoClickEventInfo`，包含时间、位置、连击数、修饰键和拖动状态。Mac 的 Control 和 Command 分开上报。现用 Mac 和 Windows 绑定中 `PF_EventUnion` 均无 `PF_PointerEventInfo` 成员，数位笔结构只出现在这个未接入的结构中。总表的“不用”仅指这两份绑定的事件入口，不表示 AE 或设备不支持数位笔。
 
 ### 3.15 第三方插件的实际依赖与兼容分级
 

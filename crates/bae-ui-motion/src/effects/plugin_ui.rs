@@ -325,6 +325,16 @@ fn icon(cursor: i32) -> Option<CursorIcon> {
     })
 }
 
+fn plugin_modifiers(keys: egui::Modifiers) -> Modifiers {
+    Modifiers {
+        shift: keys.shift,
+        command: keys.command,
+        option: keys.alt,
+        // On macOS command mirrors mac_cmd. Elsewhere it mirrors ctrl.
+        control: keys.ctrl && (!keys.command || keys.mac_cmd),
+    }
+}
+
 impl Own {
     /// The plug-in draws no handles, whatever the values are.
     pub(crate) fn is_never(&self) -> bool {
@@ -419,12 +429,7 @@ impl Own {
             interface: look.interface,
             point: [at.x - asked.rect.left(), at.y - asked.rect.top()].map(|v| v.round() as i32),
             clicks,
-            modifiers: ui.input(|i| Modifiers {
-                shift: i.modifiers.shift,
-                command: i.modifiers.command,
-                option: i.modifiers.alt,
-                control: i.modifiers.mac_cmd && i.modifiers.ctrl,
-            }),
+            modifiers: ui.input(|i| plugin_modifiers(i.modifiers)),
         };
         if asked.enabled {
             self.pointer(ui, takes, event);
@@ -761,12 +766,7 @@ impl Own {
         let at = self.hovered.map(|(at, _)| at);
         let mut event = event(UiEventKind::Key(code), Pos2::ZERO, 0);
         event.point = at.unwrap_or_default();
-        event.modifiers = Modifiers {
-            shift: key.modifiers.shift,
-            command: key.modifiers.command,
-            option: key.modifiers.alt,
-            control: key.modifiers.mac_cmd && key.modifiers.ctrl,
-        };
+        event.modifiers = plugin_modifiers(key.modifiers);
         self.key = Some((key, now));
         Some(event)
     }
@@ -1648,6 +1648,23 @@ mod tests {
         let second = own.next_key(2.0, event).unwrap();
         assert_eq!(second.kind, UiEventKind::Key(0x8000_0041));
         assert!(second.modifiers.shift && own.next_key(3.0, event).is_none());
+        // The same Ctrl key is a separate modifier on Mac and the primary
+        // shortcut modifier elsewhere. Simulate both egui input streams.
+        for (command, mac_cmd, control) in [
+            (false, false, true),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            let mods = egui::Modifiers {
+                command,
+                mac_cmd,
+                ctrl: true,
+                ..Default::default()
+            };
+            own.keys.push_back(held(egui::Key::A, mods));
+            let got = own.next_key(4.0, event).unwrap().modifiers;
+            assert_eq!((got.command, got.control), (command, control));
+        }
     }
 
     /// The recorded drawings (`installed_plugin_draws_its_controls` writes them)

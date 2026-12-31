@@ -1214,6 +1214,10 @@ pub(super) mod tests {
                 (ui.comp_ui_width, ui.comp_ui_height) = (37, 19);
                 (ui.layer_ui_width, ui.layer_ui_height) = (41, 23);
                 ui.events = (ae::PF_CustomEFlag_COMP | ae::PF_CustomEFlag_LAYER) as _;
+                // PF_REGISTER_UI ignores alignment. The port and hit test must agree.
+                ui.comp_ui_alignment = ae::PF_UIAlignment_RIGHT as _;
+                ui.layer_ui_alignment = ae::PF_UIAlignment_TOP as _;
+                ui.preview_ui_alignment = ae::PF_UIAlignment_LEFT as _;
                 i.inter.register_ui.unwrap()(i.effect_ref, &mut ui);
                 o.num_params = 2;
             } else if cmd as u32 == ae::PF_Cmd_EVENT as u32 {
