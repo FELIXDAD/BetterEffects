@@ -44,7 +44,10 @@ unsafe extern "C" fn register(plugin: ae::AEGP_PluginID, data: Ref, hooks: *cons
         return bad();
     };
     if !STARTING.get() || !crate::general::is_primary(plugin) {
-        return crate::gaps::unavailable("AEGP_RegisterListener");
+        return crate::gaps::refused_for(
+            ae::A_Err_PARAMETER as E,
+            "AEGP_RegisterListener requires the starting general plug-in",
+        );
     }
     ALL.with_borrow_mut(|all| {
         if all.iter().any(|l| (l.plugin, l.data) == (plugin, data)) {
