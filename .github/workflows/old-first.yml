@@ -1,0 +1,50 @@
+name: First edit on the unmodified Windows release over SMB
+on:
+  push:
+    branches: ['tmp/gaps-old-edit-*']
+permissions: { contents: read, actions: read }
+env:
+  PYTHONUTF8: '1'
+jobs:
+  old:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: remote-seeds
+          path: seeds
+          run-id: 53020164490
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory out | Out-Null
+          python -m pip install pillow comtypes
+          curl.exe -fsSL --retry 3 https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.15/BAE-0.2.15-x86_64-windows.zip -o old.zip
+          if ((Get-FileHash old.zip).Hash -ne 'aa0fb05327463a9da999d5c0ff12b813dabbc70ccab96f4fde5c4425c0bf656e') { throw 'release mismatch' }
+          Expand-Archive old.zip old
+          $exe = (Get-ChildItem old -Recurse -Filter bae.exe | Select-Object -First 1).FullName
+          $seed = 'seeds/seed-1331.bae'
+          if ((Get-FileHash $seed).Hash -ne (Get-Content "$seed.json" -Raw | ConvertFrom-Json).sha256) { throw 'seed mismatch' }
+          $dir = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/fixture").FullName
+          Copy-Item $seed "$dir/Film.bae"
+          $name = "Film$env:GITHUB_RUN_ID"
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+          New-SmbShare -Name $name -Path $dir -FullAccess $me -CachingMode None | Out-Null
+          try {
+            $file = "\\localhost\$name\Film.bae"
+            if (!(Test-Path -LiteralPath $file)) { throw 'loopback share missing' }
+            python -u tools/windows/old_first.py $exe $file $dir 2>&1 | Tee-Object -FilePath out/first.log
+            if ($LASTEXITCODE) {throw 'real window check failed'}
+          } finally {
+            Remove-SmbShare -Name $name -Force
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: old-edit
+          path: out/first.log
