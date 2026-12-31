@@ -637,3 +637,80 @@ fn replacing_a_baseline_keeps_the_archive_drag_and_three_undos() {
         assert_eq!(width(h.view(&s, &old.id).unwrap().stage()), None);
     }
 }
+
+#[test]
+fn retained_checkpoints_survive_a_cut_on_both_sides_of_the_root() {
+    use bae_model::{Project, SublayerId};
+    use bae_sync::{Line, RevertScope, history::compact_file};
+    let temp = tempfile::tempdir().unwrap();
+    let user = AuthorId::system();
+    let cmd = CommandRegistry::with_builtins();
+    for ext in ["bae", "baez"] {
+        let file = temp.path().join(format!("Test.{ext}"));
+        let mut p = Project::new();
+        let mut h = History::new();
+        h.set_retention(&user, HistoryRetention::Hour).unwrap();
+        let mut points = Vec::new();
+        for n in 0..5 {
+            let path = format!("/Layer{n}");
+            cmd.execute(
+                &mut p.stage,
+                &user,
+                "prim.create",
+                json!({"path":path,"prim_type":"Layer"}),
+            )
+            .unwrap();
+            points.push(
+                h.create_checkpoint(&Line::Main, &p.stage, &user, &path, "")
+                    .unwrap(),
+            );
+            if n == 2 {
+                h.confirm_read(
+                    &user,
+                    &ClientId::new("other").unwrap(),
+                    "Alice",
+                    &ProjectVersion::current(&p.stage),
+                )
+                .unwrap();
+            }
+        }
+        p.save_as(&file).unwrap();
+        h.save(&file).unwrap();
+        assert!(compact_file(&file, i64::MAX / 2).unwrap());
+        let mut q = Project::open(&file).unwrap();
+        let history = History::load(&file).unwrap();
+        assert!(
+            q.stage
+                .sublayer(&SublayerId::root())
+                .unwrap()
+                .doc()
+                .is_shallow()
+        );
+        let latest = ProjectVersion::current(&q.stage);
+        for (n, cp) in points.iter().enumerate() {
+            let view = history.view(&q.stage, &cp.id).unwrap();
+            for i in 0..5 {
+                assert_eq!(
+                    view.stage()
+                        .has_prim(&format!("/Layer{i}").parse().unwrap()),
+                    i <= n
+                );
+            }
+            assert_eq!(ProjectVersion::current(&q.stage), latest);
+        }
+        assert!(
+            !history
+                .diff(&q.stage, &points[3].id, None)
+                .unwrap()
+                .is_empty()
+        );
+        let read = q.stage.snapshot_reader();
+        history
+            .revert_to(&mut q.stage, &user, &points[3].id, &RevertScope::Project)
+            .unwrap();
+        let last = "/Layer4".parse().unwrap();
+        assert!(!q.stage.has_prim(&last));
+        assert!(read().unwrap().has_prim(&last));
+        assert!(!q.stage.crash_reader()().unwrap().has_prim(&last));
+    }
+}
