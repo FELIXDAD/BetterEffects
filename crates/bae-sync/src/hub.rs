@@ -141,21 +141,32 @@ impl Default for HubLimits {
     }
 }
 
+/// A WebSocket's byte stream and its underlying socket for timeout control.
+/// The application chooses the TLS backend.
+pub trait HubStream: Read + Write + Send {
+    fn socket(&self) -> &TcpStream;
+}
+
+impl HubStream for TcpStream {
+    fn socket(&self) -> &TcpStream {
+        self
+    }
+}
+
 /// The socket, counting the bytes written to it and read from it: how
 /// [`HubTransport`] tells a slow peer (bytes keep leaving) from one that
 /// stopped reading, and a peer sending a large message (bytes keep arriving)
 /// from one that went silent.
-#[derive(Debug)]
 struct Counted {
-    stream: TcpStream,
+    stream: Box<dyn HubStream>,
     written: u64,
     read: u64,
 }
 
 impl Counted {
-    fn new(stream: TcpStream) -> Self {
+    fn new(stream: impl HubStream + 'static) -> Self {
         Counted {
-            stream,
+            stream: Box::new(stream),
             written: 0,
             read: 0,
         }
@@ -216,7 +227,7 @@ pub struct HubTransport {
 impl std::fmt::Debug for HubTransport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HubTransport")
-            .field("peer", &self.ws.get_ref().stream.peer_addr().ok())
+            .field("peer", &self.ws.get_ref().stream.socket().peer_addr().ok())
             .finish()
     }
 }
@@ -461,16 +472,17 @@ impl HubTransport {
     /// the client `limits.max_incoming` ([`MAX_INCOMING_HEADER`]) and sends
     /// at most what the client said it takes.
     pub fn accept_granting(
-        stream: TcpStream,
+        stream: impl HubStream + 'static,
         token: Option<&str>,
         limits: HubLimits,
         access: Access,
     ) -> Result<Self, SyncError> {
-        stream.set_nonblocking(false).map_err(hub_err)?;
+        stream.socket().set_nonblocking(false).map_err(hub_err)?;
         stream
+            .socket()
             .set_read_timeout(Some(Duration::from_secs(5)))
             .map_err(hub_err)?;
-        stream.set_nodelay(true).map_err(hub_err)?;
+        stream.socket().set_nodelay(true).map_err(hub_err)?;
         let expected = token.map(|t| format!("Bearer {t}"));
         let mut peer_max_incoming = None;
         // The callback signature (and its large error type) is tungstenite's.
@@ -508,7 +520,7 @@ impl HubTransport {
         access: Access,
         peer_max_incoming: Option<usize>,
     ) -> Result<Self, SyncError> {
-        let s = &ws.get_ref().stream;
+        let s = ws.get_ref().stream.socket();
         s.set_read_timeout(None).map_err(hub_err)?;
         s.set_write_timeout(None).map_err(hub_err)?;
         s.set_nonblocking(true).map_err(hub_err)?;

@@ -137,7 +137,13 @@ fn bytes(n: u64, unit: u64) -> usize {
 
 impl FileConfig {
     pub fn parse(text: &str) -> Result<Self, HubError> {
-        toml::from_str(text).map_err(|e| HubError::Config(e.to_string()))
+        toml::from_str(text).map_err(|e: toml::de::Error| {
+            // The parser's diagnostic can include a whole line containing a token.
+            let line = e
+                .span()
+                .map_or(1, |span| text[..span.start].lines().count().max(1));
+            HubError::Config(format!("invalid hub configuration near line {line}"))
+        })
     }
 }
 
@@ -376,7 +382,7 @@ pub struct LoadReport {
     /// The configuration file that was read or created.
     pub config_path: PathBuf,
     /// A write token generated because no access was configured at all; it was
-    /// saved in a new `hub.toml`. Show it to the administrator once.
+    /// saved in a new `hub.toml`. Never print the token.
     pub generated_token: Option<String>,
 }
 
@@ -408,7 +414,8 @@ pub fn load(
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(HubError::io(dir))?;
         }
-        fs::write(&path, default_config_text(&token)).map_err(HubError::io(&path))?;
+        crate::private::write(&path, default_config_text(&token).as_bytes())
+            .map_err(HubError::io(&path))?;
         config.tokens.push(TokenConfig {
             name: "team".into(),
             token: token.clone(),

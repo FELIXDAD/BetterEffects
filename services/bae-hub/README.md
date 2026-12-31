@@ -19,15 +19,19 @@ bae-hub 运行在团队局域网里一台常开的机器上，通常是 NAS。�
 
 还没做（任务书后续阶段）：素材存储、mDNS 自动发现、历史快照的保留策略、代理生成、管理页。
 
+默认启用 WSS。首次启动在数据目录创建仅本人可读写的 `identity.pem`，包含证书和私钥，请勿分发。通过 Docker、域名或多网卡访问时，首次启动前将 `BAE_HUB_NAME` 或 `--name` 设成团队实际连接的域名或 IP。连接时请和管理员核对屏幕上的 SHA-256 指纹。重启沿用原证书，改地址后需换用匹配新地址的证书。
+
+已有正式证书时传 `--cert 证书链.pem --key 私钥.pem`。仅在受保护的反向代理后端使用 `--no-tls`，对外仍须提供 WSS。Docker 仅在本机回环允许明文健康检查。
+
 ## 运行
 
 ```sh
 bae-hub --data /path/to/data          # 等同于 bae-hub serve --data ...
-bae-hub gen-token                     # 生成一个新令牌，填进 hub.toml
+bae-hub gen-token --output new-token.txt                     # 生成一个新令牌，填进 hub.toml
 bae-hub healthcheck                   # 本机的服务正常就返回 0（Docker 健康检查用）
 ```
 
-第一次启动时，如果没有配置任何访问方式，服务会在数据目录里生成 `hub.toml`，里面有一个可写令牌，并在日志里显示一次。
+第一次启动时，如果没有配置任何访问方式，服务会在数据目录里生成 `hub.toml`，里面有一个可写令牌，并只在日志里显示文件位置。
 
 收到 SIGTERM（`docker stop`、systemd）或 Ctrl-C 时，服务会先关闭所有连接、写完所有工程，再退出。
 
@@ -93,7 +97,7 @@ projects = ["film-a"]     # 可选：只能打开这些工程；不写或含 "*"
 ## WebSocket 同步
 
 ```text
-ws://<主机>:7341/projects/<工程 ID>
+wss://<主机>:7341/projects/<工程 ID>
 Authorization: Bearer <令牌>
 ```
 

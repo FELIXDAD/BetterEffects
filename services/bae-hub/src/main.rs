@@ -1,6 +1,7 @@
 //! `bae-hub`: the BAE collaboration hub. See `deploy/README.md` for deployment.
 
 use std::io::IsTerminal;
+mod identity;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -28,8 +29,11 @@ struct Cli {
 enum Command {
     /// Run the hub (the default).
     Serve(ServeArgs),
-    /// Print a new random token for hub.toml.
-    GenToken,
+    /// Write a new random token to a new owner-only file.
+    GenToken {
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Exit 0 if the hub on this machine answers (Docker HEALTHCHECK).
     Healthcheck {
         /// Address to probe; defaults to the port of BAE_HUB_LISTEN on 127.0.0.1.
@@ -49,6 +53,18 @@ struct ServeArgs {
     /// Address and port to listen on [default: 0.0.0.0:7341, or `listen` in hub.toml].
     #[arg(long, env = "BAE_HUB_LISTEN")]
     listen: Option<SocketAddr>,
+    /// DNS name or IP used by the team, included in the initial certificate.
+    #[arg(long, env = "BAE_HUB_NAME")]
+    name: Option<String>,
+    /// PEM certificate chain, starting with the server certificate.
+    #[arg(long, env = "BAE_HUB_CERT", requires = "key")]
+    cert: Option<PathBuf>,
+    /// PEM private key for --cert.
+    #[arg(long, env = "BAE_HUB_KEY", requires = "cert")]
+    key: Option<PathBuf>,
+    /// Only behind a TLS-terminating reverse proxy.
+    #[arg(long, env = "BAE_HUB_NO_TLS", conflicts_with_all = ["cert", "key"])]
+    no_tls: bool,
     /// Log level: error, warn, info, debug or trace.
     #[arg(long, env = "BAE_HUB_LOG", default_value = "info")]
     log: LevelFilter,
@@ -57,9 +73,14 @@ struct ServeArgs {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
-        Some(Command::GenToken) => {
-            println!("{}", config::generate_token());
-            ExitCode::SUCCESS
+        Some(Command::GenToken { output }) => {
+            match bae_hub::private::write(&output, config::generate_token().as_bytes()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("Cannot create token file: {e}");
+                    ExitCode::FAILURE
+                }
+            }
         }
         Some(Command::Healthcheck { addr }) => healthcheck(addr),
         Some(Command::Serve(args)) => run(args),
@@ -120,14 +141,22 @@ fn serve(args: ServeArgs) -> anyhow::Result<()> {
     if let Some(listen) = args.listen {
         config.listen = listen;
     }
-    if let Some(token) = &report.generated_token {
-        tracing::warn!(
-            "no access configured: generated a write token and saved it in {}\n\n    team token: {token}\n\nGive it to the team (BAE: connect to hub). It is shown only once; it stays in that file.",
-            report.config_path.display()
+    if report.generated_token.is_some() {
+        eprintln!("Team token saved in {}", report.config_path.display());
+    }
+    let identity = if args.no_tls {
+        None
+    } else {
+        Some(identity::load(&args, config.listen)?)
+    };
+    signal::install();
+    let hub = bae_hub::start_with_tls(config, identity.as_ref().map(|i| i.0.clone()))?;
+    if let Some((_, name, fingerprint)) = identity {
+        eprintln!(
+            "wss://{name}:{}  SHA-256 {fingerprint}",
+            hub.local_addr().port()
         );
     }
-    signal::install();
-    let hub = bae_hub::start(config)?;
     while !signal::requested() {
         std::thread::sleep(Duration::from_millis(100));
     }

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# bae-hub image: one static binary on an empty base (FROM scratch), about 6 MB.
+# bae-hub image: one static binary on an empty base (FROM scratch), no extra runtime.
 #
 # Build from the repository root (see deploy/README.md):
 #   docker build -f deploy/docker/Dockerfile -t bae-hub .
@@ -8,11 +8,13 @@
 #
 # The build stage runs on the build machine's own architecture and
 # cross-compiles to the target's musl (static) triple with the linker that
-# ships with Rust (rust-lld), so multi-arch builds need no QEMU and no C
-# toolchain.
+# ships with Rust (rust-lld), so multi-arch builds need no QEMU. Clang builds ring for both targets.
 
 FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm AS build
 ARG TARGETARCH
+RUN apt-get update && apt-get install -y --no-install-recommends clang llvm && rm -rf /var/lib/apt/lists/*
+ENV CC_x86_64_unknown_linux_musl=clang CC_aarch64_unknown_linux_musl=clang \
+    AR_x86_64_unknown_linux_musl=llvm-ar AR_aarch64_unknown_linux_musl=llvm-ar
 # The workspace's pinned toolchain (rust-toolchain.toml). Setting it here
 # instead of reading the file avoids installing the desktop targets listed there.
 ARG RUST_TOOLCHAIN=1.100
