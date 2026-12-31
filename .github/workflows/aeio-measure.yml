@@ -1,0 +1,59 @@
+name: AEIO ordinary 4K effect rotation and render queue size
+on: { push: { branches: ['tmp/aeio-rotation-016-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 265
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 3, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - name: Reproduce the three production runners and compare the ordinary Looks callback
+        run: |
+          set -euo pipefail
+          mkdir results bench
+          paths=(crates/bae-aex-host/src crates/bae-aex-runner/src crates/bae-aex/src crates/bae-media/src crates/bae-render/src crates/bae-ui-motion/src)
+          for n in 1 2; do
+            git restore --source="HEAD^$((n+1))" --worktree -- "${paths[@]}"
+            cargo build --locked --release -p bae-aex-runner --bin bae-aex-runner
+            cp target/release/bae-aex-runner.exe "bench/$n.exe"
+          done
+          git restore --worktree -- "${paths[@]}"
+          git diff --exit-code -- crates
+          cargo xtask size --no-breakdown --json results/size-writers.json || test -s results/size-writers.json
+          cp target/release/bae-aex-runner.exe bench/3.exe
+          cargo build --locked --release -p bae-aex-runner --example looks
+          cp target/release/examples/looks.dll bench/looks.aex
+          python -u .github/aeio-rotate.py | tee results/rotation.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aeio-rotation
+          path: results/rot*
+          retention-days: 7
+      - name: Change only the nine reviewed queue and import changes and measure again
+        if: always() && hashFiles('results/size-writers.json') != ''
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD^4 --staged --worktree -- apps crates
+          git diff --stat HEAD -- apps crates
+          cargo xtask size --no-breakdown --json results/size-queue.json || test -s results/size-queue.json
+          wc -c target/release/bae.exe target/release/bae-aex-runner.exe > results/queue-bytes.txt
+      - name: Add the three reviewed output changes
+        if: always() && hashFiles('results/size-queue.json') != ''
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD^5 --staged --worktree -- apps crates
+          git diff --stat HEAD^4 -- apps crates
+          cargo xtask size --no-breakdown --json results/size-guard.json || test -s results/size-guard.json
+          wc -c target/release/bae.exe target/release/bae-aex-runner.exe > results/guard-bytes.txt
+          python -c "import json; d=[json.load(open('results/size-'+k+'.json')) for k in ['writers','queue','guard']]; print('SIZES',[(r['bytes'],r['mib'],r['headroom_bytes']) for r in d]); assert all(r['within_budget'] for r in d)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aeio-queue-sizes
+          path: results
+          retention-days: 7
