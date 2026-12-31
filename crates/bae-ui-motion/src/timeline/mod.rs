@@ -2083,7 +2083,7 @@ impl TimelinePanel {
             } else if let Some(keys) = &self.key_plan {
                 keys.preview(stage)
             } else {
-                self.bar_preview(stage, &info)
+                self.bar_preview(stage, &info, &session)
             };
             let mut s = session.lock();
             let mine = |s: &crate::session::Session| {

@@ -158,6 +158,7 @@ impl TimelinePanel {
         &self,
         stage: &Stage,
         info: &CompInfo,
+        session: &crate::session::SharedSession,
     ) -> Vec<bae_anim::AttrOverride> {
         let mut out = Vec::new();
         let Some(plan) = self.bar_plan.filter(|p| p.delta != Time::ZERO) else {
@@ -187,6 +188,23 @@ impl TimelinePanel {
                     let to =
                         Self::trimmed(info, span, Self::trim_bounds(stage, layer), end, plan.delta);
                     put(layer, if end { "out_point" } else { "in_point" }, to);
+                }
+            }
+            Some(Drag::Slip { layers, .. }) => {
+                let keys = session.lock().selected_keys.clone();
+                for layer in layers {
+                    let d = slip_limit(stage, layer, plan.delta);
+                    if d != Time::ZERO {
+                        let t = query::layer_timing(stage, layer);
+                        out.push(bae_anim::AttrOverride {
+                            prim: layer.clone(),
+                            attr: "start_time".into(),
+                            spec: bae_model::AttrSpec::with_value(bae_model::Value::Time(
+                                t.start_time + d,
+                            )),
+                        });
+                        out.extend(bae_motion::layer::slipped_keys(stage, layer, d, &keys));
+                    }
                 }
             }
             _ => {}
