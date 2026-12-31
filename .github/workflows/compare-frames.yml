@@ -1,0 +1,50 @@
+name: train 393 WARP timing
+on:
+  push:
+    branches: [tmp/train-393warpb]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  timing:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gdb
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52950054842
+          name: bae-x86_64-pc-windows-msvc
+          path: zips/392
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52960959906
+          name: bae-x86_64-pc-windows-msvc
+          path: zips/393
+      - name: Time 30 frames in both orders on the same runner
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path zips/015 | Out-Null
+          $file = 'BAE-0.2.15-x86_64-windows.zip'
+          curl.exe -fsSL --retry 2 --max-time 150 "https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.15/$file" -o "zips/015/$file"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tool = (Get-ChildItem -Path $env:RUNNER_TEMP -Filter gdb.exe -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'ucrt64' } | Select-Object -First 1).FullName
+          if (!$tool) { $tool = 'C:\msys64\ucrt64\bin\gdb.exe' }
+          if (!(Test-Path $tool)) { throw "Missing native debugger" }
+          & $tool -nx -batch -ex 'python import gdb, time, subprocess'
+          python -u tools/train/timeline.py $tool
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frames-393
+          path: timings/
+          retention-days: 7
