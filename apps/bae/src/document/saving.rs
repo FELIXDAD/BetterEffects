@@ -134,6 +134,7 @@ impl std::error::Error for SaveCanceled {}
 
 /// What a [`Job`] wrote.
 pub(super) struct Written {
+    portable: Option<serde_json::Value>,
     queue: Option<super::queues::Copy>,
     saved: Saved,
     assets: AssetLocator,
@@ -260,7 +261,7 @@ impl Job {
             } else {
                 self.target.parent().unwrap_or(Path::new(""))
             };
-            if !queue.apply(&mut self.contents, base, &self.target) {
+            if !queue.apply(&mut self.contents, base) {
                 self.queue = None;
             }
         }
@@ -303,6 +304,10 @@ impl Job {
         }
         let mappings = self.contents.manifest_mut().path_mappings.clone();
         Ok(Box::new(Written {
+            portable: self
+                .queue
+                .as_ref()
+                .and_then(|q| self.contents.manifest_mut().extra.remove(&q.field)),
             queue: self.queue,
             saved,
             assets: AssetLocator::for_location(Some(target), mappings)?,
@@ -1153,7 +1158,12 @@ impl Document {
         });
         self.take_in_side_docs(&written.saved);
         if let Some(queues) = &mut self.queues {
-            queues.saved(written.queue.as_ref(), !begun.in_place);
+            queues.saved(
+                written.queue,
+                !begun.in_place,
+                &mut self.project,
+                written.portable,
+            );
         }
         if begun.in_place && written.saved.path != begun.target {
             self.follow_to(written.saved.path.clone());
