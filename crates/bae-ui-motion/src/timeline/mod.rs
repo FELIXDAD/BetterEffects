@@ -201,6 +201,11 @@ enum Drag {
         origin: f32,
         layers: Vec<PrimPath>,
     },
+    TimeCell {
+        origin: f32,
+        column: Column,
+        layers: Vec<PrimPath>,
+    },
     /// An end of the selected layers; `layer` is the one whose end was caught.
     TrimIn {
         origin: f32,
