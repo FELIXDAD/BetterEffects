@@ -3415,6 +3415,56 @@ struct CachedRoster {
     project: Arc<expr::ProjectInfo>,
 }
 
+/// Upper bound on estimated heap bytes for a single [`Value`] kept in
+/// [`AttrCache`]. Larger values (such as multi-megabyte mask paths, float
+/// lists, or opaque byte blobs) skip caching so the first read neither
+/// deep-copies large non-`Arc` buffers nor retains freshly interpolated paths
+/// until the frame changes.
+const MAX_CACHED_VALUE_BYTES: usize = 64 * 1024;
+
+fn value_heap_bytes(v: &Value) -> usize {
+    match v {
+        Value::String(s) | Value::Enum(s) => s.len(),
+        Value::FloatList(vs) => vs.len().saturating_mul(std::mem::size_of::<f64>()),
+        Value::Bytes(b) => b.len(),
+        Value::Bezier(p) => p
+            .vertices
+            .len()
+            .saturating_add(p.in_tangents.len())
+            .saturating_add(p.out_tangents.len())
+            .saturating_mul(std::mem::size_of::<[f64; 2]>())
+            .saturating_add(
+                p.feather
+                    .len()
+                    .saturating_mul(std::mem::size_of::<bae_model::FeatherPoint>()),
+            ),
+        Value::TextDocument(d) => {
+            d.text
+                .len()
+                .saturating_add(d.runs.len().saturating_mul(std::mem::size_of::<
+                    bae_model::StyleRun<bae_model::TextStyle>,
+                >()))
+                .saturating_add(d.paragraphs.len().saturating_mul(std::mem::size_of::<
+                    bae_model::StyleRun<bae_model::ParagraphStyle>,
+                >()))
+        }
+        Value::Float(_)
+        | Value::Int(_)
+        | Value::Bool(_)
+        | Value::Vec2(_)
+        | Value::Vec3(_)
+        | Value::Color(_)
+        | Value::AssetRef(_)
+        | Value::PrimRef(_)
+        | Value::Time(_)
+        | Value::FrameRate(_) => 0,
+    }
+}
+
+fn should_cache_value(v: &Value) -> bool {
+    value_heap_bytes(v) <= MAX_CACHED_VALUE_BYTES
+}
+
 /// Single-frame cache for [`Evaluator::evaluate_attribute`] results.
 #[derive(Debug, Default)]
 struct AttrCache {
@@ -4490,7 +4540,11 @@ impl Evaluator {
                 },
                 trace,
             );
-            if cacheable && !untracked && !self.samples.as_ref().is_some_and(|s| s.is_waiting()) {
+            if cacheable
+                && !untracked
+                && !self.samples.as_ref().is_some_and(|s| s.is_waiting())
+                && should_cache_value(&v)
+            {
                 self.attr_cache.insert(rev, time, prim, attr, v.clone());
             }
             if trace {
@@ -4530,7 +4584,7 @@ impl Evaluator {
             js: None,
         };
         let value = prop.sample(&cx);
-        if cacheable {
+        if cacheable && should_cache_value(&value) {
             self.attr_cache.insert(rev, time, prim, attr, value.clone());
         }
         let reads = if trace { vec![own()] } else { Vec::new() };

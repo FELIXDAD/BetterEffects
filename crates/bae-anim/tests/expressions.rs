@@ -5132,3 +5132,100 @@ fn evaluate_attribute_same_frame_cache_and_invalidation() {
     assert!(err_fast.is_some());
     assert_eq!(err_fast, err_js);
 }
+
+#[test]
+fn evaluate_attribute_skips_caching_large_values() {
+    use std::sync::Arc;
+
+    let make_path = |n: usize, offset: f64| {
+        Arc::new(bae_model::BezierPath {
+            vertices: (0..n).map(|i| [i as f64 + offset, offset]).collect(),
+            in_tangents: vec![[0.0, 0.0]; n],
+            out_tangents: vec![[0.0, 0.0]; n],
+            closed: true,
+            feather: Vec::new(),
+        })
+    };
+
+    // 2,000 vertices * 48 B = 96 KiB (> 64 KiB cap); 64 vertices * 48 B = 3 KiB (<= 64 KiB cap).
+    let big_p0 = make_path(2_000, 0.0);
+    let big_p1 = make_path(2_000, 10.0);
+    let small_p0 = make_path(64, 0.0);
+    let small_p1 = make_path(64, 10.0);
+    let big_floats: Vec<f64> = (0..10_000).map(|i| i as f64 * 0.25).collect(); // 80 KiB
+    let big_string = "x".repeat(70 * 1024); // 70 KiB
+
+    let keyed_path = |p0, p1, expr: Option<&str>| {
+        let mut spec = AttrSpec::default();
+        spec.keyframes
+            .insert(secs(0.0), Keyframe::linear(Value::Bezier(p0)));
+        spec.keyframes
+            .insert(secs(1.0), Keyframe::linear(Value::Bezier(p1)));
+        spec.expression = expr.map(Expression::new);
+        spec
+    };
+
+    let s = stage(|b| {
+        let l = b.layer(MAIN, "L", "null");
+        let masks = format!("{l}/masks");
+        let m_big = format!("{masks}/big");
+        let m_small = format!("{masks}/small");
+        let m_expr = format!("{masks}/expr_big");
+        b.prim(&masks, PrimType::FOLDER)
+            .prim(&m_big, PrimType::MASK)
+            .prim(&m_small, PrimType::MASK)
+            .prim(&m_expr, PrimType::MASK)
+            .spec(
+                &m_big,
+                "path",
+                keyed_path(big_p0.clone(), big_p1.clone(), None),
+            )
+            .spec(&m_small, "path", keyed_path(small_p0, small_p1, None))
+            .spec(&m_expr, "path", keyed_path(big_p0, big_p1, Some("value")))
+            .set(&l, "custom_floats", Value::FloatList(big_floats))
+            .set(&l, "custom_text", Value::String(big_string));
+    });
+
+    let layer = p(&format!("{MAIN}/layers/L"));
+    let m_big = p(&format!("{MAIN}/layers/L/masks/big"));
+    let m_small = p(&format!("{MAIN}/layers/L/masks/small"));
+    let m_expr = p(&format!("{MAIN}/layers/L/masks/expr_big"));
+    let t = secs(0.5);
+
+    let mut ev = Evaluator::new();
+
+    // Small interpolated path stays cached: AttrCache holds a second strong reference
+    // and same-frame rereads return the exact same Arc allocation.
+    let Value::Bezier(small_a) = ev.evaluate_attribute(&s, &m_small, "path", t).unwrap() else {
+        panic!("expected Bezier");
+    };
+    assert_eq!(Arc::strong_count(&small_a), 2);
+    let Value::Bezier(small_b) = ev.evaluate_attribute(&s, &m_small, "path", t).unwrap() else {
+        panic!("expected Bezier");
+    };
+    assert!(Arc::ptr_eq(&small_a, &small_b));
+
+    // Large interpolated and expression-evaluated paths skip AttrCache: caller owns the
+    // sole strong reference while getting bit-for-bit identical values to a fresh Evaluator.
+    for mp in [&m_big, &m_expr] {
+        let Value::Bezier(big_a) = ev.evaluate_attribute(&s, mp, "path", t).unwrap() else {
+            panic!("expected Bezier");
+        };
+        assert_eq!(Arc::strong_count(&big_a), 1, "{mp} should not stay cached");
+        let big_fresh = Evaluator::new()
+            .evaluate_attribute(&s, mp, "path", t)
+            .unwrap();
+        assert_eq!(Value::Bezier(big_a), big_fresh);
+    }
+
+    // Large non-Arc values (FloatList / String) skip caching and match uncached evaluation.
+    for attr in ["custom_floats", "custom_text"] {
+        let v1 = ev.evaluate_attribute(&s, &layer, attr, t).unwrap();
+        let v2 = ev.evaluate_attribute(&s, &layer, attr, t).unwrap();
+        let fresh = Evaluator::new()
+            .evaluate_attribute(&s, &layer, attr, t)
+            .unwrap();
+        assert_eq!(v1, fresh, "{attr} first read mismatch");
+        assert_eq!(v2, fresh, "{attr} reread mismatch");
+    }
+}
