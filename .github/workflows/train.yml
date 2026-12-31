@@ -1,0 +1,145 @@
+---
+name: train 384j
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: train-384j
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  BAE_BUILD_SHA: 114532514563a5ca1dafd8b082124bad7e605a16
+defaults:
+  run:
+    shell: bash
+jobs:
+  part:
+    name: "${{ matrix.part }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: mac
+          os: macos-15
+          target: aarch64-apple-darwin
+          ref: 114532514563a5ca1dafd8b082124bad7e605a16
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ matrix.ref }}"
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup toolchain install || rustup show)
+    - if: matrix.part == 'linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: "${{ matrix.target }}-build"
+        save-if: false
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: bash "$RUNNER_TEMP/kit/train.sh" ${{ matrix.part }}
+    - name: Measure Metal scroll comparison independently
+      shell: bash
+      if: "!cancelled() && matrix.part == 'mac'"
+      continue-on-error: true
+      timeout-minutes: 30
+      run: |-
+        set -euo pipefail
+        cp "$RUNNER_TEMP/kit/scroll-test.rs" crates/bae-render/tests/footage_frame_blend.rs
+        trap 'git restore --source=HEAD -- crates/bae-render/src/graph.rs crates/bae-render/tests/footage_frame_blend.rs' EXIT
+        overall=0
+        for mode in current fallback; do
+        out="$RUNNER_TEMP/o/scroll-$mode.log"
+        if [ "$mode" = fallback ]; then
+          git apply "$RUNNER_TEMP/kit/scroll-fallback.patch"
+          test "$(git hash-object crates/bae-render/src/graph.rs)" = "5e519c5f0525d1ef82617c7daf478e0e53775b40"
+        fi
+        status=0
+        BAE_REQUIRE_GPU=1 cargo test --locked -p bae-render --test footage_frame_blend -- scaled_scrolls_still_use_native_pixels_above_the_reduced_density --exact --test-threads=1 --nocapture > "$out" 2>&1 || status=$?
+        cat "$out"
+        echo "SCROLL test status $status" >> "$out"
+        for scale in 70 55; do grep -F "PIXELS scale=$scale height=128 " "$out" || overall=1; done
+        if [ "$status" != 0 ]; then overall=1; fi
+        done
+        exit "$overall"
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |-
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 7
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: |-
+          target/dist/*.zip
+          target/dist/*.dmg
+          size-report.json
+        if-no-files-found: error
+        retention-days: 14
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-${{ matrix.target }}
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 14
+    - if: "!cancelled()"
+      uses: actions/download-artifact@v4
+      with:
+        run-id: 52872072649
+        github-token: "${{ github.token }}"
+        name: bae-aarch64-apple-darwin
+        path: package
+    - if: "!cancelled() && matrix.part == 'mac'"
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - if: "!cancelled() && matrix.part == 'mac'"
+      name: Walk actual dialogs on the Mac DMG at 1024x768
+      timeout-minutes: 40
+      env:
+        BAE_GPU_VALIDATION: '0'
+        PYTHONUTF8: '1'
+        SEAL_REV: 114532514563a5ca1dafd8b082124bad7e605a16
+      run: |-
+        set -euo pipefail
+        python -m pip install --quiet Pillow
+        cp "$RUNNER_TEMP"/kit/seal/* tools/windows/
+        mkdir -p "$RUNNER_TEMP/actual-dialogs"
+        python -u tools/windows/seal_package.py package "$RUNNER_TEMP/actual-dialogs" --dialogs 2>&1 | tee "$RUNNER_TEMP/actual-dialogs/driver.log"
+    - if: always() && matrix.part == 'mac'
+      uses: actions/upload-artifact@v4
+      with:
+        name: output-clicks
+        retention-days: 1
+        if-no-files-found: error
+        path: |-
+          ${{ runner.temp }}/actual-dialogs/driver.log
+          ${{ runner.temp }}/actual-dialogs/dialogs.md
+          ${{ runner.temp }}/actual-dialogs/*/dialogs.jsonl
+          ${{ runner.temp }}/actual-dialogs/*/walk.log
+          ${{ runner.temp }}/actual-dialogs/*/*.png
+'on':
+  push:
+    branches:
+    - tmp/train-384j

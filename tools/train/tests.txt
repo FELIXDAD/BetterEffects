@@ -1,0 +1,5 @@
+# limit 2400
+m | -p bae-render --lib -- module::tests::frame_file_patterns --exact
+m | -p bae-ui --lib
+m | -p bae-ui-motion --lib
+m | -p bae-shell --lib
