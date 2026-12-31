@@ -808,7 +808,7 @@ fn tracker_panel_clear_only_the_chosen_tracker_and_undo() {
     assert!(group(&mut h, &layer, &["trackers"], second.as_str()));
     assert_eq!(
         bae_motion::tracker::trackers(&h.stage, &layer),
-        [first.clone()]
+        std::slice::from_ref(&first)
     );
     assert!(!h.stage.has_prim(&points[0]));
     check_panel(&mut h, bae_ui::tr("None"));
