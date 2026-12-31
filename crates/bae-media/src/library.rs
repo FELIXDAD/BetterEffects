@@ -3516,6 +3516,11 @@ mod tests {
             &frame.channels.unwrap().info
         ));
         assert!(cached(1).is_none());
+        // The composite can outlive its decoded source. Recover this frame
+        // for the picker, without consulting the next frame's pixels.
+        library.cache().clear();
+        assert!(cached(0).is_some());
+        assert!(cached(1).is_none());
     }
 
     /// The read-ahead gives a frame up, and the frame is wanted again before
