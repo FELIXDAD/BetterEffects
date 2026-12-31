@@ -4829,6 +4829,7 @@ impl Shell {
                         view.window.request_redraw();
                     }
                     menu.sync(workspace.keymap(), &cx, text_focus);
+                    menu.sync_history(document, text_focus);
                     self.menu_items.done(now);
                 }
                 Some(at) => {
