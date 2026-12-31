@@ -549,6 +549,23 @@ const ZH: &[(&str, &str)] = &[
     ("Start in Safe Mode", "以安全模式启动"),
     ("Continue", "继续"),
     ("Save As", "另存为"),
+    (
+        crate::files::SAYS_FOLDERS,
+        "以下内容仍提到了这台电脑上的文件夹：",
+    ),
+    (crate::files::WITHOUT_HISTORY, "不带编辑历史"),
+    (
+        crate::files::WITHOUT_HISTORY_TIP,
+        "另存当前项目的副本，去掉历史、版本、分支、作者和已删除的内容。原项目保持不变。",
+    ),
+    (
+        crate::files::SAVED_WITHOUT_HISTORY,
+        "已另存“{file}”，不带编辑历史。你仍在编辑原项目。",
+    ),
+    (
+        crate::files::FAR_FOOTAGE,
+        "有 {n} 个素材的路径里还写着这台电脑的文件夹，要发给别人请存成 .baez。",
+    ),
     ("BAE Project", "BAE 项目"),
     // Windows Explorer: the default verb of `.bae` project folders.
     ("Open in BAE", "用 BAE 打开"),
@@ -1007,6 +1024,11 @@ mod tests {
                 "Exit",
                 "Open Project",
                 "Save As",
+                crate::files::SAYS_FOLDERS,
+                crate::files::WITHOUT_HISTORY,
+                crate::files::WITHOUT_HISTORY_TIP,
+                crate::files::SAVED_WITHOUT_HISTORY,
+                crate::files::FAR_FOOTAGE,
                 "BAE Project",
                 "BAE Package",
                 "BAE Project (.bae, .baez, project.json)",
