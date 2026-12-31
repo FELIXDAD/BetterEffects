@@ -182,8 +182,9 @@ fn three_d_axis_arrows_move_along_one_axis_and_rings_rotate() {
     h.frame(Vec::new(), Modifiers::NONE);
     // The arrows' length at the anchor (z = 0: 1:1).
     let r = gizmo_length(&h);
-    // The X arrow: only X changes, wherever the pointer goes.
-    let x = 320.0 + r / 2.0;
+    // The X arrow, past the arc that is on it (seen edge-on): only X changes, wherever the
+    // pointer goes.
+    let x = 320.0 + r * 0.85;
     let done = h.drag((x, 180.0), (x + 50.0, 210.0), Modifiers::NONE);
     h.apply(&done);
     let p = h.v3(&l, "transform:position");
@@ -198,7 +199,7 @@ fn three_d_axis_arrows_move_along_one_axis_and_rings_rotate() {
     h.frame(Vec::new(), Modifiers::NONE);
     let at = |deg: f64| {
         let a = deg.to_radians();
-        (370.0 + 0.672 * r * a.cos(), 180.0 + 0.672 * r * a.sin())
+        (370.0 + 0.65 * r * a.cos(), 180.0 + 0.65 * r * a.sin())
     };
     let done = h.drag(at(-45.0), at(-15.0), Modifiers::NONE);
     h.apply(&done);
@@ -287,10 +288,10 @@ fn three_d_universal_gizmo_moves_scales_and_turns() {
     );
     h.frame(Vec::new(), Modifiers::NONE);
     let r = gizmo_length(&h);
-    // The X square, at the arcs' radius: Scale X.
+    // The X square, just off the edge-on ring crossing its centre: Scale X.
     let done = h.drag(
-        (320.0 + 0.672 * r, 180.0),
-        (320.0 + 1.344 * r, 190.0),
+        (320.0 + 0.65 * r, 182.0),
+        (320.0 + 1.3 * r, 190.0),
         Modifiers::NONE,
     );
     h.apply(&done);
@@ -312,7 +313,7 @@ fn three_d_universal_gizmo_moves_scales_and_turns() {
     // turns Orientation Z.
     let at = |deg: f64| {
         let a = deg.to_radians();
-        (370.0 + 0.672 * r * a.cos(), 180.0 + 0.672 * r * a.sin())
+        (370.0 + 0.65 * r * a.cos(), 180.0 + 0.65 * r * a.sin())
     };
     h.drag_to(at(-45.0), at(-15.0), Modifiers::NONE);
     let magenta = egui::Color32::from_rgb(0xff, 0x40, 0xff);
@@ -330,7 +331,7 @@ fn three_d_universal_gizmo_moves_scales_and_turns() {
     h.frame(Vec::new(), Modifiers::NONE);
     let dot = |deg: f64| {
         let a = (deg + 30.0).to_radians();
-        (370.0 + 0.672 * r * a.cos(), 180.0 + 0.672 * r * a.sin())
+        (370.0 + 0.65 * r * a.cos(), 180.0 + 0.65 * r * a.sin())
     };
     let done = h.drag(dot(-45.0), dot(-23.0), Modifiers::SHIFT);
     h.apply(&done);
@@ -775,8 +776,8 @@ fn three_d_gizmo_shift_moves_faster_and_scales_uniformly() {
     assert!((p[0] - 420.0).abs() < 0.5 && p[1] == 180.0, "{p:?}");
     h.frame(Vec::new(), Modifiers::NONE);
     let done = h.drag(
-        (420.0 + 0.672 * r, 180.0),
-        (420.0 + 1.344 * r, 180.0),
+        (420.0 + 0.65 * r, 182.0),
+        (420.0 + 1.3 * r, 180.0),
         Modifiers::SHIFT,
     );
     h.apply(&done);
@@ -900,8 +901,8 @@ fn three_d_gizmo_knob_moves_and_shift_press_draws_a_marquee() {
     h.frame(Vec::new(), Modifiers::NONE);
     let r = gizmo_length(&h);
     let (a, b) = (
-        h.screen(430.0 + 0.672 * r, 185.0),
-        h.screen(430.0 + 1.344 * r, 185.0),
+        h.screen(430.0 + 0.65 * r, 187.0),
+        h.screen(430.0 + 1.3 * r, 185.0),
     );
     h.move_to(a, Modifiers::SHIFT, Vec::new());
     h.pointer_button(a, true, Modifiers::SHIFT);
@@ -965,4 +966,36 @@ fn a_2d_layer_under_a_tilted_null_is_dragged_with_the_pointer() {
         (anchor.x - 390.0).abs() < 0.5 && (anchor.y - 210.0).abs() < 0.5,
         "{anchor}"
     );
+}
+
+#[test]
+fn three_d_edge_on_arc_turns_with_both_tools() {
+    for tool in [Tool::Selection, Tool::Rotation] {
+        let mut h = H::new();
+        let l = h.solid([180.0, 120.0], [320.0, 180.0]);
+        h.run(
+            "attr.set",
+            json!({"path": l, "attr": "three_d", "value": {"type": "bool", "value": true}}),
+        );
+        h.select(&[&l]);
+        h.tools().lock().set(tool);
+        h.frame(Vec::new(), Modifiers::NONE);
+        let r = gizmo_length(&h);
+        let done = h.drag(
+            (320.0, 180.0 - 0.3 * r),
+            (329.0, 187.0 - 0.3 * r),
+            Modifiers::NONE,
+        );
+        assert_eq!(done.invocations.len(), 1);
+        h.apply(&done);
+        let o = h.v3(&l, "transform:orientation");
+        let expected = 7.0 * 360.0 / 300.0 * 115.0 / r;
+        assert!(
+            (o[0] - expected).abs() < 0.1 && o[1].abs() < 0.01,
+            "{tool:?} {o:?}"
+        );
+        assert_eq!(h.v3(&l, "transform:position"), [320.0, 180.0, 0.0]);
+        h.stage.undo(&h.author).unwrap();
+        assert_eq!(h.v3(&l, "transform:orientation"), [0.0; 3]);
+    }
 }

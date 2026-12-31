@@ -1933,11 +1933,10 @@ fn gizmo_drag(
     match part {
         Part::Ring(axis) => Some(Kind::Spin {
             axis,
-            center: view.project(g.origin, true).map_or(at, |c| view.to_comp(c)),
+            turn: gizmo3d::Turn::of(g, view, axis)?,
             start: at,
             now: at,
             last: 0.0,
-            sign: gizmo3d::spin_sign(&camera, g.origin, g.axes[axis]),
             orientation,
         }),
         Part::Arrow(axis) => Some(Kind::Axis {
