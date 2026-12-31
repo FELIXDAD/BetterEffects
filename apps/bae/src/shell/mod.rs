@@ -6531,6 +6531,12 @@ impl ApplicationHandler<UserEvent> for Shell {
         let save_at = self.poll_save();
         let autosave_at = self.run_autosave();
         let snapshot_at = self.document.tick_versions(Instant::now());
+        self.document.release_closed_view(|| {
+            self.workspace
+                .open_panels()
+                .iter()
+                .any(|p| p.kind() == "version_history")
+        });
         self.document.prepare_versions();
         self.poll_restore();
         if let Some(emergency) = self.emergency.as_mut() {

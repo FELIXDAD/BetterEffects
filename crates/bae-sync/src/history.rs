@@ -1148,6 +1148,8 @@ pub struct VersionView {
 }
 
 impl VersionView {
+    /// Read-only composition. Shared mirrors have no operation log;
+    /// use [`Self::version`] for the checkpoint's version vectors.
     pub fn stage(&self) -> &Stage {
         &self.stage
     }
@@ -1163,6 +1165,32 @@ impl VersionView {
     }
 }
 
+/// Above this project size, prepare versions only on demand.
+pub const PREPARE_LIMIT: u64 = 64_000_000;
+
+/// Estimated encoded bytes in the project and in the layers a view must
+/// reconstruct. Count a shallow base once, plus its remaining change blocks.
+/// Called on a new checkpoint list or selection, never on every redraw.
+pub fn view_sizes(stage: &Stage, version: Option<&ProjectVersion>) -> (u64, u64) {
+    let (mut total, mut replay) = (0u64, 0u64);
+    for layer in stage.sublayers() {
+        let doc = layer.doc();
+        let store = doc.inner().oplog().lock().change_store().clone();
+        let bytes = doc
+            .inner()
+            .shallow_root_bytes()
+            .saturating_add(store.history_bytes()) as u64;
+        total = total.saturating_add(bytes);
+        if let Some(want) = version.and_then(|v| v.sublayers.get(layer.id()))
+            && !want.is_empty()
+            && *want != doc.oplog_vv()
+        {
+            replay = replay.saturating_add(bytes);
+        }
+    }
+    (total, replay)
+}
+
 /// Build a read-only stage at `version`. `layer_stack` (strongest first) defaults
 /// to the current stack. Cross-project references are not attached.
 pub fn view_at(
@@ -1175,7 +1203,11 @@ pub fn view_at(
     let mut missing = Vec::new();
     for id in stack {
         match stage.sublayer(id) {
-            Some(live) => layers.push(layer_at(live, &version.get(id))?.into_owned()?),
+            Some(live) => layers.push(match layer_at(live, &version.get(id))? {
+                LayerAt::Live(s) => s.checkpoint_mirror(),
+                LayerAt::Prepared(s) => s.checkpoint_mirror(),
+                LayerAt::Past(s) => *s,
+            }),
             None => missing.push(id.clone()),
         }
     }
@@ -1432,6 +1464,12 @@ fn jobs_for(stage: &Stage, version: &ProjectVersion) -> Vec<Job> {
 /// more, and that no [`PreparedRevert`] holds, is dropped (the memory of a
 /// whole project per version). Returns at once.
 pub fn prepare_past_layers(stage: &Stage, versions: &[ProjectVersion]) {
+    // Still release entries cached for a smaller project.
+    let versions = if !versions.is_empty() && view_sizes(stage, None).0 > PREPARE_LIMIT {
+        &[][..]
+    } else {
+        versions
+    };
     let mut jobs = Vec::new();
     {
         let mut list = prepared_list();

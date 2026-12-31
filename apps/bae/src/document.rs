@@ -665,6 +665,7 @@ impl From<OpenedProject> for ReadProject {
 
 /// A version shown read-only (Version History ▸ View).
 struct Viewing {
+    large: bool,
     /// As the Version History panel lists it.
     name: String,
     view: VersionView,
@@ -1376,17 +1377,31 @@ impl Document {
 
     /// Show a version read-only in place of the project.
     pub fn view_version(&mut self, id: &CheckpointId, name: &str) -> anyhow::Result<()> {
+        // Release the previous large view before measuring headroom for another.
+        if self.viewing.as_ref().is_some_and(|v| v.large) {
+            self.return_to_current();
+        }
         let mut versions = self.versions.lock();
+        let large = versions
+            .check_view(&self.project.stage, id)
+            .map_err(anyhow::Error::msg)?;
         let view = versions
             .history
             .view(&self.project.stage, id)
             .map_err(|e| Self::local_version_error(e.into()))?;
         versions.viewing = Some(id.clone());
         self.viewing = Some(Viewing {
+            large,
             name: name.to_owned(),
             view,
         });
         Ok(())
+    }
+
+    pub fn release_closed_view(&mut self, panel_open: impl FnOnce() -> bool) {
+        if self.viewing.as_ref().is_some_and(|v| v.large) && !panel_open() {
+            self.return_to_current();
+        }
     }
 
     /// Back from a read-only version to the project.
@@ -4681,6 +4696,29 @@ mod tests {
         for doc in [&mut alice, &mut bob, &mut carol] {
             stop(doc);
         }
+    }
+
+    #[test]
+    fn closing_history_releases_only_a_large_version() {
+        let mut d = Document::new(None);
+        create(&mut d, "/Comp1");
+        d.create_version("One", "").unwrap();
+        let id = d
+            .versions()
+            .lock()
+            .history
+            .named_checkpoints(&Line::Main)
+            .remove(0)
+            .id;
+        d.view_version(&id, "One").unwrap();
+        d.release_closed_view(|| false);
+        assert!(d.viewing.is_some());
+        d.viewing.as_mut().unwrap().large = true;
+        d.release_closed_view(|| true);
+        assert!(d.viewing.is_some());
+        d.release_closed_view(|| false);
+        assert!(d.viewing.is_none());
+        assert!(d.versions().lock().viewing.is_none());
     }
 
     /// On a shared project everyone sees everyone's named versions and

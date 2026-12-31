@@ -387,6 +387,19 @@ impl Sublayer {
         }
     }
 
+    /// A checkpoint reader shares immutable nodes, never the live Loro
+    /// handle or an uncommitted dialog preview. As for playback mirrors,
+    /// its backing document is empty: never use this to make an editable fork.
+    pub fn checkpoint_mirror(&self) -> Self {
+        let (mirror, meta) = match &self.preview {
+            Some(p) => (p.mirror.clone(), p.meta.clone()),
+            None => (self.mirror(), self.meta.clone()),
+        };
+        let mut reader = Self::from_mirror(mirror);
+        reader.meta = meta;
+        reader
+    }
+
     /// A read-only sublayer of `mirror` for a background reader: its specs
     /// without a Loro document (an empty one stands in), so nothing is
     /// decoded or copied. Only for reading; [`Sublayer::set_mirror`] moves it

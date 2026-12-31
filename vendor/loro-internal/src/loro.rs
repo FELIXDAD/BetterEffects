@@ -4143,6 +4143,15 @@ impl LoroDoc {
         self.oplog().lock().shallow_since_frontiers().clone()
     }
 
+    /// BAE patch: size of the already encoded base, without copying or exporting it.
+    pub fn shallow_root_bytes(&self) -> usize {
+        self.state
+            .lock()
+            .store
+            .shallow_root_store()
+            .map_or(0, |root| root.encoded_state_bytes.len())
+    }
+
     /// Check if the doc contains the full history.
     pub fn is_shallow(&self) -> bool {
         !self.oplog().lock().shallow_since_vv().is_empty()

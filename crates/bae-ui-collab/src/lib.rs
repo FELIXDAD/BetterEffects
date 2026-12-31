@@ -290,6 +290,10 @@ impl ActionHandler for Actions {
 /// Chinese strings (AE's words where AE has them: 版本, 快照, 恢复, 还原).
 pub const ZH: &[(&str, &str)] = &[
     ("Version History", "版本历史"),
+    (
+        "This project is too large to view an older version. About {need} GB is needed, but only {free} GB is available.",
+        "这个工程太大，看旧版本大约要 {need} GB，现在只剩 {free} GB。",
+    ),
     ("Preparing “{name}”...", "正在准备“{name}”…"),
     ("Save Version...", "保存版本..."),
     ("Save Version", "保存版本"),

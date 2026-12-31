@@ -420,6 +420,28 @@ impl ChangeStore {
         new_store.encode_from(start_vv, start_frontiers, latest_vv, latest_frontiers)
     }
 
+    /// BAE patch: the backing store knows its byte count. Walking its cold
+    /// blocks to estimate a view would itself materialize the whole history.
+    /// Include recent, unflushed edits (conservatively counting a replaced
+    /// tail twice). Do not reenter either lock when estimating a block.
+    pub fn history_bytes(&self) -> usize {
+        let (mut bytes, pending) = {
+            let kv = self.external_kv.lock();
+            let inner = self.inner.lock();
+            let pending = inner.mem_parsed_kv.iter()
+                .filter(|(_, block)| !block.flushed)
+                .map(|(&id, block)| (id, block.counter_range.1))
+                .collect::<Vec<_>>();
+            (kv.size(), pending)
+        };
+        for (id, end) in pending {
+            let size = self.update_block_hint(id, end, usize::MAX, false)
+                .map_or(usize::MAX, |(_, n)| n);
+            bytes = bytes.saturating_add(size);
+        }
+        bytes
+    }
+
     /// BAE patch: estimate a prefix of one block without encoding it.
     /// Loro's normal block heuristic counts a map set as three bytes even
     /// when the value is a large path or binary. Count those values here.
