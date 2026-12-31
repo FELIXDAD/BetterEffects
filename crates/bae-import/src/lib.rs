@@ -246,7 +246,10 @@ pub fn probe_file(
         if !seen.insert(path.to_path_buf()) {
             return;
         }
-        let text = std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned());
+        let text = std::fs::read(path).map(|b| match format {
+            bae_model::data::DataFormat::Csv => bae_model::data::decode_csv(b),
+            _ => String::from_utf8_lossy(&b).into_owned(),
+        });
         let parsed = text
             .as_ref()
             .ok()

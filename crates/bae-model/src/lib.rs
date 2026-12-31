@@ -24,6 +24,7 @@ mod crossed;
 pub mod data;
 pub mod durable;
 pub mod effect;
+pub mod encoding;
 mod error;
 pub mod essential;
 mod event;

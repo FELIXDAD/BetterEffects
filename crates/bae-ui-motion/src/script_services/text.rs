@@ -64,22 +64,17 @@ pub(super) fn has(name: &str) -> bool {
 
 /// Which encoding a file says it has, or looks like, and the bytes that say so.
 fn marked(bytes: &[u8]) -> Option<(&'static str, usize)> {
-    match bytes {
-        [0xEF, 0xBB, 0xBF, ..] => Some(("UTF-8", 3)),
-        [0xFF, 0xFE, ..] => Some(("UCS-2LE", 2)),
-        [0xFE, 0xFF, ..] => Some(("UCS-2BE", 2)),
+    bae_model::encoding::bom(bytes).or_else(|| {
         // Text without a mark: every other byte of its letters is 0.
-        _ => {
-            let sample = &bytes[..bytes.len().min(256) & !1];
-            let zeros = |at: usize| sample.iter().skip(at).step_by(2).filter(|b| **b == 0);
-            let most = sample.len() / 4;
-            match (zeros(0).count(), zeros(1).count()) {
-                (0, n) if n > most => Some(("UCS-2LE", 0)),
-                (n, 0) if n > most => Some(("UCS-2BE", 0)),
-                _ => None,
-            }
+        let sample = &bytes[..bytes.len().min(256) & !1];
+        let zeros = |at: usize| sample.iter().skip(at).step_by(2).filter(|b| **b == 0);
+        let most = sample.len() / 4;
+        match (zeros(0).count(), zeros(1).count()) {
+            (0, n) if n > most => Some(("UCS-2LE", 0)),
+            (n, 0) if n > most => Some(("UCS-2BE", 0)),
+            _ => None,
         }
-    }
+    })
 }
 
 /// Text, and how many bytes each of its UTF-16 units takes in the file (`0` to `4`; of a
@@ -187,15 +182,7 @@ pub(super) fn read(bytes: &[u8], args: &Value) -> Value {
                 measured.text
             }
         },
-        Encoding::Utf16 { high_first } => {
-            let unit = if high_first {
-                u16::from_be_bytes
-            } else {
-                u16::from_le_bytes
-            };
-            let units = rest.as_chunks::<2>().0.iter().map(|b| unit(*b));
-            String::from_utf16_lossy(&units.collect::<Vec<_>>())
-        }
+        Encoding::Utf16 { high_first } => bae_model::encoding::utf16(rest, high_first),
         #[cfg(any(windows, target_os = "macos"))]
         Encoding::Page(page) if rest.is_ascii() => bae_platform::code_page::decode(page, rest)
             .unwrap_or_else(|_| String::from_utf8_lossy(rest).into_owned()),

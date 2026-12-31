@@ -211,7 +211,7 @@ pub(crate) fn relink(
                 // Reuse even a failed read instead of touching the disk again.
                 let text = tables.entry(file.original.clone()).or_insert_with(|| {
                     std::fs::read(&file.original)
-                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                        .map(bae_model::data::decode_csv)
                         .map_err(|error| error.to_string())
                 });
                 match text {
