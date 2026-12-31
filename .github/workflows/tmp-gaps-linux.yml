@@ -24,7 +24,7 @@ jobs:
           rustup toolchain install || rustup show
           sudo apt-get update -q
           sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation fonts-liberation2 mesa-vulkan-drivers >/dev/null
-      - name: Check focused footage and menu regressions
+      - name: Check encrypted transport, folder access, wire sizes and Docker health
         run: |
           set -o pipefail
           out="$RUNNER_TEMP/results"
@@ -44,6 +44,14 @@ jobs:
             grep -q 'test result: FAILED' "$out/$name.log" || failures=1
           }
           cargo fmt --all -- --check 2>&1 |tee "$out/format.log"|tail -30 || failures=1
+          git switch --detach af8e457a29e
+          old old-private -p bae-hub --test private -- the_hub_protects
+          grep -q 'token printed' "$out/old-private.log" || failures=1
+          cargo build --locked --release -p bae-hub 2>&1 | tee "$out/base.log" | tail -10 || failures=1
+          stat -c '%s' target/release/bae-hub | tee -a "$out/base.log"
+          git switch --detach "$GITHUB_SHA"
+          check private -p bae-hub --test private -- the_hub_protects encrypted_routing || failures=1
+          check service -p bae-hub --test hub -- http_endpoints_and_tokens clients_converge_and_the_hub_keeps_the_project read_only_clients_see_but_cannot_edit || failures=1
           check folder -p bae-sync --features hub --test connection -- a_folder_we_cannot_write_is_joined_read_only a_lock_file_we_cannot_open_joins_read_only a_document_the_folder_does_not_write_is_reported || failures=1
           check wire -p bae-sync --features hub --test hub -- one_parameter_across_loopback || failures=1
           if sudo tc qdisc add dev lo root netem delay 100ms rate 10mbit loss 2%; then
@@ -54,8 +62,17 @@ jobs:
           else
             echo 'netem unavailable' > "$out/slow.log"
           fi
-          cargo build --locked --release -p bae-hub 2>&1 | tee "$out/base.log" | tail -10 || failures=1
-          stat -c '%s' target/release/bae-hub | tee -a "$out/base.log"
+          cargo build --locked --release -p bae-hub 2>&1 | tee "$out/tls.log" | tail -10 || failures=1
+          stat -c '%s' target/release/bae-hub | tee -a "$out/tls.log"
+          cargo clippy --locked -p bae-hub -p bae-sync -p xtask --all-targets -- -D warnings 2>&1 |tee "$out/lint.log"|tail -40 || failures=1
+          docker build --progress plain -f deploy/docker/Dockerfile -t bae-lab . 2>&1 |tee "$out/docker.log"|tail -20 || failures=1
+          if docker run --detach --name local-hub bae-lab; then
+            sleep 2
+            docker exec local-hub /bae-hub healthcheck || failures=1
+            docker stop local-hub
+          else
+            failures=1
+          fi
           exit "$failures"
       - uses: actions/upload-artifact@v4
         if: always()
