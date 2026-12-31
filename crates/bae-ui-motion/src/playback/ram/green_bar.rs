@@ -7,7 +7,7 @@ use crate::session::SharedSession;
 
 fn bar(p: &mut PlaybackPreview, session: &SharedSession) -> Vec<i64> {
     let target = Some([session.lock().preview_options().resolution.unwrap_or(1); 2]);
-    p.publish_at(session, RATE, target);
+    p.publish_at(session, RATE, target, None);
     let s = session.lock();
     let (path, _, _) = s.cached_preview.as_ref().unwrap();
     let spans = s.preview_marks(path);
@@ -22,7 +22,7 @@ fn no_green_from_another_resolution() {
     let Some(mut p) = parked(3, [10]) else { return };
     let session = SharedSession::default();
     assert_eq!(bar(&mut p, &session), [10]);
-    p.publish_at(&session, RATE, Some([2; 2]));
+    p.publish_at(&session, RATE, Some([2; 2]), None);
     assert!(session.lock().cached_preview.as_ref().unwrap().2.is_empty());
     session.lock().preview.profiles[0].resolution = Some(4);
     assert!(bar(&mut p, &session).is_empty());

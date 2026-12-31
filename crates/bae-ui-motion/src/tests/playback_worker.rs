@@ -634,7 +634,7 @@ fn cache_before_playback_renders_the_skipped_range_from_current_time() {
     let limited = worker.fill_cache(&mut longer, rate, u64::MAX).unwrap();
     assert_eq!(limited.reason, crate::session::CacheEnd::Capacity);
     assert_eq!((limited.retained, limited.requested), (4, 8));
-    worker.publish_at(&h.session(), rate, None);
+    worker.publish_at(&h.session(), rate, None, None);
     let session = h.session();
     let s = session.lock();
     let (_, _, ranges) = s.cached_preview.as_ref().unwrap();

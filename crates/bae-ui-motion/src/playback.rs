@@ -1332,15 +1332,17 @@ impl PlaybackPreview {
         session: &crate::session::SharedSession,
         rate: FrameRate,
         target: Option<[u32; 2]>,
+        plan: Option<idle::Plan>,
     ) {
-        let state = self.shared.state.lock().unwrap();
-        let cache = &state.cache;
-        // A stopped viewer supplies the next playback resolution. During
-        // playback use the actual scene and never carry over pending marks.
-        let stamp = (cache.revision, target, rate);
-        if self.ranges_of == Some(stamp) {
+        // Read the revision under the lock already taken for the idle plan.
+        let revision = self.prefetch(plan);
+        if self.ranges_of == Some((revision, target, rate)) {
             return;
         }
+        let state = self.shared.state.lock().unwrap();
+        let cache = &state.cache;
+        // A completion may have arrived after prefetch. Stamp the actual snapshot.
+        let stamp = (cache.revision, target, rate);
         let Some(scene) = &cache.scene else { return };
         let resolution = target.unwrap_or(scene.resolution);
         let view = SceneKey {
@@ -1386,7 +1388,7 @@ impl PlaybackPreview {
     }
 
     /// Changes the idle range and order, or pauses speculative rendering.
-    pub(super) fn prefetch(&self, plan: Option<idle::Plan>) {
+    fn prefetch(&self, plan: Option<idle::Plan>) -> u64 {
         let mut state = self.shared.state.lock().unwrap();
         if let Some(d) = state.demand.as_mut() {
             let changed = d.idle != plan;
@@ -1400,6 +1402,7 @@ impl PlaybackPreview {
                 self.shared.changed.notify_all();
             }
         }
+        state.cache.revision
     }
 
     /// Advance over completed frames and request at most one small batch.

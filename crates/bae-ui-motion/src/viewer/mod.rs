@@ -1977,7 +1977,7 @@ impl Panel for CompositionViewer {
                     .focused_panel
                     .is_some_and(|id| matches!(id.kind(), "footage" | "layer"));
                 // (Frames of the viewer's own size would not be played.)
-                if playback.is_none()
+                let plan = if playback.is_none()
                     && !plays_smaller
                     && !source_focused
                     && prefs.bool(bae_prefs::keys::CACHE_FRAMES_WHEN_IDLE)
@@ -2001,20 +2001,23 @@ impl Panel for CompositionViewer {
                         prefs.int("previews.idle_delay_before_caching") as u64,
                     );
                     let elapsed = now.duration_since(since);
-                    let plan = if !active && elapsed >= delay {
+                    if !active && elapsed >= delay {
                         crate::playback::idle::Plan::from_prefs(&prefs, &info, time)
                     } else {
                         ui.ctx()
                             .request_repaint_after(delay.saturating_sub(elapsed));
                         None
-                    };
-                    gpu.playback.prefetch(plan);
+                    }
                 } else {
                     self.idle = None;
-                    gpu.playback.prefetch(None);
-                }
-                gpu.playback
-                    .publish_at(&session, info.frame_rate, (!plays).then_some(play_at));
+                    None
+                };
+                gpu.playback.publish_at(
+                    &session,
+                    info.frame_rate,
+                    (!plays).then_some(play_at),
+                    plan,
+                );
             }
         }
         if self.gpu.is_none() && playback.as_ref().is_some_and(|pb| pb.caching.is_some()) {
