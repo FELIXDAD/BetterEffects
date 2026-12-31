@@ -889,9 +889,19 @@ impl Transport for HubTransport {
             self.failed = flushed.err();
         }
         loop {
+            let before = self.ws.get_ref().read;
             match self.ws.read() {
                 Ok(WsMessage::Binary(bytes)) => match Message::decode(&bytes) {
-                    Ok(m) => return Ok(Some(m)),
+                    Ok(m) => {
+                        if matches!(m, Message::Updates { .. }) {
+                            eprintln!(
+                                "incoming packet={} stream-read={}",
+                                bytes.len(),
+                                self.ws.get_ref().read - before
+                            );
+                        }
+                        return Ok(Some(m));
+                    }
                     // Newer message types and garbage are skipped.
                     Err(_) => continue,
                 },
