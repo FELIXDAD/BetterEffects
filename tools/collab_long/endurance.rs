@@ -735,6 +735,7 @@ fn first_join() {
     let mut quiet = None;
     let mut observed = 0;
     let mut next_check = Duration::ZERO;
+    let mut detail = 0;
     let mut probe_peak = Duration::ZERO;
     let mut ack_peak = Duration::ZERO;
     loop {
@@ -799,11 +800,12 @@ fn first_join() {
             }) {
                 continue;
             }
-            // Exercise the real departure receipt without tearing down the
-            // transports. Verify its contents on BOTH peers, not just enqueue.
+            // Expire the timer and use the normal nonblocking receipt path.
+            // A busy document retries on subsequent pumps.
             for (i, d) in r.docs.iter_mut().enumerate() {
                 let t = Instant::now();
-                d.record_readers(true, true);
+                d.sharing.as_mut().unwrap().receipt = None;
+                d.record_readers(true, false);
                 let dt = t.elapsed();
                 println!("RECEIPT artist{i} us={}", dt.as_micros());
                 ack_peak = ack_peak.max(dt);
@@ -819,31 +821,40 @@ fn first_join() {
         }
         let probe = Instant::now();
         let head = ProjectVersion::current(r.docs[0].stage());
-        let complete = r.docs.iter().all(|d| {
-            if !d.nothing_unconfirmed()
-                || (!hub()
-                    && !d
-                        .sharing()
-                        .unwrap()
-                        .connection()
-                        .unwrap()
-                        .folder_writes_finished())
-            {
-                return false;
-            }
+        let mut durable = true;
+        let mut complete = true;
+        for (i, d) in r.docs.iter().enumerate() {
             let readers = d.versions.lock().history.readers();
-            ["artist0", "artist1"].iter().all(|client| {
+            let acks = ["artist0", "artist1"].map(|client| {
                 readers
                     .iter()
-                    .any(|(id, _, at)| id.as_str() == *client && *at == head)
-            })
-        });
+                    .any(|(id, _, at)| id == client && *at == head)
+            });
+            let clean = d.nothing_unconfirmed();
+            let c = d.sharing().unwrap().connection().unwrap();
+            let idle = hub() || c.folder_writes_finished();
+            if elapsed.as_secs() >= detail {
+                println!(
+                    "ACK artist{i} readers={} acks={acks:?} clean={clean} idle={idle} online={} unsaved={}",
+                    readers.len(),
+                    c.is_online(),
+                    c.link_notes().not_written.len()
+                );
+            }
+            complete &= acks == [true, true];
+            durable &= clean && idle;
+        }
+        if elapsed.as_secs() >= detail {
+            detail = elapsed.as_secs() + 5;
+        }
         probe_peak = probe_peak.max(probe.elapsed());
         if !complete {
             quiet = None;
             continue;
         }
-        if quiet.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(3) {
+        // Presence can briefly enqueue a packet even after the writes are
+        // durable. Require a drained sample at the end of the stable interval.
+        if quiet.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(3) && durable {
             break;
         }
     }
