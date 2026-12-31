@@ -1911,6 +1911,8 @@ pub struct Alert {
     pub title: String,
     pub message: String,
     pub buttons: Vec<AlertButton>,
+    /// Let the save question cycle its focus ring without changing the default on macOS.
+    pub cycle_buttons: bool,
 }
 
 impl Alert {
@@ -1921,6 +1923,7 @@ impl Alert {
             title: "BAE".to_owned(),
             message: message.into(),
             buttons,
+            cycle_buttons: false,
         }
     }
 
@@ -1942,12 +1945,49 @@ impl Alert {
         order
     }
 
-    /// The button a key presses: Enter the default, Esc the cancel button, a
-    /// letter (alone, with Alt or with Cmd/Ctrl) its mnemonic.
-    fn pressed(&self, ctx: &egui::Context) -> Option<usize> {
+    /// Arrows and Tab follow the visible button order, wrapping at either end.
+    fn focus(&self, ctx: &egui::Context, id: Id) -> Option<usize> {
+        let default = self.buttons.iter().position(|b| b.default)?;
+        if !self.cycle_buttons {
+            return Some(default);
+        }
+        let current = ctx.data(|d| d.get_temp::<usize>(id)).unwrap_or(default);
+        let step = ctx.input_mut(|i| {
+            use egui::{Key, Modifiers};
+            if i.consume_key(Modifiers::NONE, Key::ArrowLeft)
+                || i.consume_key(Modifiers::SHIFT, Key::Tab)
+            {
+                -1
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowRight)
+                || i.consume_key(Modifiers::NONE, Key::Tab)
+            {
+                1
+            } else {
+                0
+            }
+        });
+        if step == 0 {
+            return Some(current);
+        }
+        let order = self.order();
+        let at = order.iter().position(|&n| n == current)?;
+        let next = order[(at as isize + step).rem_euclid(order.len() as isize) as usize];
+        ctx.data_mut(|d| d.insert_temp(id, next));
+        Some(next)
+    }
+
+    fn pressed(&self, ctx: &egui::Context, focus: Option<usize>) -> Option<usize> {
         ctx.input_mut(|i| {
+            if self.cycle_buttons && i.consume_key(egui::Modifiers::NONE, egui::Key::Space) {
+                return focus;
+            }
             if i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
-                return self.buttons.iter().position(|b| b.default);
+                // In AE on Mac, Return still saves even when the ring is on Don't Save.
+                return if cfg!(target_os = "macos") {
+                    self.buttons.iter().position(|b| b.default)
+                } else {
+                    focus
+                };
             }
             if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
                 return self.buttons.iter().position(|b| b.cancel);
@@ -2001,7 +2041,9 @@ pub fn alert_with_details(
     details: impl FnOnce(&mut Ui),
 ) -> Option<usize> {
     block_background(ctx, id);
-    let mut chosen = alert.pressed(ctx);
+    let focus_id = id.with("alert-focus");
+    let focus = alert.focus(ctx, focus_id);
+    let mut chosen = alert.pressed(ctx, focus);
     let frame = egui::Frame::window(&ctx.global_style())
         .fill(DIALOG_BG)
         .stroke(Stroke::new(1.0, color::DIVIDER))
@@ -2105,7 +2147,7 @@ pub fn alert_with_details(
                     // Right to left: the last button of the platform order first.
                     for n in alert.order().into_iter().rev() {
                         let b = &alert.buttons[n];
-                        if alert_button(ui, &alert_label(b), b.default).clicked() {
+                        if alert_button(ui, &alert_label(b), focus == Some(n)).clicked() {
                             chosen = Some(n);
                         }
                     }
@@ -2119,6 +2161,9 @@ pub fn alert_with_details(
         ctx.move_to_top(blocker_layer(id));
         ctx.move_to_top(layer);
         ctx.set_sublayer(blocker_layer(id), layer);
+    }
+    if chosen.is_some() && alert.cycle_buttons {
+        ctx.data_mut(|d| d.remove::<usize>(focus_id));
     }
     chosen
 }
@@ -2182,7 +2227,7 @@ mod alert_tests {
     use super::*;
 
     fn save_alert() -> Alert {
-        Alert::new(
+        let mut alert = Alert::new(
             AlertKind::Warning,
             "Save changes to “Untitled” before closing?",
             vec![
@@ -2190,7 +2235,9 @@ mod alert_tests {
                 AlertButton::new("Don't Save").key('D'),
                 AlertButton::new("Cancel").cancel(),
             ],
-        )
+        );
+        alert.cycle_buttons = true;
+        alert
     }
 
     fn run(events: Vec<egui::Event>, alert: &Alert) -> Option<usize> {
