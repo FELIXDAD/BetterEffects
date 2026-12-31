@@ -418,7 +418,7 @@ pub struct SyncSession {
     /// Flow control stopped before this document: the next send starts here.
     next_doc: Option<DocKey>,
     /// Unsent ranges paused by flow control. No document or payload is retained.
-    batches: BTreeMap<DocKey, Batches>,
+    batches: rustc_hash::FxHashMap<DocKey, Batches>,
     exporter: crate::exporter::Exporter,
     /// Snapshot requests taken off the transport and not answered yet
     /// ([`SessionConfig::max_snapshots_per_pump`]), oldest first, each
@@ -501,7 +501,7 @@ impl SyncSession {
             last_send: None,
             announced: BTreeSet::new(),
             next_doc: None,
-            batches: BTreeMap::new(),
+            batches: Default::default(),
             exporter: crate::exporter::Exporter::default(),
             snapshot_requests: VecDeque::new(),
             too_large: BTreeMap::new(),

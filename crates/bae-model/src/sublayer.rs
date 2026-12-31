@@ -735,6 +735,13 @@ impl Sublayer {
         }
     }
 
+    /// Encode a checkpoint field exactly like a stored attribute. Share the
+    /// model's value encoder across all callers, including the archive.
+    #[inline(never)]
+    pub fn stored_value(value: &Value) -> String {
+        to_json(value)
+    }
+
     /// Loro normally treats a snapshot imported into a nonempty document as
     /// updates. Below its shallow floor those updates are missing dependencies.
     /// Install a fresh, verified baseline only if it includes every local op.
@@ -762,13 +769,16 @@ impl Sublayer {
     }
 
     fn check_replacement(doc: &LoroDoc, have: &VersionVector, end: &VersionVector) -> Result<()> {
-        if !end.includes_vv(have)
-            || doc.is_detached()
-            || doc
-                .inner()
-                .export_pending_updates()
-                .map_err(|e| ModelError::Storage(e.to_string()))?
-                .is_some()
+        if !end.includes_vv(have) || doc.is_detached() {
+            return Err(ModelError::OfflineHistory);
+        }
+        // The empty detailed batch reads parked ranges without applying or
+        // committing anything. Like export_pending_updates, ignore ranges
+        // already covered by the log. No sorting or encoding of their data.
+        if let Some(pending) = doc.import_batch_detailed(&[])?.status.pending
+            && pending
+                .iter()
+                .any(|(peer, &(_, end))| end > have.get(peer).copied().unwrap_or(0))
         {
             return Err(ModelError::OfflineHistory);
         }

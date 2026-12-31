@@ -15,6 +15,13 @@ const MODERN: &str = "edit-modern";
 const KEEP: &str = "keep-original";
 const RELEASED: &str = "edit-released";
 
+fn receipt(value: Option<ValueOrContainer>) -> Option<ProjectVersion> {
+    let ValueOrContainer::Value(LoroValue::String(raw)) = value? else {
+        return None;
+    };
+    ProjectVersion::from_json(&serde_json::from_str::<VersionJson>(&raw).ok()?).ok()
+}
+
 /// How much individual editing history the project keeps between checkpoints.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HistoryRetention {
@@ -177,12 +184,7 @@ impl History {
         )
     }
     pub(super) fn released_at(&self, id: &str) -> Option<ProjectVersion> {
-        let ValueOrContainer::Value(LoroValue::String(raw)) =
-            self.doc().get_map(RELEASED).get(id)?
-        else {
-            return None;
-        };
-        ProjectVersion::from_json(&serde_json::from_str::<VersionJson>(&raw).ok()?).ok()
+        receipt(self.doc().get_map(RELEASED).get(id))
     }
     pub fn released(&self, id: &str) -> bool {
         self.doc().get_map(RELEASED).get(id).is_some()
@@ -225,9 +227,7 @@ impl History {
         }
         // Reconnecting alone does not mean the editor received the
         // missing edits. Keep their release until they cross that revision.
-        if let Some(ValueOrContainer::Value(LoroValue::String(raw))) = release.get(key)
-            && let Ok(json) = serde_json::from_str::<VersionJson>(&raw)
-            && let Ok(at) = ProjectVersion::from_json(&json)
+        if let Some(at) = receipt(release.get(key))
             && version.includes(&at)
         {
             release.delete(key)?;
@@ -247,15 +247,7 @@ impl History {
             if release.get(id).is_some() {
                 continue;
             }
-            let version = match ack.get(id) {
-                Some(ValueOrContainer::Value(LoroValue::String(s))) => {
-                    serde_json::from_str::<VersionJson>(&s)
-                        .ok()
-                        .and_then(|v| ProjectVersion::from_json(&v).ok())
-                        .unwrap_or_default()
-                }
-                _ => ProjectVersion::default(),
-            };
+            let version = receipt(ack.get(id)).unwrap_or_default();
             let name = match display {
                 LoroValue::String(s) if !s.is_empty() => s.to_string(),
                 _ => id.to_string(),

@@ -3,12 +3,13 @@
 //! scratch document is edited, never the active stage or a synchronized log.
 use crate::SyncError;
 use bae_model::{
-    Sublayer, SublayerId, Value,
+    ColdSort as _, Sublayer, SublayerId, Value,
     loro::{ExportMode, LoroDoc, TreeID, VersionVector},
     project::ProjectDocs,
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
@@ -31,8 +32,19 @@ fn digest(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 fn name(id: &SublayerId, vv: &VersionVector) -> String {
-    let peers: BTreeMap<_, _> = vv.iter().collect();
-    let hash = digest(&serde_json::to_vec(&(id, peers)).expect("version"));
+    // The digest includes the JSON object in numeric peer order. Sort the
+    // references directly instead of building a tree just to iterate it.
+    struct Peers<'a>(&'a VersionVector);
+    impl Serialize for Peers<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut peers: Vec<_> = self.0.iter().collect();
+            if peers.len() > 1 {
+                peers.cold_sort();
+            }
+            serializer.collect_map(peers)
+        }
+    }
+    let hash = digest(&serde_json::to_vec(&(id, Peers(vv))).expect("version"));
     format!("checkpoints/nodes/{hash}")
 }
 
@@ -73,9 +85,7 @@ fn state(doc: &LoroDoc, field: &Field, raw: Option<Vec<u8>>) -> Result<(), SyncE
         .ensure_mergeable_map(&field.attr)?;
     let json = match raw {
         None => String::new(),
-        Some(bytes) if field.binary => {
-            serde_json::to_string(&Value::Bytes(bytes.into())).expect("bytes")
-        }
+        Some(bytes) if field.binary => Sublayer::stored_value(&Value::Bytes(bytes.into())),
         Some(bytes) => String::from_utf8(bytes)
             .map_err(|_| SyncError::Crdt("invalid checkpoint data".into()))?,
     };
@@ -117,7 +127,7 @@ pub(super) fn save(
             let (binary, parts) = match a.value.as_ref() {
                 Some(Value::Bytes(raw)) if raw.len() >= 16 * 1024 => (true, blocks(raw, out)),
                 Some(v @ Value::FloatList(values)) if values.len() >= 2048 => {
-                    (false, blocks(&serde_json::to_vec(v).expect("values"), out))
+                    (false, blocks(Sublayer::stored_value(v).as_bytes(), out))
                 }
                 _ => continue,
             };
@@ -142,7 +152,9 @@ pub(super) fn save(
         put(out, &scratch.export(ExportMode::state_only(None))?)
     };
     let entry = Entry { snapshot, states };
-    let check = inflate(id, &entry, |k| out.get(k).cloned())?;
+    let check = inflate(id, &entry, &mut |k| {
+        out.get(k).map(|v| Cow::Borrowed(v.as_slice()))
+    })?;
     if check.doc().get_deep_value() != layer.doc().get_deep_value() {
         return Err(SyncError::VersionNotAvailable(id.clone()));
     }
@@ -150,10 +162,13 @@ pub(super) fn save(
     Ok(())
 }
 
-fn inflate(
+// Verification borrows blocks from the pending pack. Restoration owns the
+// bytes read from disk. Both must apply the same checks to every block.
+#[inline(never)]
+fn inflate<'a>(
     id: &SublayerId,
     entry: &Entry,
-    mut get: impl FnMut(&str) -> Option<Vec<u8>>,
+    get: &mut dyn FnMut(&str) -> Option<Cow<'a, [u8]>>,
 ) -> Result<Sublayer, SyncError> {
     let missing = || SyncError::VersionNotAvailable(id.clone());
     let mut read = |hash: &str| {
@@ -170,6 +185,7 @@ fn inflate(
     }
     let doc = LoroDoc::new();
     doc.import(&bytes)?;
+    drop(bytes);
     for field in &entry.states {
         let mut raw = Vec::new();
         for part in &field.parts {
@@ -178,7 +194,7 @@ fn inflate(
                 return Err(missing());
             }
             raw.try_reserve(block.len()).map_err(|_| missing())?;
-            raw.extend(block);
+            raw.extend_from_slice(&block);
         }
         state(&doc, field, Some(raw))?;
     }
@@ -247,12 +263,39 @@ pub(super) fn read(
         .flatten()
         .ok_or_else(missing)?;
     let entry = serde_json::from_slice(&bytes).map_err(|_| missing())?;
-    inflate(id, &entry, |k| docs.read(k).ok().flatten())
+    inflate(id, &entry, &mut |k| {
+        docs.read(k).ok().flatten().map(Cow::Owned)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn archived_values_use_the_existing_json_bytes() {
+        for value in [
+            Value::Bytes((0..=255).cycle().take(16384).collect::<Vec<u8>>().into()),
+            Value::FloatList(vec![0.0, -0.0, 0.1, f64::MIN_POSITIVE, f64::MAX]),
+        ] {
+            assert_eq!(
+                Sublayer::stored_value(&value).as_bytes(),
+                serde_json::to_vec(&value).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn existing_checkpoint_names_keep_numeric_peer_order() {
+        let id = SublayerId::root();
+        let mut vv = VersionVector::new();
+        for (counter, peer) in (1..).zip([10, 2, u64::MAX, 1, 0, 100]) {
+            vv.insert(peer, counter);
+            let peers: BTreeMap<_, _> = vv.iter().collect();
+            let old = digest(&serde_json::to_vec(&(&id, peers)).unwrap());
+            assert_eq!(name(&id, &vv), format!("checkpoints/nodes/{old}"));
+        }
+    }
+
     #[test]
     fn small_edits_to_large_states_share_unchanged_bytes() {
         let mut n = 197u64;

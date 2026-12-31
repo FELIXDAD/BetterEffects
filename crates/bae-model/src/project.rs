@@ -56,7 +56,7 @@ pub use compact::HistoryRewrite;
 mod contents;
 mod tail;
 
-pub use container::{CopyProgress, ProjectDocs, file_id, project_zip, tidy};
+pub use container::{CopyProgress, ProjectDocs, file_id, project_entry, project_zip, tidy};
 use contents::Origin;
 pub use contents::{
     ProjectContents, Saved, SideDocs, SideFolder, Upgrade, WriteJob, files_not_in, write_side_docs,
