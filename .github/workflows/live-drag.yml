@@ -1,0 +1,63 @@
+name: Live drag viewer and timeline
+on:
+  push:
+    branches: ['tmp/feedback-live-linux*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+
+      - name: Before
+        run: |
+          set -euxo pipefail
+          mkdir report
+          git restore --source=d377450e27f -- crates/bae-ui-motion/src crates/bae-anim/src
+          status=0
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- live_update_ --test-threads=1 >report/before.txt 2>&1 || status=$?
+          tail -50 report/before.txt
+          test "$status" = 101
+          grep -q 'the viewer kept its cached picture' report/before.txt
+          grep -q 'before release, edge' report/before.txt
+          grep -q 'live disabled, graph' report/before.txt
+      - name: After
+        if: always() && !cancelled()
+        run: |
+          set -euxo pipefail
+          git restore -- crates/bae-ui-motion/src crates/bae-anim/src
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- live_update_ timeline::tests::layer_bars timeline::tests::graph viewer::tests::continuity --test-threads=1 |& tee report/after.txt
+          cargo test --locked -p bae-anim --lib |& tee report/eval.txt
+      - name: Clippy
+        if: always() && !cancelled()
+        run: |
+          git restore -- crates/bae-ui-motion/src crates/bae-anim/src
+          cargo clippy --locked -p bae-ui-motion -p bae-anim --tests --lib --features bae-gpu/vulkan --no-deps -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-drag
+          path: report
+          retention-days: 2
