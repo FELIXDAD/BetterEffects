@@ -1,6 +1,7 @@
 //! An analysis owns one tracker, instance and tracking context. Entry points
 //! stay in their library's process. Only names are sent to the editor.
 use after_effects_sys as ae;
+use bae_aex_host::ipc::{Depth, Reply, TrackFrame};
 use bae_aex_host::stay::Tracker;
 use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
@@ -153,16 +154,21 @@ pub fn close() -> Result<(), String> {
     result
 }
 
-fn write<T: Copy + Default>(out: *mut T, value: Option<T>) -> E {
+fn write<T: Copy>(out: *mut T, value: Option<T>) -> E {
     if out.is_null() {
         return bad();
     }
     // SAFETY: tracker callbacks accept a single C output, which may be
     // unaligned within the plug-in's packed structure.
     unsafe {
-        out.write_unaligned(value.unwrap_or_default());
+        if let Some(value) = value {
+            out.write_unaligned(value);
+            ok()
+        } else {
+            out.write_bytes(0, 1);
+            bad()
+        }
     }
-    if value.is_some() { ok() } else { bad() }
 }
 
 macro_rules! query {
@@ -202,3 +208,225 @@ pub(super) static UTILITY: ae::AEGP_TrackerUtilitySuite1 = ae::AEGP_TrackerUtili
     AEGP_GetInstanceData: Some(instance_data),
     AEGP_GetTrackData: Some(track_data),
 };
+
+struct Frame {
+    context: Context,
+    frame: TrackFrame,
+    pictures: Vec<ae::PF_LayerDef>,
+    confidence: Vec<f32>,
+    features: Vec<Option<(ae::PF_LayerDef, Vec<u8>)>>,
+}
+
+type Rect = ae::A_FloatRect;
+type World = ae::AEGP_WorldH;
+fn during<T>(c: Context, f: impl FnOnce(&mut Frame) -> Option<T>) -> Option<T> {
+    FRAME.with_borrow_mut(|state| f(state.as_mut().filter(|s| s.context == c)?))
+}
+
+unsafe extern "C" fn count(c: Context, out: *mut i32) -> E {
+    write(out, during(c, |s| Some(s.frame.points.len() as i32)))
+}
+unsafe extern "C" fn dimensions(c: Context, w: *mut i32, h: *mut i32) -> E {
+    let size = during(c, |s| Some(s.frame.pictures[s.frame.current]));
+    let x = write(w, size.map(|[x, _]| x as i32));
+    let y = write(h, size.map(|[_, y]| y as i32));
+    if x != 0 { x } else { y }
+}
+unsafe extern "C" fn enabled(c: Context, i: i32, out: *mut ae::A_Boolean) -> E {
+    write(
+        out,
+        during(c, |s| {
+            Some(u8::from(s.frame.points.get(i as usize)?.enabled))
+        }),
+    )
+}
+unsafe extern "C" fn region<const SEARCH: bool>(c: Context, i: i32, out: *mut Rect) -> E {
+    write(
+        out,
+        during(c, |s| {
+            let p = s.frame.points.get(i as usize)?;
+            let [left, top, right, bottom] = if SEARCH { p.search } else { p.feature };
+            Some(Rect {
+                left,
+                top,
+                right,
+                bottom,
+            })
+        }),
+    )
+}
+unsafe extern "C" fn picture(c: Context, out: *mut World) -> E {
+    write(
+        out,
+        during(c, |s| {
+            Some(ptr::from_mut(&mut s.pictures[s.frame.current]).cast())
+        }),
+    )
+}
+unsafe extern "C" fn reference(c: Context, i: i32, out: *mut World) -> E {
+    write(
+        out,
+        during(c, |s| {
+            let (layer, _) = s.features.get_mut(i as usize)?.as_mut()?;
+            Some(ptr::from_mut(layer).cast())
+        }),
+    )
+}
+unsafe extern "C" fn located(c: Context, i: i32, r: *const Rect) -> E {
+    if r.is_null() {
+        return bad();
+    }
+    // SAFETY: the plug-in supplies one rectangle for this call.
+    let r = unsafe { r.read_unaligned() };
+    let rect = [r.left, r.top, r.right, r.bottom];
+    if !rect.iter().all(|v| (*v as f32).is_finite()) || r.left >= r.right || r.top >= r.bottom {
+        return bad();
+    }
+    during(c, |s| {
+        let p = s.frame.points.get_mut(i as usize)?;
+        if !p.enabled {
+            return None;
+        }
+        p.feature = rect;
+        Some(ok())
+    })
+    .unwrap_or_else(bad)
+}
+unsafe extern "C" fn accuracy(c: Context, i: i32, score: f64) -> E {
+    if !(0.0..=1.0).contains(&score) {
+        return bad();
+    }
+    during(c, |s| {
+        if !s.frame.points.get(i as usize)?.enabled {
+            return None;
+        }
+        s.confidence[i as usize] = score as f32;
+        Some(ok())
+    })
+    .unwrap_or_else(bad)
+}
+
+pub(super) static SUITE: ae::AEGP_TrackerSuite1 = ae::AEGP_TrackerSuite1 {
+    AEGP_GetNumFeatures: Some(count),
+    AEGP_GetFeatureRegionByIndex: Some(region::<false>),
+    AEGP_GetSearchRegionByIndex: Some(region::<true>),
+    AEGP_GetFeatureWorldByIndex: Some(reference),
+    AEGP_GetFrameWorld: Some(picture),
+    AEGP_GetTrackerSourceDimensions: Some(dimensions),
+    AEGP_SetFeatureRegionByIndex: Some(located),
+    AEGP_SetAccuracyByIndex: Some(accuracy),
+    AEGP_ShouldTrackFeature: Some(enabled),
+};
+
+thread_local! {
+    static FRAME:RefCell<Option<Frame>>=const { RefCell::new(None) };
+}
+
+/// Pictures and all world handles are borrowed only during this callback.
+pub fn track(frame: TrackFrame, memory: &mut [u8]) -> Reply {
+    let Some(mut s) = ACTIVE.get() else {
+        return Reply::Failed("no active tracker".into());
+    };
+    let Some(ranges) = frame
+        .layout()
+        .filter(|r| r.last().is_some_and(|p| p.end <= memory.len()))
+    else {
+        return Reply::Failed("invalid tracker pictures".into());
+    };
+    // AE lends the reference patch, not the entire reference picture.
+    // Own each patch for this call so edge pixels have a complete last row
+    // and changing the feature rectangle does not invalidate a borrowed world.
+    let mut features = Vec::with_capacity(frame.points.len());
+    for point in &frame.points {
+        let [w, h] = frame.pictures[point.reference];
+        let [l, t, r, b] = point.feature;
+        let x = l.floor().clamp(0., w as f64) as usize;
+        let y = t.floor().clamp(0., h as f64) as usize;
+        let right = r.ceil().clamp(0., w as f64) as usize;
+        let bottom = b.ceil().clamp(0., h as f64) as usize;
+        if !point.enabled || right <= x || bottom <= y {
+            features.push(None);
+            continue;
+        }
+        let source = &memory[ranges[point.reference].clone()];
+        let width = right - x;
+        let height = bottom - y;
+        let mut pixels = Vec::new();
+        if pixels.try_reserve_exact(width * height * 4).is_err() {
+            return Reply::Failed("cannot allocate the feature patch".into());
+        }
+        for row in y..bottom {
+            let at = (row * w as usize + x) * 4;
+            pixels.extend_from_slice(&source[at..at + width * 4]);
+        }
+        let layer = crate::host::World {
+            width: width as u32,
+            height: height as u32,
+            depth: Depth::Eight,
+            origin: [0; 2],
+            pixels: &mut pixels,
+        }
+        .layer();
+        features.push(Some((layer, pixels)));
+    }
+    let mut pictures = Vec::with_capacity(ranges.len());
+    let mut rest = memory;
+    let mut at = 0;
+    for (range, &[width, height]) in ranges.into_iter().zip(&frame.pictures) {
+        let (pixels, tail) = rest[range.start - at..].split_at_mut(range.len());
+        pictures.push(
+            crate::host::World {
+                width,
+                height,
+                depth: Depth::Eight,
+                origin: [0, 0],
+                pixels,
+            }
+            .layer(),
+        );
+        rest = tail;
+        at = range.end;
+    }
+    let confidence = vec![0.; frame.points.len()];
+    FRAME.set(Some(Frame {
+        context: s.context,
+        frame,
+        pictures,
+        confidence,
+        features,
+    }));
+    let _doing = crate::crash::doing("tracker analysis");
+    // SAFETY: all pictures stay mapped until FRAME is taken back below.
+    // Prepare may already query the first picture and its regions.
+    let result = unsafe {
+        (|| {
+            if s.stage == 2 {
+                if let Some(prepare) = s.hooks.track_prepare_func {
+                    check("prepare", prepare(s.context, &mut s.track_data))?;
+                }
+                s.stage = 3;
+                ACTIVE.set(Some(s));
+            }
+            check("analysis", s.hooks.track_func.unwrap()(s.context))
+        })()
+    };
+    let state = FRAME.take().unwrap();
+    if crate::interrupt::abort() != 0 {
+        return Reply::Cancelled;
+    }
+    if let Err(e) = result {
+        return Reply::Failed(e);
+    }
+    Reply::Tracked(
+        state
+            .frame
+            .points
+            .iter()
+            .zip(state.confidence)
+            .map(|(p, score)| {
+                let [l, t, r, b] = p.feature;
+                [((l + r) * 0.5) as f32, ((t + b) * 0.5) as f32, score]
+            })
+            .collect(),
+    )
+}

@@ -902,6 +902,23 @@ impl State {
                 Ok(()) => Reply::Done,
                 Err(e) => Reply::Failed(e),
             },
+            Request::Track { frame, shm } => {
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(memory) => self.shm = Some(memory),
+                        Err(e) => {
+                            return Reply::Failed(format!("cannot map tracker pictures: {e}"));
+                        }
+                    }
+                }
+                let Some((flag, memory)) = self.shm.as_mut().and_then(|m| m.split_last_mut())
+                else {
+                    return Reply::Failed("no tracker pictures".into());
+                };
+                bae_aex_runner::interrupt::during(Some(flag), || {
+                    bae_aex_runner::tracker::track(frame, memory)
+                })
+            }
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),
