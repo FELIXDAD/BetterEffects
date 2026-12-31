@@ -5,7 +5,8 @@ use egui_kittest::kittest::Queryable as _;
 #[test]
 fn number_keys_switch_between_camera_tools_and_composition_markers() {
     let mut h = gui();
-    new_comp(&mut h);
+    super::tools::with_3d_solid(&mut h);
+    key(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::A);
     let comp = h.state().active_comp().unwrap();
     let info = query::comp_info(h.state().stage(), &comp).unwrap();
     let tools = h
