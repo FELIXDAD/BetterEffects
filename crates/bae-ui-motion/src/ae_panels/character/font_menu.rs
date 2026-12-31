@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
 
 mod picker;
 mod search;
-pub(crate) use picker::family_field;
+pub(crate) use picker::{family_field, preview_active, preview_face};
 
 /// A sample's width over its height.
 const ASPECT: f32 = 72.0 / 42.0;
