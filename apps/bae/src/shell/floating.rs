@@ -397,7 +397,9 @@ impl Floats {
                     f.window.request_redraw();
                     self.windows.insert(id, f);
                 }
-                Err(error) => tracing::error!("cannot open a floating panel window: {error:#}"),
+                Err(error) => {
+                    tracing::error!(?id, "cannot open a floating panel window: {error:#}")
+                }
             }
         }
         self.set_above(new.active);
