@@ -230,6 +230,33 @@ fn animate_text_adds_an_animator_that_the_timeline_shows() {
         !got.iter().any(|g| g == "Fill Color"),
         "only what was added"
     );
+    // A selector saved on its own must not be lost on the way back.
+    let animator = bae_motion::text_animators::animators_of(&h.stage, &text)[0].clone();
+    let selector = bae_motion::text_animators::selectors_of(&h.stage, &animator)[0].clone();
+    for prim in [&animator, &selector] {
+        let part = crate::presets::save::Part::Group(crate::session::group_id(prim).unwrap());
+        let grab = crate::presets::save::dropped(&h.stage, &h.session(), &[part]).unwrap();
+        let write =
+            bae_motion::preset_save::to_write(&h.stage, &grab.layer, &grab.selected).unwrap();
+        let file = bae_interop_ae::aep::write_ffx(
+            &write.doc,
+            (write.comp.as_str(), write.layer.as_str()),
+            &write.parts,
+            &|_: &str| None,
+        )
+        .unwrap();
+        let preset = bae_motion::preset::read_preset(&file, &|_| None).unwrap();
+        let item = preset
+            .contents
+            .iter()
+            .find(|c| c.container == "animators")
+            .unwrap();
+        assert_eq!(item.tree.children.len(), 1, "{prim}");
+        if prim == &animator {
+            assert!(item.tree.spec.attrs.contains_key("animator:position"));
+        }
+    }
+
     // Add Text Selector adds to the animator something is selected in, else to one of its own
     // (AE); Remove All Text Animators acts on the selected text layer.
     let animators = |h: &H| bae_motion::text_animators::animators_of(&h.stage, &text);

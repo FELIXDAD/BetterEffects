@@ -4086,6 +4086,7 @@ fn what_is_selected_or_dragged_onto_the_panel_is_saved() {
         let cx = PanelContext::new(&id, "", &fx.stage, &fx.author, resources, &mut requests);
         crate::presets::save(&cx, &session);
         let request = asked.lock().unwrap().pop().expect("a file is asked for");
+        assert_eq!(request.file_name, "Untitled.ffx");
         let path = request.directory.unwrap().join(&request.file_name);
         crate::presets::read(&path).unwrap_or_else(|| panic!("{}", path.display()))
     };
@@ -4122,6 +4123,13 @@ fn what_is_selected_or_dragged_onto_the_panel_is_saved() {
     assert!(alone.properties.is_empty());
     let selected = drop_on_panel(&fx, Part::Property(rotation.0, rotation.1));
     assert_eq!((selected.effects.len(), selected.properties.len()), (1, 1));
+    index.scan();
+    let texts = drawn_texts(&fx, &mut panel);
+    assert!(texts.iter().any(|t| t == "Untitled"), "{texts:?}");
+    assert!(
+        index.saved_entry().is_none(),
+        "the panel consumed the requested reveal"
+    );
 }
 
 #[test]
