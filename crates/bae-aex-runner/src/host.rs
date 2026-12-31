@@ -226,7 +226,7 @@ fn registered(library: PathBuf) -> Result<PluginFile, Error> {
     let code = std::mem::ManuallyDrop::new(unsafe { open_library(&library) }?);
     let mut effects: Vec<PluginDescriptor> = Vec::new();
     let to = (&raw mut effects).cast();
-    let suites = (&raw const BASIC_SUITE).cast_mut();
+    let suites = suites();
     let (host, version) = (c"After Effects".as_ptr(), c"26.2".as_ptr());
     let [third, second, first] = binary::REGISTRATIONS;
     // SAFETY: the SDK's signatures of the functions (what the third says more comes last and
@@ -892,101 +892,101 @@ pub(crate) fn given(name: &[u8], version: i32) -> Option<*const c_void> {
         return None;
     }
     let found: Option<*const c_void> = match name {
-        n if n == ae::kSPBasicSuite => Some((&raw const BASIC_SUITE).cast()),
-        b"SP Suites Suite\0" => Some((&raw const crate::general::SUITES_SUITE).cast()),
-        n if n == ae::kPFHandleSuite => Some((&raw const HANDLE_SUITE).cast()),
+        n if n == ae::kSPBasicSuite => Some(suites().cast_const().cast()),
+        b"SP Suites Suite\0" => Some(padded_suite!(name, crate::general::SUITES_SUITE)),
+        n if n == ae::kPFHandleSuite => Some(padded_suite!(name, HANDLE_SUITE)),
         n if n == ae::kPFWorldSuite && version == ae::kPFWorldSuiteVersion1 as i32 => {
-            Some((&raw const WORLD_SUITE1).cast())
+            Some(padded_suite!(name, WORLD_SUITE1))
         }
         n if n == ae::kPFWorldSuite && version == ae::kPFWorldSuiteVersion2 as i32 => {
-            Some((&raw const WORLD_SUITE).cast())
+            Some(padded_suite!(name, WORLD_SUITE))
         }
         n if n == ae::kPFColorCallbacksSuite
             && version == ae::kPFColorCallbacksSuiteVersion1 as i32 =>
         {
-            Some((&raw const crate::color::COLOR_SUITE8).cast())
+            Some(padded_suite!(name, crate::color::COLOR_SUITE8))
         }
         n if n == ae::kPFColorCallbacks16Suite
             && version == ae::kPFColorCallbacks16SuiteVersion1 as i32 =>
         {
-            Some((&raw const crate::color::COLOR_SUITE16).cast())
+            Some(padded_suite!(name, crate::color::COLOR_SUITE16))
         }
         n if n == ae::kPFColorCallbacksFloatSuite
             && version == ae::kPFColorCallbacksFloatSuiteVersion1 as i32 =>
         {
-            Some((&raw const crate::color::COLOR_SUITE_FLOAT).cast())
+            Some(padded_suite!(name, crate::color::COLOR_SUITE_FLOAT))
         }
         n if n == ae::kPFPointParamSuite && version == ae::kPFPointParamSuiteVersion1 as i32 => {
-            Some((&raw const crate::param_utils::POINT_PARAM_SUITE1).cast())
+            Some(padded_suite!(name, crate::param_utils::POINT_PARAM_SUITE1))
         }
         n if n == ae::kPFAngleParamSuite && version == ae::kPFAngleParamSuiteVersion1 as i32 => {
-            Some((&raw const crate::param_utils::ANGLE_PARAM_SUITE1).cast())
+            Some(padded_suite!(name, crate::param_utils::ANGLE_PARAM_SUITE1))
         }
         n if n == ae::kPFAdvItemSuite && version == ae::kPFAdvItemSuiteVersion1 as i32 => {
-            Some((&raw const ADV_ITEM_SUITE1).cast())
+            Some(padded_suite!(name, ADV_ITEM_SUITE1))
         }
-        n if n == ae::kPFEffectUISuite => Some((&raw const EFFECT_UI_SUITE).cast()),
+        n if n == ae::kPFEffectUISuite => Some(padded_suite!(name, EFFECT_UI_SUITE)),
         n if n == ae::kPFPixelDataSuite && version == ae::kPFPixelDataSuiteVersion1 as i32 => {
-            Some((&raw const PIXEL_DATA_SUITE1).cast())
+            Some(padded_suite!(name, PIXEL_DATA_SUITE1))
         }
         n if n == ae::kPFPixelDataSuite && version == ae::kPFPixelDataSuiteVersion2 as i32 => {
-            Some((&raw const *PIXEL_DATA_SUITE2).cast())
+            Some(padded_suite!(name, *PIXEL_DATA_SUITE2))
         }
-        n if n == ae::kPFSampling8Suite => Some((&raw const SAMPLING8_SUITE).cast()),
-        n if n == ae::kPFSampling16Suite => Some((&raw const SAMPLING16_SUITE).cast()),
-        n if n == ae::kPFSamplingFloatSuite => Some((&raw const SAMPLING_FLOAT_SUITE).cast()),
-        n if n == ae::kPFWorldTransformSuite => Some((&raw const *WORLD_TRANSFORM_SUITE).cast()),
-        n if n == ae::kPFFillMatteSuite => Some((&raw const *FILL_MATTE_SUITE).cast()),
-        n if n == ae::kPFIterate8Suite => Some((&raw const *ITERATE8_SUITE).cast()),
-        n if n == ae::kPFIterate16Suite => Some((&raw const *ITERATE16_SUITE).cast()),
-        n if n == ae::kPFIterateFloatSuite => Some((&raw const *ITERATE_FLOAT_SUITE).cast()),
-        n if n == ae::kPFEffectSequenceDataSuite => Some((&raw const SEQUENCE_DATA_SUITE).cast()),
-        n if n == ae::kPFChannelSuite1 => Some((&raw const *CHANNEL_SUITE).cast()),
+        n if n == ae::kPFSampling8Suite => Some(padded_suite!(name, SAMPLING8_SUITE)),
+        n if n == ae::kPFSampling16Suite => Some(padded_suite!(name, SAMPLING16_SUITE)),
+        n if n == ae::kPFSamplingFloatSuite => Some(padded_suite!(name, SAMPLING_FLOAT_SUITE)),
+        n if n == ae::kPFWorldTransformSuite => Some(padded_suite!(name, *WORLD_TRANSFORM_SUITE)),
+        n if n == ae::kPFFillMatteSuite => Some(padded_suite!(name, *FILL_MATTE_SUITE)),
+        n if n == ae::kPFIterate8Suite => Some(padded_suite!(name, *ITERATE8_SUITE)),
+        n if n == ae::kPFIterate16Suite => Some(padded_suite!(name, *ITERATE16_SUITE)),
+        n if n == ae::kPFIterateFloatSuite => Some(padded_suite!(name, *ITERATE_FLOAT_SUITE)),
+        n if n == ae::kPFEffectSequenceDataSuite => Some(padded_suite!(name, SEQUENCE_DATA_SUITE)),
+        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, *CHANNEL_SUITE)),
         n if n == ae::kPFGPUDeviceSuite && version == ae::kPFGPUDeviceSuiteVersion1 as i32 => {
-            Some((&raw const crate::gpu::GPU_DEVICE_SUITE).cast())
+            Some(padded_suite!(name, crate::gpu::GPU_DEVICE_SUITE))
         }
         n if n == ae::kPFANSISuite && version == ae::kPFANSISuiteVersion1 as i32 => {
-            Some((&raw const ANSI_SUITE).cast())
+            Some(padded_suite!(name, ANSI_SUITE))
         }
-        n if n == ae::kPFANSISuite && version == 2 => Some((&raw const *ANSI_SUITE2).cast()),
+        n if n == ae::kPFANSISuite && version == 2 => Some(padded_suite!(name, *ANSI_SUITE2)),
         n if n == ae::kPFPathQuerySuite && version == ae::kPFPathQuerySuiteVersion1 as i32 => {
-            Some((&raw const crate::paths::PATH_QUERY_SUITE).cast())
+            Some(padded_suite!(name, crate::paths::PATH_QUERY_SUITE))
         }
         n if n == ae::kPFPathDataSuite && version == ae::kPFPathDataSuiteVersion1 as i32 => {
-            Some((&raw const crate::paths::PATH_DATA_SUITE).cast())
+            Some(padded_suite!(name, crate::paths::PATH_DATA_SUITE))
         }
         n if n == ae::kPF_MaskSuite && version == ae::kPF_MaskSuiteVersion1 as i32 => {
-            Some((&raw const crate::masking::MASK_SUITE).cast())
+            Some(padded_suite!(name, crate::masking::MASK_SUITE))
         }
         n if n == ae::kPFBatchSamplingSuite
             && version == ae::kPFBatchSamplingSuiteVersion1 as i32 =>
         {
-            Some((&raw const crate::paths::BATCH_SAMPLING_SUITE).cast())
+            Some(padded_suite!(name, crate::paths::BATCH_SAMPLING_SUITE))
         }
-        n if n == ae::kPFEffectCustomUISuite => Some((&raw const events::CUSTOM_UI_SUITE).cast()),
-        n if n == ae::kPFHelperSuite => Some((&raw const events::HELPER_SUITE).cast()),
-        n if n == ae::kPFHelperSuite2 => Some((&raw const events::HELPER_SUITE2).cast()),
+        n if n == ae::kPFEffectCustomUISuite => Some(padded_suite!(name, events::CUSTOM_UI_SUITE)),
+        n if n == ae::kPFHelperSuite => Some(padded_suite!(name, events::HELPER_SUITE)),
+        n if n == ae::kPFHelperSuite2 => Some(padded_suite!(name, events::HELPER_SUITE2)),
         n if n == ae::kPFEffectCustomUIOverlayThemeSuite => {
-            Some((&raw const crate::drawbot::OVERLAY_THEME_SUITE).cast())
+            Some(padded_suite!(name, crate::drawbot::OVERLAY_THEME_SUITE))
         }
-        n if n == ae::kDRAWBOT_DrawSuite => Some((&raw const crate::drawbot::DRAW_SUITE).cast()),
+        n if n == ae::kDRAWBOT_DrawSuite => Some(padded_suite!(name, crate::drawbot::DRAW_SUITE)),
         n if n == ae::kDRAWBOT_SupplierSuite => {
-            Some((&raw const crate::drawbot::SUPPLIER_SUITE).cast())
+            Some(padded_suite!(name, crate::drawbot::SUPPLIER_SUITE))
         }
         n if n == ae::kDRAWBOT_SurfaceSuite => {
-            Some((&raw const crate::drawbot::SURFACE_SUITE).cast())
+            Some(padded_suite!(name, crate::drawbot::SURFACE_SUITE))
         }
-        n if n == ae::kDRAWBOT_PathSuite => Some((&raw const crate::drawbot::PATH_SUITE).cast()),
-        n if n == ae::kDRAWBOT_PenSuite => Some((&raw const crate::drawbot::PEN_SUITE).cast()),
-        n if n == ae::kDRAWBOT_ImageSuite => Some((&raw const crate::drawbot::IMAGE_SUITE).cast()),
+        n if n == ae::kDRAWBOT_PathSuite => Some(padded_suite!(name, crate::drawbot::PATH_SUITE)),
+        n if n == ae::kDRAWBOT_PenSuite => Some(padded_suite!(name, crate::drawbot::PEN_SUITE)),
+        n if n == ae::kDRAWBOT_ImageSuite => Some(padded_suite!(name, crate::drawbot::IMAGE_SUITE)),
         n if n == ae::kPFParamUtilsSuite && version == ae::kPFParamUtilsSuiteVersion1 as i32 => {
-            Some((&raw const crate::param_utils::PARAM_UTILS_SUITE1).cast())
+            Some(padded_suite!(name, crate::param_utils::PARAM_UTILS_SUITE1))
         }
         n if n == ae::kPFParamUtilsSuite && version == ae::kPFParamUtilsSuiteVersion3 as i32 => {
-            Some((&raw const crate::param_utils::PARAM_UTILS_SUITE3).cast())
+            Some(padded_suite!(name, crate::param_utils::PARAM_UTILS_SUITE3))
         }
         n if n == ae::kPFColorParamSuite && version == ae::kPFColorParamSuiteVersion1 as i32 => {
-            Some((&raw const crate::param_utils::COLOR_PARAM_SUITE1).cast())
+            Some(padded_suite!(name, crate::param_utils::COLOR_PARAM_SUITE1))
         }
         _ => None,
     };
@@ -1083,7 +1083,9 @@ unsafe extern "C" {
 
 /// The basic suite, as plug-ins are handed it.
 pub(crate) fn suites() -> *mut ae::SPBasicSuite {
-    (&raw const BASIC_SUITE).cast_mut()
+    padded_suite!(ae::kSPBasicSuite, BASIC_SUITE)
+        .cast_mut()
+        .cast()
 }
 
 static BASIC_SUITE: ae::SPBasicSuite = ae::SPBasicSuite {
@@ -1213,7 +1215,7 @@ fn layer_in_data(in_data: &mut ae::PF_InData, when: &When, smart: bool, input: [
         false => ae::PF_Quality_HI as _,
     };
     if when.layer.draft && !crate::spy::on() {
-        in_data.utils = draft_callbacks();
+        in_data.utils = std::ptr::from_ref(draft_callbacks()).cast_mut().cast();
     }
     in_data.pixel_aspect_ratio = aspect_ratio(when.layer.pixel_aspect);
     in_data.time_step = at.step;
@@ -2332,9 +2334,9 @@ pub(crate) struct Handed {
     extra: ExtraRoom,
     pre_input: std::mem::MaybeUninit<ae::PF_PreRenderInput>,
     pre_output: std::mem::MaybeUninit<ae::PF_PreRenderOutput>,
-    pre_cb: std::mem::MaybeUninit<ae::PF_PreRenderCallbacks>,
+    pre_cb: crate::padding::Padded<std::mem::MaybeUninit<ae::PF_PreRenderCallbacks>>,
     smart_input: std::mem::MaybeUninit<ae::PF_SmartRenderInput>,
-    smart_cb: std::mem::MaybeUninit<ae::PF_SmartRenderCallbacks>,
+    smart_cb: crate::padding::Padded<std::mem::MaybeUninit<ae::PF_SmartRenderCallbacks>>,
 }
 
 /// Room for either extra.
@@ -2358,9 +2360,9 @@ impl Handed {
             extra: ExtraRoom([0; 64]),
             pre_input: std::mem::MaybeUninit::uninit(),
             pre_output: std::mem::MaybeUninit::uninit(),
-            pre_cb: std::mem::MaybeUninit::uninit(),
+            pre_cb: pad!(b"PF_PreRenderExtra.cb", std::mem::MaybeUninit::uninit()),
             smart_input: std::mem::MaybeUninit::uninit(),
-            smart_cb: std::mem::MaybeUninit::uninit(),
+            smart_cb: pad!(b"PF_SmartRenderExtra.cb", std::mem::MaybeUninit::uninit()),
         })
     }
 }
@@ -5469,8 +5471,8 @@ static ANSI_SUITE2: std::sync::LazyLock<[usize; 17]> = std::sync::LazyLock::new(
 });
 
 /// The utility callbacks on a draft layer: they take the nearest pixel (AE 26.2.1).
-fn draft_callbacks() -> *mut ae::_PF_UtilCallbacks {
-    struct Table(ae::_PF_UtilCallbacks);
+fn draft_callbacks() -> &'static crate::padding::Padded<ae::_PF_UtilCallbacks> {
+    struct Table(crate::padding::Padded<ae::_PF_UtilCallbacks>);
     // SAFETY: functions, and nothing that changes.
     unsafe impl Send for Table {}
     // SAFETY: as above.
@@ -5482,9 +5484,31 @@ fn draft_callbacks() -> *mut ae::_PF_UtilCallbacks {
         u.subpixel_sample16 = Some(nn_sample16);
         u.area_sample16 = Some(nn_sample16);
         u.copy = Some(copy);
-        Table(u)
+        Table(pad!(b"in_data.utils", u))
     });
-    (&raw const DRAFT.0).cast_mut()
+    &DRAFT.0
+}
+
+fn normal_callbacks() -> crate::padding::Padded<ae::_PF_UtilCallbacks> {
+    let mut u = util_callbacks();
+    if crate::spy::on() {
+        // The last field is a reserved 32-bit value followed by alignment
+        // padding. Never read that pair as a function pointer.
+        const N: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, reserved) / size_of::<usize>();
+        let prefix = (&raw mut u).cast::<[usize; N]>();
+        // SAFETY: the prefix before reserved contains only callback slots.
+        unsafe { *prefix = crate::spy::callbacks("in_data.utils", &*prefix, UTILS) };
+    }
+    pad!(b"in_data.utils", u)
+}
+
+#[cfg(test)]
+pub(crate) fn check_direct_callbacks() {
+    let handed = Handed::new();
+    normal_callbacks().check_tail();
+    draft_callbacks().check_tail();
+    handed.pre_cb.check_tail();
+    handed.smart_cb.check_tail();
 }
 
 fn util_callbacks() -> ae::_PF_UtilCallbacks {
@@ -5705,7 +5729,7 @@ type EntryPoint = unsafe extern "C" fn(
 pub struct Module {
     entry: EntryPoint,
     pub descriptor: PluginDescriptor,
-    utils: Box<ae::_PF_UtilCallbacks>,
+    utils: Box<crate::padding::Padded<ae::_PF_UtilCallbacks>>,
     global: ae::PF_Handle,
     pub out_flags: u32,
     pub out_flags2: u32,
@@ -5778,7 +5802,7 @@ impl Module {
         let mut module = Module {
             entry,
             descriptor,
-            utils: Box::new(util_callbacks()),
+            utils: Box::new(normal_callbacks()),
             global: std::ptr::null_mut(),
             out_flags: 0,
             out_flags2: 0,
@@ -6065,14 +6089,10 @@ impl Module {
         d.inter.checkout_layer_audio = Some(sound::checkout);
         d.inter.checkin_layer_audio = Some(sound::checkin);
         d.inter.get_audio_data = Some(sound::data);
-        d.utils = (&raw const *self.utils).cast_mut();
+        d.utils = (&raw const *self.utils).cast_mut().cast();
         if crate::spy::on() {
-            // SAFETY: both are pointers only (and a reserved zero).
-            unsafe {
-                d.inter = crate::spy::callbacks("in_data.inter", &d.inter, INTER);
-                let utils = crate::spy::callbacks("in_data.utils", &*self.utils, UTILS);
-                d.utils = Box::leak(Box::new(utils));
-            }
+            // SAFETY: the inline table has only pointers and a reserved zero.
+            d.inter = unsafe { crate::spy::callbacks("in_data.inter", &d.inter, INTER) };
         }
         d.effect_ref = call.cast();
         // SAFETY: the caller's `Call` outlives the command.
@@ -6093,7 +6113,7 @@ impl Module {
         d.downsample_x = ae::PF_RationalScale { num: 1, den: 1 };
         d.downsample_y = ae::PF_RationalScale { num: 1, den: 1 };
         d.global_data = self.global;
-        d.pica_basicP = (&raw const BASIC_SUITE).cast_mut();
+        d.pica_basicP = suites();
         d
     }
 
@@ -6266,6 +6286,23 @@ impl Module {
         unsafe {
             let h = &mut *slot;
             if h.busy {
+                // Nested calls cannot borrow the instance's callback tables.
+                // Only these calls need a fresh tail on the stack.
+                let (mut pre_cb, mut smart_cb);
+                let (mut p, mut s);
+                let extra = if pre {
+                    p = *extra.cast::<ae::PF_PreRenderExtra>();
+                    pre_cb = pad!(b"PF_PreRenderExtra.cb", *p.cb);
+                    p.cb = (&raw mut pre_cb).cast();
+                    (&raw mut p).cast()
+                } else if smart {
+                    s = *extra.cast::<ae::PF_SmartRenderExtra>();
+                    smart_cb = pad!(b"PF_SmartRenderExtra.cb", *s.cb);
+                    s.cb = (&raw mut smart_cb).cast();
+                    (&raw mut s).cast()
+                } else {
+                    extra
+                };
                 return (self.entry)(cmd as ae::PF_Cmd, in_data, out, params, output, extra);
             }
             h.busy = true;
@@ -6280,22 +6317,22 @@ impl Module {
                 let e = &*extra.cast::<ae::PF_PreRenderExtra>();
                 h.pre_input.write(*e.input);
                 h.pre_output.write(*e.output);
-                h.pre_cb.write(*e.cb);
+                h.pre_cb.real.write(*e.cb);
                 let x = (&raw mut h.extra).cast::<ae::PF_PreRenderExtra>();
                 x.write(ae::PF_PreRenderExtra {
                     input: h.pre_input.as_mut_ptr(),
                     output: h.pre_output.as_mut_ptr(),
-                    cb: h.pre_cb.as_mut_ptr(),
+                    cb: (&raw mut h.pre_cb).cast(),
                 });
                 x.cast()
             } else if smart {
                 let e = &*extra.cast::<ae::PF_SmartRenderExtra>();
                 h.smart_input.write(*e.input);
-                h.smart_cb.write(*e.cb);
+                h.smart_cb.real.write(*e.cb);
                 let x = (&raw mut h.extra).cast::<ae::PF_SmartRenderExtra>();
                 x.write(ae::PF_SmartRenderExtra {
                     input: h.smart_input.as_mut_ptr(),
-                    cb: h.smart_cb.as_mut_ptr(),
+                    cb: (&raw mut h.smart_cb).cast(),
                 });
                 x.cast()
             } else {

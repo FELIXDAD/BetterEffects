@@ -70,6 +70,8 @@ mod win_menu_colors;
 #[cfg(windows)]
 mod win_save;
 #[cfg(windows)]
+pub(crate) use win_save::preset_shortcut;
+#[cfg(windows)]
 mod win_stuck;
 mod window_state;
 
@@ -795,9 +797,14 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         }
     });
     if let Some(folders) = folders.clone() {
+        let refresh_presets = bae_ui_motion::presets_changed(app.resources());
         prefs.subscribe(move |p| {
             let now = crate::folders::added(p);
-            if now != bae_aex::added_folders() {
+            let changed = bae_aex::prefer_ae(p.str(bae_prefs::keys::AE_VERSION));
+            if changed {
+                refresh_presets();
+            }
+            if changed || now != bae_aex::added_folders() {
                 folders.search(now);
             }
         });
@@ -3984,8 +3991,10 @@ impl Shell {
                 let name = serde_json::json!(step.name);
                 source.insert_str(0, &format!("app.beginUndoGroup({name}); "));
             }
-            let mut params =
-                serde_json::json!({ "session": "main", "source": source, "name": plugin });
+            let mut params = serde_json::json!({
+                "session": "main", "name": plugin, "for_plugin": !asked.source.starts_with("/*BAE*/")
+            });
+            params["source"] = serde_json::Value::String(source);
             if let Some(step) = &asked.step {
                 let group = bae_aex::effect::scripts::undo_group(plugin, step);
                 params[bae_model::UNDO_GROUP] = serde_json::json!(group);
@@ -3995,7 +4004,10 @@ impl Shell {
             let stamp = self.document.stage().revision();
             let result = report.and_then(|report| match report.error {
                 Some(error) => Err(error),
-                None => Ok(bae_cep::bridge::eval_result(Ok(&report.result))),
+                None => match report.result {
+                    serde_json::Value::String(text) => Ok(text),
+                    value => Ok(bae_cep::bridge::eval_result(Ok(&value))),
+                },
             });
             (result, stamp)
         });
@@ -5620,14 +5632,31 @@ fn feed_event(
     }
     // Windows says nothing of a pointer that stays where it is while a dialog that has closed
     // (answered with a key) held up the window: the window forgot it, and its next click.
+    let at_click = || {
+        #[cfg(windows)]
+        if let WindowEvent::MouseInput {
+            button: winit::event::MouseButton::Left,
+            state,
+            ..
+        } = event
+            && let Some(hwnd) = dialogs::hwnd(window)
+            && let Some([x, y]) = win_keys::take_button(hwnd.0 as usize, state.is_pressed())
+        {
+            return Some(winit::dpi::PhysicalPosition::new(
+                f64::from(x),
+                f64::from(y),
+            ));
+        }
+        let at = pointer_over(window)? * window.scale_factor() as f32;
+        Some(winit::dpi::PhysicalPosition::new(at.x.into(), at.y.into()))
+    };
     if let WindowEvent::MouseInput { device_id, .. } = event
         && !state.is_pointer_in_window()
-        && let Some(at) = pointer_over(window)
+        && let Some(position) = at_click()
     {
-        let at = at * window.scale_factor() as f32;
         let moved = WindowEvent::CursorMoved {
             device_id: *device_id,
-            position: winit::dpi::PhysicalPosition::new(at.x.into(), at.y.into()),
+            position,
         };
         let _ = state.on_window_event(window, &moved);
     }
@@ -6229,12 +6258,18 @@ impl ApplicationHandler<UserEvent> for Shell {
                     menu.set_recent(paths);
                 }
             }
-            UserEvent::CacheVolume { dir, free } => {
+            UserEvent::CacheVolume { dir, mut free } => {
                 if self
                     .app
                     .resource::<AppDirs>()
                     .is_some_and(|d| self.prefs.current().preview_cache_dir(&d.cache) == dir)
                 {
+                    if let Some(cache) = self
+                        .app
+                        .resource::<Arc<bae_ui_motion::disk_frames::DiskFrames>>()
+                    {
+                        free = free.saturating_add(cache.stored_bytes());
+                    }
                     self.prefs.update_capacity(None, Some(free));
                 }
                 self.workspace.cache_free_space(&dir, free);
@@ -6598,6 +6633,8 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        #[cfg(any(target_os = "macos", windows))]
+        bae_aex::effect::scripts::shutdown();
         self.save_window_state();
         self.take_windows_away();
         leaving::begins(self.what_is_left());

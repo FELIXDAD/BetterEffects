@@ -38,6 +38,7 @@ pub mod dates;
 pub mod demo;
 pub mod dialogs;
 pub mod disk_frames;
+mod disk_marks;
 mod display_color;
 mod drag_feedback;
 pub mod effects;

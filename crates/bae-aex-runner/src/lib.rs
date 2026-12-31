@@ -50,6 +50,8 @@ macro_rules! missing {
 
 #[rustfmt::skip]
 mod ae_suites;
+#[macro_use]
+mod padding;
 mod aegp;
 #[cfg(target_os = "macos")]
 mod bundle;

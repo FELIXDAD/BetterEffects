@@ -38,11 +38,53 @@ pub struct AfterEffects {
     pub here: bool,
     /// Its preferences files.
     files: Vec<PathBuf>,
+    modified: Option<std::time::SystemTime>,
 }
 
-/// The After Effects that have run on this computer, the newest first.
+/// Settings left on disk, and installed versions that have not written settings yet.
 pub fn on_this_computer() -> Vec<AfterEffects> {
-    root().map(|adobe| all_in(&adobe)).unwrap_or_default()
+    let Some(adobe) = root() else {
+        return Vec::new();
+    };
+    let mut all = all_in(&adobe);
+    include_installed(&mut all, &adobe, &bae_aex::installed_ae_years());
+    all
+}
+
+/// Prefer the last settings written. Ties keep the highest version first.
+pub fn most_recent(all: &[AfterEffects]) -> usize {
+    all.iter()
+        .enumerate()
+        .rev()
+        .max_by_key(|(_, ae)| ae.modified)
+        .map_or(0, |(i, _)| i)
+}
+
+fn include_installed(all: &mut Vec<AfterEffects>, adobe: &Path, years: &[u32]) {
+    for &year in years {
+        // The installer can identify a release year without knowing the minor version.
+        let major = match year {
+            2022.. => year - 2000,
+            2004..=2021 => year - 2003,
+            _ => continue,
+        };
+        let version = major.to_string();
+        if all.iter().any(|a| {
+            a.version.split('.').next() == Some(version.as_str()) && !a.name.contains("(Beta)")
+        }) {
+            continue;
+        }
+        let folder = adobe.join("After Effects").join(&version);
+        all.push(AfterEffects {
+            name: format!("After Effects {year}"),
+            version,
+            folder,
+            here: true,
+            files: Vec::new(),
+            modified: None,
+        });
+    }
+    newest_first(all);
 }
 
 fn all_in(adobe: &Path) -> Vec<AfterEffects> {
@@ -55,7 +97,10 @@ fn all_in(adobe: &Path) -> Vec<AfterEffects> {
         for version in folders(&program) {
             // (Its folders are named for their versions, copies somebody made are not.)
             if numbers(name(&version)).is_some() {
-                all.extend(settings(&version, more.contains("Beta"), true));
+                let beta = more.contains("Beta");
+                let ae = settings(&version, beta, true)
+                    .or_else(|| source(&version, name(&version), beta, true, Vec::new()));
+                all.extend(ae);
             }
         }
     }
@@ -64,7 +109,12 @@ fn all_in(adobe: &Path) -> Vec<AfterEffects> {
 }
 
 fn newest_first(all: &mut [AfterEffects]) {
-    all.cold_sort_by(|a, b| numbers(&b.version).cmp(&numbers(&a.version)));
+    all.cold_sort_by(|a, b| {
+        a.files
+            .is_empty()
+            .cmp(&b.files.is_empty())
+            .then_with(|| numbers(&b.version).cmp(&numbers(&a.version)))
+    });
 }
 
 /// The settings in `chosen`, a folder copied from another computer: that of a version, one
@@ -96,6 +146,7 @@ pub fn in_folder(chosen: &Path) -> Vec<AfterEffects> {
                 folder: chosen.to_owned(),
                 here: false,
                 files: Vec::new(),
+                modified: None,
             }];
         }
     }
@@ -164,29 +215,48 @@ fn settings(folder: &Path, beta: bool, here: bool) -> Option<AfterEffects> {
     }
     let main = main?;
     let version = main.strip_prefix(BEGINS)?.split(' ').next()?;
-    let major = *numbers(version)?.first()?;
-    let called = match (beta, major) {
-        (true, _) => "(Beta)".to_owned(),
-        (_, 22..) => (2000 + major).to_string(),
-        (_, 17..=21) => (2003 + major).to_string(),
-        _ => "CC".to_owned(),
-    };
     let mut files = Vec::new();
     for (name, path) in &all {
         if *name == main || is_part(name, &main) {
             files.push(path.clone());
         }
     }
+    source(folder, version, beta, here, files)
+}
+
+fn source(
+    folder: &Path,
+    version: &str,
+    beta: bool,
+    here: bool,
+    files: Vec<PathBuf>,
+) -> Option<AfterEffects> {
+    let major = u32::from(u16::try_from(*numbers(version)?.first()?).ok()?);
+    let called = match (beta, major) {
+        (true, _) => "(Beta)".to_owned(),
+        (_, 22..) => (2000 + major).to_string(),
+        (_, 17..=21) => (2003 + major).to_string(),
+        _ => "CC".to_owned(),
+    };
+    let modified = files
+        .iter()
+        .filter_map(|file| file.metadata().ok()?.modified().ok())
+        .max();
     Some(AfterEffects {
         name: format!("After Effects {called} ({version})"),
         version: version.to_owned(),
         folder: folder.to_owned(),
         here,
+        modified,
         files,
     })
 }
 
 impl AfterEffects {
+    pub fn has_preferences(&self) -> bool {
+        !self.files.is_empty()
+    }
+
     /// What its preferences say, and the files that could not be read.
     pub fn read(&self) -> (Values, Vec<(PathBuf, io::Error)>) {
         let mut values = Values::default();
@@ -254,7 +324,8 @@ impl AfterEffects {
 
 /// Called when BAE starts without a preferences file of its own.
 pub fn import_scripting(store: &bae_prefs::PrefsStore) {
-    let Some(ae) = on_this_computer().into_iter().next() else {
+    let all = on_this_computer();
+    let Some(ae) = all.get(most_recent(&all)) else {
         return;
     };
     let (values, unread) = ae.read();
@@ -374,6 +445,29 @@ mod tests {
         assert!(in_folder(&some).is_empty());
         std::fs::write(some.join("ModifiedWorkspaces/UserWorkspace_1.xml"), "").unwrap();
         assert_eq!(names(&in_folder(&some)), [is("copied", false)]);
+    }
+
+    #[test]
+    fn choose_ae_version_includes_installs_and_leftover_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        put(root, "26.2", "设置.txt", GENERAL, 4);
+        put(root, "25.6", "Prefs.txt", AE_26_2, 1);
+        std::fs::create_dir_all(root.join("After Effects/24.1")).unwrap();
+        let mut all = all_in(root);
+        include_installed(&mut all, root, &[2026, 2023]);
+        assert_eq!(all.len(), 4);
+        assert!(
+            all.iter()
+                .any(|a| a.name == "After Effects 2023" && !a.has_preferences())
+        );
+        assert!(
+            all.iter()
+                .any(|a| a.version == "24.1" && !a.has_preferences())
+        );
+        let picked = &all[most_recent(&all)];
+        assert_eq!(picked.name, "After Effects 2025 (25.6)");
+        assert!(picked.read().0.preference(SCRIPTING[0]).is_some());
     }
 
     #[test]

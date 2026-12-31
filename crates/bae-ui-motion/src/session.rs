@@ -852,6 +852,8 @@ pub struct Session {
     /// File ▸ Interpret Footage ▸ Remember Interpretation: `footage.interpret`
     /// parameters (without `items`) for Apply Interpretation.
     pub(crate) remembered_interpretation: Option<serde_json::Value>,
+    /// Files confirmed by the disk index for the displayed scene.
+    pub(crate) disk_marks: Option<Arc<crate::disk_marks::Marks>>,
     /// Frames in the GPU preview cache (the timeline's green bar): comp,
     /// stage revision, cached spans.
     pub(crate) cached_preview: Option<(PrimPath, u64, Vec<TimeRange>)>,
@@ -1102,6 +1104,7 @@ impl Session {
             preset_to_save: _,
             project_search: _,
             cached_preview: _,
+            disk_marks: _,
             reveal: _,
             open_expressions: _,
             validated: _,

@@ -2453,6 +2453,111 @@ fn what_ae_saves_of_new_aep_files_reads_back_the_same() {
     assert!(failed.is_empty(), "differ: {failed:?}");
 }
 
+#[test]
+fn a_movie_below_one_fps_keeps_its_duration() {
+    use bae_interop_ae::aep;
+    let mut doc = aep::read_aep(&fixture_bytes("t3"), "t3.aep").unwrap();
+    let assets = doc.prims.iter_mut().find(|t| t.name == "assets").unwrap();
+    let movie = assets
+        .children
+        .iter_mut()
+        .find(|t| t.spec.attrs.contains_key("frame_rate"))
+        .unwrap();
+    for (attr, value) in [
+        ("file:frame_rate", Value::FrameRate(FrameRate::new(1, 2))),
+        ("frame_rate", Value::FrameRate(FrameRate::FPS_25)),
+        ("duration", Value::Time(Time::from_seconds(4.))),
+    ] {
+        movie
+            .spec
+            .attrs
+            .insert(attr.into(), bae_model::AttrSpec::with_value(value));
+    }
+    let bytes = aep::encode(&doc, &ae_defs(&fixture_bytes("t3"))).unwrap();
+    let read = aep::read_aep(&bytes, "test.aep").unwrap();
+    let movie = read
+        .root("assets")
+        .unwrap()
+        .children
+        .iter()
+        .find(|t| t.spec.attrs.contains_key("frame_rate"))
+        .unwrap();
+    assert_eq!(
+        movie.spec.attrs["duration"].value,
+        Some(Value::Time(Time::from_seconds(4.)))
+    );
+}
+
+#[test]
+fn conformed_sequence_keeps_all_pictures() {
+    use bae_interop_ae::{aep, export};
+    let mut r = Run::new();
+    let path = import_aep(&mut r, "sequence_range").assets[0].clone();
+    let duration = FrameRate::FPS_30.frame_to_time(48);
+    for rate in [
+        FrameRate::FPS_25,
+        FrameRate::FPS_24,
+        FrameRate::FPS_60,
+        FrameRate::FPS_29_97,
+    ] {
+        let end = rate.frame_to_time(65);
+        let values = [
+            ("file:frame_rate", Value::FrameRate(FrameRate::FPS_30)),
+            ("frame_rate", Value::FrameRate(rate)),
+            ("duration", Value::Time(duration)),
+            ("loop", Value::Int(2)),
+            ("footage:out", Value::Time(end)),
+        ];
+        r.stage
+            .transact(&r.author, "Interpret", |tx| {
+                values.into_iter().try_for_each(|(attr, value)| {
+                    tx.apply(bae_model::Op::SetValue {
+                        path: path.clone(),
+                        attr: attr.into(),
+                        value: Some(value),
+                    })
+                })
+            })
+            .unwrap();
+        let doc = aep::with_ids(export::export(&r.stage, &Default::default()), None);
+        let bytes = aep::encode(&doc, &effects).unwrap();
+        let read = aep::read_aep(&bytes, "test.aep").unwrap();
+        let sequence = |doc: &bae_interop_ae::Interchange| {
+            doc.root("assets")
+                .unwrap()
+                .children
+                .iter()
+                .find(|t| t.spec.attrs.contains_key("loop"))
+                .unwrap()
+                .spec
+                .attrs
+                .clone()
+        };
+        let raw = sequence(&read);
+        let seconds = raw["duration"]
+            .value
+            .as_ref()
+            .unwrap()
+            .as_time()
+            .unwrap()
+            .as_seconds();
+        assert_eq!((seconds * rate.as_f64()).round(), 48., "{rate:?}");
+        assert_eq!(raw["frame_rate"].value, Some(Value::FrameRate(rate)));
+        assert_eq!(raw["loop"].value, Some(Value::Int(2)));
+        assert_eq!(raw["footage:out"].value, Some(Value::Time(end)));
+        let saved = aep::ReadBack::of(&bytes)
+            .unwrap()
+            .with_path_names(&doc, bytes);
+        let ours = sequence(&aep::read_aep(&saved, "test.aep").unwrap());
+        assert_eq!(
+            ours.get("file:frame_rate").and_then(|a| a.value.as_ref()),
+            Some(&Value::FrameRate(FrameRate::FPS_30)),
+            "{rate:?}"
+        );
+        assert_eq!(ours["duration"].value, Some(Value::Time(duration)));
+    }
+}
+
 /// build_t23.jsx: sequences (PNG, TIFF, EXR; a missing frame, conformed
 /// rates), stills in each format, movies, sound files, a placeholder and a
 /// missing file come back from BAE's own `.aep`; and t3's movie with sound

@@ -3564,7 +3564,10 @@ impl RenderQueuePanel {
         }
         let error = queue.lock().error.clone();
         if let Some(error) = error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            ui.colored_label(ui.visuals().error_fg_color, &error);
+            if let Some(request) = crate::dialogs::logs::buttons(ui, &error, None) {
+                request.run(ui.ctx(), cx.resources);
+            }
         }
         let mut open = None;
         let mut q = queue.lock();
@@ -3684,6 +3687,7 @@ impl RenderQueuePanel {
         drop(q);
         // The item's settings links (the dialogs read the queue themselves).
         match open {
+            Some((_, QueueLink::Logs(request))) => request.run(ui.ctx(), cx.resources),
             Some((id, QueueLink::RenderSettings)) => crate::dialogs::render_settings(cx, id),
             Some((id, QueueLink::Output(module))) => crate::dialogs::output_module(cx, id, module),
             Some((_, QueueLink::NameFile(editor))) => self.file_editor = Some(editor),
@@ -3707,6 +3711,7 @@ impl RenderQueuePanel {
 }
 
 enum QueueLink {
+    Logs(crate::dialogs::logs::LogRequest),
     RenderSettings,
     Output(usize),
     File(usize),
@@ -4073,6 +4078,10 @@ fn item_ui(
     });
     if let ItemStatus::Failed(message) = &item.status {
         ui.colored_label(ui.visuals().error_fg_color, message);
+        if let Some(request) = crate::dialogs::logs::buttons(ui, message, item.log_file.as_deref())
+        {
+            *open = Some((item.id, QueueLink::Logs(request)));
+        }
         if let Some(path) = item.written.first() {
             whole_path(ui, tr("Not written:"), path);
         }
