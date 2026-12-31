@@ -97,7 +97,7 @@ pub use font_records::{
 };
 pub use found::FoundFootage;
 pub use lumetri::place_luts;
-pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
+pub use open_comps::{OpenComps, ViewLens, comp_in_file, open_comps, with_open_comps};
 pub use packet::with_packet;
 pub use pard::is_pseudo;
 pub(crate) use queue::ATTR as RENDER_QUEUE;

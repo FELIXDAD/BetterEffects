@@ -14,6 +14,9 @@ use std::sync::Arc;
 /// `project.json` key of the saved view.
 pub const MANIFEST_KEY: &str = "view";
 
+/// Non-rendering cameras indexed by composition path and view slot.
+pub type ViewCameras = Vec<(PrimPath, aep::ViewLens)>;
+
 /// The saved view.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ViewState {
@@ -26,6 +29,9 @@ pub struct ViewState {
     /// Project panel folders. Absent in older files, empty when all are open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_folders: Option<Arc<BTreeSet<PrimPath>>>,
+    /// Current user first. AE files have no user key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cameras: Vec<(Option<u64>, ViewCameras)>,
 }
 
 /// One open composition.
@@ -70,7 +76,17 @@ impl ViewState {
                 })
             })
             .collect();
-        (!shown.is_empty()).then(|| Self {
+        let cameras: ViewCameras = open
+            .cameras
+            .iter()
+            .filter_map(|(id, view)| Some((path(*id)?, *view)))
+            .collect();
+        (!shown.is_empty() || !cameras.is_empty()).then(|| Self {
+            cameras: if cameras.is_empty() {
+                vec![]
+            } else {
+                vec![(None, cameras)]
+            },
             comps: shown,
             active: open.active.and_then(path),
             closed_folders: None,
@@ -87,6 +103,13 @@ impl ViewState {
                 .filter_map(|c| Some((id(&c.path)?, c.time.as_seconds())))
                 .collect(),
             active: self.active.as_ref().and_then(id),
+            cameras: self
+                .cameras
+                .first()
+                .into_iter()
+                .flat_map(|(_, c)| c)
+                .filter_map(|(path, lens)| Some((id(path)?, *lens)))
+                .collect(),
         }
     }
 }
@@ -119,6 +142,43 @@ mod tests {
         let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
         let (opened, (source, _)) = load_ae(file, &defs).unwrap();
         (opened.project, Some(source))
+    }
+
+    #[test]
+    fn moved_view_cameras_survive_an_ae_save_without_changing_the_render_camera() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Views.aep");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../bae-interop-ae/tests/aep/meshes.aep.gz"
+        );
+        let mut bytes = Vec::new();
+        flate2::read::GzDecoder::new(std::fs::File::open(fixture).unwrap())
+            .read_to_end(&mut bytes)
+            .unwrap();
+        std::fs::write(&file, bytes).unwrap();
+        let (mut project, mut source) = open(&file);
+        let mut view = project.manifest.extra[MANIFEST_KEY].clone();
+        let path = view["comps"][0]["path"].clone();
+        let records = serde_json::json!([
+            [path,{"slot":1,"position":[160.0,120.0,-5000.0],"target":[160.0,120.0,0.0],"zoom":1.25}],
+            [path,{"slot":7,"position":[-310.0,-235.0,-137.0],"target":[201.0,136.0,7.0],"zoom":600.0}]
+        ]);
+        view["cameras"] = serde_json::json!([[null, records]]);
+        project.manifest.extra.insert(MANIFEST_KEY.into(), view);
+        save_ae(&project, &mut source, &file).unwrap();
+        let (back, _) = open(&file);
+        assert_eq!(back.manifest.extra[MANIFEST_KEY]["cameras"][0][1], records);
+        let comp = PrimPath::new(path.as_str().unwrap()).unwrap();
+        assert!(
+            !back
+                .stage
+                .prim(&comp)
+                .unwrap()
+                .attr_names()
+                .into_iter()
+                .any(|a| a.starts_with("default_camera:"))
+        );
     }
 
     /// AE 26.2.1's own file, with two comps open: they come back in their
