@@ -127,3 +127,9 @@ AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	par
 field	il	part	读取工程保留的上下场优先，尚未核对标签签名或支持改写
 field	depthL	part	读取 .aep 记录的素材像素深度，缺记录时不拿工程位深推算
 field	motion_dB	part	读取分场素材的高质量分场设置，未接写入和实际去隔行
+field	comp_ui_width	none	登记宽 37 时实际端口宽 1272，未发现需用登记宽度改变绘制范围的证据
+field	comp_ui_height	none	登记高 19 时实际端口高 480，尚未核对其他用途
+field	layer_ui_width	none	按实际图层窗口给绘制范围，缺少 AE 图层事件对照
+field	layer_ui_height	none	按实际图层窗口给绘制范围，缺少 AE 图层事件对照
+field	evt_in_flags	part	实测新建、激活、绘制、调整光标均为零，未接禁止绘制标志
+field	horiz_offset	part	效果控件新建上下文时为零，未核对实际标题区偏移
