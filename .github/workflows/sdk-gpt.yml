@@ -1,0 +1,85 @@
+name: Check SDK stack 1, startup and script replies
+on:
+  push:
+    branches: ['tmp/sdk-gpt-focus-*']
+permissions:
+  contents: read
+env:
+  DRAFTS: 'padding early startup js'
+  RELEASES: 'before js'
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: bash .github/stack-one.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-one-linux
+          path: results/*.txt
+          retention-days: 5
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 270
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: bash .github/stack-one.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-one-win-tests
+          path: results/*.txt
+          retention-days: 5
+      - run: bash .github/ci-release.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-one-release
+          path: |
+            results/*.txt
+            results/*.json
+            results/**/*playback.png
+          retention-days: 5
+      - if: always() && hashFiles('measured/js/bae.exe') != ''
+        run: bash .github/ci-interaction.sh startup
+      - if: always() && hashFiles('measured/js/bae.exe') != ''
+        run: bash .github/ci-interaction.sh before
+      - if: always() && hashFiles('measured/js/bae.exe') != ''
+        run: bash .github/ci-interaction.sh js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-one-windows
+          path: |
+            results/ui*.txt
+            results/scripts/answers.tsv
+            results/preset*.txt
+            results/own-menu.txt
+            results/own-menu/**/*.png
+            results/ui-*/**/*.png
+          retention-days: 5
