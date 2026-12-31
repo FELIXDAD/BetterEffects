@@ -19,7 +19,7 @@ use bae_ui::dialog::DialogHost;
 use bae_ui::{ActionHandler, ActionInfo, Invocation, PanelContext, PanelKind};
 
 pub use conflicts::notice_text;
-pub use hub::HubLogin;
+pub use hub::{HubChoice, HubLogin};
 pub use versions::{
     DEFAULT_INTERVAL_MINUTES, MergePreview, SharedVersions, Versions, ids, line_name, local_time,
 };

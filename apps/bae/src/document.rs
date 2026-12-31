@@ -355,6 +355,11 @@ pub struct Sharing {
     target: Target,
     /// `None` while working offline (File ▸ Collaborate ▸ Work Offline).
     connection: Option<Connection>,
+    // A server project has two independent version vectors. Dropping the
+    // network must not stop (or acknowledge) the local directory writer.
+    mirror: Option<Box<Connection>>,
+    mirror_dir: Option<PathBuf>,
+    paused_offline: bool,
     client: ClientId,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Others' edits meeting ours, online and after a reconnect (spec 6.4).
@@ -492,6 +497,10 @@ fn connect(
     first: bool,
 ) -> Connection {
     let mut config = ConnectionConfig::new(client.clone(), wake);
+    #[cfg(any(windows, target_os = "macos"))]
+    if matches!(target, Target::Hub { .. }) {
+        config.hub_credentials = Some(crate::secure_hub::token);
+    }
     if matches!(target, Target::Folder(_)) {
         config.folder.live = true;
         let mut session = target.session_config(client);
@@ -873,6 +882,9 @@ impl Document {
         };
         if self.is_private() {
             return unsaved();
+        }
+        if let Some(local) = self.sharing.as_ref().and_then(|s| s.mirror.as_ref()) {
+            return self.lost_on_close || local.status().unsynced || self.edits_to_pump();
         }
         match &self.sharing {
             Some(Sharing {
@@ -2299,13 +2311,14 @@ impl Document {
         self.copy_job().write(target)
     }
 
-    /// Save as a `.bae` folder, as earlier versions did: for tests of
-    /// projects that are one.
-    #[cfg(test)]
+    /// Adopt a local server cache, using the existing folder file format.
     pub fn save_as_folder(&mut self, dir: &Path) -> anyhow::Result<()> {
         let saved = self.contents().write_folder(dir)?;
+        self.stop_sharing();
         self.with_main(|p| p.saved(&saved));
         self.folder = true;
+        self.aep = None;
+        self.recovered = None;
         self.mark_saved();
         self.mark_versions_saved();
         self.assets = AssetLocator::for_project(&self.project)?;
@@ -2417,6 +2430,38 @@ impl Document {
         }
     }
 
+    /// Only a private server cache may be a second writer. A regular
+    /// project uploaded from disk must never receive the server's edits.
+    pub(crate) fn mirror_hub(&mut self, writable: bool) {
+        let path = self.location().expect("server cache").to_owned();
+        let link = self.sharing.as_mut().expect("connected hub");
+        debug_assert!(matches!(link.place, SharedPlace::Hub { .. }) && self.folder);
+        link.access = if writable {
+            Access::Write
+        } else {
+            Access::Read
+        };
+        link.mirror_dir = Some(path);
+        self.resume_mirror();
+    }
+
+    fn resume_mirror(&mut self) {
+        if let Some(link) = self.sharing.as_mut()
+            && let Some(path) = &link.mirror_dir
+            && link.mirror.is_none()
+        {
+            link.mirror = Some(Box::new(connect(
+                &Target::Folder(path.clone()),
+                link.client.clone(),
+                link.wake.clone(),
+                &self.author,
+                &self.activity,
+                self.cleanup,
+                true,
+            )));
+        }
+    }
+
     fn start_sharing(
         &mut self,
         place: SharedPlace,
@@ -2445,6 +2490,9 @@ impl Document {
             place,
             target,
             connection: Some(connection),
+            mirror: None,
+            mirror_dir: None,
+            paused_offline: false,
             client,
             wake,
             conflicts: ConflictTracker::new(&self.project.stage, conflict_config(self.catch_up)),
@@ -2494,10 +2542,14 @@ impl Document {
     /// not take stays an unsaved change, and so does every edit made
     /// offline.
     pub fn work_offline(&mut self) {
+        if self.is_offline() {
+            return;
+        }
         let Some(unsent) = self.close_link(true) else {
             return;
         };
         self.settle_after_close(&unsent);
+        self.resume_mirror();
         if let Some(sharing) = self.sharing.as_mut() {
             sharing.conflicts.connection_lost(&self.project.stage);
             sharing.online = false;
@@ -2511,6 +2563,7 @@ impl Document {
 
     /// Back from working offline: the link reconnects.
     pub fn work_online(&mut self) {
+        self.resume_mirror();
         let author = self.author.clone();
         let activity = self.activity.clone();
         let cleanup = self.cleanup;
@@ -2596,6 +2649,7 @@ impl Document {
     /// [`Document::own_link_closing`]). [`Document::resume_link`] brings it
     /// back if the project stays. Nothing to do working offline.
     pub fn pause_link(&mut self) {
+        let offline = self.is_offline();
         let Some(unsent) = self.close_link(true) else {
             return;
         };
@@ -2603,6 +2657,7 @@ impl Document {
         if let Some(sharing) = self.sharing.as_mut() {
             // A pause, not working offline: the others' edits after it are
             // not summarized as an offline merge.
+            sharing.paused_offline = offline;
             sharing.paused = true;
             sharing.online = false;
             sharing.online_since = None;
@@ -2622,6 +2677,13 @@ impl Document {
     /// connects again.
     pub fn resume_link(&mut self) {
         if self.is_paused() {
+            if let Some(s) = &mut self.sharing
+                && s.paused_offline
+            {
+                s.paused = false;
+                self.resume_mirror();
+                return;
+            }
             self.work_online();
         }
     }
@@ -2698,18 +2760,29 @@ impl Document {
         // since it connected.
         let ours = self.unconfirmed_edits();
         let sharing = self.sharing.as_mut()?;
-        let connection = sharing.connection.take()?;
+        let local = sharing.mirror.take();
+        let mirrored = local.is_some();
+        let connection = if let Some(local) = local {
+            *local
+        } else {
+            sharing.connection.take()?
+        };
         let place = sharing.place.name();
         let mut guard = self.versions.lock();
         let versions = &mut *guard;
-        let closing = connection.close(&mut ProjectDocs::with_lines(
+        let mut docs = ProjectDocs::with_lines(
             &mut self.project.stage,
             &mut versions.history,
             &versions.line,
             &mut self.lines,
-        ));
+        );
+        if let Some(network) = sharing.connection.take() {
+            self.closing
+                .add_idle(network.close(&mut docs), place.clone());
+        }
+        let closing = connection.close(&mut docs);
         drop(guard);
-        if !ours {
+        if !ours && !mirrored {
             self.closing.add_idle(closing, place);
             return Some(Vec::new());
         }
@@ -2931,9 +3004,20 @@ impl Document {
         // Whatever is not in the file from now on may be ours.
         sharing.recovering &= events.is_empty();
         let Some(connection) = sharing.connection.as_mut() else {
-            // Working offline: the edits wait for the summary.
+            // Explicit Work Offline suspends only network replication.
+            let mut outcome = ConnectionOutcome::default();
+            if let Some(local) = sharing.mirror.as_mut() {
+                let mut guard = self.versions.lock();
+                let versions = &mut *guard;
+                outcome = local.pump(&mut ProjectDocs::with_lines(
+                    &mut self.project.stage,
+                    &mut versions.history,
+                    &versions.line,
+                    &mut self.lines,
+                ));
+            }
             return Some(SyncPump {
-                outcome: ConnectionOutcome::default(),
+                outcome,
                 notices,
                 merge: None,
                 branch_gone: false,
@@ -2955,6 +3039,14 @@ impl Document {
         connection.set_import_budget(Some(budget));
         let began = Instant::now();
         let mut outcome = connection.pump(&mut docs);
+        if let Some(local) = sharing.mirror.as_mut() {
+            local.set_import_budget(Some(budget.saturating_sub(began.elapsed())));
+            let replay = local.pump(&mut docs);
+            outcome.events.extend(replay.events);
+            outcome.unknown_docs.extend(replay.unknown_docs);
+            outcome.errors.extend(replay.errors);
+            outcome.status_changed |= replay.status_changed;
+        }
         if !outcome.events.is_empty() {
             let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
             // `BAE_LOG=bae_frame=debug`: each step, next to the time of the

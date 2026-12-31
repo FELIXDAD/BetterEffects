@@ -2209,6 +2209,38 @@ impl Shell {
             // A new project first (after the unsaved-changes question),
             // which joins the hub's once it is open (`run_file_command`).
             bae_ui_collab::ids::JOIN_HUB => {
+                if let Some(selected) = self
+                    .app
+                    .resource::<Arc<bae_ui_collab::HubLogin>>()
+                    .and_then(|l| l.take_choice())
+                {
+                    if let Some(dirs) = self.app.resource::<AppDirs>() {
+                        let upload = selected.upload;
+                        let before = self.document.location().map(std::path::PathBuf::from);
+                        match crate::server_project::prepare(
+                            &dirs.state,
+                            selected,
+                            &mut self.document,
+                        ) {
+                            Ok(_) if upload => {
+                                self.after_file_command(true, before.as_deref());
+                                self.set_notice(
+                                    tr("Future edits will go to the server.").to_owned(),
+                                );
+                            }
+                            Ok(path) => {
+                                if let Some(open) = open_files_invocation(&[path]) {
+                                    self.run_file_command(&open);
+                                }
+                            }
+                            Err(e) => self.set_notice(format!(
+                                "{} {e}",
+                                tr("Could not save the local project.")
+                            )),
+                        }
+                    }
+                    return;
+                }
                 self.run_file_command(&Invocation::with_params(
                     ids::NEW_PROJECT,
                     serde_json::json!({ "join_hub": inv.params }),
@@ -2300,7 +2332,16 @@ impl Shell {
             return;
         }
         let (client, wake) = self.link_parts();
-        match crate::collab::join_team(&mut self.document, client, wake) {
+        let reconnect = self.app.resource::<AppDirs>().map_or(Ok(false), |dirs| {
+            crate::server_project::reconnect(&dirs.state, &mut self.document, &client, &wake)
+        });
+        match reconnect.and_then(|linked| {
+            if linked {
+                Ok(true)
+            } else {
+                crate::collab::join_team(&mut self.document, client, wake)
+            }
+        }) {
             Ok(true) => {
                 self.forget_presence();
                 self.publish_collaborators();

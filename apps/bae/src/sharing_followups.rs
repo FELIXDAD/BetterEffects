@@ -309,3 +309,65 @@ fn a_folder_nobody_shares_that_cannot_be_written_is_edited_alone() {
     may(0o755);
     assert!(!path.join("updates").exists());
 }
+
+#[test]
+fn server_log_survives_an_offline_restart_and_merges_both_authors() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("mirror.bae");
+    let remote = dir.path().join("remote");
+    let hub = small_hub(&remote);
+    let addr = hub.local_addr();
+    let mut alice = Document::new(None);
+    alice.save_as_folder(&local).unwrap();
+    let connect = |doc: &mut Document| {
+        doc.join_hub(
+            &addr.to_string(),
+            "film",
+            None,
+            ClientId::new("alice").unwrap(),
+            Arc::new(|| {}),
+        );
+        doc.mirror_hub(true);
+    };
+    let has = |doc: &Document, name: &str| doc.stage().prim(&name.parse().unwrap()).is_some();
+    let create = |doc: &mut Document, path: &str| {
+        run(
+            doc,
+            "prim.create",
+            serde_json::json!({"path": path, "prim_type": "Comp"}),
+        );
+    };
+    connect(&mut alice);
+    pump_until(&mut [&mut alice], |d| online(d[0]) && !d[0].is_dirty());
+    hub.shutdown();
+    pump_until(&mut [&mut alice], |d| !online(d[0]));
+    create(&mut alice, "/Offline");
+    alice.pump_sync();
+    stop(&mut alice);
+    drop(alice);
+
+    let mut alice = Document::new(None);
+    alice.open_with_logs(&local).unwrap();
+    assert!(
+        has(&alice, "/Offline"),
+        "offline edit missing after restart"
+    );
+    connect(&mut alice);
+    create(&mut alice, "/Tomorrow");
+    let mut cfg = bae_hub::HubConfig::new(&remote);
+    cfg.listen = addr;
+    cfg.anonymous = bae_hub::Anonymous::Write;
+    let hub = bae_hub::start(cfg).unwrap();
+    let mut bob = Document::new(None);
+    join(&mut bob, &hub, "bob");
+    create(&mut bob, "/Bob");
+    pump_until(&mut [&mut alice, &mut bob], |d| {
+        d.iter()
+            .all(|doc| has(doc, "/Offline") && has(doc, "/Tomorrow") && has(doc, "/Bob"))
+    });
+    stop(&mut alice);
+    stop(&mut bob);
+    let mut again = Document::new(None);
+    again.open_with_logs(&local).unwrap();
+    assert!(has(&again, "/Bob") && has(&again, "/Tomorrow"));
+}
