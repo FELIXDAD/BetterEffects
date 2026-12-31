@@ -1,7 +1,10 @@
 //! Compact only a detached copy of a completed save. A frontier can never
 //! advance past the intersection of the editors' durable receipts.
 use super::{History, archive};
-use crate::{DocKey, Line, SyncError};
+use crate::{
+    DocKey, Line, SyncError,
+    batches::{Prefix, truncate_at},
+};
 use bae_model::{
     SublayerId,
     loro::{ExportMode, ID, LoroDoc, VersionVector},
@@ -101,30 +104,7 @@ fn close_floor(
     }
     // Like a transmission prefix, ordered by (Lamport, peer). Keep whole
     // transactions. Never ask an already shallow document for a removed op.
-    for span in base.get_missing_span(&cut) {
-        let (mut l, mut r) = (span.counter.start, span.counter.end);
-        while l < r {
-            let at = l + (r - l) / 2;
-            let c = doc
-                .try_get_change(ID::new(span.peer, at))?
-                .ok_or_else(|| SyncError::Crdt("missing history prefix".into()))?;
-            if (u64::from(c.lamport) + (at - c.id.counter) as u64, span.peer) < pivot {
-                l = at + 1;
-            } else {
-                r = at;
-            }
-        }
-        if l < span.counter.end
-            && let Some(c) = doc.try_get_change(ID::new(span.peer, l))?
-        {
-            l = c.id.counter.max(span.counter.start);
-        }
-        if l > 0 {
-            cut.insert(span.peer, l);
-        } else {
-            cut.remove(&span.peer);
-        }
-    }
+    truncate_at(doc, &base, &mut cut, Prefix::WholeChangesBefore(pivot))?;
     let f = doc.try_vv_to_frontiers(&cut)?;
     if doc.try_frontiers_to_vv(&f)?.as_ref() != Some(&cut) {
         return Ok(base);

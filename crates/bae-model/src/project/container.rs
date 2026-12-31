@@ -69,6 +69,18 @@ pub fn project_zip(file: &fs::File, path: &Path) -> Result<ProjectZip, ProjectEr
     Ok(open_zip(file, path, true)?.zip)
 }
 
+/// Read the exact entry inspected by the project size report. Keep ZIP
+/// decoding next to the regular project reader so the CLI can share it.
+#[inline(never)]
+pub fn project_entry(zip: &mut ProjectZip, index: usize) -> Result<Vec<u8>, ProjectError> {
+    let mut entry = zip.by_index(index)?;
+    let mut bytes = Vec::with_capacity(entry.size().min(MOST_RESERVED) as usize);
+    entry
+        .read_to_end(&mut bytes)
+        .map_err(zip::result::ZipError::Io)?;
+    Ok(bytes)
+}
+
 /// Length and modification time of a file, to tell whether someone wrote it
 /// since.
 pub(super) type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
@@ -342,15 +354,18 @@ pub(super) struct Entries<'a> {
 pub(super) fn write(
     tmp: &Path,
     entries: Entries<'_>,
-    data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
+    mut data: impl FnMut(Put<'_>) -> Result<(), ProjectError>,
 ) -> Result<(), ProjectError> {
-    write_entries(tmp, entries, data).map_err(|e| e.of(tmp))
+    write_entries(tmp, entries, &mut data).map_err(|e| e.of(tmp))
 }
 
+// Invoke the callback once per package. A checkpoint rewrite, a normal save
+// and a side-document save can all use one copy of the complete ZIP writer.
+#[inline(never)]
 fn write_entries(
     tmp: &Path,
     entries: Entries<'_>,
-    data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
+    data: &mut dyn FnMut(Put<'_>) -> Result<(), ProjectError>,
 ) -> Result<(), ProjectError> {
     let Entries {
         source,

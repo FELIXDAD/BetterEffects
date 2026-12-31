@@ -13,32 +13,65 @@ const TARGET: usize = 8 << 20;
 type Clock = (u64, u64);
 
 fn clock(source: &LoroDoc, s: &IdSpan, at: Counter) -> Result<Clock, SyncError> {
+    operation_clock(source, s, at, "missing operation while splitting an update")
+}
+
+fn operation_clock(
+    source: &LoroDoc,
+    s: &IdSpan,
+    at: Counter,
+    missing: &'static str,
+) -> Result<Clock, SyncError> {
     let change = source
         .try_get_change(ID::new(s.peer, at))?
-        .ok_or_else(|| SyncError::Crdt("missing operation while splitting an update".into()))?;
+        .ok_or_else(|| SyncError::Crdt(missing.into()))?;
     Ok((
         u64::from(change.lamport) + (at - change.id.counter) as u64,
         s.peer,
     ))
 }
 
+pub(crate) enum Prefix {
+    Before(Clock),
+    Through(Clock),
+    WholeChangesBefore(Clock),
+}
+
 /// The total order (Lamport, peer) extends the causal order. A block can
 /// contain operations on both sides of a dependency on another peer.
-fn truncate_at(
+pub(crate) fn truncate_at(
     source: &LoroDoc,
     from: &VersionVector,
     end: &mut VersionVector,
-    keep: impl Fn(Clock) -> bool,
+    prefix: Prefix,
 ) -> Result<(), SyncError> {
+    let whole = matches!(prefix, Prefix::WholeChangesBefore(_));
+    let missing = if whole {
+        "missing history prefix"
+    } else {
+        "missing operation while splitting an update"
+    };
     for s in from.get_missing_span(end) {
         let (mut l, mut r) = (s.counter.start, s.counter.end);
         while l < r {
             let at = l + (r - l) / 2;
-            if keep(clock(source, &s, at)?) {
+            let time = operation_clock(source, &s, at, missing)?;
+            let keep = match prefix {
+                Prefix::Before(pivot) | Prefix::WholeChangesBefore(pivot) => time < pivot,
+                Prefix::Through(pivot) => time <= pivot,
+            };
+            if keep {
                 l = at + 1;
             } else {
                 r = at;
             }
+        }
+        // History cuts preserve whole transactions, including at a shallow root.
+        if whole
+            && l < s.counter.end
+            && let Some(c) = source.try_get_change(ID::new(s.peer, l))?
+        {
+            l = c.id.counter.max(s.counter.start);
         }
         if l > 0 {
             end.insert(s.peer, l);
@@ -84,7 +117,7 @@ fn prefix(
         if bytes > left && left < budget {
             // Accepted blocks may straddle the earliest excluded operation.
             if multiple {
-                truncate_at(source, from, &mut selected, |t| t < at)?;
+                truncate_at(source, from, &mut selected, Prefix::Before(at))?;
             }
             return Ok(Some(selected));
         }
@@ -187,7 +220,7 @@ impl Batches {
                 )?
             };
             mid = end.clone();
-            truncate_at(source, &self.from, &mut mid, |time| time <= pivot)?;
+            truncate_at(source, &self.from, &mut mid, Prefix::Through(pivot))?;
         }
         self.ends.push(mid);
         Ok(true)
@@ -250,7 +283,7 @@ impl Batches {
     pub fn edit(&self, source: &LoroDoc) -> Option<String> {
         let span = *self.from.get_missing_span(self.ends.last()?).first()?;
         let mut label = None;
-        Walker::new(source).walk(span, |op| {
+        Walker::new(source).walk_report(span, &mut |op| {
             let Some(tree) = source.try_get_tree("prims") else {
                 return;
             };

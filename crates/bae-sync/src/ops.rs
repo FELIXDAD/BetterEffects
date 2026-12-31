@@ -129,6 +129,12 @@ impl<'d> Walker<'d> {
         }
     }
 
+    /// Share the walker for diagnostics (size report and oversized edit).
+    #[inline(never)]
+    pub fn walk_report(&mut self, span: IdSpan, f: &mut dyn FnMut(&OpInfo<'_>)) {
+        self.walk(span, f);
+    }
+
     /// Call `f` for every op in `span` that belongs to a prim, in order.
     pub fn walk(&mut self, span: IdSpan, mut f: impl FnMut(&OpInfo<'_>)) {
         for change in self.doc.export_json_in_id_span(span) {

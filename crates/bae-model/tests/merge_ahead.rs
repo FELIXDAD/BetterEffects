@@ -7,6 +7,46 @@ use std::sync::{Arc, Mutex};
 use loro::{ExportMode, LoroDoc, TreeID, TreeParentId};
 use loro_internal::loro::ExportFlushStep;
 
+#[test]
+fn pending_suffix_blocks_a_shallow_baseline_without_being_consumed() {
+    use bae_model::{ModelError, Sublayer};
+    let source = doc(1);
+    let local = doc(2);
+    let map = source.get_map("m");
+    map.insert("first", 1).unwrap();
+    source.commit();
+    local
+        .import(&source.export(ExportMode::Snapshot).unwrap())
+        .unwrap();
+    let original = local.oplog_vv();
+    map.insert("missing", 2).unwrap();
+    source.commit();
+    let middle = source.oplog_vv();
+    let floor = source.oplog_frontiers();
+    let missing = source.export(ExportMode::updates(&original)).unwrap();
+    map.insert("last", 3).unwrap();
+    source.commit();
+    let shallow = source.export(ExportMode::shallow_snapshot(&floor)).unwrap();
+    assert!(
+        Sublayer::incoming_baseline(&local, &shallow)
+            .unwrap()
+            .is_some()
+    );
+    local
+        .import(&source.export(ExportMode::updates(&middle)).unwrap())
+        .unwrap();
+    let pending = local.export_pending_updates().unwrap().unwrap();
+    assert!(matches!(
+        Sublayer::incoming_baseline(&local, &shallow),
+        Err(ModelError::OfflineHistory)
+    ));
+    assert_eq!(local.oplog_vv(), original);
+    assert_eq!(local.export_pending_updates().unwrap().unwrap(), pending);
+    local.import(&missing).unwrap();
+    assert!(local.export_pending_updates().unwrap().is_none());
+    assert_eq!(local.get_deep_value(), source.get_deep_value());
+}
+
 struct Rng(u64);
 
 impl Rng {

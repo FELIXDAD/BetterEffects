@@ -44,6 +44,8 @@ pub(crate) use single::file_error;
 use single::{FileBase, Place, place};
 pub use single::{Folded, Kept, discard, document_of, fold, fold_with, is_open};
 
+type WriteBody<'a> = dyn FnMut(&mut File, &Path, &[u8]) -> io::Result<u64> + 'a;
+
 /// `format` of a log header.
 pub const LOG_FORMAT: &str = "bae.sync.log";
 /// Log format version written by this build.
@@ -2368,23 +2370,21 @@ impl DirTransport {
         version: &VersionVector,
         record: &[u8],
     ) -> Result<(), SyncError> {
-        self.write_fresh_with(
-            doc,
-            version,
-            |_| Ok(()),
-            |f, _, _| {
-                f.write_all(record)?;
-                Ok(record.len() as u64)
-            },
-        )
+        self.write_fresh_with(doc, version, &|_| Ok(()), &mut |f, _, _| {
+            f.write_all(record)?;
+            Ok(record.len() as u64)
+        })
     }
 
+    // Both the single-record log and a segmented repair publish the same
+    // header and replace the file atomically. Keep one copy of this path.
+    #[inline(never)]
     fn write_fresh_with(
         &mut self,
         doc: &DocKey,
         version: &VersionVector,
-        check: impl Fn(&Path) -> io::Result<()>,
-        body: impl FnOnce(&mut File, &Path, &[u8]) -> io::Result<u64>,
+        check: &dyn Fn(&Path) -> io::Result<()>,
+        body: &mut WriteBody<'_>,
     ) -> Result<(), SyncError> {
         let path = self.log_path(doc);
         #[cfg(test)]
@@ -2418,7 +2418,7 @@ impl DirTransport {
         )
         .map_err(|e| SyncError::io(&path)(io::Error::other(format!("log header: {e}"))))?;
         let tmp = dir.join(format!("{}.tmp-{generation}", self.client));
-        let write = || -> io::Result<u64> {
+        let mut write = || -> io::Result<u64> {
             let mut f = File::create(&tmp)?;
             f.write_all(&bytes)?;
             let len = bytes.len() as u64 + body(&mut f, &tmp, &bytes)?;
@@ -2518,7 +2518,7 @@ impl DirTransport {
             }
             Err(io::Error::other("log changed during repair"))
         };
-        let result = self.write_fresh_with(doc, version, check, |f, tmp, header| {
+        let result = self.write_fresh_with(doc, version, &check, &mut |f, tmp, header| {
             let mut expected = blake3::Hasher::new();
             expected.update(header);
             let mut size = 0;

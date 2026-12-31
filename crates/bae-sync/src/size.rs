@@ -1,14 +1,12 @@
 //! Read-only, anonymous accounting for a saved project. Disk bytes and the
 //! uncompressed property payloads are separate: Loro compresses across edits.
-use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 
 use bae_model::loro::{
     Container, IdSpan, LoroDoc, LoroMap, LoroValue, TreeID, ValueOrContainer, VersionVector,
 };
-use bae_model::project::{parse_manifest, project_zip};
+use bae_model::project::{parse_manifest, project_entry, project_zip};
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 
@@ -18,11 +16,32 @@ use crate::{DocKey, Element, document_of};
 // Only fixed labels can leave this module, even for custom plug-in types.
 type Kind = &'static str;
 
+// Only a few fixed kinds, regardless of project size. Keep them in JSON
+// key order without instantiating two trees for a single CLI report.
+#[derive(Default)]
+struct Totals<T>(Vec<(Kind, T)>);
+
+impl<T: Default> Totals<T> {
+    fn entry(&mut self, kind: Kind) -> &mut T {
+        let i = self.0.partition_point(|(key, _)| *key < kind);
+        if self.0.get(i).is_none_or(|(key, _)| *key != kind) {
+            self.0.insert(i, (kind, T::default()));
+        }
+        &mut self.0[i].1
+    }
+}
+
+impl<T: Serialize> Serialize for Totals<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.0.iter().map(|(key, total)| (key, total)))
+    }
+}
+
 #[derive(Default, Serialize)]
 pub struct Report {
     file_bytes: u64,
-    stored_bytes: BTreeMap<Kind, u64>,
-    payload_bytes: BTreeMap<Kind, Bytes>,
+    stored_bytes: Totals<u64>,
+    payload_bytes: Totals<Bytes>,
     largest: Vec<Item>,
 }
 
@@ -35,25 +54,29 @@ struct Bytes {
 #[derive(Serialize)]
 struct Item {
     kind: Kind,
-    #[serde(flatten)]
-    bytes: Bytes,
+    current_bytes: u64,
+    history_bytes: u64,
 }
 
 impl Item {
     fn total(&self) -> u64 {
-        self.bytes.current_bytes + self.bytes.history_bytes
+        self.current_bytes + self.history_bytes
     }
 }
 
 impl Report {
     fn add(&mut self, kind: Kind, bytes: Bytes) {
-        let sum = self.payload_bytes.entry(kind).or_default();
+        let sum = self.payload_bytes.entry(kind);
         sum.current_bytes += bytes.current_bytes;
         sum.history_bytes += bytes.history_bytes;
-        let item = Item { kind, bytes };
+        let item = Item {
+            kind,
+            current_bytes: bytes.current_bytes,
+            history_bytes: bytes.history_bytes,
+        };
         let at = self.largest.partition_point(|other| {
-            (other.total(), other.kind, other.bytes.current_bytes)
-                >= (item.total(), kind, item.bytes.current_bytes)
+            (other.total(), other.kind, other.current_bytes)
+                >= (item.total(), kind, item.current_bytes)
         });
         if at < 10 {
             self.largest.insert(at, item);
@@ -68,11 +91,8 @@ pub fn measure(path: &Path) -> Option<Report> {
     let file = File::open(path).ok()?;
     let file_bytes = file.metadata().ok()?.len();
     let mut zip = project_zip(&file, path).ok()?;
-    let mut manifest = Vec::new();
-    zip.by_name("project.json")
-        .ok()?
-        .read_to_end(&mut manifest)
-        .ok()?;
+    let index = zip.index_for_name("project.json")?;
+    let manifest = project_entry(&mut zip, index).ok()?;
     let mut needed = parse_manifest(&manifest).ok()?.layer_stack;
     let mut report = Report {
         file_bytes,
@@ -119,8 +139,7 @@ pub fn measure(path: &Path) -> Option<Report> {
                     } else {
                         "branch"
                     };
-                    let mut data = Vec::new();
-                    zip.by_index(i).ok()?.read_to_end(&mut data).ok()?;
+                    let data = project_entry(&mut zip, i).ok()?;
                     let doc = LoroDoc::new();
                     doc.import(&data).ok()?;
                     drop(data);
@@ -131,9 +150,9 @@ pub fn measure(path: &Path) -> Option<Report> {
             }
         };
         other = other.checked_sub(stored)?;
-        *report.stored_bytes.entry(kind).or_default() += stored;
+        *report.stored_bytes.entry(kind) += stored;
     }
-    report.stored_bytes.insert("other", other);
+    *report.stored_bytes.entry("other") = other;
     needed.is_empty().then_some(report)
 }
 
@@ -165,7 +184,7 @@ fn properties(doc: &LoroDoc, report: &mut Report) -> Option<()> {
         while from < span.counter.end {
             // Bound temporary decoded operations and the walker's path cache.
             let to = from.saturating_add(512).min(span.counter.end);
-            Walker::new(doc).walk(IdSpan::new(span.peer, from, to), |op| {
+            Walker::new(doc).walk_report(IdSpan::new(span.peer, from, to), &mut |op| {
                 if (from..to).contains(&op.id.counter)
                     && let Target::Element {
                         node,
@@ -303,6 +322,58 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn anonymous_report_keeps_json_order_totals_and_ties() {
+        use std::collections::BTreeMap;
+
+        #[derive(Serialize)]
+        struct Previous {
+            file_bytes: u64,
+            stored_bytes: BTreeMap<Kind, u64>,
+            payload_bytes: BTreeMap<Kind, Bytes>,
+            largest: Vec<PreviousItem>,
+        }
+        #[derive(Serialize)]
+        struct PreviousItem {
+            kind: Kind,
+            #[serde(flatten)]
+            bytes: Bytes,
+        }
+        let mut report = Report::default();
+        let mut previous = Previous {
+            file_bytes: 0,
+            stored_bytes: BTreeMap::new(),
+            payload_bytes: BTreeMap::new(),
+            largest: Vec::new(),
+        };
+        for kind in ["versions", "asset", "font", "asset"] {
+            *report.stored_bytes.entry(kind) += 7;
+            *previous.stored_bytes.entry(kind).or_default() += 7;
+            for current_bytes in [4, 9, 2] {
+                let bytes = || Bytes {
+                    current_bytes,
+                    history_bytes: 10 - current_bytes,
+                };
+                report.add(kind, bytes());
+                let sum = previous.payload_bytes.entry(kind).or_default();
+                sum.current_bytes += current_bytes;
+                sum.history_bytes += 10 - current_bytes;
+                previous.largest.push(PreviousItem {
+                    kind,
+                    bytes: bytes(),
+                });
+            }
+        }
+        previous
+            .largest
+            .sort_by_key(|i| std::cmp::Reverse((i.kind, i.bytes.current_bytes)));
+        previous.largest.truncate(10);
+        assert_eq!(
+            serde_json::to_string_pretty(&report).unwrap(),
+            serde_json::to_string_pretty(&previous).unwrap()
+        );
+    }
+
+    #[test]
     fn retained_base_counts_once_even_after_replacement() {
         let reg = CommandRegistry::with_builtins();
         let author = AuthorId::new("user:editor").unwrap();
@@ -337,7 +408,7 @@ mod tests {
         let mut report = Report::default();
         properties(&shallow, &mut report).unwrap();
         assert_eq!(shallow.state_frontiers(), shallow.oplog_frontiers());
-        let state = &report.payload_bytes["effect_state"];
+        let state = report.payload_bytes.entry("effect_state");
         assert_eq!((state.current_bytes, state.history_bytes), (new, old));
     }
 }
