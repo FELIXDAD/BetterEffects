@@ -1207,9 +1207,9 @@
 自定义数据	PF_Arbitrary		PF_Arbitrary_UNFLATTEN_FUNC	做了			有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_INTERP_FUNC	做了			有	量过
 自定义数据	PF_Arbitrary		PF_Arbitrary_COMPARE_FUNC	一半	不问，按字节比			
-自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_SIZE_FUNC	没做	不问：复制成文字时没有这个参数			
-自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_FUNC	没做	不问：复制成文字时没有这个参数			
-自定义数据	PF_Arbitrary		PF_Arbitrary_SCAN_FUNC	没做	不问：复制成文字时没有这个参数			
+自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_SIZE_FUNC	没做	等复制关键帧成文字			
+自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_FUNC	没做	等复制关键帧成文字			
+自定义数据	PF_Arbitrary		PF_Arbitrary_SCAN_FUNC	没做	等复制关键帧成文字			
 回调	PF_Callback		PF_Callback_BEGIN_SAMPLING	做了				
 回调	PF_Callback		PF_Callback_SUBPIXEL_SAMPLE	做了			有	
 回调	PF_Callback		PF_Callback_AREA_SAMPLE	做了			有	
