@@ -21,8 +21,8 @@ use bae_aex_host::ipc::{
 use bae_aex_host::params::ParamValue;
 use bae_aex_host::pipl::PluginKind;
 use bae_aex_runner::host::{
-    Around, Asks, Editors, Frames, Instance, Module, Pick, Sounding, When, World, corner_to_world,
-    layer_corner, moved_point, read_plugin,
+    Around, Asks, Editors, Frames, Instance, Module, Pick, Sample, Sounding, When, World,
+    corner_to_world, layer_corner, moved_point, read_plugin,
 };
 use bae_aex_runner::{eprintln, general};
 use bae_ipc::shm::Mapping;
@@ -1211,7 +1211,11 @@ fn serve() -> u8 {
                             &mut editors,
                             *dialog,
                             event,
-                            Asks { frames, pick },
+                            Asks {
+                                frames,
+                                pick,
+                                sample: sample_through(line.clone()),
+                            },
                             || {
                                 #[cfg(windows)]
                                 if interactive
@@ -1263,7 +1267,11 @@ fn serve() -> u8 {
                 let pick = pick_through(line.clone());
                 let mut script = scripts_through(line.clone());
                 let frames = frames_through(line, pictures.clone());
-                let asks = Asks { frames, pick };
+                let asks = Asks {
+                    frames,
+                    pick,
+                    ..Asks::none()
+                };
                 let module = match Module::for_dialog(&plugin, effect as usize, dialog.owner) {
                     Ok(module) => module,
                     Err(e) => return u8::from(send(&mut output, &failure(e)).is_err()),
@@ -1422,6 +1430,26 @@ fn frames_through(
             return None;
         }
         Some(([w, h], memory.as_ref()?.get(..len)?.to_vec()))
+    })
+}
+
+fn sample_through(
+    line: Arc<
+        Mutex<(
+            impl io::Write + Send + 'static,
+            impl io::Read + Send + 'static,
+        )>,
+    >,
+) -> Sample {
+    Box::new(move |point| {
+        let mut line = line.lock().ok()?;
+        let (pipe, input) = &mut *line;
+        let _turn = general::turn();
+        write_message(pipe, &Reply::ScreenColor(point)).ok()?;
+        match serde_json::from_slice(&read_message(input).ok()?).ok()? {
+            Request::Picked(color) => color,
+            _ => None,
+        }
     })
 }
 
