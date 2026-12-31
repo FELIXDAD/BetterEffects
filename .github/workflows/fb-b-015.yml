@@ -1,7 +1,7 @@
-name: Focused checks for tmp/feedback-b-016-green2
+name: Check shortcuts, templates and native dialogs
 on:
   push:
-    branches: [tmp/feedback-b-016-green2]
+    branches: [tmp/feedback-b-native-green1]
 permissions: { contents: read }
 env:
   CARGO_TERM_COLOR: never
@@ -11,48 +11,71 @@ env:
   BAE_GPU_VALIDATION: '0'
   BAE_REQUIRE_GPU: '1'
 jobs:
-  focused:
-    runs-on: ubuntu-latest
+  windows:
+    runs-on: windows-latest
     env:
-      XDG_RUNTIME_DIR: /tmp
-    timeout-minutes: 95
+      PYTHONUTF8: '1'
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 20
+          fetch-depth: 110
           persist-credentials: false
       - run: |
-          rustup show
-          sudo apt-get update -q
-          sudo apt-get install -yq mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
-          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install -q pillow comtypes
+          New-Item -ItemType Directory -Force results
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: feedback-c
+          shared-key: feedback-b-016
           cache-on-failure: true
           cache-all-crates: true
-      - name: Focused cases
+      - name: Test actions and dialogs
+        shell: bash
         run: |
           set -eo pipefail
-          failed=0
-          for job in "bae-ui-motion --lib swatch_colors_survive_the_light_theme" "bae-ui-motion --lib switch_tips_wait_for_the_pointer_on_the_header_only" "bae-ui-motion --lib matte_cells_are_blank_until_a_source_is_assigned" "bae-ui-motion --lib sweep_effect_switches_in_" "bae-ui-motion --lib the_fx_switch_of_an_effects_row_switches_all_selected_ones" "bae-ui-motion --lib twirl_and_fx_switch_apply_to_every_selected_effect" "bae-ui-motion --lib replacing_one_missing_layer_finds_the_renamed_psd_for_both_canvas_sizes" "bae-ui-motion --lib selected_layers_share_each_switch_in_one_undo" "bae-ui-motion --lib alt_drag_from_a_point_marker_sets_a_duration" "bae-ui-motion --lib comp_and_layer_marker_comments_have_an_opaque_caption" "bae-script --test scripts scriptui_clamps_huge_minimum_size_and_preserves_tab_sizes" "bae-script --lib custom_surfaces_deliver_click" "bae-ui-motion --lib layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar" "bae-ui-motion --lib modes_column_t_switch_and_track_matte_pick_whip" "bae-ui-motion --lib only_a_hovered_vertical_bar_takes_wheel_steps" "bae-ui-motion --lib an_old_puppet_keeps_every_triangle_until_density_is_edited"; do
-            log=check-${job##* }.txt
-            echo "$job"
-            cargo test --locked -q -p $job -- --test-threads=1 --nocapture 2>&1 | tee "$log" | tail -c 2500 || failed=1
-            grep -q '^test result: .* [1-9][0-9]* passed' "$log" || failed=1
-          done
-          exit "$failed"
-      - name: Check formatting and lint
-        if: always()
-        run: |
-          set -eo pipefail
-          failed=0
-          cargo fmt --all -- --check 2>&1 | tee check-fmt.txt | tail -c 1900 || failed=1
-          cargo clippy --locked -q -p bae-package -p bae-ui -p bae-ui-motion -p bae-motion -p bae-anim -p bae-effects -p bae-script -p bae-interop-ae --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee check-clippy.txt | tail -c 3900 || failed=1
-          exit "$failed"
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+          fail=0
+          cargo test --locked -q -p bae-shell --lib -- modal_dialog_extensions_open_as_modal_dialogs what_pages_kept_is_moved_once an_ae_template_starts_an_untitled_project_without_overwriting_the_source new_projects_use_an_untitled_copy_of_the_template saving_a_template_copy_keeps_its_external_media a_template_s_embedded_files_still_go_with_the_project version_line_and_about help_lists_the_feedback_command_once every_menu_item_is_compared_with_ae camera_tools_require_a_3d_layer_in_the_active_comp number_keys_switch_between_camera_tools_and_composition_markers --test-threads=1 --nocapture 2>&1 | tee results/shell.txt |tail -c 2600 || fail=1
+          cargo clippy --locked -q -p bae-shell --lib --tests --no-deps -- -D warnings 2>&1 |tee results/lint.txt | tail -c 2500 || fail=1
+          git restore Cargo.toml
+          exit "$fail"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: focused
-          path: "check-*.txt"
+          name: shell
+          path: results/*.txt
+          retention-days: 2
+      - name: Compare release sizes
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -eo pipefail
+          for rev in 38dcf1a31c6 "$GITHUB_SHA"; do
+            git switch --detach "$rev"
+            cargo xtask size --no-breakdown --json "results/$rev.json" 2>&1 |tee "results/$rev-build.txt" |tail -c 2500 || test -s "results/$rev.json"
+            wc -c target/release/bae.exe
+          done
+      - name: Check Windows interactions
+        shell: bash
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          test -s "results/$GITHUB_SHA.json"
+          fail=0
+          exe=target/release/bae.exe
+          python -u tools/windows/cep_probe.py "$exe" results 2>&1 | tee results/cep.txt || fail=1
+          python -u tools/windows/swatch_probe.py "$exe" results/colors 2>&1 | tee results/colors.txt || fail=1
+          python -u tools/windows/controls_probe.py "$exe" results/controls 2>&1 | tee results/controls.txt || fail=1
+          python -u tools/windows/float_probe.py "$exe" results/floats 2>&1 | tee results/floats.txt || fail=1
+          exit "$fail"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop
+          path: |
+            results/*.txt
+            results/*.json
+            results/*/*.txt
+            results/*/*.png
           retention-days: 2
