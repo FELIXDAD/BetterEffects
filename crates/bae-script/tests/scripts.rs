@@ -3760,7 +3760,7 @@ fn puppet_pins_are_properties() {
             1,
             "Mesh 1",
             "Mesh,Mesh Tri Count,Mesh Tri Density,Mesh Expansion,PosPins,HghtPins,StarchPins",
-            [350, 10, 3],
+            [50, 10, 3],
             "PosPin Vtx Offset,PosPin Vtx Index,PosPin Type,PosPin Position,PosPin Scale,PosPin Rotation",
             "HghtPin Position,HghtPin InFront,HghtPin Extent",
             50,
