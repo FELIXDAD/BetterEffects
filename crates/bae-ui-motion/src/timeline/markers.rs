@@ -32,6 +32,7 @@ struct Shown {
     end: Time,
     comment: String,
     label: usize,
+    protected: bool,
 }
 
 fn shown(stage: &Stage, owner: &PrimPath) -> Vec<Shown> {
@@ -50,6 +51,9 @@ fn shown(stage: &Stage, owner: &PrimPath) -> Vec<Shown> {
                 comment: get("comment")
                     .and_then(|v| v.as_str().map(str::to_owned))
                     .unwrap_or_default(),
+                protected: get("protected_region")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or_default(),
                 label: get("label").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
                 path,
             }
@@ -57,34 +61,48 @@ fn shown(stage: &Stage, owner: &PrimPath) -> Vec<Shown> {
         .collect()
 }
 
-/// A marker glyph: a small flag with a point at the bottom, at `x` with its point
-/// on `bottom`.
+/// A point has a roof. A range puts half of that roof at each end.
 fn paint_marker(p: &egui::Painter, x: f32, bottom: f32, fill: Color32) {
     p.add(Shape::convex_polygon(
         vec![
-            pos2(x - MARK_W, bottom - 10.0),
-            pos2(x + MARK_W, bottom - 10.0),
-            pos2(x + MARK_W, bottom - 4.0),
-            pos2(x, bottom),
-            pos2(x - MARK_W, bottom - 4.0),
+            pos2(x - MARK_W, bottom),
+            pos2(x - MARK_W, bottom - 6.0),
+            pos2(x, bottom - 10.0),
+            pos2(x + MARK_W, bottom - 6.0),
+            pos2(x + MARK_W, bottom),
         ],
         fill,
         Stroke::new(1.0, Color32::from_gray(20)),
     ));
 }
 
-/// The end of a marker with a duration: half a glyph after it.
-fn paint_tail(p: &egui::Painter, x: f32, bottom: f32, fill: Color32) {
-    p.add(Shape::convex_polygon(
-        vec![
-            pos2(x, bottom - 10.0),
-            pos2(x + MARK_W, bottom - 10.0),
-            pos2(x + MARK_W, bottom - 4.0),
-            pos2(x, bottom),
-        ],
+fn paint_range(
+    p: &egui::Painter,
+    start: f32,
+    end: f32,
+    bottom: f32,
+    fill: Color32,
+    protected: bool,
+) {
+    let edge = Stroke::new(1.0, Color32::from_gray(20));
+    let height = if protected { 10.0 } else { 2.0 };
+    p.rect_filled(
+        Rect::from_min_max(pos2(start, bottom - height), pos2(end, bottom)),
+        0.0,
         fill,
-        Stroke::new(1.0, Color32::from_gray(20)),
-    ));
+    );
+    for (x, dx) in [(start, -MARK_W), (end, MARK_W)] {
+        p.add(Shape::convex_polygon(
+            vec![
+                pos2(x, bottom),
+                pos2(x, bottom - 10.0),
+                pos2(x + dx, bottom - 6.0),
+                pos2(x + dx, bottom),
+            ],
+            fill,
+            edge,
+        ));
+    }
 }
 
 /// Where the marker ends, in its own time base.
@@ -103,21 +121,27 @@ fn marker_fill(label: usize) -> Color32 {
     }
 }
 
-/// Match the bar as displayed, including gray labels remapped by the theme.
-/// A spread over six levels keeps the two inks out of the gray ramp so that
-/// Light does not invert them a second time.
-fn marker_ink(bar: Color32) -> Color32 {
-    let back = match theme::active_skin() {
+/// An ordinary caption is halfway from the displayed bar color to white.
+fn caption(bar: Option<Color32>, protected: bool) -> (Color32, Color32) {
+    if protected {
+        return (
+            if bar.is_some() {
+                Color32::from_rgb(90, 103, 150)
+            } else {
+                Color32::from_rgb(81, 120, 160)
+            },
+            Color32::from_rgb(255, 255, 247),
+        );
+    }
+    let base = bar.map_or(Color32::from_gray(95), |bar| match theme::active_skin() {
         Some(skin) => skin.look.map(bar),
         None => theme::adjust(bar, theme::appearance()),
-    };
-    const DARK: Color32 = Color32::from_rgb(0, 0, 8);
-    const LIGHT: Color32 = Color32::from_rgb(255, 255, 247);
-    if bae_ui::skin::contrast(back, DARK) > bae_ui::skin::contrast(back, LIGHT) {
-        DARK
-    } else {
-        LIGHT
-    }
+    });
+    let tint = |c: u8| 255 - (255 - c).div_ceil(2);
+    (
+        Color32::from_rgb(tint(base.r()), tint(base.g()), tint(base.b())),
+        Color32::from_rgb(0, 0, 8),
+    )
 }
 
 impl TimelinePanel {
@@ -153,7 +177,6 @@ impl TimelinePanel {
         }
         let bar =
             layer_selected.map(|selected| theme::layer_bar_color(label_of(stage, owner), selected));
-        let ink = bar.map_or(color::TEXT, marker_ink);
         let p = ui.painter().with_clip_rect(strip);
         let locked = query::locked_layer_of(stage, owner).is_some();
         // Lock Markers: still a menu (to unlock), no drag or dialog.
@@ -164,38 +187,28 @@ impl TimelinePanel {
             if x.max(xe) < strip.left() - 200.0 || x > strip.right() + MARK_W {
                 continue;
             }
-            let fill = if m.label == 0 {
-                ink
+            let (back, ink) = caption(bar, m.protected);
+            let fill = if m.protected || m.label == 0 {
+                back
             } else {
                 marker_fill(m.label)
             };
-            let long = m.end > m.time;
+            let long = end > t;
             if long {
-                p.rect_filled(
-                    Rect::from_min_max(
-                        pos2(x, strip.bottom() - 9.0),
-                        pos2(xe, strip.bottom() - 5.0),
-                    ),
-                    1.0,
-                    fill.gamma_multiply(0.5),
-                );
-            }
-            paint_marker(&p, x, strip.bottom(), fill);
-            if long {
-                paint_tail(&p, xe, strip.bottom(), fill);
+                paint_range(&p, x, xe, strip.bottom(), fill, m.protected);
+            } else {
+                paint_marker(&p, x, strip.bottom(), fill);
             }
             if !m.comment.is_empty() {
                 let text = p.layout_no_wrap(m.comment.clone(), theme::small(), ink);
                 let mut left = x + MARK_W + 3.0;
                 // A short duration's tail must remain visible and draggable.
-                if bar.is_some() && long && xe < left + text.size().x + 2.0 {
+                if long && xe < left + text.size().x + 2.0 {
                     left = xe + MARK_W + 3.0;
                 }
                 let at = pos2(left, strip.bottom() - 6.0);
                 let rect = Align2::LEFT_CENTER.anchor_size(at, text.size());
-                if let Some(back) = bar {
-                    p.rect_filled(rect.expand2(vec2(1.0, 0.0)), 0.0, back);
-                }
+                theme::paint_true_color(&p, rect.expand2(vec2(1.0, 0.0)), back);
                 p.galley(rect.min, text, ink);
             }
             let hit = Rect::from_center_size(
@@ -229,11 +242,11 @@ impl TimelinePanel {
                 self.drag = Some(Drag::Marker {
                     origin: pos.x,
                     marker: m.path.clone(),
-                    tail: false,
+                    tail: m.end == m.time && ui.input(|i| i.modifiers.alt),
                 });
             }
             // Its end is dragged by itself, a protected region's too (AE 26.2.1).
-            if long {
+            if m.end > m.time {
                 let bottom = strip.bottom();
                 let hit = Rect::from_min_max(
                     pos2(xe - 1.0, bottom - 11.0),
@@ -448,7 +461,7 @@ impl TimelinePanel {
         };
         let to = query::to_comp_time(stage, marker, from) + plan.by;
         let to = query::to_key_time(stage, marker, to);
-        if to == from {
+        if to == from && !(plan.tail && from == start) {
             return;
         }
         if plan.tail {
