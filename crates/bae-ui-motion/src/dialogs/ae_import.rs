@@ -48,10 +48,7 @@ pub(crate) fn import(cx: &mut PanelContext<'_>) {
 pub(crate) fn import_path(cx: &mut PanelContext<'_>, file: &Path) {
     // Hosts without the motion module only accept ordinary command requests.
     if cx.resources.get::<ImportAe>().is_none() {
-        cx.invoke_with(
-            "ae.import",
-            json!({"file": file, "project_dir": project_dir(cx)}),
-        );
+        cx.invoke_with("ae.import", import_params(file, project(cx)));
         return;
     }
     let dialogs = super::shared(cx.resources);
@@ -67,8 +64,12 @@ fn project(cx: &PanelContext<'_>) -> Option<PathBuf> {
     cx.resources.get::<bae_ui::files::ProjectFile>()?.get()
 }
 
-fn project_dir(cx: &PanelContext<'_>) -> Option<PathBuf> {
-    let path = project(cx)?;
+/// Script imports use the same relative footage paths as the file menu.
+pub(crate) fn import_params(file: &Path, project: Option<PathBuf>) -> serde_json::Value {
+    json!({"file": file, "project_dir": project.and_then(project_dir)})
+}
+
+fn project_dir(path: PathBuf) -> Option<PathBuf> {
     if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("baez"))
@@ -140,7 +141,9 @@ pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
         return false;
     };
     if batch.reading.is_none() {
-        let dir = project_dir(cx).map(|p| p.to_string_lossy().into_owned());
+        let dir = project(cx)
+            .and_then(project_dir)
+            .map(|p| p.to_string_lossy().into_owned());
         let work = import.prepare(cx.stage, file.to_string_lossy().into_owned(), dir);
         // The desktop checks readability when describing a file error.
         // Keep that work off the UI thread too.
@@ -174,7 +177,9 @@ pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
         Ok(Ok(prepared)) => {
-            let dir = project_dir(cx).map(|p| p.to_string_lossy().into_owned());
+            let dir = project(cx)
+                .and_then(project_dir)
+                .map(|p| p.to_string_lossy().into_owned());
             let (params, report) = import.queue_into(prepared, dir);
             cx.invoke_with("ae.import", params);
             batch.reading = None;
