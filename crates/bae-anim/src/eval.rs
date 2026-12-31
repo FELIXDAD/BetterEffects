@@ -494,7 +494,11 @@ fn setting_str(view: &PrimView<'_>, prim_type: &PrimType, attr: &str) -> Option<
 }
 
 fn setting_time(view: &PrimView<'_>, prim_type: &PrimType, attr: &str) -> Option<Time> {
-    match setting(view, prim_type, attr)? {
+    // Timeline drags override layer start, in and out before the edit lands.
+    match spec_of(view, attr)
+        .and_then(|s| s.value.clone())
+        .or_else(|| schema::default_value(prim_type, attr))?
+    {
         Value::Time(t) => Some(t),
         Value::Int(f) => Some(Time(f)),
         Value::Float(s) => Some(Time::from_seconds(s)),
