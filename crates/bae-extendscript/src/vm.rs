@@ -3432,8 +3432,13 @@ impl Vm {
             |name| self.atoms.name(name).to_rust(),
         );
         let line = self.current_line();
+        let location = if line == 0 {
+            format!("instruction {at} (source line unavailable)")
+        } else {
+            format!("line {line}")
+        };
         let message =
-            format!("{function}() at line {line}: {object} is {base}, cannot {op} {property}");
+            format!("{function}() at {location}: {object} is {base}, cannot {op} {property}");
         let message = message
             .chars()
             .filter(|c| !c.is_control())
