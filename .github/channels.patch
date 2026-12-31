@@ -1,0 +1,1248 @@
+diff --git a/crates/bae-aex-host/src/general.rs b/crates/bae-aex-host/src/general.rs
+index 34973aaec7f..be7a9cada09 100644
+--- a/crates/bae-aex-host/src/general.rs
++++ b/crates/bae-aex-host/src/general.rs
+@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
+ /// What a runner asks while its plug-in waits for it.
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub enum Question {
++    /// Layer id, current-time flag, scale and optionally channel index + requested sample type.
++    Channels(u32, bool, f64, Option<(usize, i32)>),
+     /// Progress of a long command in the runner.
+     Progress(crate::windows::Progress),
+     /// The next general plug-in that may offer `suite`. It is started then, and the runner
+@@ -44,7 +46,7 @@ impl Question {
+     /// The answer where nothing is known of other plug-ins.
+     pub fn unknown(&self) -> Answer {
+         match self {
+-            Question::Progress(_) => Answer::Noted,
++            Question::Channels(..) | Question::Progress(_) => Answer::Noted,
+             Question::WhoOffers { .. } => Answer::Plugin(None),
+             Question::Offered => Answer::Noted,
+             Question::Effects { .. } => Answer::Effects(Vec::new()),
+@@ -52,9 +54,15 @@ impl Question {
+     }
+ }
+ 
++/// A layer channel's name, semantic and sample type codes, component count and size.
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
++pub struct Channel(pub String, pub i32, pub i32, pub i32, pub [u32; 2]);
++
+ /// The answer to a [`Question`].
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub enum Answer {
++    /// Channel descriptions or one interleaved plane in a separate mapping.
++    Channels(Vec<Channel>, Option<bae_ipc::shm::ShmSpec>),
+     /// The user asked this particular operation to stop.
+     Cancelled,
+     /// To [`Question::WhoOffers`]; none has it.
+@@ -143,7 +151,7 @@ impl General {
+     /// Answers `question`.
+     pub fn answer(&self, question: &Question) -> Answer {
+         match question {
+-            Question::Progress(_) => Answer::Noted,
++            Question::Channels(..) | Question::Progress(_) => Answer::Noted,
+             Question::WhoOffers { from, suite, not } => {
+                 Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
+             }
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 76d52552c9c..323397038c2 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1174,10 +1174,26 @@ pub struct SourceItem {
+     pub footage: Option<Footage>,
+ }
+ 
++/// An EXR source at the current composition time.
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
++pub struct ExrFrame {
++    /// Resolved path including any proxy substitution.
++    pub file: PathBuf,
++    /// Zero-based frame after time remapping, trimming and loops. None for stills.
++    pub frame: Option<i64>,
++    /// Imported sequence range.
++    pub range: Option<(i64, i64)>,
++    /// Sequence sorted by file name.
++    pub alphabetical: bool,
++}
++
+ /// What footage is made of, and how it is read (AE's Footage suite).
+ #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+ #[serde(default)]
+ pub struct Footage {
++    /// Resolved source selected by the render graph.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub exr: Option<Box<ExrFrame>>,
+     /// Its file; empty: a solid or a placeholder.
+     pub file: String,
+     /// A solid's colour.
+@@ -2166,6 +2182,8 @@ pub fn keep_preferences_in(file: &Path) {
+ 
+ /// A running `bae-aex-runner`.
+ pub struct Runner {
++    channel_reader: Option<fn() -> Box<ChannelReader>>,
++    channels: Option<(Box<ChannelReader>, Option<Shm>)>,
+     child: Helper,
+     /// Open until the runner is let go.
+     stdin: Option<RunnerInput>,
+@@ -2238,6 +2256,16 @@ fn serves(plugin: &Path, effect: u32) -> String {
+     format!("{} {effect}", plugin.display())
+ }
+ 
++/// List a source's channels, or decode the requested one at composition time and render scale.
++pub type ChannelReader = dyn FnMut(
++        &CompLayer,
++        bool,
++        f64,
++        Option<(usize, i32)>,
++    ) -> Option<(Vec<crate::general::Channel>, Option<Shm>)>
++    + Send
++    + Sync;
++
+ impl Runner {
+     /// Starts `program` (the runner executable).
+     pub fn start(program: &Path) -> Result<Runner, RunnerError> {
+@@ -2341,6 +2369,8 @@ impl Runner {
+             stdin: Some(stdin),
+             replies,
+             shm: None,
++            channels: None,
++            channel_reader: None,
+             shm_id: 0,
+             mapped: false,
+             told_where: false,
+@@ -2571,7 +2601,7 @@ impl Runner {
+                     let mut watch = Watch::default();
+                     loop {
+                         let look = std::time::Instant::now() + memory::EVERY;
+-                        if let Some(message) = self.message(look, &mut watch)? {
++                        if let Some(message) = self.message(look, &mut watch, &[])? {
+                             break self.reply(message)?;
+                         }
+                     }
+@@ -2709,6 +2739,11 @@ impl Runner {
+         self.receive(timeout)
+     }
+ 
++    /// Enable on-demand auxiliary planes for the current comp only.
++    pub fn set_channel_reader(&mut self, read: fn() -> Box<ChannelReader>) {
++        self.channel_reader = Some(read);
++    }
++
+     /// Writes `request` to the runner (with the frame memory, the first
+     /// time a render uses it).
+     fn send(&mut self, request: &Request) -> Result<(), RunnerError> {
+@@ -2735,6 +2770,13 @@ impl Runner {
+         {
+             return Err(self.stop(format!("cannot share the frame memory: {e}")));
+         }
++        #[cfg(unix)]
++        if let (Request::Answer(Answer::Channels(_, Some(_))), Some((_, Some(pixels)))) =
++            (request, &self.channels)
++            && let Err(e) = pixels.send_fd(self.stdin.as_ref().expect("open until dropped"))
++        {
++            return Err(self.stop(format!("cannot share EXR samples: {e}")));
++        }
+         Ok(())
+     }
+ 
+@@ -2754,7 +2796,7 @@ impl Runner {
+         loop {
+             let began = std::time::Instant::now();
+             let until = began + timeout;
+-            match self.message(until, &mut watch)? {
++            match self.message(until, &mut watch, &[])? {
+                 Some(message) => return self.reply(message),
+                 None if self.progress_at.is_some_and(|at| at >= began) => {}
+                 None if waits(&self.windows) => {}
+@@ -2769,12 +2811,13 @@ impl Runner {
+         &mut self,
+         until: std::time::Instant,
+         watch: &mut Watch,
++        layers: &[CompLayer],
+     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
+         let mut check = std::time::Instant::now() + memory::EVERY;
+         loop {
+             let left = until.saturating_duration_since(std::time::Instant::now());
+             match self.replies.recv_timeout(left.min(memory::EVERY)) {
+-                Ok(message) => match self.answered(message)? {
++                Ok(message) => match self.answered(message, layers)? {
+                     // Continuous updates must not starve the memory and preview checks.
+                     None if std::time::Instant::now() >= check.min(until) => {}
+                     None => continue,
+@@ -2809,6 +2852,7 @@ impl Runner {
+     fn answered(
+         &mut self,
+         message: io::Result<Vec<u8>>,
++        layers: &[CompLayer],
+     ) -> Result<Option<io::Result<Vec<u8>>>, RunnerError> {
+         // (Few are as short as this, and none so often that reading them twice matters.)
+         const QUESTION: &[u8] = b"{\"Asks\":";
+@@ -2821,6 +2865,23 @@ impl Runner {
+         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
+             return Ok(Some(message));
+         };
++        if let Asked::Channels(id, at, scale, plane) = question {
++            // Resolve the layer on this side. Never open a path provided by the runner.
++            let mut answer = Answer::Noted;
++            if let Some(open) = self.channel_reader
++                && let Some(layer) = layers.iter().find(|l| l.id == id)
++            {
++                let (read, memory) = self.channels.get_or_insert_with(|| (open(), None));
++                if let Some((list, pixels)) = read(layer, at, scale, plane) {
++                    *memory = pixels;
++                    answer = Answer::Channels(list, memory.as_ref().map(Shm::spec));
++                }
++            }
++            self.send(&Request::Answer(answer))?;
++            // The runner spent this interval waiting for our file I/O and decompression.
++            self.progress_at = Some(std::time::Instant::now());
++            return Ok(None);
++        }
+         if let Asked::Progress(progress) = question {
+             let tick = matches!(progress, crate::windows::Progress::Tick(..));
+             let reply = crate::windows::update(self.pid(), progress);
+@@ -2844,7 +2905,11 @@ impl Runner {
+ 
+     /// The runner's reply to a frame, waited for with [`Patience`]: as long
+     /// as the runner works on it.
+-    fn receive_frame(&mut self, cancellable: bool) -> Result<Reply, RunnerError> {
++    fn receive_frame(
++        &mut self,
++        cancellable: bool,
++        layers: &[CompLayer],
++    ) -> Result<Reply, RunnerError> {
+         let mut signalled = false;
+         let p = self.patience;
+         let asked = std::time::Instant::now();
+@@ -2860,7 +2925,7 @@ impl Runner {
+             } else {
+                 check
+             };
+-            if let Some(message) = self.message(until, &mut watch)? {
++            if let Some(message) = self.message(until, &mut watch, layers)? {
+                 let reply = self.reply(message);
+                 if signalled && matches!(reply, Err(RunnerError::Cancelled)) {
+                     // Only a runner that mapped this frame can have polled its flag.
+@@ -2920,7 +2985,11 @@ impl Runner {
+ 
+     /// Sends a frame's request ([`Self::exchange`]) and waits for its reply
+     /// with [`Patience`].
+-    fn exchange_frame(&mut self, request: &Request) -> Result<Reply, RunnerError> {
++    fn exchange_frame(
++        &mut self,
++        request: &Request,
++        layers: &CompList,
++    ) -> Result<Reply, RunnerError> {
+         let renders = matches!(request, Request::Render { .. });
+         let _turn = renders.then(|| self.turn());
+         let cancellable = matches!(
+@@ -2939,7 +3008,11 @@ impl Runner {
+             *last = 0;
+         }
+         self.send(request)?;
+-        self.receive_frame(cancellable)
++        let reply = self.receive_frame(cancellable, layers);
++        if let Some((_, memory)) = &mut self.channels {
++            *memory = None;
++        }
++        reply
+     }
+ 
+     /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
+@@ -2952,7 +3025,7 @@ impl Runner {
+         let mut idle = Idle::new(self.cpu.and_then(|f| f(&self.child)));
+         loop {
+             let look = std::time::Instant::now() + Idle::EVERY;
+-            if let Some(message) = self.message(until.min(look), &mut watch)? {
++            if let Some(message) = self.message(until.min(look), &mut watch, &[])? {
+                 return self.reply(message);
+             }
+             let waits = self.windows.any();
+@@ -3037,7 +3110,7 @@ impl Runner {
+                 comp: self.list_told(comp),
+                 context: self.told(instance, context),
+             };
+-            return match self.exchange_frame(&request)? {
++            return match self.exchange_frame(&request, comp)? {
+                 Reply::Bounds(said) => {
+                     self.answers.keep(&question, &said);
+                     Ok(said)
+@@ -3127,7 +3200,7 @@ impl Runner {
+         let mut again = false;
+         loop {
+             let context = self.told(instance, context);
+-            let comp = self.list_told(comp);
++            let told = self.list_told(comp);
+             let shm = self
+                 .shm
+                 .as_ref()
+@@ -3140,11 +3213,11 @@ impl Runner {
+                 others: others.to_vec(),
+                 shm: (!self.mapped).then(|| shm.spec()),
+                 cancellable: self.wanted.is_some(),
+-                comp,
++                comp: told,
+                 context,
+             };
+             self.told_where = true;
+-            let reply = self.exchange_frame(&request)?;
++            let reply = self.exchange_frame(&request, comp)?;
+             // (All of these come from a runner that has the frame memory.)
+             self.mapped |= matches!(
+                 reply,
+@@ -3335,7 +3408,7 @@ impl Runner {
+         &mut self,
+         message: io::Result<Vec<u8>>,
+     ) -> Result<Option<Reply>, RunnerError> {
+-        match self.answered(message)? {
++        match self.answered(message, &[])? {
+             Some(message) => self.reply(message).map(Some),
+             None => Ok(None),
+         }
+diff --git a/crates/bae-aex-runner/src/aegp/footage.rs b/crates/bae-aex-runner/src/aegp/footage.rs
+index 12fdb51d2b4..7128b8a2f9b 100644
+--- a/crates/bae-aex-runner/src/aegp/footage.rs
++++ b/crates/bae-aex-runner/src/aegp/footage.rs
+@@ -137,6 +137,7 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
+             inverted: on(5),
+             matte: (color(6).unwrap_or_default()).map(|v| (v * 255.0).round() as u8),
+             loops: number(7) as i32,
++            exr: None,
+         },
+         seconds: number(10),
+         has_audio: on(11),
+diff --git a/crates/bae-aex-runner/src/general.rs b/crates/bae-aex-runner/src/general.rs
+index bcb901d093f..ba5cb185deb 100644
+--- a/crates/bae-aex-runner/src/general.rs
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -139,6 +139,26 @@ fn ask(question: Question) -> Option<Answer> {
+     }
+ }
+ 
++/// Keep the pipes until the descriptor following the answer has also been read.
++pub(crate) fn channels(
++    q: Question,
++) -> Option<(
++    Vec<bae_aex_host::general::Channel>,
++    Option<bae_ipc::shm::Mapping>,
++)> {
++    if asks() {
++        return None;
++    }
++    let mut line = turn();
++    if !line.0.works {
++        return None;
++    }
++    let Request::Answer(Answer::Channels(list, spec)) = line.ask(&Reply::Asks(q))? else {
++        return None;
++    };
++    Some((list, spec.map(|s| s.open()).transpose().ok()?))
++}
++
+ /// Only a host that advertises progress understands this question.
+ pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
+     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index e1842eea98b..e47d09e75be 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -38,6 +38,7 @@ use crate::trace::{self, trace};
+ 
+ pub(crate) mod beside;
+ mod blur;
++mod channels;
+ pub(crate) use blur::blur_all;
+ #[cfg(test)]
+ mod copy_test;
+@@ -409,6 +410,11 @@ fn new_handle(size: usize) -> ae::PF_Handle {
+     let Some(data) = zeroed(size) else {
+         return std::ptr::null_mut();
+     };
++    handle_for(data)
++}
++
++fn handle_for(data: Box<[u8]>) -> ae::PF_Handle {
++    let size = data.len();
+     let block = Box::new(HandleBlock {
+         data: into_data(data),
+         size,
+@@ -941,7 +947,7 @@ pub(crate) fn given(name: &[u8], version: i32) -> Option<*const c_void> {
+         n if n == ae::kPFIterate16Suite => Some(padded_suite!(name, *ITERATE16_SUITE)),
+         n if n == ae::kPFIterateFloatSuite => Some(padded_suite!(name, *ITERATE_FLOAT_SUITE)),
+         n if n == ae::kPFEffectSequenceDataSuite => Some(padded_suite!(name, SEQUENCE_DATA_SUITE)),
+-        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, *CHANNEL_SUITE)),
++        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, channels::SUITE)),
+         n if n == ae::kPFGPUDeviceSuite && version == ae::kPFGPUDeviceSuiteVersion1 as i32 => {
+             Some(padded_suite!(name, crate::gpu::GPU_DEVICE_SUITE))
+         }
+@@ -1475,6 +1481,7 @@ pub(crate) struct FrameCall {
+     pub(crate) heard: Vec<bool>,
+     /// The ones it has and did not give back (BCC+ effects never do).
+     pub(crate) handed: Vec<sound::Given>,
++    channels: channels::Channels,
+     pub(crate) sounds_wanted: Vec<SoundAsk>,
+     /// What the plug-in asked about the comp's layers and BAE did not send.
+     pub(crate) layers_wanted: Option<LayerDetail>,
+@@ -4549,51 +4556,6 @@ unsafe extern "C" fn composite_rect(
+     }
+ }
+ 
+-/// PF_GetLayerChannelCount: BAE's layers have no auxiliary channels (depth,
+-/// normals, object ids).
+-unsafe extern "C" fn layer_channel_count(
+-    _: ae::PF_ProgPtr,
+-    _: ae::PF_ParamIndex,
+-    count: *mut ae::A_long,
+-) -> ae::PF_Err {
+-    // SAFETY: `count` is the plug-in's out value.
+-    match unsafe { count.as_mut() } {
+-        Some(out) => {
+-            *out = 0;
+-            ae::PF_Err_NONE as ae::PF_Err
+-        }
+-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+-    }
+-}
+-
+-/// PF_GetLayerChannelIndexedRefAndDesc / TypedRefAndDesc: no channel found.
+-unsafe extern "C" fn layer_channel_none<T>(
+-    _: ae::PF_ProgPtr,
+-    _: ae::PF_ParamIndex,
+-    _: T,
+-    found: *mut ae::PF_Boolean,
+-    _: *mut ae::PF_ChannelRef,
+-    _: *mut ae::PF_ChannelDesc,
+-) -> ae::PF_Err {
+-    // SAFETY: `found` is the plug-in's out value.
+-    match unsafe { found.as_mut() } {
+-        Some(out) => {
+-            *out = 0;
+-            ae::PF_Err_NONE as ae::PF_Err
+-        }
+-        None => crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err),
+-    }
+-}
+-
+-static CHANNEL_SUITE: std::sync::LazyLock<ae::PF_ChannelSuite1> =
+-    std::sync::LazyLock::new(|| ae::PF_ChannelSuite1 {
+-        PF_GetLayerChannelCount: Some(layer_channel_count),
+-        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelIndex>),
+-        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<ae::PF_ChannelType>),
+-        PF_CheckoutLayerChannel: missing!(ChannelSuite.PF_CheckoutLayerChannel),
+-        PF_CheckinLayerChannel: missing!(ChannelSuite.PF_CheckinLayerChannel),
+-    });
+-
+ static WORLD_TRANSFORM_SUITE: std::sync::LazyLock<ae::PF_WorldTransformSuite1> =
+     std::sync::LazyLock::new(|| ae::PF_WorldTransformSuite1 {
+         composite_rect: Some(composite_rect),
+@@ -6546,6 +6508,7 @@ impl Module {
+                 sounds: context.sounds.clone(),
+                 heard: vec![false; context.sounds.len()],
+                 handed: Vec::new(),
++                channels: Default::default(),
+                 sounds_wanted: Vec::new(),
+                 layers_wanted: None,
+                 ahead: context.ahead,
+diff --git a/crates/bae-aex-runner/src/host/channels.rs b/crates/bae-aex-runner/src/host/channels.rs
+new file mode 100644
+index 00000000000..c61cac93fbb
+--- /dev/null
++++ b/crates/bae-aex-runner/src/host/channels.rs
+@@ -0,0 +1,191 @@
++//! Opaque channel references name a layer and an index, never a plug-in supplied address.
++use super::{FrameCall, ae, dispose_handle, handle_for, resolve};
++use bae_aex_host::{
++    general::{Channel, Question},
++    ipc::LayerDetail,
++};
++
++type Ref = ae::PF_ProgPtr;
++const BAD: i32 = ae::PF_Err_BAD_CALLBACK_PARAM as i32;
++const UNSUPPORTED: i32 = ae::AEIO_Err_UNSUPPORTED_CALLBACK as i32;
++
++#[derive(Default)]
++pub(super) struct Channels {
++    lists: Vec<(u32, Vec<Channel>)>,
++    live: Vec<Given>,
++}
++
++struct Given(ae::PF_Handle, ae::PF_ChannelRef);
++
++impl Drop for Given {
++    fn drop(&mut self) {
++        // SAFETY: returned by handle_for, checked in or abandoned at frame end.
++        unsafe { dispose_handle(self.0) }
++    }
++}
++
++fn list(frame: &mut FrameCall, param: i32) -> Option<(u32, &[Channel])> {
++    let index = usize::try_from(param).ok()?;
++    let id = if frame.own_layer(index) {
++        frame.when.layer.id
++    } else {
++        frame.layer_id(index)?
++    };
++    let Some(facts) = frame.slot(id).and_then(|s| s.facts.as_ref()) else {
++        frame.want_layers(LayerDetail::Facts);
++        return None;
++    };
++    facts.source.as_ref()?.footage.as_ref()?.exr.as_ref()?;
++    let scale = frame.when.scale;
++    let lists = &mut frame.channels.lists;
++    let place = lists.iter().position(|p| p.0 == id).unwrap_or_else(|| {
++        let q = Question::Channels(id, true, scale, None);
++        let desc = crate::general::channels(q).map(|p| p.0).unwrap_or_default();
++        lists.push((id, desc));
++        lists.len() - 1
++    });
++    Some((id, &lists[place].1))
++}
++
++unsafe extern "C" fn count(r: Ref, param: i32, out: *mut i32) -> i32 {
++    // SAFETY: the command's effect reference and plug-in's output.
++    unsafe {
++        let Some(out) = out.as_mut() else { return BAD };
++        *out = resolve(r)
++            .as_mut()
++            .and_then(|c| c.frame.as_mut())
++            .and_then(|f| list(f, param))
++            .map_or(0, |p| p.1.len() as i32);
++    }
++    0
++}
++
++unsafe extern "C" fn find<const TYPED: bool>(
++    r: Ref,
++    param: i32,
++    key: i32,
++    found: *mut ae::PF_Boolean,
++    reference: *mut ae::PF_ChannelRef,
++    desc: *mut ae::PF_ChannelDesc,
++) -> i32 {
++    // SAFETY: the host's command and the plug-in's output slots.
++    unsafe {
++        let Some(found) = found.as_mut() else {
++            return BAD;
++        };
++        *found = 0;
++        let absent = if TYPED { 0 } else { UNSUPPORTED };
++        let Some((id, list)) = resolve(r)
++            .as_mut()
++            .and_then(|c| c.frame.as_mut())
++            .and_then(|f| list(f, param))
++        else {
++            return absent;
++        };
++        let index = if TYPED {
++            list.iter().position(|d| d.1 == key)
++        } else {
++            usize::try_from(key).ok()
++        };
++        let Some((index, d)) = index.and_then(|i| Some((i, list.get(i)?))) else {
++            return absent;
++        };
++        if let Some(h) = reference.as_mut() {
++            h.opaque = [id as isize, index as isize, 0, 0, 0, 0, 0, 0];
++        }
++        if let Some(out) = desc.as_mut() {
++            out.channel_type = d.1;
++            out.data_type = d.2;
++            out.dimension = d.3;
++            out.name.fill(0);
++            for (dst, src) in out.name.iter_mut().take(63).zip(d.0.bytes()) {
++                *dst = src as _;
++            }
++        }
++        *found = 1;
++    }
++    0
++}
++
++unsafe extern "C" fn checkout(
++    r: Ref,
++    reference: ae::PF_ChannelRefPtr,
++    time: i32,
++    _: i32,
++    scale: u32,
++    ty: i32,
++    chunk: *mut ae::PF_ChannelChunk,
++) -> i32 {
++    // SAFETY: copy the reference before writing the chunk, which may contain it.
++    unsafe {
++        let Some(h) = reference.as_ref().copied() else {
++            return BAD;
++        };
++        if chunk.is_null() || scale == 0 {
++            return BAD;
++        }
++        chunk.write(std::mem::zeroed());
++        let Some(frame) = resolve(r).as_mut().and_then(|c| c.frame.as_mut()) else {
++            return BAD;
++        };
++        let (id, index) = (h.opaque[0] as u32, h.opaque[1] as usize);
++        let t = frame.is_now(time, scale);
++        let q = Question::Channels(id, t, frame.when.scale, Some((index, ty)));
++        let Some((list, Some(map))) = crate::general::channels(q) else {
++            return crate::gaps::refused(UNSUPPORTED);
++        };
++        let Some(Channel(_, _, data_type, dimension, [w, hgt])) = list.first() else {
++            return BAD;
++        };
++        let handle = handle_for(map.to_vec().into_boxed_slice());
++        frame.channels.live.push(Given(handle, h));
++        chunk.write(ae::PF_ChannelChunk {
++            channel_ref: h,
++            widthL: *w as i32,
++            heightL: *hgt as i32,
++            dimensionL: *dimension,
++            row_bytesL: *w as i32 * *dimension * 4,
++            data_type: *data_type,
++            dataH: handle,
++            dataPV: (*handle).cast(),
++        });
++    }
++    0
++}
++
++unsafe extern "C" fn checkin(
++    r: Ref,
++    reference: ae::PF_ChannelRefPtr,
++    chunk: *mut ae::PF_ChannelChunk,
++) -> i32 {
++    // SAFETY: inspect only the command and slots. Only a matching live checkout is dropped.
++    unsafe {
++        let Some(h) = reference.as_ref().copied() else {
++            return BAD;
++        };
++        let (Some(frame), Some(out)) = (
++            resolve(r).as_mut().and_then(|c| c.frame.as_mut()),
++            chunk.as_mut(),
++        ) else {
++            return BAD;
++        };
++        let live = &mut frame.channels.live;
++        let Some(i) = live
++            .iter()
++            .position(|v| v.0 == out.dataH && v.1.opaque == h.opaque)
++        else {
++            return BAD;
++        };
++        live.swap_remove(i);
++        *out = std::mem::zeroed();
++    }
++    0
++}
++
++pub(super) const SUITE: ae::PF_ChannelSuite1 = ae::PF_ChannelSuite1 {
++    PF_GetLayerChannelCount: Some(count),
++    PF_GetLayerChannelIndexedRefAndDesc: Some(find::<false>),
++    PF_GetLayerChannelTypedRefAndDesc: Some(find::<true>),
++    PF_CheckoutLayerChannel: Some(checkout),
++    PF_CheckinLayerChannel: Some(checkin),
++};
+diff --git a/crates/bae-aex-runner/src/host/scene.rs b/crates/bae-aex-runner/src/host/scene.rs
+index c8522d0f5ff..cb6477f44a1 100644
+--- a/crates/bae-aex-runner/src/host/scene.rs
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -76,6 +76,7 @@ impl FrameCall {
+             sounds: Vec::new(),
+             heard: Vec::new(),
+             handed: Vec::new(),
++            channels: Default::default(),
+             sounds_wanted: Vec::new(),
+             layers_wanted: None,
+             ahead: false,
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index 663d44b8d0e..bebcd04807b 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -36,6 +36,7 @@ use crate::gpu_frame::{FrameBuffers, FramePasses};
+ use crate::learned::{AtOnce, Found};
+ use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
+ 
++mod channels;
+ pub mod dialog;
+ pub mod drawn;
+ mod excess;
+@@ -43,6 +44,11 @@ mod hearing;
+ mod idle;
+ mod moments;
+ mod own_blur;
++
++/// Install the same EXR reader on stand-alone test runners as on registered effects.
++pub fn enable_channels(runner: &mut Runner) {
++    runner.set_channel_reader(channels::read);
++}
+ pub mod scene;
+ pub mod scripts;
+ 
+@@ -1211,6 +1217,7 @@ impl Plugin {
+         // between them none does.
+         static SAPPHIRE: Turns = Turns::new(Duration::from_millis(100));
+         let mut runner = start(&self.runner_exe, &self.path)?;
++        enable_channels(&mut runner);
+         if self.match_name.starts_with("S_") {
+             runner.starts_alone(&SAPPHIRE);
+         }
+@@ -4490,7 +4497,18 @@ fn layer_facts(
+             has_audio: s.has_audio,
+             label: s.label as i32,
+             comment: s.comment.clone(),
+-            footage: s.footage.as_ref().map(footage),
++            footage: s.footage.as_ref().map(|source| {
++                let mut out = footage(source);
++                out.exr = l.exr.as_ref().and_then(|e| {
++                    Some(Box::new(bae_aex_host::ipc::ExrFrame {
++                        file: e.file.clone()?,
++                        frame: e.sequence.map(|rate| rate.time_to_frame(e.source_time)),
++                        range: e.range,
++                        alphabetical: e.alphabetical,
++                    }))
++                });
++                out
++            }),
+         }),
+         light: f.light.as_ref().map(|(kind, source)| {
+             let source = source.as_ref().map(|path| ae_layer_id(layers, path));
+@@ -4503,6 +4521,7 @@ fn layer_facts(
+ fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
+     bae_aex_host::ipc::Footage {
+         file: f.file.clone(),
++        exr: None,
+         color: f.color,
+         rates: f.rates.map(|r| r.map_or(0.0, |r| r.as_f64())),
+         alpha: f.alpha.clone(),
+diff --git a/crates/bae-aex/src/effect/channels.rs b/crates/bae-aex/src/effect/channels.rs
+new file mode 100644
+index 00000000000..9d105f77105
+--- /dev/null
++++ b/crates/bae-aex/src/effect/channels.rs
+@@ -0,0 +1,352 @@
++//! Source channels for PF effects. Decode only the planes actually checked out.
++use bae_aex_host::{general::Channel, ipc::CompLayer};
++use bae_gpu::channels::{ChannelInfo, ChannelKind};
++use bae_ipc::shm::Shm;
++use bae_media::still::ExrChannels;
++use std::path::PathBuf;
++
++const FLOAT: i32 = i32::from_be_bytes(*b"FLT4");
++const LONG: i32 = i32::from_be_bytes(*b"LON4");
++
++fn passes(info: &ChannelInfo, size: [u32; 2]) -> Vec<(Channel, Vec<usize>)> {
++    let mut list = Vec::new();
++    let mut group = |name: &str, kind: [u8; 4], aliases: &[&[&str]]| {
++        if let Some(ids) = aliases
++            .iter()
++            .map(|names| info.find(names))
++            .collect::<Option<Vec<_>>>()
++        {
++            list.push((
++                Channel(
++                    name.into(),
++                    i32::from_be_bytes(kind),
++                    FLOAT,
++                    ids.len() as i32,
++                    size,
++                ),
++                ids,
++            ));
++        }
++    };
++    group(
++        "Normal",
++        *b"NRML",
++        &[
++            &["Normal.X", "N.X", "NX"],
++            &["Normal.Y", "N.Y", "NY"],
++            &["Normal.Z", "N.Z", "NZ"],
++        ],
++    );
++    group(
++        "Motion",
++        *b"MTVR",
++        &[
++            &["Motion.X", "MotionVector.X", "Vector.X", "Velocity.X"],
++            &["Motion.Y", "MotionVector.Y", "Vector.Y", "Velocity.Y"],
++        ],
++    );
++    let depth = info.find(&["Depth.Z", "Depth", "ZBack"]).or_else(|| {
++        info.channels
++            .iter()
++            .position(|c| c.name.eq_ignore_ascii_case("Z"))
++    });
++    let object = info.find(&[
++        "ObjectID",
++        "Object.ID",
++        "Object_ID",
++        "IndexOB.X",
++        "IndexOB",
++        "id",
++    ]);
++    for (id, c) in info.channels.iter().enumerate() {
++        let kind = if Some(id) == depth {
++            *b"DPTH"
++        } else if Some(id) == object {
++            *b"OBID"
++        } else {
++            *b"UNKN"
++        };
++        let ty = if c.kind == ChannelKind::Uint {
++            LONG
++        } else {
++            FLOAT
++        };
++        list.push((
++            Channel(c.name.clone(), i32::from_be_bytes(kind), ty, 1, size),
++            vec![id],
++        ));
++    }
++    list
++}
++
++static RETAINED: super::Slots = super::Slots(std::sync::atomic::AtomicU64::new(0));
++const LIMIT: u64 = 256 << 20;
++
++struct Cached {
++    stamp: (u64, std::time::SystemTime),
++    charged: u64,
++    file: PathBuf,
++    reader: Option<ExrChannels>,
++    info: Vec<ChannelKind>,
++    original: [u32; 2],
++    list: Vec<(Channel, Vec<usize>)>,
++    planes: Vec<Option<Vec<u8>>>,
++}
++
++impl Drop for Cached {
++    fn drop(&mut self) {
++        if self.charged != 0 {
++            RETAINED.give(self.charged);
++            super::AHEAD_SLOTS.give(self.charged);
++        }
++    }
++}
++
++#[derive(Default)]
++struct Sequence {
++    kept: Option<(bae_aex_host::ipc::ExrFrame, bae_media::ImageSequence)>,
++    #[cfg(test)]
++    scans: usize,
++}
++
++impl Sequence {
++    fn resolved(&mut self, source: &bae_aex_host::ipc::ExrFrame, now: bool) -> Option<PathBuf> {
++        let Some(index) = source.frame else {
++            return Some(source.file.clone());
++        };
++        if !now {
++            return None;
++        }
++        let member = |seq: &bae_media::ImageSequence| {
++            let number = seq.first() + index.clamp(0, seq.len() as i64 - 1);
++            seq.contains(number).then(|| seq.path_for(number))
++        };
++        if let Some((key, seq)) = &self.kept
++            && key.file == source.file
++            && key.range == source.range
++            && key.alphabetical == source.alphabetical
++            && let Some(file) = member(seq)
++        {
++            return Some(file);
++        }
++        #[cfg(test)]
++        {
++            self.scans += 1;
++        }
++        let mut seq = if source.alphabetical {
++            bae_media::sequence::alphabetical_sequence(&source.file).ok()?
++        } else {
++            bae_media::detect_sequence(&source.file).ok()??
++        };
++        if let Some((first, last)) = source.range {
++            seq = seq.within(first, last);
++        }
++        let file = member(&seq);
++        self.kept = Some((source.clone(), seq));
++        file
++    }
++}
++
++pub(super) fn read() -> Box<bae_aex_host::ipc::ChannelReader> {
++    let (mut last, mut sequence) = (None, Sequence::default());
++    Box::new(move |layer, now, scale, plane| {
++        samples(&mut last, &mut sequence, layer, now, scale, plane)
++    })
++}
++
++fn samples(
++    last: &mut Option<Cached>,
++    sequence: &mut Sequence,
++    layer: &CompLayer,
++    now: bool,
++    scale: f64,
++    plane: Option<(usize, i32)>,
++) -> Option<(Vec<Channel>, Option<Shm>)> {
++    let source = layer
++        .facts
++        .as_ref()?
++        .source
++        .as_ref()?
++        .footage
++        .as_ref()?
++        .exr
++        .as_ref()?;
++    let file = sequence.resolved(source, now)?;
++    if !file.extension()?.eq_ignore_ascii_case("exr")
++        || !(0.0..=1.0).contains(&scale)
++        || scale == 0.
++    {
++        return None;
++    }
++    let metadata = file.metadata().ok()?;
++    let stamp = (metadata.len(), metadata.modified().ok()?);
++    if last
++        .as_ref()
++        .is_none_or(|c| c.file != file || c.stamp != stamp)
++    {
++        *last = None;
++        let exr = ExrChannels::open(&file).ok()?;
++        let original = exr.info.size;
++        let size = original.map(|v| (f64::from(v) * scale).ceil() as u32);
++        *last = Some(Cached {
++            stamp,
++            charged: 0,
++            file,
++            info: exr.info.channels.iter().map(|c| c.kind).collect(),
++            original,
++            list: passes(&exr.info, size),
++            planes: vec![None; exr.info.channels.len()],
++            reader: Some(exr),
++        });
++    }
++    let cached = last.as_mut()?;
++    let original = cached.original;
++    let size = original.map(|v| (f64::from(v) * scale).ceil() as u32);
++    for (desc, _) in &mut cached.list {
++        desc.4 = size;
++    }
++    let Some((index, ty)) = plane else {
++        return Some((cached.list.iter().map(|p| p.0.clone()).collect(), None));
++    };
++    let (mut desc, ids) = cached.list.get(index)?.clone();
++    if ty != FLOAT && ty != LONG {
++        return None;
++    }
++    desc.2 = ty;
++    let [w, h] = size.map(|n| n as usize);
++    let bytes = w.checked_mul(h)?.checked_mul(4 * ids.len())?;
++    if bytes > 512 << 20 {
++        return None;
++    }
++    let mut memory = Shm::create(bytes).ok()?;
++    let kinds: Vec<_> = ids.iter().map(|&id| cached.info[id]).collect();
++    let mut transient = Vec::new();
++    if ids.iter().any(|&i| cached.planes[i].is_none()) {
++        // Most plug-ins ask for several planes. Read them together while keeping
++        // a hard bound on speculative data for very large multipart files.
++        let stride = original[0] as usize * original[1] as usize * 4;
++        let all = stride.saturating_mul(cached.info.len()) <= 256 << 20;
++        let mut wanted = ids.clone();
++        if all {
++            wanted = (0..cached.info.len()).collect();
++        } else if cached.reader.is_some() {
++            for (pass, group) in &cached.list {
++                if pass.1 != i32::from_be_bytes(*b"UNKN")
++                    && (wanted.len() + group.len()) * stride <= 256 << 20
++                {
++                    wanted.extend(group);
++                }
++            }
++        }
++        wanted.sort_unstable();
++        wanted.dedup();
++        wanted.retain(|&id| cached.planes[id].is_none());
++        let reader = cached
++            .reader
++            .take()
++            .or_else(|| ExrChannels::open(&cached.file).ok())?;
++        let planes = reader.planes(&wanted).ok()?;
++        let bytes = planes.iter().map(|p| p.len() as u64).sum::<u64>();
++        if bytes <= LIMIT && RETAINED.take(bytes, LIMIT) {
++            cached.charged += bytes;
++            super::AHEAD_SLOTS.add(bytes);
++        } else {
++            transient = wanted.clone();
++        }
++        for (i, p) in wanted.into_iter().zip(planes) {
++            cached.planes[i] = Some(p);
++        }
++    }
++    let raw: Vec<_> = ids
++        .iter()
++        .map(|&i| cached.planes[i].as_deref())
++        .collect::<Option<_>>()?;
++    if scale == 1.
++        && ids.len() == 1
++        && matches!(
++            (kinds[0], ty),
++            (ChannelKind::Float, FLOAT) | (ChannelKind::Uint, LONG)
++        )
++    {
++        memory.map.copy_from_slice(raw[0]);
++    } else {
++        let [sw, sh] = original.map(|v| v as usize);
++        for (y, row) in memory.map.chunks_exact_mut(w * ids.len() * 4).enumerate() {
++            for (x, pixel) in row.chunks_exact_mut(ids.len() * 4).enumerate() {
++                let p = (y * sh / h) * sw + x * sw / w;
++                for ((dst, src), kind) in pixel.chunks_exact_mut(4).zip(&raw).zip(&kinds) {
++                    let bits = || u32::from_ne_bytes(src.as_chunks::<4>().0[p]);
++                    let v = match kind {
++                        ChannelKind::Half => {
++                            half::f16::from_ne_bytes(src.as_chunks::<2>().0[p]).to_f32()
++                        }
++                        ChannelKind::Float => f32::from_bits(bits()),
++                        ChannelKind::Uint if ty == LONG => {
++                            dst.copy_from_slice(&bits().to_ne_bytes());
++                            continue;
++                        }
++                        ChannelKind::Uint => bits() as f32,
++                    };
++                    dst.copy_from_slice(&if ty == FLOAT {
++                        v.to_ne_bytes()
++                    } else {
++                        (v as i32).to_ne_bytes()
++                    });
++                }
++            }
++        }
++    }
++    for i in transient {
++        cached.planes[i] = None;
++    }
++    Some((vec![desc], Some(memory)))
++}
++
++#[test]
++fn remapped_exr_uses_the_rendered_member_including_loops() {
++    let dir = tempfile::tempdir().unwrap();
++    let file = |n| dir.path().join(format!("shot.{n}.exr"));
++    for n in 1100..=1104 {
++        std::fs::write(file(n), [1]).unwrap();
++    }
++    let mut seq = Sequence::default();
++    let mut at = bae_aex_host::ipc::ExrFrame {
++        file: file(1100),
++        frame: Some(1),
++        range: Some((1101, 1103)),
++        alphabetical: false,
++    };
++    assert_eq!(seq.resolved(&at, true), Some(file(1102)));
++    at.frame = Some(8);
++    assert_eq!(seq.resolved(&at, true), Some(file(1103)));
++    at.frame = Some(0);
++    assert_eq!(seq.resolved(&at, true), Some(file(1101)));
++    assert_eq!(seq.resolved(&at, false), None);
++}
++
++#[test]
++fn thirty_frames_of_a_thousand_scan_once() {
++    let dir = tempfile::tempdir().unwrap();
++    let file = |n| dir.path().join(format!("shot.{n:04}.exr"));
++    for n in 0..1000 {
++        std::fs::write(file(n), [1]).unwrap();
++    }
++    let mut seq = Sequence::default();
++    let mut at = bae_aex_host::ipc::ExrFrame {
++        file: file(0),
++        frame: None,
++        range: None,
++        alphabetical: false,
++    };
++    for i in 0..30 {
++        at.frame = Some(i);
++        for _ in 0..5 {
++            assert_eq!(seq.resolved(&at, true), Some(file(i)));
++        }
++    }
++    eprintln!(
++        "1000 members, 30 frames, 5 requests per frame: {} scans",
++        seq.scans
++    );
++    assert_eq!(seq.scans, 1);
++}
+diff --git a/crates/bae-ipc/src/shm.rs b/crates/bae-ipc/src/shm.rs
+index 3bf72b2b2c4..71ece950855 100644
+--- a/crates/bae-ipc/src/shm.rs
++++ b/crates/bae-ipc/src/shm.rs
+@@ -3,7 +3,7 @@
+ 
+ use serde::{Deserialize, Serialize};
+ 
+-#[derive(Debug, Serialize, Deserialize)]
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub struct ShmSpec {
+     len: usize,
+     #[cfg(windows)]
+diff --git a/crates/bae-media/src/still.rs b/crates/bae-media/src/still.rs
+index 8bbf817c079..22a146ff54b 100644
+--- a/crates/bae-media/src/still.rs
++++ b/crates/bae-media/src/still.rs
+@@ -22,6 +22,7 @@ pub(crate) mod dpx;
+ pub(crate) mod finite;
+ mod hdr;
+ mod openexr;
++pub use openexr::ExrChannels;
+ mod photo;
+ pub(crate) use photo::is_photo;
+ pub mod tga;
+diff --git a/crates/bae-media/src/still/openexr.rs b/crates/bae-media/src/still/openexr.rs
+index 81e533684b2..26e9f0389ac 100644
+--- a/crates/bae-media/src/still/openexr.rs
++++ b/crates/bae-media/src/still/openexr.rs
+@@ -459,12 +459,7 @@ fn parallel_blocks_preserve_half_and_float_rows_and_reject_bad_data() {
+     }
+ }
+ 
+-fn channels(
+-    path: &Path,
+-    headers: &[Header],
+-    size: [u32; 2],
+-    gpu: &crate::MediaGpu,
+-) -> Arc<FootageChannels> {
++fn describe(path: &Path, headers: &[Header], size: [u32; 2]) -> (ChannelInfo, Vec<Source>) {
+     let mut list = Vec::new();
+     let mut sources = Vec::new();
+     let mut attrs = BTreeMap::new();
+@@ -508,11 +503,68 @@ fn channels(
+             sources.push((part, idx));
+         }
+     }
+-    let info = Arc::new(ChannelInfo {
+-        crypto: crypto_layers(path, &attrs, &list, prefixes),
+-        channels: list,
+-        size,
+-    });
++    (
++        ChannelInfo {
++            crypto: crypto_layers(path, &attrs, &list, prefixes),
++            channels: list,
++            size,
++        },
++        sources,
++    )
++}
++
++/// An open EXR for a CPU consumer. Listing passes never decompresses any pixels.
++pub struct ExrChannels {
++    /// Names, sample types and display extent in the GPU loader's order.
++    pub info: ChannelInfo,
++    path: std::path::PathBuf,
++    reader: exr::block::reader::Reader<BufReader<File>>,
++    sources: Vec<Source>,
++}
++
++impl ExrChannels {
++    /// Open the same flat parts accepted by the image importer.
++    pub fn open(path: &Path) -> Result<Self, MediaError> {
++        let reader = read_header(path)?;
++        let (video, _) = super::exr_video(path, reader.headers())?;
++        let (info, sources) = describe(path, reader.headers(), [video.width, video.height]);
++        Ok(Self {
++            info,
++            path: path.into(),
++            reader,
++            sources,
++        })
++    }
++
++    /// Raw native-endian planes for distinct channel indices, in request order.
++    pub fn planes(self, indices: &[usize]) -> Result<Vec<Vec<u8>>, MediaError> {
++        let mut sources = Vec::new();
++        for index in indices {
++            let Some(&source) = self.sources.get(*index) else {
++                return Err(MediaError::decode(&self.path, "missing EXR channel"));
++            };
++            if sources.contains(&source) {
++                return Err(MediaError::decode(&self.path, "duplicate EXR channel"));
++            }
++            sources.push(source);
++        }
++        read_planes(
++            self.reader,
++            &self.path,
++            &sources,
++            self.info.size.map(|n| n as usize),
++        )
++    }
++}
++
++fn channels(
++    path: &Path,
++    headers: &[Header],
++    size: [u32; 2],
++    gpu: &crate::MediaGpu,
++) -> Arc<FootageChannels> {
++    let (info, sources) = describe(path, headers, size);
++    let info = Arc::new(info);
+     let ctx = gpu.context().clone();
+     let path = path.to_owned();
+     Arc::new(FootageChannels::new(info.clone(), move |request| {
+diff --git a/crates/bae-media/tests/images.rs b/crates/bae-media/tests/images.rs
+index 732c9a33be2..5f999e811c7 100644
+--- a/crates/bae-media/tests/images.rs
++++ b/crates/bae-media/tests/images.rs
+@@ -379,7 +379,15 @@ fn exr_image_is_the_root_rgba_like_ae() {
+     };
+     // Blender's multilayer EXR has no root RGBA: AE shows opaque black, the
+     // Combined pass only comes through EXtractoR.
+-    let mut source = open(&write("blender.exr", false));
++    let path = write("blender.exr", false);
++    let channels = bae_media::still::ExrChannels::open(&path).unwrap();
++    let red = channels.info.find(&["Combined.R"]).unwrap();
++    let blue = channels.info.find(&["Combined.B"]).unwrap();
++    let planes = channels.planes(&[red, blue]).unwrap();
++    for (plane, v) in planes.iter().zip([0.25, 0.75]) {
++        assert_eq!(plane, &f16::from_f32(v).to_ne_bytes().repeat(4));
++    }
++    let mut source = open(&path);
+     assert_eq!(
+         source.info().video.as_ref().unwrap().alpha,
+         AlphaMode::Opaque
+diff --git a/crates/bae-render/src/effect.rs b/crates/bae-render/src/effect.rs
+index 42b770d8efb..b51df68d8bd 100644
+--- a/crates/bae-render/src/effect.rs
++++ b/crates/bae-render/src/effect.rs
+@@ -98,6 +98,8 @@ pub struct SceneLayer {
+     /// What the comp it shows sounds like, for effects that listen
+     /// ([`Effect::listens`]).
+     pub comp_sound: Option<Arc<CompSound>>,
++    /// The exact EXR request of this frame, including time remapping and looping.
++    pub exr: Option<Arc<crate::FootageRef>>,
+     /// Its prims and their properties, for effects that walk them
+     /// ([`LayerDetail::Trees`]).
+     pub tree: Option<Arc<TreeNode>>,
+diff --git a/crates/bae-render/src/graph.rs b/crates/bae-render/src/graph.rs
+index 7a459f80a7a..8dfbe5176c9 100644
+--- a/crates/bae-render/src/graph.rs
++++ b/crates/bae-render/src/graph.rs
+@@ -911,6 +911,19 @@ pub fn scene_layers(
+             facts: None,
+             curves: None,
+             comp_sound: None,
++            exr: match &l.content {
++                LayerContent::Footage(f)
++                    if detail >= LayerDetail::Facts
++                        && f.file
++                            .as_deref()
++                            .and_then(|p| p.extension())
++                            .is_some_and(|ext| ext.eq_ignore_ascii_case("exr"))
++                        && f.blend.is_none() =>
++                {
++                    Some(Arc::new(f.clone()))
++                }
++                _ => None,
++            },
+             tree: None,
+             text_outlines: None,
+             nested: None,
