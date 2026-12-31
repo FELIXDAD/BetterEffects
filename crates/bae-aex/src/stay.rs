@@ -696,7 +696,7 @@ impl Starts {
         if crate::effect::scripts::closing() {
             return;
         }
-        let (stays, left) = match started {
+        let (mut stays, mut left) = match started {
             Ok((stays, runner)) => (Ok(stays), Some(runner)),
             Err(e) => (Err(e), None),
         };
@@ -720,6 +720,36 @@ impl Starts {
             }
         }
         if effect.is_none() {
+            if let Ok(s) = &mut stays
+                && s.try_classic
+                && s.formats.as_ref().is_some_and(Vec::is_empty)
+            {
+                // No lock over IPC. Once per runner/file stamp, even if a
+                // resident starts again for a command in this session.
+                let known = {
+                    let cache = kept.lock();
+                    cache
+                        .files
+                        .get(&path)
+                        .filter(|k| k.runner == runner && k.checked_importers)
+                        .and_then(|k| k.stays.as_ref().ok()?.formats.clone())
+                };
+                if let Some(formats) = known {
+                    s.formats = Some(formats);
+                } else if !crate::effect::scripts::closing() {
+                    if !stays_on {
+                        drop(left.take());
+                    }
+                    match Runner::start_for(&self.runner_exe, &path)
+                        .and_then(|mut r| r.file_formats_for(&path, true))
+                    {
+                        Ok(formats) => s.formats = Some(formats),
+                        Err(error) => {
+                            tracing::info!("AE file plug-in {name} has no public fallback: {error}")
+                        }
+                    }
+                }
+            }
             let mut kept = kept.lock();
             let before = kept.files.get(&path).filter(|known| known.runner == runner);
             let crashes = before.map_or(0, |known| known.crashes) + u32::from(stays.is_err());
@@ -965,6 +995,7 @@ mod tests {
                 idle,
                 commands: Vec::new(),
                 formats: Some(Vec::new()),
+                try_classic: false,
             })
         };
         assert!(is_started(None, bae));

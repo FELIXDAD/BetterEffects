@@ -138,7 +138,7 @@ pub fn import_project(
         }
         let mut runner = Runner::start_for(&i.runner, plugin).map_err(|e| e.to_string())?;
         if runner
-            .file_formats(plugin)
+            .file_formats_for(plugin, flavor.classic_register)
             .map_err(|e| e.to_string())?
             .get(flavor.index)
             != Some(flavor)
@@ -289,7 +289,11 @@ impl MediaFormat for Importers {
             }
             let resolve = || -> Result<PathBuf, RunnerError> {
                 let mut runner = Runner::start_for(&self.runner, plugin)?;
-                if runner.file_formats(plugin)?.get(flavor.index) != Some(flavor) {
+                if runner
+                    .file_formats_for(plugin, flavor.classic_register)?
+                    .get(flavor.index)
+                    != Some(flavor)
+                {
                     return Err(RunnerError::Failed("file registration changed".into()));
                 }
                 runner.import_file(
@@ -683,10 +687,10 @@ impl Drop for Process {
 type OpenedMovie = (usize, FileInfo, VideoInfo, Option<String>);
 
 impl Process {
-    fn start(location: &Arc<Location>) -> Result<Self, RunnerError> {
+    fn start(location: &Arc<Location>, classic: bool) -> Result<Self, RunnerError> {
         let mut runner = Runner::start_for(&location.exe, &location.plugin)?;
         runner.watch_cpu(bae_platform::process::cpu_time);
-        let modules = runner.file_formats(&location.plugin)?;
+        let modules = runner.file_formats_for(&location.plugin, classic)?;
         Ok(Self {
             buffers: None,
             runner,
@@ -828,8 +832,10 @@ impl Slot {
         if self.current.as_ref().is_none_or(|p| !p.runner.alive()) {
             self.current = None;
             self.epoch += 1;
-            self.current =
-                Some(Process::start(&self.location).map_err(|e| MediaError::decode(path, e))?);
+            self.current = Some(
+                Process::start(&self.location, reader.classic_register)
+                    .map_err(|e| MediaError::decode(path, e))?,
+            );
         }
         let process = self.current.as_mut().unwrap();
         let result = process.open(reader, path);

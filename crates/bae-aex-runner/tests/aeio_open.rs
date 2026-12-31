@@ -106,3 +106,19 @@ fn the_reader_can_supply_rgb_and_non_rgb_color_metadata() {
         runner.close_file(id).unwrap();
     }
 }
+
+#[test]
+fn the_file_process_can_negotiate_the_published_register_suite() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = install::install_entry(dir.path(), "aeio_reader", Some("LegacyMain"));
+    let mut normal = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    assert!(normal.file_formats(&plugin).is_err());
+    drop(normal);
+    let mut file = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    let formats = file.file_formats_for(&plugin, true).unwrap();
+    assert_eq!(formats.len(), 1);
+    let input = dir.path().join("legacy.b3f");
+    std::fs::write(&input, b"BAE3red!grn!blu!").unwrap();
+    assert!(formats[0].classic_register);
+    assert!(file.verify_file(&formats[0], &input).unwrap());
+}

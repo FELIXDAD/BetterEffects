@@ -1877,7 +1877,7 @@ pub struct FileImport {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
     /// Start a general plug-in in a dedicated file I/O process.
-    FileFormats(PathBuf),
+    FileFormats(PathBuf, bool),
     /// Ask one registered reader whether it can open this file.
     VerifyFile(usize, i32, PathBuf),
     /// Keep a file open in the registered reader.
@@ -3273,8 +3273,24 @@ impl Runner {
     /// Start just the file plug-in. Unlike a resident, it keeps serving
     /// requests on this connection for as long as it is needed.
     pub fn file_formats(&mut self, plugin: &Path) -> Result<Vec<FileFormat>, RunnerError> {
-        match self.loads(&Request::FileFormats(plugin.to_owned()))? {
-            Reply::FileFormats(formats) => Ok(formats),
+        self.file_formats_for(plugin, false)
+    }
+
+    /// Repeat the negotiation mode of the scan in every new file process.
+    pub fn file_formats_for(
+        &mut self,
+        plugin: &Path,
+        classic: bool,
+    ) -> Result<Vec<FileFormat>, RunnerError> {
+        match self.loads(&Request::FileFormats(plugin.to_owned(), classic))? {
+            Reply::FileFormats(mut formats) => {
+                if classic {
+                    for f in &mut formats {
+                        f.classic_register = true;
+                    }
+                }
+                Ok(formats)
+            }
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
     }
