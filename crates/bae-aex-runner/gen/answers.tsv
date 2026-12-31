@@ -10,28 +10,6 @@ AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	part	按后缀
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	part	调用普通素材的校验和导入回调。合成导入登记明确报不支持
 AEGP File Import Manager Suite	AEGP_SetImportedItem	part	只接受这次导入暂存的一项同目录素材，回调失败不加入工程
 AEGP File Import Manager Suite	AEGP_FileSequenceImportOptionsFromFIMImportOptions	part	普通导入可取单张或序列、按文件名排序和所选帧范围，限三十二位帧号
-AEGP IO Out Suite	AEGP_GetOutSpecOptionsHandle	part	仅第 9 版。取当前写入器的私有选项句柄
-AEGP IO Out Suite	AEGP_SetOutSpecOptionsHandle	part	仅第 9 版。替换选项并交还原句柄
-AEGP IO Out Suite	AEGP_GetOutSpecFilePath	part	仅第 9 版。返回可释放的输出路径，保留位为零
-AEGP IO Out Suite	AEGP_GetOutSpecFPS	part	仅第 9 版。返回输出帧率的 16.16 定点数
-AEGP IO Out Suite	AEGP_GetOutSpecDepth	part	仅第 9 版。读取当前 RGB 或 RGBA 位深
-AEGP IO Out Suite	AEGP_SetOutSpecDepth	part	仅第 9 版。只接受 24 位或 32 位
-AEGP IO Out Suite	AEGP_GetOutSpecAlphaLabel	part	仅第 9 版。读取当前透明标签
-AEGP IO Out Suite	AEGP_SetOutSpecAlphaLabel	part	仅第 9 版。保存写入器协商的透明标签
-AEGP IO Out Suite	AEGP_GetOutSpecDuration	part	仅第 9 版。设置变化时按 AE 实测答 0/0，其他阶段未区分
-AEGP IO Out Suite	AEGP_GetOutSpecDimensions	part	仅第 9 版。取缩放和裁剪后的宽高
-AEGP IO Out Suite	AEGP_GetOutSpecSoundRate	part	仅第 9 版。读取协商的采样率
-AEGP IO Out Suite	AEGP_SetOutSpecSoundRate	part	仅第 9 版。允许调整采样率，仍需通过写出格式校验
-AEGP IO Out Suite	AEGP_GetOutSpecSoundEncoding	part	仅第 9 版。读取协商的声音编码
-AEGP IO Out Suite	AEGP_SetOutSpecSoundEncoding	part	仅第 9 版。保存声音编码，仍需通过写出格式校验
-AEGP IO Out Suite	AEGP_GetOutSpecSoundSampleSize	part	仅第 9 版。读取每个声音样本的字节数
-AEGP IO Out Suite	AEGP_SetOutSpecSoundSampleSize	part	仅第 9 版。允许 1、2、4 字节，仍需通过写出格式校验
-AEGP IO Out Suite	AEGP_GetOutSpecSoundChannels	part	仅第 9 版。读取声道数
-AEGP IO Out Suite	AEGP_SetOutSpecSoundChannels	part	仅第 9 版。允许单声道或双声道
-AEGP IO Out Suite	AEGP_GetOutSpecIsStill	part	仅第 9 版。视频写入器即使只写一帧也按影片处理
-AEGP IO Out Suite	AEGP_GetOutSpecStartFrame	part	仅第 9 版。取输出首帧号，超出 32 位范围时报错
-AEGP IO Out Suite	AEGP_GetOutSpecStartTime	part	仅第 9 版。由输出首帧号和原始帧率计算，不能精确表示时报错
-AEGP IO Out Suite	AEGP_GetOutSpecFrameTime	part	仅第 9 版。按原始分数帧率返回一帧时长
 AEGP Register Suite	AEGP_RegisterTracker	pretends	收下，跟踪器不出现（日志写一句）
 AEGP Register Suite	AEGP_RegisterVersionHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
 AEGP Register Suite	AEGP_RegisterAboutStringHook	nothing	收下不用；只影响“关于”里的文字和预设的译名

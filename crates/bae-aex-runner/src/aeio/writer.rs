@@ -157,7 +157,7 @@ impl Formats {
     /// Initialize an independent render copy from the selected settings.
     pub fn begin_movie(&self, mut setup: MovieSpec) -> Result<Movie, String> {
         let mut movie = self.prepare(&mut setup)?;
-        let (path, wide) = file_name(&setup.path)?;
+        let (_, wide) = file_name(&setup.path)?;
         query!(movie, AEIO_SetOutputFile, path = wide.as_ptr());
         query!(movie, AEIO_OutputInfoChanged);
         movie.negotiate()?;
@@ -165,17 +165,7 @@ impl Formats {
             return Err("AEIO writer does not support requested 32-bit alpha".into());
         }
         if let Some(flat) = movie.flatten()? {
-            let render = Spec::new(
-                path,
-                setup.size.map(|v| v as i32),
-                setup.fps,
-                setup.timing,
-                flat.cast(),
-            );
-            render.set_alpha(movie.alpha);
-            if let Some(s) = movie.sound {
-                render.set_sound(s);
-            }
+            let render = movie.spec.render_copy(flat.cast());
             movie.settings = Some(std::mem::replace(&mut movie.spec, render));
             movie.init()?;
             movie.negotiate()?;
