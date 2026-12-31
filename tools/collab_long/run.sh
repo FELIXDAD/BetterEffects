@@ -8,6 +8,9 @@ case_run(){
     timeout "$1" "$exe" "document::endurance::$2" --exact --nocapture --test-threads=1
 }
 rc=0
+if [[ -f "$RUNNER_TEMP/Film.bae" ]]; then
+    "$exe" "document::links::exit_after_sixty_checkpoints" --exact --nocapture --test-threads=1 2>&1 | tee evidence/close.log || rc=1
+fi
 if [[ -z "$FULL" ]]; then
     if HUB=1 PACE=1 case_run 120 deliberate_loss > evidence/negative.txt 2>&1; then
         echo 'A missing edit escaped detection'; exit 1

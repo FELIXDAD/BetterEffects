@@ -420,3 +420,22 @@ fn run(
         std::thread::sleep(LOOK_AGAIN);
     }
 }
+
+#[test]
+fn exit_after_sixty_checkpoints() {
+    let path = std::path::PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap()).join("Close.bae");
+    let source = path.with_file_name("Film.bae");
+    std::fs::copy(&source, &path).unwrap();
+    let mut links = ClosingLinks::default();
+    let before = path.metadata().unwrap().len();
+    let close = Instant::now();
+    links.compact_after_close(path.clone());
+    links.put_away(path.clone(), HowToLeave::Keep);
+    let elapsed = close.elapsed();
+    let quit = Instant::now();
+    links.take_put_away().wait();
+    let waiting = quit.elapsed();
+    let after = path.metadata().unwrap().len();
+    eprintln!("CLOSE bytes={before} return={elapsed:?} wait_for_exit={waiting:?} after={after}");
+    assert!(after < before);
+}
