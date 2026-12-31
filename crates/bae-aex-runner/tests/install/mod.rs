@@ -47,33 +47,32 @@ pub fn install_as(folder: &Path, example: &str, name: &str, match_name: &str) {
 /// Puts the test plug-in `example` into `folder`; a general one says so in its PiPL.
 #[allow(dead_code)]
 pub fn install(folder: &Path, example: &str, general: bool) -> PathBuf {
-    if general {
-        install_entry(folder, example, "GeneralMain")
-    } else {
-        copy(folder, example, example)
-    }
+    install_entry(folder, example, general.then_some("GeneralMain"))
 }
 
-/// Choose one general entry point from an example with several probes.
-pub fn install_entry(folder: &Path, example: &str, symbol: &str) -> PathBuf {
+/// One example may export several independent measurement entries.
+#[allow(dead_code)]
+pub fn install_entry(folder: &Path, example: &str, symbol: Option<&str>) -> PathBuf {
     let plugin = copy(folder, example, example);
-    let entry = pascal_bytes(symbol);
-    let props = [
-        (b"kind", b"AEgx".to_vec()),
-        (b"name", pascal_bytes(example)),
-        (b"catg", pascal_bytes("General Plugin")),
-        (b"ma64", entry.clone()),
-        (b"mi64", entry),
-    ];
-    if cfg!(windows) {
-        let kind = (b"kind", b"xgEA".to_vec());
-        let code = (b"8664", format!("{symbol}\0").into_bytes());
-        let [_, name, category, ..] = props;
-        say(&plugin, &pipl_props_windows(&[kind, name, category, code]));
-    } else {
-        let resources = plugin.join("Contents/Resources");
-        std::fs::create_dir_all(&resources).unwrap();
-        std::fs::write(resources.join("it.rsrc"), rsrc(&pipl_props(&props))).unwrap();
+    if let Some(symbol) = symbol {
+        let entry = pascal_bytes(symbol);
+        let props = [
+            (b"kind", b"AEgx".to_vec()),
+            (b"name", pascal_bytes(example)),
+            (b"catg", pascal_bytes("General Plugin")),
+            (b"ma64", entry.clone()),
+            (b"mi64", entry),
+        ];
+        if cfg!(windows) {
+            let kind = (b"kind", b"xgEA".to_vec());
+            let code = (b"8664", format!("{symbol}\0").into_bytes());
+            let [_, name, category, ..] = props;
+            say(&plugin, &pipl_props_windows(&[kind, name, category, code]));
+        } else {
+            let resources = plugin.join("Contents/Resources");
+            std::fs::create_dir_all(&resources).unwrap();
+            std::fs::write(resources.join("it.rsrc"), rsrc(&pipl_props(&props))).unwrap();
+        }
     }
     plugin
 }

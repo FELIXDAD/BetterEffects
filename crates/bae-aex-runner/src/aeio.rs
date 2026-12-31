@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError};
 
 use after_effects_sys as ae;
 use bae_aex_host::ipc::{Depth, FileInfo, FileTime, WORLD_SLACK};
-use bae_aex_host::stay::{FileFormat, MovieOutput};
+use bae_aex_host::stay::FileFormat;
 
 use crate::aegp::input::Spec;
 use crate::host::World;
@@ -16,10 +16,10 @@ use crate::{aegp, gaps, general};
 // Signed constants on Windows, unsigned on macOS and Linux.
 const INPUT: u32 = ae::AEIO_MFlag_INPUT as _;
 const OUTPUT: u32 = ae::AEIO_MFlag_OUTPUT as _;
+const ALPHA_CONVERTED: i32 = ae::AEIO_DFlags_DID_ALPHA_CONV as _;
 const VIDEO: u32 = ae::AEIO_MFlag_VIDEO as _;
 const FILE: u32 = ae::AEIO_MFlag_FILE as _;
 const STILL: u32 = ae::AEIO_MFlag_STILL as _;
-const ALPHA_CONVERTED: i32 = ae::AEIO_DFlags_DID_ALPHA_CONV as _;
 
 struct Module {
     id: ae::AEGP_PluginID,
@@ -112,13 +112,13 @@ fn describe(info: &ae::AEIO_ModuleInfo) -> Option<FileFormat> {
 fn movie_output(
     info: &ae::AEIO_ModuleInfo,
     calls: &ae::AEIO_FunctionBlock4,
-) -> Option<MovieOutput> {
+) -> Option<bae_aex_host::stay::MovieOutput> {
     const VIDEO_FILE: u32 = OUTPUT | VIDEO | FILE;
     (info.flags & (VIDEO_FILE | STILL) == VIDEO_FILE
         && calls.AEIO_StartAdding.is_some()
         && calls.AEIO_AddFrame.is_some()
         && calls.AEIO_EndAdding.is_some())
-    .then_some(MovieOutput {
+    .then_some(bae_aex_host::stay::MovieOutput {
         max_size: [info.max_width, info.max_height],
         dialog: calls.AEIO_UserOptionsDialog.is_some(),
     })
@@ -521,7 +521,7 @@ mod tests {
         calls.AEIO_AddFrame = Some(add);
         assert_eq!(
             movie_output(&info, &calls),
-            Some(MovieOutput {
+            Some(bae_aex_host::stay::MovieOutput {
                 max_size: [512, 128],
                 dialog: false
             }),

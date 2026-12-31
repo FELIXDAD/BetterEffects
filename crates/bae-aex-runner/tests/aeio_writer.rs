@@ -9,7 +9,7 @@ use std::path::Path;
 #[test]
 fn b3ow_reports_its_output_limits_and_dialog_in_both_processes() {
     let dir = tempfile::tempdir().unwrap();
-    let plugin = install_entry(dir.path(), "aeio_reader", "WriterMain");
+    let plugin = install_entry(dir.path(), "aeio_reader", Some("WriterMain"));
     let discovered = {
         let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
         runner.stay(&plugin, 0).unwrap().formats.unwrap()
