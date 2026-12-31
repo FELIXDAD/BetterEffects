@@ -1,0 +1,68 @@
+name: Startup with a disconnected template mapping
+on:
+  push:
+    branches: [tmp/feedback-b-startup-windows2]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: '1'
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 110
+          persist-credentials: false
+      - run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install -q pillow comtypes
+          New-Item -ItemType Directory -Force result
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-b-016
+          save-if: false
+      - name: Observe the first frame and a blocked read
+        shell: bash
+        run: |
+          set -eo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
+          fail=0
+          cargo fmt -p bae-shell -- --check 2>&1 |tee result/fmt.txt|tail -c 1000 || fail=1
+          cargo test --locked -q -p bae-shell --lib -- template_read_ new_projects_use_an_untitled_copy_of_the_template opening_or_importing_closes_home_for_good templates_and_recent_projects_are_added_and_taken_away --test-threads=1 --nocapture 2>&1 |tee result/tests.txt|tail -c 2400 || fail=1
+          cargo clippy --locked -q -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 |tee result/lint.txt|tail -c 2400 || fail=1
+          python tools/temp-first-window/trace.py
+          cargo build --locked -q -p bae -p bae-aex-runner --bins 2>&1 |tee result/build.txt|tail -c 1500
+          python -u tools/temp-first-window/probe.py target/debug/bae.exe 2>&1 |tee result/windows.txt
+          exit "$fail"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          path: |
+            result/*.txt
+            result/*.png
+          retention-days: 2
+      - name: Compare release sizes without the timing instrumentation
+        shell: bash
+        run: |
+          set -eo pipefail
+          git restore Cargo.toml apps/bae/src/document.rs apps/bae/src/shell/mod.rs apps/bae/src/recent.rs
+          mkdir -p comparison
+          for rev in 0d83a00f162 0213ff2518a; do
+            git switch --detach "$rev"
+            cargo xtask size --json comparison/$rev.json 2>&1 |tee comparison/$rev.txt|tail -c 1300 || test -s comparison/$rev.json
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sizes
+          path: comparison
+          retention-days: 2
