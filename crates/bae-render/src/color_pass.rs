@@ -84,10 +84,8 @@ pub(crate) struct ColorPasses {
 const STRAIGHT: u32 = 1 << 30;
 const INWARDS: u32 = 1 << 31;
 
-/// Reads a pixel of a picture as it is kept, as it would be in a texture of half
-/// floats where it is premultiplied: the same to the last bit. Metal and Direct3D
-/// cut off what a half float has no room for, `quantizeToF16` may round it.
-const KEPT: &str = "
+/// Pass the origin of a kept picture or the dimensions of a separated one.
+const POSITIONED: &str = "
 struct Place {
     @builtin(position) pos: vec4<f32>,
     @location(0) @interpolate(flat) at: u32,
@@ -97,7 +95,12 @@ fn vs_full(@builtin(vertex_index) vi: u32, @builtin(instance_index) at: u32) -> 
     let uv = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));
     return Place(vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0), at);
 }
-fn half_float(v: vec4<f32>) -> vec4<f32> {
+";
+
+/// Reads a pixel of a picture as it is kept, as it would be in a texture of half
+/// floats where it is premultiplied: the same to the last bit. Metal and Direct3D
+/// cut off what a half float has no room for, `quantizeToF16` may round it.
+const KEPT: &str = "fn half_float(v: vec4<f32>) -> vec4<f32> {
     let cut = bitcast<vec4<f32>>(bitcast<vec4<u32>>(v) & vec4<u32>(0xffffe000u));
     // Below 2^-14 they are all 2^-24 apart.
     let small = trunc(v * 16777216.0) / 16777216.0;
@@ -137,18 +140,19 @@ fn source(snippet: Option<&GpuSnippet>, key: Key) -> String {
     if let Some(field) = key.field {
         // Field separation shares the input pass. Whole progressive pictures
         // submit the original shader and need no extra texture reads.
-        s.push_str(VERTEX);
+        s.push_str(POSITIONED);
         s.push_str(&format!(
             "const parity = {}i; const fine = {};\n",
             i32::from(field.lower),
             field.fine
         ));
         s.push_str(include_str!("gpu/separate.wgsl"));
+    } else if key.kept {
+        s.push_str(POSITIONED);
+        s.push_str(KEPT);
     } else {
-        if !key.kept {
-            s.push_str(VERTEX);
-        }
-        s.push_str(if key.kept { KEPT } else { WHOLE });
+        s.push_str(VERTEX);
+        s.push_str(WHOLE);
     }
     let apply = match snippet {
         None => "c".to_owned(),
@@ -371,6 +375,14 @@ impl ColorPasses {
         out.alpha = image.alpha;
         out.channels = image.channels.clone();
         let [w, h] = out.texel_size();
+        // The texture pool rounds up allocations. Pack the actual extent in
+        // the instance index, keeping the pipeline independent of image size.
+        let extent = if field.is_some() {
+            debug_assert!(w <= 32768 && h <= 32768);
+            w | (h << 16)
+        } else {
+            0
+        };
         draw(
             ctx.gpu.device(),
             ctx.encoder(),
@@ -378,7 +390,7 @@ impl ColorPasses {
             Some(prepared),
             &image.view,
             &out,
-            ([0, 0, w, h], 0),
+            ([0, 0, w, h], extent),
         );
         Ok(out)
     }

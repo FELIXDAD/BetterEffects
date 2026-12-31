@@ -1174,6 +1174,7 @@ pub struct SourceItem {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Footage {
+    /// Source bit depth, field order and the user's field separation settings.
     #[serde(skip_serializing_if = "bae_model::asset::PictureInterpretation::is_empty")]
     pub picture: bae_model::asset::PictureInterpretation,
     /// Its file; empty: a solid or a placeholder.

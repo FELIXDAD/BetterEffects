@@ -1304,7 +1304,9 @@ impl ExportFormat {
             self,
             Self::H264 | Self::Hevc | Self::QuickTimeH264 | Self::QuickTimeHevc
         );
-        let rgb = matches!(self, Self::QuickTimeAnimation | Self::Installed(_));
+        let rgb = self == Self::QuickTimeAnimation;
+        #[cfg(feature = "media")]
+        let rgb = rgb || matches!(self, Self::Installed(_));
         if !(rgb || self.is_prores() || system && cfg!(any(windows, target_vendor = "apple"))) {
             return None;
         }
@@ -1363,6 +1365,7 @@ impl ExportFormat {
                 space
             }
         };
+        #[cfg(feature = "media")]
         if matches!(self, Self::Installed(_)) {
             space.gamut()?;
             space.transfer()?;
