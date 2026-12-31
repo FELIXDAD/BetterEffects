@@ -1,0 +1,39 @@
+name: Timeline marker drag and position reset
+on:
+  push:
+    branches: [tmp/marker-reset-0101-*]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev fonts-liberation
+          rustup show
+          cargo fmt -p bae-motion -p bae-ui-motion --check
+          sed -i '/^\[profile.dev.package."\*"\]/,+1 s/opt-level = 2/opt-level = 0/' Cargo.toml
+      - name: Test position and target resets and creation defaults
+        run: |
+          set -euxo pipefail
+          cargo test --locked -p bae-ui-motion --lib -- reset_camera_and_spot_position reset_one_transform_property --nocapture --test-threads=1 2>&1 |tee after.txt
+          cargo test --locked -p bae-motion --test commands new_cameras_and_lights_take_their_settings -- --test-threads=1 2>&1 |tee -a after.txt
+      - name: Lint both changed crates
+        if: always()
+        run: cargo clippy -p bae-motion -p bae-ui-motion --locked --all-targets -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: green88
+          path: after.txt
+          retention-days: 3
