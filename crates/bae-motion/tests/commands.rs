@@ -3945,6 +3945,55 @@ fn replaced_media_counts_as_used_footage() {
 /// the layer split there (each piece marked at its start), the pieces
 /// pre-composed into a "Scene Edit Detection" folder; one undo step.
 #[test]
+fn scene_edits_number_shots_and_remove_old_markers_only_on_split() {
+    for precomps in [false, true] {
+        let mut fx = Fx::new();
+        let comp = fx.comp();
+        let layer = fx.layer(&comp, "solid", json!({"name":"ShotName"}));
+        let times = [2 * SEC, 4 * SEC, 6 * SEC];
+        fx.run(
+            "layer.apply_scene_edits",
+            json!({"layer":layer, "times":times, "markers":true}),
+        );
+        let markers = bae_motion::markers::markers_of(&fx.stage, &layer);
+        assert_eq!(markers.len(), 3);
+        for (i, (path, _)) in markers.iter().enumerate() {
+            assert_eq!(
+                fx.value(path, "comment"),
+                Some(Value::String((i + 1).to_string()))
+            );
+            assert_eq!(fx.value(path, "segment"), Some(Value::Bool(false)));
+            assert_eq!(fx.value(path, "protected_region"), Some(Value::Bool(false)));
+            assert_eq!(fx.value(path, "duration"), Some(Value::Time(Time(0))));
+        }
+        fx.run(
+            "layer.apply_scene_edits",
+            json!({"layer":layer, "times":times, "split":true, "precomps":precomps}),
+        );
+        let layers = query::comp_layers(&fx.stage, &comp);
+        assert_eq!(layers.len(), 4);
+        for (path, number) in layers.iter().zip((1..=4).rev()) {
+            assert_eq!(
+                query::display_name_of(&fx.stage, path),
+                format!("ShotName {number}")
+            );
+            assert!(bae_motion::markers::markers_of(&fx.stage, path).is_empty());
+            if precomps {
+                let source = query::precomp_source(&fx.stage, path).unwrap();
+                assert_eq!(
+                    query::display_name_of(&fx.stage, &source),
+                    format!("ShotName Comp {number}")
+                );
+                let inner = query::comp_layers(&fx.stage, &source);
+                assert!(bae_motion::markers::markers_of(&fx.stage, &inner[0]).is_empty());
+            }
+        }
+        fx.stage.undo(&fx.author).unwrap();
+        assert_eq!(bae_motion::markers::markers_of(&fx.stage, &layer), markers);
+    }
+}
+
+#[test]
 fn scene_edits_mark_split_and_precompose() {
     let mut fx = Fx::new();
     let comp = fx.comp();
@@ -3989,11 +4038,10 @@ fn scene_edits_mark_split_and_precompose() {
             (Time(5 * SEC), Time(10 * SEC)),
         ]
     );
-    assert!(bae_motion::markers::markers_of(&fx.stage, &pieces[0]).is_empty());
-    assert_eq!(
-        bae_motion::markers::markers_of(&fx.stage, &pieces[1]).len(),
-        1
-    );
+    // Even callers passing both flags get the split, without a second set of markers.
+    for piece in &pieces {
+        assert!(bae_motion::markers::markers_of(&fx.stage, piece).is_empty());
+    }
     fx.stage.undo(&fx.author).unwrap();
     assert_eq!(query::comp_layers(&fx.stage, &comp), vec![solid.clone()]);
     let out = fx.run(
@@ -4008,6 +4056,76 @@ fn scene_edits_mark_split_and_precompose() {
             .iter()
             .all(|l| query::layer_kind(&fx.stage, l).as_deref() == Some("pre_comp"))
     );
+}
+
+#[test]
+fn scene_edits_preserve_annotations_and_number_unique_cuts_in_time_order() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let layer = fx.layer(&comp, "solid", json!({}));
+    fx.run(
+        "marker.add",
+        json!({"owner":layer, "comp_time":3*SEC, "comment":"keep"}),
+    );
+    let args = json!({"layer":layer,"times":[6*SEC,0,3*SEC,SEC,SEC,10*SEC],"markers":true});
+    fx.run("layer.apply_scene_edits", args.clone());
+    fx.run("layer.apply_scene_edits", args);
+    let marks = bae_motion::markers::markers_of(&fx.stage, &layer);
+    assert_eq!(marks.len(), 3);
+    for ((path, time), (second, comment)) in marks.iter().zip([(1, "1"), (3, "keep"), (6, "3")]) {
+        assert_eq!(*time, Time(second * SEC));
+        assert_eq!(
+            fx.value(path, "comment"),
+            Some(Value::String(comment.into()))
+        );
+        assert_eq!(fx.value(path, "segment"), Some(Value::Bool(false)));
+    }
+}
+
+#[test]
+fn scene_edits_group_precomps_by_original_layer_and_undo_one_layer_at_a_time() {
+    use bae_model::PrimType;
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let first = fx.layer(&comp, "solid", json!({"name":"Shot A"}));
+    let second = fx.layer(&comp, "solid", json!({"name":"Shot B"}));
+    let folders = |fx: &Fx, root: &PrimPath| fx.stage.children_of_type(root, &PrimType::FOLDER);
+    let roots = |fx: &Fx| {
+        folders(fx, &PrimPath::root())
+            .into_iter()
+            .filter(|p| query::display_name_of(&fx.stage, p) == "场景编辑检测")
+            .collect::<Vec<_>>()
+    };
+    let apply = |fx: &mut Fx, layer: &PrimPath, time: i64| {
+        fx.run("layer.apply_scene_edits", json!({
+            "layer":layer,"times":[time],"split":true,"precomps":true,"folder_name":"场景编辑检测"
+        }));
+    };
+    apply(&mut fx, &first, 0);
+    assert!(roots(&fx).is_empty());
+    apply(&mut fx, &first, SEC);
+    apply(&mut fx, &second, 2 * SEC);
+    let roots_after = roots(&fx);
+    assert_eq!(roots_after.len(), 1);
+    let parent = &roots_after[0];
+    let children = folders(&fx, parent);
+    assert_eq!(children.len(), 2);
+    for name in ["Shot A", "Shot B"] {
+        let folder = children
+            .iter()
+            .find(|p| query::display_name_of(&fx.stage, p) == name)
+            .unwrap();
+        assert_eq!(fx.stage.children_of_type(folder, &PrimType::COMP).len(), 2);
+    }
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(folders(&fx, parent).len(), 1);
+    assert_eq!(
+        query::layer_kind(&fx.stage, &second).as_deref(),
+        Some("solid")
+    );
+    fx.stage.undo(&fx.author).unwrap();
+    assert!(roots(&fx).is_empty());
+    assert_eq!(query::comp_layers(&fx.stage, &comp).len(), 2);
 }
 
 /// Replace Selected Layers with Selected Project Item (AE's Alt-drag onto a
