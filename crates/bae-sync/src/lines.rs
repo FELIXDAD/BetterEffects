@@ -286,7 +286,14 @@ impl Lines {
                 s.import_updates_batch(id, blobs)?;
             }
             Some(Idle::Docs(d)) if d.contains_key(id) => {
-                d[id].import_batch(blobs)?;
+                let target = d.get_mut(id).expect("held branch");
+                for blob in blobs {
+                    if let Some(base) = bae_model::Sublayer::incoming_baseline(target, blob)? {
+                        *target = base;
+                    } else {
+                        target.import(blob)?;
+                    }
+                }
             }
             _ => return Ok(Imported::UnknownDoc),
         }

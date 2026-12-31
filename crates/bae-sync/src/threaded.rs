@@ -178,6 +178,7 @@ pub struct ThreadedTransport {
     worker: Option<JoinHandle<()>>,
     backlog: Arc<Backlog>,
     max_message: Option<usize>,
+    max_update: Option<usize>,
 }
 
 impl std::fmt::Debug for ThreadedTransport {
@@ -216,6 +217,7 @@ impl ThreadedTransport {
         T: Transport + Send + 'static,
     {
         let max_message = inner.max_message_size();
+        let max_update = inner.max_update_size();
         let (out_tx, out_rx) = mpsc::channel::<Out>();
         let (in_tx, in_rx) = mpsc::channel();
         let on_receive: Notify = Box::new(on_receive);
@@ -231,6 +233,7 @@ impl ThreadedTransport {
             worker: Some(worker),
             backlog,
             max_message,
+            max_update,
         })
     }
 
@@ -508,6 +511,10 @@ impl Transport for ThreadedTransport {
 
     fn max_message_size(&self) -> Option<usize> {
         self.max_message
+    }
+
+    fn max_update_size(&self) -> Option<usize> {
+        self.max_update
     }
 
     /// Handed to the inner transport in order with the messages: after what

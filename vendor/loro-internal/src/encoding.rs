@@ -674,6 +674,15 @@ pub fn update_of_snapshot(
 /// BAE patch: where the blocks of an update start ([`update_of_blocks`]).
 pub const UPDATE_BLOCKS_START: usize = MIN_HEADER_SIZE;
 
+/// Cheap envelope check only. Always validate the snapshot before accepting it.
+pub fn is_shallow_snapshot(bytes: &[u8]) -> bool {
+    parse_header_and_body(bytes, false).is_ok_and(|header| {
+        header.mode == EncodeMode::FastSnapshot
+            && fast_snapshot::_decode_snapshot_meta_partial(header.body)
+                .is_ok_and(|(_, shallow)| shallow)
+    })
+}
+
 pub(crate) fn decode_snapshot(
     doc: &LoroDoc,
     mode: EncodeMode,

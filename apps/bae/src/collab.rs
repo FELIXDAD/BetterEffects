@@ -1009,6 +1009,8 @@ pub struct SyncView {
     /// Edits to some sublayers do not fit in one message or folder record:
     /// they stay on this computer.
     pub too_large: bool,
+    /// A single edit that could not be split further.
+    pub oversized_edit: Option<String>,
     /// The version history does not fit either (spec 7.9 names it apart).
     pub history_too_large: bool,
     /// Our presence does not fit in one message: the others see our last
@@ -1036,6 +1038,10 @@ pub fn sync_view(doc: &crate::document::Document) -> Option<SyncView> {
         pending_download: s.pending_download,
         folder_write_failed: s.folder_write_failed,
         too_large: s.upload_too_large || unwritable(false),
+        oversized_edit: s
+            .connection()
+            .and_then(|c| c.session().oversized_edit())
+            .map(str::to_owned),
         history_too_large: s.history_too_large || unwritable(true),
         presence_too_large: s
             .connection()
@@ -1453,6 +1459,9 @@ impl ToolbarBadge for Badge {
                 ui.label(tr(PRESENCE_TOO_LARGE_DETAIL));
             }
             if view.too_large || view.history_too_large {
+                if let Some(edit) = &view.oversized_edit {
+                    ui.label(edit);
+                }
                 ui.label(tr("Some edits are only on this computer. Save a local copy before closing."));
             }
             if view.not_written > 0 {

@@ -27,6 +27,7 @@
 //! This crate has no GPU, window or platform dependencies.
 
 pub mod activity;
+mod batches;
 mod branch;
 mod client;
 mod commands;

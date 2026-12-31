@@ -19,6 +19,9 @@ pub enum SyncError {
     ProtocolMismatch { ours: u32, theirs: u32 },
     #[error("CRDT error: {0}")]
     Crdt(String),
+    /// Updates alone cannot bridge the missing prefix of a shallow document.
+    #[error("the peer needs a snapshot of {0} before updates can resume")]
+    SnapshotRequired(crate::DocKey),
     #[error(transparent)]
     Model(#[from] ModelError),
     #[error("I/O error at {path}: {source}")]
