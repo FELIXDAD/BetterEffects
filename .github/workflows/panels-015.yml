@@ -1,0 +1,92 @@
+name: Selection timings and label panel readback
+on:
+  push:
+    branches: [tmp/feedback-panels-015-c]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+      - name: Optimized script, 10000 selected keys, same runner
+        run: |
+          set -euo pipefail
+          trap 'git restore --source=HEAD -- crates' EXIT
+          for rev in d443429cd7f HEAD; do
+            git restore --source="$rev" -- crates/bae-script/src/{host,lib}.rs
+            printf '\n#[cfg(test)]\nmod key_perf;\n' >> crates/bae-script/src/lib.rs
+            cargo test --locked --release -p bae-script --lib script_500_layer_walk -- --nocapture 2>&1 | tee "$RUNNER_TEMP/results/$rev.log" | tail -45
+          done
+          python3 - <<'PY'
+          import os,re,pathlib
+          def ms(rev):
+              text=(pathlib.Path(os.environ['RUNNER_TEMP'])/'results'/(rev+'.log')).read_text()
+              return float(re.search('KEY_WALK_MS=([0-9.]+)',text)[1])
+          before,after=ms("d443429cd7f"),ms("HEAD")
+          print(before, after, after/before)
+          assert after <= before * 1.10
+          PY
+      - name: New property reads and edits
+        if: always()
+        run: |
+          set -eo pipefail
+          cargo test --release --locked -p bae-script --test scripts -- selected_key_times_follow_replacement what_is_selected_in_a_layer a_comp_keeps_its_time 2>&1 | tee "$RUNNER_TEMP/results/scripts.log" | tail -45
+      - name: Labels through CEP evalScript before and after
+        if: always()
+        run: |
+          set -euo pipefail
+          trap 'git restore --source=HEAD -- crates' EXIT
+          node tools/panels-015/label-panel.cjs post
+          for which in before after; do
+            rev=HEAD
+            if [ "$which" = before ]; then rev=b7b20fcb617; fi
+            git restore --source="$rev" -- crates/bae-script/src/project_services.js crates/bae-ui-motion/src/script_services.rs
+            python3 - <<'PY'
+          from pathlib import Path
+          p=Path('crates/bae-ui-motion/src/script_services.rs')
+          needle='mod file_tests {'
+          assert p.read_text().count(needle)==1
+          p.write_text(p.read_text().replace(needle,needle+'\n'+Path('tools/panels-015/label-probe.rs').read_text()))
+          PY
+            cargo test --locked -p bae-ui-motion --lib -- label_panel_session script_labels_follow_live label_strings_decode 2>&1 | tee "$RUNNER_TEMP/results/$which.log" | tail -40
+            node tools/panels-015/label-panel.cjs "$which" | tee "$RUNNER_TEMP/results/$which-page.log"
+          done
+      - name: Mouse and graph reads with the index
+        if: always()
+        run: |
+          set -eo pipefail
+          cargo test --locked -p bae-ui-motion --lib -- mouse_keys_contribute graph_key_exposes 2>&1 | tee "$RUNNER_TEMP/results/mouse.log" | tail -25
+      - name: Lint
+        if: always()
+        run: |
+          set -eo pipefail
+          cargo clippy --locked -p bae-script -p bae-ui-motion --all-targets --no-deps -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/lint.log" | tail -50
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-checks
+          path: ${{ runner.temp }}/results
+          retention-days: 4

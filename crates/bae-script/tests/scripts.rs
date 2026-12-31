@@ -4184,6 +4184,29 @@ fn a_comps_new_size_leaves_its_layers() {
     assert_eq!(out, json!([[100.0, 80.0, 0.0], [300.0, 100.0, 0.0]]));
 }
 
+#[test]
+fn selected_key_times_follow_replacement_deletion_and_layer_deselection() {
+    let report = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 4, 25);
+        var l = c.layers.addNull(), a = l.opacity, b = l.rotation;
+        a.setValuesAtTimes([0,1],[10,20]);
+        b.setValuesAtTimes([0,1],[30,40]);
+        function keys() { return a.selectedKeys.join() + "/" + b.selectedKeys.join(); }
+        a.setSelectedAtKey(1, true);
+        b.setSelectedAtKey(2, true);
+        var out = [keys()];
+        a.setSelectedAtKey(1, false);
+        a.setSelectedAtKey(2, true);
+        out.push(keys());
+        b.removeKey(2);
+        out.push(keys());
+        l.selected = false;
+        out.push(keys());
+        out.join("|")
+    "#);
+    assert_eq!(report, "1/2|2/2|2/|/");
+}
+
 /// Exercise the script entry points together. The mixed-length anchor cases
 /// record the current host behavior, pending a direct AE comparison.
 #[test]
