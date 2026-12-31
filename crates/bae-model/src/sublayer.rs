@@ -346,6 +346,7 @@ impl Sublayer {
             };
             let doc = match aside && doc.state_frontiers() == version {
                 true => doc,
+                false if doc.is_shallow() => return Self::read_at(id, &doc, version),
                 false => doc.fork_at(&version)?,
             };
             let mut layer = Self {
@@ -488,6 +489,22 @@ impl Sublayer {
         layer.doc.import(bytes)?;
         layer.rebuild();
         Ok(layer)
+    }
+
+    /// Materialize a read-only revision. Loro cannot fork a shallow log,
+    /// but can export its state at any retained frontier, preserving tree IDs.
+    pub fn read_at(id: SublayerId, doc: &LoroDoc, at: loro::Frontiers) -> Result<Self> {
+        let mode = if doc.is_shallow() {
+            ExportMode::state_only(Some(&at))
+        } else {
+            ExportMode::SnapshotAt {
+                version: std::borrow::Cow::Owned(at),
+            }
+        };
+        let bytes = doc
+            .export(mode)
+            .map_err(|e| ModelError::Storage(e.to_string()))?;
+        Self::from_snapshot(id, &bytes)
     }
 
     /// Encodes the document's new operations and containers for export on a

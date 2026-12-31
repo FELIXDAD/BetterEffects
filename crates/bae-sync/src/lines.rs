@@ -2,7 +2,6 @@
 //! line being edited is the app's stage; [`Lines`] holds the others, and
 //! [`ProjectDocs::with_lines`] syncs them all.
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -162,10 +161,7 @@ impl Lines {
                 Some(Box::new(move || {
                     let mut layers = Vec::new();
                     for (id, doc, at) in pinned {
-                        let bytes = doc.export(ExportMode::SnapshotAt {
-                            version: Cow::Owned(at),
-                        })?;
-                        layers.push(Sublayer::from_snapshot(id, &bytes)?);
+                        layers.push(Sublayer::read_at(id, &doc, at)?);
                     }
                     Ok(Stage::from_sublayers(layers)?)
                 }))

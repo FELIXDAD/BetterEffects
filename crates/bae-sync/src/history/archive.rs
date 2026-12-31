@@ -97,6 +97,10 @@ pub(super) fn save(
     if doc.try_frontiers_to_vv(&f)?.as_ref() != Some(vv) {
         return Err(SyncError::VersionNotAvailable(id.clone()));
     }
+    // This is the disposable file reader in compact::pack. Leave it at
+    // this checkpoint: the next export replays just the gap between them,
+    // instead of returning to the head and walking back for every node.
+    doc.checkout(&f)?;
     let bytes = doc.export(ExportMode::state_only(Some(&f)))?;
     let layer = Sublayer::from_snapshot(id.clone(), &bytes)?;
     let mut states = Vec::new();
