@@ -1,0 +1,67 @@
+name: Histogram probe on one Windows machine
+on:
+  push:
+    branches: [tmp/train-391-hist]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  histogram:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '476c34c25f81a618b5366fd034d227c3fc5a1646', path: candidate, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: '6293902b54164057d024ef7569bd9843b9d41b78', path: previous, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {path: probe, sparse-checkout: tools/train, persist-credentials: false}
+      - name: Confirm matching sources and add the identical test-only timer
+        id: prep
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = 476c34c25f81a618b5366fd034d227c3fc5a1646
+          test "$(git -C previous rev-parse HEAD)" = 6293902b54164057d024ef7569bd9843b9d41b78
+          for folder in candidate previous; do
+            test "$(git -C "$folder" rev-parse HEAD:crates/bae-render/tests/layer_cache.rs)" = 6bf78dea4f62ef7718a948bc47ac620a6081b1be
+            cp probe/tools/train/probe.rs "$folder/crates/bae-render/tests/layer_cache.rs"
+            test "$(git -C "$folder" diff --name-only)" = crates/bae-render/tests/layer_cache.rs
+            git -C "$folder" diff -- crates/bae-render/tests/layer_cache.rs
+          done
+
+      - name: Probe candidate
+        if: "!cancelled() && steps.prep.outcome == 'success'"
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          unset CARGO_TARGET_DIR CARGO_BUILD_BUILD_DIR
+          git rev-parse HEAD | tee ../candidate.log
+          cargo test --locked -p bae-render --test layer_cache -- a_probe_reads_the_histogram_of_an_effects_input --exact --test-threads=1 --nocapture 2>&1 | tee -a ../candidate.log
+          grep -F '1 passed; 0 failed; 0 ignored' ../candidate.log
+          grep -E 'HISTOGRAM_SECONDS=[0-9]+[.][0-9]+' ../candidate.log
+
+      - name: Probe previous
+        if: "!cancelled() && steps.prep.outcome == 'success'"
+        working-directory: previous
+        run: |
+          set -euo pipefail
+          unset CARGO_TARGET_DIR CARGO_BUILD_BUILD_DIR
+          git rev-parse HEAD | tee ../previous.log
+          cargo test --locked -p bae-render --test layer_cache -- a_probe_reads_the_histogram_of_an_effects_input --exact --test-threads=1 --nocapture 2>&1 | tee -a ../previous.log
+          grep -F '1 passed; 0 failed; 0 ignored' ../previous.log
+          grep -E 'HISTOGRAM_SECONDS=[0-9]+[.][0-9]+' ../previous.log
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: histogram
+          path: "*.log"
+          retention-days: 3
+          if-no-files-found: error
