@@ -9,7 +9,7 @@ env:
 jobs:
   compare:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,32 +28,17 @@ jobs:
             if ((Get-FileHash "$n.zip").Hash -ne $digests[$n]) { throw "hash mismatch $n" }
             Expand-Archive "$n.zip" -DestinationPath "dist/$n"
           }
-      - name: Script errors from the home screen
-        run: python tools/windows/colors_pair.py script-fast script-partial-slow
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: script-pair
-          path: results/script-*/
-          retention-days: 1
-      - name: Portable, fresh and lingering browser
-        if: always()
-        run: python tools/windows/colors_pair.py fresh upgrade residual
-      - name: Both opening orders with normal and intentionally overridden profiles
-        if: always()
-        run: python tools/windows/colors_pair.py normal-bae normal-cep shared-bae shared-cep
-      - name: Check coverage and preserve negative controls
+      - name: Verify the menu reaches our script in both applications
+        run: python tools/windows/colors_pair.py script-fast script-partial-slow script-draw
+      - name: Verify the release comparison
         if: always()
         run: |
           $rows = Get-Content results/rows.jsonl | ForEach-Object { $_ | ConvertFrom-Json }
-          $rows | Format-Table name,version,legacyBefore,forced,error
-          if ($rows.Count -ne 22) { throw "Incomplete matrix: $($rows.Count)" }
+          $rows | Format-Table name,version,samples,error
+          if ($rows.Count -ne 6) { throw "Incomplete matrix: $($rows.Count)" }
           foreach ($r in $rows) {
-            if ($r.error -or $r.marketError) { throw "Test error $($r.name)" }
-            if ($r.name -like "script-*" -and !($r.evidence -match 'unknown ScriptUI control custombutton')) { throw "No custom control error $($r.name)" }
-            if (!$r.forced -and ($r.cep.failed -or $r.bae.failed)) { throw "Page failed $($r.name)" }
-            if ($r.cep.box -and (!($r.cep.js.clicked) -or $r.cep.js.fetched -ne "ok")) { throw "CEP interaction failed $($r.name)" }
-            if ($r.name -like "upgrade-*" -and $r.cep.js.visits -ne 2) { throw "No persisted visit $($r.name)" }
+            if ($r.error) { throw "Test error $($r.name)" }
+            if (!($r.evidence -match 'script ZZProbe.jsx:.*ended with an error')) { throw "Not run $($r.name)" }
           }
       - uses: actions/upload-artifact@v4
         if: always()

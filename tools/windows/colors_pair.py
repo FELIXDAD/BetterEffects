@@ -89,9 +89,28 @@ def configure(base, name):
     if name.startswith("script"):
         scripts = base / "app/Scripts/ScriptUI Panels"
         scripts.mkdir(parents=True, exist_ok=True)
-        delay = "$.sleep(2100);" if "slow" in name else ""
-        part = "this.add('statictext', undefined, 'First child');" if "partial" in name else ""
-        (scripts / "Probe.jsx").write_text(part + delay + "this.add('customButton', undefined, 'Probe');")
+        part = ""
+        if "slow" in name:
+            part = "this.add('statictext', undefined, 'First child'); $.sleep(2100);"
+        if "draw" in name:
+            part = """var item = this.add('button',[0,0,50,30],'Item');
+item.onDraw=function(){ $.writeln("unfinished-draw"); $.sleep(12000); };"""
+        source = part + "\nthis.add('customButton', undefined, 'Probe');"
+        if "fixed" in name:
+            source = source.replace("customButton", "unregisteredProbe")
+        if "button" in name:
+            source = """var b = this.add('customButton',[8,8,168,60]), clicked = 0;
+            b.onClick=function(){clicked++;};
+            b.addEventListener('click',function(){clicked+=10;});
+            b.onDraw=function(state) {
+                var g=this.graphics, p=g.newPath();
+                g.ellipsePath(6,6,40,40);
+                var color=state.leftButtonPressed?[1,0,0]:clicked===1?[0,1,0]:[0,0,1];
+                g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR,color),p);
+                g.drawString('Count '+clicked,g.newPen(g.PenType.SOLID_COLOR,[1,1,1],1),56,15);
+            };
+            this.layout.layout(true);"""
+        (scripts / "ZZProbe.jsx").write_text(source)
         return
     directory = home / "data/CEP/extensions/org.bae.cover"
     if not directory.exists():
@@ -112,6 +131,9 @@ def session(base, version, name, row, forced=False):
     exe = base / "app/bae.exe"
     src = next(Path("dist", version).rglob("bae.exe"))
     shutil.copy2(src, exe)
+    for helper in src.parent.glob("*.exe"):
+        if helper.name.lower() != "bae.exe":
+            shutil.copy2(helper, exe.parent / helper.name)
     shots = OUT / name
     shots.mkdir(parents=True, exist_ok=True)
     home = base / "home"
@@ -126,8 +148,8 @@ def session(base, version, name, row, forced=False):
     finally:
         os.environ.pop("WEBVIEW2_USER_DATA_FOLDER", None)
     try:
-        assert wait(app.endpoint, 45), "no endpoint"
-        app.prepared(12)
+        assert wait(app.endpoint, 25), "no endpoint"
+        app.prepared(2)
         app.front()
         mouse = Market(app, "")
         # Don't call the scripting endpoint during a modal script or blocked browser creation.
@@ -145,32 +167,64 @@ def session(base, version, name, row, forced=False):
                 app.process.wait(10)
         app.log.close()
         row["evidence"] = [s for s in text(shots / "bae.txt").splitlines()
-                           if any(t in s.lower() for t in ("probe.jsx", "custombutton", "modal", "webview2",
+                           if any(t in s.lower() for t in ("zzprobe.jsx", "custombutton", "unfinished-draw", "modal", "webview2",
                                                            "cannot open", "cep_views", "error:", "help."))][-16:]
 
 
 def script(app, mouse, row):
+    mouse.hand.click(mouse.middle("^Window$", (0, 20, 700, 50)))
+    assert wait(mouse.menus, 4), "Window menu missing"
+    press("End")
+    time.sleep(.45)
+    app.shot("end-of-menu")
+    matches = [item for h in mouse.menus() for item in mouse.inside(h) if item[0].startswith("ZZProbe.jsx")]
+    assert matches, "fixture missing from Window"
+    _, l, t, r, b = matches[-1]
+    row["menuItem"] = [l,t,r,b]
+    assert 20 <= t < b <= 1080, matches
     start = time.monotonic()
-    mouse.menu("Window", "Probe.jsx")
-    samples = []
-    for i in range(3):
-        time.sleep([.65, 1.8, 3.2][i])
-        names = [s[0] for s in mouse.panels.read() if s[0] in ("Running Script", "Cancel", "First child")]
-        samples.append([round(time.monotonic()-start, 2), names, "ended with an error" in text(Path(app.log.name))])
+    mouse.hand.put((l+r)//2, (t+b)//2)
+    mouse.hand.click(((l+r)//2, (t+b)//2))
+    assert wait(lambda: "script ZZProbe.jsx:" in text(Path(app.log.name)), 12), "script did not start"
+    if "button" in row["name"]:
+        def spot(color):
+            box, n = where(ImageGrab.grab(), color)
+            return box if box and 800 <= n <= 2000 and max(box[2]-box[0],box[3]-box[1]) <= 55 else None
+        box = wait(lambda: spot((0,0,255)), 8)
+        assert box, "no blue ellipse"
+        x, y = (box[0]+box[2])//2, (box[1]+box[3])//2
+        app.shot("blue")
+        mouse.hand.go((x, y))
+        mouse.hand.event(2)
+        try:
+            assert wait(lambda: spot((255,0,0)), 4), "no pressed ellipse"
+            app.shot("red")
+        finally:
+            mouse.hand.event(4)
+        assert wait(lambda: spot((0,255,0)), 4), "no single-click green ellipse"
+        app.shot("green")
+        letters = ImageGrab.grab((x+28,y-16,x+112,y+16)).convert("RGB")
+        row["white"] = sum(min(pixel) >= 205 for pixel in letters.getdata())
+        assert row["white"] > 8, "missing button label"
+        return
+    row["samples"] = []
+    for i, delay in enumerate([1.3, 2.4]):
+        time.sleep(delay)
+        names = [s[0] for s in mouse.panels.read() if any(part in s[0] for part in
+                 ("Running Script", "Cancel", "First child", "unknown ScriptUI", "Unable to execute", "OK"))]
+        row["samples"].append([round(time.monotonic()-start, 2), names, "ended with an error" in text(Path(app.log.name))])
         app.shot(f"script-{i}")
-    row["samples"] = samples
-    if "Running Script" in samples[-1][1]:
-        time.sleep(27)
-        app.shot("still-running-check")
-    try:
-        mouse.menu("Help", "About BAE")
-        time.sleep(.8)
-        row["afterHelp"] = list(mouse.names("^(About|Preferences|Running Script|Cancel|OK)"))
-        app.shot("help")
-    finally:
-        press("Esc")
-        time.sleep(.7)
-        app.shot("escape")
+    press("Esc")
+    time.sleep(.9)
+    app.shot("escape")
+    if mouse.rects("^OK$"):
+        mouse.hand.click(mouse.middle("^OK$"))
+        time.sleep(.4)
+    mouse.menu("Help", "About BAE")
+    time.sleep(.8)
+    row["afterHelp"] = list(mouse.names("^(About|Preferences|Running Script|Cancel|OK)"))
+    app.shot("help")
+    press("Esc")
 
 
 def open_page(app, mouse, base, name, kind, row):
