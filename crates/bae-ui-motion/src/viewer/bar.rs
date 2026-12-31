@@ -217,8 +217,18 @@ pub(crate) fn magnification(
 }
 
 /// The preview time in a field. Whether it was clicked, which opens Go to Time.
-pub(crate) fn preview_time(ui: &mut Ui, info: &CompInfo, time: Time) -> bool {
-    let tc = common::timecode(info, time);
+pub(crate) fn preview_time(
+    ui: &mut Ui,
+    info: &CompInfo,
+    time: Time,
+    style: common::TimeStyle,
+) -> bool {
+    let tc = style.format(
+        info.frame_rate.as_f64(),
+        common::frame_of(info, time),
+        Some(common::frame_of(info, info.display_start)),
+        false,
+    );
     let (rect, resp) = ui.allocate_exact_size(vec2(70.0, 19.0), Sense::click());
     bae_ui::widgets::field_frame(ui.painter(), rect, resp.hovered(), true);
     ui.painter().text(
@@ -535,7 +545,7 @@ pub(super) fn bottom_bar(
         }
     }
     divider(ui);
-    if preview_time(ui, info, time) {
+    if preview_time(ui, info, time, common::TimeStyle::read(cx.stage)) {
         crate::dialogs::go_to_time(cx, session);
     }
     divider(ui);

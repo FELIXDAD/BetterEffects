@@ -507,6 +507,7 @@ pub struct Workspace {
     /// Preferences opened: the default app for `.aep` files is read again.
     aep_query: bool,
     /// The page Preferences showed last.
+    mounted_settings: bool,
     settings_page: Option<&'static str>,
     /// The first start with performance levels asks for one.
     first_level: Option<super::performance::FirstLevel>,
@@ -602,6 +603,7 @@ impl Workspace {
             ae_put_back_asked: false,
             host_requests: Vec::new(),
             aep_query: false,
+            mounted_settings: false,
             settings_page: None,
             first_level: None,
             card_memory: Default::default(),
@@ -616,6 +618,7 @@ impl Workspace {
                 )
                 .with_installed_ram(bae_platform::memory::total_bytes())
                 .with_host_buttons(&[
+                    "project.mounted",
                     "appearance.reset_coachmarks",
                     REVEAL_PREFERENCES,
                     "startup_repair.start_in_safe_mode",
@@ -740,6 +743,10 @@ impl Workspace {
         let mut requests = std::mem::take(&mut self.host_requests);
         requests.extend(self.settings.take_requests());
         requests.retain(|id| {
+            if id == "project.mounted" {
+                self.mounted_settings = true;
+                return false;
+            }
             if id == "appearance.reset_coachmarks" {
                 self.workbench.reset_coachmarks();
                 return false;
@@ -1520,6 +1527,13 @@ impl Workspace {
             }
         }
         if self.settings.is_open() {
+            let mounted = resources.get::<bae_ui_motion::Mounted>();
+            self.settings
+                .set_button_enabled("project.mounted", mounted.is_some());
+            if self.mounted_settings {
+                self.mounted_settings = mounted.is_some_and(|m| m.preferences(ui.ctx()));
+                return out;
+            }
             let outcome = self.settings.show(ui.ctx());
             if outcome == bae_ui::settings::Outcome::None {
                 if let Some(draft) = self.settings.take_display_preview() {

@@ -1,0 +1,307 @@
+use super::*;
+use bae_ui::{
+    dialog::{self, Outcome},
+    tr,
+};
+use std::thread;
+
+#[derive(Default)]
+pub(super) struct Choice {
+    pub role: Role,
+    remember: bool,
+    pub paused: bool,
+    pub working: bool,
+    pub failed: bool,
+    pub done: u64,
+    pub size: u64,
+    pub started: bool,
+}
+
+impl State {
+    fn offer(&self) -> bool {
+        self.policy.remote()
+            && self.choice.role == Role::Ask
+            && self
+                .plan
+                .as_ref()
+                .is_some_and(|p| !p.files.is_empty() || !p.missing.is_empty())
+    }
+
+    fn fetch(&self) -> bool {
+        self.policy.remote() && self.choice.role == Role::Export
+    }
+}
+
+pub(super) fn estimate(ui: &mut egui::Ui, bytes: u64, speed: u64) {
+    let gb = format!("{:.2}", bytes as f64 / 1e9);
+    ui.label(if speed == 0 {
+        tr("Originals: {gb} GB. Time unknown.").replace("{gb}", &gb)
+    } else {
+        let minutes = bytes.div_ceil(speed).div_ceil(60).max(1);
+        tr("Originals: {gb} GB, about {min} min.")
+            .replace("{gb}", &gb)
+            .replace("{min}", &minutes.to_string())
+    });
+}
+
+impl Mounted {
+    pub(crate) fn asking(&self) -> bool {
+        let state = self.0.state.lock();
+        state.output.is_some() || (!state.preparing && state.offer())
+    }
+
+    pub(crate) fn dialog(&self, ctx: &egui::Context, playing: bool) -> bool {
+        self.0.playing.store(playing, Ordering::Relaxed);
+        let mut state = self.0.state.lock();
+        if state.output_question(ctx) {
+            return true;
+        }
+        if state.preparing {
+            return false;
+        }
+        if state.offer() {
+            let id = egui::Id::new("remote-originals");
+            let result = dialog::window(ctx, id, tr("Remote Footage"), |ui| {
+                ui.set_width((ctx.content_rect().width() - 60.).clamp(280., 430.));
+                ui.label(tr("Will you export this project on this computer?"));
+                estimate(ui, state.choice.size, state.policy.speed);
+                if state.metered {
+                    ui.label(tr("Metered connection. Copying uses data."));
+                }
+                if !state.plan.as_ref().unwrap().missing.is_empty() {
+                    ui.label(tr(
+                        "Some originals are unavailable. Connect the shared folder or relink them.",
+                    ));
+                }
+                ui.checkbox(&mut state.choice.remember, tr("Remember on this network"));
+                dialog::buttons_labeled(ui, true, tr("Export Here"), tr("Edit Only"))
+            });
+            if matches!(result, Some(Outcome::Ok | Outcome::Cancel))
+                || dialog::closed_by_title_bar(ctx, id)
+            {
+                state.choice.role = if result == Some(Outcome::Ok) {
+                    Role::Export
+                } else {
+                    Role::Edit
+                };
+                state.policy.role = if state.choice.remember {
+                    state.choice.role
+                } else {
+                    Role::Ask
+                };
+                self.persist(&state);
+                ctx.request_repaint();
+            }
+            return true;
+        }
+        if state.fetch()
+            && !state.choice.started
+            && !state.choice.working
+            && let Some(plan) = state.plan.clone()
+        {
+            state.choice.started = true;
+            state.choice.working = true;
+            state.choice.failed = false;
+            let core = self.0.clone();
+            let profile = state.profile.clone();
+            let ctx = ctx.clone();
+            thread::spawn(move || {
+                let result = core.copy(&plan, &profile, false, &|| false);
+                let mut s = core.state.lock();
+                s.choice.working = false;
+                s.choice.failed = result.is_err();
+                if matches!(result, Ok(false)) {
+                    s.choice.started = false;
+                }
+                ctx.request_repaint();
+            });
+        }
+        false
+    }
+
+    fn persist(&self, state: &State) {
+        let profile = state.profile.clone();
+        let core = self.0.clone();
+        thread::spawn(move || {
+            let _guard = core.writes.lock();
+            let state = core.state.lock();
+            if state.profile != profile {
+                return;
+            }
+            let policy = state.policy;
+            drop(state);
+            if save(&profile, policy).is_err() {
+                core.state.lock().error = true;
+            }
+        });
+    }
+
+    /// The Project preferences button operates on this project and network,
+    /// never on the preferences shared by all projects.
+    pub fn preferences(&self, ctx: &egui::Context) -> bool {
+        let id = egui::Id::new("mounted-settings");
+        let mut s = self.0.state.lock();
+        let result = dialog::window(ctx, id, tr("Remote Footage"), |ui| {
+            ui.set_width(360.);
+            if s.profile.as_os_str().is_empty() {
+                ui.label(tr("Checking original files..."));
+            } else {
+                let before = (s.policy.mode, s.choice.role, s.choice.remember);
+                ui.horizontal(|ui| {
+                    for (mode, label) in [
+                        (Mode::Auto, "Automatic"),
+                        (Mode::Local, "Treat as Local"),
+                        (Mode::Remote, "Treat as Remote"),
+                    ] {
+                        ui.radio_value(&mut s.policy.mode, mode, tr(label));
+                    }
+                });
+                if s.metered {
+                    ui.label(tr("Metered connection. Copying uses data."));
+                }
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut s.choice.role, Role::Edit, tr("Edit Only"));
+                    ui.radio_value(&mut s.choice.role, Role::Export, tr("Export Here"));
+                });
+                ui.checkbox(&mut s.choice.remember, tr("Remember on this network"));
+                if before != (s.policy.mode, s.choice.role, s.choice.remember) {
+                    s.policy.role = if s.choice.remember {
+                        s.choice.role
+                    } else {
+                        Role::Ask
+                    };
+                    s.choice.started = false;
+                    self.persist(&s);
+                }
+                estimate(
+                    ui,
+                    s.choice.size.saturating_sub(s.choice.done),
+                    s.policy.speed,
+                );
+                if s.choice.failed || s.error {
+                    ui.label(tr("Check the shared folder and local disk space."));
+                    if ui.button(tr("Retry")).clicked() {
+                        s.choice.started = false;
+                        s.checked = None;
+                        s.probe = None;
+                    }
+                }
+                if s.choice.working {
+                    ui.checkbox(&mut s.choice.paused, tr("Pause Copying"));
+                    if self.0.playing.load(Ordering::Relaxed) {
+                        ui.label(tr("Paused during playback."));
+                    }
+                    ctx.request_repaint_after(Duration::from_millis(500));
+                }
+            }
+            dialog::button(ui, tr("Close"), 0.).clicked()
+        });
+        !result.unwrap_or(false)
+            && !dialog::closed_by_title_bar(ctx, id)
+            && !ctx.input(|i| i.key_pressed(egui::Key::Escape))
+    }
+}
+
+impl Core {
+    pub(super) fn copy(
+        &self,
+        plan: &FootagePlan,
+        profile: &Path,
+        output: bool,
+        cancelled: &dyn Fn() -> bool,
+    ) -> std::io::Result<bool> {
+        let _guard = self.writer.lock();
+        let mut done = 0;
+        for file in plan.files.values() {
+            let dir = FootagePlan::directory(&self.cache, &file.source);
+            let step = |at| loop {
+                if cancelled() {
+                    return false;
+                }
+                let mut s = self.state.lock();
+                if (!output && s.preparing)
+                    || self.closed.load(Ordering::Acquire)
+                    || profile != s.profile
+                    || !s.fetch()
+                {
+                    return false;
+                }
+                if !output {
+                    s.choice.done = done + at;
+                }
+                if !s.choice.paused && !self.playing.load(Ordering::Relaxed) {
+                    return true;
+                }
+                drop(s);
+                thread::sleep(Duration::from_millis(100));
+            };
+            if !step(0) || !file.fetch(&dir, step)? {
+                return Ok(false);
+            }
+            done += file.bytes;
+        }
+        if !output {
+            self.state.lock().choice.done = done;
+        }
+        Ok(true)
+    }
+}
+
+pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Remote Footage", "异地素材"),
+    (
+        "Will you export this project on this computer?",
+        "这个工程的素材在异地。你会在这台电脑上导出吗？",
+    ),
+    (
+        "Originals: {gb} GB. Time unknown.",
+        "原片 {gb} GB，暂时无法估时。",
+    ),
+    (
+        "Originals: {gb} GB, about {min} min.",
+        "原片 {gb} GB，约需 {min} 分钟。",
+    ),
+    ("Edit Only", "只编辑"),
+    ("Export Here", "在本机导出"),
+    ("Remember on this network", "此网络以后都这样"),
+    (
+        "Metered connection. Copying uses data.",
+        "此网络按流量计费，复制会消耗流量。",
+    ),
+    ("Treat as Local", "当作本地"),
+    ("Treat as Remote", "当作异地"),
+    ("Checking original files...", "正在检查原片..."),
+    ("Pause Copying", "暂停复制"),
+    ("Paused during playback.", "播放时已暂停复制。"),
+    (
+        "Some originals are unavailable. Connect the shared folder or relink them.",
+        "部分原片不在，请连接共享文件夹或重新链接。",
+    ),
+    (
+        "Check the shared folder and local disk space.",
+        "请检查共享文件夹和本机剩余空间。",
+    ),
+];
+
+#[test]
+fn edit_only_keeps_the_worker_idle_and_a_metered_profile_needs_consent() {
+    let mut s = State::default();
+    s.policy.mode = Mode::Remote;
+    s.policy.role = Role::Export;
+    s.metered = true;
+    s.plan = Some(Arc::new(FootagePlan {
+        missing: [bae_model::PrimPath::new("/camera").unwrap()]
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    }));
+    assert!(s.offer());
+    assert!(!s.fetch());
+    s.choice.role = Role::Edit;
+    assert!(!s.offer());
+    assert!(!s.fetch());
+    s.choice.role = Role::Export;
+    assert!(s.fetch());
+    s.policy.mode = Mode::Local;
+    assert!(!s.fetch());
+}

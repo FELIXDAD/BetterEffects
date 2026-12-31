@@ -95,8 +95,10 @@ pub use quick_apply::{
 };
 pub use unprecompose::notice as unprecompose_notice;
 pub use vision_bake::last_failure as generation_failure;
+mod mounted;
 pub mod plugin_menus;
 pub mod presence;
+pub use mounted::Mounted;
 mod preview_snapshot;
 pub mod progress_metadata;
 mod project;
@@ -247,6 +249,8 @@ impl AppModule for MotionUiModule {
     fn build(&self, app: &mut AppBuilder) {
         app.add_module(bae_motion::MotionModule);
         app.add_module(bae_script::ScriptModule);
+        bae_ui::i18n::register(mounted::ZH);
+        bae_ui::i18n::register(mounted::OUTPUT_ZH);
         bae_ui::i18n::register(scripts::ZH);
         bae_ui::i18n::register(scriptui::ZH);
         // Every module registers its own Chinese strings and panels.

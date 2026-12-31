@@ -125,6 +125,7 @@ struct Reach {
     at: f64,
     radius: f64,
     tension: f64,
+    hold: bool,
 }
 
 /// The feather's radius along a closed path. From one feather point to the next it goes along a
@@ -177,7 +178,12 @@ impl Radii {
             Between {
                 from: s0,
                 along: [0.0, h0, way - h1, way],
-                radius: [r0, r0 + slope(next - 1) * h0, r1 - slope(next) * h1, r1],
+                // The next point itself starts its own interval (partition_point).
+                radius: if points[(next - 1).rem_euclid(n as isize) as usize].hold {
+                    [r0; 4]
+                } else {
+                    [r0, r0 + slope(next - 1) * h0, r1 - slope(next) * h1, r1]
+                },
             }
         };
         let last = if n < 2 { -1 } else { n as isize };
@@ -686,6 +692,26 @@ pub fn path_frame(path: &BezierPath, u: f64) -> Option<([f64; 2], [f64; 2])> {
     sample_at(&path_samples(path), u).map(|s| (s.at, s.normal))
 }
 
+/// Position, incoming normal and outgoing normal at a feather handle.
+pub type FeatherFrame = ([f64; 2], [f64; 2], [f64; 2]);
+
+/// The handle's frame at its position on the mask.
+/// At a vertex the two ends of the adjacent segments share the same position.
+pub fn feather_frame(path: &BezierPath, point: &bae_model::FeatherPoint) -> Option<FeatherFrame> {
+    let u = f64::from(point.segment) + point.t;
+    let samples = path_samples(path);
+    let at = sample_at(&samples, u)?;
+    if point.t == 0. || point.t == 1. {
+        Some((
+            at.at,
+            sample_at(&samples, u - 1e-6)?.normal,
+            sample_at(&samples, u + 1e-6)?.normal,
+        ))
+    } else {
+        Some((at.at, at.normal, at.normal))
+    }
+}
+
 /// Outlines of a closed path between its inner (`f` = 0) and outer (`f` = 1)
 /// variable-width feather boundaries (its `feather` points), for one fraction after
 /// the other, layer pixels. One can be in several parts, or nowhere.
@@ -705,6 +731,7 @@ pub fn feather_offsets(path: &BezierPath, fractions: &[f64]) -> Vec<Vec<Point>> 
             at: s.way,
             radius: r.abs(),
             tension: f.tension,
+            hold: f.hold,
         };
         if r > 0.0 {
             outer.push(point);
@@ -1791,6 +1818,7 @@ mod tests {
             at: part * 1800.0,
             radius,
             tension,
+            hold: false,
         };
         let near = |points: &[Reach], ae: &[(f64, f64)], within: f64| {
             for &(part, radius) in ae {
@@ -1986,6 +2014,43 @@ mod tests {
                 samples.len()
             );
         }
+    }
+
+    #[test]
+    fn held_feather_stays_ten_pixels_wide_up_to_the_next_point() {
+        let mut path = BezierPath {
+            vertices: vec![[160., 140.], [480., 140.], [480., 310.], [160., 310.]],
+            in_tangents: vec![[0.; 2]; 4],
+            out_tangents: vec![[0.; 2]; 4],
+            closed: true,
+            feather: Vec::new(),
+        };
+        for (part, radius, hold) in [(0.25, 10., true), (0.75, 50., false)] {
+            path.feather.push(bae_model::FeatherPoint {
+                t: path.t_at_part(0, part),
+                radius,
+                hold,
+                ..Default::default()
+            });
+        }
+        let edge = |p: &BezierPath, x: f64| {
+            let mut top = f64::INFINITY;
+            for line in feather_offsets(p, &[1.]) {
+                for (a, b) in line.iter().zip(line.iter().cycle().skip(1)) {
+                    if (a.x <= x) != (b.x <= x) {
+                        top = top.min(a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x));
+                    }
+                }
+            }
+            top
+        };
+        for x in [280., 320., 360.] {
+            assert!((edge(&path, x) - 130.).abs() < 0.5);
+        }
+        path.feather[0].corner_angle = 0.5;
+        assert!((edge(&path, 320.) - 130.).abs() < 0.5);
+        path.feather[0].hold = false;
+        assert!(edge(&path, 320.) < 120.);
     }
 
     /// The outlines of a feather band end where they meet at a corner inside, and go around it

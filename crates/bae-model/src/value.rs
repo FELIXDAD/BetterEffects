@@ -347,7 +347,7 @@ pub struct FeatherPoint {
     /// Inner feather (true) or outer (false).
     #[serde(default)]
     pub inner: bool,
-    /// Relative corner angle in degrees.
+    /// Fraction of the turn from the incoming to the outgoing normal.
     #[serde(default)]
     pub corner_angle: f64,
 }

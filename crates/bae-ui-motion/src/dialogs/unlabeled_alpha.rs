@@ -112,8 +112,8 @@ impl UnlabeledAlpha {
         ui.add_space(6.0);
         ui.label(tr("You can set a preference to skip this dialog."));
         ui.add_space(4.0);
-        // AE previews the choice on the item's own frames; it is not in the
-        // project yet here.
+        // AE 26.2.1: on the import question Preview stays off and disabled,
+        // including after Guess or a switch to premultiplied alpha.
         ui.add_enabled_ui(false, |ui| {
             let mut off = false;
             bae_ui::widgets::checkbox(ui, &mut off, tr("Preview"));
@@ -158,3 +158,35 @@ pub(crate) const STRINGS: &[&str] = &[
     "You can set a preference to skip this dialog.",
     "Preview",
 ];
+
+#[test]
+fn unlabeled_alpha_preview_remains_disabled_for_all_interpretations() {
+    use egui::accesskit::Toggled;
+    let ctx = bae_ui::testing::ctx_with_fonts();
+    ctx.enable_accesskit();
+    let file = serde_json::from_value(json!({"path":"edge.tga"})).unwrap();
+    let mut prompt = UnlabeledAlpha::new(file, json!({}));
+    assert_eq!(prompt.alpha, "straight");
+    assert!(!prompt.invert);
+    for mode in ["straight", "ignore", "premultiplied", "guess"] {
+        if mode == "guess" {
+            prompt.guess = Some(Arc::new(Mutex::new(Some(Some(AlphaMode::Straight)))));
+            prompt.take_guess();
+            assert_eq!(prompt.alpha, "straight");
+        } else {
+            prompt.alpha = mode;
+        }
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            prompt.body(ui, Id::new("prompt"));
+        });
+        output.textures_delta.clear();
+        let tree = output.platform_output.accesskit_update.unwrap();
+        let (_, preview) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(tr("Preview")))
+            .unwrap();
+        assert!(preview.is_disabled(), "{mode}");
+        assert_eq!(preview.toggled(), Some(Toggled::False));
+    }
+}

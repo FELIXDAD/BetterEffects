@@ -1021,7 +1021,7 @@ pub(crate) fn keep_room(layout: &mut TextLayout, rooms: &Rooms<'_>) {
         let mut gain: f64 = order.iter().map(|i| grows(*i)).sum();
         let paragraph = line.chars.start;
         let paragraph = original.chars.get(paragraph).map_or(0, |c| c.source.start);
-        let justification = Justification::from_token(&doc.paragraph_at(paragraph).justification);
+        let justification = Justification::from_token(doc.paragraph_at(paragraph).alignment());
         let before = match justification.simple() {
             Justification::Center => 0.5,
             Justification::Right => 1.0,
@@ -1829,7 +1829,7 @@ fn shape_paragraph(
     } else {
         0.
     };
-    let justification = match Justification::from_token(&p.justification) {
+    let justification = match Justification::from_token(p.alignment()) {
         // Without a box there is nothing to fill (AE).
         j if j.is_justify() && out.box_rect.is_none() => Justification::Left,
         j => j,
@@ -1912,6 +1912,11 @@ fn shape_paragraph(
     let shape = |fonts: &mut FontSystem, lent: &[Lent], tight: &[Tight]| {
         let FontSystem { fcx, lcx, .. } = fonts;
         let mut builder = lcx.ranged_builder(fcx, &display.text, 1.0, false);
+        builder.set_base_direction(if p.right_to_left {
+            parley::BaseDirection::Rtl
+        } else {
+            parley::BaseDirection::Ltr
+        });
         if let Ok(lang) = fontique::Language::parse(&locale) {
             builder.push_default(StyleProperty::Locale(Some(lang)));
         }

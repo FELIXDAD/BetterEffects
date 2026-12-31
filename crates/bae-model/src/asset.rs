@@ -25,6 +25,7 @@ use crate::time::{FrameRate, Time};
 use crate::value::Value;
 
 mod look;
+pub mod mounted;
 mod places;
 pub use look::FolderLook;
 pub use places::{Place, keep_in, known, named, project_is_at, shown};

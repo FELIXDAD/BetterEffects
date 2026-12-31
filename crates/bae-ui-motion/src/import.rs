@@ -70,6 +70,14 @@ pub(crate) fn drop_presets(ui: &egui::Ui) -> bool {
 /// import command as the Project panel, including folders;
 /// the files also become layers of the open comp (AE), in the same undo step.
 pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
+    drop_files(ui, cx, None);
+}
+
+pub(crate) fn drop_files(
+    ui: &egui::Ui,
+    cx: &mut PanelContext<'_>,
+    empty_viewer: Option<&SharedSession>,
+) {
     if drop_presets(ui) {
         return;
     }
@@ -98,6 +106,19 @@ pub(crate) fn drop_on_panel(ui: &egui::Ui, cx: &mut PanelContext<'_>) {
             );
         }
         if paths.is_empty() {
+            return;
+        }
+        if let Some(session) = empty_viewer {
+            import_into(
+                cx,
+                &paths,
+                None,
+                None,
+                GIVEN,
+                true,
+                bae_motion::photoshop::ImportKind::Footage,
+            );
+            open_imported_comp(cx, session);
             return;
         }
         let comp = cx
@@ -356,15 +377,19 @@ pub(crate) fn import_file(cx: &mut PanelContext<'_>, session: &SharedSession) {
 /// Import File panel, then a composition matching the first file, with the
 /// files as its layers, opens.
 pub(crate) fn new_comp_from_footage(cx: &mut PanelContext<'_>, session: &SharedSession) {
-    let before = query::comps(cx.stage);
     if choose_import(cx, &request(), None, true) {
-        session.lock().expect(crate::session::Pending::NewComps {
-            before,
-            queue: false,
-        });
-        cx.open_panel("timeline");
-        cx.open_panel("composition");
+        open_imported_comp(cx, session);
     }
+}
+
+// The queued import has not run yet. Only open a comp created by that request.
+fn open_imported_comp(cx: &mut PanelContext<'_>, session: &SharedSession) {
+    session.lock().expect(crate::session::Pending::NewComps {
+        before: query::comps(cx.stage),
+        queue: false,
+    });
+    cx.open_panel("timeline");
+    cx.open_panel("composition");
 }
 
 /// The open panel, then the chosen files come in; `create_comp` makes a

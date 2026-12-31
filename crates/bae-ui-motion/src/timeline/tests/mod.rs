@@ -21,6 +21,7 @@ struct H {
     author: AuthorId,
     resources: Resources,
     ctx: egui::Context,
+    cursor: egui::CursorIcon,
     time: f64,
     width: f32,
     comp: PrimPath,
@@ -49,6 +50,7 @@ impl H {
             author: AuthorId::new("user:test").unwrap(),
             resources,
             ctx: bae_ui::testing::ctx_with_fonts(),
+            cursor: egui::CursorIcon::Default,
             time: 0.0,
             width: 1280.0,
             comp: PrimPath::new("/x").unwrap(),
@@ -130,6 +132,7 @@ impl H {
             cx.focused = true;
             tl.ui(ui, &mut cx);
         });
+        self.cursor = out.platform_output.cursor_icon;
         if let Some(text) = &mut self.painted_text {
             fn collect(shape: &egui::Shape, text: &mut Vec<(String, Rect)>) {
                 match shape {

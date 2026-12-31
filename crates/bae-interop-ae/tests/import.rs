@@ -8577,6 +8577,7 @@ fn settings_of_ae_go_both_ways() {
         "project: ae:compensateForSceneReferredProfiles false, ae:feetFramesFilmType mm16, \
          ae:footageTimecodeDisplayStartType start_0, ae:framesCountType start_1, \
          ae:framesUseFeetFrames true, ae:gpuAccelType software, \
+         ae:solidsFolder 纯色, ae:solidsFolderName 纯色, \
          ae:transparencyGridThumbnails true, ae:workingGamma 2.2",
         "sequence_for_the_light: environment_layer true",
         "text_autoOrient_characters: ae:autoOrient characters_toward_camera",

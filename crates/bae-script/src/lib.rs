@@ -399,7 +399,7 @@ fn new_state<'a, 'e, 't>(
         selected: env.selected_layers.clone(),
         selected_props: Vec::new(),
         selected_groups: Vec::new(),
-        selected_keys: Vec::new(),
+        selected_keys: Default::default(),
         selected_items: Vec::new(),
         selection_changed: false,
         installed: None,
@@ -798,7 +798,7 @@ impl bae_model::Command for RunScript {
         if same_comp {
             state.selected_props = selection.props;
             state.selected_groups = selection.groups;
-            state.selected_keys = selection.keys;
+            state.selected_keys = selection.keys.into();
         }
         state.selected_items = selection.items;
         state.application = self.application.as_deref();
@@ -856,7 +856,7 @@ impl bae_model::Command for RunScript {
                 comp: known.unwrap_or(comp),
                 props: state.selected_props,
                 groups: state.selected_groups,
-                keys: state.selected_keys,
+                keys: state.selected_keys.into_ordered(),
                 items: state.selected_items,
                 time: env.time,
             });

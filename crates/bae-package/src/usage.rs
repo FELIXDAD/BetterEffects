@@ -63,43 +63,9 @@ fn as_time(v: &Value) -> Option<Time> {
 /// The used item-time range of every asset in `assets` that layers use.
 pub(crate) fn asset_usage(stage: &Stage, assets: &[AssetEntry]) -> HashMap<PrimPath, Usage> {
     let mut eval = Evaluator::new();
-    let mut comps: HashMap<PrimPath, Comp> = HashMap::new();
-    for path in stage.traverse() {
-        let Some(view) = stage.prim(&path) else {
-            continue;
-        };
-        if !view.is_a(&PrimType::COMP) {
-            continue;
-        }
-        let duration = eval
-            .evaluate_attribute(stage, &path, "duration", Time::ZERO)
-            .ok()
-            .and_then(|v| as_time(&v))
-            .filter(|d| *d > Time::ZERO)
-            .unwrap_or(Time::from_seconds(10.0));
-        let rate = eval
-            .evaluate_attribute(stage, &path, "frame_rate", Time::ZERO)
-            .ok()
-            .and_then(|v| match v {
-                Value::FrameRate(r) if r.num > 0 && r.den > 0 => Some(r),
-                other => bae_anim::time::frame_rate_from_value(&other),
-            })
-            .unwrap_or(FrameRate::FPS_30);
-        let layers = path
-            .child("layers")
-            .map(|folder| stage.children(&folder))
-            .unwrap_or_default();
-        comps.insert(
-            path,
-            Comp {
-                duration,
-                rate,
-                layers,
-            },
-        );
-    }
-
+    let comps = compositions(stage, &mut eval);
     // Comp windows: own duration, widened by what pre-comp layers sample.
+
     let mut windows: HashMap<PrimPath, (Time, Time)> = comps
         .iter()
         .map(|(p, c)| (p.clone(), (Time::ZERO, c.duration)))
@@ -236,3 +202,46 @@ fn span(
     // The last sampled source frame shows until the next one.
     Ok(range.map(|(a, b)| (a - margin, b + margin + frame)))
 }
+
+fn compositions(stage: &Stage, eval: &mut Evaluator) -> HashMap<PrimPath, Comp> {
+    let mut comps = HashMap::new();
+    for path in stage.traverse() {
+        let Some(view) = stage.prim(&path) else {
+            continue;
+        };
+        if !view.is_a(&PrimType::COMP) {
+            continue;
+        }
+        let duration = eval
+            .evaluate_attribute(stage, &path, "duration", Time::ZERO)
+            .ok()
+            .and_then(|v| as_time(&v))
+            .filter(|d| *d > Time::ZERO)
+            .unwrap_or(Time::from_seconds(10.0));
+        let rate = eval
+            .evaluate_attribute(stage, &path, "frame_rate", Time::ZERO)
+            .ok()
+            .and_then(|v| match v {
+                Value::FrameRate(r) if r.num > 0 && r.den > 0 => Some(r),
+                other => bae_anim::time::frame_rate_from_value(&other),
+            })
+            .unwrap_or(FrameRate::FPS_30);
+        let layers = path
+            .child("layers")
+            .map(|folder| stage.children(&folder))
+            .unwrap_or_default();
+        comps.insert(
+            path,
+            Comp {
+                duration,
+                rate,
+                layers,
+            },
+        );
+    }
+
+    comps
+}
+
+mod mounted;
+pub use mounted::{FootagePlan, RenderSpan};

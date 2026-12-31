@@ -180,6 +180,7 @@ BAE_GROUPS = {
     # File > Collaborate: the name collaborators see (empty: the account name).
     "project": (
         'Item::Group("Collaboration", &['
+        'Item::Button("project.mounted", "Originals on This Network..."), '
         'Item::P(text("project.collaborator_name", "Your Name for Collaborators:", "")), '
         'Item::Info("Leave it empty to use your account name.", ""), '
         'Item::P(b("project.show_collaborator_pointers", "Show Collaborators\' Pointers", true)), '
@@ -208,6 +209,7 @@ BAE_GROUPS = {
                 "最近 1 小时全部，之后 1 天内每小时一个、30 天内每天一个",
             "All": "全部",
             "Collaboration": "协作",
+            "Originals on This Network...": "此网络上的原片...",
             "Your Name for Collaborators:": "协作者看到的您的名字:",
             "Leave it empty to use your account name.": "留空则使用您的账户名。",
             "Show Collaborators' Pointers": "显示协作者的鼠标",

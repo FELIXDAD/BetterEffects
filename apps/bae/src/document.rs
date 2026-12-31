@@ -2554,6 +2554,13 @@ impl Document {
         self.activity.touch();
     }
 
+    /// An actual collaborator, pending edits from one, or a server project.
+    pub fn collaborating(&self) -> bool {
+        self.sharing
+            .as_ref()
+            .is_some_and(|s| s.others_here || s.others_unsaved || self.in_hub())
+    }
+
     /// The shared folder's link, while the project is shared.
     pub fn sharing(&self) -> Option<&Sharing> {
         self.sharing.as_ref()
