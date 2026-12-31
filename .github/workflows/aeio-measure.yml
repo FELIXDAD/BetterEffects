@@ -1,0 +1,71 @@
+name: AEIO reader and writer size, startup, playback and output UI
+on: { push: { branches: ['tmp/aeio-cost-015-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  playback:
+    runs-on: windows-latest
+    timeout-minutes: 295
+    steps:
+      - run: echo "GIT_CONFIG_COUNT=1" >> "$GITHUB_ENV" && echo "GIT_CONFIG_KEY_0=core.autocrlf" >> "$GITHUB_ENV" && echo "GIT_CONFIG_VALUE_0=false" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 4, persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - name: Measure clean release binaries before registration, with the readers, and after the writer changes
+        run: |
+          set -euo pipefail
+          mkdir -p results measured/{before,reader,writers}
+          paths=(crates/bae-aex-host/src crates/bae-aex-runner/src crates/bae-aex/src crates/bae-media/src crates/bae-render/src crates/bae-ui-motion/src)
+          function measure_app() {
+            cargo xtask size --no-breakdown --json "results/size-$1.json" || test -s "results/size-$1.json"
+            cp target/release/bae.exe "measured/$1/"
+            if [ "$1" != "writers" ]; then
+              cargo build --locked --release -p bae-aex-runner --bin bae-aex-runner
+            fi
+            cp target/release/bae-aex-runner.exe "measured/$1/"
+          }
+          git restore --source=HEAD^2 --worktree -- "${paths[@]}"
+          measure_app before
+          git restore --source=HEAD^3 --worktree -- "${paths[@]}"
+          measure_app reader
+          git restore --worktree -- "${paths[@]}"
+          git diff --exit-code -- crates
+          measure_app writers
+          wc -c measured/*/*.exe | tee results/binaries.txt
+          python -m pip install pillow comtypes psutil
+          sed -i '/self.window = None/,/assert self.window/ s/time.sleep(0\.2)/time.sleep(.01)/' tools/windows/bae_window.py
+      - name: Extend the test movie to two large frames and measure shared read times
+        run: |
+          set -euo pipefail
+          mkdir movie
+          export BAE_FIXTURE_DIR="$(cygpath -aw movie)"
+          python -u .github/aeio-perf.py setup
+          cargo build --release --locked -p bae-aex-runner --example looks --example aeio_reader
+          cargo test --release --locked -p bae-aex-runner --test aeio_perf
+      - name: Time the first visible window with both kinds of plugin installed
+        run: python -u .github/aeio-perf.py startup
+      - name: Compare BAE Looks before each step and playback on the installed AEIO movie
+        if: always() && hashFiles('results/binaries.txt') != '' && hashFiles('target/release/examples/looks.dll') != ''
+        run: python -u .github/aeio-perf.py playback
+      - name: Exercise the output menu with one test-only descriptor after all release measurements
+        if: always() && hashFiles('results/binaries.txt') != ''
+        run: |
+          set -euo pipefail
+          file=crates/bae-ui-motion/src/dialogs/render_output.rs
+          printf '%s\n' 'fn offer_test_format() {' '    use bae_media::{EncodeSettings, Encoder, EncoderFormat, MediaEncoders, MediaError};' '    use bae_media::export::MovieWriter;' '    struct MenuFixture;' '    impl EncoderFormat for MenuFixture {' '        fn id(&self) -> &str { "fixture/cells" }' '        fn supports(&self, _: &EncodeSettings) -> bool { true }' '        fn create(&self, _: &EncodeSettings) -> Result<Box<dyn Encoder>, MediaError> {' '            panic!("this walk selects a format only")' '        }' '    }' '    impl MovieWriter for MenuFixture {' '        fn name(&self) -> &str { "BAE Cells" }' '        fn extension(&self) -> &str { "b3o" }' '        fn carries_alpha(&self) -> bool { true }' '    }' '    if MediaEncoders::writers().is_empty() {' '        MediaEncoders::install_writers(vec![std::sync::Arc::new(MenuFixture)]);' '    }' '}' >> "$file"
+          sed -i '/^fn format_menu(current: ExportFormat)/a\    offer_test_format();' "$file"
+          cargo build --locked --release -p bae --bin bae
+          python -u .github/aeio-window.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aeio-movie-performance
+          path: |
+            results/*.json
+            results/*.txt
+            results/*/bae.txt
+            results/*/answers.tsv
+            results/*/labels.json
+            results/*/*.png
+          retention-days: 7
