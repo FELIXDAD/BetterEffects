@@ -1,0 +1,422 @@
+diff --git a/crates/bae-aex/src/catalog.rs b/crates/bae-aex/src/catalog.rs
+index fd540605fab..1120f2fad64 100644
+--- a/crates/bae-aex/src/catalog.rs
++++ b/crates/bae-aex/src/catalog.rs
+@@ -467,7 +467,7 @@ impl Known {
+ 
+     fn failure(&self, unused: Unused, notices: &Notices, detail: Option<String>) {
+         if let Some(startup) = &self.startup {
+-            startup.failed(&unused.path, &unused.why);
++            startup.failed(&unused.path, &unused.why, &unused.effects);
+         } else if let Some(detail) = detail {
+             notices.post(Notice {
+                 detail,
+@@ -483,7 +483,13 @@ impl Known {
+ 
+     /// What the last search found and BAE does not use, as far as it is.
+     pub fn unused(&self) -> Vec<Unused> {
+-        self.unused.lock().clone()
++        let mut unused = self.unused.lock().clone();
++        if let Some(startup) = &self.startup {
++            let disabled = startup.disabled();
++            unused.retain(|file| !disabled.iter().any(|d| d.path == file.path));
++            unused.extend(disabled);
++        }
++        unused
+     }
+ 
+     /// Takes the effects that are not in `found` any more out of the registries; how many.
+@@ -551,6 +557,9 @@ pub(crate) fn search_again(
+         known,
+         true,
+     );
++    if let Some(startup) = &known.startup {
++        crate::stay::retry(&done.general, startup);
++    }
+     Changes {
+         found: done.effects,
+         gone,
+diff --git a/crates/bae-aex/src/startup.rs b/crates/bae-aex/src/startup.rs
+index bacddffeadf..2fe48d1145f 100644
+--- a/crates/bae-aex/src/startup.rs
++++ b/crates/bae-aex/src/startup.rs
+@@ -8,13 +8,17 @@ use bae_platform::{SettingsFile, VersionedSettings};
+ use parking_lot::Mutex;
+ use serde::{Deserialize, Serialize};
+ 
+-use crate::catalog::stamp;
++use crate::catalog::{Unused, stamp};
++
++pub const DISABLED: &str = "You disabled this plug-in. Enable it in Preferences > Plug-in & Script Folders > Plug-in Startup.";
+ 
+ #[derive(Clone, Debug, Serialize, Deserialize)]
+ pub struct Failure {
+     pub path: PathBuf,
+     stamp: (u64, u64),
+     pub why: String,
++    #[serde(default)]
++    effects: Vec<String>,
+     pub enabled: bool,
+     pub asked: bool,
+ }
+@@ -38,6 +42,7 @@ pub struct Startup {
+     file: SettingsFile<Choices>,
+     list: Mutex<List>,
+     pending: AtomicUsize,
++    retry: Mutex<Vec<PathBuf>>,
+ }
+ 
+ impl Startup {
+@@ -46,6 +51,7 @@ impl Startup {
+             file: SettingsFile::new(file),
+             list: Mutex::default(),
+             pending: AtomicUsize::new(0),
++            retry: Mutex::default(),
+         }
+     }
+ 
+@@ -77,11 +83,12 @@ impl Startup {
+         false
+     }
+ 
+-    pub(crate) fn failed(&self, path: &Path, why: &str) {
++    pub(crate) fn failed(&self, path: &Path, why: &str, effects: &[String]) {
+         let failure = Failure {
+             path: path.to_owned(),
+             stamp: stamp(path),
+             why: why.to_owned(),
++            effects: effects.to_vec(),
+             enabled: true,
+             asked: crate::windows::asked(path),
+         };
+@@ -90,7 +97,7 @@ impl Startup {
+ 
+     pub(crate) fn finish(&self) {
+         let list = self.list.lock();
+-        let new = list
++        let new: Vec<_> = list
+             .rows
+             .values()
+             .filter(|row| {
+@@ -98,8 +105,16 @@ impl Startup {
+                     .get(&row.path)
+                     .is_none_or(|old| old.stamp != row.stamp)
+             })
+-            .count();
+-        self.pending.store(new, Ordering::Release);
++            .cloned()
++            .collect();
++        drop(list);
++        // Remember the notice even when the user never opens the list.
++        if !new.is_empty()
++            && let Err(e) = self.save(&new)
++        {
++            tracing::warn!("Could not remember plug-in failures: {e}");
++        }
++        self.pending.store(new.len(), Ordering::Release);
+         bae_gpu::warm_up::request_redraw();
+     }
+ 
+@@ -113,12 +128,44 @@ impl Startup {
+         rows
+     }
+ 
+-    /// Save only the revisions the user saw. A replacement during the dialog gets a fresh try.
+-    pub fn save(&self, rows: &[Failure]) -> std::io::Result<()> {
++    pub fn disabled(&self) -> Vec<Unused> {
++        self.list
++            .lock()
++            .rows
++            .values()
++            .filter(|row| !row.enabled)
++            .map(|row| Unused {
++                path: row.path.clone(),
++                why: DISABLED.into(),
++                effects: row.effects.clone(),
++            })
++            .collect()
++    }
++
++    pub(crate) fn take_retries(&self) -> Vec<PathBuf> {
++        std::mem::take(&mut *self.retry.lock())
++    }
++
++    /// Save only revisions the user saw. Return whether the checkmarks changed.
++    pub fn save(&self, rows: &[Failure]) -> std::io::Result<bool> {
+         let mut saved = self.list.lock().saved.clone();
+-        saved.extend(rows.iter().map(|f| (f.path.clone(), f.clone())));
++        let mut changed = false;
++        let mut retry = Vec::new();
++        for row in rows {
++            if let Some(old) = saved.get(&row.path)
++                && old.stamp == row.stamp
++                && old.enabled != row.enabled
++            {
++                changed = true;
++                if row.enabled {
++                    retry.push(row.path.clone());
++                }
++            }
++            saved.insert(row.path.clone(), row.clone());
++        }
+         self.file
+             .save(&Choices(saved.values().cloned().collect()))?;
++        self.retry.lock().extend(retry);
+         let mut list = self.list.lock();
+         list.saved = saved;
+         for row in rows {
+@@ -128,7 +175,7 @@ impl Startup {
+                 item.enabled = row.enabled;
+             }
+         }
+-        Ok(())
++        Ok(changed)
+     }
+ }
+ 
+@@ -136,6 +183,24 @@ impl Startup {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn notice_once_even_if_the_list_is_ignored() {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join("Glow.aex");
++        std::fs::write(&path, "first").unwrap();
++        let start = || {
++            let startup = Startup::new(dir.path().join("settings.json"));
++            startup.begin();
++            assert!(startup.enabled(&path));
++            startup.failed(&path, "missing", &[]);
++            startup.finish();
++            startup.take_new_count()
++        };
++        assert_eq!([start(), start(), start()], [1, 0, 0]);
++        std::fs::write(&path, "replacement").unwrap();
++        assert_eq!([start(), start()], [1, 0]);
++    }
++
+     #[test]
+     fn disabled_files_stay_off_until_replaced() {
+         let dir = tempfile::tempdir().unwrap();
+@@ -147,7 +212,7 @@ mod tests {
+             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+             std::fs::write(path, b"old").unwrap();
+             assert!(first.enabled(path));
+-            first.failed(path, "missing library");
++            first.failed(path, "missing library", &["BAE Glow".into()]);
+             assert_eq!(first.take_new_count(), 0);
+         }
+         first.finish();
+@@ -158,20 +223,26 @@ mod tests {
+             f.enabled = f.path == b;
+             f.asked = f.path == a;
+         }
+-        first.save(&rows).unwrap();
++        assert!(first.save(&rows).unwrap());
++        assert!(!first.save(&rows).unwrap());
+         let next = make();
+         next.begin();
+         assert!(!next.enabled(&a));
+         assert!(next.enabled(&b));
+         assert!(!next.enabled(&c));
+-        next.failed(&b, "still missing");
++        next.failed(&b, "still missing", &[]);
+         next.finish();
+         assert_eq!(next.take_new_count(), 0);
+         assert_eq!(next.rows()[0].path, a);
++        assert!(
++            next.disabled()
++                .iter()
++                .any(|f| f.path == a && f.why == DISABLED && f.effects == ["BAE Glow"])
++        );
+         std::fs::write(&a, b"updated").unwrap();
+         next.begin();
+         assert!(next.enabled(&a));
+-        next.failed(&a, "other error");
++        next.failed(&a, "other error", &[]);
+         assert!(!next.enabled(&c));
+         next.finish();
+         assert_eq!(next.take_new_count(), 1);
+@@ -179,7 +250,8 @@ mod tests {
+         for row in &mut rows {
+             row.enabled = true;
+         }
+-        next.save(&rows).unwrap();
++        assert!(next.save(&rows).unwrap());
++        assert_eq!(next.take_retries(), [c.clone()]);
+         next.begin();
+         assert!(next.enabled(&c));
+     }
+diff --git a/crates/bae-aex/src/stay.rs b/crates/bae-aex/src/stay.rs
+index f0b29a54fa1..8422041c51b 100644
+--- a/crates/bae-aex/src/stay.rs
++++ b/crates/bae-aex/src/stay.rs
+@@ -490,7 +490,7 @@ pub(crate) fn start(
+         if let Err(why) = &file.stays
+             && why != ADOBES
+         {
+-            startup.failed(path, why);
++            startup.failed(path, why, &[]);
+         }
+     }
+     if !any {
+@@ -502,6 +502,25 @@ pub(crate) fn start(
+     }
+ }
+ 
++/// A user re-enabled a general plug-in. Only retry files still present in this search.
++pub(crate) fn retry(files: &[PathBuf], startup: &crate::startup::Startup) {
++    let Some(starts) = STARTS.get() else { return };
++    for path in startup.take_retries() {
++        if files.contains(&path) {
++            starts.start(path, None);
++        }
++    }
++    let kept = starts.kept.lock();
++    for path in files {
++        if let Some(file) = kept.files.get(path)
++            && let Err(why) = &file.stays
++            && why != ADOBES
++        {
++            startup.failed(path, why, &[]);
++        }
++    }
++}
++
+ impl Starts {
+     /// Starts the plug-in file `path`, for its `command` if there is one: it stays if it asks
+     /// for idle time, or for its command.
+diff --git a/crates/bae-ui-motion/src/dialogs/ae_import.rs b/crates/bae-ui-motion/src/dialogs/ae_import.rs
+index e59223a9cdd..0fc91849ae0 100644
+--- a/crates/bae-ui-motion/src/dialogs/ae_import.rs
++++ b/crates/bae-ui-motion/src/dialogs/ae_import.rs
+@@ -8,6 +8,7 @@
+ use std::path::{Path, PathBuf};
+ use std::sync::mpsc;
+ 
++use bae_aex::startup::DISABLED;
+ use bae_interop_ae::{EntryKind, ImportAe, ImportReport};
+ use bae_ui::PanelContext;
+ use bae_ui::files::{OpenRequest, SharedFilePicker};
+@@ -122,9 +123,10 @@ pub(super) fn poll(ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
+             return true;
+         }
+         import.discard();
+-        let Ok(report) = report.try_recv() else {
++        let Ok(mut report) = report.try_recv() else {
+             return false;
+         };
++        explain_disabled(&mut report, cx.resources);
+         if !cx.stage.has_prim(&report.folder) {
+             return false;
+         }
+@@ -217,6 +219,20 @@ fn not_here(detail: &str, alike: &[String]) -> String {
+     }
+ }
+ 
++/// Only annotate genuinely missing effects: an enabled alternate file may have supplied one.
++fn explain_disabled(report: &mut ImportReport, resources: &bae_app::Resources) {
++    if let Some(startup) = resources.get::<std::sync::Arc<bae_aex::startup::Startup>>() {
++        let disabled = startup.disabled();
++        for entry in &mut report.entries {
++            if entry.kind == EntryKind::Effect
++                && disabled.iter().any(|f| f.effects.contains(&entry.what))
++            {
++                entry.detail = DISABLED.to_owned();
++            }
++        }
++    }
++}
++
+ /// How many missing effects AE names before "…" ("等").
+ const NAMED_EFFECTS: usize = 5;
+ 
+@@ -227,8 +243,14 @@ fn open_warnings(report: &ImportReport) -> Option<String> {
+         .of(EntryKind::Footage)
+         .map(|e| e.what.as_str())
+         .collect();
++    let disabled: std::collections::BTreeSet<_> = report
++        .of(EntryKind::Effect)
++        .filter(|e| e.detail == DISABLED)
++        .map(|e| e.what.as_str())
++        .collect();
+     let shown: Vec<String> = report
+         .of(EntryKind::Effect)
++        .filter(|e| e.detail != DISABLED)
+         .map(|e| match &alike(&e.what)[..] {
+             [] => e.what.clone(),
+             several => several.join(" / "),
+@@ -240,13 +262,17 @@ fn open_warnings(report: &ImportReport) -> Option<String> {
+             effects.push(name);
+         }
+     }
+-    if files.is_empty() && effects.is_empty() {
++    if files.is_empty() && effects.is_empty() && disabled.is_empty() {
+         return None;
+     }
+     let mut lines = vec![tr(super::missing_footage::WARNINGS).to_owned()];
+     if !files.is_empty() {
+         lines.push(super::missing_footage::text(&files));
+     }
++    if !disabled.is_empty() {
++        let names = disabled.into_iter().collect::<Vec<_>>().join(", ");
++        lines.push(format!("{} ({names})", tr(DISABLED)));
++    }
+     if !effects.is_empty() {
+         let key = match (effects.len(), effects.len() > NAMED_EFFECTS) {
+             (1, _) => {
+@@ -274,7 +300,8 @@ impl super::SharedDialogs {
+     /// warnings about missing footage and effects, then the report of what
+     /// did not map, when there is any (missing fonts come from the font check
+     /// every opened project gets).
+-    pub fn ae_project_opened(&self, report: ImportReport) {
++    pub fn ae_project_opened(&self, mut report: ImportReport, resources: &bae_app::Resources) {
++        explain_disabled(&mut report, resources);
+         let mut d = self.lock();
+         if d.open.is_none()
+             && let Some(message) = open_warnings(&report)
+@@ -348,6 +375,7 @@ pub fn text(report: &ImportReport) -> String {
+             out.push_str(&e.what);
+             out.push_str(": ");
+             match kind {
++                EntryKind::Effect if e.detail == DISABLED => out.push_str(tr(DISABLED)),
+                 EntryKind::Effect => out.push_str(&not_here(&e.detail, &alike(&e.what))),
+                 _ => out.push_str(tr(&e.detail)),
+             }
+@@ -419,6 +447,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
+         "导入已失效，请重新选择工程。",
+     ),
+     ("Open Project", "打开项目"),
++    (
++        DISABLED,
++        "你停用了这个插件，请到“首选项 ▸ 插件和脚本文件夹 ▸ 插件启动”重新启用。",
++    ),
+     (
+         "{comps} comps, {layers} layers, {keys} keyframes, {expressions} expressions and {effects} effects opened.",
+         "已打开 {comps} 个合成、{layers} 个图层、{keys} 个关键帧、{expressions} 个表达式和 {effects} 个效果。",
+@@ -583,3 +615,24 @@ fn open_project_resolves_an_installed_effect_before_the_scan_finishes() {
+         (vec![name.into()], Box::new(register)),
+     ]);
+ }
++
++#[test]
++fn disabled_effects_are_not_reported_as_uninstalled() {
++    let report = ImportReport {
++        folder: bae_model::PrimPath::root(),
++        comps: vec![],
++        assets: vec![],
++        counts: Default::default(),
++        changed_footage: vec![],
++        entries: vec![bae_interop_ae::ReportEntry {
++            kind: EntryKind::Effect,
++            location: String::new(),
++            what: "BAE Mint".into(),
++            detail: DISABLED.into(),
++        }],
++    };
++    let message = open_warnings(&report).unwrap();
++    assert!(message.contains("BAE Mint") && message.contains(tr(DISABLED)));
++    assert!(!message.contains("Please install"));
++    assert!(text(&report).contains(tr(DISABLED)));
++}

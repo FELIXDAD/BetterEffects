@@ -490,7 +490,7 @@ pub(crate) fn start(
         if let Err(why) = &file.stays
             && why != ADOBES
         {
-            startup.failed(path, why);
+            startup.failed(path, why, &[]);
         }
     }
     if !any {
@@ -499,6 +499,25 @@ pub(crate) fn start(
     let nobody = BAE.lock().residents.is_empty();
     if nobody {
         WANTED.store(false, Ordering::Release);
+    }
+}
+
+/// A user re-enabled a general plug-in. Only retry files still present in this search.
+pub(crate) fn retry(files: &[PathBuf], startup: &crate::startup::Startup) {
+    let Some(starts) = STARTS.get() else { return };
+    for path in startup.take_retries() {
+        if files.contains(&path) {
+            starts.start(path, None);
+        }
+    }
+    let kept = starts.kept.lock();
+    for path in files {
+        if let Some(file) = kept.files.get(path)
+            && let Err(why) = &file.stays
+            && why != ADOBES
+        {
+            startup.failed(path, why, &[]);
+        }
     }
 }
 

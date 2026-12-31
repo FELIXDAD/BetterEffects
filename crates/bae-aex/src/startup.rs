@@ -8,13 +8,17 @@ use bae_platform::{SettingsFile, VersionedSettings};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::stamp;
+use crate::catalog::{Unused, stamp};
+
+pub const DISABLED: &str = "You disabled this plug-in. Enable it in Preferences > Plug-in & Script Folders > Plug-in Startup.";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Failure {
     pub path: PathBuf,
     stamp: (u64, u64),
     pub why: String,
+    #[serde(default)]
+    effects: Vec<String>,
     pub enabled: bool,
     pub asked: bool,
 }
@@ -38,6 +42,7 @@ pub struct Startup {
     file: SettingsFile<Choices>,
     list: Mutex<List>,
     pending: AtomicUsize,
+    retry: Mutex<Vec<PathBuf>>,
 }
 
 impl Startup {
@@ -46,6 +51,7 @@ impl Startup {
             file: SettingsFile::new(file),
             list: Mutex::default(),
             pending: AtomicUsize::new(0),
+            retry: Mutex::default(),
         }
     }
 
@@ -77,11 +83,12 @@ impl Startup {
         false
     }
 
-    pub(crate) fn failed(&self, path: &Path, why: &str) {
+    pub(crate) fn failed(&self, path: &Path, why: &str, effects: &[String]) {
         let failure = Failure {
             path: path.to_owned(),
             stamp: stamp(path),
             why: why.to_owned(),
+            effects: effects.to_vec(),
             enabled: true,
             asked: crate::windows::asked(path),
         };
@@ -90,7 +97,7 @@ impl Startup {
 
     pub(crate) fn finish(&self) {
         let list = self.list.lock();
-        let new = list
+        let new: Vec<_> = list
             .rows
             .values()
             .filter(|row| {
@@ -98,8 +105,16 @@ impl Startup {
                     .get(&row.path)
                     .is_none_or(|old| old.stamp != row.stamp)
             })
-            .count();
-        self.pending.store(new, Ordering::Release);
+            .cloned()
+            .collect();
+        drop(list);
+        // Remember the notice even when the user never opens the list.
+        if !new.is_empty()
+            && let Err(e) = self.save(&new)
+        {
+            tracing::warn!("Could not remember plug-in failures: {e}");
+        }
+        self.pending.store(new.len(), Ordering::Release);
         bae_gpu::warm_up::request_redraw();
     }
 
@@ -113,12 +128,44 @@ impl Startup {
         rows
     }
 
-    /// Save only the revisions the user saw. A replacement during the dialog gets a fresh try.
-    pub fn save(&self, rows: &[Failure]) -> std::io::Result<()> {
+    pub fn disabled(&self) -> Vec<Unused> {
+        self.list
+            .lock()
+            .rows
+            .values()
+            .filter(|row| !row.enabled)
+            .map(|row| Unused {
+                path: row.path.clone(),
+                why: DISABLED.into(),
+                effects: row.effects.clone(),
+            })
+            .collect()
+    }
+
+    pub(crate) fn take_retries(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut *self.retry.lock())
+    }
+
+    /// Save only revisions the user saw. Return whether the checkmarks changed.
+    pub fn save(&self, rows: &[Failure]) -> std::io::Result<bool> {
         let mut saved = self.list.lock().saved.clone();
-        saved.extend(rows.iter().map(|f| (f.path.clone(), f.clone())));
+        let mut changed = false;
+        let mut retry = Vec::new();
+        for row in rows {
+            if let Some(old) = saved.get(&row.path)
+                && old.stamp == row.stamp
+                && old.enabled != row.enabled
+            {
+                changed = true;
+                if row.enabled {
+                    retry.push(row.path.clone());
+                }
+            }
+            saved.insert(row.path.clone(), row.clone());
+        }
         self.file
             .save(&Choices(saved.values().cloned().collect()))?;
+        self.retry.lock().extend(retry);
         let mut list = self.list.lock();
         list.saved = saved;
         for row in rows {
@@ -128,13 +175,31 @@ impl Startup {
                 item.enabled = row.enabled;
             }
         }
-        Ok(())
+        Ok(changed)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notice_once_even_if_the_list_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Glow.aex");
+        std::fs::write(&path, "first").unwrap();
+        let start = || {
+            let startup = Startup::new(dir.path().join("settings.json"));
+            startup.begin();
+            assert!(startup.enabled(&path));
+            startup.failed(&path, "missing", &[]);
+            startup.finish();
+            startup.take_new_count()
+        };
+        assert_eq!([start(), start(), start()], [1, 0, 0]);
+        std::fs::write(&path, "replacement").unwrap();
+        assert_eq!([start(), start()], [1, 0]);
+    }
 
     #[test]
     fn disabled_files_stay_off_until_replaced() {
@@ -147,7 +212,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, b"old").unwrap();
             assert!(first.enabled(path));
-            first.failed(path, "missing library");
+            first.failed(path, "missing library", &["BAE Glow".into()]);
             assert_eq!(first.take_new_count(), 0);
         }
         first.finish();
@@ -158,20 +223,26 @@ mod tests {
             f.enabled = f.path == b;
             f.asked = f.path == a;
         }
-        first.save(&rows).unwrap();
+        assert!(first.save(&rows).unwrap());
+        assert!(!first.save(&rows).unwrap());
         let next = make();
         next.begin();
         assert!(!next.enabled(&a));
         assert!(next.enabled(&b));
         assert!(!next.enabled(&c));
-        next.failed(&b, "still missing");
+        next.failed(&b, "still missing", &[]);
         next.finish();
         assert_eq!(next.take_new_count(), 0);
         assert_eq!(next.rows()[0].path, a);
+        assert!(
+            next.disabled()
+                .iter()
+                .any(|f| f.path == a && f.why == DISABLED && f.effects == ["BAE Glow"])
+        );
         std::fs::write(&a, b"updated").unwrap();
         next.begin();
         assert!(next.enabled(&a));
-        next.failed(&a, "other error");
+        next.failed(&a, "other error", &[]);
         assert!(!next.enabled(&c));
         next.finish();
         assert_eq!(next.take_new_count(), 1);
@@ -179,7 +250,8 @@ mod tests {
         for row in &mut rows {
             row.enabled = true;
         }
-        next.save(&rows).unwrap();
+        assert!(next.save(&rows).unwrap());
+        assert_eq!(next.take_retries(), [c.clone()]);
         next.begin();
         assert!(next.enabled(&c));
     }
