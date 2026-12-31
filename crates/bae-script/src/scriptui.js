@@ -696,16 +696,24 @@
     node._box = [x, y, width, height];
     if (!CONTAINERS.test(node.type) || mode === 1 && node._bounds) return;
     var m = edges(node), main = node.orientation === "row" ? 0 : 1, stack = stacked(node), at = m[main];
-    var line = frame(node), inside = [width - m[0] - m[2] - line[0], height - m[1] - m[3] - line[1]], left = inside[main], filling = 0;
+    var line = frame(node), inside = [width - m[0] - m[2] - line[0], height - m[1] - m[3] - line[1]], left = inside[main], filling = 0, flexible = 0;
     node.children.forEach(function (c, i) {
       left -= c._wanted[main] + (i ? node.spacing : 0);
-      if (side(node, c, main) === "fill") filling++;
+      if (side(node, c, main) === "fill") { filling++; flexible += c._wanted[main]; }
     });
+    // When the window shrinks, an equal deduction can exceed a short
+    // control's entire height and push the last button outside. Divide
+    // the available space in proportion to the original sizes instead.
+    var taken = 0, scale = left < 0 && flexible > 0 ? Math.max(0, 1 + left / flexible) : 1;
     node.children.forEach(function (c) {
       var size = c._wanted.slice(), from = [];
       [0, 1].forEach(function (axis) {
         var word = side(node, c, axis), row = axis === main && !stack;
-        if (word === "fill") size[axis] = Math.max(0, row ? Math.round(size[axis] + left / filling) : inside[axis]);
+        if (word === "fill" && row && scale < 1) {
+          var start = Math.round(taken * scale);
+          taken += size[axis];
+          size[axis] = Math.round(taken * scale) - start;
+        } else if (word === "fill") size[axis] = Math.max(0, row ? Math.round(size[axis] + left / filling) : inside[axis]);
         var room = inside[axis] - size[axis];
         from[axis] = row ? at : m[axis] + (word === "center" ? Math.round(room / 2) : /right|bottom/.test(word) ? room : 0);
       });

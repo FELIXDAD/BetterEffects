@@ -1646,6 +1646,44 @@ mod tests {
     use super::*;
     use egui::vec2;
 
+    #[test]
+    fn only_a_hovered_vertical_bar_takes_wheel_steps() {
+        let ctx = egui::Context::default();
+        let mut value = 74.;
+        let mut bar = egui::Rect::NOTHING;
+        let mut step = |at: Option<egui::Pos2>, amount: i32| {
+            let mut raw = egui::RawInput::default();
+            if let Some(p) = at {
+                raw.events.push(egui::Event::PointerMoved(p));
+                raw.events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: vec2(0., -1.),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Default::default(),
+                });
+            }
+            ctx.run_ui(raw, |ui| {
+                bar = scrollbar(
+                    ui,
+                    vec2(22., 160.),
+                    &mut value,
+                    0.,
+                    100.,
+                    &json!({"step":amount}),
+                )
+                .rect;
+            })
+            .textures_delta
+            .clear();
+            (bar.center(), value)
+        };
+        let (p, _) = step(None, 1);
+        assert_eq!(step(Some(p), 1).1, 75.);
+        assert_eq!(step(Some(p), 1).1, 76.);
+        assert_eq!(step(Some(p + vec2(30., 0.)), 1).1, 76.);
+        assert_eq!(step(Some(p), 4).1, 80.);
+    }
+
     /// The frames of a window whose edge the user drags, and a script that answers with `answer`:
     /// how often that is told, and the size there is at the end.
     fn dragged(answer: impl Fn(egui::Vec2) -> egui::Vec2, room: egui::Vec2) -> (u32, egui::Vec2) {
