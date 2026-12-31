@@ -138,16 +138,24 @@ fn history_retention_in_settings() {
     );
 }
 
-#[test]
-fn history_retention_needs_confirmation_and_checks_for_a_late_sync() {
+fn waiting_for_sam() -> Ui {
     let mut h = gui();
+    // An empty document has no unacknowledged edits, even without a receipt.
+    new_comp(&mut h);
     h.state_mut()
         .doc
         .set_retention(HistoryRetention::Day)
         .unwrap();
     blocker(&h.state().doc, "workstation", "Sam");
+    assert_eq!(h.state().doc.retention_status().blockers.len(), 1);
     open_menu(&mut h);
     assert!(find_text(&h, "Waiting for Sam to sync").is_some());
+    h
+}
+
+#[test]
+fn history_retention_needs_confirmation_and_checks_for_a_late_sync() {
+    let mut h = waiting_for_sam();
     let stop = "Stop Waiting";
     h.get_by_role_and_label(Role::Button, stop).click();
     settle(&mut h);
@@ -187,13 +195,7 @@ fn approve(h: &mut Ui) {
 
 #[test]
 fn history_retention_waits_for_the_outer_ok() {
-    let mut h = gui();
-    h.state_mut()
-        .doc
-        .set_retention(HistoryRetention::Day)
-        .unwrap();
-    blocker(&h.state().doc, "desk-1", "Sam");
-    open_menu(&mut h);
+    let mut h = waiting_for_sam();
     approve(&mut h);
     assert_eq!(h.state().doc.retention_status().blockers.len(), 1);
     key(&mut h, Modifiers::NONE, Key::Escape);
@@ -201,6 +203,13 @@ fn history_retention_waits_for_the_outer_ok() {
     open_menu(&mut h);
     approve(&mut h);
     key(&mut h, Modifiers::NONE, Key::Enter);
-    assert!(h.state().doc.versions().lock().history.released("desk-1"));
+    assert!(
+        h.state()
+            .doc
+            .versions()
+            .lock()
+            .history
+            .released("workstation")
+    );
     assert!(h.state().dialogs.errors.is_empty());
 }
