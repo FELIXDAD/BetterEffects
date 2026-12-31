@@ -35,7 +35,7 @@ jobs:
         run: |
           set -eo pipefail
           failed=0
-          for job in "bae-package --test pack renamed_psd_relinks_only_its_missing_layers_in_one_step" "bae-ui --lib a_native_split_window_paints_the_gap_between_its_panels"; do
+          for job in "bae-package --test pack renamed_psd_relinks_only_its_missing_layers_in_one_step" "bae-ui --lib a_native_split_window_paints_the_gap_between_its_panels" "bae-ui-motion --lib swatch_colors_survive_the_light_theme"; do
             log=check-${job##* }.txt
             echo "$job"
             cargo test --locked -q -p $job -- --test-threads=1 --nocapture 2>&1 | tee "$log" | tail -c 2500 || failed=1
@@ -86,13 +86,17 @@ jobs:
             exe=$(find "$RUNNER_TEMP/BAE.app/Contents/MacOS" -type f -iname bae |head -1)
           fi
           test -f "$exe"
-          python -u tools/windows/cep_probe.py "$exe" results 2>&1 |tee results/trace.txt
+          fail=0
+          python -u tools/windows/cep_probe.py "$exe" results 2>&1 |tee results/trace.txt || fail=1
+          python -u tools/windows/swatch_probe.py "$exe" results/colors 2>&1 |tee results/colors.txt || fail=1
+          exit "$fail"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ runner.os }}
           path: |
             results/trace.txt
+            results/colors.txt
             results/*/*.txt
             results/*/*.png
           retention-days: 2
@@ -108,7 +112,7 @@ jobs:
         run: |
           set -eo pipefail
           sed -i '/^\[profile.dev.package."\*"\]/,+1s/opt-level = 2/opt-level = 0/' Cargo.toml
-          cargo test --locked -q -p bae-shell --lib -- modal_dialog_extensions_open_as_modal_dialogs an_ae_template_starts_an_untitled_project_without_overwriting_the_source help_lists_the_feedback_command_once --test-threads=1 --nocapture 2>&1 | tee check-shell.txt | tail -c 2600
+          cargo test --locked -q -p bae-shell --lib -- modal_dialog_extensions_open_as_modal_dialogs an_ae_template_starts_an_untitled_project_without_overwriting_the_source help_lists_the_feedback_command_once camera_tools_require_a_3d_layer_in_the_active_comp --test-threads=1 --nocapture 2>&1 | tee check-shell.txt | tail -c 2600
       - if: always()
         uses: actions/upload-artifact@v4
         with:
