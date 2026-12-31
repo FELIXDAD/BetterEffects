@@ -1,0 +1,532 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 18602c27d39..a353e3d6200 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1723,6 +1723,12 @@ pub enum Request {
+     },
+     /// Dispose of one of this process's inputs.
+     CloseFile(usize),
++    /// One analysis in a dedicated general plug-in runner.
++    OpenTracker {
++        plugin: PathBuf,
++        match_name: String,
++    },
++    CloseTracker,
+     /// Every effect of a plug-in file (a scan: each is set up, then let go).
+     Describe {
+         /// `.plugin` bundle or `.aex`.
+@@ -3266,6 +3272,27 @@ impl Runner {
+         }
+     }
+ 
++    pub fn open_tracker(&mut self, plugin: &Path, match_name: String) -> Result<(), RunnerError> {
++        match self.loads(&Request::OpenTracker {
++            plugin: plugin.to_owned(),
++            match_name,
++        })? {
++            Reply::Done => Ok(()),
++            other => Err(RunnerError::Failed(format!(
++                "unexpected tracker reply {other:?}"
++            ))),
++        }
++    }
++
++    pub fn close_tracker(&mut self) -> Result<(), RunnerError> {
++        match self.exchange(&Request::CloseTracker, self.load_timeout)? {
++            Reply::Done => Ok(()),
++            other => Err(RunnerError::Failed(format!(
++                "unexpected tracker reply {other:?}"
++            ))),
++        }
++    }
++
+     /// The frame memory, at least `len` bytes (made anew, and mapped by the
+     /// runner on the next render, when it is smaller). BAE writes a frame's
+     /// pixels into it as [`FrameLayout`] places them, then
+diff --git a/crates/bae-aex-host/src/stay.rs b/crates/bae-aex-host/src/stay.rs
+index 5c03c326cd5..4757a69e70c 100644
+--- a/crates/bae-aex-host/src/stay.rs
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -90,9 +90,19 @@ pub struct FileFormat {
+     pub flags: [u32; 2],
+ }
+ 
++/// A point tracker, identified within its plug-in by its stable match name.
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++pub struct Tracker {
++    pub name: String,
++    pub match_name: String,
++}
++
+ /// What a general plug-in asked for when it was started.
+ #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+ pub struct Stays {
++    /// Analysis has its own process and lifetime, independent of idle hooks.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub trackers: Vec<Tracker>,
+     /// There is a queue listener, even if the plug-in has no idle hook.
+     #[serde(default)]
+     pub monitors: Option<bool>,
+diff --git a/crates/bae-aex-runner/gen/answers.tsv b/crates/bae-aex-runner/gen/answers.tsv
+index b689966d764..52b9c5a58d5 100644
+--- a/crates/bae-aex-runner/gen/answers.tsv
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -8,7 +8,7 @@ AEGP Register Suite	AEGP_RegisterIO	part	第 6 版保存通用插件登记的格
+ AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	pretends	收下，这种文件导入不了（日志写一句）
+ AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	pretends	收下，这种文件导入不了
+ AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	pretends	收下，这种文件导入不了，回调永远不会被叫
+-AEGP Register Suite	AEGP_RegisterTracker	none	尚不能调用点跟踪器，登记返回 515 并记函数名，空回调表返回参数错误 3
++AEGP Register Suite	AEGP_RegisterTracker	part	登记点跟踪器 v1，按匹配名区分，实例选项尚未持久化
+ AEGP Register Suite	AEGP_RegisterVersionHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
+ AEGP Register Suite	AEGP_RegisterAboutStringHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
+ AEGP Register Suite	AEGP_RegisterAboutHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
+diff --git a/crates/bae-aex-runner/src/aegp.rs b/crates/bae-aex-runner/src/aegp.rs
+index f6d9b34284e..b92bec00021 100644
+--- a/crates/bae-aex-runner/src/aegp.rs
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1082,6 +1082,7 @@ mod sounds;
+ mod streams;
+ mod text;
+ mod times;
++pub mod tracker;
+ 
+ pub use application::wants_idle_time;
+ pub(crate) use comp::step;
+@@ -1229,6 +1230,7 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
+         n if n == ae::kAEGPItemSuite => items::suite(version)?,
+         n if n == ae::kAEGPRenderQueueSuite => queue::queue_suite(version)?,
+         n if n == ae::kAEGPRenderQueueMonitorSuite && v(1) => (&raw const monitor::SUITE).cast(),
++        n if n == ae::kAEGPTrackerUtilitySuite && v(1) => (&raw const tracker::UTILITY).cast(),
+         n if n == ae::kAEGPRQItemSuite => queue::item_suite(version)?,
+         n if n == ae::kAEGPOutputModuleSuite => queue::module_suite(version)?,
+         n if n == ae::kAEGPFootageSuite => footage::suite(version)?,
+diff --git a/crates/bae-aex-runner/src/aegp/register.rs b/crates/bae-aex-runner/src/aegp/register.rs
+index 73449d74647..5c829cd63e9 100644
+--- a/crates/bae-aex-runner/src/aegp/register.rs
++++ b/crates/bae-aex-runner/src/aegp/register.rs
+@@ -1,9 +1,8 @@
+ //! What a plug-in sets up for later when it starts: its hooks (the Register suite), and what it
+-//! asks about itself then. AE takes all of it from general plug-ins and effects alike. BAE
+-//! does too, so that they start; of the hooks it runs the idle ones ([`super::script`]), those
+-//! for menus ([`super::menus`]) and, when the runner ends, those for the end.
++//! asks about itself then. The runner runs idle hooks ([`super::script`]), menu hooks
++//! ([`super::menus`]) and, when it ends, the hooks for the end. Renderers are unavailable.
+ 
+-use std::ffi::{c_char, c_void};
++use std::ffi::{CStr, c_char, c_void};
+ use std::path::PathBuf;
+ use std::sync::atomic::{AtomicI32, Ordering};
+ use std::sync::{LazyLock, Mutex, PoisonError};
+@@ -96,19 +95,29 @@ unsafe extern "C" fn file_kind(
+ }
+ 
+ unsafe extern "C" fn tracker(
++    api: ae::A_Version,
+     _: ae::A_Version,
+-    _: ae::A_Version,
+-    _: ae::AEGP_PluginID,
+-    _: *const c_void,
+-    _: *const c_char,
+-    _: *const c_char,
+-    entries: *const c_void,
++    id: ae::AEGP_PluginID,
++    _: ae::AEGP_GlobalRefcon,
++    key: *const c_char,
++    name: *const c_char,
++    entries: *const ae::PT_TrackerEntryPoints,
+ ) -> ae::A_Err {
+     if entries.is_null() {
+         return bad();
+     }
+-    let code = ae::PF_Err_INVALID_CALLBACK as ae::A_Err;
+-    crate::gaps::refused_for(code, "AEGP_RegisterTracker: unsupported tracker")
++    if api.majorS != 1
++        || !general::stays()
++        || general::is_guest(id)
++        || general::library_of(id).is_none()
++    {
++        return crate::gaps::refused_for(ae::PF_Err_INVALID_CALLBACK as _, "AEGP_RegisterTracker");
++    }
++    if key.is_null() || name.is_null() {
++        return bad();
++    }
++    // SAFETY: both names and the callback table are borrowed for registration.
++    unsafe { super::tracker::register(CStr::from_ptr(key), CStr::from_ptr(name), *entries) }
+ }
+ 
+ unsafe extern "C" fn preset_text(english: *const c_char, own: *const c_char) -> ae::A_Err {
+@@ -163,10 +172,10 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
+         ae::A_Version,
+         ae::A_Version,
+         ae::AEGP_PluginID,
+-        *const c_void,
++        ae::AEGP_GlobalRefcon,
+         *const c_char,
+         *const c_char,
+-        *const c_void,
++        *const ae::PT_TrackerEntryPoints,
+     ) -> ae::A_Err;
+     type Text = unsafe extern "C" fn(*const c_char, *const c_char) -> ae::A_Err;
+     table(
+@@ -385,7 +394,7 @@ fn an_absent_tracker_table_is_a_parameter_error() {
+             v,
+             v,
+             1,
+-            std::ptr::null(),
++            std::ptr::null_mut(),
+             c"test".as_ptr(),
+             c"Test".as_ptr(),
+             std::ptr::null(),
+diff --git a/crates/bae-aex-runner/src/aegp/tracker.rs b/crates/bae-aex-runner/src/aegp/tracker.rs
+new file mode 100644
+index 00000000000..06da0ee18af
+--- /dev/null
++++ b/crates/bae-aex-runner/src/aegp/tracker.rs
+@@ -0,0 +1,204 @@
++//! An analysis owns one tracker, instance and tracking context. Entry points
++//! stay in their library's process. Only names are sent to the editor.
++use after_effects_sys as ae;
++use bae_aex_host::stay::Tracker;
++use std::cell::{Cell, RefCell};
++use std::ffi::CStr;
++use std::path::Path;
++use std::ptr;
++
++use super::{bad, ok};
++
++type E = ae::A_Err;
++type Global = ae::PT_TrackerPtr;
++type Instance = ae::PT_TrackerInstancePtr;
++type Context = ae::PT_TrackingContextPtr;
++type Memory = ae::AEGP_MemHandle;
++type Callbacks = ae::PT_TrackerEntryPoints;
++
++thread_local! {
++    static ALL: RefCell<Vec<(Tracker,Callbacks)>> = const { RefCell::new(Vec::new()) };
++    static NEXT: Cell<usize> = const { Cell::new(1) };
++    static ACTIVE: Cell<Option<Session>> = const { Cell::new(None) };
++}
++
++pub(super) fn register(key: &CStr, name: &CStr, hooks: Callbacks) -> E {
++    let Ok(key) = key.to_str() else { return bad() };
++    let track = hooks.track_func;
++    if key.is_empty() || name.is_empty() || track.is_none() {
++        return bad();
++    }
++    ALL.with_borrow_mut(|all| {
++        if all.iter().any(|(t, _)| t.match_name == key) {
++            return bad();
++        }
++        all.push((
++            Tracker {
++                match_name: key.into(),
++                name: name.to_string_lossy().into_owned(),
++            },
++            hooks,
++        ));
++        ok()
++    })
++}
++
++pub(crate) fn registered() -> Vec<Tracker> {
++    ALL.with_borrow(|all| all.iter().map(|(t, _)| t.clone()).collect())
++}
++
++#[derive(Clone, Copy)]
++struct Session {
++    global: Global,
++    instance: Instance,
++    context: Context,
++    global_data: Memory,
++    instance_data: Memory,
++    track_data: Memory,
++    hooks: Callbacks,
++    stage: u8,
++}
++
++fn check(name: &str, code: E) -> Result<(), String> {
++    if code == 0 {
++        Ok(())
++    } else {
++        Err(format!("tracker {name} failed ({code})"))
++    }
++}
++
++pub fn open(plugin: &Path, key: &str) -> Result<(), String> {
++    if ACTIVE.get().is_some() {
++        return Err("a tracker is already open".into());
++    }
++    crate::general::stay(plugin)?;
++    let hooks = ALL
++        .with_borrow(|all| all.iter().find(|(t, _)| t.match_name == key).map(|p| p.1))
++        .ok_or("tracker not registered by the plug-in")?;
++    // Tokens are opaque. Never read a plug-in-supplied pointer as a session.
++    let id = NEXT.replace(NEXT.get() + 3);
++    let mut session = Session {
++        global: ptr::without_provenance_mut(id),
++        instance: ptr::without_provenance_mut(id + 1),
++        context: ptr::without_provenance_mut(id + 2),
++        global_data: ptr::null_mut(),
++        instance_data: ptr::null_mut(),
++        track_data: ptr::null_mut(),
++        hooks,
++        stage: 0,
++    };
++    let _doing = crate::crash::doing("tracker setup");
++    ACTIVE.set(Some(session));
++    // SAFETY: the library remains loaded in this runner. Each output is
++    // valid for one callback, with no borrow of the registry held.
++    let result = unsafe {
++        (|| {
++            if let Some(setup) = hooks.global_setup_func {
++                check("setup", setup(session.global, &mut session.global_data))?;
++            }
++            session.stage = 1;
++            ACTIVE.set(Some(session));
++            if let Some(create) = hooks.instance_setup_func {
++                check(
++                    "instance setup",
++                    create(
++                        session.instance,
++                        ptr::null_mut(),
++                        &mut session.instance_data,
++                    ),
++                )?;
++            }
++            session.stage = 2;
++            ACTIVE.set(Some(session));
++            Ok(())
++        })()
++    };
++    if result.is_err() {
++        let _ = close();
++    }
++    result
++}
++
++/// Release only successfully established levels, even after an error.
++pub fn close() -> Result<(), String> {
++    let Some(mut s) = ACTIVE.get() else {
++        return Ok(());
++    };
++    let _doing = crate::crash::doing("tracker setdown");
++    let mut result = Ok(());
++    // SAFETY: tear down in reverse order. Each data handle is still
++    // accessible to its owner for the duration of its last callback.
++    unsafe {
++        if s.stage >= 3
++            && let Some(f) = s.hooks.track_finish_func
++        {
++            result = check("finish", f(s.context));
++        }
++        s.context = ptr::null_mut();
++        ACTIVE.set(Some(s));
++        if s.stage >= 2
++            && let Some(f) = s.hooks.instance_setdown_func
++        {
++            result = result.and(check("instance setdown", f(s.instance)));
++        }
++        s.instance = ptr::null_mut();
++        ACTIVE.set(Some(s));
++        if s.stage >= 1
++            && let Some(f) = s.hooks.global_setdown_func
++        {
++            result = result.and(check("setdown", f(s.global)));
++        }
++    }
++    ACTIVE.set(None);
++    result
++}
++
++fn write<T: Copy + Default>(out: *mut T, value: Option<T>) -> E {
++    if out.is_null() {
++        return bad();
++    }
++    // SAFETY: tracker callbacks accept a single C output, which may be
++    // unaligned within the plug-in's packed structure.
++    unsafe {
++        out.write_unaligned(value.unwrap_or_default());
++    }
++    if value.is_some() { ok() } else { bad() }
++}
++
++macro_rules! query {
++    ($fn:ident,$arg:ty,$handle:ident,$ty:ty,$field:ident) => {
++        unsafe extern "C" fn $fn(id: $arg, out: *mut $ty) -> E {
++            write(
++                out,
++                ACTIVE
++                    .get()
++                    .filter(|s| !id.is_null() && s.$handle == id)
++                    .map(|s| s.$field),
++            )
++        }
++    };
++}
++query!(global, Instance, instance, Global, global);
++query!(instance, Context, context, Instance, instance);
++query!(global_data, Global, global, Memory, global_data);
++query!(instance_data, Instance, instance, Memory, instance_data);
++query!(track_data, Context, context, Memory, track_data);
++
++unsafe extern "C" fn cancelled(id: Context, out: *mut ae::A_Boolean) -> E {
++    write(
++        out,
++        ACTIVE
++            .get()
++            .filter(|s| !id.is_null() && s.context == id)
++            .map(|_| u8::from(crate::interrupt::abort() != 0)),
++    )
++}
++
++pub(super) static UTILITY: ae::AEGP_TrackerUtilitySuite1 = ae::AEGP_TrackerUtilitySuite1 {
++    AEGP_HasUserCancelled: Some(cancelled),
++    AEGP_GetTrackerFromTrackerInstance: Some(global),
++    AEGP_GetTrackerInstanceFromTrackingContext: Some(instance),
++    AEGP_GetGlobalData: Some(global_data),
++    AEGP_GetInstanceData: Some(instance_data),
++    AEGP_GetTrackData: Some(track_data),
++};
+diff --git a/crates/bae-aex-runner/src/lib.rs b/crates/bae-aex-runner/src/lib.rs
+index 9511d633c54..04758b17a14 100644
+--- a/crates/bae-aex-runner/src/lib.rs
++++ b/crates/bae-aex-runner/src/lib.rs
+@@ -86,7 +86,7 @@ pub mod using;
+ 
+ pub use aegp::{
+     Script, commands, discover, discovered, has_idle_hooks, idle, over, script, set_idle_stamp,
+-    wants_idle_time, with_scripts,
++    tracker, wants_idle_time, with_scripts,
+ };
+ pub use crash::{ending, report_crashes};
+ pub use trace::timing_on;
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index 84ac6ff8f0f..dd7036adb72 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -892,6 +892,16 @@ impl State {
+                     Err(e) => Reply::Failed(e),
+                 }
+             }
++            Request::OpenTracker { plugin, match_name } => {
++                match bae_aex_runner::tracker::open(&plugin, &match_name) {
++                    Ok(()) => Reply::Done,
++                    Err(e) => Reply::Failed(e),
++                }
++            }
++            Request::CloseTracker => match bae_aex_runner::tracker::close() {
++                Ok(()) => Reply::Done,
++                Err(e) => Reply::Failed(e),
++            },
+             Request::Describe { plugin } => match describe(&plugin) {
+                 Ok(e) => Reply::Described(e),
+                 Err(e) => Reply::Failed(e),
+@@ -1145,6 +1155,7 @@ impl Drop for SetDown {
+ 
+ impl Drop for State {
+     fn drop(&mut self) {
++        let _ = bae_aex_runner::tracker::close();
+         // Every instance's sequence setdown before the global setdown.
+         if let Some(module) = self.module.as_ref() {
+             for (_, i) in self.instances.drain() {
+diff --git a/crates/bae-aex-runner/src/stay.rs b/crates/bae-aex-runner/src/stay.rs
+index a7ddf82d213..fe7ba2ceab8 100644
+--- a/crates/bae-aex-runner/src/stay.rs
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -245,6 +245,7 @@ pub fn stay(
+     let reply = match started {
+         Ok(()) => Reply::Stays(Stays {
+             monitors: Some(aegp::monitor::listening()),
++            trackers: aegp::tracker::registered(),
+             idle: effect.is_none() && aegp::has_idle_hooks(),
+             commands: aegp::commands(),
+             formats: Some(crate::aeio::registered().descriptions()),
+diff --git a/crates/bae-aex-runner/tests/stays.rs b/crates/bae-aex-runner/tests/stays.rs
+index 18b75863147..28cb14e9f45 100644
+--- a/crates/bae-aex-runner/tests/stays.rs
++++ b/crates/bae-aex-runner/tests/stays.rs
+@@ -150,6 +150,42 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
+     ONE.lock().unwrap_or_else(|e| e.into_inner())
+ }
+ 
++#[test]
++fn a_registered_point_tracker_does_not_need_an_idle_loop() {
++    let _one = alone();
++    let folder = tempfile::tempdir().unwrap();
++    let plugin = install(folder.path(), "tracker_answers", true);
++    std::fs::write(
++        folder.path().join("examiner-folder.txt"),
++        folder.path().to_str().unwrap(),
++    )
++    .unwrap();
++    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
++    let stays = runner.stay(&plugin, 0).unwrap();
++    assert!(!stays.resident());
++    assert_eq!(stays.trackers.len(), 1);
++    let tracker = &stays.trackers[0];
++    assert_eq!(tracker.name, "BAE Test Tracker");
++    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
++    assert!(text.contains("AEGP_RegisterTracker\tv1\tstart\t0"));
++    assert!(!text.contains("setup\tallocate"));
++    let mut analysis = Runner::start(Path::new(RUNNER)).unwrap();
++    analysis
++        .open_tracker(&plugin, tracker.match_name.clone())
++        .unwrap();
++    analysis.close_tracker().unwrap();
++    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
++    assert!(
++        text.contains("AEGP_GetInstanceData\tread\ttracker\t0\ttrue"),
++        "{text}"
++    );
++    assert!(
++        text.contains("AEGP_GetGlobalData\tread\ttracker\t0\ttrue"),
++        "{text}"
++    );
++    assert!(!text.contains("prepare\tallocate"));
++}
++
+ #[test]
+ fn a_queue_listener_stays_without_an_idle_hook() {
+     let _one = alone();
+@@ -644,29 +680,3 @@ fn its_window_gets_the_keys() {
+     });
+     check_hidden();
+ }
+-
+-/// With the same v1 callbacks AE 26.2.1 accepted the registration, called
+-/// setup and tracked a point from (32, 32) to (33, 32). Until this host can
+-/// dispatch a track, the plug-in must be able to detect missing support.
+-#[test]
+-fn a_tracker_cannot_register_without_a_host_to_run_it() {
+-    let _one = alone();
+-    let folder = tempfile::tempdir().unwrap();
+-    let plugin = install(folder.path(), "tracker_answers", true);
+-    std::fs::write(
+-        folder.path().join("examiner-folder.txt"),
+-        folder.path().to_str().unwrap(),
+-    )
+-    .unwrap();
+-    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+-    let result = runner.stay(&plugin, 0);
+-    let answers = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+-    assert!(
+-        answers
+-            .lines()
+-            .any(|row| row.starts_with("AEGP_RegisterTracker\tv1\tstart\t515\t")),
+-        "{answers}"
+-    );
+-    assert!(!answers.contains("setup\tallocate"));
+-    assert!(matches!(result, Err(RunnerError::Failed(_))), "{result:?}");
+-}
+diff --git a/crates/bae-aex/src/stay.rs b/crates/bae-aex/src/stay.rs
+index acdcd82fef3..d98f0f32f68 100644
+--- a/crates/bae-aex/src/stay.rs
++++ b/crates/bae-aex/src/stay.rs
+@@ -965,6 +965,7 @@ mod tests {
+         let idle = |idle| {
+             Ok(Stays {
+                 monitors: Some(false),
++                trackers: Vec::new(),
+                 idle,
+                 commands: Vec::new(),
+                 formats: Some(Vec::new()),

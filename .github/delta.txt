@@ -1,0 +1,39 @@
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1705,0 +1706,56 @@ pub enum FileRead {
+@@ -1725,0 +1782,16 @@ pub enum Request {
+@@ -1857,0 +1930,2 @@ pub enum Reply {
+@@ -2859 +2933,2 @@ impl Runner {
+@@ -3052 +3127 @@ impl Runner {
+@@ -3056,4 +3131,5 @@ impl Runner {
+@@ -3268,0 +3345,50 @@ impl Runner {
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -92,0 +93,9 @@ pub struct FileFormat {
+@@ -95,0 +105,3 @@ pub struct Stays {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -11 +11 @@ AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	pretends
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1084,0 +1085 @@ mod times;
+@@ -1231,0 +1233,2 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
++++ b/crates/bae-aex-runner/src/aegp/register.rs
+@@ -2,3 +2,2 @@
+@@ -6 +5 @@
+@@ -98,0 +98 @@ unsafe extern "C" fn tracker(
+@@ -100,6 +100,5 @@ unsafe extern "C" fn tracker(
+@@ -110,2 +109,12 @@ unsafe extern "C" fn tracker(
+@@ -166 +175 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
+@@ -169 +178 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
+@@ -388 +397 @@ fn an_absent_tracker_table_is_a_parameter_error() {
++++ b/crates/bae-aex-runner/src/aegp/tracker.rs
+@@ -0,0 +1,432 @@
++++ b/crates/bae-aex-runner/src/lib.rs
+@@ -89 +89 @@ pub use aegp::{
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -894,0 +895,27 @@ impl State {
+@@ -1147,0 +1175 @@ impl Drop for State {
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -247,0 +248 @@ pub fn stay(
++++ b/crates/bae-aex-runner/tests/stays.rs
+@@ -152,0 +153,95 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
+@@ -647,26 +741,0 @@ fn its_window_gets_the_keys() {
++++ b/crates/bae-aex/src/stay.rs
+@@ -967,0 +968 @@ mod tests {
