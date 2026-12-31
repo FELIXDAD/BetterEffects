@@ -3350,6 +3350,37 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_vendor = "apple", target_os = "windows"))]
+    #[test]
+    fn one_texture_slot_still_has_two_visible_movie_positions() {
+        let Some(m) = TwoSizes::new() else { return };
+        let order = [0, 5];
+        let options = OpenOptions::default();
+        let clock = SequencePlayback {
+            at: Time::ZERO,
+            fps: 30.,
+            speed: 1.,
+            upcoming: vec![crate::FrameRate::FPS_30.frame_to_time(1)],
+        };
+        let jobs = order.map(|index| FrameJob {
+            file: m.file.clone(),
+            source: SourceKey {
+                path: m.path.clone(),
+                options,
+            },
+            request: FrameRequest::new(index),
+            source_time: crate::FrameRate::FPS_29_97.frame_to_time(index),
+            gpu: m.gpu.clone(),
+            pixels: Vec::new(),
+        });
+        let mut state = QueueState::default();
+        let cache = FrameCache::new(jobs[0].output_bytes());
+        state.replace(jobs.into(), &cache, Some(&clock));
+        assert_eq!(state.pending.len(), 1);
+        assert_eq!(state.peer(&m.file, 0), Some(5));
+        assert_eq!(state.peer(&m.file, 5), Some(0));
+    }
+
     /// Two layers show a movie at different sizes in a comp that takes a
     /// second for each layer: the decoder stays at the frame both need until
     /// the second one has it.
