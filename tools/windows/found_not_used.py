@@ -19,7 +19,8 @@ import tempfile
 import winreg
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bae_window import ESC, HOME_NEW_PROJECT, Results, click, press, until  # noqa: E402
+from bae_window import ESC, HOME_NEW_PROJECT, Bae, Results, click, press, until  # noqa: E402
+from use_mouse import Mouse  # noqa: E402
 from own_folders import ADOBE, CATEGORY, SCENE, Person, painted, plug_in, put  # noqa: E402
 
 DISK = "D:\\" if os.path.isdir("D:\\") else "C:\\"
@@ -74,13 +75,26 @@ def names(me, *patterns):
     return all(me.mouse.rects(p) for p in patterns)
 
 
+class StartupPerson(Person):
+    """Observe the short-lived warning before starting a project can dismiss it."""
+
+    def __init__(self, exe, out):
+        os.makedirs(out, exist_ok=True)
+        self.bae = Bae(os.path.abspath(exe), out, {
+            "startup_repair.enable_home_screen": False,
+            "memory_cpu.performance_level_asked": True,
+            "previews.cache_frames_when_idle": False,
+        })
+        self.bae.front()
+        self.mouse = Mouse(self.bae, "")
+
+
 def try_it(results, program, out):
     plugin = os.path.join(program, "Plug-ins", "needs.aex")
     plug_in("BAE Needs", COLOR, plugin, "--cfg", "needs")
     after_effects(ON_DISK, "BAE On Disk")
-    me = Person(os.path.join(program, "bae.exe"), os.path.join(out, "needs"))
+    me = StartupPerson(os.path.join(program, "bae.exe"), os.path.join(out, "needs"))
     bae, mouse = me.bae, me.mouse
-    click(*bae.at_points(HOME_NEW_PROJECT))
     link = until(lambda: mouse.rects("^Show Why$"), 60, None)
     bae.shot("the line")
     results.add(bool(link), "a line says that a plug-in could not be loaded")
@@ -102,6 +116,7 @@ def try_it(results, program, out):
         if not said:
             print("the window has:", [n[0] for n in mouse.panels.read()][:60], flush=True)
         press(ESC)
+    until(bae.endpoint, 60, "endpoint")
     bae.prepared()
     print("scene:", bae.tool("script_run", source=SCENE)[:200], flush=True)
     mouse.settle()
@@ -141,7 +156,7 @@ def in_chinese(results, program, out):
     me.bae.prepared()
     me.mouse.settle()
     me.mouse.menu("编辑\\(E\\)", "首选项(F)", "插件和脚本文件夹...")
-    listed = until(lambda: names(me, "^找到了，但没用上：$", "^needs\\.aex$", f"文件不在：{MISSING}"), 60, None)
+    listed = until(lambda: names(me, "^找到了，但没用上：$", "^needs\\.aex$", f"缺少文件：{MISSING}"), 60, None)
     me.mouse.settle()
     me.bae.shot("the page")
     results.add(bool(listed), "the page says it in Chinese")
