@@ -36,6 +36,7 @@ use crate::gpu_frame::{FrameBuffers, FramePasses};
 use crate::learned::{AtOnce, Found};
 use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
 
+mod channels;
 pub mod dialog;
 pub mod drawn;
 mod excess;
@@ -43,6 +44,11 @@ mod hearing;
 mod idle;
 mod moments;
 mod own_blur;
+
+/// Install the same EXR reader on stand-alone test runners as on registered effects.
+pub fn enable_channels(runner: &mut Runner) {
+    runner.set_channel_reader(channels::read);
+}
 pub mod scene;
 pub mod scripts;
 
@@ -1211,6 +1217,7 @@ impl Plugin {
         // between them none does.
         static SAPPHIRE: Turns = Turns::new(Duration::from_millis(100));
         let mut runner = start(&self.runner_exe, &self.path)?;
+        enable_channels(&mut runner);
         if self.match_name.starts_with("S_") {
             runner.starts_alone(&SAPPHIRE);
         }
