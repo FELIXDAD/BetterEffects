@@ -2073,6 +2073,8 @@ pub(crate) fn failure_message(error: &RenderError, tr: fn(&'static str) -> &'sta
             "The system's video encoder stopped answering. What was rendered is in “{file}”, but the end of the movie is missing. Restart BAE before you render again.",
         )
         .replace("{file}", &path.display().to_string()),
+        RenderError::UnverifiedMovie { path } => tr(UNVERIFIED_MOVIE)
+            .replace("{file}", &path.display().to_string()),
         RenderError::RejectedBitRate => tr(REJECTED_BIT_RATE).to_owned(),
         RenderError::EncodeSize { codec, size } => tr(if *codec == "HEVC" {
             "{codec} could not be encoded at {size}. Choose ProRes, or a smaller size in the output module."
@@ -2383,12 +2385,19 @@ fn report_warnings(stage: &Stage, report: &bae_render::ExportReport) -> Vec<Stri
         .chain(text.map(|t| undrawn_text(stage, t)))
         .chain(
             report
+                .bit_rate_limit
+                .map(|limit| limit.message(tr(bae_render::export::BitRateLimit::WARNING.0))),
+        )
+        .chain(
+            report
                 .no_constant_bit_rate
                 .then(|| tr(NO_CONSTANT_BIT_RATE).to_owned()),
         )
         .collect()
 }
 
+const UNVERIFIED_MOVIE: &str =
+    "The movie header could not be verified. The file was kept at “{file}”.";
 const REJECTED_BIT_RATE: &str = "The encoder could not write a movie at this bit rate. Choose a lower bit rate or another codec.";
 const NO_CONSTANT_BIT_RATE: &str =
     "This computer's encoder has no constant bit rate: the movie was exported as VBR";
@@ -4421,6 +4430,7 @@ pub(crate) fn channels_label(channels: Channels) -> &'static str {
 /// Chinese strings of this module (keys are the English text, see
 /// `bae_ui::i18n`).
 pub(crate) const ZH: &[(&str, &str)] = &[
+    bae_render::export::BitRateLimit::WARNING,
     (
         BARS_MISSING,
         "“{file}”的文件丢失，渲染成了彩条（图层 {layers}，第 {frames} 帧）",
@@ -4428,6 +4438,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         BARS_UNREADABLE,
         "“{file}”读不出来，渲染成了彩条（图层 {layers}，第 {frames} 帧）：{why}",
+    ),
+    (
+        UNVERIFIED_MOVIE,
+        "无法确认影片的文件头是否有效。文件已保留在“{file}”。",
     ),
     (
         REJECTED_BIT_RATE,
@@ -4992,6 +5006,17 @@ mod tests {
             ..Default::default()
         };
         assert!(report_warnings(&stage, &report(false)).is_empty());
+        let limit = bae_render::export::BitRateLimit {
+            rate: bae_model::FrameRate::FPS_59_94,
+            target: 199_000_000,
+        };
+        let limited = bae_render::ExportReport {
+            bit_rate_limit: Some(limit),
+            ..report(true)
+        };
+        let warnings = report_warnings(&stage, &limited);
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[0].contains("59.94") && warnings[0].contains("199 Mbps"));
         assert_eq!(
             report_warnings(&stage, &report(true)),
             [tr(NO_CONSTANT_BIT_RATE)]
@@ -5504,6 +5529,13 @@ mod tests {
             path: movie.clone(),
         };
         assert!(failure_message(&error, zh).contains(&format!("已经渲染的部分在“{file}”里")));
+        let error = RenderError::UnverifiedMovie {
+            path: movie.clone(),
+        };
+        assert_eq!(
+            failure_message(&error, zh),
+            format!("无法确认影片的文件头是否有效。文件已保留在“{file}”。")
+        );
         assert_eq!(
             failure_message(&RenderError::RejectedBitRate, zh),
             "编码器不接受这个码率。请降低码率或换一个编码器。"

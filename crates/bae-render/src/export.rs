@@ -1977,6 +1977,7 @@ fn media_error(error: bae_media::MediaError) -> RenderError {
     match error {
         bae_media::MediaError::Write { path, source } => RenderError::Write { path, source },
         bae_media::MediaError::Unanswered { path } => RenderError::Unanswered { path },
+        bae_media::MediaError::UnverifiedMovie { path } => RenderError::UnverifiedMovie { path },
         bae_media::MediaError::RejectedBitRate => RenderError::RejectedBitRate,
         bae_media::MediaError::EncodeSize {
             codec,
@@ -2169,6 +2170,8 @@ enum Sink {
 /// What a sink wrote.
 #[derive(Clone, Copy, Debug, Default)]
 struct SinkReport {
+    /// Target passed to the encoder, in bits per second.
+    bit_rate: Option<u64>,
     files: usize,
     encode: Duration,
     write: Duration,
@@ -2315,6 +2318,7 @@ impl Sink {
                 }
             };
             let encoder = encoders.create(&encode).map_err(media_error)?;
+            encode.bit_rate = encoder.settings().bit_rate;
             let no_constant_bit_rate =
                 encode.constant_bit_rate && !encoder.settings().constant_bit_rate;
             let format = encoder
@@ -2467,6 +2471,7 @@ impl Sink {
             #[cfg(feature = "media")]
             Sink::Encoder {
                 thread,
+                settings,
                 no_constant_bit_rate,
                 ..
             } => {
@@ -2482,6 +2487,7 @@ impl Sink {
                     bytes => bytes,
                 };
                 Ok(SinkReport {
+                    bit_rate: settings.bit_rate,
                     files: output.files.len(),
                     encode: output.stats.encode,
                     write: output.stats.write,
@@ -2493,6 +2499,7 @@ impl Sink {
             }
             #[cfg(feature = "media")]
             Sink::Image { stats, .. } => Ok(SinkReport {
+                bit_rate: None,
                 files: frames,
                 encode: stats.encode,
                 write: stats.write,
@@ -2508,6 +2515,7 @@ impl Sink {
                 files,
                 ..
             } => Ok(SinkReport {
+                bit_rate: None,
                 files: files.len(),
                 encode,
                 write: Duration::ZERO,
@@ -2692,6 +2700,40 @@ pub struct ExportReport {
     /// no constant bit rate: the movie is VBR. Also among the warnings
     /// ([`NO_CONSTANT_BIT_RATE`]).
     pub no_constant_bit_rate: bool,
+    /// The encoder needed a lower target than the one in the output module.
+    pub bit_rate_limit: Option<BitRateLimit>,
+}
+
+/// A movie exported at a reduced target bit rate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BitRateLimit {
+    /// Output frame rate.
+    pub rate: FrameRate,
+    /// Target used, in bits per second.
+    pub target: u64,
+}
+
+impl BitRateLimit {
+    /// Shared by the command line and the queue's translation tables.
+    pub const WARNING: (&str, &str) = if cfg!(target_os = "macos") {
+        (
+            "This Mac's encoder was limited to {mbps} Mbps at {fps} fps",
+            "这台 Mac 的编码器在 {fps} 帧下最高按 {mbps} Mbps 导出",
+        )
+    } else {
+        (
+            "This computer's encoder was limited to {mbps} Mbps at {fps} fps",
+            "这台电脑的编码器在 {fps} 帧下最高按 {mbps} Mbps 导出",
+        )
+    };
+
+    /// Fill the translated warning with the output rate, not render speed.
+    pub fn message(self, translated: &str) -> String {
+        let fps = (self.rate.as_f64() * 1000.0).round() / 1000.0;
+        translated
+            .replace("{fps}", &fps.to_string())
+            .replace("{mbps}", &(self.target / 1_000_000).to_string())
+    }
 }
 
 /// The warning of an export whose encoder has no constant bit rate
@@ -3558,6 +3600,13 @@ fn export_continuous(
         undrawn_text,
         stopped,
         no_constant_bit_rate: written.no_constant_bit_rate,
+        bit_rate_limit: written
+            .bit_rate
+            .filter(|&b| job.settings.bit_rate.is_some_and(|asked| b < asked))
+            .map(|target| BitRateLimit {
+                rate: job.rate,
+                target,
+            }),
     })
 }
 

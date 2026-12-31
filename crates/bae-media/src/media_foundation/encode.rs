@@ -257,7 +257,7 @@ impl Writer {
                 output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8.0 as u32)?;
             }
             let bit_rate: u32 = settings
-                .bit_rate
+                .effective_bit_rate()
                 .unwrap_or(16_000_000)
                 .try_into()
                 .map_err(|_| MediaError::Unsupported("MP4 bitrate exceeds UINT32".into()))?;
@@ -364,6 +364,7 @@ impl Writer {
                 stream,
                 settings: EncodeSettings {
                     // What the encoder took.
+                    bit_rate: settings.effective_bit_rate(),
                     constant_bit_rate: constant,
                     ..settings.clone()
                 },

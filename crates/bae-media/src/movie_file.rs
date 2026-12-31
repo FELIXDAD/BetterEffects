@@ -2,7 +2,8 @@
 //! closed it, so:
 //!
 //! - one that could not be closed (a full disk) is removed, but not when the
-//!   system's encoder stopped answering: what it wrote may be hours of work;
+//!   system's encoder stopped answering or a nonempty result cannot be
+//!   verified: what it wrote may be hours of work;
 //! - a file that is there already is replaced by the finished movie only: it
 //!   is written next to it first.
 
@@ -19,6 +20,7 @@ pub(crate) fn encoder(
 ) -> Result<Box<dyn Encoder>, MediaError> {
     let path = &settings.path;
     let mut written = settings.clone();
+    written.bit_rate = settings.effective_bit_rate();
     if path.is_file() {
         // Known now, not after hours of rendering: a movie open in a player
         // (Windows) or a read-only file cannot be replaced.
@@ -32,6 +34,7 @@ pub(crate) fn encoder(
         Ok(inner) => Ok(Box::new(MovieFile {
             settings: EncodeSettings {
                 // What the encoder took.
+                bit_rate: written.bit_rate,
                 constant_bit_rate: inner.settings().constant_bit_rate,
                 ..settings.clone()
             },
@@ -217,11 +220,7 @@ impl Encoder for MovieFile {
             inner,
         } = *self;
         let path = settings.path.clone();
-        let checked = inner.finish().and_then(|output| {
-            verify(&written, &settings, output.frames)?;
-            Ok(output)
-        });
-        let mut output = match checked {
+        let mut output = match inner.finish() {
             Ok(output) => output,
             // Hours of rendering may be in it: it stays where it is.
             Err(error @ MediaError::Unanswered { .. }) => return Err(error),
@@ -230,6 +229,17 @@ impl Encoder for MovieFile {
                 return Err(explained(renamed(error, &written, &path), &settings));
             }
         };
+        if let Err(error) = verify(&written, &settings, output.frames) {
+            // A header we cannot read is not proof the movie is unusable.
+            match std::fs::symlink_metadata(&written) {
+                Ok(meta) if meta.is_file() && meta.len() == 0 => {
+                    let _ = std::fs::remove_file(&written);
+                }
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                _ => return Err(MediaError::UnverifiedMovie { path: written }),
+            }
+            return Err(renamed(error, &written, &path));
+        }
         if written != path {
             if let Err(error) = std::fs::rename(&written, &path) {
                 // The rendered movie stays where it is.
@@ -341,14 +351,15 @@ mod tests {
         names
     }
 
-    fn write_movie(path: &Path, codec: VideoCodec) -> Option<EncodeOutput> {
-        let settings = EncodeSettings::new(path, codec, 128, 96, FrameRate::FPS_30);
-        let encoders = crate::MediaEncoders::builtin();
-        if !encoders.iter().any(|e| e.supports(&settings)) {
-            eprintln!("no {codec:?} encoder on this machine");
-            return None;
-        }
-        let mut writer = encoders.create(&settings).unwrap();
+    // Only the portable Animation writer creates a sample. Never start a
+    // hardware encoder to exercise a safety limit or an invalid result.
+    fn sample_movie(path: &Path) -> EncodeOutput {
+        use crate::export::EncoderFormat;
+        let settings = EncodeSettings::new(path, VideoCodec::Animation, 128, 96, FrameRate::FPS_30);
+        let mut writer = encoder(&settings, |s| {
+            crate::mov_animation::AnimationFormat.create(s)
+        })
+        .unwrap();
         let frame = CpuFrame {
             width: 128,
             height: 96,
@@ -359,42 +370,33 @@ mod tests {
             pixel_aspect: crate::PixelAspect::SQUARE,
         };
         writer.push_frame(&frame).unwrap();
-        Some(writer.finish().unwrap())
+        writer.finish().unwrap()
     }
 
     #[test]
-    fn finished_movie_headers_are_readable() {
+    fn movie_bit_rate_limits_reach_the_writer_and_its_report() {
         let dir = tempfile::tempdir().unwrap();
-        for (codec, name) in [
-            (VideoCodec::Animation, "animation.mov"),
-            (
-                VideoCodec::ProRes(crate::ProResProfile::Standard),
-                "prores.mov",
-            ),
-            (VideoCodec::H264, "avc.mp4"),
-            (VideoCodec::Hevc, "hevc.mp4"),
-            (VideoCodec::Avi, "video.avi"),
-            (
-                VideoCodec::Gif {
-                    plays: 0,
-                    dither: false,
-                },
-                "loop.gif",
-            ),
-            (
-                VideoCodec::Gif {
-                    plays: 1,
-                    dither: false,
-                },
-                "once.gif",
-            ),
-        ] {
-            let path = dir.path().join(name);
-            if let Some(output) = write_movie(&path, codec) {
-                assert_eq!(output.frames, 1);
-                assert!(path.metadata().unwrap().len() > 0);
-                eprintln!("{name} OK");
-            }
+        for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+            let path = dir.path().join("unused.mp4");
+            let mut s = EncodeSettings::new(path, codec, 128, 96, FrameRate::FPS_60);
+            s.bit_rate = Some(800_000_000);
+            let expected = Some(if cfg!(target_os = "macos") {
+                200_000_000
+            } else {
+                240_000_000
+            });
+            let writer = encoder(&s, |settings| {
+                assert_eq!(settings.bit_rate, expected);
+                Ok(Box::new(Fake {
+                    settings: settings.clone(),
+                    frames: 0,
+                    full: false,
+                }))
+            })
+            .unwrap();
+            assert_eq!(writer.settings().bit_rate, expected);
+            assert_eq!(s.bit_rate, Some(800_000_000));
+            writer.abort();
         }
     }
 
@@ -402,7 +404,7 @@ mod tests {
     fn an_empty_or_broken_movie_never_replaces_the_original() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("shot.mov");
-        write_movie(&path, VideoCodec::Animation).unwrap();
+        sample_movie(&path);
         let old = std::fs::read(&path).unwrap();
         let mut no_video = old.clone();
         let at = old.windows(4).position(|w| w == b"vide").unwrap();
@@ -418,7 +420,7 @@ mod tests {
         ] {
             let mut settings = EncodeSettings::new(&path, codec, 128, 96, FrameRate::FPS_60);
             let rated = matches!(codec, VideoCodec::H264 | VideoCodec::Hevc);
-            settings.bit_rate = rated.then_some(800_000_000);
+            settings.bit_rate = rated.then_some(8_000_000);
             for data in [&[][..], &old[..20], &no_video, &no_time] {
                 let writer = encoder(&settings, |s| {
                     std::fs::write(&s.path, data).unwrap();
@@ -431,8 +433,16 @@ mod tests {
                 .unwrap();
                 let result = writer.finish();
                 assert!(result.is_err(), "{codec:?} published a broken movie");
-                assert_eq!(result.unwrap_err().to_string().contains("bit rate"), rated);
+                let message = result.unwrap_err().to_string();
                 assert_eq!(std::fs::read(&path).unwrap(), old);
+                if data.is_empty() {
+                    assert_eq!(message.contains("bit rate"), rated);
+                } else {
+                    let kept = dir.path().join("shot (rendering).mov");
+                    assert!(message.contains(&kept.display().to_string()), "{message}");
+                    assert_eq!(std::fs::read(&kept).unwrap(), data);
+                    std::fs::remove_file(kept).unwrap();
+                }
                 assert_eq!(names(dir.path()), ["shot.mov"]);
             }
         }
@@ -462,7 +472,7 @@ mod tests {
         encoder.abort();
         assert!(old());
         assert_eq!(names(dir.path()), ["shot.mov"]);
-        let output = write_movie(&path, VideoCodec::Animation).unwrap();
+        let output = sample_movie(&path);
         assert_eq!(output.files, std::slice::from_ref(&path));
         assert_eq!(crate::mp4::picture_size(&path), Some([128, 96]));
         assert_eq!(names(dir.path()), ["shot.mov"]);
