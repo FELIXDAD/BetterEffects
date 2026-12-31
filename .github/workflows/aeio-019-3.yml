@@ -1,0 +1,106 @@
+name: AEIO 019 suite checks
+on: { push: { branches: ['tmp/aeio-019-3'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 73
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 9, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers
+      - run: rustup toolchain install || rustup show
+      - name: Check fifteen stacked AEIO changes
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          export BAE_REQUIRE_GPU=1 BAE_GPU_BACKEND=vulkan XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          src=crates/bae-aex-runner/src
+          sed -i 's/match \&self.backend {/match self.backend {/' "$src/gpu.rs"
+          printf '\nmod app {\n    pub(super) fn begin(_: usize) {}\n    pub(super) fn wake() {}\n    pub(super) fn in_front() -> bool { true }\n    pub(super) fn hand_over() {}\n    pub(super) fn run() {}\n}\n' >> "$src/stay.rs"
+          printf '\nmod system {\n    use super::*;\n    pub(super) fn program(is: &Path) -> Program { Program { text: is.as_os_str().as_encoded_bytes().to_vec() } }\n    pub(super) unsafe fn lead(_: *const c_void) {}\n}\n' >> "$src/stay/program.rs"
+          # Desktop event sources and file dialogs only exist on Windows and macOS.
+          # Keep the application and its actual import filters compiled on Linux.
+          shell=apps/bae/src/shell
+          sed -i '/^\[dependencies\]/a libc.workspace = true' crates/bae-shell/Cargo.toml
+          sed -i 's/^mod cep_cut;$/mod rfd;\nmod caps_lock { pub fn on() -> bool { false } }/' "$shell/mod.rs"
+
+          echo 'pub(crate) fn in_a_window() -> bae_aex::effect::scripts::Away { bae_aex::effect::scripts::away() }' >> "$shell/dialogs.rs"
+          sed -i '1i#![allow(dead_code)]' "$shell/mod.rs"
+          sed -i '1i#![deny(dead_code)]' "$shell/import_options.rs"
+          sed -i '/^fn popup(/i #[allow(unused_imports)]' "$shell/native_menus.rs"
+          cat > "$shell/rfd.rs" <<'STUB'
+          use std::path::PathBuf;
+          pub enum MessageLevel { Error }
+          pub struct MessageDialog;
+          impl MessageDialog {
+              pub fn new() -> Self { Self }
+              pub fn set_title(self, _: impl AsRef<str>) -> Self { self }
+              pub fn set_description(self, _: impl AsRef<str>) -> Self { self }
+              pub fn set_level(self, _: MessageLevel) -> Self { self }
+              pub fn show(self) { panic!("no native dialogs on Linux") }
+          }
+          pub struct FileDialog;
+          impl FileDialog {
+              pub fn new() -> Self { Self }
+              pub fn set_parent<T>(self, _: &T) -> Self { self }
+              pub fn set_directory(self, _: &std::path::Path) -> Self { self }
+              pub fn set_file_name(self, _: String) -> Self { self }
+              pub fn add_filter(self, _: &str, _: &[&str]) -> Self { self }
+              pub fn pick_folder(self) -> Option<PathBuf> { panic!("no native dialogs on Linux") }
+              pub fn pick_file(self) -> Option<PathBuf> { panic!("no native dialogs on Linux") }
+              pub fn save_file(self) -> Option<PathBuf> { panic!("no native dialogs on Linux") }
+          }
+          STUB
+          # Only the existing Linux-less event loop, call tracing and GPU backend
+          # generate unused item warnings. Keep warnings fatal in the suite code.
+          sed -i '1i#![allow(dead_code)]' "$src/stay.rs" "$src/spy.rs"
+          sed -i '1i#![allow(unused_variables, unused_assignments, unreachable_code, clippy::needless_pass_by_ref_mut)]' "$src/gpu.rs"
+          sed -i -E '/^pub\(crate\) fn (in_chinese|changed|now|called|float)\(/i #[allow(dead_code)]' "$src/aegp.rs" "$src/aegp/menus.rs" "$src/aegp/panels.rs" "$src/aegp/script.rs"
+          sed -i '/^const YEAR:/i #[allow(dead_code)]' "$src/general.rs"
+          R=crates/bae-aex-runner
+          mkdir -p results "$RUNNER_TEMP/kit" "$RUNNER_TEMP/writer" "$RUNNER_TEMP/import"
+          export BAE_AEX_RUNNER="$PWD/target/debug/bae-aex-runner" BAE_AEX_TEST_WRITER="$RUNNER_TEMP/writer/aeio_reader.plugin" BAE_AEX_TEST_IMPORT="$RUNNER_TEMP/import/aeio_reader.plugin" BAE_EXAMINER="$RUNNER_TEMP/kit"
+          printf '%s\n' 'mod install;' '#[test]' 'fn install_examples() {' ' for (key,entry) in [("BAE_AEX_TEST_WRITER","WriterMain"),("BAE_AEX_TEST_IMPORT","ImportMain")] {' '    let path=std::path::PathBuf::from(std::env::var_os(key).unwrap());' '    assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some(entry)),path);' ' }' '}' > "$R/tests/aeio_fixture.rs"
+          failed=0
+          check() {
+            local name=$1
+            shift
+            echo "::group::$name"
+            if "$@" 2>&1 | tee "results/$name.log"; then
+              echo "$name ok" | tee -a results/report.txt
+            else
+              echo "$name failed" | tee -a results/report.txt
+              failed=1
+            fi
+            echo "::endgroup::"
+          }
+          check runner cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example aeio_reader --example queue_state --example examiner --keep-going
+          check install cargo test --locked -p bae-aex-runner --test aeio_fixture -- --nocapture
+          rm "$R/tests/aeio_fixture.rs"
+          check callbacks cargo test --locked -p bae-aex-runner --lib -- aegp::input:: aegp::output:: aegp::fim:: aegp::register:: frame_leaves_queue_state footage_interpretation_reports aeio::tests:: --test-threads=1
+          check integration cargo test --locked -p bae-aex-runner --test aeio_open --test aeio_verify --test aeio_writer --test queue_state --no-fail-fast -- --test-threads=1 --nocapture
+          check suites cargo test --locked -p bae-aex-runner --lib interface::list -- --ignored --nocapture
+          if grep -q '1 passed' results/suites.log; then
+            check api python3 "$R/gen/interface.py" "$(find "$HOME/.cargo/registry/src" -type d -name after-effects-sys-0.4.0 -print -quit)" results/suites.log
+            check table python3 "$R/gen/table.py"
+            cp docs/reference/ae/plugin-interface.tsv results/
+          fi
+          check host cargo test --locked -p bae-aex --lib native_timecode_keeps
+          check import cargo test --locked -p bae-aex --lib registered_import_runs_verify -- --ignored --test-threads=1 --nocapture
+          check output cargo test --locked -p bae-aex --lib b3ow_keeps_the_first_frame -- --ignored --test-threads=1 --nocapture
+          check render cargo test --locked -p bae-render --features media,bae-gpu/vulkan --lib -- separate_fields fine_field_separation --test-threads=1 --nocapture
+          check project cargo test --locked -p bae-script --lib only_a_successful_callback
+          check depth cargo test --locked -p bae-interop-ae --test import footage_keeps_the_pixel_depth
+          check filters cargo test --locked -p bae-shell --lib sidecars_are_excluded
+          check libraries cargo build --locked --keep-going -p bae-shell -p bae-ui-motion -p bae-aex -p bae-media -p bae-interop-ae -p bae-script -p bae-render --features bae-gpu/vulkan
+          check runner-lint cargo clippy --locked -p bae-aex-runner --lib --bins --example examiner --example queue_state --example aeio_reader --test aeio_open --test queue_state --keep-going --no-deps --message-format=short -- -D warnings
+          check lint cargo clippy --locked -p bae-aex -p bae-aex-host -p bae-media -p bae-render -p bae-ui-motion -p bae-shell -p bae-motion -p bae-model -p bae-script -p bae-interop-ae -p bae-platform --features bae-gpu/vulkan --lib --tests --keep-going --no-deps --message-format=short -- -D warnings
+          cp "$RUNNER_TEMP/kit/answers.tsv" results/ || true
+          cat results/report.txt
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: aeio-019, path: results/, retention-days: 4 }
