@@ -1,0 +1,21 @@
+name: Read a sample popup in a separate desktop
+on:
+  push:
+    branches: [tmp/feedback-menu-probe1]
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python mock.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sample
+          path: run
+          retention-days: 1
