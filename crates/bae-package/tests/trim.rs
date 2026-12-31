@@ -579,3 +579,26 @@ fn a_cut_that_is_not_smaller_packs_the_whole_movie_and_says_so() {
         .unwrap();
     assert_eq!(pkg.read_entry(&packed).unwrap().len(), 100_000);
 }
+
+#[test]
+fn queued_range_only_requires_the_originals_sampled_in_that_interval() {
+    let mut fx = Fx::new();
+    fx.comp("/comps/main", Time(4 * SEC), 25);
+    for (i, name) in ["a", "b", "c"].iter().enumerate() {
+        let path = format!("/assets/{name}");
+        let file = fx.file(&format!("{name}.mov"), 3000);
+        fx.asset(&path, "footage", &file);
+        fx.set_time(&path, "duration", Time(3 * SEC));
+        fx.layer(
+            &format!("/comps/main/layers/{name}"),
+            &path,
+            (Time(i as i64 * SEC), Time((i as i64 + 2) * SEC)),
+        );
+    }
+    let stage = &fx.project.stage;
+    let used: Vec<_> = bae_package::collect::collect(stage, &Default::default())
+        .used()
+        .map(|a| a.path.clone())
+        .collect();
+    assert_eq!(used, [p("/assets/a")], "only the first second is queued");
+}
