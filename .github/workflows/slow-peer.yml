@@ -1,0 +1,36 @@
+name: Measure both ends of a slow burst on the same connection
+on:
+  push:
+    branches: ['tmp/gaps-small-net-*']
+permissions: { contents: read }
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-history
+          cache-on-failure: true
+      - run: |
+          set -euo pipefail
+          python3 tools/trace-peer.py
+          cargo test --locked -p bae-hub --test connection --no-run 2>&1 |tee build.log
+          probe() { timeout 70 cargo test --locked -p bae-hub --test connection interrupted_writers -- --nocapture > "$1.log" 2>&1 || grep -q '^FINAL' "$1.log"; }
+          probe shared
+          LIGHT=1 probe small-down
+          FAST=1 probe paced
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: links
+          path: '*.log'
