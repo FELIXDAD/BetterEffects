@@ -217,13 +217,20 @@ unsafe extern "C" fn from_ratio(ratio: ae::A_Ratio, out: *mut ae::A_FpLong) -> a
 /// The plug-in wants its idle hooks to run soon, whether something changed or not.
 static IDLE_SOON: AtomicBool = AtomicBool::new(false);
 
+/// Check without consuming a request that the next timer tick must handle.
+pub(crate) fn idle_pending() -> bool {
+    IDLE_SOON.load(Ordering::Relaxed)
+}
+
 /// Whether it did since the last time this was asked.
 pub fn wants_idle_time() -> bool {
     IDLE_SOON.swap(false, Ordering::Relaxed)
 }
 
 unsafe extern "C" fn cause_idle() -> ae::A_Err {
-    IDLE_SOON.store(true, Ordering::Relaxed);
+    if !IDLE_SOON.swap(true, Ordering::Relaxed) && crate::general::stays() {
+        crate::stay::wake_for_idle();
+    }
     ok()
 }
 

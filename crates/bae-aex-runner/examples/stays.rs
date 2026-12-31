@@ -211,6 +211,15 @@ unsafe extern "C" fn chosen(
     handled: *mut ae::A_Boolean,
 ) -> ae::A_Err {
     assert_eq!(command as i32, COMMAND.load(Ordering::Relaxed));
+    if file().with_extension("defer").is_file() {
+        // SAFETY: the host's suite and out value.
+        unsafe {
+            *handled = 1;
+            let utility: &ae::AEGP_UtilitySuite6 = suite(c"AEGP Utility Suite", 13);
+            let request = utility.AEGP_CauseIdleRoutinesToBeCalled.expect("there");
+            return request() | request();
+        }
+    }
     if only_a_command() {
         say("command");
         window::open();
@@ -260,6 +269,12 @@ unsafe extern "C" fn idle(
         return 0;
     }
     say("idle");
+    if file().with_extension("repeat").is_file() {
+        // SAFETY: the suite belongs to the running host.
+        let utility: &ae::AEGP_UtilitySuite6 = unsafe { suite(c"AEGP Utility Suite", 13) };
+        // SAFETY: the hook asks for another turn without arguments.
+        return unsafe { utility.AEGP_CauseIdleRoutinesToBeCalled.expect("there")() };
+    }
     let down = window::keys_down();
     if down && !DOWN.swap(true, Ordering::Relaxed) && window::ae_in_front() {
         window::open();

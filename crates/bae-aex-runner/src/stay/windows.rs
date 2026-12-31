@@ -311,7 +311,7 @@ unsafe extern "system" fn fires(_: HWND, _: u32, timer: usize, _: u32) {
         unsafe { KillTimer(std::ptr::null_mut(), timer) };
         TICKS.store(false, Ordering::Relaxed);
         // (What BAE said since `tick` looked would wait else.)
-        if NEW.load(Ordering::Relaxed) {
+        if NEW.load(Ordering::Relaxed) || crate::aegp::idle_pending() {
             wake();
         }
     }

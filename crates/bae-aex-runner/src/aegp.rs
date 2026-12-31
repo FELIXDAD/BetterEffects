@@ -1039,6 +1039,7 @@ mod streams;
 mod text;
 mod times;
 
+pub(crate) use application::idle_pending;
 pub use application::wants_idle_time;
 pub(crate) use comp::step;
 pub(crate) use idle_effects::answers_for_several;

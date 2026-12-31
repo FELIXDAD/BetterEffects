@@ -316,6 +316,66 @@ fn its_windows_hear_while_a_script_waits() {
     trial.waits_for(&format!("script 0 ran {SLOW}"));
 }
 
+/// Explicit idle requests are coalesced, even when a different process has focus.
+#[test]
+fn a_command_can_request_idle_while_bae_is_in_background() {
+    let _alone = alone();
+    let trial = Trial::start(0);
+    trial.front(false);
+    std::fs::write(trial.log.with_extension("defer"), "").unwrap();
+    trial.does("script 1 + 1");
+    trial.resident.choose(trial.command.id);
+    trial.waits_for("script 0 ran 1 + 1");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(trial.calls(), 1);
+}
+
+#[test]
+fn an_idle_hook_requesting_itself_stays_at_the_timer_rate() {
+    let _alone = alone();
+    let trial = Trial::start(0);
+    trial.front(false);
+    for mode in ["defer", "repeat"] {
+        std::fs::write(trial.log.with_extension(mode), "").unwrap();
+    }
+    trial.resident.choose(trial.command.id);
+    trial.waits_for("idle");
+    let window = Duration::from_secs(1);
+    #[cfg(windows)]
+    let cpu = process_time(trial.resident.process());
+    let before = trial.calls();
+    std::thread::sleep(window);
+    let count = trial.calls() - before;
+    #[cfg(windows)]
+    eprintln!(
+        "resident CPU time: {:?}",
+        process_time(trial.resident.process()) - cpu
+    );
+    let limit = window.as_nanos() / bae_aex_runner::stay::EVERY.as_nanos() + 1;
+    eprintln!("{count} idle callbacks in one second, limit {limit}");
+    assert!(count > 1 && count as u128 <= limit);
+}
+
+#[cfg(windows)]
+fn process_time(pid: u32) -> Duration {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let zero = FILETIME::default();
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: query this test's live resident. All outputs are writable.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        assert!(!process.is_null());
+        let ok = GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user);
+        CloseHandle(process);
+        assert_ne!(ok, 0);
+    }
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+}
+
 /// A command of its in the menus runs when the user chooses it, and shows its panel; BAE
 /// hears that it is checked then. The same again hides it.
 #[test]
