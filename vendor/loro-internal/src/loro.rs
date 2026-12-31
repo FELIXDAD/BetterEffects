@@ -3969,7 +3969,10 @@ impl LoroDoc {
                 cursor.blocks_done = true;
                 return ExportFlushStep::More;
             };
-            cursor.block = Some(id);
+            if cursor.block != Some(id) {
+                cursor.retries = 0;
+                cursor.block = Some(id);
+            }
             if max_blocks == 0 {
                 return ExportFlushStep::More;
             }
@@ -3981,7 +3984,10 @@ impl LoroDoc {
                 return ExportFlushStep::Busy;
             }
             let oplog = self.oplog.lock();
-            oplog.change_store().publish_pending(id, &block, bytes);
+            cursor.retries = oplog.change_store().publish_pending(id, &block, bytes, cursor.retries);
+            if cursor.retries == 0 {
+                cursor.block = Some(ID::new(id.peer, id.counter + 1));
+            }
             return ExportFlushStep::More;
         }
         let mut state = self.state.lock();
@@ -4372,6 +4378,7 @@ fn isolated_scalar_root_batch(
 pub struct ExportFlushCursor {
     blocks_done: bool,
     block: Option<ID>,
+    retries: u8,
     slot: usize,
 }
 

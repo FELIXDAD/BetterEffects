@@ -1706,22 +1706,29 @@ mod mut_external_kv {
             block.clone().to_bytes(&self.arena)
         }
 
-        /// Called under the document locks again. A concurrent append,
-        /// import, rollback or flush invalidates our copy. Retry from this
-        /// key on the next step; never advance external_vv past a changed block.
+        /// Return the number of consecutive retries still outstanding.
+        /// Continuous input can keep replacing the tail; on the third
+        /// collision encode just that block under the normal write locks.
         pub(crate) fn publish_pending(
             &self,
             id: ID,
             original: &Arc<ChangesBlock>,
-            bytes: ChangesBlockBytes,
-        ) {
+            mut bytes: ChangesBlockBytes,
+            retries: u8,
+        ) -> u8 {
             let mut store = self.external_kv.lock();
             let mut inner = self.inner.lock();
             let Some(block) = inner.mem_parsed_kv.get_mut(&id) else {
-                return;
+                return 0;
             };
-            if !Arc::ptr_eq(block, original) || block.flushed {
-                return;
+            if block.flushed {
+                return 0;
+            }
+            if !Arc::ptr_eq(block, original) {
+                if retries < 2 {
+                    return retries + 1;
+                }
+                bytes = block.to_bytes(&self.arena);
             }
             let mut external_vv = self.external_vv.lock();
             let counter_start = external_vv.get(&id.peer).copied().unwrap_or(0);
@@ -1735,6 +1742,7 @@ mod mut_external_kv {
             let block = Arc::make_mut(block);
             block.content = ChangesBlockContent::Bytes(bytes);
             block.flushed = true;
+            0
         }
     }
 }
@@ -2870,6 +2878,29 @@ mod test {
             changes.push(convert_change_to_remote(&oplog.arena, c));
         });
         assert_eq!(changes_parsed, changes);
+    }
+
+    #[test]
+    fn continuously_extended_tail_flushes_on_third_collision() {
+        let doc = LoroDoc::new_auto_commit();
+        let text = doc.get_text("t");
+        text.insert(0, "a", PosType::Unicode).unwrap();
+        doc.commit_then_renew();
+        let store = doc.oplog().lock().change_store().clone();
+        let mut retries = 0;
+        for expected in [1, 2, 0] {
+            let (id, pinned) = store.pending_block(None).unwrap();
+            let bytes = store.encode_pending(&pinned);
+            text.insert(text.len_unicode(), "b", PosType::Unicode).unwrap();
+            doc.commit_then_renew();
+            let _log = doc.oplog().lock();
+            retries = store.publish_pending(id, &pinned, bytes, retries);
+            assert_eq!(retries, expected);
+        }
+        assert!(store.pending_block(None).is_none());
+        let copy = LoroDoc::new_auto_commit();
+        copy.import(&doc.export(ExportMode::Snapshot).unwrap()).unwrap();
+        assert_eq!(copy.get_text("t").to_string(), "abbb");
     }
 
     #[test]
