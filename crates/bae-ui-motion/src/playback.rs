@@ -764,8 +764,19 @@ impl std::ops::Deref for Ready {
     }
 }
 
+/// Keep the evaluation for the picture being drawn, not one per cached
+/// frame. A cache hit skips evaluation, so a lane supplies just its controls.
+#[derive(Default)]
+struct Ruler {
+    fresh: Option<Arc<bae_anim::EvaluatedComp>>,
+    pending: Option<Arc<Slot>>,
+    dispatched: bool,
+    ready: Option<Arc<bae_anim::EvaluatedComp>>,
+}
+
 #[derive(Default)]
 struct Mailbox {
+    ruler: Option<Ruler>,
     cache: DisplayCache,
     demand: Option<Demand>,
     ready: VecDeque<Ready>,
@@ -912,6 +923,15 @@ impl Mailbox {
     fn is_current(&self, scene: &Scene) -> bool {
         let demand = self.demand.as_ref();
         demand.is_some_and(|d| d.scene.key == scene.key)
+    }
+
+    // A seek retires the display request, not the picture. The exact
+    // snapshot must still be in use: purge and reopen can reuse a scene key.
+    fn can_finish_copy(&self, scene: &Scene, bytes: u64) -> bool {
+        self.demand.as_ref().is_some_and(|d| {
+            std::ptr::eq(d.scene.as_ref(), scene)
+                && self.cache.ram.stats().bytes.saturating_add(bytes) <= self.cache.ram.capacity()
+        })
     }
 
     /// The next picture the viewer asked for that is in RAM.
@@ -1221,6 +1241,9 @@ struct Shared {
     /// Tests: and how much longer to prepare.
     #[cfg(test)]
     slower_cpu: std::sync::atomic::AtomicU64,
+    /// Tests can hold the next RAM copy after presentation.
+    #[cfg(test)]
+    readback_gate: Mutex<Option<Arc<Mutex<()>>>>,
     /// Tests: frames evaluated.
     #[cfg(test)]
     prepared: std::sync::atomic::AtomicU64,
@@ -1445,6 +1468,13 @@ impl PlaybackPreview {
     #[cfg(test)]
     pub(crate) fn kept_frames(&self) -> u64 {
         self.shared.kept.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn readback_gate(&self) -> Arc<Mutex<()>> {
+        let gate = Arc::new(Mutex::new(()));
+        *self.shared.readback_gate.lock().unwrap() = Some(gate.clone());
+        gate
     }
 
     /// Frames drawn so far (not taken from a cache).
@@ -1732,6 +1762,7 @@ impl PlaybackPreview {
 
     pub(super) fn stop(&mut self) {
         let mut state = self.shared.state.lock().unwrap();
+        state.ruler = None;
         if state.demand.take().is_some() {
             state.start_over();
             state.ready.clear();
@@ -1986,6 +2017,12 @@ impl PlaybackPreview {
                 repaint: repaint.clone(),
             });
         }
+        if replaced || !dragging_time {
+            state.ruler = None;
+        }
+        if dragging_time {
+            state.ruler.get_or_insert_default();
+        }
         let before = self.shown.clone();
         let stride = i64::from(skip) + 1;
         // The pictures the display gets to show come first.
@@ -2201,6 +2238,31 @@ impl PlaybackPreview {
         Some((shown.image()?, shown.time, &shown.errors))
     }
 
+    /// Return only matched pairs. While a cached picture waits for its
+    /// controls, the viewer keeps its previous pair. Don't chase the mouse
+    /// by cancelling work in progress.
+    pub(super) fn ruler_picture(&mut self) -> Option<(PreviewImage, Arc<bae_anim::EvaluatedComp>)> {
+        let mut state = self.shared.state.lock().unwrap();
+        let ruler = state.ruler.as_mut()?;
+        if let Some(slot) = &ruler.pending {
+            let image = slot.image()?;
+            let comp = ruler.ready.take()?;
+            self.shown = ruler.pending.take();
+            ruler.fresh = Some(comp.clone());
+            return Some((image, comp));
+        }
+        let slot = self.shown.as_ref()?;
+        if let Some(comp) = &ruler.fresh
+            && comp.time == slot.time
+        {
+            return Some((slot.image()?, comp.clone()));
+        }
+        ruler.pending = Some(slot.clone());
+        ruler.dispatched = false;
+        self.shared.changed.notify_all();
+        None
+    }
+
     pub(super) fn scope_source(&self) -> Option<bae_render::GpuImage> {
         self.shown.as_ref()?.source.clone()
     }
@@ -2211,6 +2273,11 @@ impl PlaybackPreview {
     }
 
     /// The time of the picture shown.
+    #[cfg(test)]
+    pub(crate) fn shown_viewport(&self) -> Option<ViewportTextureId> {
+        self.shown.as_ref().map(|s| s.id)
+    }
+
     #[cfg(test)]
     pub(crate) fn shown_time(&self) -> Option<Time> {
         self.shown.as_ref().map(|s| s.time)
@@ -2484,7 +2551,9 @@ fn disk_key(job: &Job, engine: &RenderEngine, binary_stamp: u64) -> Option<u64> 
     job.disk_revision.hash(&mut state);
     job.scene.key.resolution.hash(&mut state);
     job.scene.key.sources.hash(&mut state);
-    job.scene.key.effects.hash(&mut state);
+    // content_hash includes the implementations used in this picture.
+    // The generation of the entire registry can change on every startup.
+    job.scene.key.display.hash(&mut state);
     job.time.hash(&mut state);
     engine.renderer.content_hash(&job.rc).hash(&mut state);
     media_versions(&job.rc, &job.scene.files, &mut state)?;
@@ -2981,7 +3050,12 @@ fn render_worker(
                 }
                 let capture = {
                     let state = shared.state.lock().unwrap();
-                    state.epoch == epoch && !state.shutdown && slot.bytes <= state.cache.room()
+                    !state.shutdown
+                        && if state.epoch == epoch {
+                            slot.bytes <= state.cache.room()
+                        } else {
+                            state.can_finish_copy(&scene, slot.bytes)
+                        }
                 };
                 let (copy, ram) = match same {
                     Some((_, ram)) => (Copy::Same, ram),
@@ -3072,12 +3146,19 @@ fn cache_worker(
         // Drop the receiver lock before mapping or copying any pixels.
         let received = rx.lock().unwrap().recv();
         let Ok(write) = received else { return };
+        #[cfg(test)]
+        let gate = shared.readback_gate.lock().unwrap().take();
+        #[cfg(test)]
+        if let Some(lock) = &gate {
+            drop(lock.lock().unwrap());
+        }
         bae_gpu::warm_up::raise_priority(write.urgent);
         let (shutdown, stale, budget) = {
             let state = shared.state.lock().unwrap();
             (
                 state.shutdown,
-                state.epoch != write.epoch,
+                state.epoch != write.epoch
+                    && !state.can_finish_copy(&write.scene, write.slot.bytes),
                 state.cache.ram_budget.budget(),
             )
         };
@@ -3154,10 +3235,32 @@ fn deliver(
     ram: Option<Arc<RamFrame>>,
 ) {
     let mut state = shared.state.lock().unwrap();
-    if state.epoch != epoch || state.shutdown {
+    if state.shutdown {
         return;
     }
     let time = slot.time;
+    if state.epoch != epoch {
+        // Never retire the new request (even for this same time), change
+        // the picture on screen or displace a cached frame for a late copy.
+        if let Some(frame) = ram
+            && state.can_finish_copy(scene, frame.bytes())
+        {
+            let key = scene.key.frame(time);
+            let cache = &mut state.cache;
+            if cache.ram.content_hash(&key).is_none() {
+                let bytes = frame.bytes();
+                cache
+                    .ram
+                    .insert(key.clone(), frame, bytes, deps, slot.content_key);
+                cache.ram.set_reads(&key, reads);
+                cache.revision += 1;
+                if let Some(d) = &state.demand {
+                    d.repaint.request_repaint();
+                }
+            }
+        }
+        return;
+    }
     state.one_done(time, Instant::now());
     if !state.is_current(scene) {
         // Drawn before an edit: shown in its turn, not kept.
