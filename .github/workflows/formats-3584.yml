@@ -1,0 +1,111 @@
+name: Truncated audio 3584
+on:
+  push:
+    branches: ['tmp/formats-3584-*']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          echo "BAE_HOME=$RUNNER_TEMP/portable" >> "$GITHUB_ENV"
+      - name: Compare stock and changed readers on the same samples
+        run: |
+          set -o pipefail
+          export BAE_BENCH_AUDIO="$RUNNER_TEMP/complete.wav"
+          export BAE_BENCH_ROUNDS=1
+          python3 - <<'PYTHON'
+          import os, wave
+          with wave.open(os.environ["BAE_BENCH_AUDIO"], "wb") as w:
+              w.setparams((2, 2, 48000, 0, "NONE", "NONE"))
+              w.writeframes(bytes(range(256)) * 45000)
+          PYTHON
+          cat >> crates/bae-media/tests/audio.rs <<'RUST'
+          #[test]
+          fn warning_once_per_reader() {
+              use tracing::{span::{Id, Record, Attributes}, Subscriber, Event, Metadata, Level};
+              use std::sync::atomic::{AtomicUsize, Ordering};
+              static COUNT: AtomicUsize = AtomicUsize::new(0);
+              struct Counter;
+              impl Subscriber for Counter {
+                  fn enabled(&self, m: &Metadata<'_>) -> bool {
+                      m.target() == "bae_media::audio" && *m.level() == Level::WARN
+                  }
+                  fn new_span(&self, _: &Attributes<'_>) -> Id { Id::from_u64(1) }
+                  fn event(&self, _: &Event<'_>) { COUNT.fetch_add(1, Ordering::Relaxed); }
+                  fn record(&self, _: &Id, _: &Record<'_>) {}
+                  fn record_follows_from(&self, _: &Id, _: &Id) {}
+                  fn enter(&self, _: &Id) {}
+                  fn exit(&self, _: &Id) {}
+              }
+              let _guard = tracing::subscriber::set_default(Counter);
+              let dir = tempfile::tempdir().unwrap();
+              let file = dir.path().join("short.wav");
+              write_wav(&file, 2, &signal(48000));
+              {
+                  let mut sound = FileAudio::open(&file).unwrap();
+                  assert_eq!(sound.read(0, 48001).unwrap().frames(), 48000);
+                  assert_eq!(COUNT.load(Ordering::Relaxed), 0);
+              }
+              let bytes = std::fs::metadata(&file).unwrap().len();
+              std::fs::OpenOptions::new().write(true).open(&file).unwrap().set_len(bytes - 8).unwrap();
+              let mut sound = FileAudio::open(&file).unwrap();
+              for _ in 0..2 {
+                  assert_eq!(sound.read(0, 4).unwrap().frames(), 4);
+                  assert_eq!(sound.read(47996, 4).unwrap().frames(), 2);
+              }
+              assert_eq!(COUNT.load(Ordering::Relaxed), 1);
+          }
+          RUST
+          git restore --source=13583afe38f -- crates/bae-media/src/audio.rs
+          cargo test --locked -p bae-media --test audio decode_throughput -- --ignored --nocapture
+          if cargo test --locked -p bae-media --test audio -- truncated_ --nocapture --test-threads=1 2>&1 | tee /tmp/before; then exit 1; fi
+          grep -i 'unexpected end of file' /tmp/before
+          git restore -- crates/bae-media/src/audio.rs
+          cargo test --locked -p bae-media --test audio -- truncated_ warning_once_per_reader standalone_pcm_keeps_every_sample wav_decodes_exactly waveform_from_file an_mp3_without_a_length sound_that_loops_goes_on --nocapture --test-threads=1
+          cargo test --locked -p bae-media --test audio decode_throughput -- --ignored --nocapture
+      - name: Clippy
+        if: always()
+        run: |
+          git restore -- crates/bae-media/src/audio.rs crates/bae-media/tests/audio.rs
+          cargo clippy --locked -p bae-media --all-targets -- -D warnings
+      - name: Exercise PCM CAF through the optional shared decoder
+        if: always()
+        run: |
+          export libs="$BAE_HOME/data/Decoders/ffmpeg/lib"
+          mkdir -p "$libs"
+          sed -n '1,3p;5,19p' tools/media/build-ffmpeg-macos.sh > /tmp/pcm.sh
+          cat >>/tmp/pcm.sh <<'SCRIPT'
+          tar xf source.tar.xz
+          cd "ffmpeg-$version"
+          ./configure --disable-everything --disable-static --enable-shared --disable-programs \
+            --disable-doc --disable-debug --disable-autodetect --disable-network --disable-x86asm \
+            --disable-avfilter --disable-avdevice --disable-swscale --enable-swresample \
+            --enable-protocol=file --enable-demuxer=caf --enable-decoder=pcm_s16le,pcm_s16be
+          make -s -j 4 > build.log
+          for name in avcodec avutil avformat swresample; do
+            cp -L lib$name/lib$name.so "$libs/"
+            major=$(objdump -p "$libs/lib$name.so" | awk '/SONAME/{print $2}')
+            ln -s "lib$name.so" "$libs/$major"
+            n=$(echo "$major" | cut -d. -f3)
+            ln -s "lib$name.so" "$libs/lib$name.$n.dylib"
+          done
+          SCRIPT
+          bash /tmp/pcm.sh
+          export LD_LIBRARY_PATH="$libs"
+          cargo test --locked -p bae-media --test audio -- --ignored truncated_caf --nocapture
+
