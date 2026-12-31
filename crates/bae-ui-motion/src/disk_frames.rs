@@ -1,5 +1,5 @@
-//! Disk preview cache. A frame that misses its playback deadline is always
-//! saved and read back if available. Only real-time frames compete with disk.
+//! Disk preview cache. Reserve part of the frame interval for presentation
+//! and other work when deciding whether to save and reuse a render.
 //! Reads and writes run on separate workers.
 use bae_gpu::{GpuContext, WarmUp, transfer, wgpu};
 use bae_prefs::{Preferences, PrefsStore};
@@ -11,6 +11,12 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime};
+
+/// Keep 40% of the interval for other work. Use the same strict threshold
+/// for storing a render and preferring a stored frame over rendering again.
+fn needs_disk(cost: Duration, frame: Duration) -> bool {
+    cost.as_nanos() * 5 > frame.as_nanos() * 3
+}
 
 /// A stored frame is read instead of rendered when its render time exceeds the
 /// expected read time by this factor.
@@ -172,7 +178,7 @@ struct Recent {
 impl ReadSpeed {
     fn prefer_disk(&mut self, entry: Entry, frame: Duration, now: Instant) -> bool {
         let cost = Duration::from_micros(entry.cost_us.into());
-        if cost > frame {
+        if needs_disk(cost, frame) {
             return true;
         }
         let recent = &mut self.recent[usize::from(entry.compressed)];
@@ -357,7 +363,7 @@ impl DiskFrames {
             (task.done)(None);
         }
     }
-    /// Queue frames that cannot render in real time, even after a slow read.
+    /// Save a frame that leaves too little time for presentation.
     pub(crate) fn save(
         &self,
         key: u64,
@@ -379,7 +385,7 @@ impl DiskFrames {
         if !state.ready
             || !state.cfg.preview
             || index.limit == 0
-            || cost <= frame
+            || !needs_disk(cost, frame)
             || index.files.contains_key(&key)
         {
             return false;
