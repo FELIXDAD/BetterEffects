@@ -1,0 +1,55 @@
+name: Gizmo Windows input after frame presentation
+on:
+  push:
+    branches: [tmp/gizmo-1231-desktop-*]
+permissions: { contents: read }
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 175
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      PYTHONUTF8: '1'
+      BAE_GPU_VALIDATION: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - run: |
+          rustup show
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Verify real drags and 1:1 viewer captures after paint
+        shell: bash
+        run: |
+          set -euxo pipefail
+          failed=0
+          for rev in before first second; do
+            case "$rev" in
+              before) src=6f35f6e9de6d9cfe3157f92f1d7ed1ebe577011a; flags=--baseline ;;
+              first) src=52c7908ff55328575398e746824a3131b89fb907; flags= ;;
+              second) src=HEAD; flags=--turns ;;
+            esac
+            git restore --source="$src" -- crates/bae-ui-motion/src/viewer
+            cargo build --locked --release -p bae --bin bae
+            python -u tools/windows/gizmo_3d.py target/release/bae.exe "shots/$rev" $flags 2>&1 |tee "$rev.txt" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gizmo-viewer
+          path: |
+            before.txt
+            first.txt
+            second.txt
+            shots/*/*.png
+          retention-days: 3
