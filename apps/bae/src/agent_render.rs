@@ -157,6 +157,10 @@ impl GpuFrames {
         }
     }
 
+    fn frame_assets(&self, _stage: &Stage, _req: &FrameRequest) -> Option<bae_render::AssetFiles> {
+        None
+    }
+
     fn evaluator(&self) -> AnimEvaluator {
         let evaluator = AnimEvaluator::new(None);
         match &*lock(&self.assets) {
@@ -374,6 +378,35 @@ fn warm_scene() -> Result<(Stage, bae_model::PrimPath), bae_render::RenderError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_checks_every_requested_instant_without_holding_on_to_local_copies() {
+        let mut app = bae_app::AppBuilder::new().build();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let log = calls.clone();
+        app.insert_resource(bae_render::PrepareOriginals(Arc::new(move |_, span, _| {
+            lock(&log).push(span);
+        })));
+        let frames = GpuFrames::new(&app, Gpu::Headless(GpuContextDescriptor::default()), None);
+        *lock(&frames.assets) = Some(bae_render::AssetFiles::new(None));
+        let (stage, comp) = warm_scene().unwrap();
+        for frame in [0, 20] {
+            let time = FrameRate::FPS_30.frame_to_time(frame);
+            let req = FrameRequest {
+                comp: comp.clone(),
+                frame,
+                time,
+                width: 8,
+                height: 8,
+                frame_count: 30,
+            };
+            assert!(frames.frame_assets(&stage, &req).is_none());
+            assert_eq!(
+                lock(&calls).last(),
+                Some(&(comp.clone(), time, time + Time::from_flicks(1)))
+            );
+        }
+    }
 
     /// Without a window nobody makes a new device after a loss: the next frame does.
     /// (Not on Windows, where a second device beside the other tests' can crash.)
