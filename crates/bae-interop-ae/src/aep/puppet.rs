@@ -24,8 +24,8 @@ pub(super) const OUTLINES: &str = "param:0006";
 pub(super) const MESHES: &str = "param:0007";
 /// Density and Expansion as AE has them when a file leaves them out.
 pub(super) const UNSET: [f64; 2] = [10.0, 3.0];
-/// The Legacy engine counts a mesh's triangles instead.
-pub(super) const TRIANGLES: f64 = 50.0;
+/// AE reads an omitted Mesh Tri Count as 350. A new mesh's 50 must be written.
+pub(super) const TRIANGLES: f64 = 350.0;
 pub(super) const TRI_COUNT: &str = "param:0008";
 /// Triangles for each unit of Density, about.
 pub(super) const BY_DENSITY: f64 = 35.0;
