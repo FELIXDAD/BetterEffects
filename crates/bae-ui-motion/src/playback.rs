@@ -2433,7 +2433,7 @@ fn idle(shared: &Shared) -> bool {
 
 /// File versions, evaluated content and project versions determine whether a
 /// stored image can be reused. Auxiliary EXR picking data needs a fresh render.
-fn disk_key(job: &Job, engine: &RenderEngine) -> Option<u64> {
+fn disk_key(job: &Job, engine: &RenderEngine, binary_stamp: u64) -> Option<u64> {
     use bae_render::{LayerContent, RenderComp};
     use std::hash::{Hash, Hasher};
     fn media_versions(
@@ -2480,12 +2480,12 @@ fn disk_key(job: &Job, engine: &RenderEngine) -> Option<u64> {
         Some(())
     }
     let mut state = std::collections::hash_map::DefaultHasher::new();
-    // Bump for changes to shared compositing, not for every build. The
-    // renderer hashes the actual effects (including nested compositions).
-    b"bae-preview-v2".hash(&mut state);
+    binary_stamp.hash(&mut state);
     job.disk_revision.hash(&mut state);
     job.scene.key.resolution.hash(&mut state);
     job.scene.key.sources.hash(&mut state);
+    // content_hash includes the implementations used in this picture.
+    // The generation of the entire registry can change on every startup.
     job.scene.key.display.hash(&mut state);
     job.time.hash(&mut state);
     engine.renderer.content_hash(&job.rc).hash(&mut state);

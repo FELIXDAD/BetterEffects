@@ -194,6 +194,9 @@ impl DeclarativeEffect {
             .and_then(|r| r.size.as_ref())
             .map(|[w, h]| [parse(w), parse(h)]);
         let mut shaders = rustc_hash::FxHasher::default();
+        // The entire parsed effect section, including pass order, ROI and
+        // defaults. Its fields are ordered and the app build scopes disk keys.
+        format!("{decl:?}").hash(&mut shaders);
         for file in &effect.shader_files {
             file.text.hash(&mut shaders);
         }
@@ -1907,6 +1910,18 @@ fn vignette() -> DeclarativeEffect {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/vignette");
     let package = Package::load(&crate::DirSource::new(path)).unwrap();
     DeclarativeEffect::new(&package.effects[0])
+}
+
+#[test]
+fn same_shader_with_different_manifest_settings_is_a_new_picture() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples/vignette");
+    let mut package = Package::load(&crate::DirSource::new(path)).unwrap();
+    let fx = &mut package.effects[0];
+    let version = DeclarativeEffect::new(fx).variant();
+    assert_eq!(version, DeclarativeEffect::new(fx).variant());
+    fx.decl.identity_when = None;
+    assert_ne!(version, DeclarativeEffect::new(fx).variant());
 }
 
 #[test]

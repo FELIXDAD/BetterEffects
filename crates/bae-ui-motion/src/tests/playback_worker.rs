@@ -2401,8 +2401,8 @@ fn disk_frames_follow_the_effects_in_each_picture_after_reopen() {
         ("replaced", Some("2"), 2),
         ("removed", None, 0),
         ("built-in", None, 1),
-        ("same algorithm", None, 1),
-        ("new algorithm", None, 2),
+        ("same app", None, 1),
+        ("new app", None, 1),
     ] {
         p.worker.stop();
         if case == "unrelated" {
@@ -2436,6 +2436,7 @@ fn disk_frames_follow_the_effects_in_each_picture_after_reopen() {
         p.worker = PlaybackPreview::new(gpu.clone(), p.registry.clone());
         p.worker.set_ram_budget(4 << 30);
         let disk = crate::disk_frames::DiskFrames::new(dir.path().join("cache"), &prefs);
+        disk.set_test_binary_stamp(if case == "new app" { 2 } else { 1 });
         disk.assume_slow_renders();
         disk.run(&gpu).unwrap();
         p.h.resources.insert(disk.clone());
@@ -2466,8 +2467,8 @@ fn disk_frames_follow_the_effects_in_each_picture_after_reopen() {
             ("replaced", 4, 4),
             ("removed", 4, 4),
             ("built-in", 4, 4),
-            ("same algorithm", 0, 8),
-            ("new algorithm", 4, 4)
+            ("same app", 0, 8),
+            ("new app", 8, 0)
         ]
     );
 }

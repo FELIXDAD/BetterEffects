@@ -353,7 +353,7 @@ impl Evaluate {
         // The disk cache keeps 8-bit frames only.
         let disk_key = disk
             .filter(|d| d.enabled() && !job.scene.key.scope_source && !job.scene.key.float)
-            .and_then(|_| disk_key(&job, engine));
+            .and_then(|d| disk_key(&job, engine, d.binary_stamp()));
         let from_disk = disk
             .zip(disk_key)
             .is_some_and(|(d, k)| d.worth_reading(k, frame));

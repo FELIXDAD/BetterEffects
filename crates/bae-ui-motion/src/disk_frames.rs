@@ -305,6 +305,7 @@ struct ReadTask {
 pub struct DiskFrames {
     base: PathBuf,
     state: Arc<Mutex<State>>,
+    binary_stamp: OnceLock<u64>,
     tx: mpsc::Sender<Task>,
     rx: Mutex<Option<mpsc::Receiver<Task>>>,
     reads: mpsc::Sender<ReadTask>,
@@ -329,6 +330,7 @@ impl DiskFrames {
                 #[cfg(test)]
                 slow_renders: false,
             })),
+            binary_stamp: OnceLock::new(),
             tx,
             rx: Mutex::new(Some(tasks)),
             reads,
@@ -377,6 +379,9 @@ impl DiskFrames {
     pub fn stored_bytes(&self) -> u64 {
         let state = self.state.lock().unwrap();
         state.index.as_ref().map_or(0, |i| i.bytes)
+    }
+    pub(crate) fn binary_stamp(&self) -> u64 {
+        self.binary_stamp.get().copied().unwrap_or_default()
     }
     /// Frames are stored and read back (Preview from Disk Cache is on).
     pub(crate) fn enabled(&self) -> bool {
@@ -470,6 +475,13 @@ impl WarmUp for DiskFrames {
         let Some(rx) = self.rx.lock().unwrap().take() else {
             return Ok(());
         };
+        let stamp = std::env::current_exe()
+            .ok()
+            .and_then(|path| fs::metadata(path).ok())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map_or(0, |t| t.as_nanos() as u64);
+        let _ = self.binary_stamp.set(stamp);
         if let Some(reads) = self.reads_rx.lock().unwrap().take() {
             let (state, gpu) = (self.state.clone(), gpu.clone());
             std::thread::Builder::new()
@@ -836,6 +848,10 @@ fn read_file(path: &Path, max_dimension: u32, data: &mut Vec<u8>) -> io::Result<
 
 #[cfg(test)]
 impl DiskFrames {
+    pub(crate) fn set_test_binary_stamp(&self, stamp: u64) {
+        self.binary_stamp.set(stamp).unwrap();
+    }
+
     /// Reads `key` on this thread.
     pub(crate) fn read(&self, key: u64, gpu: &GpuContext) -> Option<(OutputTarget, IRect)> {
         let target = |size| OutputTarget::new(gpu.device(), size);

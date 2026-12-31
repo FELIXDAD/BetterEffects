@@ -1267,9 +1267,8 @@ pub trait Effect: Send + Sync {
 
     /// Another number where the same settings make another picture than they did (an
     /// effect drawn another way): frames kept of that, also on disk, are not this
-    /// one's. Bump this effect's revision when its algorithm changes.
-    /// A plug-in also includes its file identity, computed once on load.
-    /// Default: the original built-in algorithm (0).
+    /// one's. Plug-ins include the file identity computed at load time.
+    /// A new application build invalidates all disk frames. Default: 0.
     fn variant(&self) -> u64 {
         0
     }
