@@ -468,6 +468,7 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面�
 - 自制插件仅报扩展名时，AE 26.2.1 接收登记却没有调用读入器。BAE 保留这类候选。已验证的登记和文件核验不能证明任意编解码器可用。
 
 **常驻的通用插件**支持（`bae_aex_host::stay`、`bae_aex::stay`、`bae-aex-runner` 的 `stay.rs`）。FX Console 这类工具在 AE 里不登记菜单也不登记面板，只要空闲时间（`AEGP_RegisterIdleHook`）：AE 每秒叫它几十次，它自己看键盘，自己开窗口。
+- 插件拿到空串时，可在 `BAE_AEX_TRACE=1` 下查 `AEGP_ExecuteScript`。日志记录是否在空闲回调里、执行是否成功，以及脚本、结果和错误的 UTF-8 字节数，不写内容。空串成功时结果长度为 0，数字 0 和布尔值 false 的长度分别为 1 和 5。
 
 - AE 26.2.1 启动插件时，`null` 和 `void 0` 各自返回文本 `null` 和 `undefined`。`throw new Error('test 42')` 的调用返回 0，结果句柄内只有结尾零，错误句柄内为 `Uncaught JavaScript exception: test 42`，下一次调用正常。BAE 单独给插件保留这两种空值，脚本未能执行时仍报错。无窗口的 AE 测量没有触发空闲回调。
 - 启动入口里调用 `AEGP_ExecuteScript` 时，宿主先把脚本结果或错误交还插件，再等它完成登记。Windows 上探测用的隐藏进程遇到脚本请求就停，正式进程才执行脚本，避免同一启动操作改两次工程。渲染时为别的插件借接口启动的副本仍不执行脚本。
