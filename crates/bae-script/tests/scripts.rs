@@ -4184,6 +4184,71 @@ fn a_comps_new_size_leaves_its_layers() {
     assert_eq!(out, json!([[100.0, 80.0, 0.0], [300.0, 100.0, 0.0]]));
 }
 
+/// Exercise the script entry points together. The mixed-length anchor cases
+/// record the current host behavior, pending a direct AE comparison.
+#[test]
+fn layer_anchor_writes_and_separated_position_compensation() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 640, 360, 1, 4, 25);
+        var parentLayer = c.layers.addNull();
+        parentLayer.threeDLayer = true;
+        function place(deep) {
+            var l = c.layers.addSolid([1, 0, 0], "S", 80, 40, 1);
+            l.threeDLayer = deep;
+            l.setParentWithJump(parentLayer);
+            var a = l.property("ADBE Transform Group").property("ADBE Anchor Point");
+            var p = l.position, r = l.sourceRectAtTime(0, false);
+            a.setValue([10, 5, 7]);
+            p.setValue([100, 200, 30]);
+            var old = l.anchorPoint.value, result = [old];
+            p.dimensionsSeparated = true;
+            l.transform.anchorPoint.setValue([r.left + r.width / 2, r.top + r.height / 2]);
+            var center = a.value;
+            result.push(center);
+            for (var i = 0; i < (deep ? 3 : 2); ++i) {
+                var axis = p.getSeparationFollower(i);
+                axis.setValue(axis.value + center[i] - old[i]);
+                result.push(axis.value);
+            }
+            a.setValueAtTime(0, [1, 2, 3]);
+            a.setValuesAtTimes([1, 2], [[4, 5], [6, 7, 8]]);
+            result.push(a.numKeys, a.keyValue(1), a.keyValue(2), a.keyValue(3));
+            a.setValueAtKey(3, [9, 10]);
+            result.push(a.keyValue(3));
+            return result;
+        }
+        [place(false), place(true)]
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            [
+                [10, 5, 0],
+                [40, 20, 0],
+                130,
+                215,
+                3,
+                [1, 2, 0],
+                [4, 5, 0],
+                [6, 7, 0],
+                [9, 10, 0]
+            ],
+            [
+                [10, 5, 7],
+                [40, 20, 0],
+                130,
+                215,
+                23,
+                3,
+                [1, 2, 3],
+                [4, 5, 0],
+                [6, 7, 8],
+                [9, 10, 0]
+            ]
+        ]))
+    );
+}
+
 /// What scripts read and set to place anchor points: a pre-comp layer's own
 /// size, the switches that change where its pixels are, and a text's
 /// justification and box.
