@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use bae_model::loro::{ExportMode, Frontiers, LoroDoc, VersionVector};
-use bae_model::{Stage, StageEvent, Sublayer, SublayerId};
+use bae_model::{ColdCollect as _, Stage, StageEvent, Sublayer, SublayerId};
 
 use crate::branch::{BranchId, Line};
 use crate::docs::Imported;
@@ -230,7 +230,7 @@ impl Lines {
                             b.layer_stack
                                 .iter()
                                 .map(|id| (id.clone(), new_doc()))
-                                .collect(),
+                                .cold_map(),
                         ),
                     };
                     self.idle.insert(line, idle);
