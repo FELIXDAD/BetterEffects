@@ -474,10 +474,18 @@ fn interactive_save_avoids_small_cuts_and_ignores_close_throttle_on_exit() {
     p.save_as(&file).unwrap();
     h.save(&file).unwrap();
     assert!(!compact_on_save(&file, now, HUB_BASELINE).unwrap().written);
+    assert!(compact_on_save(&file, now, 1).unwrap().too_large);
+    assert!(compact_on_save(&file, now + 1799, 1).unwrap().too_large);
     for n in 2..12 {
         set(&mut p, n);
     }
     p.save().unwrap();
+    assert!(
+        !compact_on_save(&file, now + 1799, HUB_BASELINE)
+            .unwrap()
+            .written
+    );
+    let now = now + 1800;
     assert!(compact_on_save(&file, now, HUB_BASELINE).unwrap().written);
     for n in 12..20 {
         set(&mut p, n);
