@@ -18,7 +18,9 @@ fn grid(h: &mut H, tl: &mut TimelinePanel) -> Vec<(Rect, Color32)> {
     };
     assert!(meshes.next().is_none(), "one mesh for the visible span");
     mesh.vertices
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|v| (Rect::from_two_pos(v[0].pos, v[3].pos), v[0].color))
         .collect()
 }
