@@ -1,0 +1,41 @@
+# limit 2400
+l | -p bae-model
+l | -p bae-anim
+l | -p bae-motion
+l | -p bae-script
+l | -p bae-extendscript
+l | -p bae-interop-ae
+l | -p bae-cep
+l | -p bae-catalog
+l | -p bae-update -p bae-delta
+l | -p bae-host
+l | -p bae-agent
+l | -p bae-package
+l | -p bae-prefs -p bae-i18n -p bae-actions -p bae-app
+l | -p bae-plugin
+b | -p bae-interop-ae --lib -- same_named_comps_are_checked_by_id_even_when_shapes_are_missing
+b | -p bae-interop-ae --lib -- direct_shape_items_survive_aep_save mixed_shape_names_keep_the_expression_target
+l b | -p bae-ui-motion --lib -- batch_matte_dropdown_preserves_each_type_and_skips_source_and_locked batch_matte_whip_uses_selection_only_on_a_selected_layer batch_matte_toggles_only_the_chosen_bit_on_layers_with_a_source batch_matte_menu_sets_the_whole_selection_in_one_request batch_matte_parent_menu_uses_unlocked_selection batch_shape_whip_sends_ten_layers_to_one_selected_shape batch_parent_whip_skips_the_selected_target
+l b | -p bae-ui-motion --lib -- style_transfer_whole_group_replaces_all_across_comps_and_survives_reopen style_transfer_partial_replaces_only_the_named_style style_transfer_effect_and_shadow_cut_and_paste_together style_transfer_parameter_and_keys_create_missing_group_only style_transfer_duplicate_copies_layer_and_cut_disables_the_group style_transfer_between_apps_uses_only_the_newest_copy refused_style_cut_does_not_disable_the_previous_copy
+l b | -p bae-ui-motion --lib -- multi_folder_click_new_creates_an_empty_root_and_starts_rename multi_folder_mixed_drag_moves_each_tree_once multi_folder_child_first_preserves_output_order_and_collisions
+l b | -p bae-ui-motion --lib -- whip_target_highlights_only_the_name_and_line_draws_last whip_dropdown_leaves_the_arrow_clear_with_long_labels
+l b | -p bae-ui-motion --lib -- interrupted_marquee_restores_the_original_selection interrupted_timeline_drag_does_not_commit_on_return
+l b | -p bae-ui-motion --lib -- interrupted_gizmo_drag_discards_the_preview
+l b | -p bae-ui --lib -- whip_desktop_guide_crosses_mixed_dpi_viewports whip_missing_release_cancels_before_other_windows_can_drop
+l b | -p bae-ui-motion --lib -- scrubbing_past_a_shown_picture_keeps_its_pending_ram_copy
+l b | -p bae-ui-motion --lib -- a_late_copy_only_displaces_a_more_distant_frame
+l b | -p bae-ui-motion --lib -- frames_are_prepared_side_by_side
+l b | -p bae-ui-motion --lib -- old_keys_still_count_towards_the_limit_after_reindexing disk_frames_follow_the_effects_in_each_picture_after_reopen
+b | -p bae-plugin --lib -- same_shader_with_different_manifest_settings_is_a_new_picture
+l b | -p bae-aex --lib -- notice_once_even_if_the_list_is_ignored disabled_files_stay_off_until_replaced
+b | -p bae-prefs --lib -- startup_choices_can_be_reopened_after_the_notice_is_gone
+l b | -p bae-ui-motion --lib -- disabled_effects_are_not_reported_as_uninstalled
+b | -p bae-shell --lib -- plugin_failures::tests:: folders_are_listed_and_buttons_are_for_the_row_chosen
+l b | -p bae-effects --lib -- puppet_mesh_matches_the_measured_counts
+l b | -p bae-ui-motion --lib -- an_old_puppet_keeps_every_triangle_until_density_is_edited
+b | -p bae-anim --lib -- drag_groups_keep_child_changes_and_original_attribute_order
+l b | -p bae-ui-motion --lib -- live_update_off_defers_graph_and_timeline_keys_until_release live_update_tracks_bar_moves_and_both_trims_before_release live_update_slips_the_source_inside_fixed_in_and_out_points live_update_replaces_the_cached_picture_while_dragging_a_graph_handle
+l b | -p bae-ui-motion --lib -- label_swatch_opens_the_label_menu_with_select_label_group
+l b | -p bae-ui --lib -- arrows_move_the_save_question_ring_across_frames
+l b | -p bae-ui-motion --lib -- long_effect_header_keeps_both_ends_on_one_line
+l b | -p bae-ui-motion --lib -- copying_a_style_row_replaces_a_previous_layer_copy_without_adding_a_layer

@@ -1,0 +1,271 @@
+---
+name: train 393
+permissions:
+  contents: read
+concurrency:
+  group: train-393
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  BAE_BUILD_SHA: 4add2a7ba2ade6ffb803ffb257c7dbf964d9e416
+defaults:
+  run:
+    shell: bash
+jobs:
+  part:
+    name: "${{ matrix.part }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: linux
+          os: ubuntu-latest
+          target: x86_64-unknown-linux-gnu
+          ref: 4add2a7ba2ade6ffb803ffb257c7dbf964d9e416
+        - part: win-b
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          ref: 4add2a7ba2ade6ffb803ffb257c7dbf964d9e416
+        - part: mac-package
+          os: macos-26
+          target: aarch64-apple-darwin
+          ref: 4add2a7ba2ade6ffb803ffb257c7dbf964d9e416
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ matrix.ref }}"
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup toolchain install || rustup show)
+    - if: matrix.part == 'linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: "${{ matrix.target }}-build"
+        save-if: false
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: bash "$RUNNER_TEMP/kit/train.sh" ${{ matrix.part }}
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |-
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 7
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: |-
+          target/dist/*.zip
+          target/dist/*.dmg
+          size-report.json
+        if-no-files-found: error
+        retention-days: 14
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-${{ matrix.target }}
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 14
+    - if: matrix.part == 'linux'
+      name: Check release walk bookkeeping
+      run: python3 -B -m unittest discover -s tools/windows -p 'test_seal_*.py'
+    - if: matrix.part == 'mac-package'
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - if: matrix.part == 'mac-package'
+      name: Drag separated position and anchor paths in the DMG
+      timeout-minutes: 15
+      run: |
+        set -eo pipefail
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        export SEAL_REV="$BAE_BUILD_SHA"
+        hdiutil detach -quiet "$RUNNER_TEMP/libraries"
+        python -m pip install --quiet pillow
+        python -u tools/windows/seal_package.py target/dist results/mac --only position anchor
+        python - <<'PY'
+        import json, os, pathlib
+        root = pathlib.Path('results/mac')
+        for n, step in [(11,'position'),(12,'anchor')]:
+            case = root / f'{n}_{step}'
+            info=json.loads((case/'step.json').read_text())
+            data=json.loads((case/'readback.json').read_text())
+            assert info['rev']==os.environ['BAE_BUILD_SHA'][:12] and info['platform']=='mac'
+            assert info['number']==n and info['state']=='通过' and data['ok']
+            for pic in ('before.png','dragged.png','after.png'):
+                assert (case/pic).stat().st_size>1000
+            print(n,data['detail'])
+        PY
+    - if: always() && matrix.part == 'mac-package'
+      uses: actions/upload-artifact@v4
+      with:
+        name: mac-paths
+        path: |-
+          results/mac/result.md
+          results/mac/*/*.png
+          results/mac/*/step.json
+          results/mac/*/readback.json
+          results/mac/*/walk.log
+        retention-days: 7
+        if-no-files-found: error
+  pack:
+    name: "${{ matrix.part }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: win-package
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          ref: 4add2a7ba2ade6ffb803ffb257c7dbf964d9e416
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ matrix.ref }}"
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup toolchain install || rustup show)
+    - if: matrix.part == 'linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: "${{ matrix.target }}-build"
+        save-if: false
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: Request a link map for bae.exe
+      run: |
+        python - <<'PY'
+        from pathlib import Path
+        script=Path("apps/bae/build.rs")
+        data=script.read_bytes()
+        where=b'if target_os == "windows" && target_env == "msvc" {'
+        assert data.count(where)==1
+        script.write_bytes(data.replace(where,where+b'\n        println!("cargo:rustc-link-arg-bin=bae=/MAP:{}", manifest.join("../../bae.map").display());'))
+        PY
+        git rev-parse HEAD > revision.txt
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: bash "$RUNNER_TEMP/kit/train.sh" ${{ matrix.part }}
+    - name: Check link map
+      if: always()
+      run: |
+        git restore --worktree -- apps/bae/build.rs
+        test -s bae.map && test -s size-report.json && test "$(cat revision.txt)" = "$BAE_BUILD_SHA"
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |-
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 7
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: |-
+          target/dist/*.zip
+          target/dist/*.dmg
+          size-report.json
+        if-no-files-found: error
+        retention-days: 14
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-${{ matrix.target }}
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 14
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-map-x86_64-pc-windows-msvc
+        path: |-
+          bae.map
+          revision.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 7
+  window:
+    name: window / ${{ matrix.test }}
+    needs: pack
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+        - found_not_used
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: 4add2a7ba2ade6ffb803ffb257c7dbf964d9e416
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: package
+    - shell: pwsh
+      run: |
+        $zip = (Get-ChildItem package -Recurse -Filter 'BAE-*-x86_64-windows.zip')[0].FullName
+        Expand-Archive -LiteralPath $zip -DestinationPath program
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        pip install pillow comtypes --quiet
+        $env:BAE_PACKAGE = $zip
+        $exe = (Get-ChildItem program -Recurse -Filter bae.exe -File)[0].FullName
+        if (!$exe) { throw "No packaged executable" }
+        $test = "${{ matrix.test }}"
+        if ($test.StartsWith("probe_")) {
+          $env:PYTHONUTF8 = "1"
+          New-Item -ItemType Directory -Force "out/$test" | Out-Null
+          python -u "tools/windows/$test.py" "$exe" 1080 2>&1 | Tee-Object -FilePath "out/$test/out.txt"
+          exit $LASTEXITCODE
+        }
+        python tools/windows/run_all.py "$exe" out ${{ matrix.test }}
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: window-tests-${{ matrix.test }}
+        path: |-
+          out/**/*.png
+          out/**/*.txt
+        if-no-files-found: error
+        retention-days: 14
+    if: "${{ !cancelled() && needs.pack.result != 'skipped' }}"
+'on':
+  push:
+    branches:
+    - tmp/train-393

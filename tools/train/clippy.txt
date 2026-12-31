@@ -1,0 +1,1 @@
+-p bae-aex -p bae-aex-host -p bae-anim -p bae-effects -p bae-host -p bae-interop-ae -p bae-model -p bae-motion -p bae-platform -p bae-plugin -p bae-prefs -p bae-render -p bae-script -p bae-shell -p bae-ui -p bae-ui-motion
