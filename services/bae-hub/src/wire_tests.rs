@@ -64,7 +64,9 @@ fn simultaneous_twenty_mib_transfers_make_progress() {
     let server = std::thread::spawn(move || {
         let (socket, _) = listener.accept().unwrap();
         let mut wire = Wire::new(socket, Some(Arc::new(tls))).unwrap();
+        wire.deadline = Some(Instant::now() + Duration::from_secs(5));
         wire.read_exact(&mut [0]).unwrap();
+        wire.deadline = None;
         wire.write_all(&[1]).unwrap();
         wire.flush().unwrap();
         wire.socket.set_nonblocking(true).unwrap();
@@ -80,4 +82,21 @@ fn simultaneous_twenty_mib_transfers_make_progress() {
     peer.sock.set_nonblocking(true).unwrap();
     duplex(peer, 56, 47);
     server.join().unwrap();
+}
+
+#[test]
+fn the_header_deadline_is_not_renewed_by_each_byte() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (socket, _) = listener.accept().unwrap();
+    let mut wire = Wire::new(socket, None).unwrap();
+    wire.deadline = Some(Instant::now() + Duration::from_secs(1));
+    tcp.write_all(b"G").unwrap();
+    wire.read_exact(&mut [0]).unwrap();
+    wire.deadline = Some(Instant::now() - Duration::from_millis(1));
+    tcp.write_all(b"E").unwrap();
+    assert_eq!(
+        wire.read(&mut [0]).unwrap_err().kind(),
+        io::ErrorKind::TimedOut
+    );
 }

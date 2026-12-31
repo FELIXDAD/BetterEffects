@@ -37,12 +37,7 @@ pub(super) fn load(
     } else {
         fs::create_dir_all(&args.data)?;
         if !local.try_exists()? {
-            let names = vec![
-                name.clone(),
-                "localhost".into(),
-                "127.0.0.1".into(),
-                "::1".into(),
-            ];
+            let names = [name.as_str(), "localhost", "127.0.0.1", "::1"].map(str::to_owned);
             let pair = rcgen::generate_simple_self_signed(names)?;
             let pem = pair.cert.pem() + &pair.signing_key.serialize_pem();
             bae_hub::private::write(&local, pem.as_bytes())?;

@@ -196,30 +196,18 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let target = Target::resolve(args.build.target)?;
     // Server TLS must not be linked into the desktop application, even
     // indirectly. The test-only hub is not part of a release build.
-    let tree = ws
-        .cargo()
-        .args([
-            "tree",
-            "--locked",
-            "-p",
-            APP_PACKAGE,
-            "--target",
-            &target.triple,
-            "--edges",
-            "normal,build",
-            "--prefix",
-            "none",
-        ])
-        .output()?;
-    ensure!(
-        tree.status.success(),
-        "cannot inspect desktop dependencies: {}",
-        String::from_utf8_lossy(&tree.stderr)
-    );
-    for name in String::from_utf8_lossy(&tree.stdout)
-        .lines()
-        .filter_map(|line| line.split_whitespace().next())
-    {
+    let mut tree = ws.cargo();
+    tree.args([
+        "tree",
+        "--locked",
+        "-p",
+        APP_PACKAGE,
+        "--target",
+        &target.triple,
+    ]);
+    tree.args(["--edges", "normal,build", "--prefix", "none"]);
+    for line in util::capture(&mut tree)?.lines() {
+        let name = line.split_whitespace().next().unwrap_or_default();
         ensure!(
             !matches!(name, "rustls" | "rcgen" | "ring") && !name.starts_with("aws-lc"),
             "server-only TLS dependency in {APP_BIN}: {name}"

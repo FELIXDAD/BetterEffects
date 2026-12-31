@@ -4,9 +4,26 @@ use std::io::{self, Write};
 use std::path::Path;
 
 pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let mut file = create(path)?;
-    file.write_all(contents)?;
-    file.sync_all()
+    let tmp = path.with_file_name(format!(".{}.tmp", uuid::Uuid::new_v4()));
+    let mut file = create(&tmp)?;
+    let publish = || {
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        // Link rather than overwrite an identity created by another process.
+        std::fs::hard_link(&tmp, path)
+    };
+    let result = publish();
+    let _ = std::fs::remove_file(tmp);
+    result?;
+    #[cfg(unix)]
+    File::open(
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    )?
+    .sync_all()?;
+    Ok(())
 }
 
 #[cfg(unix)]

@@ -1,11 +1,13 @@
 //! A single stream for HTTP routing and the subsequent WebSocket upgrade.
-use rustls::{ServerConfig, ServerConnection, Stream};
+use rustls::{ServerConfig, ServerConnection};
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
+use std::time::Instant;
 
 pub(crate) struct Wire {
     pub socket: TcpStream,
+    pub deadline: Option<Instant>,
     pub replay: io::Cursor<Vec<u8>>,
     tls: Option<Box<ServerConnection>>,
 }
@@ -19,6 +21,7 @@ impl Wire {
             .map(Box::new);
         Ok(Self {
             socket,
+            deadline: None,
             tls,
             replay: io::Cursor::default(),
         })
@@ -45,24 +48,54 @@ impl Read for Wire {
         if n != 0 {
             return Ok(n);
         }
-        match self.tls.as_deref_mut() {
-            Some(tls) => Stream::new(tls, &mut self.socket).read(buf),
-            None => self.socket.read(buf),
+        loop {
+            if let Some(tls) = self.tls.as_mut() {
+                match tls.reader().read(buf) {
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                    result => return result,
+                }
+            }
+            // Only the initial blocking handshake needs to send a reply
+            // before reading. In duplex mode never wait on a full send queue.
+            if let Some(end) = self.deadline {
+                self.flush()?;
+                self.socket.set_read_timeout(Some(remaining(end)?))?;
+            }
+            let Some(tls) = self.tls.as_mut() else {
+                return self.socket.read(buf);
+            };
+            if tls.read_tls(&mut self.socket)? == 0 {
+                return tls.reader().read(buf);
+            }
+            tls.process_new_packets().map_err(io::Error::other)?;
         }
     }
 }
 
+fn remaining(end: Instant) -> io::Result<std::time::Duration> {
+    end.checked_duration_since(Instant::now())
+        .ok_or(io::ErrorKind::TimedOut.into())
+}
+
 impl Write for Wire {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        match self.tls.as_deref_mut() {
-            Some(tls) => Stream::new(tls, &mut self.socket).write(buf),
+        self.flush()?;
+        match self.tls.as_mut() {
+            Some(tls) => tls.writer().write(buf),
             None => self.socket.write(buf),
         }
     }
     fn flush(&mut self) -> io::Result<()> {
-        match self.tls.as_deref_mut() {
-            Some(tls) => Stream::new(tls, &mut self.socket).flush(),
-            None => self.socket.flush(),
+        if let Some(tls) = self.tls.as_mut() {
+            while tls.wants_write() {
+                if let Some(end) = self.deadline {
+                    self.socket.set_write_timeout(Some(remaining(end)?))?;
+                }
+                if tls.write_tls(&mut self.socket)? == 0 {
+                    return Err(io::ErrorKind::WriteZero.into());
+                }
+            }
         }
+        Ok(())
     }
 }
