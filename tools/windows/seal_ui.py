@@ -87,8 +87,16 @@ class Mac:
         return json.loads(data)
 
     def type_path(self, text):
-        subprocess.run([os.environ["SEAL_AX"], "type", str(self.process.pid), str(text)], check=True)
-        time.sleep(1.2)
+        # Use System Events as in the Mac updater walk. The native file
+        # panel can discard Unicode chunks posted as virtual key code 0.
+        apple.ours()
+        subprocess.run(["osascript", "-e", """on run argv
+tell application "System Events"
+    if unix id of (first process whose frontmost is true) is not (item 1 of argv as integer) then error "focus lost"
+    keystroke (item 2 of argv)
+end tell
+end run""", str(self.process.pid), str(text)], check=True, timeout=15)
+        time.sleep(1.5)
 
 
 class Desktop:
@@ -325,7 +333,7 @@ end tell""", "AppleScript")
         if MAC:
             apple.ours()
             codes = {"Esc": 53, "Enter": 36, "Delete": 117, "Backspace": 51, "M": 46, "O": 31, "I": 34,
-                     "S": 1, "Z": 6, "D": 2, "F4": 118, "A": 0, "V": 9, "G": 5, "U": 32, "Right": 124, "W": 13}
+                     "S": 1, "Z": 6, "D": 2, "F4": 118, "A": 0, "V": 9, "G": 5, "U": 32, "Y": 16, "Backtick": 50, "Right": 124, "W": 13}
             mods = (0x100000 if "Ctrl+" in chord else 0) | (0x20000 if "Shift+" in chord else 0)
             apple.osa(apple.EVENTS + f'key({codes[chord.split("+")[-1]]},{mods});')
         else:
@@ -355,15 +363,15 @@ end tell""", "AppleScript")
         if MAC:
             time.sleep(3)
             saving = not path.exists()
-            if saving:
-                self.key("Ctrl+A")
-                self.app.type_path(path.name)
             self.key("Ctrl+Shift+G")
             time.sleep(2)
             self.app.type_path(path.parent if saving else path)
             self.shot("picker-" + path.stem)
             self.key("Enter")
             time.sleep(2)
+            if saving:
+                self.key("Ctrl+A")
+                self.app.type_path(path.name)
             self.shot("chosen-" + path.stem)
             self.key("Enter")
             time.sleep(2)

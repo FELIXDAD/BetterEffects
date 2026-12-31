@@ -68,6 +68,14 @@ jobs:
             os: windows-latest
             target: x86_64-pc-windows-msvc
             args: --menus popup
+          - lane: dialogs-win
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: --dialogs
+          - lane: dialogs-mac
+            os: macos-latest
+            target: aarch64-apple-darwin
+            args: --dialogs
           - lane: mac
             os: macos-latest
             target: aarch64-apple-darwin
@@ -112,6 +120,8 @@ jobs:
             results/${{ matrix.lane }}/menus.md
             results/${{ matrix.lane }}/*/menus.jsonl
             results/${{ matrix.lane }}/*/lines.md
+            results/${{ matrix.lane }}/dialogs.md
+            results/${{ matrix.lane }}/*/dialogs.jsonl
           if-no-files-found: error
           retention-days: 7
 
@@ -132,7 +142,7 @@ jobs:
       - if: always()
         run: python3 tools/windows/seal_menus.py - combined --report
       - if: always()
-        run: cat combined/result.md combined/menus.md >> "$GITHUB_STEP_SUMMARY"
+        run: cat combined/result.md combined/menus.md combined/evidence-dialogs-win/dialogs.md combined/evidence-dialogs-mac/dialogs.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

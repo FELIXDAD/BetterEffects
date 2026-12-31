@@ -128,7 +128,12 @@ class Walk(Desktop):
         self.tap(r"^(H\.264|PNG Sequence)$")
         self.tap("^Animated GIF$")
         self.shot("format")
-        self.tap("^OK$", -1)
+        if MAC:
+            # At 1024 x 768 the Dock can obscure the bottom edge.
+            self.key("Enter")
+            wait(lambda: not self.find("^OK$"), "closed output module")
+        else:
+            self.tap("^OK$", -1)
         self.tap(" · Output To$")
         self.choose(target)
         self.shot("queued")
@@ -262,6 +267,11 @@ class Walk(Desktop):
         def modes():
             self.scene("l.selected=true;")
             self.tap("Red.*Duration Bar$")
+            if MAC and self.screen_width() < 1250:
+                # The default small desktop clips the grip behind the time graph.
+                if self.find("^Icon View$"):
+                    self.key("Backtick")
+                    wait(lambda: not self.find("^Icon View$"), "maximized timeline")
             if not self.find("Red.* · Mode$"):
                 self.key("F4")
             return self.box("Column Width · Modes$")
@@ -322,7 +332,10 @@ class Walk(Desktop):
         self.scene('var n=c.layers.addNull();n.name="NullTest";n.selected=true;')
         self.tap("Layer 1 .*NullTest")
         self.before()
-        self.menu("Layer", "Layer Settings")
+        if MAC:
+            self.key("Ctrl+Shift+Y")
+        else:
+            self.menu("Layer", "Layer Settings")
         self.box("^Solid Color$")
         self.box("^Width$")
         self.shot("settings")

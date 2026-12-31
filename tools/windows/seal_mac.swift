@@ -19,7 +19,7 @@ func box(_ element: AXUIElement) -> CGRect? {
     return CGRect(origin: point, size: extent)
 }
 
-func rows(_ pid: pid_t) {
+func rows(_ pid: pid_t, buttons: Bool = false) {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 4)
     var output: [[Any]] = []
@@ -28,7 +28,10 @@ func rows(_ pid: pid_t) {
         guard depth < 40, count < 3000 else { return }
         count += 1
         let names = ["AXTitle", "AXDescription", "AXValue"].compactMap { attr(item, $0) as? String }
-        if !names.isEmpty, let rect = box(item), !rect.isEmpty {
+        if buttons, (attr(item, "AXRole") as? String) == "AXButton", let rect = box(item) {
+            output.append([names.first(where: { !$0.isEmpty }) ?? "(button)", Int(rect.minX), Int(rect.minY),
+                           Int(rect.maxX.rounded(.up)), Int(rect.maxY.rounded(.up))])
+        } else if !buttons, !names.isEmpty, let rect = box(item), !rect.isEmpty {
             var seen = Set<String>()
             for name in names where !name.isEmpty && seen.insert(name).inserted {
                 output.append([name, Int(rect.minX), Int(rect.minY), Int(rect.maxX), Int(rect.maxY)])
@@ -40,28 +43,32 @@ func rows(_ pid: pid_t) {
     FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: output))
 }
 
-func typePath(_ pid: pid_t, _ text: String) {
-    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { exit(3) }
-    // Send short bursts only while our file dialog is in front.
-    var rest = text[...]
-    while !rest.isEmpty {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { exit(3) }
-        let piece = rest.prefix(10)
-        let units = Array(piece.utf16)
-        for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)!
-            event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-            event.post(tap: .cghidEventTap)
-            usleep(30000)
-        }
-        rest = rest.dropFirst(piece.count)
+func workArea(_ pid: pid_t, system: Bool) {
+    guard let screen = NSScreen.screens.first else { exit(3) }
+    let app = AXUIElementCreateApplication(pid)
+    var bounds = screen.frame
+    if !system {
+        if let main = attr(app, "AXMainWindow"), CFGetTypeID(main) == AXUIElementGetTypeID(),
+           let rect = box(main as! AXUIElement) {
+            bounds = rect
+        } else if let window = (attr(app, "AXWindows") as? [AXUIElement])?.first, let rect = box(window) {
+            bounds = rect
+        } else { exit(3) }
     }
+    var work = screen.visibleFrame
+    work.origin.y = screen.frame.height - work.maxY
+    let visible = work.intersection(bounds)
+    guard !visible.isNull, !visible.isEmpty else { exit(4) }
+    print([Int(visible.minX.rounded(.up)), Int(visible.minY.rounded(.up)), Int(visible.maxX), Int(visible.maxY),
+           Int(screen.frame.width), Int(screen.frame.height)])
 }
 
-func resolution() {
+func resolution(_ small: Bool) {
     let display = CGMainDisplayID()
     let modes = CGDisplayCopyAllDisplayModes(display, nil) as? [CGDisplayMode] ?? []
-    let usable = modes.filter { $0.width >= 1440 && $0.height >= 900 && $0.width <= 1920 }
+    let usable = modes.filter {
+        small ? ($0.width == 1024 && $0.height == 768) : ($0.width >= 1440 && $0.height >= 900 && $0.width <= 1920)
+    }
     if let best = usable.min(by: { $0.width < $1.width }) {
         let result = CGDisplaySetDisplayMode(display, best, nil)
         print("Mode \(best.width)x\(best.height): \(result.rawValue)")
@@ -71,8 +78,9 @@ func resolution() {
 
 let args = CommandLine.arguments
 switch args[1] {
-case "resolution": resolution()
+case "resolution": resolution(args.contains("small"))
+case "buttons": rows(pid_t(args[2])!, buttons: true)
+case "work", "screen": workArea(pid_t(args[2])!, system: args[1] == "screen")
 case "rows": rows(pid_t(args[2])!)
-case "type": typePath(pid_t(args[2])!, args[3])
 default: exit(2)
 }
