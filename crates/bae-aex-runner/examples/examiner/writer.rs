@@ -1,0 +1,504 @@
+//! Separate output-options probe. Only cells.b3o inside a fresh measurement
+//! folder can be created. The original input format is not registered here.
+use super::*;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+type Out = ae::AEIO_OutSpecH;
+type Output = ae::AEGP_IOOutSuite6;
+type Stream = BufWriter<std::fs::File>;
+static WRITING: Mutex<Option<(usize, Stream)>> = Mutex::new(None);
+const SIG_OUT: i32 = i32::from_be_bytes(*b"B3ow");
+const SUITE: &str = "AEGP IO Out Suite";
+const INITIAL: [u8; LENGTH] = *b"BAE3cell\0\0\0\0\0\0\0\0";
+
+/// # Safety
+/// Called at start-up with a live basic suite and the registering plug-in ID.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn WriterMain(
+    basic: *mut ae::SPBasicSuite,
+    _: i32,
+    _: i32,
+    id: i32,
+    _: *mut ae::AEGP_GlobalRefcon,
+) -> i32 {
+    event("WriterMain", "");
+    // SAFETY: the register suite copies the descriptor and callback table.
+    unsafe {
+        let Some(s) = acquire::<ae::AEGP_RegisterSuite5>(&*basic, c"AEGP Register Suite", 6) else {
+            return BAD;
+        };
+        let mut info: ae::AEIO_ModuleInfo = std::mem::zeroed();
+        info.name[..9].copy_from_slice(&b"BAE Cells".map(|b| b as _));
+        info.sig = SIG_OUT;
+        info.flags = (ae::AEIO_MFlag_OUTPUT | ae::AEIO_MFlag_FILE | ae::AEIO_MFlag_VIDEO) as _;
+        info.max_width = 256;
+        info.max_height = 256;
+        info.create_kind = ae::PFILE_FileKind {
+            type_: SIG_OUT,
+            creator: i32::from_be_bytes(*b"BAET"),
+        };
+        info.create_ext = ae::AEIO_FileExt {
+            pad: b'.' as _,
+            extension: b"b3o".map(|b| b as _),
+        };
+        let mut f = callbacks();
+        log::at("AEGP_RegisterIO");
+        let err = s.table.AEGP_RegisterIO.unwrap()(id, null_mut(), &mut info, &mut f);
+        log::note(
+            "AEGP Register Suite",
+            "AEGP_RegisterIO",
+            "WriterMain",
+            err,
+            "B3ow",
+        );
+        err
+    }
+}
+
+pub(super) fn callbacks() -> ae::AEIO_FunctionBlock4 {
+    // SAFETY: zero represents empty optional callback slots.
+    let mut f: ae::AEIO_FunctionBlock4 = unsafe { std::mem::zeroed() };
+    f.AEIO_InitOutputSpec = Some(init);
+    f.AEIO_GetFlatOutputOptions = Some(flatten_output);
+    f.AEIO_DisposeOutputOptions = Some(release);
+    f.AEIO_UserOptionsDialog = Some(choose);
+    f.AEIO_GetOutputInfo = Some(info);
+    f.AEIO_OutputInfoChanged = Some(changed);
+    f.AEIO_GetDepths = Some(depths);
+    f.AEIO_GetOutputSuffix = Some(suffix);
+    f.AEIO_SetOutputFile = Some(set_file);
+    f.AEIO_WriteLabels = Some(write_labels);
+    f.AEIO_GetSizes = Some(sizes);
+    f.AEIO_StartAdding = Some(start);
+    f.AEIO_AddFrame = Some(add);
+    f.AEIO_EndAdding = Some(end);
+    f
+}
+
+macro_rules! host_default {
+    ($name:ident, $event:literal, $($arg:ty),+) => {
+        unsafe extern "C" fn $name(_:Basic, _:Out, $(_: $arg),+) ->i32 {
+            event($event,"default");
+            DEFAULT
+        }
+    };
+}
+
+host_default!(suffix, "GetOutputSuffix", *mut std::ffi::c_char);
+host_default!(set_file, "SetOutputFile", *const u16);
+host_default!(write_labels, "WriteLabels", *mut i32);
+host_default!(sizes, "GetSizes", *mut u64, *mut u64);
+
+unsafe extern "C" fn depths(_: Basic, _: Out, bits: *mut i32) -> i32 {
+    event("GetDepths", "");
+    // SAFETY: the host supplies a writable slot for the depth mask.
+    let Some(bits) = (unsafe { bits.as_mut() }) else {
+        return BAD;
+    };
+    *bits = (ae::AEIO_SupportedDepthFlags_DEPTH_24 | ae::AEIO_SupportedDepthFlags_DEPTH_32) as _;
+    0
+}
+
+unsafe extern "C" fn info(_: Basic, _: Out, text: *mut ae::AEIO_Verbiage) -> i32 {
+    event("GetOutputInfo", "");
+    // SAFETY: the output is three fixed character arrays. Leave their tails zero.
+    unsafe {
+        let Some(text) = text.as_mut() else {
+            return BAD;
+        };
+        *text = std::mem::zeroed();
+        text.name[..9].copy_from_slice(&b"BAE Cells".map(|b| b as _));
+        text.type_[..4].copy_from_slice(&b"ARGB".map(|b| b as _));
+        text.sub_type[..5].copy_from_slice(&b"8-bit".map(|b| b as _));
+    }
+    0
+}
+
+unsafe fn output(data: Basic, f: impl FnOnce(&Output, &Memory) -> i32) -> i32 {
+    // SAFETY: both suites remain borrowed only for this callback.
+    unsafe {
+        let basic = &*(*data).pica_basicP;
+        let Some(io) = acquire::<Output>(basic, c"AEGP IO Out Suite", 9) else {
+            return BAD;
+        };
+        let Some(mem) = acquire::<Memory>(basic, c"AEGP Memory Suite", 1) else {
+            return BAD;
+        };
+        f(io.table, mem.table)
+    }
+}
+
+unsafe fn with_options(
+    data: Basic,
+    spec: Out,
+    who: &str,
+    f: impl FnOnce(&Output, &Memory, ae::AEIO_Handle, [u8; LENGTH]) -> i32,
+) -> i32 {
+    // SAFETY: read the host's borrowed options only while the handle is locked.
+    unsafe {
+        output(data, |io, mem| {
+            let mut handle = null_mut();
+            log::at("AEGP_GetOutSpecOptionsHandle");
+            let err = io.AEGP_GetOutSpecOptionsHandle.unwrap()(spec, &mut handle);
+            log::note(
+                SUITE,
+                "AEGP_GetOutSpecOptionsHandle",
+                who,
+                err,
+                if handle.is_null() { "none" } else { "handle" },
+            );
+            if err != 0 {
+                return err;
+            }
+            let h: ae::AEIO_Handle = handle.cast();
+            let bytes = if h.is_null() {
+                INITIAL
+            } else {
+                match palette(mem, h) {
+                    Ok(bytes) if bytes[..8] == INITIAL[..8] => bytes,
+                    _ => return BAD,
+                }
+            };
+            event(who, &format!("choice={}", bytes[8]));
+            f(io, mem, h, bytes)
+        })
+    }
+}
+
+unsafe extern "C" fn init(data: Basic, spec: Out, interacted: *mut u8) -> i32 {
+    // SAFETY: the output owns the new block after a successful exchange.
+    unsafe {
+        if let Some(flag) = interacted.as_mut() {
+            *flag = 0;
+        }
+        with_options(data, spec, "InitOutputSpec", |io, mem, h, bytes| {
+            if !h.is_null() {
+                return 0;
+            }
+            let h = match make(data, mem, bytes) {
+                Ok(h) => h,
+                Err(e) => return e,
+            };
+            let mut old = null_mut();
+            log::at("AEGP_SetOutSpecOptionsHandle");
+            let err = io.AEGP_SetOutSpecOptionsHandle.unwrap()(spec, h.cast(), &mut old);
+            log::note(
+                SUITE,
+                "AEGP_SetOutSpecOptionsHandle",
+                "InitOutputSpec",
+                err,
+                if old.is_null() { "none" } else { "previous" },
+            );
+            if err != 0 {
+                mem.AEGP_FreeMemHandle.unwrap()(h);
+            }
+            err
+        })
+    }
+}
+
+unsafe extern "C" fn flatten_output(data: Basic, spec: Out, out: *mut ae::AEIO_Handle) -> i32 {
+    // SAFETY: the caller takes ownership of an independent flat copy.
+    unsafe {
+        let Some(out) = out.as_mut() else {
+            return BAD;
+        };
+        *out = null_mut();
+        with_options(
+            data,
+            spec,
+            "GetFlatOutputOptions",
+            |_, mem, _, bytes| match make(data, mem, bytes) {
+                Ok(h) => {
+                    *out = h;
+                    0
+                }
+                Err(e) => e,
+            },
+        )
+    }
+}
+
+unsafe extern "C" fn release(data: Basic, h: *mut c_void) -> i32 {
+    event("DisposeOutputOptions", "");
+    if h.is_null() {
+        return 0;
+    }
+    // SAFETY: this is the last callback for the options allocated by this module.
+    unsafe {
+        let Some(mem) = acquire::<Memory>(&*(*data).pica_basicP, c"AEGP Memory Suite", 1) else {
+            return BAD;
+        };
+        mem.table.AEGP_FreeMemHandle.unwrap()(h.cast())
+    }
+}
+
+unsafe extern "C" fn choose(
+    data: Basic,
+    spec: Out,
+    sample: *const ae::PF_EffectWorld,
+    changed: *mut u8,
+) -> i32 {
+    event(
+        "UserOptionsDialog",
+        if sample.is_null() {
+            "no sample"
+        } else {
+            "sample"
+        },
+    );
+    // SAFETY: scripted test choice. Change only byte eight of the validated
+    // options while locked. The probe never opens a native dialog.
+    unsafe {
+        if let Some(flag) = changed.as_mut() {
+            *flag = 0;
+        }
+        with_options(data, spec, "UserOptionsDialog", |_, mem, h, bytes| {
+            if h.is_null() {
+                return BAD;
+            }
+            let mut p = null_mut();
+            let err = mem.AEGP_LockMemHandle.unwrap()(h, &mut p);
+            if err != 0 {
+                return err;
+            }
+            p.cast::<u8>().add(8).write(bytes[8] ^ 1);
+            let err = mem.AEGP_UnlockMemHandle.unwrap()(h);
+            if err == 0
+                && let Some(flag) = changed.as_mut()
+            {
+                *flag = 1;
+            }
+            err
+        })
+    }
+}
+
+unsafe extern "C" fn changed(data: Basic, spec: Out) -> i32 {
+    event("OutputInfoChanged", "");
+    // SAFETY: all output slots are writable for the duration of their calls.
+    unsafe {
+        output(data, |io, _| {
+            macro_rules! ask {
+                ($name:ident, $($arg:ident),+) => {{
+                    $(let mut $arg = std::mem::zeroed();)+
+                    log::at(stringify!($name));
+                    let err = io.$name.unwrap()(spec,$(&mut $arg),+);
+                    log::note(SUITE,stringify!($name),"OutputInfoChanged",err,&format!("{:?}",($($arg,)+)));
+                }};
+            }
+            ask!(AEGP_GetOutSpecDimensions, width, height);
+            ask!(AEGP_GetOutSpecFPS, fps);
+            ask!(AEGP_GetOutSpecDuration, duration);
+            ask!(AEGP_GetOutSpecDepth, depth);
+            ask!(AEGP_GetOutSpecAlphaLabel, alpha);
+            0
+        })
+    }
+}
+
+unsafe fn filename(mem: &Memory, handle: ae::AEGP_MemHandle) -> Option<PathBuf> {
+    let mut size = 0;
+    let mut ptr = null_mut();
+    // SAFETY: the suite owns this bounded UTF-16 block until the caller
+    // releases it. Copy the path before unlocking, even on a malformed path.
+    unsafe {
+        if mem.AEGP_GetMemHandleSize.unwrap()(handle, &mut size) != 0
+            || !(2..=65536).contains(&size)
+            || mem.AEGP_LockMemHandle.unwrap()(handle, &mut ptr) != 0
+        {
+            return None;
+        }
+        let words = std::slice::from_raw_parts(ptr.cast::<u16>(), size as usize / 2);
+        let path = words
+            .iter()
+            .position(|&w| w == 0)
+            .and_then(|n| String::from_utf16(&words[..n]).ok());
+        mem.AEGP_UnlockMemHandle.unwrap()(handle);
+        path.map(PathBuf::from)
+    }
+}
+
+fn create(folder: &Path, path: &Path, bytes: [u8; LENGTH]) -> std::io::Result<Stream> {
+    let wanted = folder.join("cells.b3o");
+    if path != wanted {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let mut file = BufWriter::new(std::fs::File::create_new(wanted)?);
+    file.write_all(&bytes)?;
+    Ok(file)
+}
+
+unsafe extern "C" fn start(data: Basic, spec: Out, flags: i32) -> i32 {
+    event("StartAdding", &flags.to_string());
+    let Some(folder) = log::folder() else {
+        return BAD;
+    };
+    // SAFETY: the path handle is returned for this call and freed after decoding.
+    unsafe {
+        with_options(data, spec, "StartAdding", |io, mem, _, bytes| {
+            let (mut h, mut reserved) = (null_mut(), 0);
+            log::at("AEGP_GetOutSpecFilePath");
+            let err = io.AEGP_GetOutSpecFilePath.unwrap()(spec, &mut h, &mut reserved);
+            log::note(
+                SUITE,
+                "AEGP_GetOutSpecFilePath",
+                "StartAdding",
+                err,
+                &format!("present={} reserved={reserved}", !h.is_null()),
+            );
+            if err != 0 {
+                return err;
+            }
+            if h.is_null() {
+                return BAD;
+            }
+            let path = filename(mem, h);
+            mem.AEGP_FreeMemHandle.unwrap()(h);
+            let Some(path) = path else {
+                return BAD;
+            };
+            let mut active = WRITING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if active.is_some() {
+                return BAD;
+            }
+            match create(folder, &path, bytes) {
+                Ok(file) => {
+                    *active = Some((spec as usize, file));
+                    0
+                }
+                Err(e) => {
+                    event("Create", &format!("{:?}", e.kind()));
+                    BAD
+                }
+            }
+        })
+    }
+}
+
+unsafe fn write_pixels(
+    file: &mut impl Write,
+    index: i32,
+    world: &ae::PF_EffectWorld,
+) -> std::io::Result<()> {
+    let (w, h, row) = (world.width, world.height, world.rowbytes);
+    if !(1..=256).contains(&w)
+        || !(1..=256).contains(&h)
+        || row < 4 * w
+        || world.data.is_null()
+        || world.world_flags & ae::PF_WorldFlag_DEEP as i32 != 0
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    for value in [index, w, h] {
+        file.write_all(&value.to_le_bytes())?;
+    }
+    for y in 0..h {
+        // SAFETY: only the visible ARGB pixels of each borrowed 8-bit row.
+        let pixels = unsafe {
+            std::slice::from_raw_parts(
+                world.data.cast::<u8>().add(y as usize * row as usize),
+                w as usize * 4,
+            )
+        };
+        file.write_all(pixels)?;
+    }
+    Ok(())
+}
+
+unsafe extern "C" fn add(
+    _: Basic,
+    spec: Out,
+    index: i32,
+    frames: i32,
+    world: *const ae::PF_EffectWorld,
+    origin: *const ae::A_LPoint,
+    compressed: u8,
+    interrupt: *mut ae::AEIO_InterruptFuncs,
+) -> i32 {
+    if compressed != 0 {
+        return BAD;
+    }
+    // SAFETY: the host lends the uncompressed frame and optional origin for this call.
+    let Some(w) = (unsafe { world.as_ref() }) else {
+        return BAD;
+    };
+    let (width, height, stride) = (w.width, w.height, w.rowbytes);
+    event(
+        "AddFrame",
+        &format!(
+            "{index}/{frames} {width}x{height} stride={stride} origin={} interrupt={}",
+            !origin.is_null(),
+            !interrupt.is_null()
+        ),
+    );
+    let mut active = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some((_, file)) = active.as_mut().filter(|(id, _)| *id == spec as usize) else {
+        return BAD;
+    };
+    // SAFETY: the caller keeps the frame alive until this callback returns.
+    unsafe { write_pixels(file, index, w) }.map_or(BAD, |_| 0)
+}
+
+unsafe extern "C" fn end(_: Basic, spec: Out, flags: i32) -> i32 {
+    event("EndAdding", &flags.to_string());
+    let mut active = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some((_, mut file)) = active.take_if(|(id, _)| *id == spec as usize) else {
+        return BAD;
+    };
+    file.flush().map_or(BAD, |_| 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn output_probe_preserves_visible_pixels_and_rejects_reuse() {
+        let mut pixels = [
+            11u8, 12, 13, 14, 55, 66, 77, 88, 21, 22, 23, 24, 55, 66, 77, 88,
+        ];
+        let folder = std::env::temp_dir().join(format!("bae-cell-probe-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("cells.b3o");
+        assert!(create(&folder, &folder.join("wrong.b3o"), INITIAL).is_err());
+        let calls = callbacks();
+        assert!(
+            calls.AEIO_UserOptionsDialog.is_some() && calls.AEIO_GetFlatOutputOptions.is_some()
+        );
+        // SAFETY: this mock descriptor points to two 8-byte rows. Neither
+        // callback uses basic data. The local stream owns only the test file.
+        unsafe {
+            let mut world: ae::PF_EffectWorld = std::mem::zeroed();
+            world.width = 1;
+            world.height = 2;
+            world.rowbytes = 8;
+            world.data = pixels.as_mut_ptr().cast();
+            let file = create(&folder, &path, INITIAL).unwrap();
+            *WRITING.lock().unwrap() = Some((0, file));
+            let add = calls.AEIO_AddFrame.expect("missing writer callback");
+            assert_eq!(
+                add(null_mut(), null_mut(), 2, 3, &world, null(), 0, null_mut()),
+                0
+            );
+            assert_eq!(calls.AEIO_EndAdding.unwrap()(null_mut(), null_mut(), 0), 0);
+            assert_ne!(
+                add(null_mut(), null_mut(), 2, 3, &world, null(), 0, null_mut()),
+                0
+            );
+        }
+        assert!(create(&folder, &path, INITIAL).is_err());
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[..16], &INITIAL);
+        assert_eq!(&bytes[28..], &[11, 12, 13, 14, 21, 22, 23, 24]);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(folder).unwrap();
+    }
+}

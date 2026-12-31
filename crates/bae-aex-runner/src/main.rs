@@ -14,9 +14,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use bae_aex_host::ipc::{
-    CompInfo, CompLayer, Depth, DialogAction, EffectInfo, FrameContext, FrameLayout, FrameTime,
-    IDENTITY, Kept, KeptData, LayerFacts, LayerInfo, LayerKind, LayerStream, Pcm, Rect, Reply,
-    Request, Sound, SoundAsk, SourceItem, WORLD_SLACK,
+    CompInfo, CompLayer, Depth, DialogAction, EffectInfo, FileRead, FrameContext, FrameLayout,
+    FrameTime, IDENTITY, Kept, KeptData, LayerFacts, LayerInfo, LayerKind, LayerStream, Pcm, Rect,
+    Reply, Request, Sound, SoundAsk, SourceItem, WORLD_SLACK,
 };
 use bae_aex_host::params::ParamValue;
 use bae_aex_host::pipl::PluginKind;
@@ -776,6 +776,7 @@ fn scan_cli() -> u8 {
 /// The loaded effect, its instances and the frame memory.
 #[derive(Default)]
 struct State {
+    files: Option<bae_aex_runner::aeio::Formats>,
     module: Option<Module>,
     instances: HashMap<u64, Instance>,
     kept: AllKept,
@@ -827,6 +828,69 @@ impl State {
 
     fn handle(&mut self, request: Request) -> Reply {
         match request {
+            Request::FileFormats(plugin) => {
+                if self.files.is_some() {
+                    return Reply::Failed("file plug-in already started".into());
+                }
+                match bae_aex_runner::aeio::start(&plugin) {
+                    Ok(files) => {
+                        let reply = Reply::FileFormats(files.descriptions());
+                        self.files = Some(files);
+                        reply
+                    }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::VerifyFile(index, signature, path) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.verify(index, signature, &path) {
+                    Ok(yes) => Reply::Verified(yes),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::OpenFile(index, signature, path) => {
+                let Some(files) = &mut self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.open(index, signature, &path) {
+                    Ok((id, info)) => Reply::OpenedFile(id, info),
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::ReadFile { id, read, shm } => {
+                // Consume the accompanying descriptor even on a stale input.
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(m) => self.shm = Some(m),
+                        Err(e) => return Reply::Failed(format!("cannot map frame memory: {e}")),
+                    }
+                }
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                let Some(map) = self.shm.as_mut() else {
+                    return Reply::Failed("no frame memory".into());
+                };
+                let result = match read {
+                    FileRead::Picture(size, at) => files.draw(id, size, at, map),
+                    FileRead::Sound(first, count) => files.sound(id, first, count, map),
+                };
+                match result {
+                    Ok(()) => Reply::Rendered,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::CloseFile(id) => {
+                let Some(files) = &mut self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.close(id) {
+                    Ok(()) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),
