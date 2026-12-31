@@ -1169,13 +1169,31 @@ impl Document {
         };
         let mut output = serde_json::Value::Null;
         let changed = match inv.id.as_str() {
-            ids::UNDO => {
-                label(stage.undo_label(&self.author));
-                stage.undo(&self.author).is_some()
-            }
-            ids::REDO => {
-                label(stage.redo_label(&self.author));
-                stage.redo(&self.author).is_some()
+            ids::UNDO | ids::REDO => {
+                // A history choice can be queued behind a final edit from the previous
+                // frame. Never apply the old distance to a different project state.
+                if inv.params["history_revision"]
+                    .as_u64()
+                    .is_some_and(|r| r != stage.revision())
+                {
+                    return (Outcome::Unchanged, output);
+                }
+                let undo = inv.id == ids::UNDO;
+                let steps = inv.params["history_steps"].as_u64().unwrap_or(1);
+                if steps > 99 || steps > stage.history_labels(&self.author, undo).len() as u64 {
+                    return (Outcome::Unchanged, output);
+                }
+                let mut changed = false;
+                for _ in 0..steps {
+                    changed |= if undo {
+                        label(stage.undo_label(&self.author));
+                        stage.undo(&self.author).is_some()
+                    } else {
+                        label(stage.redo_label(&self.author));
+                        stage.redo(&self.author).is_some()
+                    };
+                }
+                changed
             }
             ids::REVERT_PREVIEW => stage.end_preview().is_some(),
             id => {
@@ -5918,6 +5936,30 @@ mod tests {
         let labels: Vec<_> = log.entries().into_iter().map(|e| e.label).collect();
         assert_eq!(labels, ["Create Prim", "Create Prim"]);
         assert_eq!(log.entries()[1].origin, bae_model::EventOrigin::Undo);
+    }
+
+    #[test]
+    fn history_jumps_preserve_each_undo_and_discard_a_redo_branch() {
+        let mut doc = Document::new(None);
+        for name in ["/A", "/B", "/C", "/D"] {
+            create(&mut doc, name);
+        }
+        let jump = |id: &str| Invocation::with_params(id, serde_json::json!({"history_steps": 3}));
+        let rev = doc.stage().revision();
+        doc.run(&jump(ids::UNDO));
+        assert!(has(&doc, "/A") && !has(&doc, "/B"));
+        assert_eq!(doc.stage().history_labels(doc.author(), false).len(), 3);
+        let mut stale = jump(ids::REDO);
+        stale.params["history_revision"] = serde_json::json!(rev);
+        assert!(matches!(doc.run(&stale), Outcome::Unchanged));
+        doc.run(&jump(ids::REDO));
+        assert!(has(&doc, "/D"));
+        doc.run(&Invocation::new(ids::UNDO));
+        assert!(has(&doc, "/C") && !has(&doc, "/D"));
+        create(&mut doc, "/E");
+        assert!(doc.undo_state().1.is_none());
+        doc.run(&Invocation::new(ids::REDO));
+        assert!(!has(&doc, "/D"));
     }
 
     /// Edit ▸ Purge ▸ Undo: nothing left to undo or redo, the project stays.
