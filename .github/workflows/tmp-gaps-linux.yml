@@ -55,6 +55,13 @@ jobs:
           check layout -p bae-text --test layout -- paragraph_direction_moves_punctuation point_text_alignment_and_lines || failures=1
           check script -p bae-script --test scripts -- text_documents_take_every_setting || failures=1
           check camera -p bae-host --lib -- moved_view_cameras_survive_an_ae_save || failures=1
+          git restore -- crates/bae-model/command-schemas.txt
+          git switch --detach ef5411cf0ff
+          old old-viewer -p bae-ui-motion --features bae-gpu/vulkan --lib -- external_png_dropped_on_empty_viewer layer_marquee_scrolls_in_both
+          grep -q '2 failed' "$out/old-viewer.log" || failures=1
+          git switch --detach "$GITHUB_SHA"
+          check viewer -p bae-ui-motion --features bae-gpu/vulkan --lib -- external_png_dropped_on_empty_viewer layer_marquee_scrolls_in_both project_image_dropped_on_empty_viewer time_navigator_only_shows key_marquee_scrolls the_layer_list_marquee a_drag_from_an_empty_place_of_a_row || failures=1
+          cargo clippy --locked -p bae-ui-motion --features bae-gpu/vulkan --all-targets -- -D warnings 2>&1 |tee "$out/lint.log"|tail -40 || failures=1
           exit "$failures"
       - uses: actions/upload-artifact@v4
         if: always()
