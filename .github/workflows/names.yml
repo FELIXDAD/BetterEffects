@@ -1,0 +1,50 @@
+name: Check the bundled Sapphire labels and compressed dictionary
+on:
+  push:
+    branches: ['tmp/icons-names-sapphire3']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - shell: bash
+        run: |
+          git show HEAD~5:dictionaries/locales/zh-CN/boris-fx.json > crates/bae-ui-motion/base.json
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('crates/bae-ui-motion/build.rs')
+          src=p.read_text()
+          section=src[src.index('    let mut terms'):src.rindex('}')]
+          sapphire=section.replace('"plugin-everything", ', '').replace('dictionary.deflate','sapphire.deflate')
+          baseline=sapphire.replace('terms.add(name,', 'let path = if name == "boris-fx" { String::from("base.json") } else { path }; terms.add(name,').replace('sapphire.deflate','base.deflate')
+          p.write_text(src[:src.rindex('}')]+baseline+sapphire+'}\n')
+          PY
+          cargo test --locked -p bae-ui-motion --lib -- effects::dictionary::tests:: --test-threads=1
+      - if: '!cancelled()'
+        run: |
+          find target -type f -name base.deflate -execdir stat --printf='%n %s bytes\n' base.deflate sapphire.deflate dictionary.deflate \;
+          git restore crates/bae-ui-motion/build.rs
+      - if: '!cancelled()'
+        run: |
+          python3 -m pip install --quiet jsonschema
+          python3 -c 'import jsonschema,json; [jsonschema.validate(json.load(open("dictionaries/locales/zh-CN/"+name+".json")),json.load(open("dictionaries/schema/dictionary.v1.schema.json"))) for name in ("boris-fx","plugin-everything")]'
+      - run: cargo clippy --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings
+        if: '!cancelled()'
