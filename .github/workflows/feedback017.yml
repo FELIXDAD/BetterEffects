@@ -1,0 +1,66 @@
+name: Angle, context menu and floating viewer
+on:
+  push:
+    branches: ['tmp/feedback017']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 160
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: expr-lines-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Wait for the held projection before releasing the real mouse
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          cargo xtask size --json after.json
+          python tools/windows/check_fb19.py (Get-Content after.json | ConvertFrom-Json).binary after
+      - name: Real text and popup in independent windows
+        if: always()
+        run: |
+          python tools/windows/check_hover.py (Get-Content after.json | ConvertFrom-Json).binary hover
+      - name: First label on the same display
+        if: always()
+        run: |
+          python tools/windows/check_label.py (Get-Content after.json | ConvertFrom-Json).binary labels
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/windows/check_light.py labels/01_light.png
+      - name: Measure just the three follow-up changes
+        if: always()
+        run: |
+          git restore --source=2f3738b3bea -- crates/bae-ui-motion/src/timeline/frame_cells.rs crates/bae-ui-motion/src/timeline/mod.rs crates/bae-ui-motion/src/timeline/rows.rs crates/bae-ui-motion/src/timeline/no_comp.rs crates/bae-ui-motion/src/timeline/header.rs
+          cargo xtask size --json without_palette_and_label.json
+          git restore --source=2f3738b3bea -- crates/bae-ui/src/clicks.rs
+          cargo xtask size --json without_popup_and_label.json
+          git restore --source=2f3738b3bea -- crates/bae-ui-motion/src/ae_panels/character.rs crates/bae-ui-motion/src/ae_panels/character/font_menu.rs crates/bae-ui-motion/src/ae_panels/character/font_menu/picker.rs
+          git restore --source=32c4f92eae0 -- crates/bae-ui-motion/src/viewer/mod.rs
+          cargo xtask size --json before.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-017
+          path: |
+            after/*/*.png
+            hover/*.png
+            labels/*.png
+            without_*.json
+            before.json
+            after.json
+          retention-days: 7
