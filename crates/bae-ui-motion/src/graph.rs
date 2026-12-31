@@ -1756,7 +1756,7 @@ impl GraphEditor {
         let stage = cx.stage;
         let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - BAR_H), rect.max);
         let mut area = Rect::from_min_max(rect.min, pos2(rect.right(), bar.top()));
-        let mut props = shown_props(stage, &info.path, session, &self.settings);
+        let props = shown_props(stage, &info.path, session, &self.settings);
         // Keys of locked layers cannot be selected or edited (AE).
         let editable = |p: &Prop| query::locked_layer_of(stage, &p.path).is_none();
         if self.settings.show_expression_editor {
@@ -1814,7 +1814,7 @@ impl GraphEditor {
             e.used = false;
         }
         let fit = self.settings.auto_zoom && self.drag.is_none();
-        let mut frame = self.geometry(&props, axis, area, &selected, fit);
+        let mut frame = self.geometry(props, axis, area, &selected, fit);
 
         // The transform box's anchor point follows the pointer (no edit).
         if let (Some(GDrag::Anchor { bounds, keys }), Some(ptr)) = (&self.drag, pointer) {
@@ -1840,7 +1840,7 @@ impl GraphEditor {
             (edits, vline, hline) = (e, v, h);
             if !edits.is_empty() {
                 let mut specs = Vec::new();
-                for p in &mut props {
+                for p in &mut frame.props {
                     let mine: Vec<&KeyEdit> = edits
                         .iter()
                         .filter(|e| e.key.path == p.path && e.key.attr == p.attr)
@@ -1872,7 +1872,7 @@ impl GraphEditor {
                             })
                     })
                     .collect();
-                frame = self.geometry(&props, axis, area, &moved, false);
+                frame = self.geometry(frame.props, axis, area, &moved, false);
             }
         }
         // Remember the ranges (frozen while dragging and with Auto-Zoom off).
@@ -2337,23 +2337,23 @@ impl GraphEditor {
     /// Sampled curves, vertical axes, key points, handles and the transform box.
     fn geometry(
         &mut self,
-        props: &[Prop],
+        props: Vec<Prop>,
         axis: &TimeAxis,
         area: Rect,
         selected: &[KeyRef],
         fit: bool,
     ) -> Frame {
         let mut f = Frame {
-            props: props.to_vec(),
             vaxes: Vec::with_capacity(props.len()),
             pieces: Vec::with_capacity(props.len()),
             reference: Vec::with_capacity(props.len()),
+            props,
             keys: Vec::new(),
             handles: Vec::new(),
             selection_box: None,
             box_anchor: Pos2::ZERO,
         };
-        for (pi, p) in props.iter().enumerate() {
+        for (pi, p) in f.props.iter().enumerate() {
             let Some(data) = self.sampled(p, axis, area, p.speed) else {
                 f.vaxes.push(VAxis::new((0.0, 1.0), area));
                 f.pieces.push(Default::default());

@@ -57,7 +57,7 @@ fn coincident_keys_and_handles_follow_the_live_chain() {
                     .and_then(|s| s.value.clone()),
                 flag.map(Value::Bool)
             );
-            assert_eq!(h.session().lock().selected_keys, [key.clone()]);
+            assert_eq!(h.session().lock().selected_keys, std::slice::from_ref(&key));
             let linked = flag != Some(true);
             let handle = handle_pos(&mut tl, &key, true);
             let after = drag_once(&mut h, &mut tl, handle, vec2(20., -25.));
