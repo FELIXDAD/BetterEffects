@@ -355,6 +355,7 @@ fn check_original(case: &str) {
         assert!(frame.exists());
         drop(second);
         assert!(!frame.exists());
+        assert!(!mount.0.cache.exists(), "an empty cache directory remained");
         return;
     }
     if matches!(
