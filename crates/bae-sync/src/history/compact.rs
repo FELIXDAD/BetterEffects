@@ -213,3 +213,32 @@ pub fn compact_for_limit(
         .map_err(file_error)?;
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_fast_prerequisite_delays_the_dependent_slow_edit() {
+        let a = LoroDoc::new();
+        let b = LoroDoc::new();
+        let now = 2_000_000_000;
+        a.set_next_commit_timestamp(now - 36 * 3600);
+        a.get_map("m").insert("prefix", 1).unwrap();
+        a.commit();
+        let prefix = a.oplog_vv();
+        a.set_next_commit_timestamp(now + 3 * 3600);
+        a.get_map("m").insert("fast", 2).unwrap();
+        a.commit();
+        b.import(&a.export(ExportMode::Snapshot).unwrap()).unwrap();
+        b.set_next_commit_timestamp(now - 86400);
+        b.get_map("m").insert("slow", 3).unwrap();
+        b.commit();
+        let cut = boundary(&b, &b.oplog_vv(), now - 3600).unwrap();
+        assert_eq!(cut, prefix);
+        snapshot(&b, &cut).unwrap();
+        assert_eq!(
+            boundary(&b, &b.oplog_vv(), now + 4 * 3600).unwrap(),
+            b.oplog_vv()
+        );
+    }
+}
