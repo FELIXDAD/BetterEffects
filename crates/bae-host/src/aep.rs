@@ -904,7 +904,11 @@ fn name_font_axes(trees: &mut [bae_model::PrimTree]) {
         for (name, attr) in tree.spec.attrs.iter_mut() {
             let said = (name.starts_with(OF_PREFIX)).then(|| Axis::read(attr.value.as_ref()?));
             // (One that is from a file of After Effects has its own.)
-            if let Some(mut axis) = said.flatten().filter(|axis| axis.title.is_empty()) {
+            // With neither a title nor a name, leave the writer its four-letter tag fallback.
+            if let Some(mut axis) = said
+                .flatten()
+                .filter(|axis| axis.title.is_empty() && !axis.name.is_empty())
+            {
                 axis.title = tr("Font Axis @0").replace("@0", tr(&axis.name));
                 attr.value = Some(axis.value());
             }
@@ -1957,6 +1961,32 @@ mod tests {
         let model = export::export(&stage, &Default::default());
         let ours = aep::encode(&model, &app).unwrap();
         assert_eq!(aep::missing(&model, &ours, true), None);
+    }
+
+    #[test]
+    fn a_font_axis_keeps_its_title_or_falls_back_to_its_tag_on_save() {
+        let fixture = include_bytes!("../../bae-interop-ae/tests/aep/font_axis.aep.gz");
+        let mut bytes = Vec::new();
+        let mut packed = flate2::read::GzDecoder::new(&fixture[..]);
+        std::io::Read::read_to_end(&mut packed, &mut bytes).unwrap();
+        let at = bytes.windows(4).position(|w| w == b"vfdn").unwrap();
+        let path = Path::new("axis.aep");
+        // Hide only the title chunk for the second pass. Keep the axis range,
+        // keyframes and expression intact, as in older files without a title.
+        for (id, expected) in [(b"vfdn", "字体轴 Weight"), (b"junk", "Font Axis wght")] {
+            bytes[at..at + 4].copy_from_slice(id);
+            let doc = aep::read_aep(&bytes, "axis.aep").unwrap();
+            let mut stage = Stage::new();
+            bae_interop_ae::open_document_into(&doc, path, &mut stage, &|_| None).unwrap();
+            let mut model = export::export(&stage, &Default::default());
+            name_font_axes(&mut model.prims);
+            let saved = aep::encode(&model, &|_: &str| None).unwrap();
+            let title = saved.windows(4).position(|w| w == b"vfdn").unwrap();
+            assert!(
+                saved[title + 16..].starts_with(expected.as_bytes()),
+                "missing {expected}"
+            );
+        }
     }
 
     /// The font a Basic Text goes to After Effects with has its characters: Chinese
