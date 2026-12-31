@@ -178,7 +178,7 @@ pub(crate) fn inline_error(
 }
 
 /// One row of the editor, with the complete diagnostic available on hover.
-pub(crate) fn error_line(ui: &mut egui::Ui, area: egui::Rect, message: &str) {
+pub(crate) fn error_line(ui: &egui::Ui, area: egui::Rect, message: &str) {
     if !area.is_positive() || !ui.is_rect_visible(area) {
         return;
     }
