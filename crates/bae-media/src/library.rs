@@ -720,9 +720,15 @@ impl QueueState {
         for job in jobs {
             let key = job.key();
             let bytes = job.output_bytes();
-            if self.wanted.contains(&key) || bytes > remaining || !cache.takes(&key, bytes) {
-                // A result that cannot stay in the cache would be decoded
-                // twice. Leave it for the request that uses it immediately.
+            if self.wanted.contains(&key) {
+                continue;
+            }
+            if bytes > remaining || !cache.takes(&key, bytes) {
+                // Decode on demand. A visible playhead still needs its cursor
+                // even if its texture does not fit the prefetch budget.
+                if self.playing && job.file.info.kind == MediaKind::Movie {
+                    self.previous.push(key);
+                }
                 continue;
             }
             remaining -= job.output_bytes();
