@@ -1,0 +1,59 @@
+name: Windows native shape Save As
+on:
+  push:
+    branches: ['tmp/formats-shapes-win*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  CARGO_TERM_COLOR: never
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 12
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install --only-binary=:all: pillow comtypes
+          rustup toolchain install || rustup show
+      - name: Build and compare
+        run: |
+          for ref in 476c34c25f8 HEAD; do
+            git restore --source="$ref" -- crates
+            cargo build --locked --release -p bae --bin bae
+            if [[ "$ref" != HEAD ]]; then
+              python -u tools/windows/shape_cases.py target/release/bae.exe before low1 low2 low3 low4 low5 | tee before.log
+              grep -F "failures ['low1', 'low2', 'low3', 'low4']" before.log
+              python -u tools/windows/window_shapes.py target/release/bae.exe before --baseline || echo "Inspect baseline window screenshots"
+            fi
+            echo "release bytes $ref $(wc -c < target/release/bae.exe)"
+          done
+      - name: Synthetic CLI and MCP projects
+        run: |
+          python -u tools/windows/shape_cases.py target/release/bae.exe out | tee cli.log
+          grep -F 'failures []' cli.log
+      - name: Real Save As dialog
+        run: python -u tools/windows/window_shapes.py target/release/bae.exe out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shape-save
+          path: |
+            before.log
+            before/gui/*.png
+            before/gui/bae.txt
+            cli.log
+            out/gui/*.png
+            out/gui/bae.txt
+            out/gui/*.aep
+            out/low*.aep
+          retention-days: 1
