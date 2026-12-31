@@ -1,0 +1,2 @@
+# limit 2400
+l | -p bae-ui --lib -- small_dialog_titles_keep_latin_weight_and_follow_display_scale keys_choose_like_ae button_order_follows_the_platform
