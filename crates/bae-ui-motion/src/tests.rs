@@ -6253,6 +6253,43 @@ fn project_panel_renames_the_item_another_panel_asks_for() {
 }
 
 #[test]
+fn external_png_dropped_on_empty_viewer_creates_a_comp_in_one_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plate.png");
+    std::fs::write(&path, PNG_1X1).unwrap();
+    let mut h = Harness::new();
+    let mut viewer = CompositionViewer::new(None);
+    h.frame("composition", &mut viewer, Vec::new());
+    let id = PanelId::new("composition");
+    let mut requests = PanelRequests::default();
+    let raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+        dropped_files: vec![std::sync::Arc::new(Dropped(path))],
+        events: vec![egui::Event::PointerMoved(pos2(400., 300.))],
+        ..Default::default()
+    };
+    let (stage, author, resources) = (&h.stage, &h.author, &h.resources);
+    let mut out = h.ctx.run_ui(raw, |ui| {
+        let mut cx = PanelContext::new(&id, "composition", stage, author, resources, &mut requests);
+        viewer.ui(ui, &mut cx);
+    });
+    out.textures_delta.clear();
+    let imp = requests
+        .invocations
+        .iter()
+        .find(|i| i.id == "item.import")
+        .unwrap();
+    assert_eq!(imp.params["create_comp"], json!(true));
+    assert!(imp.params.get("comp").is_none());
+    h.apply(requests);
+    h.frame("composition", &mut viewer, Vec::new());
+    let comp = h.session().lock().active_comp.clone().unwrap();
+    assert_eq!(query::comp_layers(&h.stage, &comp).len(), 1);
+    h.stage.undo(&h.author).unwrap();
+    assert!(query::comps(&h.stage).is_empty());
+}
+
+#[test]
 fn project_image_dropped_on_empty_viewer_opens_a_matching_comp() {
     let mut h = Harness::new();
     let folder = tempfile::tempdir().unwrap();
