@@ -78,10 +78,12 @@ jobs:
           old old-media -p bae-shell --lib -- upload_keeps_relative_media
           git switch --detach "$GITHUB_SHA"
           check mirror -p bae-shell --lib -- server_log_survives_an_offline_restart server_project::tests two_documents_share_a_project_through_a_hub || failures=1
+          git switch --detach 714ece13bfb
+          old old-writer -p bae-hub --test hub -- a_writer_reopening
           git switch --detach e9e8ee3d939
           old old-recent -p bae-hub --test hub -- the_recent_projects_list_must_not_recreate
           git switch --detach "$GITHUB_SHA"
-          check recent -p bae-hub --test hub -- the_recent_projects_list_must_not_recreate || failures=1
+          check recent -p bae-hub --test hub -- a_writer_reopening the_recent_projects_list_must_not_recreate || failures=1
           git switch --detach 6632eb7b44a
           old old-picker -p bae-shell --lib -- the_server_picker_starts
           git switch --detach "$GITHUB_SHA"
