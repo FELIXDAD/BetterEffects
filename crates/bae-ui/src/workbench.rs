@@ -70,6 +70,9 @@ pub struct WorkbenchState {
     /// Panels whose first-use instruction the user dismissed.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub dismissed_coachmarks: BTreeSet<String>,
+    /// The built-in picker previews colors unless the user unchecked Preview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picker_preview: Option<bool>,
     /// Workspace bar order chosen in Edit Workspaces (ids; others follow).
     pub order: Vec<String>,
     /// Workspaces not shown in the bar (still in Window > Workspace).
@@ -795,6 +798,12 @@ impl Workbench {
     ) -> Vec<Invocation> {
         self.refresh_registries();
         crate::a11y::install(ui.ctx());
+        let saved = self.state.picker_preview.unwrap_or(true);
+        let preview = crate::color_picker::preview_enabled(ui.ctx(), saved);
+        if preview != saved {
+            self.state.picker_preview = Some(preview);
+            self.save_requested = true;
+        }
         crate::theme::sync_contrast(ui);
         crate::theme::sync_skin(ui);
         ime_undo_before(ui.ctx());

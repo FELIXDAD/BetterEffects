@@ -285,6 +285,15 @@ pub enum ColorEdit {
     Cancel,
 }
 
+fn preview_id() -> Id {
+    Id::new("bae-ui.color-picker.preview")
+}
+
+/// Start a new UI context with the saved choice. All its pickers share it.
+pub(crate) fn preview_enabled(ctx: &egui::Context, saved: bool) -> bool {
+    ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(preview_id(), || saved))
+}
+
 fn channel_id() -> Id {
     Id::new("bae-ui.color-picker.channel")
 }
@@ -398,13 +407,18 @@ pub fn picker(ctx: &egui::Context, id: Id, title: &str, color: [f64; 4]) -> Colo
     });
     let mut channel: Channel = ctx.data(|d| d.get_temp(channel_id())).unwrap_or_default();
     let before = st.color;
+    let was_preview = preview_enabled(ctx, true);
+    let mut preview = was_preview;
     let shown = dialog::window(ctx, id.with("window"), title, |ui| {
-        let out = picker_body(ui, id, &mut st, &mut channel);
+        let out = picker_body(ui, id, &mut st, &mut channel, &mut preview);
         let keys = dialog::keys(ui.ctx(), true);
         if out == Outcome::None { keys } else { out }
     });
     let closed = dialog::closed_by_title_bar(ctx, id.with("window"));
-    ctx.data_mut(|d| d.insert_temp(channel_id(), channel));
+    ctx.data_mut(|d| {
+        d.insert_temp(channel_id(), channel);
+        d.insert_temp(preview_id(), preview);
+    });
     let rgba = |c: &PickerColor| [c.rgb[0], c.rgb[1], c.rgb[2], st.original[3]];
     match shown {
         Some(Outcome::Ok) => {
@@ -421,9 +435,13 @@ pub fn picker(ctx: &egui::Context, id: Id, title: &str, color: [f64; 4]) -> Colo
         }
         _ => {
             let changed = st.color != before;
-            let live = rgba(&st.color);
+            let live = if preview {
+                rgba(&st.color)
+            } else {
+                st.original
+            };
             ctx.data_mut(|d| d.insert_temp(id, st));
-            if changed {
+            if was_preview != preview || (preview && changed) {
                 ColorEdit::Live(live)
             } else {
                 ColorEdit::None
@@ -435,7 +453,13 @@ pub fn picker(ctx: &egui::Context, id: Id, title: &str, color: [f64; 4]) -> Colo
 const FIELD: f32 = 200.0;
 const SLIDER_W: f32 = 18.0;
 
-fn picker_body(ui: &mut Ui, id: Id, st: &mut PickerState, channel: &mut Channel) -> Outcome {
+fn picker_body(
+    ui: &mut Ui,
+    id: Id,
+    st: &mut PickerState,
+    channel: &mut Channel,
+    preview: &mut bool,
+) -> Outcome {
     let mut out = Outcome::None;
     ui.horizontal_top(|ui| {
         // Field and slider.
@@ -538,6 +562,8 @@ fn picker_body(ui: &mut Ui, id: Id, st: &mut PickerState, channel: &mut Channel)
             if crate::dialog::pill_width(ui, tr("Cancel"), false, true, 72.0).clicked() {
                 out = Outcome::Cancel;
             }
+            ui.add_space(8.);
+            crate::widgets::checkbox(ui, preview, tr("Preview"));
         });
     });
     out
@@ -866,6 +892,16 @@ pub fn swatch_picker(
                 open = false;
             }
             ColorEdit::Cancel => open = false,
+            // Drop the temporary override on every target, including mixed
+            // selections. The picker itself stays open with the new color.
+            ColorEdit::Live(_)
+                if ctx.data(|d| {
+                    d.get_temp::<bool>(preview_id()) == Some(false)
+                        && d.get_temp::<SystemSlot>(system_id()).is_none()
+                }) =>
+            {
+                out = ColorEdit::Cancel
+            }
             _ => {}
         }
     }
@@ -1031,6 +1067,7 @@ pub const LABELS: &[&str] = &[
     "Hex Color",
     "Eyedropper",
     "Only Web Colors",
+    "Preview",
     "Hue",
     "Saturation",
     "Brightness",
@@ -1048,6 +1085,71 @@ mod tests {
 
     fn close(a: [f64; 3], b: [f64; 3]) -> bool {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9)
+    }
+
+    #[test]
+    fn preview_switch_reverts_without_dismissing_the_picker() {
+        use egui::{Event, PointerButton, RawInput};
+        let ctx = crate::testing::ctx_with_fonts();
+        ctx.enable_accesskit();
+        let id = Id::new("swatch");
+        let frame = |open, events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 650.))),
+                events,
+                ..Default::default()
+            };
+            let mut result = ColorEdit::None;
+            let mut out = ctx.run_ui(input, |ui| {
+                result = swatch_picker(ui.ctx(), id, open, "Color", &mut [1., 0., 0., 1.]);
+            });
+            out.textures_delta.clear();
+            (result, out.platform_output.accesskit_update.unwrap())
+        };
+        frame(true, vec![]);
+        frame(false, vec![]);
+        let (_, tree) = frame(false, vec![]);
+        let find = |name| {
+            let n = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some(tr(name)))
+                .expect("picker control")
+                .1
+                .bounds()
+                .unwrap();
+            pos2((n.x0 + n.x1) as f32 * 0.5, (n.y0 + n.y1) as f32 * 0.5)
+        };
+        let click = |pos| {
+            frame(false, vec![Event::PointerMoved(pos)]);
+            let press = |pressed| {
+                frame(
+                    false,
+                    vec![Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    }],
+                )
+                .0
+            };
+            press(true);
+            press(false)
+        };
+        let field = find("Color Field");
+        assert!(matches!(click(field), ColorEdit::Live(_)));
+        let toggle = find("Preview");
+        assert_eq!(click(toggle), ColorEdit::Cancel);
+        assert_eq!(click(field + vec2(25., 35.)), ColorEdit::None);
+        let ColorEdit::Live(chosen) = click(toggle) else {
+            panic!("restore current choice")
+        };
+        assert_eq!(click(toggle), ColorEdit::Cancel);
+        assert_eq!(click(find("OK")), ColorEdit::Commit(chosen));
+        frame(true, vec![]);
+        frame(false, vec![]);
+        assert_eq!(click(field), ColorEdit::None);
     }
 
     /// Use System Color Picker: the system's picker opens on the colour,
