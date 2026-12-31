@@ -285,7 +285,7 @@ mod tests {
     use std::ptr::{null, null_mut};
 
     #[test]
-    fn import_slots_reject_stale_options_and_keep_footage_after_refusing_comp() {
+    fn import_slots_reject_stale_options_and_keep_distinct_comp_callbacks() {
         let suite = super::super::register::import_suite(4)
             .unwrap()
             .cast::<ae::AEGP_FIMSuite4>();
@@ -308,7 +308,6 @@ mod tests {
             );
             assert_ne!(kinds(0, 0, null(), 1, &ext), 0);
             assert_ne!(kinds(id, 0, null(), 1, null()), 0);
-            let unsupported = ae::PF_Err_INVALID_CALLBACK as i32;
             let classic = ae::AEIO_FileKind {
                 mac: ae::PFILE_FileKind {
                     type_: 5,
@@ -325,7 +324,7 @@ mod tests {
             };
             assert_eq!(set(id, 0, &calls), 0);
             calls.refcon = std::ptr::dangling_mut();
-            assert_eq!(set(id, 2, &calls), unsupported);
+            assert_eq!(set(id, 2, &calls), 0);
             let flavors = registered(4);
             assert_eq!(flavors[0].format.index, 4);
             assert_eq!(flavors[0].format.kinds, [[5, 3]]);

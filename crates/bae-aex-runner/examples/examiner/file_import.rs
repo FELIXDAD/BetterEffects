@@ -48,7 +48,60 @@ pub unsafe extern "C" fn ImportMain(
         {
             return BAD;
         }
+        let comp = ae::AE_FIM_ImportCallbacks {
+            import_cb: Some(comp_import),
+            ..calls
+        };
+        if io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 2, &comp) != 0 {
+            return BAD;
+        }
         register(basic, id, Probe::Still)
+    }
+}
+
+unsafe extern "C" fn comp_import(
+    path: *const u16,
+    options: ae::AE_FIM_ImportOptions,
+    action: i32,
+    item: ae::AEGP_ItemH,
+    context: ae::AE_FIM_Refcon,
+) -> i32 {
+    // SAFETY: this is the live basic suite registered at startup, and all
+    // output slots belong to this callback.
+    unsafe {
+        let basic = &*context.cast::<ae::SPBasicSuite>();
+        let Some(s) = manager(basic) else { return BAD };
+        let Some(comps) = acquire::<ae::AEGP_CompSuite11>(basic, c"AEGP Comp Suite", 25) else {
+            return BAD;
+        };
+        let name: Vec<u16> = "Imported Link".encode_utf16().chain([0]).collect();
+        let aspect = ae::A_Ratio { num: 1, den: 1 };
+        let rate = ae::A_Ratio { num: 24, den: 1 };
+        let duration = ae::A_Time {
+            value: 3,
+            scale: 24,
+        };
+        let (mut made, mut selected) = (null_mut(), null_mut());
+        if action != -1
+            || !item.is_null()
+            || comps.table.AEGP_CreateComp.unwrap()(
+                null_mut(),
+                name.as_ptr(),
+                65,
+                33,
+                &aspect,
+                &duration,
+                &rate,
+                &mut made,
+            ) != 0
+            || comps.table.AEGP_GetItemFromComp.unwrap()(made, &mut selected) != 0
+            || selected.is_null()
+            || s.table.AEGP_SetImportedItem.unwrap()(options, selected) != 0
+            || read(path).is_some_and(|b| b[4] == b'!')
+        {
+            return BAD;
+        }
+        0
     }
 }
 
