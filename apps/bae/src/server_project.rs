@@ -77,7 +77,7 @@ pub fn prepare(
     }
     bae_platform::settings::write_atomic(&note, &serde_json::to_vec(&binding)?)?;
     if selected.upload {
-        doc.save_as_folder(&path)?;
+        doc.upload_copy(&path)?;
     } else if !path.try_exists()? {
         Document::new(None).save_as_folder(&path)?;
     }
@@ -175,6 +175,84 @@ mod tests {
         );
         assert_eq!(std::fs::read(log).unwrap(), b"still here");
         assert!(path.join("project.json").is_file());
+    }
+
+    #[test]
+    fn upload_keeps_relative_media_online_without_publishing_its_original_folder() {
+        use bae_model::{AuthorId, CommandRegistry, Project};
+        let root = tempfile::tempdir().unwrap();
+        bae_model::asset::keep_in(&root.path().join("footage-places"));
+        let original = root.path().join("Source.bae");
+        let mut source = Project::new();
+        let mut commands = CommandRegistry::with_builtins();
+        commands
+            .register(bae_package::commands::SetAssetFiles)
+            .unwrap();
+        for (command, params) in [
+            (
+                "prim.create",
+                serde_json::json!({"path":"/Card","prim_type":"Asset"}),
+            ),
+            (
+                "asset.set_files",
+                serde_json::json!({"assets":[{"path":"/Card","file":{
+                    "relative":"card.png", "original":"/old-volume/private-folder/card.png","size":4
+                }}]}),
+            ),
+        ] {
+            commands
+                .execute(&mut source.stage, &AuthorId::system(), command, params)
+                .unwrap();
+        }
+        source.save_as_folder(&original).unwrap();
+        let media = original.join("card.png");
+        std::fs::write(&media, b"card").unwrap();
+        let mut doc = Document::new(None);
+        doc.open(&original).unwrap();
+        let path = prepare(
+            &root.path().join("state"),
+            HubChoice {
+                address: "127.0.0.1:1".into(),
+                id: "film".into(),
+                name: "Film".into(),
+                writable: true,
+                created: true,
+                upload: true,
+            },
+            &mut doc,
+        )
+        .unwrap();
+        // Reopening the project after a restart must recover the local link.
+        bae_model::asset::keep_in(&root.path().join("footage-places"));
+        let loaded = Document::load(&path).unwrap();
+        let asset = loaded
+            .project
+            .stage
+            .prim(&"/Card".parse().unwrap())
+            .unwrap();
+        let file = bae_model::AssetFile::from_prim(&asset).unwrap();
+        let found = loaded.assets.locate_recorded(&file);
+        assert_eq!(
+            found.path().and_then(|p| p.canonicalize().ok()),
+            Some(media.canonicalize().unwrap())
+        );
+        assert!(!path.join("card.png").exists());
+        let recorded = asset
+            .value(bae_model::asset::attrs::ORIGINAL)
+            .unwrap()
+            .as_str()
+            .unwrap();
+        assert!(!recorded.contains("private-folder"));
+        assert!(!recorded.contains("Source.bae"));
+        assert!(recorded.starts_with("local:"));
+        assert!(file.relative.is_none());
+        assert!(!file.on_uploader());
+        bae_model::asset::keep_in(&root.path().join("other-places"));
+        bae_model::asset::project_is_at(Some(bae_model::asset::Place::server()));
+        let other = bae_model::AssetFile::from_prim(&asset).unwrap();
+        assert!(other.on_uploader());
+        assert_eq!(bae_model::asset::shown(&other.original), "card.png");
+        bae_model::asset::project_is_at(None);
     }
 
     #[test]

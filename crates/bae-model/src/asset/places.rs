@@ -52,6 +52,17 @@ struct Places {
 pub struct Place(Option<Base>);
 
 impl Place {
+    /// Server projects only publish an opaque local key and a file name.
+    /// Their state directory is never a base for external asset references.
+    pub fn server() -> Self {
+        Self(Some(Base {
+            path: String::new(),
+            itself: false,
+            carries: true,
+            server: true,
+        }))
+    }
+
     /// Resolves the path on disk: not on the UI thread.
     pub fn of(location: &Path) -> Self {
         Place(Base::of(location))
@@ -66,6 +77,7 @@ struct Base {
     itself: bool,
     /// The project carries its footage (`.baez`).
     carries: bool,
+    server: bool,
 }
 
 impl Base {
@@ -81,6 +93,7 @@ impl Base {
             path: to_slash(whole.as_deref().unwrap_or(base)),
             itself: !carries && !location.is_dir(),
             carries,
+            server: false,
         })
     }
 }
@@ -166,6 +179,18 @@ fn local(original: &str) -> Option<(&str, &str)> {
 }
 
 impl AssetFile {
+    /// Only true when a reference has no corresponding local file entry on
+    /// this machine. Projects opened from disk keep their usual wording.
+    pub fn on_uploader(&self) -> bool {
+        local(&self.original).is_some()
+            && PLACES
+                .read()
+                .unwrap()
+                .as_ref()
+                .and_then(|places| places.project.as_ref())
+                .is_some_and(|p| p.server)
+    }
+
     /// The reference as the open project stores it.
     pub(super) fn stored(&self) -> AssetFile {
         if !is_absolute(&self.original) {
@@ -366,6 +391,7 @@ mod tests {
             path: base.into(),
             itself,
             carries: false,
+            server: false,
         }
         .way_to(path)
         .and_then(|(relative, near)| near.then_some(relative))

@@ -1017,7 +1017,20 @@ impl ProjectPanel {
         };
         let status = crate::footage_status::FootageStatus::shared(ui.ctx()).latest();
         let silent = status.unread_sound(path);
-        let lines = info_lines(&item, comp.as_ref(), facts, silent);
+        let mut lines = info_lines(&item, comp.as_ref(), facts, silent);
+        if status.is_missing(path)
+            && let Some(file) = bae_model::AssetFile::from_prim(&item)
+            && file.on_uploader()
+        {
+            lines.insert(
+                0,
+                format!(
+                    "{} · {}",
+                    file.file_name(),
+                    tr("Footage is on the uploader’s computer.")
+                ),
+            );
+        }
         let mut y = rect.top() + 7.5;
         let first = std::iter::once((format!("{name}{uses}"), color::TEXT_STRONG));
         for (text, ink) in first.chain(lines.into_iter().map(|l| (l, color::TEXT))) {
@@ -2821,6 +2834,10 @@ pub(crate) fn type_name(stage: &Stage, path: &PrimPath, kind: ItemKind) -> &'sta
 /// Chinese strings of this module (keys are the English text, see
 /// `bae_ui::i18n`).
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "Footage is on the uploader’s computer.",
+        "素材在上传者电脑上。",
+    ),
     ("Icon View", "图标视图"),
     ("Icon Size", "图标大小"),
     ("Flatten All", "全部摊平"),
