@@ -118,3 +118,50 @@ fn preparing_in_steps_merges_the_same() {
     }
     assert!(prepared_first > 50, "{prepared_first}");
 }
+
+#[test]
+fn prefetch_after_reopening_keeps_edits_between_snapshot_and_merge() {
+    let source = doc(1);
+    let make = |n: u64| {
+        let d = doc(n);
+        let map = d.get_map("frames");
+        for i in 0..3000 {
+            map.insert(&format!("{n}/{i}"), i).unwrap();
+        }
+        d.commit();
+        d
+    };
+    for peer in [make(2), make(3)] {
+        source
+            .import(&peer.export(ExportMode::all_updates()).unwrap())
+            .unwrap();
+    }
+    let snapshot = source.export(ExportMode::Snapshot).unwrap();
+    let reopened = doc(4);
+    reopened.import(&snapshot).unwrap();
+    let base = reopened.oplog_vv();
+    let store = reopened.inner().oplog().lock().change_store().clone();
+    reopened.get_map("frames").insert("2/0", -1).unwrap();
+    reopened.commit();
+    store.prefetch_merge_blocks();
+    while reopened.inner().prepare_to_merge_step(1, 16) == ExportFlushStep::More {}
+    source.get_map("frames").insert("3/0", -2).unwrap();
+    source.commit();
+    reopened
+        .import(&source.export(ExportMode::updates(&base)).unwrap())
+        .unwrap();
+    source
+        .import(&reopened.export(ExportMode::updates(&base)).unwrap())
+        .unwrap();
+    assert_eq!(source.oplog_vv(), reopened.oplog_vv());
+    assert_eq!(source.get_deep_value(), reopened.get_deep_value());
+    assert_eq!(
+        reopened
+            .get_map("frames")
+            .get("2/0")
+            .unwrap()
+            .into_value()
+            .unwrap(),
+        (-1).into()
+    );
+}

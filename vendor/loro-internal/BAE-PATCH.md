@@ -33,7 +33,7 @@
    - 导入时（新版本包含旧版本），窗口里没有哪个移动可能成环，就把新操作直接插进去（`ops_to_insert`）：这时每个操作都有效，节点在哪里由关于它的最后一个操作决定，后来的操作不用撤。成环的可能按父节点的全部历史判断，宁可多算；可能成环时照原来的做。
    - `register_only_concurrency` 也认树：树的差别只由它自己在两个版本之间的操作算出，不看从哪里重放，所以两边同时加图层时不必从很早的共同版本重放全部历史。
 
-9. 合并要用的历史表可以提前分几次建（`src/history_cache.rs`、`src/oplog.rs`、`src/oplog/change_store.rs`、`src/diff_calc/tree.rs`、`src/loro.rs`，只加了函数）。`LoroDoc::prepare_to_merge_step` 每次读几个变更块，读完再按顺序执行几百个树操作，和 `ensure_all_caches_exist` 一次建成的表相同；中间来的编辑和导入照常记进去。没建完时有人要用，仍然当场一次建成。由后台线程一次一步地调，每步拿着文档的锁不到一毫秒。
+9. 合并要用的历史表可以提前分几次建（`src/history_cache.rs`、`src/oplog.rs`、`src/oplog/change_store.rs`、`src/diff_calc/tree.rs`、`src/loro.rs`，只加了函数）。`LoroDoc::prepare_to_merge_step` 每次读几个变更块，读完再按顺序执行几百个树操作，和 `ensure_all_caches_exist` 一次建成的表相同；中间来的编辑和导入照常记进去。没建完时有人要用，仍然当场一次建成。后台线程分步调用。第一次预读前，按作者核对内存中变更块的起止位置，已齐全时跳过压缩表扫描。从快照重开的文档可能只有末块，先在文档锁外读取共享字节的表副本。一次放回缺少的块头，保留其间改过的块。若期间表的版本变了则丢弃预读，首次访问仍会核对，缺块时沿用原读法。
 
 10. 从头到尾读一遍存着的 map（`src/stored.rs`，以及 `src/loro.rs` 的 `LoroDoc::stored_containers`、`src/state/value_decode.rs` 的 `visit_map`、`src/utils/kv_wrapper.rs` 的 `scan_in_steps`、`size`、两层 store 里的 `all_stored`，只加了函数）。`stored_containers` 给出 kv 存储这一刻的一份（共用字节，不复制内容），前提是所有容器都已经编码在里面：刚从快照读入的文档就是这样；有还没编码的改动、有未提交的操作、或者是裁过历史的文档，返回 `None`。`stored::read_map` 直接在字节上读一个 map：它在谁里面（名字里的各级键）、每个键的文字、哪些子 map 还在。里面有列表、别的容器，或者字节读不懂，就报错，由调用的人改用原来的办法。不改文档，也不在文档里留下解码后的东西。
 
