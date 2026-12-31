@@ -3178,7 +3178,7 @@ impl Panel for CompositionViewer {
                 }
             }
         }
-        if !tracks {
+        if !tracks && !self.feather.point_menu() {
             menu::frame(
                 &mut self.menu_layers,
                 self.menu_key.as_ref(),
