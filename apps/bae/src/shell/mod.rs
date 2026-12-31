@@ -2048,7 +2048,17 @@ impl Shell {
                     tracing::info!("saved {}", done.target.display());
                     self.after_file_command(!done.copy, before.as_deref());
                     let notes = self.document.take_save_notes();
-                    if !notes.is_empty() || !self.document.is_saving() {
+                    if let Some(seen) = self.document.take_seen() {
+                        self.saving = None;
+                        let (text, more) = files::seen_text(&done.target, &seen);
+                        if more {
+                            self.set_notice(String::new());
+                            self.workspace
+                                .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
+                        } else {
+                            self.set_notice(text);
+                        }
+                    } else if !notes.is_empty() || !self.document.is_saving() {
                         self.saving = None;
                         self.saved_notice(false, &notes);
                     }

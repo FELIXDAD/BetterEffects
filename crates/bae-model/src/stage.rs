@@ -662,6 +662,49 @@ impl Stage {
         Ok(out)
     }
 
+    /// The project as it is seen now, in one new document: nothing that was changed, covered or
+    /// deleted, nor who did what when, or in which sublayer, is in it. `edit` may change each
+    /// top-level prim (with everything in it) on its way. For a copy that goes to somebody else:
+    /// it no longer syncs with this one.
+    pub fn visible_copy(
+        &self,
+        author: &AuthorId,
+        edit: &mut dyn FnMut(&mut crate::prim::PrimTree),
+    ) -> Result<Self> {
+        let mut out = Stage::new();
+        let linked = self.externals.iter();
+        out.externals = linked
+            .map(|(key, stage)| (key.clone(), stage.reading_copy()))
+            .collect();
+        out.transact(author, "copy", |tx| {
+            // (With the numbers they have: what comes through a reference is no copy.)
+            tx.restoring(|tx| {
+                for mut tree in self.as_one() {
+                    edit(&mut tree);
+                    let path = PrimPath::root().child(&tree.name)?;
+                    tx.apply(Op::RestorePrim {
+                        path,
+                        tree,
+                        index: None,
+                    })?;
+                }
+                Ok::<_, ModelError>(())
+            })?;
+            // One sublayer has its prims in their order, but for those that come through a
+            // reference in between.
+            if self.may_refer() {
+                for parent in std::iter::once(PrimPath::root()).chain(self.traverse()) {
+                    let order = self.children(&parent);
+                    if tx.stage().children(&parent) != order {
+                        tx.apply(crate::child_order::in_order(&parent, &order))?;
+                    }
+                }
+            }
+            Ok::<_, ModelError>(())
+        })?;
+        Ok(out)
+    }
+
     /// [`Stage::transact`] with a write guard: every op on, new sublayer named, or
     /// edit-target switch to a sublayer for which `allow` returns false fails with
     /// [`ModelError::WriteDenied`] *before* anything is written, so a refused

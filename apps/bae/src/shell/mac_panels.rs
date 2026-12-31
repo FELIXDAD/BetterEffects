@@ -1,5 +1,6 @@
 //! Main-thread AppKit entry points and owned results from the modal panels.
 use std::ffi::c_char;
+use std::path::{Path, PathBuf};
 
 use bae_ui::files::{ImportSelection, OpenRequest};
 use objc2::rc::Retained;
@@ -23,6 +24,15 @@ unsafe extern "C" {
         create_comp: &mut bool,
         kind: &mut isize,
     ) -> *mut NSArray<NSURL>;
+    fn bae_save_panel(
+        view: *mut AnyObject,
+        labels: &NSArray<NSString>,
+        types: &NSArray<NSString>,
+        extensions: &NSArray<NSString>,
+        folder: &NSString,
+        name: &NSString,
+        checked: &mut bool,
+    ) -> *mut NSURL;
     fn bae_dock_progress(percent: i32);
     fn bae_prepare_notifications();
     fn bae_render_notification(title: &NSString);
@@ -107,6 +117,34 @@ pub fn import(window: Option<&Window>, request: &OpenRequest) -> ImportSelection
             _ => bae_model::psd::ImportKind::Footage,
         },
     }
+}
+
+/// Save As: a panel with the file `types` (label and extension) and a check box with a tool tip
+/// (not for After Effects projects). The path chosen, and whether the box is checked.
+pub fn save_as(
+    window: Option<&Window>,
+    name: &str,
+    folder: Option<&Path>,
+    types: &[(&str, &str)],
+    [check, tip]: [&str; 2],
+) -> Option<(PathBuf, bool)> {
+    let titles = labels(&[tr("Save As"), tr("Format:"), check, tip]);
+    let (kinds, extensions): (Vec<&str>, Vec<&str>) = types.iter().copied().unzip();
+    let folder = folder.map(Path::to_string_lossy).unwrap_or_default();
+    let mut checked = false;
+    // SAFETY: synchronous main-thread panel, nil on cancel or a retained file URL.
+    let url = unsafe {
+        Retained::from_raw(bae_save_panel(
+            view(window),
+            &titles,
+            &labels(&kinds),
+            &labels(&extensions),
+            &NSString::from_str(&folder),
+            &NSString::from_str(name),
+            &mut checked,
+        ))
+    };
+    Some((url?.to_file_path()?, checked))
 }
 
 pub struct NotificationWarmUp;
