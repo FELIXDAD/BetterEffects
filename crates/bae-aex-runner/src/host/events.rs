@@ -462,15 +462,25 @@ impl Module {
                 return Ok(result);
             }
         }
-        crate::drawbot::begin(event.frame, event.scale);
-        let mut draw = at(extra(ae::PF_Event_DRAW as _, editor));
-        draw.u.draw = ae::PF_DrawEventInfo {
-            update_rect: rect,
-            depth: 32,
+        let frames = (self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0)
+            .then(|| crate::aegp::later::draw::Draw::begin(&raw mut editor.context.pointer));
+        let mut paint = || -> Result<(), Error> {
+            crate::drawbot::begin(event.frame, event.scale);
+            let mut draw = at(extra(ae::PF_Event_DRAW as _, editor));
+            draw.u.draw = ae::PF_DrawEventInfo {
+                update_rect: rect,
+                depth: 32,
+            };
+            let drawn = self.send(&mut data, &mut list, draw, editor);
+            answer.drawing = crate::drawbot::end();
+            drawn?;
+            Ok(())
         };
-        let drawn = self.send(&mut data, &mut list, draw, editor);
-        answer.drawing = crate::drawbot::end();
-        drawn?;
+        paint()?;
+        if frames.as_ref().is_some_and(|scope| scope.redraw()) {
+            paint()?;
+        }
+        drop(frames);
         if let Some(picture) = &picture
             && (picture.took_matrix.get() || picture.took_points.get())
         {

@@ -22,7 +22,7 @@ type E = ae::A_Err;
 
 /// What an options handle holds: AE's at first (26.2.1), and what the plug-in set.
 #[derive(Clone, Copy)]
-struct Asked {
+pub(super) struct Asked {
     item: u32,
     time: ae::A_Time,
     step: ae::A_Time,
@@ -35,6 +35,27 @@ struct Asked {
     order: ae::AEGP_ChannelOrder,
     guides: ae::A_Boolean,
     quality: ae::AEGP_ItemQuality,
+}
+
+impl PartialEq for Asked {
+    fn eq(&self, other: &Self) -> bool {
+        self.item == other.item
+            && self.time == other.time.value
+            && self.time == other.time.scale
+            && self.step == other.step.value
+            && self.step == other.step.scale
+            && self.field == other.field
+            && self.world == other.world
+            && self.down == other.down
+            && self.region == other.region.left
+            && self.region == other.region.top
+            && self.region == other.region.right
+            && self.region == other.region.bottom
+            && self.matte == other.matte
+            && self.order == other.order
+            && self.guides == other.guides
+            && self.quality == other.quality
+    }
 }
 
 /// # Safety

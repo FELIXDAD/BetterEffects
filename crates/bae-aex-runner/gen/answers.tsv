@@ -122,5 +122,6 @@ AEGP Render Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Item Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒绝
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完了就画，画好叫它；不是另外同时画
-AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	当场画好再给，不是先给旧的
-AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	当场画好再给，不是先给旧的
+AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	声明异步自绘时首轮返回空凭据，取图后重绘一次。其余即时返回，不跨事件缓存
+AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	声明异步自绘时首轮返回空凭据，取图后重绘一次。其余即时返回，不跨事件缓存
+out_flags2	PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	part	自绘回调结束再取图，请求同一控件重绘，未接跨事件缓存和并行渲染

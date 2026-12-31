@@ -566,8 +566,8 @@
 接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:95		
 接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
 接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:111		
-接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/dynamic.rs:26		
-接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/render.rs:505	有	
+接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	声明异步自绘时首轮返回空凭据，取图后重绘一次。其余即时返回，不跨事件缓存	aegp/later.rs:116	有	
+接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	声明异步自绘时首轮返回空凭据，取图后重绘一次。其余即时返回，不跨事件缓存	aegp/later.rs:141	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_NewFromItem	做了		aegp/dynamic.rs:26	有	量过
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_Duplicate	做了		aegp/render.rs:505	有	量过
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_Dispose	做了		aegp/render.rs:519	有	量过
@@ -1177,7 +1177,7 @@
 输出标志	PF_OutFlag2		PF_OutFlag2_I_MIX_GUID_DEPENDENCIES	做了			有	
 输出标志	PF_OutFlag2		PF_OutFlag2_AE13_5_THREADSAFE	做了	停用的，或者只给 Premiere			
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_GET_FLATTENED_SEQUENCE_DATA	做了			有	
-输出标志	PF_OutFlag2		PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	没做				
+输出标志	PF_OutFlag2		PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	一半	自绘回调结束再取图，请求同一控件重绘，未接跨事件缓存和并行渲染		有	
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_GPU_RENDER_F32	做了				
 输出标志	PF_OutFlag2		PF_OutFlag2_SUPPORTS_THREADED_RENDERING	做了				
 输出标志	PF_OutFlag2		PF_OutFlag2_MUTABLE_RENDER_SEQUENCE_DATA_SLOWER	做了				
