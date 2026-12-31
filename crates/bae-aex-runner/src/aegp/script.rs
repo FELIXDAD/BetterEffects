@@ -459,6 +459,7 @@ pub(super) unsafe extern "C" fn execute_script(
     }
     match outcome {
         Ok(_) => ok(),
+        Err(e) if e.starts_with("Uncaught JavaScript exception: ") => ok(),
         Err(_) => crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err),
     }
 }
@@ -612,6 +613,33 @@ mod tests {
         });
         assert_eq!(seen, ["0 ran 1+1 [9, 0, 0, 0]"]);
     }
+
+    /// The error is a second answer, not the result code of ExecuteScript.
+    #[test]
+    fn a_plugin_gets_the_exception_in_the_error_handle() {
+        let mut script = |source: &str| match source {
+            "throw new Error('test 42')" => Err("Uncaught JavaScript exception: test 42".into()),
+            "'ok'" => Ok("ok".into()),
+            _ => Err("BAE is gone".into()),
+        };
+        with_scripts(&mut script, || {
+            let ask = |source: &CStr| {
+                let (mut value, mut error) = (std::ptr::null_mut(), std::ptr::null_mut());
+                // SAFETY: the handles are read and freed once, with the script installed.
+                unsafe {
+                    let code = execute_script(1, source.as_ptr(), 0, &mut value, &mut error);
+                    (code, taken_block(value), taken_block(error))
+                }
+            };
+            let (code, value, error) = ask(c"throw new Error('test 42')");
+            assert_eq!(code, 0);
+            assert_eq!(value, b"\0");
+            assert_eq!(error, b"Uncaught JavaScript exception: test 42\0");
+            assert_eq!(ask(c"'ok'"), (0, b"ok\0".to_vec(), vec![0]));
+            assert_ne!(ask(c"host offline").0, 0);
+        });
+    }
+
     /// In a click, for a changed parameter, in a dialog: BAE runs it too, and what it
     /// gives and what went wrong are told apart. None is run once the command is over.
     #[test]

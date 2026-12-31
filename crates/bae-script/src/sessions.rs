@@ -22,7 +22,7 @@ type Reply = Result<Value, String>;
 const ENDED: &str = "the script session has ended";
 
 struct Session {
-    code: mpsc::SyncSender<String>,
+    code: mpsc::SyncSender<(String, bool)>,
     requests: mpsc::Receiver<Request>,
     scope: Arc<crate::RunScope>,
 }
@@ -202,6 +202,7 @@ impl ScriptSessions {
         state: &mut RunState<'_, '_, '_>,
         name: &str,
         source: String,
+        for_plugin: bool,
     ) -> Reply {
         // (A menu command that runs a script in the engine of the script that chose it.)
         if self.waiting.lock().unwrap().contains_key(name) {
@@ -213,7 +214,7 @@ impl ScriptSessions {
             Some(session) => session,
             None => Session::start(limit)?,
         };
-        if session.code.send(source).is_err() {
+        if session.code.send((source, for_plugin)).is_err() {
             return Err(ENDED.into());
         }
         self.part(state, name, session, limit)

@@ -472,7 +472,7 @@ fn host_bridge<'js>(
 /// runs in the same context, one after another; each ends with
 /// [`crate::interactive::Request::Done`].
 pub(crate) fn session(
-    code: std::sync::mpsc::Receiver<String>,
+    code: std::sync::mpsc::Receiver<(String, bool)>,
     requests: std::sync::mpsc::SyncSender<crate::interactive::Request>,
     limit: Duration,
 ) {
@@ -550,12 +550,20 @@ pub(crate) fn session(
             Ok(host) => host,
             Err(e) => return fail(describe(e, None)),
         };
-        for source in code {
+        for (source, for_plugin) in code {
             *deadline.lock().unwrap() = Instant::now() + limit;
             // A new run: the prelude's caches start over.
             version.next_run();
             let run = || -> rquickjs::Result<Json> {
                 let result = Program::File(&source).eval(&ctx, host)?;
+                if for_plugin {
+                    if result.is_null() {
+                        return Ok(Json::String("null".into()));
+                    }
+                    if result.is_undefined() {
+                        return Ok(Json::String("undefined".into()));
+                    }
+                }
                 if result.is_object() {
                     return Ok(Json::Null);
                 }
@@ -565,7 +573,22 @@ pub(crate) fn session(
                     .transpose()?;
                 Ok(serde_json::from_str(text.as_deref().unwrap_or("null")).unwrap_or(Json::Null))
             };
-            let result = run().catch(&ctx).map_err(|e| describe(e, None));
+            let result = run().catch(&ctx).map_err(|e| match e {
+                CaughtError::Exception(ex) if for_plugin => {
+                    format!(
+                        "Uncaught JavaScript exception: {}",
+                        ex.message().unwrap_or_default()
+                    )
+                }
+                CaughtError::Value(v) if for_plugin && v.is_string() => {
+                    let text = v
+                        .as_string()
+                        .and_then(|s| s.to_string().ok())
+                        .unwrap_or_default();
+                    format!("Uncaught JavaScript exception: {text}")
+                }
+                e => describe(e, None),
+            });
             if requests.send(Request::Done(result)).is_err() {
                 return;
             }
