@@ -143,6 +143,8 @@ fn aeio_untagged_argb_asks_in_the_window_but_not_for_the_script() {
     gui.app
         .insert_resource(bae_platform::AppDirs::resolve().unwrap());
     bae_aex::load_installed(&mut gui.app, bae_aex::Reading::InBackground);
+    // The scan waits for the shell to announce a window before starting general plug-ins.
+    bae_aex::stay::tell(0, true, None, 1, || 0);
     let formats = bae_media::MediaFormats::builtin();
     let began = std::time::Instant::now();
     while !formats
