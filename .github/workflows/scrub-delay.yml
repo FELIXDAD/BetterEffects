@@ -1,0 +1,76 @@
+name: Delayed ruler frames on desktop
+on:
+  push:
+    branches: ['tmp/feedback-scrub-delay*']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_PANIC: unwind
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+  BAE_AEX_ONLY_PLUGIN_PATH: '1'
+jobs:
+  mouse:
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install -q pillow mss==10.1.0 numpy
+          swiftc tools/windows/seal_mac.swift -o "$RUNNER_TEMP/ax"
+          echo "SEAL_AX=$RUNNER_TEMP/ax" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/ax" resolution normal
+      - run: |
+          git restore --source d56d0051f05 -- crates/bae-ui-motion/src
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("crates/bae-ui-motion/src/playback/lanes.rs")
+          s=p.read_text()
+          marker="            let prepared = local.frame(version, epoch, time, stride)"
+          assert s.count(marker) == 1
+          s=s.replace(marker,'''            if let Ok(ms) = std::env::var("BAE_DELAY") {
+                          std::thread::sleep(Duration::from_millis(ms.parse().unwrap()));
+                      }
+          '''+marker)
+          p.write_text(s)
+          PY
+          cargo build --locked --release -p bae
+          python -u tools/windows/scrub_delay.py target/release/bae before
+      - name: Old code should fail during evaluation
+        run: |
+          cargo test --locked --release -p bae-ui-motion --lib dragging_time_finishes -- --nocapture > old.log 2>&1 || true
+          tail -32 old.log
+          grep -q 'test result: FAILED. 0 passed; 1 failed' old.log
+      - name: Fixed desktop
+        if: always() && !cancelled()
+        run: |
+          git restore --source HEAD -- crates/bae-ui-motion/src/{playback.rs,viewer/mod.rs,timeline/header.rs}
+          cargo build --locked --release -p bae
+          python -u tools/windows/scrub_delay.py target/release/bae after
+      - name: Fixed worker
+        if: always() && !cancelled()
+        run: |
+          cargo test --locked --release -p bae-ui-motion --lib dragging_time_finishes -- --nocapture
+          cargo test --locked --release -p bae-ui-motion --lib pictures_show_while_the_playhead -- --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scrub-${{ runner.os }}
+          path: |
+            results/**/*.png
+            results/**/*.txt
+            results/**/*.jsonl
+            old.log
+          retention-days: 2
