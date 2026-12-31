@@ -884,6 +884,31 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 mod tests {
     use super::*;
 
+    #[test]
+    fn preset_names_do_not_hide_distinct_files_or_repeat_symlink_loops() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut roots = vec![];
+        for (i, own) in [true, true, false, false].into_iter().enumerate() {
+            let app = format!("After Effects {}", 2026 - i);
+            let path = dir.path().join(&app);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("Same.ffx"), [i as u8]).unwrap();
+            roots.push(bae_aex::PresetFolder { app, path, own });
+        }
+        let first = &roots[0].path;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(first, first.join("Loop")).unwrap();
+        let deep = first.join("字".repeat(73)).join("a".repeat(192));
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("Long.ffx"), b"broken").unwrap();
+        let index = PresetIndex::new(dir.path().join("BAE"), Box::new(move || roots.clone()));
+        index.scan();
+        let entries = index.entries();
+        assert_eq!(entries.iter().filter(|e| e.name == "Same").count(), 2);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(index.ae().len(), 2);
+    }
+
     /// A preset OneDrive has not fetched is listed without being read (which
     /// would fetch it), and read once it is here.
     #[cfg(windows)]

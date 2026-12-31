@@ -928,6 +928,34 @@ mod preset_tests {
         );
     }
 
+    #[test]
+    fn preset_roots_in_redirected_documents_are_identified_by_files() {
+        let home = tempfile::tempdir().unwrap();
+        for base in ["Documents", "OneDrive/文档", "Moved/文档"] {
+            let adobe = home.path().join("用户甲").join(base).join("Adobe");
+            for name in [
+                "After Effects (Beta)/User Presets",
+                "After Effects 2023/用户预设",
+                "After Effects 2026/資料庫",
+                "After Effects 2025/テスト",
+                "After Effects 2024/테스트",
+                "Premiere Pro/Other",
+            ] {
+                let folder = adobe.join(name).join("Inside");
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("Example.FFX"), []).unwrap();
+            }
+            std::fs::create_dir_all(adobe.join("After Effects 2026/Logs")).unwrap();
+            let found = user_presets_in(&adobe);
+            assert_eq!(found.len(), 5, "{found:?}");
+            assert!(
+                found
+                    .iter()
+                    .all(|(_, f)| f.own && f.path.join("Inside/Example.FFX").is_file())
+            );
+        }
+    }
+
     /// Older ones have "CC" before the year; one without any comes before all others.
     #[test]
     fn the_year_is_in_the_name_of_the_folder() {
