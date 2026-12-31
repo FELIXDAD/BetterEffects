@@ -748,6 +748,56 @@ impl DiskFrames {
 mod tests {
     use super::*;
 
+    #[test]
+    fn one_stalled_disk_read_does_not_force_the_rest_of_the_loop_to_render() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = DiskFrames::new(
+            tmp.path().to_owned(),
+            &PrefsStore::new(Preferences::default()),
+        );
+        let bytes = 1920 * 1080 * 4;
+        let mut index = Index::default();
+        for key in 0..440 {
+            index.add(
+                key,
+                Entry {
+                    date: SystemTime::UNIX_EPOCH,
+                    bytes,
+                    pixel_bytes: bytes,
+                    compressed: true,
+                    cost_us: 80_000,
+                },
+            );
+        }
+        let sample = |seconds| {
+            cache
+                .state
+                .lock()
+                .unwrap()
+                .speed
+                .measured(bytes, true, seconds)
+        };
+        {
+            let mut s = cache.state.lock().unwrap();
+            s.index = Some(index);
+            s.ready = true;
+        }
+        for _ in 0..5 {
+            sample(0.005);
+        }
+        sample(0.700);
+        let mut redraws = 0;
+        for key in 0..440 {
+            // Only reads can supply the next timing sample.
+            if cache.worth_reading(key) {
+                sample(0.005);
+            } else {
+                redraws += 1;
+            }
+        }
+        assert_eq!(redraws, 0);
+    }
+
     /// A save that arrives while another is written waits instead of being
     /// dropped; a full queue lets the oldest go, and a frame waits once.
     #[test]
