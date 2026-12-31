@@ -527,6 +527,7 @@ pub(crate) fn reload_footage(cx: &mut PanelContext<'_>, session: &SharedSession)
             model_pictures: crate::model_layers::pictures(&view),
             ..defaults.clone()
         };
+        bae_media::MediaFormats::retry_readers(&path);
         let mut probed = probe_selected(&[path], &defaults, sequence);
         if let Some(file) = probed.files.pop() {
             reloads.push(bae_motion::ReloadItem { item, file });

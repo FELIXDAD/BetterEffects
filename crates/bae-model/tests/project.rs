@@ -567,3 +567,42 @@ fn a_listed_sublayer_without_its_file_fails_the_open() {
         Err(ProjectError::MissingSublayer(id)) if id.as_str() == "anim/shot010"
     ));
 }
+
+// Also run against the older reader, where preserve_rgb is unknown to the schema.
+#[test]
+fn preserve_rgb_survives_an_unrelated_edit_and_resave() {
+    let reg = CommandRegistry::with_builtins();
+    let mut stage = Stage::new();
+    run(
+        &reg,
+        &mut stage,
+        "prim.create",
+        json!({"path":"/image","prim_type":"Asset"}),
+    );
+    run(
+        &reg,
+        &mut stage,
+        "attr.set",
+        json!({"path":"/image","attr":"preserve_rgb","value":{"type":"bool","value":true}}),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Colors.bae");
+    Project::from_stage(stage).save_as(&path).unwrap();
+    let mut opened = Project::open(&path).unwrap();
+    run(
+        &reg,
+        &mut opened.stage,
+        "attr.set",
+        json!({"path":"/image","attr":"name","value":{"type":"string","value":"Map"}}),
+    );
+    opened.save().unwrap();
+    let saved = Project::open(path).unwrap();
+    assert_eq!(
+        saved
+            .stage
+            .prim(&p("/image"))
+            .unwrap()
+            .value("preserve_rgb"),
+        Some(&Value::Bool(true))
+    );
+}

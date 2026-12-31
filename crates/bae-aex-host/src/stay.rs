@@ -182,7 +182,12 @@ impl Resident {
 
     /// The user chose its command `id`.
     pub fn choose(&self, id: i32) {
-        let _ = self.tell.send(Event::Command(id));
+        if self.tell.send(Event::Command(id)).is_err() {
+            tracing::warn!(
+                id,
+                "AE plug-in command not delivered: the resident has ended"
+            );
+        }
     }
 
     /// Its process.

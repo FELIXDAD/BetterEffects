@@ -134,6 +134,24 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("“{file}” could not be opened.", "无法打开“{file}”。"),
     (
+        "Could not read the AE project “{file}”.\n{reason}",
+        "无法读取 AE 项目“{file}”。\n{reason}",
+    ),
+    ("Log file: {path}", "日志文件：{path}"),
+    ("No log file is available.", "当前没有可用的日志文件。"),
+    (
+        "The {id} data extends beyond its containing block.",
+        "数据块 {id} 的长度超出了上级数据块。",
+    ),
+    (
+        "not an After Effects project (no RIFX/Egg! header)",
+        "缺少 AE 文件头（RIFX/Egg!）。",
+    ),
+    ("no project folder (Fold)", "缺少项目文件夹（Fold）。"),
+    ("chunks nested too deep", "项目中的数据块嵌套过深。"),
+    ("truncated", "项目文件不完整。"),
+    ("Marker parameter name too long", "标记参数名过长，已跳过"),
+    (
         "The latest auto-saved copy of it is “{copy}”.",
         "最近一次自动保存的副本在“{copy}”。",
     ),
@@ -222,12 +240,28 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("the strokes drawn in After Effects", "在 AE 里画的笔触"),
     (
+        "Removed {count} render queue items whose compositions were deleted.",
+        "队列里有 {count} 项的合成已经删掉，一起去掉了。",
+    ),
+    (
+        "The render queue could not be preserved. The backup is at “{file}”.",
+        "渲染队列没法保留，原件已备份到“{file}”。",
+    ),
+    (
         "Saved. The folders of these image sequences could not be read, so the AE file has only their first frame. Save once more when they can: {files}",
         "已保存。这几个图片序列的文件夹现在读不到，AE 文件里只写进了第一帧，能读到以后再存一次就补全：{files}",
     ),
     (
         "Saved. These fonts are not on this computer; their names are in the AE file as they were: {fonts}. After Effects may show others.",
         "已保存。这台电脑上没有这些字体，字体名照原样写进了 AE 文件：{fonts}。AE 里可能显示成别的字体。",
+    ),
+    (
+        "No reply from {names}. Existing plug-in data was kept.",
+        "{names} 没有回应，保留了已有的插件数据。",
+    ),
+    (
+        "No reply from {names}. New plug-in data was not written. Save again to include it.",
+        "{names} 没有回应，它的内部数据没写进去，再存一次就好。",
     ),
     (
         "Saved. The AE project was written anew this time: what BAE does not know of the old file is only in “{file}”.",
@@ -253,6 +287,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         crate::files::UNREAD_QUESTION,
         "仍然保存（不包含这些内容）吗？",
     ),
+    ("BAE Backups", "BAE 备份"),
     ("comps", "合成"),
     ("layers", "图层"),
     ("effects", "效果"),

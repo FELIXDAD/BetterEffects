@@ -35,12 +35,24 @@ pub struct Formats {
 impl Module {
     fn basic(&self) -> ae::AEIO_BasicData {
         ae::AEIO_BasicData {
-            msg_func: None,
+            msg_func: Some(message),
             pica_basicP: crate::host::suites(),
             aegp_plug_id: self.id,
             aegp_refconPV: self.refcon as _,
         }
     }
+}
+
+// AEIO_MessageFunc returns void. Leave the file callback's result to the module.
+unsafe extern "C" fn message(error: ae::A_Err, text: *const ae::A_char) {
+    let bytes = if text.is_null() {
+        &[][..]
+    } else {
+        // SAFETY: the module supplies a terminated string for this call.
+        unsafe { std::ffi::CStr::from_ptr(text) }.to_bytes()
+    };
+    let text = crate::host::text(bytes);
+    eprintln!("bae-aex-runner: AEIO ({error}): {text:?}");
 }
 
 // Both the desktop discovery process and the dedicated I/O process
@@ -549,6 +561,28 @@ mod draw_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_module_can_report_a_file_error() {
+        // SAFETY: empty description and optional callback slots.
+        let (info, calls): (ae::AEIO_ModuleInfo, ae::AEIO_FunctionBlock4) =
+            unsafe { std::mem::zeroed() };
+        let module = Module {
+            id: 1,
+            refcon: 0,
+            format: describe(&info).unwrap(),
+            calls,
+        };
+        let report = module
+            .basic()
+            .msg_func
+            .expect("missing AEIO message callback");
+        // SAFETY: the message lives through the call. A number alone is valid too.
+        unsafe {
+            report(27, c"Invalid movie header".as_ptr());
+            report(28, std::ptr::null());
+        }
+    }
 
     #[test]
     fn only_extensions_between_file_types_and_clips_are_read() {

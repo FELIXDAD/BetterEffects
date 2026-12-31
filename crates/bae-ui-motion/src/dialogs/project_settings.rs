@@ -2,7 +2,7 @@
 //! its tabs — Video Rendering and Effects, Time Display Style, Color, Audio,
 //! Expressions. What the project stores (GPU acceleration or software only,
 //! time display style, color depth, working space, linearize, 1.0 gamma
-//! blending, expression engine) is editable; OK runs one
+//! blending, audio sample rate, expression engine) is editable; OK runs one
 //! `project.set_settings`. AE's other settings are shown at their values,
 //! greyed.
 
@@ -46,6 +46,7 @@ pub struct ProjectSettings {
     tab: usize,
     software: bool,
     frames: bool,
+    audio_rate: u32,
     depth: String,
     space: String,
     linearize: bool,
@@ -140,6 +141,7 @@ impl ProjectSettings {
         let colors = bae_motion::project_settings::management(stage);
         ProjectSettings {
             tab: 0,
+            audio_rate: bae_model::project::audio_rate(stage),
             software: bae_motion::project_settings::software_only(stage),
             frames: text("time_display", "timecode") == "frames",
             depth: text("bit_depth", "16"),
@@ -183,6 +185,9 @@ impl ProjectSettings {
                     "working_space": self.space,
                     "expression_engine": self.engine,
                 });
+                if self.audio_rate != bae_model::project::audio_rate(cx.stage) {
+                    settings["audio_sample_rate"] = json!(self.audio_rate);
+                }
                 if self.colors.is_ocio() {
                     settings["ocio_configuration"] = json!(self.colors.configuration());
                     settings["display_color_space"] = json!(self.view);
@@ -226,7 +231,20 @@ impl ProjectSettings {
                 }
                 1 => self.time_display(ui),
                 2 => self.color(ui, cx),
-                3 => fixed(ui, 71.0, "Sample Rate:", "48.000 kHz"),
+                3 => {
+                    let mut rates = bae_model::project::AUDIO_RATES.to_vec();
+                    let current = rates.iter().position(|&r| r == self.audio_rate);
+                    let labels = |r: u32| format!("{}.{:03} kHz", r / 1000, r % 1000);
+                    if current.is_none() {
+                        rates.push(self.audio_rate);
+                    }
+                    let names: Vec<_> = rates.iter().copied().map(labels).collect();
+                    let names: Vec<_> = names.iter().map(String::as_str).collect();
+                    let selected = Some(current.unwrap_or(rates.len() - 1));
+                    if let Some(i) = choose(ui, 71.0, "Sample Rate:", selected, &names) {
+                        self.audio_rate = rates[i];
+                    }
+                }
                 _ => {
                     let current = ENGINES.iter().position(|(v, _)| *v == self.engine);
                     let names = ENGINES.map(|(_, n)| tr(n));
@@ -680,6 +698,23 @@ pub(crate) const STRINGS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_audio_tab_reads_the_stored_rate() {
+        let mut stage = Stage::new();
+        assert_eq!(ProjectSettings::new(&stage).audio_rate, 48_000);
+        let mut reg = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut reg);
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        reg.execute(
+            &mut stage,
+            &author,
+            "project.set_settings",
+            json!({"audio_sample_rate": 44100}),
+        )
+        .unwrap();
+        assert_eq!(ProjectSettings::new(&stage).audio_rate, 44_100);
+    }
 
     /// The menus of ACES 1.2 as After Effects 26 has them, entry by entry
     /// (docs/reference/ae/ui/dialogs/project-settings.json).

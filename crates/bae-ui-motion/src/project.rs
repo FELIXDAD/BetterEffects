@@ -184,10 +184,49 @@ pub(crate) fn item_size(stage: &Stage, item: &PrimPath) -> Option<(f64, f64)> {
     Some((num("width")?, num("height")?))
 }
 
+/// Replace with Precomp wraps a source using its first layer, then
+/// redirects every other use. Check the entire selection before offering it.
+fn can_replace_sources(stage: &Stage, items: &[PrimPath]) -> bool {
+    if items.is_empty()
+        || !items.iter().all(|item| {
+            matches!(
+                item_kind(stage, item),
+                Some(ItemKind::Footage | ItemKind::Solid)
+            )
+        })
+    {
+        return false;
+    }
+    let sources: HashSet<_> = items.iter().collect();
+    let mut found = HashSet::new();
+    for comp in query::comps(stage) {
+        for layer in query::comp_layers(stage, &comp) {
+            let Some(view) = stage.prim(&layer) else {
+                continue;
+            };
+            let Some(source) = view.value("source").and_then(Value::as_prim_ref) else {
+                continue;
+            };
+            if !sources.contains(source) {
+                continue;
+            }
+            if query::is_locked(stage, &layer)
+                || (found.insert(source.clone())
+                    && !bae_motion::precompose::can_leave_attributes(stage, &layer))
+            {
+                return false;
+            }
+        }
+    }
+    found.len() == sources.len()
+}
+
 #[derive(Default)]
 pub struct ProjectPanel {
     grid: grid::Grid,
     collapsed: Arc<BTreeSet<PrimPath>>,
+    /// Project revision, selected sources and availability while the menu stays open.
+    precomp: Option<(u64, Vec<PrimPath>, bool)>,
     search: String,
     columns: Columns,
     /// User-defined order of movable (non-fixed) columns by English title.
@@ -897,6 +936,18 @@ impl ProjectPanel {
             ui.scroll_with_delta_animation(by, egui::style::ScrollAnimation::none());
             ui.ctx().request_repaint();
         }
+    }
+
+    fn can_replace(&mut self, stage: &Stage, items: &[PrimPath]) -> bool {
+        if let Some((revision, selected, enabled)) = &self.precomp
+            && *revision == stage.revision()
+            && selected == items
+        {
+            return *enabled;
+        }
+        let enabled = can_replace_sources(stage, items);
+        self.precomp = Some((stage.revision(), items.to_vec(), enabled));
+        enabled
     }
 
     fn info_area(&mut self, ui: &mut Ui, cx: &PanelContext<'_>, selected: Option<&PrimPath>) {
@@ -1704,6 +1755,28 @@ impl ProjectPanel {
                                     10.0,
                                     theme::label_color(label),
                                 );
+                                let cell = Rect::from_min_size(
+                                    rect.min + vec2(x, 0.0),
+                                    vec2(width, rect.height()),
+                                );
+                                let swatch = ui
+                                    .interact(
+                                        cell.intersect(visible),
+                                        id.with("label"),
+                                        Sense::click(),
+                                    )
+                                    .labeled(
+                                        egui::WidgetType::Button,
+                                        &bae_ui::a11y::context(&[
+                                            &query::display_name_of(stage, &row.path),
+                                            tr("Label"),
+                                        ]),
+                                    );
+                                crate::timeline::label_popup(swatch, cx, || {
+                                    if !selected {
+                                        session.lock().selected_items = vec![row.path.clone()];
+                                    }
+                                });
                             }
                             // Name with icon and twirl, inside their column ([`indent`]).
                             let column = Rect::from_min_max(
@@ -2266,7 +2339,22 @@ impl Panel for ProjectPanel {
                     false if model() => m::PROJECT_MODEL,
                     false => m::PROJECT_ITEM,
                 };
-                let chosen = m::show_item(ui, cx, entries, &[], kind);
+                let items = session.lock().selected_items.clone();
+                let replace = !bae_ui::read_only::ProjectReadOnly::of(cx.resources)
+                    && self.can_replace(cx.stage, &items);
+                let off: &[&str] = if replace {
+                    &[]
+                } else {
+                    &["Replace with Precomp"]
+                };
+                let chosen = m::show_item(ui, cx, entries, off, kind);
+                if replace && chosen == Some("Replace with Precomp") {
+                    cx.one_step(|cx| {
+                        for item in &items {
+                            cx.invoke_with("item.replace_with_precomp", json!({"item": item}));
+                        }
+                    });
+                }
                 if chosen == Some(m::LINK_MISSING) {
                     session.lock().selected_items = vec![row.path.clone()];
                     cx.invoke(crate::actions::ids::REPLACE_FOOTAGE);
@@ -2303,7 +2391,8 @@ impl Panel for ProjectPanel {
         if button(ui, 12.0, Icon::InterpretFootage, "Interpret Footage").clicked() {
             cx.invoke(crate::actions::ids::INTERPRET_FOOTAGE);
         }
-        if button(ui, 35.0, Icon::Folder, "New Folder").clicked() {
+        let new_folder_button = button(ui, 35.0, Icon::Folder, "New Folder");
+        if new_folder_button.clicked() {
             menu_new_folder = true;
         }
         let new_comp_button = button(ui, 59.0, Icon::Composition, "New Composition");
@@ -2429,6 +2518,18 @@ impl Panel for ProjectPanel {
                 crate::import::drop_paths(cx, &files, folder, None);
             }
         }
+        // Unlike a click, a drop creates a folder at the project root.
+        let on_new_folder = pointer.is_some_and(|p| new_folder_button.rect.contains(p));
+        if on_new_folder
+            && let Some(drag) = egui::DragAndDrop::payload::<ItemDrag>(ui.ctx())
+            && !drag.0.is_empty()
+        {
+            crate::drag_feedback::accept(ui.ctx());
+            light_up(new_folder_button.rect.expand(2.0));
+            if ui.input(|i| i.pointer.primary_released()) {
+                crate::actions::create_folder(cx, &session, None, &drag.0);
+            }
+        }
         // Footage and comps dragged onto New Composition: New Comp from
         // Selection with them (AE: one item makes its comp and opens it).
         let on_new_comp = pointer.is_some_and(|p| new_comp_button.rect.contains(p));
@@ -2453,7 +2554,7 @@ impl Panel for ProjectPanel {
         // Onto a comp: they become its layers (AE). A comp does not go into itself, nor into
         // one that is in it.
         let onto_comp = pointer
-            .filter(|p| panel_rect.contains(*p) && !on_new_comp)
+            .filter(|p| panel_rect.contains(*p) && !on_new_comp && !on_new_folder)
             .and_then(|p| comp_rows.iter().find(|(r, _)| r.contains(p)));
         // (Nothing happens there with Alt/Option.)
         if let Some((row, comp)) = onto_comp
@@ -2477,7 +2578,7 @@ impl Panel for ProjectPanel {
         #[cfg(test)]
         self.footage_rows.clone_from(&footage_rows);
         let onto_footage = pointer
-            .filter(|p| alt && panel_rect.contains(*p) && !on_new_comp)
+            .filter(|p| alt && panel_rect.contains(*p) && !on_new_comp && !on_new_folder)
             .and_then(|p| footage_rows.iter().find(|(r, _)| r.contains(p)));
         if let Some((row, old)) = onto_footage
             && let Some(drag) = egui::DragAndDrop::payload::<ItemDrag>(ui.ctx())
@@ -2503,6 +2604,7 @@ impl Panel for ProjectPanel {
             && let Some(p) = pointer.filter(|p| {
                 panel_rect.contains(*p)
                     && !on_new_comp
+                    && !on_new_folder
                     && onto_comp.is_none()
                     && onto_footage.is_none()
             })

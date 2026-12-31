@@ -3,6 +3,11 @@ fn median(@builtin(global_invocation_id) id: vec3<u32>) {
     rank_pixel(frame.target_rect.min + vec2<i32>(id.xy), 0.0, false);
 }
 
+@compute @workgroup_size(8,8)
+fn median_shared(@builtin(global_invocation_id) id: vec3<u32>) {
+    small_rank(id, 0.0, false);
+}
+
 @compute @workgroup_size(16,16)
 fn median_wide(
     @builtin(global_invocation_id) id: vec3<u32>,
@@ -17,6 +22,11 @@ fn median_wide(
 @compute @workgroup_size(8,8)
 fn median_inside(@builtin(global_invocation_id) id: vec3<u32>) {
     rank_pixel(frame.target_rect.min + vec2<i32>(id.xy), 0.0, true);
+}
+
+@compute @workgroup_size(8,8)
+fn median_inside_shared(@builtin(global_invocation_id) id: vec3<u32>) {
+    small_rank(id, 0.0, true);
 }
 
 @compute @workgroup_size(16,16)

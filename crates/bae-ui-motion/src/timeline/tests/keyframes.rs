@@ -3,6 +3,49 @@
 use super::*;
 
 #[test]
+fn first_drag_frame_moves_the_mark_and_previews_interleaved_properties() {
+    let mut h = H::new();
+    h.keys(ROT, &[(1.0, float(10.0)), (3.0, float(20.0))]);
+    h.keys(POS, &[(1.0, vec3(10.0, 20.0))]);
+    let keys = vec![h.key(ROT, 1.0), h.key(POS, 1.0), h.key(ROT, 3.0)];
+    let mut tl = h.bars();
+    h.session().lock().selected_keys = keys.clone();
+    let from = bar_key(&tl, &keys[0]);
+    let to = pos2(x_of(&tl, 2.0), from.y);
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+    h.frame(
+        &mut tl,
+        vec![button(from, true, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    let r = h.frame(&mut tl, vec![Event::PointerMoved(to)], Modifiers::NONE);
+    assert!(r.invocations.is_empty());
+    assert!((bar_key(&tl, &keys[0]).x - to.x).abs() < 1.0);
+    {
+        let session = h.session();
+        let s = session.lock();
+        let specs = &s.key_preview.as_ref().unwrap().specs;
+        assert_eq!(specs.len(), 2);
+        assert_eq!(specs[0].attr, ROT);
+        assert!(specs[0].spec.keyframes.contains_key(&Time(4 * SEC)));
+        assert_eq!(specs[1].attr, POS);
+        assert!(specs[1].spec.keyframes.contains_key(&Time(2 * SEC)));
+    }
+    let r = h.frame(
+        &mut tl,
+        vec![button(to, false, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert_eq!(h.times(ROT), [2 * SEC, 4 * SEC]);
+    assert_eq!(h.times(POS), [2 * SEC]);
+    h.undo();
+    assert_eq!(h.times(ROT), [SEC, 3 * SEC]);
+    assert_eq!(h.times(POS), [SEC]);
+}
+
+#[test]
 fn shift_snaps_a_dragged_keyframe_to_the_cti() {
     let mut h = H::new();
     h.keys(ROT, &[(0.0, float(0.0)), (2.0, float(90.0))]);
@@ -944,4 +987,46 @@ fn the_navigator_takes_a_keyframe_beside_the_frame_for_the_frames() {
     assert_eq!(r.invocations[0].id, "key.delete");
     h.apply(&r);
     assert_eq!(h.times(ROT).len(), 2);
+}
+
+#[test]
+fn gaps_visible_label_groups_ignore_closed_rows() {
+    use crate::actions::ids;
+    use crate::session::Reveal;
+    let mut h = H::new();
+    h.keys(POS, &[(0.0, vec3(10.0, 20.0)), (1.0, vec3(20.0, 30.0))]);
+    h.keys(ROT, &[(0.0, float(30.0))]);
+    let first = h.key(POS, 0.0);
+    let hidden = h.key(ROT, 0.0);
+    let layer = h.layer.clone();
+    h.layer = path(&h.run("layer.create", json!({"comp": h.comp, "kind":"solid"}))["path"]);
+    h.keys(POS, &[(0.0, vec3(10.0, 20.0))]);
+    let other = h.key(POS, 0.0);
+    let edits = [&first, &hidden, &other].map(|key| json!({"key":key, "label":3}));
+    h.run("key.edit", json!({"edits": edits}));
+    let mut tl = TimelinePanel::default();
+    let session = h.session();
+    for target in [&layer, &h.layer] {
+        session
+            .lock()
+            .reveal
+            .insert(target.clone(), Reveal::Attrs(vec![POS.into()]));
+    }
+    session.lock().selected_layers = vec![layer];
+    for (scope, count) in [
+        ("visible_selected_layers", 1),
+        ("visible_all_layers", 2),
+        ("all_layers", 3),
+    ] {
+        session.lock().selected_keys = vec![first.clone()];
+        h.action(
+            &mut tl,
+            Invocation::with_params(ids::SELECT_KEY_LABEL_GROUP, json!({"scope":scope})),
+        );
+        let keys = session.lock().selected_keys.clone();
+        assert_eq!(keys.len(), count, "{scope}: {keys:?}");
+        assert!(keys.contains(&first));
+        assert_eq!(keys.contains(&hidden), count == 3);
+        assert_eq!(keys.contains(&other), count > 1);
+    }
 }

@@ -364,7 +364,7 @@ impl Brush {
             if let Some((path, base)) = &self.menu_span
                 && *path == fx.path
             {
-                response.context_menu(|ui| {
+                bae_ui::native_menu::context_menu(&response, &mut |ui| {
                     if ui.button(tr("Remove Span")).clicked() {
                         cx.invoke_with("roto.span", json!({"effect":fx.path,"base":base}));
                         ui.close();

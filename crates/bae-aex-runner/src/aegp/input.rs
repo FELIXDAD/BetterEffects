@@ -125,7 +125,7 @@ macro_rules! sound_field {
 sound_field!(set_rate, get_rate, rate, f64);
 sound_field!(set_encoding, get_encoding, encoding, i16);
 sound_field!(set_bytes, get_bytes, bytes, i16);
-sound_field!(set_channels, get_channels, channels, i16);
+sound_field!(set_input_channels, get_channels, channels, i16);
 
 unsafe extern "C" fn duration(h: Handle, time: *const ae::A_Time) -> Err {
     // SAFETY: the plug-in lends the time for this call.
@@ -200,7 +200,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_GetInSpecSoundSampleSize", get_bytes, *mut i16),
         f!("AEGP_SetInSpecSoundSampleSize", set_bytes, i16),
         f!("AEGP_GetInSpecSoundChannels", get_channels, *mut i16),
-        f!("AEGP_SetInSpecSoundChannels", set_channels, i16),
+        f!("AEGP_SetInSpecSoundChannels", set_input_channels, i16),
     ];
     by_name(NAME, version, &given, &TABLES)
 }

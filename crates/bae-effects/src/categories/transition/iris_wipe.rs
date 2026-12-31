@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use bae_gpu::wgpu;
-use bae_model::{EffectDef, ParamKind, Value};
+use bae_model::EffectDef;
 use bae_render::{Effect, EffectParams, EncodeContext, GpuImage, IRect, RenderError};
 use glam::DVec2;
 
@@ -34,32 +34,7 @@ const FAR: DVec2 = DVec2::splat(1e6);
 const BOXES: f64 = 5.5;
 
 pub(super) fn builtin() -> Builtin {
-    let mut b = DefBuilder::new("ADBE IRIS_WIPE", "Iris Wipe", "Transition");
-    let center = Some(Value::Vec2([0.5; 2]));
-    b.push(1, "Iris Center", "光圈中心", ParamKind::Point, center);
-    b.relative_last();
-    let points = [6.0, CORNERS as f64];
-    let radius = [0.0, 2000.0];
-    let shown = [0.0, 640.0];
-    let mut b = b
-        .slider(2, "Iris Points", "点光圈", 6.0, points, points, 0, "none")
-        .slider(3, "Outer Radius", "外径", 0.0, radius, shown, 1, "none")
-        .checkbox(4, "Use Inner Radius", "使用内径", false)
-        .slider(5, "Inner Radius", "内径", 0.0, radius, shown, 1, "none");
-    let still = Some(Value::Float(0.0));
-    b.push(6, "Rotation", "旋转", ParamKind::Angle, still);
-    let (def, names) = b
-        .slider(
-            7,
-            "Feather",
-            "羽化",
-            0.0,
-            [0.0, 1000.0],
-            [0.0, 100.0],
-            1,
-            "none",
-        )
-        .build();
+    let (def, names) = DefBuilder::stored("ADBE IRIS_WIPE").build();
     rust_builtin(
         (Arc::new(IrisWipe { def }), names),
         "iris-wipe",

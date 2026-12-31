@@ -451,6 +451,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "has_audio",
         "alpha_mode",
         "premultiply_color",
+        "preserve_rgb",
         "linear_light",
         "color_space",
         "solid_color",
@@ -473,6 +474,7 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         // its index; a script can only import the whole file.
         "psd:layer",
         "psd:canvas",
+        bae_model::psd::LayerImage::AE_SOURCE,
         "psd:layer_name",
         // And one of an Illustrator or PDF file (`bae_model::art_layer`).
         "ai:layer",
