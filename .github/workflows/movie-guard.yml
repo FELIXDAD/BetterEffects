@@ -1,0 +1,51 @@
+name: Movie limits and file protection (linux)
+on: { push: { branches: ['tmp/movie-guard-linux-1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 8, persist-credentials: false }
+      - run: sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation
+      - name: No hardware encoding. Arithmetic, fake writer and reports only
+        run: |
+          set -euo pipefail
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+          features=(--features bae-gpu/vulkan)
+          src=crates/bae-media/src/movie_file.rs
+          git show 13583afe38f:"$src" > "$RUNNER_TEMP/old.rs"
+          python3 -c 'from pathlib import Path
+          import sys
+          f=Path(sys.argv[1])
+          t=f.read_text()
+          prev=Path(sys.argv[2]).read_text()
+          token="#[cfg(test)]\nmod tests {"
+          assert prev.count(token)==1 and t.count(token)==1
+          f.write_text(prev.split(token)[0]+token+t.split(token)[1])' "$src" "$RUNNER_TEMP/old.rs"
+          if cargo test --locked -p bae-media --lib -- an_empty_or_broken_movie_never_replaces_the_original movie_bit_rate_limits_reach_the_writer_and_its_report > "$RUNNER_TEMP/red.log" 2>&1; then echo Unexpected success; exit 1; fi
+          tail -32 "$RUNNER_TEMP/red.log"
+          grep -q 'published a broken movie' "$RUNNER_TEMP/red.log"
+          grep -q '2 failed' "$RUNNER_TEMP/red.log"
+          git restore --source HEAD --worktree -- "$src"
+          cargo test --locked -p bae-media --lib -- movie_bit_rate_limits an_empty_or_broken_movie_never_replaces_the_original --nocapture 2>&1 | tee "$RUNNER_TEMP/guard.log"
+          grep -q '3 passed; 0 failed' "$RUNNER_TEMP/guard.log"
+          cargo test --locked -p bae-render --lib "${features[@]}" movie_bit_rate_limits_are_reported 2>&1 | tee "$RUNNER_TEMP/cli.log"
+          grep -q '1 passed; 0 failed' "$RUNNER_TEMP/cli.log"
+          cargo test --locked -p bae-ui-motion --lib "${features[@]}" -- an_encoder_without_cbr_is_told_under_the_item write_failures_are_explained_in_the_ui_language 2>&1 | tee "$RUNNER_TEMP/queue.log"
+          grep -q '2 passed; 0 failed' "$RUNNER_TEMP/queue.log"
+      - name: Lint export changes
+        run: cargo clippy --locked -p bae-media -p bae-render -p bae-ui-motion --features bae-gpu/vulkan --all-targets --no-deps -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: movie-guard-linux-1
+          path: |
+            ${{ runner.temp }}/guard.log
+            ${{ runner.temp }}/queue.log
+            ${{ runner.temp }}/cli.log
+            ${{ runner.temp }}/red.log
+          retention-days: 7
