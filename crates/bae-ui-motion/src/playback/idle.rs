@@ -60,6 +60,10 @@ impl Plan {
         })
     }
 
+    pub(super) fn sequential(self) -> bool {
+        self.order != Order::AroundCurrent
+    }
+
     /// One frame by ordinal, so long compositions never allocate a list of times.
     pub(super) fn frame(self, n: i64) -> Option<i64> {
         let count = self.last - self.first + 1;
@@ -87,6 +91,16 @@ impl Plan {
             }
         })
     }
+}
+
+#[cfg(test)]
+pub(super) fn around(range: TimeRange, time: Time, rate: FrameRate) -> Plan {
+    Plan::new(range, time, rate, Order::AroundCurrent).unwrap()
+}
+
+#[cfg(test)]
+pub(super) fn from_start(range: TimeRange, time: Time, rate: FrameRate) -> Plan {
+    Plan::new(range, time, rate, Order::FromStart).unwrap()
 }
 
 #[cfg(test)]
