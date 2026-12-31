@@ -46,7 +46,7 @@ mod layout;
 mod look_at;
 mod menu;
 mod mesh_points;
-mod motion_path;
+pub(crate) mod motion_path;
 mod motion_sketch;
 mod navigator;
 mod outlines;
@@ -3065,6 +3065,7 @@ impl Panel for CompositionViewer {
                 &painter,
                 &self.prefs,
                 &with_edits,
+                None,
             )
         };
         let guide_busy = guides::frame(

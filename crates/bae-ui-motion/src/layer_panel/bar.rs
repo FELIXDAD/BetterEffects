@@ -262,19 +262,25 @@ impl LayerPanel {
         ui.add_space(GROUP);
         ui.label(view_label);
         ui.add_space(6.0);
-        let mut labels = vec![tr("None").to_owned(), tr("Masks").to_owned()];
+        let mut labels = vec![
+            tr("None").to_owned(),
+            tr("Masks").to_owned(),
+            tr("Anchor Point Path").to_owned(),
+        ];
         labels.extend(effects.iter().cloned());
         let items: Vec<&str> = labels.iter().map(String::as_str).collect();
         let mut i = match self.show {
             Show::Nothing => 0,
             Show::Masks => 1,
-            Show::Effect(k) => (k + 2).min(items.len() - 1),
+            Show::AnchorPath => 2,
+            Show::Effect(k) => (k + 3).min(items.len() - 1),
         };
         if widgets::dropdown(ui, "layer_view", &mut i, &items, fit.view).changed() {
             self.show = match i {
                 0 => Show::Nothing,
                 1 => Show::Masks,
-                k => Show::Effect(k - 2),
+                2 => Show::AnchorPath,
+                k => Show::Effect(k - 3),
             };
         }
         ui.add_space(GROUP);

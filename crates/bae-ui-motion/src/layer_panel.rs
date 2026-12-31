@@ -1,7 +1,7 @@
 //! Layer panel (AE's Layer viewer): one layer on its own, in its own space.
 //! Double-clicking a layer's bar in the Timeline opens it (a pre-comp layer
 //! opens its composition instead); Window ▸ Layer opens the selected layer.
-//! The View popup chooses what the panel shows and edits: nothing, the masks,
+//! The View popup chooses what the panel shows and edits: nothing, the masks, an anchor path,
 //! or one effect. With Render on, the picture includes the effects up to the
 //! chosen one, and its points and handles are there to drag; paint is drawn on
 //! the Paint effect. The time ruler under the
@@ -35,12 +35,13 @@ use crate::render::{self, Affine, View};
 use crate::session::SharedSession;
 use crate::tools::cursor;
 
-/// What the View popup shows (AE: None, Masks, then each effect).
+/// What the View popup shows (AE: None, Masks, Anchor Point Path, then each effect).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Show {
     #[default]
     Nothing,
     Masks,
+    AnchorPath,
     /// The effect at this index (in the layer's effect order).
     Effect(usize),
 }
@@ -90,6 +91,7 @@ pub struct LayerPanel {
     puppet: crate::viewer::puppet_tool::PuppetState,
     /// The masks: drawn, and their points moved, here too (AE).
     masks: crate::viewer::layer_masks::LayerMasks,
+    anchor: crate::viewer::motion_path::MotionPathState,
     /// The layer with all its masks, the view of it and its magnification, as last
     /// drawn: what a key moves or deletes.
     masked: Option<(EvaluatedComp, View, f32)>,
@@ -580,6 +582,7 @@ impl Panel for LayerPanel {
             }
             let pictured = Some((session.lock().project, layer.clone()));
             if self.pictured != pictured {
+                self.anchor.clear();
                 self.pictured = pictured;
                 if let Some(g) = &mut self.gpu {
                     g.blank();
@@ -675,6 +678,26 @@ impl Panel for LayerPanel {
             }
             // The masks. A tool that makes one goes to their view.
             let tool = crate::tools::shared(cx.resources).lock().current();
+            if self.show == Show::AnchorPath && !effect_view && !panning && !guide_busy {
+                let prefs = crate::viewer::prefs::ViewerPrefs::current(cx.resources);
+                crate::viewer::motion_path::frame(
+                    &mut self.anchor,
+                    ui,
+                    &picture,
+                    cx,
+                    &session,
+                    &info,
+                    &one,
+                    &view,
+                    tool,
+                    &clip,
+                    &prefs,
+                    &[],
+                    Some(&layer),
+                );
+            } else {
+                self.anchor.clear();
+            }
             let makes = tool.is_shape() || tool.is_pen();
             self.masked = None;
             if (show_masks || makes)
