@@ -1,0 +1,719 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 35176ddab16..65bca1e3c3c 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1270,8 +1270,8 @@ pub struct PreRendered {
+     /// expression at, that BAE did not send ([`ParamKeys::samples`]).
+     #[serde(default)]
+     pub values_at: Vec<f64>,
+-    /// The comp times (seconds) it asks what the comp is at, that BAE did not send
+-    /// ([`FrameContext::moments`]).
++    /// All comp times (seconds) it asked about, if any were missing from
++    /// [`FrameContext::moments`]. A retry needs the hits as well as the misses.
+     #[serde(default)]
+     pub moments_at: Vec<f64>,
+     /// Whether its picture goes by the time itself, as the parameters are now
+@@ -1926,8 +1926,9 @@ impl std::fmt::Display for RunnerError {
+ 
+ impl std::error::Error for RunnerError {}
+ 
+-/// How many times a frame is told of its comp at ([`FrameContext::moments`]).
+-pub const MOST_MOMENTS: usize = 64;
++/// Bound the scene snapshots per frame ([`FrameContext::moments`]) while allowing
++/// a moving emitter's history of eight seconds at 30 fps.
++pub const MOST_MOMENTS: usize = 256;
+ 
+ /// Before the names of the suites a plug-in that did not start asked for and
+ /// BAE does not have, in what the runner says of it.
+diff --git a/crates/bae-aex-runner/Cargo.toml b/crates/bae-aex-runner/Cargo.toml
+index d12cabe8766..a747ee0bf54 100644
+--- a/crates/bae-aex-runner/Cargo.toml
++++ b/crates/bae-aex-runner/Cargo.toml
+@@ -109,6 +109,10 @@ crate-type = ["cdylib"]
+ name = "wants_scene"
+ crate-type = ["cdylib"]
+ 
++[[example]]
++name = "light_history"
++crate-type = ["cdylib"]
++
+ [[example]]
+ name = "asks_for_suites"
+ crate-type = ["cdylib"]
+diff --git a/crates/bae-aex-runner/examples/light_history.rs b/crates/bae-aex-runner/examples/light_history.rs
+new file mode 100644
+index 00000000000..e08e19a95de
+--- /dev/null
++++ b/crates/bae-aex-runner/examples/light_history.rs
+@@ -0,0 +1,283 @@
++//! A SmartFX effect that reads two lights at 200 past times in one frame.
++//! Run tools/aex-examiner/light_history.js in an empty project and render at
++//! 8 s. Inspect the final SMART_RENDER in BAE_EXAMINER/answers.tsv. The scene
++//! puts a light with an expression above one with keys.
++#![allow(clippy::unnecessary_cast)]
++#[allow(dead_code)]
++#[path = "examiner/log.rs"]
++mod log;
++use after_effects_sys as ae;
++use std::{
++    ffi::{c_char, c_void},
++    mem::zeroed,
++    ptr,
++};
++
++/// # Safety
++/// The host passes a valid registration callback and its context.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn PluginDataEntryFunction2(
++    to: ae::PF_PluginDataPtr,
++    callback: ae::PF_PluginDataCB2,
++    _suites: *mut ae::SPBasicSuite,
++    _host: *const c_char,
++    _version: *const c_char,
++) -> ae::PF_Err {
++    let name = c"BAE Light History".as_ptr();
++    // SAFETY: the callback and context are paired. All strings are static.
++    unsafe {
++        callback.unwrap()(
++            to,
++            name.cast(),
++            name.cast(),
++            c"BAE".as_ptr().cast(),
++            c"EffectMain".as_ptr().cast(),
++            i32::from_be_bytes(*b"eFKT") as ae::A_long,
++            13,
++            28,
++            0,
++            c"".as_ptr().cast(),
++        ) as ae::PF_Err
++    }
++}
++
++// SAFETY: the caller keeps the command alive until all suites are released.
++unsafe fn history(input: &ae::PF_InData) {
++    // SAFETY: all handles are from this command. Out values are local to the call.
++    unsafe {
++        let basic = &*input.pica_basicP;
++        let suites = [
++            (ae::kAEGPPFInterfaceSuite.as_ptr(), 1),
++            (
++                ae::kAEGPLayerSuite.as_ptr(),
++                ae::kAEGPLayerSuiteVersion9 as i32,
++            ),
++            (
++                ae::kAEGPStreamSuite.as_ptr(),
++                ae::kAEGPStreamSuiteVersion6 as i32,
++            ),
++            (
++                ae::kAEGPLightSuite.as_ptr(),
++                ae::kAEGPLightSuiteVersion3 as i32,
++            ),
++        ];
++        let mut acquired = suites.len();
++        let mut tables = [ptr::null(); 4];
++        for (index, (out, (name, version))) in tables.iter_mut().zip(suites).enumerate() {
++            let code = basic.AcquireSuite.unwrap()(name.cast(), version, out);
++            if code != 0 || out.is_null() {
++                acquired = index;
++                log::note(
++                    "acquire",
++                    &acquired.to_string(),
++                    "SMART_RENDER",
++                    code,
++                    "missing",
++                );
++                break;
++            }
++        }
++        if acquired == suites.len() {
++            read_lights(
++                input,
++                &*tables[0].cast(),
++                &*tables[1].cast(),
++                &*tables[2].cast(),
++                &*tables[3].cast(),
++            );
++        }
++        for (name, version) in suites.into_iter().take(acquired).rev() {
++            basic.ReleaseSuite.unwrap()(name.cast(), version);
++        }
++    }
++}
++
++unsafe fn read_lights(
++    input: &ae::PF_InData,
++    interface: &ae::AEGP_PFInterfaceSuite1,
++    layers: &ae::AEGP_LayerSuite9,
++    streams: &ae::AEGP_StreamSuite6,
++    lights: &ae::AEGP_LightSuite3,
++) {
++    use std::sync::atomic::{AtomicUsize, Ordering};
++    static DRAWS: AtomicUsize = AtomicUsize::new(0);
++    let pass = DRAWS.fetch_add(1, Ordering::Relaxed);
++    let when = &format!("SMART_RENDER {} {pass}", std::process::id());
++    // SAFETY: the suites belong to the current SMART_RENDER. All output pointers
++    // are to initialized local variables. Only a position is read as three_d.
++    unsafe {
++        let (mut owner, mut comp, mut count) = (ptr::null_mut(), ptr::null_mut(), 0);
++        if interface.AEGP_GetEffectLayer.unwrap()(input.effect_ref, &mut owner) != 0
++            || owner.is_null()
++            || layers.AEGP_GetLayerParentComp.unwrap()(owner, &mut comp) != 0
++            || comp.is_null()
++            || layers.AEGP_GetCompNumLayers.unwrap()(comp, &mut count) != 0
++        {
++            log::note("layers", "lookup", when, 1, "missing");
++            return;
++        }
++        log::note(
++            "layers",
++            "clock",
++            when,
++            0,
++            &format!(
++                "{count} {} {} {} {}",
++                input.current_time, input.time_step, input.local_time_step, input.time_scale
++            ),
++        );
++        // A separate control asks at exactly the same times as the lights.
++        // This exercises PF_CHECKOUT_PARAM independently of scene sampling.
++        for frame in (0..200).rev() {
++            let mut def: ae::PF_ParamDef = zeroed();
++            let error =
++                input.inter.checkout_param.unwrap()(input.effect_ref, 1, frame, 1, 25, &mut def);
++            let mut checked_in = -1;
++            let mut amount = -1;
++            if error == 0 {
++                if def.param_type == ae::PF_Param_SLIDER {
++                    amount = def.u.sd.value;
++                }
++                checked_in = input.inter.checkin_param.unwrap()(input.effect_ref, &mut def);
++            }
++            log::note(
++                "parameter",
++                &frame.to_string(),
++                when,
++                error,
++                &format!("{amount} {checked_in}"),
++            );
++        }
++        for index in 0..count {
++            let (mut layer, mut kind) = (ptr::null_mut(), -1);
++            if layers.AEGP_GetCompLayerByIndex.unwrap()(comp, index, &mut layer) != 0
++                || layer.is_null()
++                || layers.AEGP_GetLayerObjectType.unwrap()(layer, &mut kind) != 0
++                || kind != ae::AEGP_ObjectType_LIGHT as ae::AEGP_ObjectType
++            {
++                continue;
++            }
++            let mut light = 77;
++            let error = lights.AEGP_GetLightType.unwrap()(layer, &mut light);
++            log::note("light", &index.to_string(), when, error, &light.to_string());
++            for frame in (0..200).rev() {
++                let t = ae::A_Time {
++                    value: frame,
++                    scale: 25,
++                };
++                let mut m: ae::A_Matrix4 = zeroed();
++                let (mut value, mut ty): (ae::AEGP_StreamVal2, _) = (zeroed(), 0);
++                let transform = layers.AEGP_GetLayerToWorldXform.unwrap()(layer, &t, &mut m);
++                let position = streams.AEGP_GetLayerStreamValue.unwrap()(
++                    layer,
++                    ae::AEGP_LayerStream_POSITION as _,
++                    ae::AEGP_LTimeMode_CompTime as _,
++                    &t,
++                    0,
++                    &mut value,
++                    &mut ty,
++                );
++                let [x, y, z, _] = m.mat[3];
++                let v = if position == 0
++                    && (ty == ae::AEGP_StreamType_ThreeD_SPATIAL as ae::AEGP_StreamType
++                        || ty == ae::AEGP_StreamType_ThreeD as ae::AEGP_StreamType)
++                {
++                    value.three_d
++                } else {
++                    log::note(
++                        "position type",
++                        &format!("{index} {frame}"),
++                        when,
++                        position,
++                        &ty.to_string(),
++                    );
++                    zeroed()
++                };
++                let data = format!(
++                    "{x:.6} {y:.6} {z:.6} {position} {:.6} {:.6} {:.6}",
++                    v.x, v.y, v.z
++                );
++                log::note(
++                    "history",
++                    &format!("{index} {frame}"),
++                    when,
++                    transform,
++                    &data,
++                );
++            }
++        }
++    }
++}
++
++/// # Safety
++/// The host supplies the pointers for each command.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn EffectMain(
++    cmd: ae::PF_Cmd,
++    input: *mut ae::PF_InData,
++    output: *mut ae::PF_OutData,
++    _: ae::PF_ParamList,
++    _: *mut ae::PF_LayerDef,
++    extra: *mut c_void,
++) -> ae::PF_Err {
++    // SAFETY: each branch uses the corresponding command's callbacks.
++    unsafe {
++        let (i, o) = (&*input, &mut *output);
++        match cmd as u32 {
++            c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
++                o.my_version = 1 << 19;
++                o.out_flags = ae::PF_OutFlag_WIDE_TIME_INPUT as _;
++                o.out_flags2 =
++                    (ae::PF_OutFlag2_SUPPORTS_SMART_RENDER | ae::PF_OutFlag2_I_USE_3D_LIGHTS) as _;
++            }
++            c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
++                let mut def: ae::PF_ParamDef = zeroed();
++                def.uu.id = 1;
++                def.param_type = ae::PF_Param_SLIDER as _;
++                for (to, from) in def.name_do_not_use_directly.iter_mut().zip(b"Amount") {
++                    *to = *from as _;
++                }
++                let slider = &mut def.u.sd;
++                (slider.valid_max, slider.slider_max) = (1000, 1000);
++                o.num_params = 2;
++                return i.inter.add_param.unwrap()(i.effect_ref, -1, &mut def);
++            }
++            c if c == ae::PF_Cmd_SMART_PRE_RENDER as u32 => {
++                let x = &*extra.cast::<ae::PF_PreRenderExtra>();
++                let mut result: ae::PF_CheckoutResult = zeroed();
++                let e = (*x.cb).checkout_layer.unwrap()(
++                    i.effect_ref,
++                    0,
++                    0,
++                    &(*x.input).output_request,
++                    i.current_time,
++                    i.time_step,
++                    i.time_scale,
++                    &mut result,
++                );
++                if e != 0 {
++                    return e;
++                }
++                (*x.output).result_rect = result.result_rect;
++                (*x.output).max_result_rect = result.max_result_rect;
++            }
++            c if c == ae::PF_Cmd_SMART_RENDER as u32 => {
++                history(i);
++                let x = &*extra.cast::<ae::PF_SmartRenderExtra>();
++                let (mut a, mut b) = (ptr::null_mut(), ptr::null_mut());
++                let e = (*x.cb).checkout_layer_pixels.unwrap()(i.effect_ref, 0, &mut a);
++                if e != 0 {
++                    return e;
++                }
++                let e = (*x.cb).checkout_output.unwrap()(i.effect_ref, &mut b);
++                if e != 0 {
++                    return e;
++                }
++                let none = ptr::null_mut();
++                return (*i.utils).copy.unwrap()(i.effect_ref, a, b, none, none);
++            }
++            _ => {}
++        }
++    }
++    0
++}
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 1bea75e9599..76106dc45f3 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -1440,8 +1440,8 @@ pub(crate) struct FrameCall {
+     pub(crate) masks_move: bool,
+     /// The comp at other times, as BAE sent it ([`Self::then_at`]).
+     moments: Vec<Moment>,
+-    /// The comp times asked about that BAE did not send.
+-    moments_wanted: Vec<f64>,
++    /// The comp times read in this frame, including a reused pre-render.
++    moments_wanted: MomentRequests,
+     /// Arbitrary data made for this frame: the parameter, its handle.
+     arbitrary: Vec<(usize, ae::PF_ArbitraryH)>,
+     /// The comp's layers, top first (none for an effect rendered on its
+@@ -1497,6 +1497,24 @@ pub(crate) struct FrameCall {
+ /// How many times a frame is told of the comp at.
+ const MOST_MOMENTS: usize = bae_aex_host::ipc::MOST_MOMENTS;
+ 
++#[derive(Default)]
++struct MomentRequests {
++    times: Vec<f64>,
++    missing: bool,
++}
++
++impl MomentRequests {
++    /// A retry replaces the predictions, so it needs every time read so far.
++    /// Keep a successful pre-render's reads for its matching render.
++    fn take_if_missing(&mut self) -> Vec<f64> {
++        if self.missing {
++            std::mem::take(self).times
++        } else {
++            Vec::new()
++        }
++    }
++}
++
+ /// The effect's comp at another time than the frame's.
+ pub(crate) struct Moment {
+     /// Comp seconds.
+@@ -1881,6 +1899,9 @@ impl FrameCall {
+     /// and texts that move. `None`: it was not sent, and is with the frame once it is drawn
+     /// again; `what`, which is layer `id`'s, is as in this one until then.
+     pub(crate) fn then_at(&mut self, t: f64, what: &'static str, id: u32) -> Option<&Moment> {
++        if !t.is_finite() {
++            return None;
++        }
+         // (Times go through BAE's own unit.)
+         let near = |at: f64| (at - t).abs() <= 1e-6;
+         if self.still.is_some() {
+@@ -1890,16 +1911,25 @@ impl FrameCall {
+             }
+             return self.moments.iter().find(|m| its(m));
+         }
+-        let there = self.moments.iter().position(|m| near(m.time));
+-        if there.is_none() && !self.moments_wanted.iter().any(|at| near(*at)) {
+-            if self.moments_wanted.len() < MOST_MOMENTS {
+-                self.moments_wanted.push(t);
+-                crate::gaps::then(what);
+-            } else {
++        // scene_times sends snapshots in order. Many layers can share each instant.
++        let at = self
++            .moments
++            .partition_point(|m| m.time < t && !near(m.time));
++        let there = self.moments.get(at).filter(|m| near(m.time));
++        let MomentRequests { times, missing } = &mut self.moments_wanted;
++        let i = times.partition_point(|a| *a < t && !near(*a));
++        if !times.get(i).is_some_and(|a| near(*a)) {
++            if times.len() < MOST_MOMENTS {
++                times.insert(i, t);
++                if there.is_none() {
++                    *missing = true;
++                    crate::gaps::then(what);
++                }
++            } else if there.is_none() {
+                 crate::gaps::as_now(what);
+             }
+         }
+-        Some(&self.moments[there?])
++        there
+     }
+ 
+     /// The plug-in asks about the comp's layers what BAE did not send.
+@@ -6517,7 +6547,7 @@ impl Module {
+                         masks: m.masks.clone(),
+                     })
+                     .collect(),
+-                moments_wanted: Vec::new(),
++                moments_wanted: Default::default(),
+                 arbitrary,
+                 comp: comp.iter().map(|l| comp_slot(&when, l)).collect(),
+                 default_camera: None,
+@@ -6714,6 +6744,7 @@ impl Module {
+                 // SAFETY: all-zero is a valid PF_PreRenderOutput, with nothing to delete.
+                 output: unsafe { std::mem::zeroed() },
+                 checkouts: None,
++                moments_read: Default::default(),
+             });
+             return Ok(rendered);
+         }
+@@ -6732,7 +6763,7 @@ impl Module {
+         // SAFETY: as above.
+         let deaf = unsafe { (*call).frame.as_ref() }.is_some_and(|f| !f.sounds_wanted.is_empty());
+         // SAFETY: as above.
+-        let (times, asked, renders, checkouts, values_at, moments_at) =
++        let (times, asked, renders, checkouts, values_at, mut moments_read) =
+             unsafe { (*call).frame.as_mut() }
+                 .map(|f| {
+                     (
+@@ -6745,6 +6776,7 @@ impl Module {
+                     )
+                 })
+                 .unwrap_or_default();
++        let moments_at = moments_read.take_if_missing();
+         let pre = self.end_frame(call, pre)?;
+         let max = pre.max_result_rect;
+         let r = if max.right > max.left && max.bottom > max.top {
+@@ -6801,6 +6833,7 @@ impl Module {
+             rendered: rendered.clone(),
+             output: pre,
+             checkouts: own.then_some(checkouts),
++            moments_read,
+         });
+         if deaf {
+             // The frame's pre-render hears what BAE sends then.
+@@ -6889,7 +6922,7 @@ impl Module {
+         // SAFETY: `frame` is the live call's frame.
+         let (read, late, sounds) = unsafe {
+             instance.asked_values = (*frame).take_asked_values();
+-            instance.asked_moments = std::mem::take(&mut (*frame).moments_wanted);
++            instance.asked_moments = (*frame).moments_wanted.take_if_missing();
+             let sounds = std::mem::take(&mut (*frame).sounds_wanted);
+             let sent = (*frame).sounds.iter().zip(&(*frame).heard);
+             instance.unheard = sent.filter(|s| !s.1).map(|s| s.0.ask).collect();
+@@ -7255,10 +7288,14 @@ impl Module {
+             Some(LastPreRender {
+                 output,
+                 checkouts: Some(checkouts),
++                moments_read,
+                 ..
+             }) if gpu.is_none() => {
+                 // SAFETY: `frame` is the live call's frame.
+-                unsafe { (*frame).checkouts = checkouts };
++                unsafe {
++                    (*frame).checkouts = checkouts;
++                    (*frame).moments_wanted = moments_read;
++                }
+                 output
+             }
+             kept => {
+@@ -8016,6 +8053,8 @@ struct LastPreRender {
+     /// layer or layer render, which a render has and a bounds call has
+     /// not. Only then may a render use it.
+     checkouts: Option<Vec<LayerCheckout>>,
++    /// Times already read when the render reuses the pre-render's output.
++    moments_read: MomentRequests,
+ }
+ 
+ /// Everything a SMART_PRE_RENDER is asked with.
+@@ -8358,6 +8397,63 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
+ pub(crate) mod tests {
+     use super::*;
+ 
++    #[test]
++    fn collect_a_whole_light_history_before_retrying() {
++        let empty: &[CompLayer] = &[];
++        let mut frame = FrameCall::bare(still_frame(), Vec::new(), empty);
++        for layer in [2, 3] {
++            for frame_no in (0..200).rev() {
++                let t = f64::from(frame_no) / 25.0;
++                assert!(frame.then_at(t, "a moving light", layer).is_none());
++            }
++        }
++        let asked = frame.moments_wanted.take_if_missing();
++        assert_eq!(asked.len(), 200);
++        assert_eq!(asked[0], 0.0);
++        assert_eq!(asked[199], 199.0 / 25.0);
++    }
++
++    #[test]
++    fn a_light_history_retry_includes_the_times_that_already_arrived() {
++        let empty: &[CompLayer] = &[];
++        let mut frame = FrameCall::bare(still_frame(), Vec::new(), empty);
++        frame.moments.push(Moment {
++            time: 1.0,
++            of: None,
++            comp: Vec::new(),
++            masks: Vec::new(),
++        });
++        assert!(frame.then_at(1.0, "a moving light", 2).is_some());
++        // A successful pre-render may be reused. It must not ask for a retry
++        // itself, or lose these reads when the render needs another instant.
++        assert!(frame.moments_wanted.take_if_missing().is_empty());
++        assert!(frame.then_at(1.0 + 1e-8, "a moving light", 3).is_some());
++        assert!(frame.then_at(2.0, "a moving light", 3).is_none());
++        let asked = frame.moments_wanted.take_if_missing();
++        assert_eq!(asked, [1.0, 2.0]);
++    }
++
++    #[test]
++    fn a_full_light_history_does_not_retry_for_the_overflow() {
++        let empty: &[CompLayer] = &[];
++        let mut frame = FrameCall::bare(still_frame(), Vec::new(), empty);
++        assert!(frame.then_at(f64::NAN, "a moving light", 2).is_none());
++        for i in 0..MOST_MOMENTS {
++            frame.moments.push(Moment {
++                time: i as f64,
++                of: None,
++                comp: Vec::new(),
++                masks: Vec::new(),
++            });
++        }
++        for i in (0..MOST_MOMENTS).rev() {
++            assert!(frame.then_at(i as f64, "a moving light", 2).is_some());
++        }
++        assert!(frame.then_at(-1.0, "a moving light", 2).is_none());
++        assert_eq!(frame.moments_wanted.times.len(), MOST_MOMENTS);
++        assert!(frame.moments_wanted.take_if_missing().is_empty());
++    }
++
+     /// The second parameter of an id has 1000 more, as in AE's projects, and
+     /// says which id BAE gave it before; ids that nobody repeats stay, and so
+     /// does one a parameter has of its own.
+diff --git a/crates/bae-aex-runner/src/host/scene.rs b/crates/bae-aex-runner/src/host/scene.rs
+index c405123625b..2b7268aff80 100644
+--- a/crates/bae-aex-runner/src/host/scene.rs
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -59,7 +59,7 @@ impl FrameCall {
+             asked_values: std::sync::Mutex::default(),
+             masks_move: false,
+             moments: Vec::new(),
+-            moments_wanted: Vec::new(),
++            moments_wanted: Default::default(),
+             arbitrary: Vec::new(),
+             comp,
+             default_camera: None,
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index b70a7693e57..fdf70ae4848 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -3102,7 +3102,8 @@ impl AexEffect {
+                     Ok(pre)
+                         if pre.times.is_empty()
+                             && pre.renders.is_empty()
+-                            && pre.values_at.is_empty() =>
++                            && pre.values_at.is_empty()
++                            && pre.moments_at.is_empty() =>
+                     {
+                         let b = pre.bounds;
+                         let all = IRect::new(b.left, b.top, b.right, b.bottom);
+diff --git a/crates/bae-aex/src/effect/moments.rs b/crates/bae-aex/src/effect/moments.rs
+index 3eb8d83ee85..0ca51ecb881 100644
+--- a/crates/bae-aex/src/effect/moments.rs
++++ b/crates/bae-aex/src/effect/moments.rs
+@@ -24,14 +24,32 @@ struct Asked {
+ #[derive(Debug, Default)]
+ pub(super) struct Moments {
+     asked: HashMap<PrimPath, Asked>,
+-    /// Frames planned again, and how often.
+-    again: HashMap<(PrimPath, i64), u32>,
++    /// Keep a frame's actual reads separate from the predictions for its neighbours.
++    again: HashMap<(PrimPath, i64), Retry>,
++}
++
++#[derive(Debug, Default)]
++struct Retry {
++    rounds: u32,
++    times: Vec<f64>,
++}
++
++fn frame(effect: &PrimPath, now: f64) -> (PrimPath, i64) {
++    (effect.clone(), (now * 1e6).round() as i64)
+ }
+ 
+ fn same(a: f64, b: f64) -> bool {
+     (a - b).abs() < 1e-6
+ }
+ 
++fn ordered(mut times: Vec<f64>, now: f64) -> Vec<f64> {
++    times.retain(|t| t.is_finite() && !same(*t, now));
++    times.sort_unstable_by(f64::total_cmp);
++    times.dedup_by(|a, b| same(*a, *b));
++    times.truncate(MOST_MOMENTS);
++    times
++}
++
+ impl Asked {
+     fn note(&mut self, now: f64, times: &[f64]) {
+         for &t in times {
+@@ -67,13 +85,14 @@ impl Moments {
+         let Some(asked) = self.asked.get(effect) else {
+             return Vec::new();
+         };
++        if !self.again.is_empty()
++            && let Some(retry) = self.again.get(&frame(effect, now))
++            && !retry.times.is_empty()
++        {
++            return retry.times.clone();
++        }
+         let off = asked.off.iter().map(|o| now + o);
+-        let mut all: Vec<f64> = off.chain(asked.at.iter().copied()).collect();
+-        all.retain(|t| !same(*t, now));
+-        all.sort_unstable_by(f64::total_cmp);
+-        all.dedup_by(|a, b| same(*a, *b));
+-        all.truncate(MOST_MOMENTS);
+-        all
++        ordered(off.chain(asked.at.iter().copied()).collect(), now)
+     }
+ 
+     /// Whether `effect` asks about others at all.
+@@ -81,7 +100,7 @@ impl Moments {
+         self.asked.contains_key(effect)
+     }
+ 
+-    /// `effect` asked about `times` in its frame at `now`, and was not told of them.
++    /// `effect` asked about `times` in its frame at `now`, and missed at least one.
+     pub(super) fn note(&mut self, effect: &PrimPath, now: f64, times: &[f64]) {
+         let asked = self.asked.entry(effect.clone()).or_default();
+         asked.note(now, times);
+@@ -90,7 +109,7 @@ impl Moments {
+     /// [`Self::note`]: whether the frame is to be planned again. `None`: it was, and asks
+     /// elsewhere each time.
+     pub(super) fn again(&mut self, effect: &PrimPath, now: f64, times: &[f64]) -> Option<bool> {
+-        let frame = (effect.clone(), (now * 1e6).round() as i64);
++        let frame = frame(effect, now);
+         if times.is_empty() {
+             self.again.remove(&frame);
+             return Some(false);
+@@ -100,13 +119,14 @@ impl Moments {
+         if self.again.len() > 1000 {
+             self.again.clear();
+         }
+-        let rounds = self.again.entry(frame).or_default();
+-        *rounds += 1;
+-        if *rounds <= MOST_ROUNDS {
+-            return Some(true);
++        let retry = self.again.entry(frame).or_default();
++        if retry.rounds == MOST_ROUNDS {
++            retry.times = Vec::new();
++            return None;
+         }
+-        *rounds = MOST_ROUNDS;
+-        None
++        retry.rounds += 1;
++        retry.times = ordered(times.to_vec(), now);
++        Some(true)
+     }
+ }
+ 
+@@ -114,6 +134,38 @@ impl Moments {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn one_frame_can_ask_for_two_hundred_past_light_positions() {
++        let effect = PrimPath::new("/comps/main/layers/a/effects/b").unwrap();
++        let mut moments = Moments::default();
++        let expected: Vec<f64> = (0..200).map(|i| f64::from(i) / 25.0).collect();
++        let past: Vec<f64> = expected.iter().rev().copied().collect();
++        assert_eq!(moments.again(&effect, 8.0, &past), Some(true));
++        let next = moments.of(&effect, 8.0);
++        assert_eq!(next.len(), expected.len());
++        assert!(next.into_iter().zip(expected).all(|(a, b)| same(a, b)));
++        assert_eq!(moments.again(&effect, 8.0, &[]), Some(false));
++    }
++
++    #[test]
++    fn a_seek_cannot_crowd_out_the_times_the_lights_just_asked_for() {
++        let effect = PrimPath::new("/comps/main/layers/a/effects/b").unwrap();
++        let mut moments = Moments::default();
++        let old: Vec<f64> = (0..200).map(|i| f64::from(i) / 25.0).collect();
++        moments.note(&effect, 8.0, &old);
++        moments.note(&effect, 8.04, &old);
++        let past: Vec<f64> = (300..500).map(|i| f64::from(i) / 25.0).collect();
++        assert_eq!(moments.again(&effect, 20.0, &past), Some(true));
++        let next = moments.of(&effect, 20.0);
++        assert!(next.len() <= MOST_MOMENTS);
++        for t in past {
++            assert!(
++                next.iter().any(|a| same(*a, t)),
++                "missing requested time {t}"
++            );
++        }
++    }
++
+     #[test]
+     fn frames_come_with_what_the_ones_before_asked_about() {
+         let effect = PrimPath::new("/comps/main/layers/a/effects/b").unwrap();

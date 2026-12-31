@@ -1,0 +1,108 @@
+name: Check scene history and declined handle presses on 0.2.16
+on:
+  push:
+    branches: ['tmp/sdk-gpt-016-light-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: bash .github/verify.sh
+      - run: bash .github/verify-panel.sh
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checks-linux
+          path: results/*.txt
+          retention-days: 5
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          cache-on-failure: true
+      - run: bash .github/verify.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checks-windows
+          path: results/*.txt
+          retention-days: 5
+      - run: bash .github/verify-release.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: answers-windows
+          path: |
+            results/*.txt
+            results/after/*.tsv
+            results/after/*.log
+            results/after/*.png
+          retention-days: 5
+      - if: always() && hashFiles('measured/stack/bae.exe') != ''
+        run: |
+          set -o pipefail
+          python -u .github/ci-perf.py 2>&1 | tee results/perf.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-windows
+          path: |
+            results/*.json
+            results/perf.txt
+            results/**/*playback.png
+          retention-days: 5
+      - if: always() && hashFiles('measured/counted-stack/bae-aex-runner.exe') != ''
+        run: bash .github/bench-run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: light-bench
+          path: |
+            results/test-*.txt
+            results/preview-*.txt
+            results/test-*/*.tsv
+            results/test-*/*.json
+            results/test-*/*.log
+            results/preview-*/*.tsv
+            results/preview-*/*.json
+            results/preview-*/*play.png
+          retention-days: 5
+      - name: Check declined presses separately after measuring scene history
+        if: always() && hashFiles('results/history-collector.txt') != ''
+        run: bash .github/verify-panel.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-windows
+          path: |
+            results/press.txt
+            results/viewer-clippy.txt
+          retention-days: 5

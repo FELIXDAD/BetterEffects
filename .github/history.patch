@@ -1,0 +1,2035 @@
+diff --git a/crates/bae-aex-host/src/history.rs b/crates/bae-aex-host/src/history.rs
+new file mode 100644
+index 00000000000..35135dd5a3b
+--- /dev/null
++++ b/crates/bae-aex-host/src/history.rs
+@@ -0,0 +1,332 @@
++//! The last nonempty scene window per instance, shared by the graph,
++//! transport and converted layer caches. Empty bounds requests keep it.
++
++use std::collections::VecDeque;
++use std::sync::Arc;
++
++use crate::ipc::{FrameContext, MOST_MOMENTS, Moment};
++
++const INSTANCES: usize = 8;
++const BYTES: usize = 128 << 20;
++
++/// An LRU limited by both the number of instances and the total size of
++/// their retained samples. A new stage revision invalidates every entry.
++#[derive(Debug)]
++pub struct Windows<K, V> {
++    document: u64,
++    entries: VecDeque<(K, V, usize)>,
++}
++
++impl<K, V> Default for Windows<K, V> {
++    fn default() -> Self {
++        Self {
++            document: 0,
++            entries: VecDeque::new(),
++        }
++    }
++}
++
++impl<K: Eq, V> Windows<K, V> {
++    /// Begin a request for this document revision. Zero disables reuse.
++    pub fn open(&mut self, document: u64) {
++        if document != self.document || document == 0 {
++            self.entries.clear();
++            self.document = document;
++        }
++    }
++
++    /// Borrow an instance's last window and mark it as recently used.
++    pub fn get(&mut self, key: &K) -> Option<&V> {
++        let i = self.entries.iter().position(|(k, ..)| k == key)?;
++        let entry = self.entries.remove(i)?;
++        self.entries.push_back(entry);
++        Some(&self.entries.back()?.1)
++    }
++
++    /// Replace the window, evicting older entries to fit both budgets.
++    /// A window larger than the entire byte budget is never retained.
++    pub fn put(&mut self, key: K, value: V, bytes: usize) {
++        self.entries.retain(|(k, ..)| *k != key);
++        if self.document == 0 || bytes > BYTES {
++            return;
++        }
++        let mut total = bytes + self.entries.iter().map(|(_, _, n)| n).sum::<usize>();
++        while self.entries.len() >= INSTANCES || total > BYTES {
++            total -= self.entries.pop_front().unwrap().2;
++        }
++        self.entries.push_back((key, value, bytes));
++    }
++}
++
++impl Moment {
++    /// Charge each snapshot once for its serialized payload and at least the
++    /// size of the layer and mask structs. Shared allocations may be overcounted.
++    pub fn measured(mut self) -> Arc<Self> {
++        #[derive(Default)]
++        struct Count(usize);
++        impl std::io::Write for Count {
++            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
++                self.0 = self.0.saturating_add(bytes.len());
++                Ok(bytes.len())
++            }
++            fn flush(&mut self) -> std::io::Result<()> {
++                Ok(())
++            }
++        }
++        let mut n = Count::default();
++        self.bytes = if serde_json::to_writer(&mut n, &self).is_ok() {
++            n.0.max(
++                std::mem::size_of_val(&self.layers[..]) + std::mem::size_of_val(&self.masks[..]),
++            ) + std::mem::size_of::<Self>()
++        } else {
++            BYTES + 1
++        };
++        Arc::new(self)
++    }
++}
++
++/// Memory charge for the IPC representation of a window.
++pub fn weight(samples: &[Arc<Moment>]) -> usize {
++    samples
++        .iter()
++        .fold(0usize, |n, m| n.saturating_add(m.bytes))
++}
++
++/// The transport's per-instance windows and the serial of its last send.
++#[derive(Default)]
++pub struct History {
++    next: u64,
++    windows: Windows<u64, (u64, Vec<Arc<Moment>>)>,
++}
++
++impl History {
++    pub(crate) fn forget(&mut self) {
++        self.windows.entries.clear();
++    }
++
++    /// The client uses allocation identity, never just time equality. A change
++    /// in detail level, masks, scale or source therefore sends the data again.
++    pub(crate) fn pack(&mut self, instance: u64, frame: &mut FrameContext) {
++        let document = frame.animation.document;
++        self.windows.open(document);
++        if frame.moments.is_empty() || document == 0 {
++            return;
++        }
++        let current = std::mem::take(&mut frame.moments);
++        self.next = self.next.wrapping_add(1).max(1);
++        let mut base = 0;
++        if let Some((id, last)) = self.windows.get(&instance) {
++            for m in &current {
++                let i = last.partition_point(|old| old.time < m.time);
++                if last.get(i).is_some_and(|old| Arc::ptr_eq(m, old)) {
++                    base = *id;
++                    frame.moment_order.push((i + 1) as u16);
++                } else {
++                    frame.moment_order.push(0);
++                    frame.moments.push(m.clone());
++                }
++            }
++        } else {
++            frame.moments.clone_from(&current);
++        }
++        if base == 0 {
++            frame.moment_order.clear();
++        }
++        frame.moment_window = Some([self.next, base]);
++        let bytes = weight(&current);
++        self.windows.put(instance, (self.next, current), bytes);
++    }
++
++    /// A message may have been packed without reaching the runner. Never
++    /// resolve indices against another window. NeedsList requests a full resend.
++    pub fn receive(&mut self, instance: u64, frame: &mut FrameContext) -> bool {
++        self.windows.open(frame.animation.document);
++        if frame.moment_order.len() > MOST_MOMENTS || frame.moments.len() > MOST_MOMENTS {
++            return false;
++        }
++        let Some([id, base]) = frame.moment_window.take() else {
++            return frame.moment_order.is_empty();
++        };
++        if !frame.moment_order.is_empty() {
++            let Some((previous, last)) = self.windows.get(&instance) else {
++                return false;
++            };
++            if *previous != base || base == 0 {
++                return false;
++            }
++            let mut fresh = std::mem::take(&mut frame.moments).into_iter();
++            for index in std::mem::take(&mut frame.moment_order) {
++                let sample = match index {
++                    0 => fresh.next(),
++                    i => last.get(usize::from(i - 1)).cloned(),
++                };
++                let Some(sample) = sample else { return false };
++                frame.moments.push(sample);
++            }
++            if fresh.next().is_some() {
++                return false;
++            }
++        }
++        self.windows.put(
++            instance,
++            (id, frame.moments.clone()),
++            weight(&frame.moments),
++        );
++        true
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::ipc::Animation;
++
++    #[test]
++    fn dropping_a_packed_window_requests_a_full_resend() {
++        let (mut client, mut runner) = (History::default(), History::default());
++        let sample = |time| {
++            Moment {
++                time,
++                bytes: 0,
++                layers: Vec::new(),
++                masks: Vec::new(),
++            }
++            .measured()
++        };
++        let mut frame = FrameContext {
++            animation: Animation {
++                document: 1,
++                ..Default::default()
++            },
++            moments: vec![sample(0.), sample(1.)],
++            ..Default::default()
++        };
++        let mut first = frame.clone();
++        client.pack(7, &mut first);
++        assert!(runner.receive(7, &mut first));
++        frame.moments.remove(0);
++        frame.moments.push(sample(2.));
++        let mut dropped = frame.clone();
++        client.pack(7, &mut dropped);
++        frame.moments.remove(0);
++        frame.moments.push(sample(3.));
++        let mut delta = frame.clone();
++        client.pack(7, &mut delta);
++        assert_eq!(delta.moment_window, Some([3, 2]));
++        assert!(!runner.receive(7, &mut delta));
++        client.forget();
++        let mut full = frame.clone();
++        client.pack(7, &mut full);
++        assert_eq!(full.moment_window, Some([4, 0]));
++        assert_eq!(full.moments.len(), 2);
++        assert!(runner.receive(7, &mut full));
++        assert_eq!(full, frame);
++    }
++
++    #[test]
++    fn interleaved_instances_each_send_one_new_scene() {
++        let (mut client, mut runner) = (History::default(), History::default());
++        let sample = |i| {
++            Moment {
++                time: f64::from(i),
++                bytes: 0,
++                layers: Vec::new(),
++                masks: Vec::new(),
++            }
++            .measured()
++        };
++        let mut frames = [0, 1, 2].map(|_| FrameContext {
++            animation: Animation {
++                document: 1,
++                ..Default::default()
++            },
++            moments: (0..200).map(sample).collect(),
++            ..Default::default()
++        });
++        for i in 0..60 {
++            for (id, frame) in frames.iter_mut().enumerate() {
++                let mut wire = frame.clone();
++                client.pack(id as u64, &mut wire);
++                assert_eq!(wire.moments.len(), if i == 0 { 200 } else { 1 });
++                assert!(runner.receive(id as u64, &mut wire));
++                assert_eq!(&wire, frame);
++                frame.moments.remove(0);
++                frame.moments.push(sample(200 + i));
++            }
++        }
++    }
++
++    #[test]
++    fn windows_drop_the_least_recent_instance_and_respect_the_byte_cap() {
++        let mut windows = Windows::default();
++        windows.open(1);
++        for i in 0..INSTANCES {
++            windows.put(i, i, 1);
++        }
++        assert_eq!(windows.get(&0), Some(&0));
++        windows.put(INSTANCES, 11, 1);
++        assert_eq!(windows.get(&1), None);
++        assert_eq!(windows.get(&0), Some(&0));
++        windows.put(10, 10, BYTES);
++        assert_eq!(windows.get(&0), None);
++        windows.put(11, 11, BYTES + 1);
++        assert_eq!(windows.get(&11), None);
++        assert_eq!(windows.get(&10), Some(&10));
++        windows.open(2);
++        assert_eq!(windows.get(&10), None);
++    }
++
++    #[test]
++    fn only_the_new_scene_crosses_the_pipe_for_a_sliding_window() {
++        let (mut client, mut runner) = (History::default(), History::default());
++        let sample = |i| {
++            Arc::new(Moment {
++                time: f64::from(i) / 25.0,
++                bytes: 128,
++                layers: Vec::new(),
++                masks: Vec::new(),
++            })
++        };
++        let mut frame = FrameContext {
++            animation: Animation {
++                document: 1,
++                ..Default::default()
++            },
++            moments: (0..200).map(sample).collect(),
++            ..Default::default()
++        };
++        let mut send = |frame: &FrameContext, expected| {
++            let mut wire = frame.clone();
++            client.pack(1, &mut wire);
++            assert_eq!(wire.moments.len(), expected);
++            let bytes = serde_json::to_vec(&wire).unwrap();
++            let mut received: FrameContext = serde_json::from_slice(&bytes).unwrap();
++            if expected == 1 {
++                assert!(!History::default().receive(1, &mut received.clone()));
++            }
++            assert!(runner.receive(1, &mut received));
++            assert_eq!(received.moments.len(), frame.moments.len());
++            for (a, b) in received.moments.iter().zip(&frame.moments) {
++                assert!((a.time - b.time).abs() < 1e-8);
++            }
++        };
++        send(&frame, 200);
++        send(
++            &FrameContext {
++                animation: frame.animation.clone(),
++                ..Default::default()
++            },
++            0,
++        );
++        frame.moments.remove(0);
++        frame.moments.push(sample(200));
++        send(&frame, 1);
++        frame.moments[0] = sample(1);
++        send(&frame, 1);
++        frame.animation.document += 1;
++        send(&frame, 200);
++        frame.animation.document = 0;
++        send(&frame, 200);
++        send(&frame, 200);
++    }
++}
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index 35176ddab16..0cefc6c7fb6 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -479,7 +479,14 @@ pub struct FrameContext {
+     pub masks_move: bool,
+     /// The comp at other times the plug-in asked about before ([`PreRendered::moments_at`]).
+     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+-    pub moments: Vec<Moment>,
++    pub moments: Vec<Arc<Moment>>,
++    /// Only on the wire. Zero consumes a new snapshot, otherwise a one-based
++    /// index in the preceding window of snapshots held by this runner.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub moment_order: Vec<u16>,
++    /// Window serial and the serial its indices refer to (zero for a full window).
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub moment_window: Option<[u64; 2]>,
+     /// All that there is of the input (left, top, right, bottom, in its pixels), where the
+     /// frame has only the part of it that is needed. `None`: the frame has all.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+@@ -489,6 +496,9 @@ pub struct FrameContext {
+ /// The layers of the effect's comp and the masks of its layer at another time.
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub struct Moment {
++    /// Size charged against the retained history budget.
++    #[serde(default)]
++    pub bytes: usize,
+     /// Comp time, seconds.
+     pub time: f64,
+     /// The comp's layers then.
+@@ -589,6 +599,8 @@ impl FrameContext {
+             ocio: self.ocio.clone(),
+             masks_move: self.masks_move,
+             moments: self.moments.clone(),
++            moment_order: self.moment_order.clone(),
++            moment_window: self.moment_window,
+             all: self.all,
+         }
+     }
+@@ -1270,8 +1282,8 @@ pub struct PreRendered {
+     /// expression at, that BAE did not send ([`ParamKeys::samples`]).
+     #[serde(default)]
+     pub values_at: Vec<f64>,
+-    /// The comp times (seconds) it asks what the comp is at, that BAE did not send
+-    /// ([`FrameContext::moments`]).
++    /// All comp times (seconds) it asked about, if any were missing from
++    /// [`FrameContext::moments`]. A retry needs the hits as well as the misses.
+     #[serde(default)]
+     pub moments_at: Vec<f64>,
+     /// Whether its picture goes by the time itself, as the parameters are now
+@@ -1766,8 +1778,9 @@ pub enum Reply {
+     /// [`Self::Rendered`], but the plug-in asked for values BAE did not send, and got the
+     /// nearest ones: all times it asked at ([`PreRendered::values_at`]). Or it did not
+     /// ask for these of the sounds it was sent ([`FrameContext::sounds`]). Or it asked what
+-    /// the comp is at these times ([`PreRendered::moments_at`]), and was told of the frame's.
+-    RenderedAsking(Vec<f64>, Vec<SoundAsk>, Vec<f64>),
++    /// the comp is at these times ([`PreRendered::moments_at`]). The last number counts
++    /// approximate answers even when no further samples can be requested.
++    RenderedAsking(Vec<f64>, Vec<SoundAsk>, Vec<f64>, usize),
+     /// [`Request::Bounds`].
+     Bounds(PreRendered),
+     /// Done.
+@@ -1926,8 +1939,9 @@ impl std::fmt::Display for RunnerError {
+ 
+ impl std::error::Error for RunnerError {}
+ 
+-/// How many times a frame is told of its comp at ([`FrameContext::moments`]).
+-pub const MOST_MOMENTS: usize = 64;
++/// Bound the scene snapshots per frame ([`FrameContext::moments`]) while allowing
++/// a moving emitter's history of eight seconds at 30 fps.
++pub const MOST_MOMENTS: usize = 256;
+ 
+ /// Before the names of the suites a plug-in that did not start asked for and
+ /// BAE does not have, in what the runner says of it.
+@@ -2163,6 +2177,8 @@ pub struct Runner {
+     asked: Vec<f64>,
+     /// [`Runner::take_moments`].
+     moments: Vec<f64>,
++    approximate: usize,
++    history: crate::history::History,
+     /// [`Runner::take_unheard`].
+     unheard: Vec<SoundAsk>,
+     /// How long a plug-in may take to load.
+@@ -2321,6 +2337,8 @@ impl Runner {
+             wanted: None,
+             asked: Vec::new(),
+             moments: Vec::new(),
++            approximate: 0,
++            history: Default::default(),
+             unheard: Vec::new(),
+             load_timeout: LOAD_TIMEOUT,
+             alone: None,
+@@ -2357,6 +2375,12 @@ impl Runner {
+         context
+     }
+ 
++    fn frame_told(&mut self, instance: u64, context: &FrameContext) -> FrameContext {
++        let mut frame = self.told(instance, context);
++        self.history.pack(instance, &mut frame);
++        frame
++    }
++
+     fn leaves_out(&self, kept: &Kept) -> bool {
+         let all = LEFT_OUT.lock().unwrap_or_else(PoisonError::into_inner);
+         all.iter()
+@@ -2456,6 +2480,7 @@ impl Runner {
+     fn tell_all_again(&mut self) {
+         tracing::debug!("{}: the list of layers is sent again", self.serves);
+         self.lists.clear();
++        self.history.forget();
+         self.keys = KeysHeld::default();
+         self.kept.clear();
+     }
+@@ -2947,7 +2972,7 @@ impl Runner {
+                 values: values.to_vec(),
+                 frame,
+                 comp: self.list_told(comp),
+-                context: self.told(instance, context),
++                context: self.frame_told(instance, context),
+             };
+             return match self.exchange_frame(&request)? {
+                 Reply::Bounds(said) => {
+@@ -3038,7 +3063,7 @@ impl Runner {
+     ) -> Result<(), RunnerError> {
+         let mut again = false;
+         loop {
+-            let context = self.told(instance, context);
++            let context = self.frame_told(instance, context);
+             let comp = self.list_told(comp);
+             let shm = self
+                 .shm
+@@ -3067,8 +3092,12 @@ impl Runner {
+                     | Reply::NeedsList
+             );
+             return match reply {
+-                Reply::Rendered => Ok(()),
+-                Reply::RenderedAsking(times, unheard, moments) => {
++                Reply::Rendered => {
++                    self.approximate = 0;
++                    Ok(())
++                }
++                Reply::RenderedAsking(times, unheard, moments, approximate) => {
++                    self.approximate = approximate;
+                     (self.asked, self.unheard, self.moments) = (times, unheard, moments);
+                     Ok(())
+                 }
+@@ -3097,6 +3126,11 @@ impl Runner {
+         std::mem::take(&mut self.moments)
+     }
+ 
++    /// How many distinct comp times used an approximate answer in the last draw.
++    pub fn approximate_moments(&self) -> usize {
++        self.approximate
++    }
++
+     /// The sounds the last frame was sent and did not ask for
+     /// ([`Reply::RenderedAsking`]).
+     pub fn take_unheard(&mut self) -> Vec<SoundAsk> {
+diff --git a/crates/bae-aex-host/src/lib.rs b/crates/bae-aex-host/src/lib.rs
+index 6aa570ec3d6..b4b174d2aad 100644
+--- a/crates/bae-aex-host/src/lib.rs
++++ b/crates/bae-aex-host/src/lib.rs
+@@ -78,6 +78,7 @@ pub mod error;
+ pub mod general;
+ pub mod geometry;
+ pub mod gpu;
++pub mod history;
+ pub mod ipc;
+ pub mod keys;
+ pub mod layers;
+diff --git a/crates/bae-aex-runner/Cargo.toml b/crates/bae-aex-runner/Cargo.toml
+index d12cabe8766..a747ee0bf54 100644
+--- a/crates/bae-aex-runner/Cargo.toml
++++ b/crates/bae-aex-runner/Cargo.toml
+@@ -109,6 +109,10 @@ crate-type = ["cdylib"]
+ name = "wants_scene"
+ crate-type = ["cdylib"]
+ 
++[[example]]
++name = "light_history"
++crate-type = ["cdylib"]
++
+ [[example]]
+ name = "asks_for_suites"
+ crate-type = ["cdylib"]
+diff --git a/crates/bae-aex-runner/examples/light_history.rs b/crates/bae-aex-runner/examples/light_history.rs
+new file mode 100644
+index 00000000000..e08e19a95de
+--- /dev/null
++++ b/crates/bae-aex-runner/examples/light_history.rs
+@@ -0,0 +1,283 @@
++//! A SmartFX effect that reads two lights at 200 past times in one frame.
++//! Run tools/aex-examiner/light_history.js in an empty project and render at
++//! 8 s. Inspect the final SMART_RENDER in BAE_EXAMINER/answers.tsv. The scene
++//! puts a light with an expression above one with keys.
++#![allow(clippy::unnecessary_cast)]
++#[allow(dead_code)]
++#[path = "examiner/log.rs"]
++mod log;
++use after_effects_sys as ae;
++use std::{
++    ffi::{c_char, c_void},
++    mem::zeroed,
++    ptr,
++};
++
++/// # Safety
++/// The host passes a valid registration callback and its context.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn PluginDataEntryFunction2(
++    to: ae::PF_PluginDataPtr,
++    callback: ae::PF_PluginDataCB2,
++    _suites: *mut ae::SPBasicSuite,
++    _host: *const c_char,
++    _version: *const c_char,
++) -> ae::PF_Err {
++    let name = c"BAE Light History".as_ptr();
++    // SAFETY: the callback and context are paired. All strings are static.
++    unsafe {
++        callback.unwrap()(
++            to,
++            name.cast(),
++            name.cast(),
++            c"BAE".as_ptr().cast(),
++            c"EffectMain".as_ptr().cast(),
++            i32::from_be_bytes(*b"eFKT") as ae::A_long,
++            13,
++            28,
++            0,
++            c"".as_ptr().cast(),
++        ) as ae::PF_Err
++    }
++}
++
++// SAFETY: the caller keeps the command alive until all suites are released.
++unsafe fn history(input: &ae::PF_InData) {
++    // SAFETY: all handles are from this command. Out values are local to the call.
++    unsafe {
++        let basic = &*input.pica_basicP;
++        let suites = [
++            (ae::kAEGPPFInterfaceSuite.as_ptr(), 1),
++            (
++                ae::kAEGPLayerSuite.as_ptr(),
++                ae::kAEGPLayerSuiteVersion9 as i32,
++            ),
++            (
++                ae::kAEGPStreamSuite.as_ptr(),
++                ae::kAEGPStreamSuiteVersion6 as i32,
++            ),
++            (
++                ae::kAEGPLightSuite.as_ptr(),
++                ae::kAEGPLightSuiteVersion3 as i32,
++            ),
++        ];
++        let mut acquired = suites.len();
++        let mut tables = [ptr::null(); 4];
++        for (index, (out, (name, version))) in tables.iter_mut().zip(suites).enumerate() {
++            let code = basic.AcquireSuite.unwrap()(name.cast(), version, out);
++            if code != 0 || out.is_null() {
++                acquired = index;
++                log::note(
++                    "acquire",
++                    &acquired.to_string(),
++                    "SMART_RENDER",
++                    code,
++                    "missing",
++                );
++                break;
++            }
++        }
++        if acquired == suites.len() {
++            read_lights(
++                input,
++                &*tables[0].cast(),
++                &*tables[1].cast(),
++                &*tables[2].cast(),
++                &*tables[3].cast(),
++            );
++        }
++        for (name, version) in suites.into_iter().take(acquired).rev() {
++            basic.ReleaseSuite.unwrap()(name.cast(), version);
++        }
++    }
++}
++
++unsafe fn read_lights(
++    input: &ae::PF_InData,
++    interface: &ae::AEGP_PFInterfaceSuite1,
++    layers: &ae::AEGP_LayerSuite9,
++    streams: &ae::AEGP_StreamSuite6,
++    lights: &ae::AEGP_LightSuite3,
++) {
++    use std::sync::atomic::{AtomicUsize, Ordering};
++    static DRAWS: AtomicUsize = AtomicUsize::new(0);
++    let pass = DRAWS.fetch_add(1, Ordering::Relaxed);
++    let when = &format!("SMART_RENDER {} {pass}", std::process::id());
++    // SAFETY: the suites belong to the current SMART_RENDER. All output pointers
++    // are to initialized local variables. Only a position is read as three_d.
++    unsafe {
++        let (mut owner, mut comp, mut count) = (ptr::null_mut(), ptr::null_mut(), 0);
++        if interface.AEGP_GetEffectLayer.unwrap()(input.effect_ref, &mut owner) != 0
++            || owner.is_null()
++            || layers.AEGP_GetLayerParentComp.unwrap()(owner, &mut comp) != 0
++            || comp.is_null()
++            || layers.AEGP_GetCompNumLayers.unwrap()(comp, &mut count) != 0
++        {
++            log::note("layers", "lookup", when, 1, "missing");
++            return;
++        }
++        log::note(
++            "layers",
++            "clock",
++            when,
++            0,
++            &format!(
++                "{count} {} {} {} {}",
++                input.current_time, input.time_step, input.local_time_step, input.time_scale
++            ),
++        );
++        // A separate control asks at exactly the same times as the lights.
++        // This exercises PF_CHECKOUT_PARAM independently of scene sampling.
++        for frame in (0..200).rev() {
++            let mut def: ae::PF_ParamDef = zeroed();
++            let error =
++                input.inter.checkout_param.unwrap()(input.effect_ref, 1, frame, 1, 25, &mut def);
++            let mut checked_in = -1;
++            let mut amount = -1;
++            if error == 0 {
++                if def.param_type == ae::PF_Param_SLIDER {
++                    amount = def.u.sd.value;
++                }
++                checked_in = input.inter.checkin_param.unwrap()(input.effect_ref, &mut def);
++            }
++            log::note(
++                "parameter",
++                &frame.to_string(),
++                when,
++                error,
++                &format!("{amount} {checked_in}"),
++            );
++        }
++        for index in 0..count {
++            let (mut layer, mut kind) = (ptr::null_mut(), -1);
++            if layers.AEGP_GetCompLayerByIndex.unwrap()(comp, index, &mut layer) != 0
++                || layer.is_null()
++                || layers.AEGP_GetLayerObjectType.unwrap()(layer, &mut kind) != 0
++                || kind != ae::AEGP_ObjectType_LIGHT as ae::AEGP_ObjectType
++            {
++                continue;
++            }
++            let mut light = 77;
++            let error = lights.AEGP_GetLightType.unwrap()(layer, &mut light);
++            log::note("light", &index.to_string(), when, error, &light.to_string());
++            for frame in (0..200).rev() {
++                let t = ae::A_Time {
++                    value: frame,
++                    scale: 25,
++                };
++                let mut m: ae::A_Matrix4 = zeroed();
++                let (mut value, mut ty): (ae::AEGP_StreamVal2, _) = (zeroed(), 0);
++                let transform = layers.AEGP_GetLayerToWorldXform.unwrap()(layer, &t, &mut m);
++                let position = streams.AEGP_GetLayerStreamValue.unwrap()(
++                    layer,
++                    ae::AEGP_LayerStream_POSITION as _,
++                    ae::AEGP_LTimeMode_CompTime as _,
++                    &t,
++                    0,
++                    &mut value,
++                    &mut ty,
++                );
++                let [x, y, z, _] = m.mat[3];
++                let v = if position == 0
++                    && (ty == ae::AEGP_StreamType_ThreeD_SPATIAL as ae::AEGP_StreamType
++                        || ty == ae::AEGP_StreamType_ThreeD as ae::AEGP_StreamType)
++                {
++                    value.three_d
++                } else {
++                    log::note(
++                        "position type",
++                        &format!("{index} {frame}"),
++                        when,
++                        position,
++                        &ty.to_string(),
++                    );
++                    zeroed()
++                };
++                let data = format!(
++                    "{x:.6} {y:.6} {z:.6} {position} {:.6} {:.6} {:.6}",
++                    v.x, v.y, v.z
++                );
++                log::note(
++                    "history",
++                    &format!("{index} {frame}"),
++                    when,
++                    transform,
++                    &data,
++                );
++            }
++        }
++    }
++}
++
++/// # Safety
++/// The host supplies the pointers for each command.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn EffectMain(
++    cmd: ae::PF_Cmd,
++    input: *mut ae::PF_InData,
++    output: *mut ae::PF_OutData,
++    _: ae::PF_ParamList,
++    _: *mut ae::PF_LayerDef,
++    extra: *mut c_void,
++) -> ae::PF_Err {
++    // SAFETY: each branch uses the corresponding command's callbacks.
++    unsafe {
++        let (i, o) = (&*input, &mut *output);
++        match cmd as u32 {
++            c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
++                o.my_version = 1 << 19;
++                o.out_flags = ae::PF_OutFlag_WIDE_TIME_INPUT as _;
++                o.out_flags2 =
++                    (ae::PF_OutFlag2_SUPPORTS_SMART_RENDER | ae::PF_OutFlag2_I_USE_3D_LIGHTS) as _;
++            }
++            c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
++                let mut def: ae::PF_ParamDef = zeroed();
++                def.uu.id = 1;
++                def.param_type = ae::PF_Param_SLIDER as _;
++                for (to, from) in def.name_do_not_use_directly.iter_mut().zip(b"Amount") {
++                    *to = *from as _;
++                }
++                let slider = &mut def.u.sd;
++                (slider.valid_max, slider.slider_max) = (1000, 1000);
++                o.num_params = 2;
++                return i.inter.add_param.unwrap()(i.effect_ref, -1, &mut def);
++            }
++            c if c == ae::PF_Cmd_SMART_PRE_RENDER as u32 => {
++                let x = &*extra.cast::<ae::PF_PreRenderExtra>();
++                let mut result: ae::PF_CheckoutResult = zeroed();
++                let e = (*x.cb).checkout_layer.unwrap()(
++                    i.effect_ref,
++                    0,
++                    0,
++                    &(*x.input).output_request,
++                    i.current_time,
++                    i.time_step,
++                    i.time_scale,
++                    &mut result,
++                );
++                if e != 0 {
++                    return e;
++                }
++                (*x.output).result_rect = result.result_rect;
++                (*x.output).max_result_rect = result.max_result_rect;
++            }
++            c if c == ae::PF_Cmd_SMART_RENDER as u32 => {
++                history(i);
++                let x = &*extra.cast::<ae::PF_SmartRenderExtra>();
++                let (mut a, mut b) = (ptr::null_mut(), ptr::null_mut());
++                let e = (*x.cb).checkout_layer_pixels.unwrap()(i.effect_ref, 0, &mut a);
++                if e != 0 {
++                    return e;
++                }
++                let e = (*x.cb).checkout_output.unwrap()(i.effect_ref, &mut b);
++                if e != 0 {
++                    return e;
++                }
++                let none = ptr::null_mut();
++                return (*i.utils).copy.unwrap()(i.effect_ref, a, b, none, none);
++            }
++            _ => {}
++        }
++    }
++    0
++}
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 1bea75e9599..10e2faceba1 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -1439,9 +1439,9 @@ pub(crate) struct FrameCall {
+     /// Some of `masks` may be otherwise at other times.
+     pub(crate) masks_move: bool,
+     /// The comp at other times, as BAE sent it ([`Self::then_at`]).
+-    moments: Vec<Moment>,
+-    /// The comp times asked about that BAE did not send.
+-    moments_wanted: Vec<f64>,
++    moments: Vec<Arc<Moment>>,
++    /// The comp times read in this frame, including a reused pre-render.
++    moments_wanted: MomentRequests,
+     /// Arbitrary data made for this frame: the parameter, its handle.
+     arbitrary: Vec<(usize, ae::PF_ArbitraryH)>,
+     /// The comp's layers, top first (none for an effect rendered on its
+@@ -1497,6 +1497,26 @@ pub(crate) struct FrameCall {
+ /// How many times a frame is told of the comp at.
+ const MOST_MOMENTS: usize = bae_aex_host::ipc::MOST_MOMENTS;
+ 
++#[derive(Default)]
++struct MomentRequests {
++    times: Vec<f64>,
++    missing: usize,
++    /// Count a time once even when many lights and streams need it.
++    overflow: std::collections::BTreeSet<i64>,
++}
++
++impl MomentRequests {
++    /// A retry replaces the predictions, so it needs every time read so far.
++    /// Keep a successful pre-render's reads for its matching render.
++    fn take_if_missing(&mut self) -> Vec<f64> {
++        if self.missing != 0 {
++            std::mem::take(self).times
++        } else {
++            Vec::new()
++        }
++    }
++}
++
+ /// The effect's comp at another time than the frame's.
+ pub(crate) struct Moment {
+     /// Comp seconds.
+@@ -1881,25 +1901,44 @@ impl FrameCall {
+     /// and texts that move. `None`: it was not sent, and is with the frame once it is drawn
+     /// again; `what`, which is layer `id`'s, is as in this one until then.
+     pub(crate) fn then_at(&mut self, t: f64, what: &'static str, id: u32) -> Option<&Moment> {
++        if !t.is_finite() {
++            return None;
++        }
+         // (Times go through BAE's own unit.)
+         let near = |at: f64| (at - t).abs() <= 1e-6;
+         if self.still.is_some() {
+             let its = |m: &Moment| near(m.time) && m.of == Some(id);
+-            if !self.moments.iter().any(its) {
++            if !self.moments.iter().any(|m| its(m)) {
+                 self.moment_of_still(t, id)?;
+             }
+-            return self.moments.iter().find(|m| its(m));
++            return self.moments.iter().find(|m| its(m)).map(Arc::as_ref);
+         }
+-        let there = self.moments.iter().position(|m| near(m.time));
+-        if there.is_none() && !self.moments_wanted.iter().any(|at| near(*at)) {
+-            if self.moments_wanted.len() < MOST_MOMENTS {
+-                self.moments_wanted.push(t);
+-                crate::gaps::then(what);
+-            } else {
+-                crate::gaps::as_now(what);
++        // A provisional frame can be the final one when the history or
++        // retry budget runs out. Use the closest sample even in the gap.
++        let at = self.moments.partition_point(|m| m.time < t);
++        let closest = match (self.moments[..at].last(), self.moments.get(at)) {
++            (Some(a), Some(b)) if t - a.time <= b.time - t => Some(a),
++            (a, b) => b.or(a),
++        };
++        let hit = closest.is_some_and(|m| near(m.time));
++        let MomentRequests {
++            times,
++            missing,
++            overflow,
++        } = &mut self.moments_wanted;
++        let i = times.partition_point(|a| *a < t && !near(*a));
++        if !times.get(i).is_some_and(|a| near(*a)) {
++            if times.len() < MOST_MOMENTS {
++                times.insert(i, t);
++                if !hit {
++                    *missing += 1;
++                    crate::gaps::then(what);
++                }
++            } else if !hit {
++                overflow.insert((t * 1e6).round() as i64);
+             }
+         }
+-        Some(&self.moments[there?])
++        closest.map(Arc::as_ref)
+     }
+ 
+     /// The plug-in asks about the comp's layers what BAE did not send.
+@@ -6507,17 +6546,8 @@ impl Module {
+                 all: context.all,
+                 asked_values: std::sync::Mutex::default(),
+                 masks_move: context.masks_move,
+-                moments: (context.moments.iter())
+-                    .map(|m| Moment {
+-                        time: m.time,
+-                        of: None,
+-                        comp: (m.layers.iter())
+-                            .map(|l| comp_slot_at(&when, m.time, l))
+-                            .collect(),
+-                        masks: m.masks.clone(),
+-                    })
+-                    .collect(),
+-                moments_wanted: Vec::new(),
++                moments: lists::history(instance.id, &when, context),
++                moments_wanted: Default::default(),
+                 arbitrary,
+                 comp: comp.iter().map(|l| comp_slot(&when, l)).collect(),
+                 default_camera: None,
+@@ -6714,6 +6744,7 @@ impl Module {
+                 // SAFETY: all-zero is a valid PF_PreRenderOutput, with nothing to delete.
+                 output: unsafe { std::mem::zeroed() },
+                 checkouts: None,
++                moments_read: Default::default(),
+             });
+             return Ok(rendered);
+         }
+@@ -6732,7 +6763,7 @@ impl Module {
+         // SAFETY: as above.
+         let deaf = unsafe { (*call).frame.as_ref() }.is_some_and(|f| !f.sounds_wanted.is_empty());
+         // SAFETY: as above.
+-        let (times, asked, renders, checkouts, values_at, moments_at) =
++        let (times, asked, renders, checkouts, values_at, mut moments_read) =
+             unsafe { (*call).frame.as_mut() }
+                 .map(|f| {
+                     (
+@@ -6745,6 +6776,7 @@ impl Module {
+                     )
+                 })
+                 .unwrap_or_default();
++        let moments_at = moments_read.take_if_missing();
+         let pre = self.end_frame(call, pre)?;
+         let max = pre.max_result_rect;
+         let r = if max.right > max.left && max.bottom > max.top {
+@@ -6801,6 +6833,7 @@ impl Module {
+             rendered: rendered.clone(),
+             output: pre,
+             checkouts: own.then_some(checkouts),
++            moments_read,
+         });
+         if deaf {
+             // The frame's pre-render hears what BAE sends then.
+@@ -6889,7 +6922,9 @@ impl Module {
+         // SAFETY: `frame` is the live call's frame.
+         let (read, late, sounds) = unsafe {
+             instance.asked_values = (*frame).take_asked_values();
+-            instance.asked_moments = std::mem::take(&mut (*frame).moments_wanted);
++            let reads = &(*frame).moments_wanted;
++            instance.approximate = reads.missing + reads.overflow.len();
++            instance.asked_moments = (*frame).moments_wanted.take_if_missing();
+             let sounds = std::mem::take(&mut (*frame).sounds_wanted);
+             let sent = (*frame).sounds.iter().zip(&(*frame).heard);
+             instance.unheard = sent.filter(|s| !s.1).map(|s| s.0.ask).collect();
+@@ -7255,10 +7290,14 @@ impl Module {
+             Some(LastPreRender {
+                 output,
+                 checkouts: Some(checkouts),
++                moments_read,
+                 ..
+             }) if gpu.is_none() => {
+                 // SAFETY: `frame` is the live call's frame.
+-                unsafe { (*frame).checkouts = checkouts };
++                unsafe {
++                    (*frame).checkouts = checkouts;
++                    (*frame).moments_wanted = moments_read;
++                }
+                 output
+             }
+             kept => {
+@@ -7943,6 +7982,8 @@ pub struct Instance {
+     asked_values: Vec<f64>,
+     /// [`Self::take_moments`].
+     asked_moments: Vec<f64>,
++    /// Distinct times answered approximately in this draw, including overflow.
++    approximate: usize,
+     /// [`Self::take_unheard`].
+     unheard: Vec<SoundAsk>,
+     /// Sounds the last frame did not give back.
+@@ -7968,8 +8009,11 @@ impl Instance {
+     }
+ 
+     /// [`PreRendered::moments_at`] of the last frame rendered.
+-    pub fn take_moments(&mut self) -> Vec<f64> {
+-        std::mem::take(&mut self.asked_moments)
++    pub fn take_moments(&mut self) -> (Vec<f64>, usize) {
++        (
++            std::mem::take(&mut self.asked_moments),
++            std::mem::take(&mut self.approximate),
++        )
+     }
+ 
+     /// The sounds of the last frame rendered that it did not ask for.
+@@ -8016,6 +8060,8 @@ struct LastPreRender {
+     /// layer or layer render, which a render has and a bounds call has
+     /// not. Only then may a render use it.
+     checkouts: Option<Vec<LayerCheckout>>,
++    /// Times already read when the render reuses the pre-render's output.
++    moments_read: MomentRequests,
+ }
+ 
+ /// Everything a SMART_PRE_RENDER is asked with.
+@@ -8358,6 +8404,102 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
+ pub(crate) mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_sliding_light_history_reuses_only_unchanged_slots() {
++        let mut context = FrameContext::default();
++        context.animation.document = 1;
++        let sample = |time| {
++            Arc::new(bae_aex_host::ipc::Moment {
++                bytes: 128,
++                time,
++                layers: Vec::new(),
++                masks: Vec::new(),
++            })
++        };
++        context.moments = vec![sample(0.), sample(1.)];
++        let mut when = still_frame();
++        let first = lists::history(1, &when, &context);
++        let other = lists::history(2, &when, &context);
++        assert!(!Arc::ptr_eq(&first[1], &other[1]));
++        context.moments.remove(0);
++        context.moments.push(sample(2.));
++        when.at.time += when.at.step;
++        let next = lists::history(1, &when, &context);
++        assert!(Arc::ptr_eq(&first[1], &next[0]));
++        when.at.scale += 1;
++        let scaled = lists::history(1, &when, &context);
++        assert!(!Arc::ptr_eq(&next[0], &scaled[0]));
++        context.animation.document += 1;
++        let edited = lists::history(1, &when, &context);
++        assert!(!Arc::ptr_eq(&scaled[0], &edited[0]));
++    }
++
++    #[test]
++    fn collect_a_whole_light_history_before_retrying() {
++        let empty: &[CompLayer] = &[];
++        let mut frame = FrameCall::bare(still_frame(), Vec::new(), empty);
++        for layer in [2, 3] {
++            for frame_no in (0..200).rev() {
++                let t = f64::from(frame_no) / 25.0;
++                assert!(frame.then_at(t, "a moving light", layer).is_none());
++            }
++        }
++        let asked = frame.moments_wanted.take_if_missing();
++        assert_eq!(asked.len(), 200);
++        assert_eq!(asked[0], 0.0);
++        assert_eq!(asked[199], 199.0 / 25.0);
++    }
++
++    #[test]
++    fn a_light_history_retry_includes_the_times_that_already_arrived() {
++        let empty: &[CompLayer] = &[];
++        let mut frame = FrameCall::bare(still_frame(), Vec::new(), empty);
++        frame.moments.push(Arc::new(Moment {
++            time: 1.0,
++            of: None,
++            comp: Vec::new(),
++            masks: Vec::new(),
++        }));
++        assert!(frame.then_at(1.0, "a moving light", 2).is_some());
++        // A successful pre-render may be reused. It must not ask for a retry
++        // itself, or lose these reads when the render needs another instant.
++        assert!(frame.moments_wanted.take_if_missing().is_empty());
++        assert!(frame.then_at(1.0 + 1e-8, "a moving light", 3).is_some());
++        assert_eq!(frame.then_at(2.0, "a moving light", 3).unwrap().time, 1.0);
++        assert_eq!(frame.moments_wanted.missing, 1);
++        let asked = frame.moments_wanted.take_if_missing();
++        assert_eq!(asked, [1.0, 2.0]);
++    }
++
++    #[test]
++    fn a_full_light_history_does_not_retry_for_the_overflow() {
++        let empty: &[CompLayer] = &[];
++        let mut frame = FrameCall::bare(still_frame(), Vec::new(), empty);
++        assert!(frame.then_at(f64::NAN, "a moving light", 2).is_none());
++        for i in 0..MOST_MOMENTS {
++            frame.moments.push(Arc::new(Moment {
++                time: i as f64,
++                of: None,
++                comp: Vec::new(),
++                masks: Vec::new(),
++            }));
++        }
++        for i in (0..MOST_MOMENTS).rev() {
++            assert!(frame.then_at(i as f64, "a moving light", 2).is_some());
++        }
++        for id in [2, 3] {
++            for (t, nearest) in [(-1.0, 0.0), (3.4, 3.0), (3.6, 4.0), (300.0, 255.0)] {
++                assert_eq!(
++                    frame.then_at(t, "a moving light", id).unwrap().time,
++                    nearest
++                );
++            }
++        }
++        assert_eq!(frame.moments_wanted.overflow.len(), 4);
++        assert_eq!(frame.moments_wanted.times.len(), MOST_MOMENTS);
++        assert!(frame.moments_wanted.take_if_missing().is_empty());
++    }
++
+     /// The second parameter of an id has 1000 more, as in AE's projects, and
+     /// says which id BAE gave it before; ids that nobody repeats stay, and so
+     /// does one a parameter has of its own.
+diff --git a/crates/bae-aex-runner/src/host/kept.rs b/crates/bae-aex-runner/src/host/kept.rs
+index f5cfcaef538..5e90d14c529 100644
+--- a/crates/bae-aex-runner/src/host/kept.rs
++++ b/crates/bae-aex-runner/src/host/kept.rs
+@@ -112,6 +112,7 @@ impl Module {
+             pre_renders: Vec::new(),
+             asked_values: Vec::new(),
+             asked_moments: Vec::new(),
++            approximate: 0,
+             unheard: Vec::new(),
+             handed: Vec::new(),
+             times: Default::default(),
+diff --git a/crates/bae-aex-runner/src/host/lists.rs b/crates/bae-aex-runner/src/host/lists.rs
+index 80dca5a2c14..b3a6655254e 100644
+--- a/crates/bae-aex-runner/src/host/lists.rs
++++ b/crates/bae-aex-runner/src/host/lists.rs
+@@ -3,11 +3,81 @@
+ use std::collections::HashMap;
+ use std::sync::{Arc, Mutex, PoisonError};
+ 
++use bae_aex_host::history::{Windows, weight};
+ use bae_aex_host::ipc::CompLayer;
+ use bae_aex_host::layers::{ListTold, ListsHeld};
+ 
+ use super::{keys, tree};
+ 
++struct Window {
++    when: super::When,
++    samples: Vec<(Arc<bae_aex_host::ipc::Moment>, Arc<super::Moment>)>,
++}
++
++/// Keep the converted layer slots of the last window as well as the raw IPC
++/// data. Only the fields of When inherited by comp_slot_at affect these slots.
++pub(super) fn history(
++    instance: u64,
++    when: &super::When,
++    context: &bae_aex_host::ipc::FrameContext,
++) -> Vec<Arc<super::Moment>> {
++    thread_local! {
++        static LAST: std::cell::RefCell<Windows<u64, Window>> = std::cell::RefCell::default();
++    }
++    LAST.with_borrow_mut(|last| {
++        last.open(context.animation.document);
++        if context.moments.is_empty() {
++            return Vec::new();
++        }
++        let previous = last.get(&instance).filter(|w| {
++            let old = &w.when;
++            old.at.step == when.at.step
++                && old.at.scale == when.at.scale
++                && old.layer.comp_background == when.layer.comp_background
++                && old.scale == when.scale
++                && old.linear == when.linear
++                && old.asked == when.asked
++        });
++        let mut samples = Vec::with_capacity(context.moments.len());
++        let mut slots = Vec::with_capacity(context.moments.len());
++        for m in &context.moments {
++            let known = previous.and_then(|w| {
++                let i = w.samples.partition_point(|(old, _)| old.time < m.time);
++                let (old, value) = w.samples.get(i)?;
++                Arc::ptr_eq(old, m).then(|| value.clone())
++            });
++            let slot = known.unwrap_or_else(|| {
++                Arc::new(super::Moment {
++                    time: m.time,
++                    of: None,
++                    comp: m
++                        .layers
++                        .iter()
++                        .map(|l| super::comp_slot_at(when, m.time, l))
++                        .collect(),
++                    masks: m.masks.clone(),
++                })
++            });
++            samples.push((m.clone(), slot.clone()));
++            slots.push(slot);
++        }
++        let bytes = weight(&context.moments)
++            + slots
++                .iter()
++                .map(|s| std::mem::size_of_val(&s.comp[..]) + std::mem::size_of_val(&s.masks[..]))
++                .sum::<usize>();
++        last.put(
++            instance,
++            Window {
++                when: *when,
++                samples,
++            },
++            bytes,
++        );
++        slots
++    })
++}
++
+ #[derive(Default)]
+ struct Store {
+     held: ListsHeld,
+diff --git a/crates/bae-aex-runner/src/host/scene.rs b/crates/bae-aex-runner/src/host/scene.rs
+index c405123625b..413b458220c 100644
+--- a/crates/bae-aex-runner/src/host/scene.rs
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -59,7 +59,7 @@ impl FrameCall {
+             asked_values: std::sync::Mutex::default(),
+             masks_move: false,
+             moments: Vec::new(),
+-            moments_wanted: Vec::new(),
++            moments_wanted: Default::default(),
+             arbitrary: Vec::new(),
+             comp,
+             default_camera: None,
+@@ -230,12 +230,12 @@ impl FrameCall {
+         if self.moments.len() == MOST {
+             self.moments.remove(0);
+         }
+-        self.moments.push(Moment {
++        self.moments.push(Arc::new(Moment {
+             time: t,
+             of: Some(layer),
+             comp,
+             masks: Vec::new(),
+-        });
++        }));
+         Some(())
+     }
+ }
+diff --git a/crates/bae-aex-runner/src/main.rs b/crates/bae-aex-runner/src/main.rs
+index a441eb5ab71..5704c49579c 100644
+--- a/crates/bae-aex-runner/src/main.rs
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -781,6 +781,7 @@ struct State {
+     shm: Option<Mapping>,
+     /// Those of the comp the request is about.
+     layers: Option<std::sync::Arc<[CompLayer]>>,
++    history: bae_aex_host::history::History,
+ }
+ 
+ /// What the plug-in keeps of each instance, which BAE sends once.
+@@ -946,13 +947,13 @@ impl State {
+                                 instance.take_moments(),
+                             ))
+                         }) {
+-                        Ok((asked, unheard, moments))
++                        Ok((asked, unheard, (moments, 0)))
+                             if asked.is_empty() && unheard.is_empty() && moments.is_empty() =>
+                         {
+                             Reply::Rendered
+                         }
+-                        Ok((asked, unheard, moments)) => {
+-                            Reply::RenderedAsking(asked, unheard, moments)
++                        Ok((asked, unheard, (moments, approximate))) => {
++                            Reply::RenderedAsking(asked, unheard, moments, approximate)
+                         }
+                         Err(e) => failure(e),
+                     };
+@@ -1147,8 +1148,22 @@ fn serve() -> u8 {
+             }
+         };
+         match &mut request {
+-            Request::Render { comp, .. } | Request::Bounds { comp, .. } => {
++            Request::Render {
++                instance,
++                comp,
++                context,
++                ..
++            }
++            | Request::Bounds {
++                instance,
++                comp,
++                context,
++                ..
++            } => {
+                 state.layers = bae_aex_runner::host::receive_list(comp);
++                if !state.history.receive(*instance, context) {
++                    state.layers = None;
++                }
+             }
+             Request::Dialog { dialog, .. } => {
+                 bae_aex_runner::host::receive_keys(&mut dialog.comp);
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index b70a7693e57..1805c89f69e 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -2192,11 +2192,9 @@ impl AexEffect {
+             beside: Self::beside(params),
+             ocio: params.ocio.map(ocio_names),
+             masks_move: params.masks_move,
+-            moments: params
+-                .moments
+-                .iter()
+-                .map(|m| self.moment(params, m))
+-                .collect(),
++            moments: self.packed_moments(params),
++            moment_order: Vec::new(),
++            moment_window: None,
+             // Of what an effect before drew around the layer AE 26.2.1 names all, whatever
+             // part shows; of a layer with a mask only what that leaves, which is what it gets.
+             all: (params.input_all)
+@@ -2221,26 +2219,17 @@ impl AexEffect {
+             (l.keys, l.definitions) = (None, Vec::new());
+         }
+         bae_aex_host::ipc::Moment {
++            bytes: 0,
+             time: m.time.as_seconds(),
+             layers,
+-            masks: (1..).zip(&m.masks).map(mask_path).collect(),
++            masks: (1..).zip(m.masks.iter()).map(mask_path).collect(),
+         }
+     }
+ 
+-    /// Whether the frame is to be planned again: its plug-in asked what the comp is at
+-    /// `times`, and was told of the frame's. After some tries the frame stays, and says so.
++    /// Once the retry budget runs out keep the draw with its nearest samples.
+     fn again_with_moments(&self, params: &EffectParams<'_>, times: &[f64]) -> bool {
+         let now = params.comp_time.as_seconds();
+-        let mut moments = self.moments.lock();
+-        moments
+-            .again(&params.effect.path, now, times)
+-            .unwrap_or_else(|| {
+-                let why = "it asked what the comp is at other times in every try: \
+-                           some of it is as in the frame";
+-                tracing::warn!("{}: {why}", self.def.name);
+-                bae_render::effect::effect_failed(&self.def.name, why);
+-                false
+-            })
++        self.moments.lock().again(&params.effect.path, now, times) == Some(true)
+     }
+ 
+     /// The effect's layer in its comp, and which of the layer's effects it is.
+@@ -3102,7 +3091,8 @@ impl AexEffect {
+                     Ok(pre)
+                         if pre.times.is_empty()
+                             && pre.renders.is_empty()
+-                            && pre.values_at.is_empty() =>
++                            && pre.values_at.is_empty()
++                            && pre.moments_at.is_empty() =>
+                     {
+                         let b = pre.bounds;
+                         let all = IRect::new(b.left, b.top, b.right, b.bottom);
+@@ -3796,18 +3786,29 @@ impl AexEffect {
+             }
+             self.plugin.weigh(runner, layout.len);
+             steps[2] = Instant::now();
+-            Ok((frames, frame_memory, (asked, runner.take_moments())))
++            Ok((
++                frames,
++                frame_memory,
++                (asked, runner.take_moments(), runner.approximate_moments()),
++            ))
+         })?;
+         self.note_own(ctx.gpu, params, (steps[1], steps[2]));
+         if self.plugin.own_blur.drew() {
+             let detail = "it is not told of the composition's motion blur";
+             self.plugin.notice(NoticeKind::NoOwnBlur, detail.into());
+         }
+-        let (asked, moments) = asked;
++        let (asked, moments, approximate) = asked;
+         let again = self.again_with_values(params, &asked);
+         if self.again_with_moments(params, &moments) || again {
+             return Err(MORE_VALUES.into());
+         }
++        if approximate != 0 {
++            tracing::warn!(
++                "{}: approximate scene values at {approximate} times",
++                self.def.name
++            );
++            bae_render::effect::effect_approximate(params, &self.def.name, approximate);
++        }
+         let image = self.read_output(
+             ctx,
+             &frames,
+@@ -4809,11 +4810,20 @@ impl Effect for AexEffect {
+     }
+ 
+     fn scene_times(&self, params: &EffectParams<'_>) -> Vec<Time> {
+-        let moments = self.moments.lock();
++        let mut moments = self.moments.lock();
++        moments.document(params.document);
+         let times = moments.of(&params.effect.path, params.comp_time.as_seconds());
+         times.into_iter().map(Time::from_seconds).collect()
+     }
+ 
++    fn scene_moments(
++        &self,
++        params: &EffectParams<'_>,
++        read: &mut bae_render::effect::ReadMoment<'_>,
++    ) -> Result<Vec<bae_render::effect::Moment>, RenderError> {
++        self.scenes(params, read)
++    }
++
+     /// What of its input a SmartFX plug-in checks out for `output`
+     /// (SMART_PRE_RENDER): only that is rendered for it. Others get their
+     /// whole input, as in AE.
+diff --git a/crates/bae-aex/src/effect/moments.rs b/crates/bae-aex/src/effect/moments.rs
+index 3eb8d83ee85..22a3f6815bc 100644
+--- a/crates/bae-aex/src/effect/moments.rs
++++ b/crates/bae-aex/src/effect/moments.rs
+@@ -2,9 +2,15 @@
+ //! answer is planned again with it, and the next ones come with it.
+ 
+ use std::collections::HashMap;
++use std::sync::Arc;
+ 
++use bae_aex_host::history::Windows;
+ use bae_aex_host::ipc::MOST_MOMENTS;
+-use bae_model::PrimPath;
++use bae_model::{PrimPath, Time};
++use bae_render::effect::{LayerDetail, Moment, ReadMoment};
++use bae_render::{Effect, EffectParams, RenderError};
++
++use super::AexEffect;
+ 
+ /// How often a frame is planned again for that: one that asks elsewhere every time stays
+ /// without.
+@@ -24,14 +30,168 @@ struct Asked {
+ #[derive(Debug, Default)]
+ pub(super) struct Moments {
+     asked: HashMap<PrimPath, Asked>,
+-    /// Frames planned again, and how often.
+-    again: HashMap<(PrimPath, i64), u32>,
++    /// Keep a frame's actual reads separate from the predictions for its neighbours.
++    again: HashMap<(PrimPath, i64), Retry>,
++    /// One recent window per effect path. Never hold the lock across evaluation.
++    history: Windows<PrimPath, Arc<Window>>,
++}
++
++#[derive(Debug, PartialEq)]
++struct Scope {
++    document: u64,
++    effect: PrimPath,
++    scale: u64,
++    detail: LayerDetail,
++}
++
++#[derive(Debug)]
++struct Sample {
++    scene: Moment,
++    packed: Arc<bae_aex_host::ipc::Moment>,
++}
++
++#[derive(Debug)]
++struct Window {
++    scope: Scope,
++    samples: Vec<Arc<Sample>>,
++}
++
++impl Window {
++    fn bytes(&self) -> usize {
++        self.samples
++            .iter()
++            .map(|s| {
++                s.packed.bytes
++                    + std::mem::size_of_val(&s.scene.layers[..])
++                    + std::mem::size_of_val(&s.scene.masks[..])
++            })
++            .sum()
++    }
++
++    fn at(&self, time: Time) -> Option<&Arc<Sample>> {
++        let i = self
++            .samples
++            .binary_search_by_key(&time, |s| s.scene.time)
++            .ok()?;
++        self.samples.get(i)
++    }
++
++    fn next(
++        scope: Scope,
++        previous: Option<&Self>,
++        times: Vec<Time>,
++        read: &mut ReadMoment<'_>,
++        encode: impl Fn(&Moment) -> Arc<bae_aex_host::ipc::Moment>,
++    ) -> Result<Self, RenderError> {
++        let previous = previous.filter(|old| scope.document != 0 && old.scope == scope);
++        let mut samples = Vec::with_capacity(times.len());
++        for time in times {
++            if let Some(known) = previous.and_then(|w| w.at(time)) {
++                samples.push(known.clone());
++            } else if let Some(scene) = read(time)? {
++                samples.push(Arc::new(Sample {
++                    packed: encode(&scene),
++                    scene,
++                }));
++            }
++        }
++        Ok(Self { scope, samples })
++    }
++}
++
++impl AexEffect {
++    pub(super) fn scenes(
++        &self,
++        p: &EffectParams<'_>,
++        read: &mut ReadMoment<'_>,
++    ) -> Result<Vec<Moment>, RenderError> {
++        let times = self.scene_times(p);
++        if times.is_empty() {
++            return Ok(Vec::new());
++        }
++        // Audio sources can change independently of the stage revision.
++        let scope = Scope {
++            document: if self.listens() { 0 } else { p.document },
++            effect: p.effect.path.clone(),
++            scale: p.scale.to_bits(),
++            detail: self.layer_detail(),
++        };
++        if scope.document == 0 {
++            return times
++                .into_iter()
++                .filter_map(|t| read(t).transpose())
++                .collect();
++        }
++        let previous = {
++            let mut plans = self.moments.lock();
++            plans.history.open(scope.document);
++            plans.history.get(&scope.effect).cloned()
++        };
++        let window = Window::next(scope, previous.as_deref(), times, read, |m| {
++            self.moment(p, m).measured()
++        })?;
++        let scenes = window.samples.iter().map(|s| s.scene.clone()).collect();
++        let bytes = window.bytes();
++        let mut plans = self.moments.lock();
++        plans.history.open(window.scope.document);
++        plans
++            .history
++            .put(p.effect.path.clone(), Arc::new(window), bytes);
++        Ok(scenes)
++    }
++
++    pub(super) fn packed_moments(
++        &self,
++        p: &EffectParams<'_>,
++    ) -> Vec<Arc<bae_aex_host::ipc::Moment>> {
++        if p.moments.is_empty() {
++            return Vec::new();
++        }
++        let window = self.moments.lock().history.get(&p.effect.path).cloned();
++        p.moments
++            .iter()
++            .map(|m| {
++                // A different frame may have been planned since this one. Only
++                // share the encoding of the exact snapshots this graph retained.
++                let sample = window
++                    .as_ref()
++                    .filter(|w| w.scope.scale == p.scale.to_bits())
++                    .and_then(|w| w.at(m.time))
++                    .filter(|s| {
++                        Arc::ptr_eq(&s.scene.layers, &m.layers)
++                            && Arc::ptr_eq(&s.scene.masks, &m.masks)
++                    });
++                match sample {
++                    Some(s) => s.packed.clone(),
++                    None => self.moment(p, m).measured(),
++                }
++            })
++            .collect()
++    }
++}
++
++#[derive(Debug, Default)]
++struct Retry {
++    rounds: u32,
++    times: Vec<f64>,
++}
++
++fn frame(effect: &PrimPath, now: f64) -> (PrimPath, i64) {
++    (effect.clone(), (now * 1e6).round() as i64)
+ }
+ 
+ fn same(a: f64, b: f64) -> bool {
+     (a - b).abs() < 1e-6
+ }
+ 
++fn ordered(mut times: Vec<f64>, now: f64) -> Vec<f64> {
++    times.retain(|t| t.is_finite() && !same(*t, now));
++    times.sort_unstable_by(f64::total_cmp);
++    times.dedup_by(|a, b| same(*a, *b));
++    times.truncate(MOST_MOMENTS);
++    times
++}
++
+ impl Asked {
+     fn note(&mut self, now: f64, times: &[f64]) {
+         for &t in times {
+@@ -62,18 +222,25 @@ impl Asked {
+ }
+ 
+ impl Moments {
++    /// Also discard the old project when the new frame does not ask for
++    /// historical samples at all.
++    pub(super) fn document(&mut self, document: u64) {
++        self.history.open(document);
++    }
++
+     /// The times `effect` is to be told of in its frame at `now`.
+     pub(super) fn of(&self, effect: &PrimPath, now: f64) -> Vec<f64> {
+         let Some(asked) = self.asked.get(effect) else {
+             return Vec::new();
+         };
++        if !self.again.is_empty()
++            && let Some(retry) = self.again.get(&frame(effect, now))
++            && !retry.times.is_empty()
++        {
++            return retry.times.clone();
++        }
+         let off = asked.off.iter().map(|o| now + o);
+-        let mut all: Vec<f64> = off.chain(asked.at.iter().copied()).collect();
+-        all.retain(|t| !same(*t, now));
+-        all.sort_unstable_by(f64::total_cmp);
+-        all.dedup_by(|a, b| same(*a, *b));
+-        all.truncate(MOST_MOMENTS);
+-        all
++        ordered(off.chain(asked.at.iter().copied()).collect(), now)
+     }
+ 
+     /// Whether `effect` asks about others at all.
+@@ -81,7 +248,7 @@ impl Moments {
+         self.asked.contains_key(effect)
+     }
+ 
+-    /// `effect` asked about `times` in its frame at `now`, and was not told of them.
++    /// `effect` asked about `times` in its frame at `now`, and missed at least one.
+     pub(super) fn note(&mut self, effect: &PrimPath, now: f64, times: &[f64]) {
+         let asked = self.asked.entry(effect.clone()).or_default();
+         asked.note(now, times);
+@@ -90,7 +257,7 @@ impl Moments {
+     /// [`Self::note`]: whether the frame is to be planned again. `None`: it was, and asks
+     /// elsewhere each time.
+     pub(super) fn again(&mut self, effect: &PrimPath, now: f64, times: &[f64]) -> Option<bool> {
+-        let frame = (effect.clone(), (now * 1e6).round() as i64);
++        let frame = frame(effect, now);
+         if times.is_empty() {
+             self.again.remove(&frame);
+             return Some(false);
+@@ -100,13 +267,14 @@ impl Moments {
+         if self.again.len() > 1000 {
+             self.again.clear();
+         }
+-        let rounds = self.again.entry(frame).or_default();
+-        *rounds += 1;
+-        if *rounds <= MOST_ROUNDS {
+-            return Some(true);
++        let retry = self.again.entry(frame).or_default();
++        if retry.rounds == MOST_ROUNDS {
++            retry.times = Vec::new();
++            return None;
+         }
+-        *rounds = MOST_ROUNDS;
+-        None
++        retry.rounds += 1;
++        retry.times = ordered(times.to_vec(), now);
++        Some(true)
+     }
+ }
+ 
+@@ -114,6 +282,102 @@ impl Moments {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn adjacent_frames_evaluate_one_new_scene_until_an_edit() {
++        let scope = |document, detail| Scope {
++            document,
++            effect: PrimPath::new("/comps/main/layers/a/effects/b").unwrap(),
++            scale: 1.0_f64.to_bits(),
++            detail,
++        };
++        let calls = std::cell::Cell::new(0);
++        let mut read = |time| {
++            calls.set(calls.get() + 1);
++            Ok(Some(Moment {
++                time,
++                layers: Arc::default(),
++                masks: Arc::default(),
++            }))
++        };
++        let times = |n| {
++            (n..n + 200)
++                .map(|i| Time::from_seconds(f64::from(i) / 25.0))
++                .collect()
++        };
++        let encode = |scene: &Moment| {
++            bae_aex_host::ipc::Moment {
++                time: scene.time.as_seconds(),
++                bytes: 0,
++                layers: Vec::new(),
++                masks: Vec::new(),
++            }
++            .measured()
++        };
++        let mut windows: Windows<PrimPath, Window> = Windows::default();
++        for i in 0..60 {
++            for id in ["a", "b", "c"] {
++                let mut key = scope(1, LayerDetail::Keys);
++                key.effect = PrimPath::new(&format!("/comps/main/layers/{id}/effects/b")).unwrap();
++                windows.open(key.document);
++                let path = key.effect.clone();
++                let before = calls.get();
++                let window =
++                    Window::next(key, windows.get(&path), times(i), &mut read, encode).unwrap();
++                let bytes = window.bytes();
++                windows.put(path, window, bytes);
++                assert_eq!(calls.get() - before, if i == 0 { 200 } else { 1 });
++            }
++        }
++        assert_eq!(calls.get(), 3 * 259);
++        for key in [
++            scope(2, LayerDetail::Keys),
++            scope(2, LayerDetail::Trees),
++            scope(0, LayerDetail::Trees),
++            scope(0, LayerDetail::Trees),
++        ] {
++            windows.open(key.document);
++            let path = key.effect.clone();
++            let before = calls.get();
++            let window =
++                Window::next(key, windows.get(&path), times(59), &mut read, encode).unwrap();
++            let bytes = window.bytes();
++            windows.put(path, window, bytes);
++            assert_eq!(calls.get() - before, 200);
++        }
++    }
++
++    #[test]
++    fn one_frame_can_ask_for_two_hundred_past_light_positions() {
++        let effect = PrimPath::new("/comps/main/layers/a/effects/b").unwrap();
++        let mut moments = Moments::default();
++        let expected: Vec<f64> = (0..200).map(|i| f64::from(i) / 25.0).collect();
++        let past: Vec<f64> = expected.iter().rev().copied().collect();
++        assert_eq!(moments.again(&effect, 8.0, &past), Some(true));
++        let next = moments.of(&effect, 8.0);
++        assert_eq!(next.len(), expected.len());
++        assert!(next.into_iter().zip(expected).all(|(a, b)| same(a, b)));
++        assert_eq!(moments.again(&effect, 8.0, &[]), Some(false));
++    }
++
++    #[test]
++    fn a_seek_cannot_crowd_out_the_times_the_lights_just_asked_for() {
++        let effect = PrimPath::new("/comps/main/layers/a/effects/b").unwrap();
++        let mut moments = Moments::default();
++        let old: Vec<f64> = (0..200).map(|i| f64::from(i) / 25.0).collect();
++        moments.note(&effect, 8.0, &old);
++        moments.note(&effect, 8.04, &old);
++        let past: Vec<f64> = (300..500).map(|i| f64::from(i) / 25.0).collect();
++        assert_eq!(moments.again(&effect, 20.0, &past), Some(true));
++        let next = moments.of(&effect, 20.0);
++        assert!(next.len() <= MOST_MOMENTS);
++        for t in past {
++            assert!(
++                next.iter().any(|a| same(*a, t)),
++                "missing requested time {t}"
++            );
++        }
++    }
++
+     #[test]
+     fn frames_come_with_what_the_ones_before_asked_about() {
+         let effect = PrimPath::new("/comps/main/layers/a/effects/b").unwrap();
+diff --git a/crates/bae-effects/src/ink.rs b/crates/bae-effects/src/ink.rs
+index 629ef9ec7eb..a8627cdc868 100644
+--- a/crates/bae-effects/src/ink.rs
++++ b/crates/bae-effects/src/ink.rs
+@@ -840,6 +840,14 @@ impl Effect for Told {
+         self.effect.scene_times(p)
+     }
+ 
++    fn scene_moments(
++        &self,
++        p: &EffectParams<'_>,
++        read: &mut bae_render::effect::ReadMoment<'_>,
++    ) -> Result<Vec<bae_render::effect::Moment>, RenderError> {
++        self.effect.scene_moments(p, read)
++    }
++
+     fn def(&self) -> &EffectDef {
+         self.effect.def()
+     }
+diff --git a/crates/bae-render/src/effect.rs b/crates/bae-render/src/effect.rs
+index 584af1b83dd..fd612158b32 100644
+--- a/crates/bae-render/src/effect.rs
++++ b/crates/bae-render/src/effect.rs
+@@ -909,9 +909,12 @@ pub struct Moment {
+     /// [`EffectParams::comp_layers`] then.
+     pub layers: Arc<[SceneLayer]>,
+     /// [`EffectParams::mask_paths`] then.
+-    pub masks: Vec<RenderMask>,
++    pub masks: Arc<[RenderMask]>,
+ }
+ 
++/// Evaluate one additional composition time for an effect.
++pub type ReadMoment<'a> = dyn FnMut(Time) -> Result<Option<Moment>, RenderError> + 'a;
++
+ /// One of the parts an effect draws in ([`Effect::layers_at_once`]).
+ #[derive(Clone, Copy, Debug)]
+ pub struct EffectPart<'a> {
+@@ -1318,6 +1321,19 @@ pub trait Effect: Send + Sync {
+         Vec::new()
+     }
+ 
++    /// Resolve the requested samples. Effects reading long histories can reuse
++    /// samples from the same document without evaluating the composition again.
++    fn scene_moments(
++        &self,
++        params: &EffectParams<'_>,
++        read: &mut ReadMoment<'_>,
++    ) -> Result<Vec<Moment>, RenderError> {
++        self.scene_times(params)
++            .into_iter()
++            .filter_map(|t| read(t).transpose())
++            .collect()
++    }
++
+     /// Reads what layers sound like ([`SceneLayer::comp_sound`]).
+     fn listens(&self) -> bool {
+         false
+@@ -1795,6 +1811,8 @@ pub struct EffectShortage {
+     pub asked: usize,
+     /// It is the motion blur the effect makes itself that is missing, and no pictures.
+     pub own_blur: bool,
++    /// Distinct scene times answered with a nearby sample. Zero for other shortages.
++    pub approximate: usize,
+ }
+ 
+ thread_local! {
+@@ -1823,6 +1841,7 @@ pub fn effect_short(p: &EffectParams<'_>, name: &str, used: usize, asked: usize)
+             used,
+             asked,
+             own_blur: false,
++            approximate: 0,
+         });
+     });
+ }
+@@ -1837,11 +1856,26 @@ pub fn effect_without_own_blur(p: &EffectParams<'_>, name: &str) {
+             used: 0,
+             asked: 0,
+             own_blur: true,
++            approximate: 0,
++        });
++    });
++}
++
++/// The frame was drawn, but some scene queries used the nearest available time.
++pub fn effect_approximate(p: &EffectParams<'_>, name: &str, approximate: usize) {
++    SHORTAGES.with(|s| {
++        s.borrow_mut().push(EffectShortage {
++            path: p.effect.path.clone(),
++            name: name.to_owned(),
++            used: 0,
++            asked: 0,
++            own_blur: false,
++            approximate,
+         });
+     });
+ }
+ 
+-/// The shortages [`effect_short`] and [`effect_without_own_blur`] noted on this thread since the last call.
++/// Shortages noted on this thread since the last call.
+ pub fn take_effect_shortages() -> Vec<EffectShortage> {
+     SHORTAGES.with(|s| std::mem::take(&mut *s.borrow_mut()))
+ }
+diff --git a/crates/bae-render/src/export.rs b/crates/bae-render/src/export.rs
+index 41b1f443267..5287e088a68 100644
+--- a/crates/bae-render/src/export.rs
++++ b/crates/bae-render/src/export.rs
+@@ -2758,6 +2758,14 @@ impl ShortEffect {
+     /// pictures its settings ask for on frames 0–2: GPU memory has no room
+     /// for more`; or that its own motion blur is missing.
+     pub fn warning(&self) -> String {
++        if self.shortage.approximate != 0 {
++            return format!(
++                "effect “{}” used approximate scene values at {} times per frame on {}",
++                self.shortage.name,
++                self.shortage.approximate,
++                frames_text(&self.frames)
++            );
++        }
+         if self.shortage.own_blur {
+             return format!(
+                 "effect “{}” was drawn without the motion blur it makes itself on {}: the \
+@@ -3416,7 +3424,11 @@ fn export_continuous(
+             let number = frame.unwrap_or(index as i64);
+             for s in &rendered.effect_shortages {
+                 let same = |e: &&mut ShortEffect| {
+-                    (&e.shortage.path, e.shortage.own_blur) == (&s.path, s.own_blur)
++                    (
++                        &e.shortage.path,
++                        e.shortage.own_blur,
++                        e.shortage.approximate,
++                    ) == (&s.path, s.own_blur, s.approximate)
+                 };
+                 let known = short_effects.iter_mut().find(same);
+                 match known {
+@@ -3564,6 +3576,27 @@ fn export_continuous(
+ mod ahead_tests {
+     use super::*;
+ 
++    #[test]
++    fn approximate_scene_values_are_a_warning_for_a_drawn_effect() {
++        use crate::effect::{effect_approximate, take_effect_failures, take_effect_shortages};
++        let example = crate::RenderEffect {
++            path: bae_model::PrimPath::new("/comps/main/layers/a/effects/b").unwrap(),
++            effect: "Lights".into(),
++            enabled: true,
++            params: Vec::new(),
++        };
++        effect_approximate(&crate::EffectParams::new(&example), "Lights", 3);
++        assert!(take_effect_failures().is_empty());
++        let short = ShortEffect {
++            shortage: take_effect_shortages().pop().unwrap(),
++            frames: vec![31],
++        };
++        assert_eq!(
++            short.warning(),
++            "effect “Lights” used approximate scene values at 3 times per frame on frame 31"
++        );
++    }
++
+     #[test]
+     fn unmanaged_half_gray_keeps_its_existing_float_output_gamma() {
+         let stage = Stage::new();
+diff --git a/crates/bae-render/src/graph.rs b/crates/bae-render/src/graph.rs
+index 6ffce5b6957..f4f34a87958 100644
+--- a/crates/bae-render/src/graph.rs
++++ b/crates/bae-render/src/graph.rs
+@@ -7791,29 +7791,29 @@ impl Builder<'_, '_> {
+         params: &EffectParams<'_>,
+         h: &mut FxHasher,
+     ) -> Result<Vec<crate::effect::Moment>, RenderError> {
+-        if !effect.uses_comp_layers() {
++        if !effect.uses_comp_layers() || self.frames.is_none() {
+             return Ok(Vec::new());
+         }
+-        let mut moments = Vec::new();
+-        for time in effect.scene_times(params) {
+-            let Some(frames) = self.frames.as_mut() else {
+-                break;
+-            };
++        let moments = effect.scene_moments(params, &mut |time| {
+             self.time_dependent = true;
+-            let Some(then) = frames.comp_at(&comp.path, time)? else {
+-                continue;
++            let Some(then) = self.frames.as_mut().unwrap().comp_at(&comp.path, time)? else {
++                return Ok(None);
+             };
+             let own = then.layers.iter().find(|l| l.path == layer.path);
+             let masks = own.map_or(Vec::new(), |l| effect_paths(effect, params, &then, l));
+             let layers = self.scene_for(&then, effect);
+-            time.hash(h);
+-            hash_scene_layers(&layers, h);
+-            masks.iter().for_each(|m| m.hash_into(h));
+-            moments.push(crate::effect::Moment {
++            Ok(Some(crate::effect::Moment {
+                 time,
+                 layers,
+-                masks,
+-            });
++                masks: masks.into(),
++            }))
++        })?;
++        // A cache hit depends on the very same scene data as a fresh evaluation.
++        self.time_dependent |= !moments.is_empty();
++        for m in &moments {
++            m.time.hash(h);
++            hash_scene_layers(&m.layers, h);
++            m.masks.iter().for_each(|mask| mask.hash_into(h));
+         }
+         Ok(moments)
+     }
+diff --git a/crates/bae-ui-motion/src/render_queue.rs b/crates/bae-ui-motion/src/render_queue.rs
+index ea2d8cac9d9..4cf44a24c00 100644
+--- a/crates/bae-ui-motion/src/render_queue.rs
++++ b/crates/bae-ui-motion/src/render_queue.rs
+@@ -2438,6 +2438,8 @@ const STYLES_LACK: &str =
+     "No graphics card: some styles of layer “{layer}” are missing in frames {frames}";
+ const COARSER: &str = "Layer “{layer}” is less sharp in frames {frames}: it needs a larger picture than the graphics card has room for";
+ const WITHOUT_OWN_BLUR: &str = "Effect “{effect}” was drawn without the motion blur it makes itself (frames {frames}): the plug-in stopped when it drew it. How the layer moves is blurred as before";
++const APPROXIMATE_SCENE: &str =
++    "Effect “{effect}” used approximate scene values at {count} times per frame (frames {frames})";
+ 
+ /// The warning for an effect left out of frames.
+ fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
+@@ -2475,6 +2477,15 @@ fn failed_effect(stage: &Stage, failed: &bae_render::FailedEffect) -> String {
+ /// settings ask for.
+ fn short_effect(stage: &Stage, short: &bae_render::ShortEffect) -> String {
+     let shortage = &short.shortage;
++    if shortage.approximate != 0 {
++        return tr(APPROXIMATE_SCENE)
++            .replace(
++                "{effect}",
++                &crate::effects::instance_name(stage, &shortage.path),
++            )
++            .replace("{count}", &shortage.approximate.to_string())
++            .replace("{frames}", &bae_render::frame_spans(&short.frames));
++    }
+     if shortage.own_blur {
+         return tr(WITHOUT_OWN_BLUR)
+             .replace(
+@@ -4529,6 +4540,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
+     ("Queued", "已加入队列"),
+     ("Done", "完成"),
+     ("Done (with Warnings)", "完成（有警告）"),
++    (
++        APPROXIMATE_SCENE,
++        "效果“{effect}”在第 {frames} 帧使用了近似的合成信息，每帧有 {count} 个时刻是近似值",
++    ),
+     (
+         WITHOUT_OWN_BLUR,
+         "效果“{effect}”没有画它自己的运动模糊（第 {frames} 帧）：插件画那层模糊时出错停了。图层移动的模糊照旧",
