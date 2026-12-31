@@ -1,0 +1,69 @@
+name: Preset and panel regressions
+on:
+  push:
+    branches: [tmp/feedback-ffx-sway-016]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - run: |
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/feedback/home" "$RUNNER_TEMP/feedback/bae"
+          rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/feedback/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/feedback/bae" >> "$GITHUB_ENV"
+          echo "FEEDBACK_DIR=$RUNNER_TEMP/feedback/scene" >> "$GITHUB_ENV"
+      - name: Confirm failures on the unmodified release
+        run: |
+          git restore --source=476c34c25f8 -- crates/bae-script/src/native.rs crates/bae-motion/src/effect.rs crates/bae-interop-ae/src/aep/ffx.rs
+          failed=0
+          expect_failure() {
+            local name=$1
+            shift
+            local log="$RUNNER_TEMP/results/$name.log"
+            if cargo test --locked "$@" "$name" >"$log" 2>&1 || ! grep -Fq "$name ... FAILED" "$log"; then
+              failed=1
+            fi
+            tail -35 "$log"
+          }
+          expect_failure ffx_path_parameter_follows_its_mask -p bae-motion --test preset
+          expect_failure preset_effects_come_with_their_switch_and_mask -p bae-motion --test commands
+          expect_failure panel_callback_locates_null_access_for_only_the_failed_click -p bae-script --lib
+          exit "$failed"
+      - name: Apply each fix and run related cases
+        if: always()
+        run: |
+          git restore --source=HEAD -- crates/bae-script/src/native.rs crates/bae-motion/src/effect.rs crates/bae-interop-ae/src/aep/ffx.rs
+          set -o pipefail
+          out="$RUNNER_TEMP/results"
+          status=0
+          cargo test --locked -p bae-motion --test preset -- ffx_path_parameter ae_presets_bring_an_effects_switch_and_its_mask 2>&1 | tee "$out/preset.log" || status=1
+          cargo test --locked -p bae-motion --test commands -- preset_effects_come_with_their_switch_and_mask preset_contents_paste_into_each_layer_and_references_follow a_path_parameter_starts_on_the_layers_mask 2>&1 | tee "$out/apply.log" || status=1
+          cargo test --locked -p bae-script --lib -- panel_callback_locates_null_access_for_only_the_failed_click scriptui_callbacks_survive_errors_and_edits_commit_on_change --test-threads=1 2>&1 | tee "$out/panel.log" || status=1
+          exit "$status"
+      - name: Lint changed crates
+        if: always()
+        run: |
+          cargo clippy --locked -p bae-motion -p bae-interop-ae -p bae-script --all-targets --no-deps --keep-going -- -D warnings 2>&1 | tee "$RUNNER_TEMP/results/lint.log" | tail -80
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: feedback-ffx-sway
+          path: ${{ runner.temp }}/results
+          retention-days: 2
