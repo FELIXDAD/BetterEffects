@@ -1,0 +1,289 @@
+---
+name: Feedback A and menus, candidate 1
+'on':
+  push:
+    branches:
+    - tmp/train-seal014-1
+env:
+  BAE_BUILD_SHA: e5a555602c5fe70ef42854b7cbd6cbc69ed3d7b0
+  PYTHONUTF8: '1'
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+    - name: Download and verify the private candidate
+      env:
+        GH_TOKEN: "${{ github.token }}"
+      run: |
+        set -euo pipefail
+        gh release download tmp-seal-0214 --repo "$GITHUB_REPOSITORY" --pattern 'BAE-0.2.14-aarch64-macos.dmg'
+        echo '903452d3f80fce93ff177efda17d147eac4c62bc1c0361baea6eb3daf54bd474  BAE-0.2.14-aarch64-macos.dmg' | sha256sum --check -
+        mkdir signed
+        gh release download tmp-seal-0214 --repo "$GITHUB_REPOSITORY" --dir signed --pattern 'BAE-0.2.14-aarch64-macos.dmg.sig' --pattern 'BAE-0.2.14-x86_64-windows.zip.sig' --pattern 'BAE-0.2.14-from-0.2.13-x86_64-windows.zip' --pattern 'BAE-0.2.14-from-0.2.13-x86_64-windows.zip.sig' --pattern 'BAE-0.2.14-from-0.2.13-aarch64-macos.zip' --pattern 'BAE-0.2.14-from-0.2.13-aarch64-macos.zip.sig'
+        echo '9c3b55b76fe71b6aae7d5277f5143f7392c1df501da98f5cda7fa83fccd99f7b  signed/BAE-0.2.14-aarch64-macos.dmg.sig' | sha256sum --check -
+        echo '9d506926fc4e858a5d263f113bfae88d50dea09825aa85a0e26f3c5f39cab989  signed/BAE-0.2.14-x86_64-windows.zip.sig' | sha256sum --check -
+        echo '19170f7c178cfde6bf554f694420940de6ab4ed8b5183fd2e71ab68e3db7a9fb  signed/BAE-0.2.14-from-0.2.13-x86_64-windows.zip' | sha256sum --check -
+        echo '575e20685c0a87d9d85a4d4bd9632380cdacf3a7a14947663e798ccc4eb69126  signed/BAE-0.2.14-from-0.2.13-x86_64-windows.zip.sig' | sha256sum --check -
+        echo '47ab75eca2f69a7de94b52c02fd98a6cd25931dd72c7321d7e7dc7fd56f85f37  signed/BAE-0.2.14-from-0.2.13-aarch64-macos.zip' | sha256sum --check -
+        echo 'c2bb9e27897a16242fbfa289fc22e4feb14f8aae8032c80edd42b8636ae9de0e  signed/BAE-0.2.14-from-0.2.13-aarch64-macos.zip.sig' | sha256sum --check -
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bae-aarch64-apple-darwin
+        path: BAE-0.2.14-aarch64-macos.dmg
+        if-no-files-found: error
+        retention-days: 1
+    - uses: actions/upload-artifact@v4
+      with:
+        name: signed-assets
+        path: signed/
+        if-no-files-found: error
+        retention-days: 1
+  walk:
+    needs: transfer
+    if: "${{ !cancelled() && needs.transfer.result == 'success' }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - lane: win1
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--group 1"
+        - lane: win2
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--group 2"
+        - lane: win3
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--group 3"
+        - lane: bar
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--menus bar"
+        - lane: popup
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--menus popup"
+        - lane: mac
+          os: macos-15
+          target: aarch64-apple-darwin
+          args: ''
+        - lane: dialogs-win
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--dialogs"
+        - lane: dialogs-mac
+          os: macos-26
+          target: aarch64-apple-darwin
+          args: "--dialogs"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 55
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: package
+      if: runner.os == 'macOS'
+    - if: runner.os == 'Windows'
+      uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        run-id: 52885870127
+        github-token: "${{ github.token }}"
+        path: package
+    - name: Match the actual local packages
+      run: |-
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        if [ "$RUNNER_OS" = macOS ]; then
+          echo '903452d3f80fce93ff177efda17d147eac4c62bc1c0361baea6eb3daf54bd474  package/BAE-0.2.14-aarch64-macos.dmg' | shasum -a 256 --check -
+        else
+          test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+          echo 'e49ea06c916163748007ca3770ce0e61cf6cd33abe9e18cc3349aef0183d8bcc  package/target/dist/BAE-0.2.14-x86_64-windows.zip' | sha256sum --check -
+        fi
+      id: packages
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        python -m pip install --quiet comtypes
+    - name: Alternate both releases ten times to the first presented frame
+      if: matrix.lane == 'win1' || matrix.lane == 'mac'
+      timeout-minutes: 12
+      shell: bash
+      env:
+        BAE_GPU_VALIDATION: "${{ runner.os == 'Windows' && '0' || '' }}"
+      run: python -u tools/windows/first_frame.py package first-frame
+    - if: always() && (matrix.lane == 'win1' || matrix.lane == 'mac')
+      uses: actions/upload-artifact@v4
+      with:
+        name: first-frame-${{ matrix.lane }}
+        path: first-frame/
+        if-no-files-found: error
+        retention-days: 1
+    - name: Walk
+      env:
+        BAE_GPU_VALIDATION: "${{ runner.os == 'Windows' && '0' || '' }}"
+      timeout-minutes: 37
+      run: |
+        python -m pip install --quiet pillow
+        export SEAL_REV="${BAE_BUILD_SHA:-$(git rev-parse HEAD^)}"
+        python -u tools/windows/seal_package.py package results/${{ matrix.lane }} ${{ matrix.args }}
+      if: "!cancelled() && steps.packages.outcome == 'success'"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: evidence-${{ matrix.lane }}
+        path: |
+          results/${{ matrix.lane }}/result.md
+          results/${{ matrix.lane }}/*/*.png
+          results/${{ matrix.lane }}/*/step.json
+          results/${{ matrix.lane }}/*/*readback.json
+          results/${{ matrix.lane }}/*/walk.log
+          results/${{ matrix.lane }}/menus.md
+          results/${{ matrix.lane }}/*/menus.jsonl
+          results/${{ matrix.lane }}/*/lines.md
+          results/${{ matrix.lane }}/dialogs.md
+          results/${{ matrix.lane }}/*/dialogs.jsonl
+        if-no-files-found: error
+        retention-days: 1
+    permissions:
+      contents: read
+      actions: read
+  update:
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - lane: win1
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--group 1"
+          old: 0.2.13
+          source: 84ba2f8b431c850cfdb278078e084c85235d49d4
+        - lane: mac
+          os: macos-15
+          target: aarch64-apple-darwin
+          args: ''
+          old: 0.2.13
+          source: 84ba2f8b431c850cfdb278078e084c85235d49d4
+        - lane: win12
+          os: windows-latest
+          target: x86_64-pc-windows-msvc
+          args: "--group 1"
+          old: 0.2.12
+          source: cb5ce61477607495d0d343464214cf97e6571f65
+    needs: transfer
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: package
+      if: runner.os == 'macOS'
+    - if: runner.os == 'Windows'
+      uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        run-id: 52885870127
+        github-token: "${{ github.token }}"
+        path: package
+    - name: Match the actual local packages
+      run: |-
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        if [ "$RUNNER_OS" = macOS ]; then
+          echo '903452d3f80fce93ff177efda17d147eac4c62bc1c0361baea6eb3daf54bd474  package/BAE-0.2.14-aarch64-macos.dmg' | shasum -a 256 --check -
+        else
+          test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+          echo 'e49ea06c916163748007ca3770ce0e61cf6cd33abe9e18cc3349aef0183d8bcc  package/target/dist/BAE-0.2.14-x86_64-windows.zip' | sha256sum --check -
+        fi
+      id: packages
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/download-artifact@v4
+      with:
+        name: signed-assets
+        path: signed
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ matrix.source }}"
+        path: previous-source
+        persist-credentials: false
+    - name: Run the original updater on the signed packages
+      run: |
+        set -euo pipefail
+        test "$(git -C previous-source rev-parse HEAD)" = "${{ matrix.source }}"
+        unset BAE_UPDATE_KEY BAE_UPDATE_RELEASES CARGO_TARGET_DIR
+        ext=
+        if [ "$RUNNER_OS" = macOS ]; then
+          cp "package/BAE-0.2.14-aarch64-macos.dmg" signed/
+        else
+          cp "package/target/dist/BAE-0.2.14-x86_64-windows.zip" signed/
+          ext=.exe
+        fi
+        mkdir -p previous-source/crates/bae-update/examples
+        cp tools/windows/rc_approved.rs previous-source/crates/bae-update/examples/
+        (cd previous-source && cargo build --locked -p bae-update --example rc_approved)
+        python -u tools/windows/rc_update.py "previous-source/target/debug/examples/rc_approved$ext" "${{ matrix.old }}" 2>&1 | tee update.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: signed-update-${{ matrix.lane }}
+        path: |
+          update.log
+          update-report.json
+        if-no-files-found: error
+        retention-days: 1
+  table:
+    needs: walk
+    if: "${{ !cancelled() }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: evidence-*
+        path: combined
+    - run: python3 tools/windows/seal_014.py - combined --report --complete
+    - if: always()
+      run: python3 tools/windows/seal_menus.py - combined --report
+    - if: always()
+      run: |-
+        set -eu
+        cat combined/result.md combined/menus.md combined/evidence-dialogs-{win,mac}/dialogs.md >> "$GITHUB_STEP_SUMMARY"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: seal-014
+        path: combined
+        if-no-files-found: error
+        retention-days: 1
