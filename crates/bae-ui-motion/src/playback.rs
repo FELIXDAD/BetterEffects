@@ -2212,6 +2212,11 @@ impl PlaybackPreview {
 
     /// The time of the picture shown.
     #[cfg(test)]
+    pub(crate) fn shown_viewport(&self) -> Option<ViewportTextureId> {
+        self.shown.as_ref().map(|s| s.id)
+    }
+
+    #[cfg(test)]
     pub(crate) fn shown_time(&self) -> Option<Time> {
         self.shown.as_ref().map(|s| s.time)
     }

@@ -235,10 +235,17 @@ fn the_ruler_uses_the_playback_worker_without_replacing_the_ui_evaluation() {
         "attr.set_expression",
         json!({"path":solid,"attr":"transform:rotation","source":"time*60"}),
     );
+    h.select(&[&solid]);
     let info = query::comp_info(&h.stage, &h.comp).unwrap();
     let start = Time::ZERO;
     h.session().lock().set_time(&info, start);
-    h.frame(Vec::new(), Modifiers::NONE);
+    let deadline = crate::tests::hang_deadline();
+    while !shows_picture(&h, &registry) {
+        register(&registry);
+        h.frame(Vec::new(), Modifiers::NONE);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
     let before = h
         .viewer
         .eval
@@ -255,17 +262,28 @@ fn the_ruler_uses_the_playback_worker_without_replacing_the_ui_evaluation() {
         modifiers: Modifiers::NONE,
     };
     h.frame(vec![down(true)], Modifiers::NONE);
-    let deadline = crate::tests::hang_deadline();
-    loop {
-        register(&registry);
-        h.frame(Vec::new(), Modifiers::NONE);
-        if h.viewer.gpu.as_ref().unwrap().playback.shown_time() == Some(at)
-            && shows_picture(&h, &registry)
-        {
-            break;
+    for target in [at, start, at] {
+        h.session().lock().set_time(&info, target);
+        loop {
+            register(&registry);
+            h.frame(Vec::new(), Modifiers::NONE);
+            assert!(shows_picture(&h, &registry));
+            let (comp, image, _) = h.viewer.last_picture.as_ref().unwrap();
+            let controls = h.viewer.last_comp.as_ref().unwrap();
+            assert_eq!(comp, &controls.path);
+            assert!(controls.layer(&solid).is_some());
+            if controls.time == target {
+                let player = &h.viewer.gpu.as_ref().unwrap().playback;
+                assert_eq!(player.shown_time(), Some(target));
+                assert_eq!(player.shown_viewport(), Some(image.viewport));
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "handles did not follow the picture"
+            );
+            std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
     }
     let old = h
         .viewer
