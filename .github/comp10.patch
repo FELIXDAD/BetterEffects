@@ -1,0 +1,88 @@
+diff --git a/crates/bae-aex-runner/src/aegp/fim.rs b/crates/bae-aex-runner/src/aegp/fim.rs
+index 4402dd15297..2c73003c99f 100644
+--- a/crates/bae-aex-runner/src/aegp/fim.rs
++++ b/crates/bae-aex-runner/src/aegp/fim.rs
+@@ -18,7 +18,6 @@ pub(crate) struct Flavor {
+     pub format: FileFormat,
+     guest: bool,
+     callbacks: Option<ae::AE_FIM_ImportCallbacks>,
+-    comp: Option<ae::AE_FIM_ImportCallbacks>,
+ }
+ 
+ thread_local! {
+@@ -56,13 +55,12 @@ pub(super) unsafe extern "C" fn import_flavor(name: *const c_char, out: *mut i32
+             },
+             guest: crate::general::starting_guest(),
+             callbacks: None,
+-            comp: None,
+         });
+         ok()
+     })
+ }
+ 
+-fn update(id: i32, set: impl FnOnce(&mut Flavor)) -> ae::A_Err {
++fn update(id: i32, set: impl FnOnce(&mut Flavor) -> ae::A_Err) -> ae::A_Err {
+     STARTING.with_borrow_mut(|entries| {
+         let Some(f) = entries.get_mut((id as usize).wrapping_sub(1)) else {
+             return bad();
+@@ -70,8 +68,7 @@ fn update(id: i32, set: impl FnOnce(&mut Flavor)) -> ae::A_Err {
+         if f.guest != crate::general::starting_guest() {
+             return bad();
+         }
+-        set(f);
+-        ok()
++        set(f)
+     })
+ }
+ 
+@@ -90,14 +87,24 @@ pub(super) unsafe extern "C" fn flavor_types(
+         return bad();
+     }
+     update(id, |f| {
++        let mut matched = false;
+         for i in 0..n as usize {
+             // SAFETY: the host receives n extension entries in the second array.
+-            if let Some(ext) = crate::aeio::extension(unsafe { (*exts.add(i)).ext })
+-                && !f.format.extensions.contains(&ext)
+-            {
+-                f.format.extensions.push(ext);
++            if let Some(ext) = crate::aeio::extension(unsafe { (*exts.add(i)).ext }) {
++                matched = true;
++                if !f.format.extensions.contains(&ext) {
++                    f.format.extensions.push(ext);
++                }
+             }
+         }
++        if matched {
++            ok()
++        } else {
++            crate::gaps::refused_for(
++                ae::PF_Err_INVALID_CALLBACK as ae::A_Err,
++                "AEGP_RegisterImportFlavorFileTypes: no supported extension",
++            )
++        }
+     })
+ }
+ 
+@@ -115,11 +122,17 @@ pub(super) unsafe extern "C" fn flavor_callbacks(
+     }
+     // A comp needs a project transaction, not one source. Do not publish it
+     // or accidentally replace the footage callback for this flavor.
+-    match flag {
+-        0 => update(id, |f| f.callbacks = Some(*calls)),
+-        2 => update(id, |f| f.comp = Some(*calls)),
++    update(id, |f| match flag {
++        0 => {
++            f.callbacks = Some(*calls);
++            ok()
++        }
++        2 => crate::gaps::refused_for(
++            ae::PF_Err_INVALID_CALLBACK as ae::A_Err,
++            "AEGP_RegisterImportFlavorImportCallbacks: comp import unavailable",
++        ),
+         _ => bad(),
+-    }
++    })
+ }
+ 
+ struct Import {

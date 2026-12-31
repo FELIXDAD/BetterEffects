@@ -1,0 +1,102 @@
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1797,0 +1798,11 @@ pub struct MovieSpec {
+@@ -1949,0 +1961,2 @@ pub enum Request {
+@@ -2034,0 +2048,2 @@ pub enum Reply {
+@@ -3195,0 +3211,13 @@ impl Runner {
++++ b/crates/bae-aex-runner/examples/aeio_reader.rs
+@@ -17,0 +18,3 @@ mod audio;
+@@ -125,0 +129,27 @@ pub unsafe extern "C" fn AlphaMain(
+@@ -126,0 +157 @@ enum Probe {
+@@ -176,0 +208,8 @@ unsafe fn register(basic: *mut ae::SPBasicSuite, id: i32, probe: Probe) -> i32 {
++++ b/crates/bae-aex-runner/examples/examiner/file_import.rs
+@@ -0,0 +1,111 @@
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1052,0 +1053 @@ mod dynamic;
++++ b/crates/bae-aex-runner/src/aegp/fim.rs
+@@ -0,0 +1,348 @@
++++ b/crates/bae-aex-runner/src/aegp/footage.rs
+@@ -559,0 +560,3 @@ unsafe extern "C" fn new_file(
+@@ -669,0 +673,16 @@ unsafe extern "C" fn add(h: Handle, into: Item, out: *mut Item) -> E {
++++ b/crates/bae-aex-runner/src/aegp/input.rs
+@@ -25,0 +26 @@ struct State {
+@@ -73,0 +75,4 @@ impl Spec {
+@@ -223,0 +229,7 @@ unsafe extern "C" fn input_options(h: Handle, out: *mut Options) -> Err {
+@@ -237,0 +250 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
+@@ -263,0 +277,20 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/register.rs
+@@ -8 +7,0 @@ use std::path::PathBuf;
+@@ -212,47 +210,0 @@ pub(super) fn suite(version: i32) -> &'static [Stub; STUB_SLOTS] {
+@@ -259,0 +212,6 @@ pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
+@@ -283,0 +242,14 @@ pub(super) fn import_suite(version: i32) -> Option<*const c_void> {
++++ b/crates/bae-aex-runner/src/aeio.rs
+@@ -38,0 +39 @@ pub struct Formats {
+@@ -69 +70 @@ static STARTING: Mutex<Vec<Module>> = Mutex::new(Vec::new());
+@@ -179,0 +181 @@ pub(crate) fn registered() -> Formats {
+@@ -190 +192 @@ pub fn start(plugin: &Path) -> Result<Formats, String> {
+@@ -199 +201,21 @@ impl Formats {
+@@ -254,0 +277,4 @@ impl Formats {
+@@ -502,0 +529 @@ mod draw_tests {
+@@ -567,0 +595 @@ mod draw_tests {
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -844,0 +845,9 @@ impl State {
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -182 +182,5 @@ pub fn stay(
++++ b/crates/bae-aex/src/reader.rs
+@@ -1 +1 @@
+@@ -11 +11 @@ use bae_aex_host::ipc::{
+@@ -24,0 +25,8 @@ use crate::gpu_frame::{FrameBuffers, FramePasses, MovieAlpha};
+@@ -29 +37,3 @@ struct Readers {
+@@ -33 +43 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
+@@ -35 +45,6 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
+@@ -51,0 +67,22 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
+@@ -53,0 +91 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
+@@ -58,6 +96,8 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
+@@ -66,0 +107,94 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
+@@ -69 +203 @@ impl MediaFormat for Readers {
+@@ -81 +215,12 @@ impl MediaFormat for Readers {
+@@ -120 +265,4 @@ impl Readers {
+@@ -127 +275,17 @@ impl Readers {
+@@ -209 +373 @@ impl bae_media::AudioWindow for Track {
+@@ -214 +378 @@ fn video(input: FileInfo, name: &str) -> Result<VideoInfo, String> {
+@@ -236,3 +400,8 @@ fn video(input: FileInfo, name: &str) -> Result<VideoInfo, String> {
+@@ -243 +412 @@ fn video(input: FileInfo, name: &str) -> Result<VideoInfo, String> {
+@@ -303,0 +473,17 @@ impl Location {
+@@ -304,0 +491 @@ struct Slot {
+@@ -363 +550,2 @@ impl Process {
+@@ -396,0 +585 @@ impl Pools {
+@@ -416 +605,8 @@ impl Pools {
+@@ -429,2 +625,11 @@ impl Pools {
+@@ -432 +637,5 @@ impl Pools {
+@@ -469 +678 @@ impl Slot {
+@@ -500 +709 @@ impl Movie<'_> {
+@@ -588,0 +798,5 @@ impl MediaSource for Movie<'_> {
+@@ -708 +922 @@ mod tests {
+@@ -714 +928 @@ mod tests {
+@@ -717 +931 @@ mod tests {
+@@ -724 +938 @@ mod tests {
+@@ -728 +942 @@ mod tests {
+@@ -737 +951 @@ mod tests {
+@@ -742 +956 @@ mod tests {
+@@ -751 +965 @@ mod tests {
+@@ -757 +971 @@ mod tests {
+@@ -1091,0 +1306,68 @@ mod tests {
+@@ -1108 +1390 @@ mod tests {
++++ b/crates/bae-aex/src/stay.rs
+@@ -3 +3 @@
+@@ -41,0 +42,3 @@ struct Known {
+@@ -83,4 +86,5 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
+@@ -627,0 +632 @@ pub(crate) fn start(mut files: Vec<PathBuf>, runner_exe: &Path, kept: &Path, not
+@@ -723,0 +729 @@ impl Starts {
+@@ -935,0 +942,9 @@ mod tests {
+@@ -943,0 +959 @@ mod tests {
++++ b/crates/bae-media/src/sequence.rs
+@@ -478,0 +479 @@ impl ImageSequenceSource {
+@@ -479,0 +481,4 @@ impl ImageSequenceSource {
++++ b/crates/bae-media/src/source.rs
+@@ -195,0 +196,5 @@ pub trait MediaSource: Send {
+@@ -355,0 +361,17 @@ pub trait MediaFormat: Send + Sync {
+@@ -542 +564 @@ impl MediaFormats {
+@@ -551 +573,3 @@ impl MediaFormats {
+@@ -558 +582 @@ impl MediaFormats {
+@@ -569 +593,6 @@ impl MediaFormats {
+@@ -585 +614 @@ impl MediaFormats {

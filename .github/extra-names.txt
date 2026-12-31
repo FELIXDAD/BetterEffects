@@ -1,0 +1,6 @@
+AEGP_RegisterImportFlavor
+AEGP_RegisterImportFlavorFileTypes
+AEGP_RegisterImportFlavorImportCallbacks
+AEGP_SetImportedItem
+AEGP_FileSequenceImportOptionsFromFIMImportOptions
+AEGP_SetInSpecStillSequenceNativeFPS
