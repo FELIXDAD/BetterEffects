@@ -102,32 +102,61 @@ impl Drop for Cached {
     }
 }
 
-fn resolved(source: &bae_aex_host::ipc::ExrFrame, now: bool) -> Option<PathBuf> {
-    let Some(index) = source.frame else {
-        return Some(source.file.clone());
-    };
-    if !now {
-        return None;
+#[derive(Default)]
+struct Sequence {
+    kept: Option<(bae_aex_host::ipc::ExrFrame, bae_media::ImageSequence)>,
+    #[cfg(test)]
+    scans: usize,
+}
+
+impl Sequence {
+    fn resolved(&mut self, source: &bae_aex_host::ipc::ExrFrame, now: bool) -> Option<PathBuf> {
+        let Some(index) = source.frame else {
+            return Some(source.file.clone());
+        };
+        if !now {
+            return None;
+        }
+        let member = |seq: &bae_media::ImageSequence| {
+            let number = seq.first() + index.clamp(0, seq.len() as i64 - 1);
+            seq.contains(number).then(|| seq.path_for(number))
+        };
+        if let Some((key, seq)) = &self.kept
+            && key.file == source.file
+            && key.range == source.range
+            && key.alphabetical == source.alphabetical
+            && let Some(file) = member(seq)
+        {
+            return Some(file);
+        }
+        #[cfg(test)]
+        {
+            self.scans += 1;
+        }
+        let mut seq = if source.alphabetical {
+            bae_media::sequence::alphabetical_sequence(&source.file).ok()?
+        } else {
+            bae_media::detect_sequence(&source.file).ok()??
+        };
+        if let Some((first, last)) = source.range {
+            seq = seq.within(first, last);
+        }
+        let file = member(&seq);
+        self.kept = Some((source.clone(), seq));
+        file
     }
-    let mut seq = if source.alphabetical {
-        bae_media::sequence::alphabetical_sequence(&source.file).ok()?
-    } else {
-        bae_media::detect_sequence(&source.file).ok()??
-    };
-    if let Some((first, last)) = source.range {
-        seq = seq.within(first, last);
-    }
-    let number = seq.first() + index.clamp(0, seq.len() as i64 - 1);
-    seq.contains(number).then(|| seq.path_for(number))
 }
 
 pub(super) fn read() -> Box<bae_aex_host::ipc::ChannelReader> {
-    let mut last = None;
-    Box::new(move |layer, at, scale, plane| samples(&mut last, layer, at, scale, plane))
+    let (mut last, mut sequence) = (None, Sequence::default());
+    Box::new(move |layer, now, scale, plane| {
+        samples(&mut last, &mut sequence, layer, now, scale, plane)
+    })
 }
 
 fn samples(
     last: &mut Option<Cached>,
+    sequence: &mut Sequence,
     layer: &CompLayer,
     now: bool,
     scale: f64,
@@ -142,7 +171,7 @@ fn samples(
         .as_ref()?
         .exr
         .as_ref()?;
-    let file = resolved(source, now)?;
+    let file = sequence.resolved(source, now)?;
     if !file.extension()?.eq_ignore_ascii_case("exr")
         || !(0.0..=1.0).contains(&scale)
         || scale == 0.
@@ -280,16 +309,44 @@ fn remapped_exr_uses_the_rendered_member_including_loops() {
     for n in 1100..=1104 {
         std::fs::write(file(n), [1]).unwrap();
     }
+    let mut seq = Sequence::default();
     let mut at = bae_aex_host::ipc::ExrFrame {
         file: file(1100),
         frame: Some(1),
         range: Some((1101, 1103)),
         alphabetical: false,
     };
-    assert_eq!(resolved(&at, true), Some(file(1102)));
+    assert_eq!(seq.resolved(&at, true), Some(file(1102)));
     at.frame = Some(8);
-    assert_eq!(resolved(&at, true), Some(file(1103)));
+    assert_eq!(seq.resolved(&at, true), Some(file(1103)));
     at.frame = Some(0);
-    assert_eq!(resolved(&at, true), Some(file(1101)));
-    assert_eq!(resolved(&at, false), None);
+    assert_eq!(seq.resolved(&at, true), Some(file(1101)));
+    assert_eq!(seq.resolved(&at, false), None);
+}
+
+#[test]
+fn thirty_frames_of_a_thousand_scan_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |n| dir.path().join(format!("shot.{n:04}.exr"));
+    for n in 0..1000 {
+        std::fs::write(file(n), [1]).unwrap();
+    }
+    let mut seq = Sequence::default();
+    let mut at = bae_aex_host::ipc::ExrFrame {
+        file: file(0),
+        frame: None,
+        range: None,
+        alphabetical: false,
+    };
+    for i in 0..30 {
+        at.frame = Some(i);
+        for _ in 0..5 {
+            assert_eq!(seq.resolved(&at, true), Some(file(i)));
+        }
+    }
+    eprintln!(
+        "1000 members, 30 frames, 5 requests per frame: {} scans",
+        seq.scans
+    );
+    assert_eq!(seq.scans, 1);
 }
