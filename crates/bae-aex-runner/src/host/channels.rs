@@ -91,7 +91,16 @@ unsafe extern "C" fn find<const TYPED: bool>(
             return absent;
         };
         if let Some(h) = reference.as_mut() {
-            h.opaque = [id as isize, index as isize, 0, 0, 0, 0, 0, 0];
+            h.opaque = [
+                id as ae::A_intptr_t,
+                index as ae::A_intptr_t,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ];
         }
         if let Some(out) = desc.as_mut() {
             out.channel_type = d.1;
