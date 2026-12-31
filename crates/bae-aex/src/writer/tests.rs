@@ -162,4 +162,73 @@ fn queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure() {
         );
         fs::remove_file(path).unwrap();
     }
+    fs::remove_file(folder.join("no-flush")).unwrap();
+    check_movie_stop(&set, &settings, &folder);
+}
+
+fn check_movie_stop(set: &MediaEncoders, settings: &EncodeSettings, folder: &Path) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    let old = b"original";
+    let rows = [11, 33, 99, 255].repeat(64 * 34);
+    let frame = |e: &mut dyn Encoder| {
+        e.push_mapped_rows(PixelFormat::Rgba8, AlphaMode::Opaque, [64, 34], 256, &rows)
+    };
+    let delays = ["frame-ms", "finish-ms"];
+    // Shorten the two 15-second sleeps proportionally. The independent
+    // clock test covers the actual 300 s and 600 s inactivity deadlines.
+    for name in delays {
+        fs::File::create_new(folder.join(name)).unwrap();
+        fs::write(folder.join(name), "150").unwrap();
+    }
+    let mut e = set.create(settings).unwrap();
+    let t = Instant::now();
+    assert!(frame(&mut *e).unwrap());
+    assert!(t.elapsed() >= Duration::from_millis(125));
+    let end = Instant::now();
+    e.finish().unwrap();
+    assert!(end.elapsed() >= Duration::from_millis(125));
+    assert_eq!(
+        fs::metadata(&settings.path).unwrap().len(),
+        16 + 12 + 64 * 34 * 4
+    );
+    for name in delays {
+        fs::remove_file(folder.join(name)).unwrap();
+    }
+    fs::write(&settings.path, old).unwrap();
+    for stage in delays {
+        fs::write(folder.join(stage), "1800").unwrap();
+        let log = folder.join("answers.tsv");
+        let offset = fs::metadata(&log).unwrap().len() as usize;
+        let mut e = set.create(settings).unwrap();
+        let flag = Arc::new(AtomicBool::new(false));
+        e.set_cancel(flag.clone());
+        let mark = std::thread::spawn(move || {
+            let since = Instant::now();
+            let marker = format!("\t{stage}");
+            while !fs::read_to_string(&log).unwrap()[offset..].contains(&marker) {
+                assert!(since.elapsed() < Duration::from_secs(8));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let t = Instant::now();
+            flag.store(true, Ordering::Relaxed);
+            t
+        });
+        let result = if stage == "finish-ms" {
+            assert!(frame(&mut *e).unwrap());
+            e.finish().map(drop)
+        } else {
+            let result = frame(&mut *e);
+            e.abort();
+            result.map(drop)
+        };
+        let elapsed = mark.join().unwrap().elapsed();
+        eprintln!("B3ow stop {stage} {elapsed:?}");
+        assert!(matches!(result, Err(MediaError::Canceled)), "{result:?}");
+        assert!(elapsed < Duration::from_secs(1));
+        assert_eq!(fs::read(&settings.path).unwrap(), old);
+        assert!(!folder.join("cells (rendering).b3o").exists());
+        fs::remove_file(folder.join(stage)).unwrap();
+    }
+    fs::remove_file(&settings.path).unwrap();
 }

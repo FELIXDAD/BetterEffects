@@ -629,6 +629,9 @@ pub trait Encoder: Send {
     /// Flushes and closes the output.
     fn finish(self: Box<Self>) -> Result<EncodeOutput, MediaError>;
 
+    /// A queued render can stop a writer waiting on an external process.
+    fn set_cancel(&mut self, _cancel: Arc<std::sync::atomic::AtomicBool>) {}
+
     /// Stops and removes what was written (cancelled render).
     fn abort(self: Box<Self>);
 }

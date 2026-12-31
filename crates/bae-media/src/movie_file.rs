@@ -213,6 +213,10 @@ impl Encoder for MovieFile {
         Ok(output)
     }
 
+    fn set_cancel(&mut self, cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.inner.set_cancel(cancel);
+    }
+
     fn abort(self: Box<Self>) {
         self.inner.abort();
     }
