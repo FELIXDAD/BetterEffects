@@ -747,8 +747,12 @@ impl RunScript {
 }
 
 type ProjectScript<'a> = dyn FnMut(&str) -> Result<String, String> + 'a;
-type ImportFile =
-    fn(&std::path::Path, Option<bool>, bool, &mut ProjectScript<'_>) -> Result<u32, String>;
+type ImportFile = for<'a> fn(
+    &std::path::Path,
+    Option<bool>,
+    bool,
+    &'a mut ProjectScript<'a>,
+) -> Result<u32, String>;
 
 /// Installed by the application that owns the plug-in processes.
 #[derive(Clone, Copy)]
