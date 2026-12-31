@@ -294,3 +294,22 @@ pub(super) fn frame(
         super::path_edit::set_vertices_with_edit(cx, session, info, &d.mask, &d.path, edit);
     }
 }
+
+#[test]
+fn inward_feather_radius_keeps_its_sign_when_confirmed_or_edited() {
+    for radius in [-20.0, 20.0] {
+        let mut point = FeatherPoint {
+            inner: true,
+            radius,
+            ..Default::default()
+        };
+        let shown = Field::Radius.value(&point);
+        assert_eq!(shown, 20.);
+        Field::Radius.set(&mut point, shown);
+        assert_eq!(point.radius, radius);
+        Field::Radius.set(&mut point, 0.);
+        Field::Radius.set(&mut point, 12.);
+        assert_eq!(point.radius, 12_f64.copysign(radius));
+        assert!(point.inner);
+    }
+}
