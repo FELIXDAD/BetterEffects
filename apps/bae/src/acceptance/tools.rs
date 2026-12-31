@@ -78,10 +78,67 @@ fn magnification(h: &Ui) -> String {
         .to_owned()
 }
 
+pub(super) fn with_3d_solid(h: &mut Ui) {
+    comp_with(h, &["motion.layer.new.solid"]);
+    h.state_mut().dispatch(Invocation::with_params(
+        "motion.layer.switch",
+        serde_json::json!({"switch": "three_d"}),
+    ));
+    settle(h);
+}
+
+#[test]
+fn camera_tools_require_a_3d_layer_in_the_active_comp() {
+    let mut h = gui();
+    new_comp(&mut h);
+    for state in ["empty", "2D", "3D"] {
+        match state {
+            "2D" => {
+                assert!(add_layer(&mut h, "motion.layer.new.solid"));
+                settle(&mut h);
+                confirm_dialog(&mut h);
+            }
+            "3D" => {
+                h.state_mut().dispatch(Invocation::with_params(
+                    "motion.layer.switch",
+                    serde_json::json!({"switch": "three_d"}),
+                ));
+                settle(&mut h);
+                key(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::A);
+                assert!(h.state().selected_layers().is_empty());
+            }
+            _ => {}
+        }
+        let enabled = state == "3D";
+        for (camera, shortcut) in [
+            (Tool::OrbitCursor, Key::Num1),
+            (Tool::PanCursor, Key::Num2),
+            (Tool::DollyCursor, Key::Num3),
+        ] {
+            let label = camera.name();
+            let want = if enabled { camera } else { Tool::Selection };
+            assert_eq!(
+                h.get_by_label(label).accesskit_node().is_disabled(),
+                !enabled,
+                "{state}: {label}"
+            );
+            let at = button(&h, label).center();
+            click_at(&mut h, at);
+            assert_eq!(tool(&h), want, "{state}: click {label}");
+            key(&mut h, Modifiers::NONE, Key::V);
+            key(&mut h, Modifiers::NONE, shortcut);
+            assert_eq!(tool(&h), want, "{state}: {shortcut:?}");
+            key(&mut h, Modifiers::NONE, Key::V);
+        }
+        key(&mut h, Modifiers::NONE, Key::C);
+        assert_eq!(tool(&h).is_camera(), enabled, "{state}: C");
+    }
+}
+
 #[test]
 fn ae_tool_shortcuts_choose_and_cycle_tools() {
     let mut h = gui();
-    comp_with(&mut h, &["motion.layer.new.solid"]);
+    with_3d_solid(&mut h);
     assert_eq!(tool(&h), Tool::Selection);
     let none = Modifiers::NONE;
     for (m, k, want) in [
