@@ -551,7 +551,7 @@ fn channels(
             .ok()?;
         let array = |format, layers: u32| {
             let [w, h] = if layers == 0 { [1, 1] } else { size };
-            ctx.device().create_texture(&wgpu::TextureDescriptor {
+            ctx.try_create_texture(&wgpu::TextureDescriptor {
                 label: Some("bae.media.exr_channels"),
                 size: wgpu::Extent3d {
                     width: w,
@@ -566,8 +566,8 @@ fn channels(
                 view_formats: &[],
             })
         };
-        let words = array(wgpu::TextureFormat::R32Uint, counts[0]);
-        let halves = array(wgpu::TextureFormat::R16Uint, counts[1]);
+        let words = array(wgpu::TextureFormat::R32Uint, counts[0]).ok()?;
+        let halves = array(wgpu::TextureFormat::R16Uint, counts[1]).ok()?;
         let mut bytes = 0;
         for (&i, plane) in ids.iter().zip(planes) {
             let index = indices[&i];

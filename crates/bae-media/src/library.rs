@@ -959,13 +959,17 @@ impl QueueState {
 /// nothing about the file.
 fn whole<T>(make: impl FnOnce() -> Result<T, MediaError>) -> Result<T, MediaError> {
     let faults = bae_gpu::Faults::begin();
-    let made = make()?;
+    // A failed allocation can now stop the upload itself. It still needs
+    // the same backoff, and says nothing about the file.
+    let made = make();
     if faults.any() {
         REFUSED.refused(Instant::now());
         return Err(MediaError::Canceled);
     }
-    REFUSED.made();
-    Ok(made)
+    if made.is_ok() {
+        REFUSED.made();
+    }
+    made
 }
 
 /// Pictures the graphics card had no memory for ([`whole`]). They are asked for again with

@@ -317,8 +317,11 @@ impl TexturePool {
                     usage,
                     view_formats: &[],
                 });
-                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
                 crate::testing::refuse_texture_memory();
+                if faults.any() {
+                    return Err(crate::renderer::no_memory());
+                }
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
                 // One that could not be made is not kept: whoever got it next would draw
                 // into nothing, and nobody would hear of it.
                 if faults.any() {

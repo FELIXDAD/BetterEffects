@@ -777,7 +777,7 @@ impl MediaGpu {
                 "{width}×{height} frame (GPU texture limit {max})"
             )));
         }
-        Ok(self.ctx.device().create_texture(&wgpu::TextureDescriptor {
+        Ok(self.ctx.try_create_texture(&wgpu::TextureDescriptor {
             label: Some("bae.media.frame"),
             size: wgpu::Extent3d {
                 width,
@@ -793,7 +793,7 @@ impl MediaGpu {
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
-        }))
+        })?)
     }
 
     /// [`Self::upload`] of a picture that does not move: it is worth a look where it has
@@ -1234,7 +1234,7 @@ impl MediaGpu {
                 height,
                 depth_or_array_layers: 1,
             };
-            let tex = self.ctx.device().create_texture(&wgpu::TextureDescriptor {
+            let tex = self.ctx.try_create_texture(&wgpu::TextureDescriptor {
                 label: Some("bae.media.native-plane"),
                 size,
                 mip_level_count: 1,
@@ -1243,7 +1243,7 @@ impl MediaGpu {
                 format,
                 usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
-            });
+            })?;
             if stride == row {
                 let full = transfer::TextureRegion::full(&tex);
                 transfer::upload_texture(&self.ctx, &tex, full, &data[..(height * row) as usize])?;

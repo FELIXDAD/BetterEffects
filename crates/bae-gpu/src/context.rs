@@ -249,6 +249,9 @@ pub enum GpuError {
     /// A surface / texture configuration is not supported.
     #[error("unsupported configuration: {0}")]
     Unsupported(String),
+    /// The device refused a resource for an upload.
+    #[error("the GPU could not allocate memory for an upload")]
+    UploadFailed,
     /// The system stopped the GPU's work each time it was tried
     /// ([`crate::stopped_submissions`]).
     #[error("the system keeps stopping the GPU's work")]
@@ -762,6 +765,20 @@ impl GpuContext {
     /// The shared device.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
+    }
+
+    /// wgpu reports a refused allocation on the calling thread but returns a
+    /// handle. Even creating a view of that handle is another device error.
+    pub fn try_create_texture(
+        &self,
+        desc: &wgpu::TextureDescriptor<'_>,
+    ) -> Result<wgpu::Texture, GpuError> {
+        let faults = Faults::begin();
+        let texture = self.device().create_texture(desc);
+        if faults.count() != 0 {
+            return Err(GpuError::UploadFailed);
+        }
+        Ok(texture)
     }
 
     /// The shared queue.

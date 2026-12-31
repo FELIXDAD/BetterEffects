@@ -98,6 +98,7 @@ impl Pixels {
     pub(crate) fn new(gpu: &MediaGpu, bytes: u64) -> Result<Self, MediaError> {
         // (And the texture.)
         let uploading = gpu.uploading(2 * bytes)?;
+        let faults = bae_gpu::Faults::begin();
         let buffer = gpu.staging().buffer(bytes).unwrap_or_else(|| {
             let device = gpu.context().device();
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -107,6 +108,9 @@ impl Pixels {
                 mapped_at_creation: true,
             })
         });
+        if faults.count() != 0 {
+            return Err(bae_gpu::GpuError::UploadFailed.into());
+        }
         Ok(Pixels { buffer, uploading })
     }
 
@@ -127,6 +131,7 @@ impl Pixels {
     ) -> Result<R, MediaError> {
         let (ctx, staging) = (gpu.context(), gpu.staging());
         self.buffer.unmap();
+        let faults = bae_gpu::Faults::begin();
         let textures = planes.map(|(_, format, width, height)| {
             let size = wgpu::Extent3d {
                 width,
@@ -150,6 +155,10 @@ impl Pixels {
                 view_formats: &[],
             })
         });
+        // Never submit copies into a refused plane or leave it in the pool.
+        if faults.count() != 0 {
+            return Err(bae_gpu::GpuError::UploadFailed.into());
+        }
         let label = Some("bae.media.staging");
         let mut encoder =
             (ctx.device()).create_command_encoder(&wgpu::CommandEncoderDescriptor { label });

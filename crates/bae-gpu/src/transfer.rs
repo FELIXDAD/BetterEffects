@@ -401,12 +401,16 @@ pub fn upload_texture(
     }
     let padded = padded_bytes_per_row(bytes_per_row);
     let rows = region.size.height as usize * region.size.depth_or_array_layers as usize;
+    let faults = crate::Faults::begin();
     let staging = ctx.device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("bae.upload"),
         size: u64::from(padded) * rows as u64,
         usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: true,
     });
+    if faults.count() != 0 {
+        return Err(GpuError::UploadFailed);
+    }
     let Ok(mut mapped) = staging.slice(..).get_mapped_range_mut() else {
         let layout = layout(bytes_per_row);
         ctx.queue().write_texture(target, data, layout, region.size);
@@ -452,7 +456,7 @@ pub fn create_texture_with_data(
 ) -> Result<wgpu::Texture, GpuError> {
     let mut desc = desc.clone();
     desc.usage |= wgpu::TextureUsages::COPY_DST;
-    let texture = ctx.device().create_texture(&desc);
+    let texture = ctx.try_create_texture(&desc)?;
     upload_texture(
         ctx,
         &texture,
