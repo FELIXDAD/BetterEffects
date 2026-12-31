@@ -439,7 +439,12 @@ impl DocSet for MemDocs {
 
     fn import(&mut self, doc: &DocKey, data: &[u8]) -> Result<Imported, SyncError> {
         if !self.retired(doc) {
-            self.entry(doc.clone()).import(data)?;
+            let d = self.entry(doc.clone());
+            if let Some(base) = bae_model::Sublayer::incoming_baseline(d, data)? {
+                *d = base;
+            } else {
+                d.import(data)?;
+            }
         }
         Ok(Imported::Done(None))
     }
