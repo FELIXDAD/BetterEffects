@@ -4367,6 +4367,7 @@ const MORE_VALUES: &str = "the plug-in asks for an animated parameter at more ti
 /// planned again, it comes.
 fn asked_more(e: &str, layers: &[bae_render::effect::SceneLayer]) -> bool {
     let again = [
+        RunnerError::Abandoned,
         RunnerError::NeedsTimes,
         RunnerError::CudaCrashed,
         RunnerError::Unseen,
@@ -4893,12 +4894,7 @@ impl Effect for AexEffect {
             }
             Err(e) => {
                 tracing::warn!("{}: {e}", self.def.name);
-                // The frame shows the layer without the effect: an export
-                // says so. A frame given up because nobody wanted it any
-                // more is not a failure.
-                if e == RunnerError::Abandoned.to_string() {
-                    return Ok(input.clone());
-                }
+                // The frame shows the layer without the effect: an export says so.
                 let own = self.own.as_ref();
                 let asks = [
                     LayerDetail::Facts,
@@ -4975,6 +4971,7 @@ mod tests {
         assert!(asked_more(&facts, &layers) && asked_more(&trees, &layers));
         assert!(!asked_more("SMART_RENDER failed (512)", &layers));
         assert!(asked_more(&RunnerError::NeedsTimes.to_string(), &[]));
+        assert!(asked_more(&RunnerError::Abandoned.to_string(), &[]));
         layers[0].facts = Some(Arc::default());
         assert!(!asked_more(&facts, &layers) && asked_more(&trees, &layers));
         let keys = RunnerError::NeedsLayers(LayerDetail::Keys).to_string();
