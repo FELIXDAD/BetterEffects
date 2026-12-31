@@ -3248,7 +3248,8 @@ impl Runner {
             Some(s)=>s.len_for(FILE_SOUND_BLOCK).ok_or_else(||RunnerError::Failed("invalid AEIO audio".into()))?,
             None=>0,
         };
-        self.frame_memory(len.max(audio) + WORLD_SLACK)?;
+        self.frame_memory(len.max(audio) + WORLD_SLACK + 1)?;
+        *self.shm.as_mut().unwrap().map.last_mut().unwrap() = 0;
         let ask = Request::BeginMovie(Box::new(spec));
         match self.loads(&ask)? {
             Reply::Done => Ok(MovieEncoder {
@@ -3729,7 +3730,16 @@ impl MovieEncoder {
             let reply = r.message(until, &mut watch)?;
             if stopped() {
                 if reply.is_none() {
-                    r.stop("movie export cancelled".into());
+                    // A polling writer gets the interrupt and can finish
+                    // cleanup. Bound the wait for one that never polls.
+                    if let Some(shm) = r.shm.as_mut() {
+                        shm.signal();
+                    }
+                    if r.message(Instant::now() + Duration::from_millis(250), &mut watch)?
+                        .is_none()
+                    {
+                        r.stop("movie export cancelled".into());
+                    }
                 }
                 return Err(RunnerError::Cancelled);
             }

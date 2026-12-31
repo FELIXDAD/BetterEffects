@@ -44,6 +44,25 @@ macro_rules! query {
     }};
 }
 
+unsafe extern "C" fn interrupted(signal: *mut std::ffi::c_void) -> i32 {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    if signal.is_null() {
+        return 0;
+    }
+    // SAFETY: AddFrame lends the reserved last byte of the mapping. The
+    // other process writes it atomically, never as part of the image.
+    if unsafe { AtomicU8::from_ptr(signal.cast()) }.load(Ordering::Relaxed) != 0 {
+        517 // The Stop button in AE 26.2.1.
+    } else {
+        0
+    }
+}
+
+unsafe extern "C" fn progress(signal: *mut std::ffi::c_void, _: i32, _: i32) -> i32 {
+    // SAFETY: both callbacks receive the same borrowed flag.
+    unsafe { interrupted(signal) }
+}
+
 impl Formats {
     fn prepare(&self, setup: &mut MovieSpec) -> Result<Movie, String> {
         let module = self
@@ -105,7 +124,8 @@ impl Formats {
                 )
             }
         };
-        if err == ae::AEIO_Err_USER_CANCEL as i32 || err == DEFAULT {
+        const CANCEL: i32 = ae::AEIO_Err_USER_CANCEL as _;
+        if err == CANCEL || err == DEFAULT {
             return Ok(None);
         }
         checked("AEIO_UserOptionsDialog", err)?;
@@ -207,7 +227,7 @@ impl Movie {
             return Err("AEIO movie already failed".into());
         }
         let index = std::mem::replace(&mut self.frame, -1);
-        if mapping.len() < self.len + WORLD_SLACK {
+        if mapping.len() <= self.len + WORLD_SLACK {
             return Err("short AEIO output frame".into());
         }
         if index != 0 {
@@ -220,6 +240,7 @@ impl Movie {
         if depths & RGB == 0 {
             return Err("AEIO writer does not support 24-bit RGB".into());
         }
+        let (signal, mapping) = mapping.split_last_mut().unwrap();
         let world = World {
             width: self.size[0],
             height: self.size[1],
@@ -229,9 +250,9 @@ impl Movie {
         }
         .layer();
         let mut interrupt = ae::AEIO_InterruptFuncs {
-            refcon: null_mut(),
-            abort0: Some(super::keep_reading),
-            progress0: Some(super::progress),
+            refcon: std::ptr::from_mut(signal).cast(),
+            abort0: Some(interrupted),
+            progress0: Some(progress),
         };
         let add = self
             .module
