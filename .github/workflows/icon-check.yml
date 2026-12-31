@@ -1,0 +1,42 @@
+name: Check real dialog buttons (Mac)
+on:
+  push:
+    branches: [tmp/icons-dialog-mac]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: macos-latest
+    timeout-minutes: 100
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pillow 
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: icons-gpt
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo build --locked --release -p bae
+      - name: Read work area and click both buttons
+        run: |
+          swift -e 'import AppKit; let s=NSScreen.main!; print(s.frame,s.visibleFrame)'
+          python -u tools/windows/dialog_probe.py target/release/bae
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dialogs-mac
+          path: results/*.png
+          retention-days: 1

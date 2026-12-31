@@ -214,6 +214,28 @@ pub fn center_again(ctx: &egui::Context, id: Id) {
     ctx.data_mut(|d| d.remove::<Pos2>(id.with("center")));
 }
 
+type WorkArea = std::sync::Arc<dyn Fn() -> Option<Rect> + Send + Sync>;
+
+/// Supply the current monitor work area in client-relative logical points.
+/// Query it only while a dialog is open, including while moving between displays.
+pub fn set_work_area(ctx: &egui::Context, read: impl Fn() -> Option<Rect> + Send + Sync + 'static) {
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            Id::new("dialog_work"),
+            std::sync::Arc::new(read) as WorkArea,
+        )
+    });
+}
+
+fn work_area(ctx: &egui::Context) -> Rect {
+    let client = ctx.content_rect();
+    ctx.data(|d| d.get_temp::<WorkArea>(Id::new("dialog_work")))
+        .and_then(|read| read())
+        .map(|r| client.intersect(r / ctx.zoom_factor()))
+        .filter(Rect::is_positive)
+        .unwrap_or(client)
+}
+
 /// [`show_window`]'s body, compiled once for every dialog (not once per
 /// contents closure). Whether the contents' result counts: not when the title
 /// bar closed the window or the window was not shown.
@@ -233,19 +255,20 @@ fn show_window_dyn(
     ctx.data_mut(|d| d.insert_temp(id.with("pass"), pass));
     block_background(ctx, id);
     // Where the window's center is: dragging the title bar moves it.
+    let work = work_area(ctx);
+    eprintln!("WORK client={:?} visible={:?}",ctx.content_rect(),work);
     let center_id = id.with("center");
     let placed = ctx.data_mut(|d| d.remove_temp::<Pos2>(id.with("place")));
     let mut center = ctx
         .data(|d| d.get_temp::<Pos2>(center_id))
         .filter(|_| !opened)
         .or(placed)
-        .unwrap_or_else(|| ctx.content_rect().center());
+        .unwrap_or_else(|| work.center());
     let frame = egui::Frame::window(&ctx.global_style())
         .fill(DIALOG_BG)
         .stroke(Stroke::new(1.0, color::DIVIDER))
         .corner_radius(CORNER)
         .inner_margin(0);
-    let work = ctx.content_rect();
     let w = egui::Window::new(title)
         .constrain_to(work)
         .id(id)
@@ -1469,6 +1492,52 @@ mod tests {
     }
 
     #[test]
+    fn tall_list_keeps_one_pass_and_clickable_rows() {
+        use egui_kittest::kittest::Queryable as _;
+        #[derive(Default)]
+        struct List {
+            passes: usize,
+            selected: bool,
+            accepted: bool,
+        }
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(740., 410.))
+            .build_ui_state(
+                |ui, list: &mut List| {
+                    if crate::testing::first_pass_installs_fonts(ui.ctx()) {
+                        return;
+                    }
+                    list.passes += 1;
+                    window(ui.ctx(), Id::new("list"), "Choose", |ui| {
+                        ui.set_width(360.);
+                        ui.label("Title");
+                        egui::ScrollArea::vertical()
+                            .max_height(400.)
+                            .show(ui, |ui| {
+                                for i in 0..40 {
+                                    if ui.button(format!("Item {i}")).clicked() {
+                                        list.selected = true;
+                                    }
+                                }
+                            });
+                        list.accepted |= buttons(ui, true) == Outcome::Ok;
+                    });
+                },
+                List::default(),
+            );
+        h.run_steps(5);
+        let before = h.state().passes;
+        h.run_steps(10);
+        assert_eq!(h.state().passes - before, 10, "unstable dialog layout");
+        h.get_by_label("Item 1").click();
+        h.run_steps(3);
+        assert!(h.state().selected);
+        h.get_by_label("OK").click();
+        h.run_steps(3);
+        assert!(h.state().accepted);
+    }
+
+    #[test]
     fn oversized_dialog_keeps_both_buttons_in_the_work_area() {
         use egui_kittest::kittest::Queryable as _;
         for size in [
@@ -1905,7 +1974,10 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
         .stroke(Stroke::new(1.0, color::DIVIDER))
         .corner_radius(CORNER)
         .inner_margin(egui::Margin::symmetric(ALERT_PAD as i8, 28));
+    let work = work_area(ctx);
+    eprintln!("WORK client={:?} visible={:?}",ctx.content_rect(),work);
     let shown = egui::Window::new(&alert.title)
+        .constrain_to(work)
         .id(id)
         .order(Order::Foreground)
         .frame(frame)
@@ -1914,7 +1986,7 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
         .resizable(false)
         .movable(false)
         .pivot(Align2::CENTER_CENTER)
-        .fixed_pos(ctx.content_rect().center())
+        .fixed_pos(work.center())
         .show(ctx, |ui| {
             let body = egui::TextStyle::Body.resolve(ui.style());
             let longest = alert
@@ -1933,7 +2005,7 @@ pub fn alert(ctx: &egui::Context, id: Id, alert: &Alert) -> Option<usize> {
                 .map(|b| alert_button_galley(ui, &alert_label(b)).1)
                 .sum::<f32>()
                 + ALERT_BUTTON_GAP * alert.buttons.len().saturating_sub(1) as f32;
-            let room = ctx.content_rect().size() - frame.total_margin().sum();
+            let room = work.size() - frame.total_margin().sum();
             ui.set_width(
                 longest
                     .clamp(ALERT_MIN, ALERT_MAX)
