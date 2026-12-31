@@ -1,16 +1,22 @@
-//! Disk preview cache. A frame that misses its playback deadline is always
-//! saved and read back if available. Only real-time frames compete with disk.
+//! Disk preview cache. Reserve part of the frame interval for presentation
+//! and other work when deciding whether to save and reuse a render.
 //! Reads and writes run on separate workers.
 use bae_gpu::{GpuContext, WarmUp, transfer, wgpu};
 use bae_prefs::{Preferences, PrefsStore};
 use bae_render::{IRect, OutputTarget};
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime};
+
+/// Keep 40% of the interval for other work. Use the same strict threshold
+/// for storing a render and preferring a stored frame over rendering again.
+fn needs_disk(cost: Duration, frame: Duration) -> bool {
+    cost.as_nanos() * 5 > frame.as_nanos() * 3
+}
 
 /// A stored frame is read instead of rendered when its render time exceeds the
 /// expected read time by this factor.
@@ -137,12 +143,16 @@ impl Index {
         }
         Ok(index)
     }
+    fn oldest_over(&mut self, limit: u64) -> Option<u64> {
+        if self.bytes <= limit {
+            return None;
+        }
+        let &(_, key) = self.order.first()?;
+        self.remove(key);
+        Some(key)
+    }
     fn trim(&mut self, dir: &Path, limit: u64) {
-        while self.bytes > limit {
-            let Some(&(_, key)) = self.order.first() else {
-                break;
-            };
-            self.remove(key);
+        while let Some(key) = self.oldest_over(limit) {
             let _ = fs::remove_file(file_path(dir, key));
         }
     }
@@ -168,7 +178,7 @@ struct Recent {
 impl ReadSpeed {
     fn prefer_disk(&mut self, entry: Entry, frame: Duration, now: Instant) -> bool {
         let cost = Duration::from_micros(entry.cost_us.into());
-        if cost > frame {
+        if needs_disk(cost, frame) {
             return true;
         }
         let recent = &mut self.recent[usize::from(entry.compressed)];
@@ -205,6 +215,9 @@ struct State {
     ready: bool,
     index: Option<Index>,
     speed: ReadSpeed,
+    saving: HashSet<(u64, u64)>,
+    pending_bytes: u64,
+    pending_textures: usize,
     /// Tests: every rendered frame counts as slower than it lasts (a test
     /// frame renders faster than 1/999 s on a fast GPU).
     #[cfg(test)]
@@ -212,7 +225,7 @@ struct State {
 }
 
 pub(crate) enum SaveImage {
-    Pixels(Arc<transfer::ImageData>),
+    Pixels(Arc<transfer::ImageData>, u64),
     Texture {
         texture: wgpu::Texture,
         _hold: Arc<dyn Send + Sync>,
@@ -222,8 +235,7 @@ pub(crate) enum SaveImage {
 enum Task {
     Refresh,
     Clear(PathBuf),
-    /// Store the oldest pending save.
-    Save,
+    Save(PendingSave),
 }
 
 /// A frame waiting to be written.
@@ -232,28 +244,40 @@ struct PendingSave {
     key: u64,
     image: SaveImage,
     rect: IRect,
-    cost_us: u32,
+    cost: Arc<OnceLock<Duration>>,
+    frame: Duration,
+    stopped: u64,
 }
 
-/// Saves that wait while one is written; more drop the oldest (a frame the
-/// playback has long moved past).
+// Pixel references share RAM with preview. A GPU-only frame pins its texture.
 const MAX_PENDING_SAVES: usize = 4;
+impl State {
+    fn reserve(&mut self, image: &SaveImage) -> Option<u64> {
+        match image {
+            SaveImage::Pixels(pixels, ram) => {
+                let bytes = pixels.data.len() as u64;
+                if bytes == 0 || bytes + self.pending_bytes > (ram / 8).min(512 << 20) {
+                    return None;
+                }
+                self.pending_bytes += bytes;
+                Some(bytes)
+            }
+            SaveImage::Texture { .. } if self.pending_textures < MAX_PENDING_SAVES => {
+                self.pending_textures += 1;
+                Some(0)
+            }
+            _ => None,
+        }
+    }
 
-/// Queues `item` unless one with its key already waits, dropping the oldest
-/// when the queue is full; returns whether it was queued.
-fn enqueue<T>(
-    pending: &mut std::collections::VecDeque<T>,
-    item: T,
-    key: impl Fn(&T) -> u64,
-) -> bool {
-    if pending.iter().any(|p| key(p) == key(&item)) {
-        return false;
+    fn finish_save(&mut self, id: (u64, u64), bytes: u64) {
+        self.saving.remove(&id);
+        if bytes == 0 {
+            self.pending_textures -= 1;
+        } else {
+            self.pending_bytes -= bytes;
+        }
     }
-    if pending.len() == MAX_PENDING_SAVES {
-        pending.pop_front();
-    }
-    pending.push_back(item);
-    true
 }
 
 /// Makes the texture a stored frame of this size is uploaded into.
@@ -271,8 +295,6 @@ pub struct DiskFrames {
     base: PathBuf,
     state: Arc<Mutex<State>>,
     binary_stamp: OnceLock<u64>,
-    /// Frames waiting to be written, oldest first.
-    pending: Arc<Mutex<std::collections::VecDeque<PendingSave>>>,
     tx: mpsc::Sender<Task>,
     rx: Mutex<Option<mpsc::Receiver<Task>>>,
     reads: mpsc::Sender<ReadTask>,
@@ -281,7 +303,7 @@ pub struct DiskFrames {
 impl DiskFrames {
     /// The configured cache is indexed by the app's background warm-up.
     pub fn new(base: PathBuf, prefs: &PrefsStore) -> Arc<Self> {
-        let (tx, rx) = mpsc::channel();
+        let (tx, tasks) = mpsc::channel();
         let (reads, reads_rx) = mpsc::channel();
         let cache = Arc::new(Self {
             base: base.clone(),
@@ -291,13 +313,15 @@ impl DiskFrames {
                 ready: false,
                 index: None,
                 speed: ReadSpeed::default(),
+                saving: HashSet::new(),
+                pending_bytes: 0,
+                pending_textures: 0,
                 #[cfg(test)]
                 slow_renders: false,
             })),
             binary_stamp: OnceLock::new(),
-            pending: Arc::default(),
             tx,
-            rx: Mutex::new(Some(rx)),
+            rx: Mutex::new(Some(tasks)),
             reads,
             reads_rx: Mutex::new(Some(reads_rx)),
         });
@@ -362,42 +386,55 @@ impl DiskFrames {
             (task.done)(None);
         }
     }
-    /// Queue frames that cannot render in real time, even after a slow read.
+    /// Save a frame that leaves too little time for presentation.
     pub(crate) fn save(
         &self,
         key: u64,
         image: SaveImage,
         rect: IRect,
-        cost: Duration,
+        cost: Arc<OnceLock<Duration>>,
         frame: Duration,
     ) -> bool {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         let Some(index) = &state.index else {
             return false;
         };
         #[cfg(test)]
         let cost = if state.slow_renders {
-            cost.max(frame * 2)
+            Arc::new(OnceLock::from(frame * 2))
         } else {
             cost
         };
+        let id = (state.epoch, key);
         if !state.ready
             || !state.cfg.preview
             || index.limit == 0
-            || cost <= frame
+            || cost.get().is_some_and(|&c| !needs_disk(c, frame))
             || index.files.contains_key(&key)
+            || state.saving.contains(&id)
         {
             return false;
         }
+        let Some(bytes) = state.reserve(&image) else {
+            return false;
+        };
+        state.saving.insert(id);
         let save = PendingSave {
             epoch: state.epoch,
             key,
             image,
             rect,
-            cost_us: u32::try_from(cost.as_nanos().div_ceil(1000)).unwrap_or(u32::MAX),
+            cost,
+            frame,
+            stopped: bae_gpu::stopped_submissions(),
         };
-        let queued = enqueue(&mut self.pending.lock().unwrap(), save, |p| p.key);
-        queued && self.tx.send(Task::Save).is_ok()
+        // Account before enqueueing. The writer never needs to catch up for
+        // another frame to reach the viewer.
+        if self.tx.send(Task::Save(save)).is_err() {
+            state.finish_save(id, bytes);
+            return false;
+        }
+        true
     }
 }
 
@@ -432,7 +469,7 @@ impl WarmUp for DiskFrames {
                 })
                 .map_err(|e| e.to_string())?;
         }
-        let (state, pending, gpu) = (self.state.clone(), self.pending.clone(), gpu.clone());
+        let (state, gpu) = (self.state.clone(), gpu.clone());
         std::thread::Builder::new()
             .name("bae-disk-preview".into())
             .spawn(move || {
@@ -447,14 +484,24 @@ impl WarmUp for DiskFrames {
                             }
                             refresh(&state);
                         }
-                        Task::Save => {
-                            // A dropped save leaves its wake-up behind.
-                            let next = pending.lock().unwrap().pop_front();
-                            if let Some(p) = next {
-                                save_frame(
-                                    &state, &gpu, p.epoch, p.key, p.image, p.rect, p.cost_us,
-                                );
+                        Task::Save(p) => {
+                            let id = (p.epoch, p.key);
+                            let bytes = match &p.image {
+                                SaveImage::Pixels(image, _) => image.data.len() as u64,
+                                SaveImage::Texture { .. } => 0,
+                            };
+                            // Only the writer waits for an outstanding GPU timer.
+                            if (p.cost.get().is_some()
+                                || gpu.wait_until(|| p.cost.get().is_some()).is_ok())
+                                && p.stopped == bae_gpu::stopped_submissions()
+                                && let Some(&cost) = p.cost.get()
+                                && needs_disk(cost, p.frame)
+                            {
+                                let us = u32::try_from(cost.as_nanos().div_ceil(1000))
+                                    .unwrap_or(u32::MAX);
+                                save_frame(&state, &gpu, p.epoch, p.key, p.image, p.rect, us);
                             }
+                            state.lock().unwrap().finish_save(id, bytes);
                         }
                     }
                 }
@@ -550,6 +597,21 @@ fn refresh(state: &Mutex<State>) {
     }
 }
 
+/// Keep the index available to readers while the writer removes old files.
+fn trim_live(state: &Mutex<State>, epoch: u64, dir: &Path, limit: u64) {
+    loop {
+        let key = {
+            let mut s = state.lock().unwrap();
+            if s.epoch != epoch {
+                return;
+            }
+            s.index.as_mut().and_then(|i| i.oldest_over(limit))
+        };
+        let Some(key) = key else { return };
+        let _ = fs::remove_file(file_path(dir, key));
+    }
+}
+
 fn save_frame(
     state: &Mutex<State>,
     gpu: &GpuContext,
@@ -568,7 +630,7 @@ fn save_frame(
         (s.cfg.clone(), index.limit)
     };
     let image = match image {
-        SaveImage::Pixels(pixels) => pixels,
+        SaveImage::Pixels(pixels, _) => pixels,
         SaveImage::Texture { texture, _hold } => {
             let stopped = bae_gpu::stopped_submissions();
             let Ok(pixels) = transfer::read_texture(gpu, &texture) else {
@@ -611,13 +673,12 @@ fn save_frame(
         }
         Err(_) => return,
     };
-    let mut index = {
-        let mut s = state.lock().unwrap();
-        if s.epoch != epoch {
-            return;
-        }
-        let Some(i) = s.index.take() else { return };
-        i
+    let mut s = state.lock().unwrap();
+    if s.epoch != epoch {
+        return;
+    }
+    let Some(index) = s.index.as_mut() else {
+        return;
     };
     index.add(
         key,
@@ -629,10 +690,9 @@ fn save_frame(
             cost_us,
         },
     );
-    index.trim(&cfg.dir, limit);
-    let mut s = state.lock().unwrap();
-    if s.epoch == epoch {
-        s.index = Some(index);
+    if index.bytes > limit {
+        drop(s);
+        trim_live(state, epoch, &cfg.dir, limit);
     }
 }
 
@@ -819,17 +879,67 @@ mod tests {
         assert!(!speed.prefer_disk(entry, FRAME, later));
     }
 
-    /// A save that arrives while another is written waits instead of being
-    /// dropped; a full queue lets the oldest go, and a frame waits once.
     #[test]
-    fn saves_queue_up_to_a_limit() {
-        let mut q = std::collections::VecDeque::new();
-        for key in 1..=MAX_PENDING_SAVES as u64 {
-            assert!(enqueue(&mut q, key, |k| *k));
+    fn pending_pixels_share_at_most_an_eighth_of_preview_ram() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = DiskFrames::new(tmp.path().to_owned(), &PrefsStore::default());
+        let image = Arc::new(transfer::ImageData {
+            width: 1,
+            height: 1,
+            bytes_per_row: 4,
+            data: vec![1, 2, 3, 255],
+            format: wgpu::TextureFormat::Rgba8Unorm,
+        });
+        let mut s = cache.state.lock().unwrap();
+        let small = SaveImage::Pixels(image.clone(), 8 * 4 * 5);
+        for _ in 0..5 {
+            assert_eq!(s.reserve(&small), Some(4));
         }
-        assert!(!enqueue(&mut q, 2, |k| *k));
-        assert!(enqueue(&mut q, 9, |k| *k));
-        assert_eq!(q, [2, 3, 4, 9]);
+        assert_eq!(s.reserve(&small), None);
+        s.finish_save((0, 0), 4);
+        assert_eq!(s.reserve(&small), Some(4));
+        s.pending_bytes = 512 << 20;
+        assert_eq!(s.reserve(&SaveImage::Pixels(image, 8 << 30)), None);
+    }
+
+    #[test]
+    fn a_full_write_queue_skips_new_textures_without_blocking_delivery() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let mut prefs = Preferences::default();
+        prefs.set(bae_prefs::keys::DISK_LIMIT_GB, 1);
+        let cache = DiskFrames::new(tmp.path().to_owned(), &PrefsStore::new(prefs));
+        refresh(&cache.state);
+        let send = |key| {
+            let target = OutputTarget::new(gpu.device(), [2, 2]);
+            cache.save(
+                key,
+                SaveImage::Texture {
+                    texture: target.view().texture().clone(),
+                    _hold: Arc::new(target),
+                },
+                IRect::from_size(2, 2),
+                Arc::new(OnceLock::from(SLOW)),
+                FRAME,
+            )
+        };
+        for key in 0..MAX_PENDING_SAVES as u64 {
+            assert!(send(key));
+        }
+        assert!(!send(1));
+        let (sent, received) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| sent.send(send(9)).unwrap());
+            let early = received.recv_timeout(Duration::from_millis(100));
+            cache.run(&gpu).unwrap();
+            assert_eq!(early, Ok(false), "must skip the new texture immediately");
+        });
+        wait(|| (cache.stored() == MAX_PENDING_SAVES).then_some(()));
+        assert!(send(9));
+        wait(|| (cache.stored() == MAX_PENDING_SAVES + 1).then_some(()));
+        assert!(cache.worth_reading(0, FRAME));
     }
 
     fn wait<T>(mut f: impl FnMut() -> Option<T>) -> T {
@@ -889,7 +999,7 @@ mod tests {
                     _hold: Arc::new(target)
                 },
                 rect,
-                SLOW,
+                Arc::new(OnceLock::from(SLOW)),
                 FRAME
             ));
             wait(|| cache.read(key, &gpu));
@@ -921,7 +1031,7 @@ mod tests {
     }
 
     #[test]
-    fn slow_frames_are_kept_even_when_reads_are_slower() {
+    fn above_sixty_percent_of_frame_time_always_store_and_read() {
         let Some(gpu) = bae_gpu::testing::shared_context() else {
             return;
         };
@@ -936,7 +1046,8 @@ mod tests {
             (target.view().texture().clone(), Arc::new(target))
         };
         let rect = IRect::new(0, 0, 1, 1);
-        // Simulate a disk slower than both renders.
+        // At 25 fps the threshold is exactly 24 ms. Even a very slow
+        // disk must not exclude the 30 ms frame.
         let (t, hold) = frame([2, 2]);
         assert!(!cache.save(
             1,
@@ -945,7 +1056,7 @@ mod tests {
                 _hold: hold
             },
             rect,
-            Duration::from_millis(30),
+            Arc::new(OnceLock::from(Duration::from_millis(24))),
             FRAME
         ));
         let (t, hold) = frame([2, 2]);
@@ -957,7 +1068,7 @@ mod tests {
                 _hold: hold
             },
             rect,
-            Duration::from_millis(50),
+            Arc::new(OnceLock::from(Duration::from_millis(30))),
             FRAME
         ));
         wait(|| (cache.stored() == 1).then_some(()));
