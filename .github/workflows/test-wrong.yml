@@ -1,0 +1,124 @@
+name: Export and preview isolation
+on:
+  push:
+    branches: ['tmp/feedback-wrong*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      BAE_GPU_BACKEND: vulkan
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_VALIDATION: '0'
+      XDG_RUNTIME_DIR: /tmp/bae-green-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 18
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core xauth xvfb openbox xdotool libxkbcommon-x11-dev libx11-dev libxcb1-dev python3-pil dbus-x11
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: feedback-green-ubuntu
+          cache-on-failure: true
+      - name: Render with the queue and with a separate process
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/window"
+          cp race.py race.rs bench.py bench.rs window.py instrument.py "$RUNNER_TEMP/"
+          git fetch --no-tags --depth=1 https://github.com/FELIXDAD/BetterEffects.git refs/tags/v0.2.14:refs/tags/v0.2.14 refs/tags/v0.2.15:refs/tags/v0.2.15
+          export BAE_AEX_STAGED=1 BAE_LANG=en BAE_AEX_ONLY_PLUGIN_PATH=1
+          export BAE_AEX_PLUGIN_PATH="$RUNNER_TEMP/plugins" BAE_AEX_RUNNER="$PWD/target/debug/bae-aex-runner"
+          lib="$BAE_AEX_PLUGIN_PATH/TakesMemory.plugin/Contents/MacOS"
+          mkdir -p "$lib"
+          for v in 14 15; do
+            git switch --detach "v0.2.$v"
+            dest="$RUNNER_TEMP/window/$v"
+            mkdir -p "$dest"
+            python3 "$RUNNER_TEMP/instrument.py"
+            if (cargo build --locked -p bae-aex-runner --example takes_memory &&
+                cargo build --locked -p bae-aex-runner --bin bae-aex-runner &&
+                cargo build --locked -p bae -p bae-shell -p bae-gpu --features bae-gpu/vulkan,winit/x11 --bin bae) > "$dest/build.txt" 2>&1; then
+              cp target/debug/examples/libtakes_memory.so "$lib/TakesMemory"
+              "$BAE_AEX_RUNNER" describe "$BAE_AEX_PLUGIN_PATH/TakesMemory.plugin" > "$dest/describe.txt" 2>&1 || true
+              timeout 780 xvfb-run -a -s '-screen 0 1600x1000x24' bash -c 'openbox >/dev/null 2>&1 & sleep 1; /usr/bin/python3 -u "$RUNNER_TEMP/window.py" "$1"' run "$dest" 2>&1 | tee "$dest/results.txt" || true
+            else
+              tail -55 "$dest/build.txt"
+            fi
+            git restore -- apps/bae/src/shell/{mod.rs,dialogs.rs,leaving.rs} crates/bae-aex-runner/src/{stay.rs,stay/program.rs,gpu.rs} crates/bae-aex-host/src/scan.rs crates/bae-aex-runner/examples/takes_memory.rs crates/bae-ui-motion/src/render_queue/chrome.rs crates/bae-ui-motion/src/timeline/header.rs crates/bae-ui/src/dock.rs
+          done
+          git switch --detach "$GITHUB_SHA"
+          for v in 14 15; do grep -q '^COMPLETE' "$RUNNER_TEMP/window/$v/results.txt" || exit 1; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-window
+          path: ${{ runner.temp }}/window
+          retention-days: 2
+      - name: Final slot tests
+        if: always()
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+
+          path=crates/bae-aex/src/effect.rs
+          cross=crates/bae-render/src/exec/backdrop_tests.rs
+          status=0
+          export BAE_AEX_STAGED=1
+          test_suite() {
+            local log="$RUNNER_TEMP/logs/$1.txt"; shift
+            timeout 660 cargo test --locked "$@" > "$log" 2>&1 || status=1
+            tail -22 "$log"
+          }
+          test_suite slots -p bae-aex --features bae-gpu/vulkan --lib -- three_renderers_submit_before_waiting only_identical_consecutive_plugin_errors_settle five_layers_share_one_runner slow_gpu_finishes_sixty_exports disabled_plugin_reuses_the_second_pass a_borrowed_output --test-threads=1 --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quick
+          path: ${{ runner.temp }}/logs/slots.txt
+          retention-days: 2
+      - name: Playback drag simultaneous and static input
+        if: always()
+        run: |
+          set -euxo pipefail
+          status=0
+          grep -q '6 passed' "$RUNNER_TEMP/logs/slots.txt" || status=1
+          export BAE_AEX_STAGED=1
+          test_suite() {
+            local log="$RUNNER_TEMP/logs/$1.txt"; shift
+            timeout 660 cargo test --locked "$@" > "$log" 2>&1 || status=1
+            tail -22 "$log"
+          }
+          path=crates/bae-aex/src/effect.rs
+          cross=crates/bae-render/src/exec/backdrop_tests.rs
+          for rev in "$GITHUB_SHA" 0d83a00f162; do
+            git switch --detach "$rev"
+            python3 "$RUNNER_TEMP/race.py" "$RUNNER_TEMP/race.rs"
+            python3 "$RUNNER_TEMP/bench.py" "$RUNNER_TEMP/bench.rs"
+            test_suite "bench-$rev" -p bae-aex --features bae-gpu/vulkan --lib -- bench_slot_cost --test-threads=1 --nocapture
+            if [[ "$rev" = "$GITHUB_SHA" ]]; then
+              test_suite race -p bae-aex --features bae-gpu/vulkan --lib -- wrong_preview_plugin --test-threads=1 --nocapture
+            fi
+            git restore -- "$path"
+          done
+          git switch --detach "$GITHUB_SHA"
+          test_suite failures -p bae-render --features bae-gpu/vulkan --test effect_failures -- --test-threads=1
+          test_suite effects -p bae-aex --features bae-gpu/vulkan --lib -- effect::tests --test-threads=1
+          cargo clippy --locked -p bae-aex -p bae-aex-host -p bae-render -p bae-ui-motion --features bae-gpu/vulkan --tests --no-deps -- -D warnings > "$RUNNER_TEMP/logs/lint.txt" 2>&1 || status=1
+          tail -32 "$RUNNER_TEMP/logs/lint.txt"
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wrong
+          path: ${{ runner.temp }}/logs
+          retention-days: 2
