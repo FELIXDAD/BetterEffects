@@ -1,0 +1,41 @@
+name: AEX focused
+on: { push: { branches: ['tmp/aex-gpt-focused'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', CARGO_PROFILE_RELEASE_DEBUG: '0', PYTHONUTF8: '1' }
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 130
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aex-gpt-release, cache-on-failure: true }
+      - run: |
+          mkdir -p results
+          set -o pipefail
+          a=e3227f9f027b29fd2c8a3be3ac67677570b16886
+          b=fcc1cb040602160813194380bbac2805625f9cce
+          git fetch origin --depth 1 "$a" "$b"
+          cp checks/stack.rs crates/bae-aex-runner/tests/stack_perf.rs
+          cargo build --release --locked -p bae-aex-runner --example takes_memory 2>&1 | tee results/probe.txt
+          rc=0
+          for variant in base reuse both; do
+            git restore --source=HEAD -- crates/bae-aex/src/effect.rs
+            if [[ "$variant" != base ]]; then
+              git restore --source="$a" -- crates/bae-render/src/export.rs crates/bae-render/src/export/prepare.rs
+            fi
+            if [[ "$variant" == both ]]; then
+              git restore --source="$b" -- crates/bae-aex/src/{effect,lib,stay}.rs crates/bae-media/src/memory.rs crates/bae-render/src/{effect,graph}.rs
+            fi
+            python checks/overlay.py "$variant"
+            export BAE_CHECK_BUILD="$variant"
+            timeout 1600 cargo test --release --locked -p bae-aex-runner --test stack_perf -- --nocapture --test-threads=1 2>&1 | tee results/$variant.txt || rc=1
+            grep 'SUMMARY ' results/$variant.txt
+          done
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: stack, path: results/*.txt, retention-days: 2 }
