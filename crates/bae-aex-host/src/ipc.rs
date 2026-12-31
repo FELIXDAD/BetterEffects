@@ -3478,6 +3478,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scene_and_pixels_reach_the_other_process_in_order() {
+        use std::os::fd::{AsFd, OwnedFd};
+        const CHILD: &str = "BAE_SCENE_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let mut input = std::fs::File::from(io::stdin().as_fd().try_clone_to_owned().unwrap());
+            let bytes = read_message(&mut input).unwrap();
+            let Request::Render {
+                mut context,
+                shm: Some(frame),
+                ..
+            } = serde_json::from_slice(&bytes).unwrap()
+            else {
+                panic!("no frame")
+            };
+            context.kept.receive().unwrap();
+            let data = context.kept.data.unwrap().0;
+            assert_eq!(data.len(), SHARE_AT);
+            assert!(data.iter().all(|&b| b == 37));
+            let mut pixels = frame.open().unwrap();
+            assert_eq!(pixels[0], 91);
+            pixels[1] = 92;
+            return;
+        }
+
+        let (host, child) = RunnerInput::pair().unwrap();
+        let mut reader = Command::new(std::env::current_exe().unwrap())
+            .arg("scene_and_pixels_reach_the_other_process_in_order")
+            .env(CHILD, "1")
+            .stdin(Stdio::from(OwnedFd::from(child)))
+            .spawn()
+            .unwrap();
+        let mut runner = script("two-mappings", "head -c 1 >/dev/null");
+        runner.stdin = Some(host);
+        let mut frame = Shm::create(65536).unwrap();
+        frame.map[0] = 91;
+        let shm = Some(frame.spec());
+        runner.shm = Some(frame);
+        let context = runner.told(
+            1,
+            &FrameContext {
+                kept: Kept::new(vec![37; SHARE_AT]),
+                ..FrameContext::default()
+            },
+        );
+        runner
+            .send(&Request::Render {
+                instance: 1,
+                at: FrameTime {
+                    time: 0,
+                    step: 1,
+                    scale: 30,
+                },
+                values: Vec::new(),
+                frame: Frame {
+                    width: 64,
+                    height: 64,
+                    origin: [0; 2],
+                    depth: Depth::Eight,
+                    scale: 1.0,
+                    output: Rect::default(),
+                    asked: None,
+                    layer: layer(),
+                    linear: false,
+                },
+                others: Vec::new(),
+                shm,
+                comp: Default::default(),
+                context,
+            })
+            .unwrap();
+        drop(runner.stdin.take());
+        assert!(reader.wait().unwrap().success());
+        assert_eq!(runner.shm.as_ref().unwrap().map[1], 92);
+    }
+
+    #[test]
     fn large_scene_is_shared_only_when_changed() {
         let mut runner = script("scene", "head -c 1 >/dev/null");
         let context = FrameContext {
