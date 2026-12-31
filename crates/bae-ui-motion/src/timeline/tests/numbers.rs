@@ -270,3 +270,22 @@ fn dragging_degrees_past_a_turn_stops_with_the_pointer() {
         );
     }
 }
+
+#[test]
+fn the_properties_angle_crosses_a_turn_once() {
+    let mut h = H::new();
+    h.session().lock().selected_layers = vec![h.layer.clone()];
+    set(&mut h, ROT, float(355.));
+    let mut panel = crate::PropertiesPanel::default();
+    h.painted_text = Some(Vec::new());
+    h.frame(&mut panel, vec![], Modifiers::NONE);
+    h.frame(&mut panel, vec![], Modifiers::NONE);
+    let shown = h.painted_text.take().unwrap();
+    let at = shown.iter().find(|(t, _)| t == "+355°").unwrap().1.center();
+    let r = h.drag(&mut panel, at, at + vec2(30., 0.), Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(
+        query::sample_attr(&h.stage, &h.layer, ROT, Time::ZERO),
+        Some(Value::Float(385.))
+    );
+}

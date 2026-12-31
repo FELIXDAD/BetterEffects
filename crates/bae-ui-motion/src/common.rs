@@ -805,6 +805,8 @@ pub(crate) struct NumStyle {
     pub range: Option<(f64, f64)>,
     /// A plus before what is not negative ("+4.40").
     pub plus: bool,
+    /// One half of an angle: show the normalized preview, keep the full drag distance.
+    pub angle_part: bool,
     /// As many decimals, not what the property has.
     pub places: Option<usize>,
     /// Decibels written and typed as the share of the loudness they leave, in percent.
@@ -826,7 +828,8 @@ pub(crate) fn number(
     style: NumStyle,
 ) -> Num {
     let key = id.with("scrub");
-    let mut v = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(model);
+    let held = ui.data(|d| d.get_temp::<f64>(key));
+    let mut v = held.unwrap_or(model);
     let places = style.places.unwrap_or_else(|| decimals(attr));
     // AE's Properties panel drops a whole value's decimals ("960", "100%").
     let mixed = style.mixed & 1 != 0;
@@ -834,7 +837,9 @@ pub(crate) fn number(
         if mixed {
             "–".to_owned()
         } else {
-            let x = if style.share {
+            let x = if style.angle_part && held == Some(x) {
+                model
+            } else if style.share {
                 100.0 * 10.0_f64.powf(x / 20.0)
             } else {
                 x
@@ -867,7 +872,7 @@ pub(crate) fn number(
                 .decimals(places)
                 .suffix(suffix)
                 .label(name);
-            if style.trim || style.plus || mixed || levels {
+            if style.trim || style.plus || style.angle_part || mixed || levels {
                 hot = hot.text(&display, &parse);
             }
             if let Some((min, max)) = style.range {
@@ -1010,10 +1015,18 @@ pub(crate) fn value_editor_styled(
     // each other's last values there is none left once they come to 0.
     let chained = attr.ends_with("scale") || matches!(attr, "size" | "feather");
     let linked = chained && !style.unlinked;
+    // The degrees under the pointer already include every turn crossed since
+    // the press. Adding the turns of the last preview counts them again.
+    let angle = matches!(value, Value::Float(_))
+        && (attr.ends_with("rotation")
+            || attr.ends_with("rotation_x")
+            || attr.ends_with("rotation_y")
+            || attr.ends_with("skew_axis"));
+    let keep_start = linked || angle;
     let begun = id.with("begun");
     let start = ui
         .data(|d| d.get_temp::<[f64; 3]>(begun))
-        .filter(|_| linked);
+        .filter(|_| keep_start);
     let start = start.unwrap_or(shown);
     let tint = if under.is_some() {
         EXPRESSION_VALUE
@@ -1036,12 +1049,7 @@ pub(crate) fn value_editor_styled(
     };
     ui.spacing_mut().item_spacing.x = 4.0;
     match value {
-        Value::Float(v)
-            if attr.ends_with("rotation")
-                || attr.ends_with("rotation_x")
-                || attr.ends_with("rotation_y")
-                || attr.ends_with("skew_axis") =>
-        {
+        Value::Float(v) if angle => {
             // AE shows rotation as revolutions and degrees: 1x+30.0°, 0x-30.0°. (Without the
             // minus of a zero: −30° is not −0 revolutions.)
             let turns = |v: f64| {
@@ -1053,6 +1061,7 @@ pub(crate) fn value_editor_styled(
             // In fields: "0x+0°" over one underline (AE's Properties panel).
             let plain = NumStyle {
                 field: None,
+                angle_part: true,
                 mixed: style.mixed & 1,
                 ..style
             };
@@ -1259,7 +1268,7 @@ pub(crate) fn value_editor_styled(
         _ => {}
     }
     ui.data_mut(|d| match &out {
-        Edit::Live(_) if linked => {
+        Edit::Live(_) if keep_start => {
             d.insert_temp(begun, start);
         }
         _ => d.remove::<[f64; 3]>(begun),
